@@ -488,7 +488,12 @@
     {
       "id": "Q-87",
       "status": "open",
-      "text": "T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 30 s; cloud test DNS resolver 1.1.1.1; Q-58 interim = limited member may reference a secret only with own values for every environment of the check."
+      "text": "T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 10 s (interim; 30 s before the T-166 review); cloud test DNS resolver 1.1.1.1; Q-58 interim = limited member may reference a secret only with own values for every environment of the check. Also (T-166 review): may POST /checks/test send a secret value to a host that no saved check uses (today: allowed for engineers who may save the check, audited as checks.test)? Interim limits until probes run outside the transaction (T-202): 1 test run per caller and 2 per API process, 429 with Retry-After 10 s; per process, so N replicas allow 2xN. The audit record of a test with secrets lists their names under \"references\" (a name containing a sensitive word may show as [redacted])."
+    },
+    {
+      "id": "Q-88",
+      "status": "open",
+      "text": "Old password reset links with ?token= (sent before T-030 moved the token into the URL fragment): interim (T-164) the web shows \"link expired, request a new one\" and never sends the query token. Accept, or honour them once?"
     }
   ],
   "tasks": [
@@ -1507,7 +1512,7 @@
         "packages/contracts/src/auth/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "API.md authentication section",
         "argon2id",
@@ -1537,8 +1542,10 @@
         "the bearer (session) authenticator returns null for Bearer values that are not dz_at_ so API tokens reach the api_token authenticator of T-150",
         "started before T-144 (speculative): adapt the route declarations when T-144 lands"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; api unit 456/456, typecheck 0, lint 0; contracts 259/259, typecheck 0, lint 0; auth + app integration on t030 32/32; check-diff OK 28 files"
+      ],
+      "review": "security round 3 (opus): takeover closed and verify-email no longer reveals accounts; only blocker was the endpoint table row, fixed (verifyEmail b85ecdc61, owns widened); 429 test fix for the T-146 in-flight cap",
       "blockers": [
         "security review (aaafcb0b222af08e5): OAuth pre-hijack (critical), email-code guessing across codes, pending signup password overwrite, lockout race; minors 5-14"
       ],
@@ -2026,7 +2033,7 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/integration/incidents.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "closing by the database on every successful run",
         "unique open incident",
@@ -2038,8 +2045,10 @@
         "a manual escalation of a never-told incident: send step 0 first or record the choice (T-095 review, minor 2)",
         "check_rounds rows (expected locations, deadline) are created somewhere: the T-035 scheduler does not create them and dozor_system has no INSERT on check_rounds - decide the place (scheduler with a grant migration, or the incident engine) and record it in DECISIONS (found during T-035)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; worker unit 175/175 after merging main (with T-171), typecheck 0, lint 0; full worker integration on t050 6 files 37/37; check-diff OK 15 files"
+      ],
+      "review": "round 2 (opus) APPROVED; round 2 minors fixed in 5bf570b (stored verdict when judged, no future rounds and no cursor jump on clock skew, window_short log, admins copy filtered by environment scope, real selected count, engine_gave_up only for engine/conflict); admins copy recorded in DECISIONS; single-location note in Q-20; follow-ups T-052, T-058, T-070, T-074, T-194, T-196",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -2059,7 +2068,7 @@
       "owns": [
         "apps/worker/src/escalation/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "ack cancels all timers in one transaction",
         "escalated is set before sending",
@@ -2074,8 +2083,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T20:12:24.343Z"
     },
     {
       "id": "T-052",
@@ -2094,7 +2103,7 @@
         "apps/worker/src/notifier/email/**",
         "apps/worker/src/notifier/webhook/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no duplicates with two instances",
         "expiry without sending",
@@ -2112,8 +2121,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T20:12:28.810Z"
     },
     {
       "id": "T-053",
@@ -2575,7 +2584,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "agent receives only its checks and secrets",
         "60 s offline gives one incident and no_data",
@@ -2595,8 +2604,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T20:12:29.625Z"
     },
     {
       "id": "T-071",
@@ -2730,7 +2739,7 @@
       "owns": [
         "apps/api/src/modules/heartbeat/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "start, finish, fail",
         "constant-time token lookup",
@@ -2743,8 +2752,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T20:12:30.357Z"
     },
     {
       "id": "T-075",
@@ -3036,14 +3045,16 @@
         "apps/api/src/modules/admin/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "separate operator role",
         "suspicious sign-ups flagged",
         "unverified domain limits"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - M1 verify holds a pooled connection and row locks during a 5 s probe (pool 10 vs 16 in flight per caller); m2 cooldown skipped by delete/re-create; m3 mixed-answer SSRF test asserts too little; m4 positive TLS file path untested. SSRF, tenant isolation, RBAC, operator auth, flagSignup, collectHealth found sound. Orchestrator: admin criteria accepted as tested rules; wiring in T-197/T-198.",
+      "evidence": [
+        "merged; api unit 554/554 after merging main (with T-030), typecheck 0, lint 0; domains+admin integration on t086 12/12; check-diff OK 21 files"
+      ],
+      "review": "round 2 (opus) ACCEPT: probe gate before the transaction work (2 per process, 1 per company, 10/min per company, name cooldown), mixed-answer and real TLS end-to-end tests; minor: re-read the minute list inside claim if probesAtOncePerCompany is raised. Admin criteria accepted as tested rules; wiring in T-197/T-198; probes outside the transaction T-202",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -3063,7 +3074,7 @@
       "owns": [
         "apps/admin/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "separate app, no tenant session reuse"
       ],
@@ -3071,8 +3082,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T20:18:15.772Z"
     },
     {
       "id": "T-090",
@@ -5912,9 +5923,10 @@
         "apps/api/src/modules/auth/**",
         "apps/api/src/modules/me/**",
         "apps/api/src/app/index.ts",
-        "apps/api/src/app/README.md"
+        "apps/api/src/app/README.md",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "modules import the descriptors from @dozor/contracts",
         "no local descriptors left",
@@ -5926,8 +5938,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:59:00.293Z"
     },
     {
       "id": "T-163",
@@ -5970,7 +5982,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reset page reads #token and strips it from history",
         "old ?token links still work once or show expired, per DECISIONS",
@@ -5978,11 +5990,11 @@
         "verify-email sends the password typed in the signup form (optional body field from T-030 round 2); without it the server confirms the address, clears the password and asks to set a new one - the web shows that outcome"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - M1 the email-match test can never fail (cleanup clears the password); m2 mismatched password cleared silently (T-205); m3 stale captured reset token across history entries; m4 strip-before-request not proven. No token or password leak found; fragment format matches the API.",
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 1,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T19:59:00.904Z"
     },
     {
       "id": "T-165",
@@ -6047,7 +6059,9 @@
         "GET /checks/not-running (Q-62) is built here (moved from T-032 by its review)"
       ],
       "claimedBy": "backend",
-      "claimedAt": "2026-12-04T19:01:08.147Z"
+      "claimedAt": "2026-12-04T19:01:08.147Z",
+      "review": "round 1 (opus): CHANGES_REQUESTED - B1 test run holds a pooled connection up to 30 s (pool 10 vs 16 in flight); M2 test run sends secret values to a caller-chosen host unaudited; m3 secret names/types probeable before authorization; m4 API resolver for test runs, DENY_CIDRS empty (follow-up T-203); m5 not-running N+1 (T-201); m6 test gaps. SSRF paths, objectView, locks, heartbeat token found sound.",
+      "retries": 1
     },
     {
       "status": "TODO",
@@ -6177,7 +6191,7 @@
       "claimedAt": "2026-12-04T16:54:15.168Z"
     },
     {
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "notes": [],
       "id": "T-171",
       "title": "Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035)",
@@ -6198,7 +6212,11 @@
       ],
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T18:31:03.640Z",
-      "retries": 1
+      "retries": 1,
+      "evidence": [
+        "merged; worker unit 149/149 after merging main, typecheck 0, lint 0; worker integration src/checks on t171 11/11; check-diff OK 31 files"
+      ],
+      "review": "round 2 (opus) APPROVED with conditions; m1 (Berlin DST tests) and m2 (cleartext fail-closed) fixed in e9566a7; N1 prefetch vs pool, heartbeat round deadline, README cgroup caveat, bundle/sweep wiring and ENCRYPTION_KEY moved to T-191; TLS reject_unauthorized=false to Q-86; shared state T-195"
     },
     {
       "status": "CONFIGURED",
@@ -6814,7 +6832,7 @@
         "packages/core/src/incidents/quorum.test.ts",
         "apps/worker/src/jobs/consumer.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the build emits dist/check-child.cjs next to dist/main.cjs and a built worker with WORKER_LOCATIONS starts",
         "shutdown calls runner.close()",
@@ -6832,8 +6850,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T20:12:30.906Z"
     },
     {
       "id": "T-192",
@@ -6877,14 +6895,16 @@
       "owns": [
         "packages/database/src/client/integration/deploy-note-unique.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "two deploy notes for one deploy and incident on a slot: up of 0003-02 refuses with the count",
         "FORCE row level security is back on incident_events afterwards",
         "runs under config/vitest.integration.mjs"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; deploy-note-unique integration on dozor_t193 1/1 (547 s) after the fixes; database typecheck 0, lint 0; check-diff OK 1 file"
+      ],
+      "review": "round 1 (sonnet) ACCEPT with 3 minors; all fixed in 8012091 (undo down to 0003-02 whatever follows, afterAll cleanup in finally, regex narrowed to the index name or 23505), diff checked by the orchestrator",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -6929,7 +6949,7 @@
         "apps/worker/src/runner/state-store.ts",
         "apps/worker/src/runner/state-store.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "checker state is kept in Redis keyed like the run key (org, check, env, location) with a TTL",
         "two workers alternating runs of one check keep the timers",
@@ -6940,8 +6960,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:59:05.222Z"
     },
     {
       "id": "T-196",
@@ -7097,7 +7117,8 @@
       "acceptance": [
         "reviewed endpoint table rows",
         "api uses the contract schemas",
-        "GET /checks/{id}/results built with environment filtering"
+        "GET /checks/{id}/results built with environment filtering",
+        "GET /checks/not-running loads services in one query and selects only the columns the reasons need (T-166 review m5)"
       ],
       "evidence": [],
       "review": null,
@@ -7126,7 +7147,96 @@
       "acceptance": [
         "no pooled connection or row lock is held while a probe runs",
         "a slow target cannot exhaust the pool",
-        "integration test with a blackhole target and concurrent requests from another company"
+        "integration test with a blackhole target and concurrent requests from another company",
+        "the checks.test audit record is committed before the probe sends a secret (T-166 review round 2)",
+        "test runs and domain probes get a per-company cap so two callers cannot keep the process cap busy for every company (T-166 review round 2)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-203",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Check test runs resolve through a public resolver; DENY_CIDRS filled before production (found during the T-166 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-166"
+      ],
+      "owns": [
+        "apps/api/src/modules/checks/probe.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a test run never uses the API host resolver (no internal names, no split horizon, no timing oracle)",
+        "Dozor's own public and load-balancer addresses are refused",
+        "configuration documented for deploy"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-204",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invite links carry the token in the URL fragment (found during T-164): invite mail builds /invite#token=..., InviteAcceptPage reads #token and strips it from history",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-158",
+        "T-164"
+      ],
+      "owns": [
+        "apps/api/src/modules/orgs/**",
+        "apps/web/src/features/auth/InviteAcceptPage.tsx",
+        "apps/web/src/features/auth/auth.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the invite token never appears in a query string, Referer or server log",
+        "old ?token invite links handled like reset links (Q-88)",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-205",
+      "phase": 1,
+      "priority": "P2",
+      "title": "verify-email tells whether the stored password was kept (found during T-164): an explicit outcome in the response instead of the web inferring it",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-162",
+        "T-164"
+      ],
+      "owns": [
+        "packages/contracts/src/auth/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/modules/auth/**",
+        "apps/web/src/features/auth/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "SessionResponse of verify-email carries password_kept (or equivalent) without revealing anything to a caller who did not prove the code",
+        "the web shows the set-a-new-password notice from it",
+        "endpoint table row reviewed",
+        "tests",
+        "a password that was sent but did not match (someone else registered the address first) is shown to the person, not passed over silently (T-164 review m2)"
       ],
       "evidence": [],
       "review": null,

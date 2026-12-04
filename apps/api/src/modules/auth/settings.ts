@@ -1,0 +1,141 @@
+// Settings of sign-in: lifetimes, cookie names and flags, the public address of the web app, OAuth clients and the SMTP server.
+// The API itself starts with DATABASE_URL and ENCRYPTION_KEY only; everything here is optional. Where operator credentials live is the
+// open question Q-24, so the names of the variables below are PROVISIONAL (the same ones .env.example lists commented out):
+//   PUBLIC_URL                  origin of the web app (links in mail, OAuth redirect address, QR payload); `https://` outside loopback
+//   SMTP_URL, MAIL_FROM         smtp://host:port (loopback: plain, else STARTTLS) or smtps://host:port, optional user:password
+//   OAUTH_GITHUB_CLIENT_ID / _SECRET, OAUTH_GOOGLE_CLIENT_ID / _SECRET
+// Without SMTP_URL no mail is sent (codes, reset links): the API logs `auth.mail_not_configured` with the kind of mail only.
+// Without the OAuth variables of a provider its sign-in answers not_found.
+import type { OAUTH_PROVIDERS } from '@dozor/contracts/auth';
+
+export type OAuthProviderName = (typeof OAUTH_PROVIDERS)[number];
+
+export interface OAuthClientSettings {
+  readonly clientId: string;
+  readonly clientSecret: string;
+}
+
+export interface SmtpSettings {
+  readonly host: string;
+  readonly port: number;
+  readonly tlsMode: 'tls' | 'starttls' | 'plain-loopback';
+  readonly user: string | null;
+  readonly password: string | null;
+  readonly from: string;
+}
+
+export interface AuthSettings {
+  /** Origin of the web app without a trailing slash, or null (no links can be built). */
+  readonly publicUrl: string | null;
+  /** Secure cookies (and the `__Host-` prefix). Off only for development and tests over plain HTTP. */
+  readonly secureCookies: boolean;
+  readonly oauth: Readonly<Partial<Record<OAuthProviderName, OAuthClientSettings>>>;
+  readonly smtp: SmtpSettings | null;
+  /** argon2 calls at once and waiting (T-009 review m2: a small queue, abandoned requests cannot keep argon2 busy). */
+  readonly hasher: { readonly maxConcurrent: number; readonly maxQueued: number };
+}
+
+/** Lifetimes and limits. Values without a product decision are parameters here (one place). */
+export const AUTH_LIMITS = {
+  /** Web session without "remember": idle timeout and absolute lifetime. */
+  webIdleMs: 12 * 3_600_000,
+  webAbsoluteMs: 7 * 86_400_000,
+  /** "Remember for 30 days" (O1): absolute lifetime, also the idle timeout. */
+  webRememberMs: 30 * 86_400_000,
+  /** Mobile: the access token, the refresh token, and the session (extended by every refresh). */
+  accessTokenMs: 15 * 60_000,
+  refreshTokenMs: 30 * 86_400_000,
+  /** last_seen_at (and the idle expiry) is written at most this often per session. */
+  touchEveryMs: 5 * 60_000,
+  /** BUSINESS_LOGIC 1: 5 failed tries, then 15 minutes of lock (password and second factor alike). */
+  maxFailures: 5,
+  lockMs: 15 * 60_000,
+  failureWindowMs: 15 * 60_000,
+  /** Email code: lifetime, tries, and the pause between two sends to one address (BUSINESS_LOGIC 1: resend after 60 s). */
+  emailCodeMs: 15 * 60_000,
+  emailCodeTries: 5,
+  mailCooldownMs: 60_000,
+  passwordResetMs: 60 * 60_000,
+  /** Proof of the first factor between login and /auth/mfa. */
+  mfaTicketMs: 5 * 60_000,
+  /** Pairing code of the mobile app: single use, at least 5 minutes (T-066 review). */
+  pairingMs: 10 * 60_000,
+  /** OAuth state cookie. */
+  oauthStateMs: 10 * 60_000,
+  /** BUSINESS_LOGIC 1 says 10 backup codes (Q-08 asks 10 or 8). */
+  backupCodes: 10,
+} as const;
+
+export const TOTP = { digits: 6, periodSeconds: 30, window: 1, issuer: 'Dozor' } as const;
+
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+export class AuthSettingsError extends Error {
+  override readonly name = 'AuthSettingsError';
+}
+
+function publicUrlOf(value: string | undefined): string | null {
+  if (value === undefined || value.trim() === '') return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new AuthSettingsError('PUBLIC_URL: not a URL');
+  }
+  if (url.pathname !== '/' || url.search !== '' || url.hash !== '' || url.username !== '' || url.password !== '') {
+    throw new AuthSettingsError('PUBLIC_URL: an origin only (scheme, host, port)');
+  }
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.has(url.hostname))) {
+    throw new AuthSettingsError('PUBLIC_URL: https, or http on a loopback host');
+  }
+  return url.origin;
+}
+
+function smtpOf(env: Readonly<Record<string, string | undefined>>): SmtpSettings | null {
+  const value = env['SMTP_URL'];
+  if (value === undefined || value.trim() === '') return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new AuthSettingsError('SMTP_URL: not a URL');
+  }
+  if (url.protocol !== 'smtp:' && url.protocol !== 'smtps:') throw new AuthSettingsError('SMTP_URL: smtp:// or smtps://');
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  const port = url.port === '' ? (url.protocol === 'smtps:' ? 465 : 587) : Number(url.port);
+  const tlsMode = url.protocol === 'smtps:' ? 'tls' : LOOPBACK.has(host) || host.startsWith('127.') ? 'plain-loopback' : 'starttls';
+  const from = (env['MAIL_FROM'] ?? '').trim() || 'no-reply@dozor.dev';
+  return {
+    host,
+    port,
+    tlsMode,
+    user: url.username === '' ? null : decodeURIComponent(url.username),
+    password: url.password === '' ? null : decodeURIComponent(url.password),
+    from,
+  };
+}
+
+function oauthOf(env: Readonly<Record<string, string | undefined>>): AuthSettings['oauth'] {
+  const out: Partial<Record<OAuthProviderName, OAuthClientSettings>> = {};
+  for (const provider of ['github', 'google'] as const) {
+    const prefix = `OAUTH_${provider.toUpperCase()}_`;
+    const clientId = (env[`${prefix}CLIENT_ID`] ?? '').trim();
+    const clientSecret = (env[`${prefix}CLIENT_SECRET`] ?? '').trim();
+    if (clientId === '' && clientSecret === '') continue;
+    if (clientId === '' || clientSecret === '') throw new AuthSettingsError(`${prefix}CLIENT_ID and ${prefix}CLIENT_SECRET go together`);
+    out[provider] = { clientId, clientSecret };
+  }
+  return out;
+}
+
+/** Reads only the variables named at the top. Messages name the variable, never its value. */
+export function authSettingsFromEnv(env: Readonly<Record<string, string | undefined>>): AuthSettings {
+  const publicUrl = publicUrlOf(env['PUBLIC_URL']);
+  const mode = env['NODE_ENV'];
+  // Secure unless this is plainly a development or test process, or the web app itself is served over plain HTTP on loopback.
+  const plainHttp = publicUrl !== null && publicUrl.startsWith('http:');
+  const secureCookies = !(mode === 'development' || mode === 'test' || plainHttp);
+  const oauth = oauthOf(env);
+  if (Object.keys(oauth).length > 0 && publicUrl === null) throw new AuthSettingsError('OAuth needs PUBLIC_URL for the redirect address');
+  return { publicUrl, secureCookies, oauth, smtp: smtpOf(env), hasher: { maxConcurrent: 2, maxQueued: 8 } };
+}

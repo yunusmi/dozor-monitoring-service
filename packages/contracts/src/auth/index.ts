@@ -9,7 +9,12 @@ export const OAUTH_PROVIDERS = ['github', 'google'] as const;
 export const OAuthProvider = z.enum(OAUTH_PROVIDERS);
 
 export const SignupRequest = z.strictObject({ email: Email, password: NewPassword });
-export const VerifyEmailRequest = z.strictObject({ email: Email, code: SixDigitCode });
+/**
+ * `password`: the one typed at sign-up (the web keeps it from the form, T-164). Without it, or when it is not the stored one, the address
+ * is confirmed but the stored password is cleared and a reset link is mailed: only the mailbox owner chooses the password (T-030
+ * security review, pre-registration takeover).
+ */
+export const VerifyEmailRequest = z.strictObject({ email: Email, code: SixDigitCode, password: LoginPassword.optional() });
 export const LoginRequest = z.strictObject({ email: Email, password: LoginPassword });
 /** `{code | backup_code}`: exactly one of the two. */
 export const MFA_TICKET_MAX = 512;

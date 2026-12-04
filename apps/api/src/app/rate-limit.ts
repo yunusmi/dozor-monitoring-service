@@ -1,10 +1,19 @@
 // Rate limit of the API (BUSINESS_LOGIC 12): a fixed window per key, in the memory of this process. Two keys per request: the address
 // before anything is read (an IPv6 address counts by its /64, the block one subscriber gets), then the caller (user, token, agent) after
-// authentication.
+// authentication. Beside the window, a caller has a cap on requests running at once (`InFlightLimiter`), checked after authentication and
+// before the body is read or a database connection is taken, so one caller cannot hold every connection of the pool.
 // The table is bounded and never scanned whole: the Map is kept in the order of window starts (a key whose window restarts is deleted and
 // inserted again at the end), so expired windows are dropped from the front, and when the table is still full the OLDEST window is
 // evicted. A flood of new addresses therefore costs constant time per request and cannot lock out anybody else.
-// Values are parameters (no product decision yet); behind a proxy the address is the proxy's unless Express trusts it (deployment).
+//
+// Deployment (Q-72 open, the values below are conservative parameters, each one an optional variable of config.ts):
+// - Every limit lives in the memory of ONE process: the address and caller windows, the cap on running requests, and the heavy-read
+//   gates of the audit module (T-150, `modules/audit/gate.ts`: one company export and two audit CSV exports at a time, a cooldown per
+//   company after an export). With N processes behind a balancer, a client gets up to N times each of them; size the values (and the
+//   database pool, `poolMax` of every process together) for that, or keep one API process per database until the limits are shared.
+// - Behind a proxy or balancer, the address of every request is the proxy's: all clients share one address bucket. List the proxies in
+//   TRUSTED_PROXIES (addresses or CIDR blocks); then X-Forwarded-For is read, and only from those addresses (Express `trust proxy`
+//   with that list, never `true`). WebSocket upgrades do not pass Express and still key by the socket address.
 import { isIPv4, isIPv6 } from 'node:net';
 import { ApiError } from './errors.ts';
 
@@ -15,6 +24,11 @@ export interface RateLimit {
 
 export const ADDRESS_LIMIT: RateLimit = { limit: 1200, windowMs: 60_000 };
 export const CALLER_LIMIT: RateLimit = { limit: 600, windowMs: 60_000 };
+/**
+ * Requests of one caller running at once in this process (Q-72 open). The pool has 10 connections (config.ts): one caller may hold 6, as
+ * many as a browser opens to one host, and 4 stay for everybody else.
+ */
+export const CALLER_MAX_IN_FLIGHT = 6;
 export const MAX_TRACKED_KEYS = 100_000;
 
 interface Window {
@@ -110,5 +124,46 @@ export class RateLimiter {
   #evictOldest(): void {
     const oldest = this.#windows.keys().next();
     if (oldest.done !== true) this.#windows.delete(oldest.value);
+  }
+}
+
+/**
+ * Requests running at once per caller key. `acquire` throws `rate_limited` when the caller is at its cap, else returns the release
+ * function, which counts once however often it is called. Only keys with a running request are kept, so the table is bounded by the
+ * requests in flight.
+ */
+export class InFlightLimiter {
+  readonly #running = new Map<string, number>();
+  readonly #max: number;
+
+  constructor(max: number = CALLER_MAX_IN_FLIGHT) {
+    if (!Number.isInteger(max) || max < 1) throw new RangeError('the in-flight cap must be a positive integer');
+    this.#max = max;
+  }
+
+  acquire(key: string): () => void {
+    const running = this.#running.get(key) ?? 0;
+    if (running >= this.#max) {
+      throw new ApiError('rate_limited', 'too many requests at once, try again later', { headers: { 'retry-after': '1' } });
+    }
+    this.#running.set(key, running + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const now = (this.#running.get(key) ?? 1) - 1;
+      if (now <= 0) this.#running.delete(key);
+      else this.#running.set(key, now);
+    };
+  }
+
+  /** Requests of the key running now. */
+  running(key: string): number {
+    return this.#running.get(key) ?? 0;
+  }
+
+  /** Keys with a running request. */
+  get size(): number {
+    return this.#running.size;
   }
 }

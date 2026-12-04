@@ -62,15 +62,24 @@ export function bodyKeys(schema: z.ZodType): ReadonlySet<string> | null {
   }
 }
 
+/** The only ways of signing in of a `minRole: 'user'` route: a person signed in to the account. */
+const ACCOUNT_AUTH: ReadonlySet<string> = new Set(['session', 'bearer']);
+
 /**
  * The ways of signing in agree with the role: a session or bearer route needs a role (minRole null would let any account through),
- * and `minRole: 'user'` (an account without a company) is never for an API token.
+ * and `minRole: 'user'` (an account without a company) is for a session or bearer only: never an API token, an agent, a path token or
+ * an action token (each of those is bound to one company, and the pipeline would run it in that company instead of the account).
  */
 export function checkAuthRoles(endpoint: Endpoint): void {
   const kinds = new Set(endpoint.auth.map((method) => method.kind));
   const where = `endpoint ${endpoint.id}`;
   if (endpoint.minRole === null && (kinds.has('session') || kinds.has('bearer'))) throw new RouteDefinitionError(`${where}: a session or bearer route needs a minRole`);
-  if (endpoint.minRole === 'user' && kinds.has('api_token')) throw new RouteDefinitionError(`${where}: minRole user is not for API tokens`);
+  if (endpoint.minRole === 'user') {
+    if (kinds.has('api_token')) throw new RouteDefinitionError(`${where}: minRole user is not for API tokens`);
+    const other = [...kinds].find((kind) => !ACCOUNT_AUTH.has(kind));
+    if (other !== undefined) throw new RouteDefinitionError(`${where}: minRole user is for session and bearer only, not ${other}`);
+    if (kinds.size === 0) throw new RouteDefinitionError(`${where}: minRole user needs session or bearer`);
+  }
 }
 
 /**

@@ -1,21 +1,37 @@
 // Building and starting the API. `createApi` takes everything as arguments (tests pass their own modules, clock and limits);
 // `startFromEnvironment` reads DATABASE_URL and ENCRYPTION_KEY, discovers the modules, checks the database and listens.
 import type { Server } from 'node:http';
-import { type DynamicModule, type INestApplication, type InjectionToken, type LoggerService, Module, type Type } from '@nestjs/common';
+import {
+  type ArgumentsHost,
+  type CallHandler,
+  Catch,
+  type DynamicModule,
+  type ExceptionFilter,
+  type ExecutionContext,
+  Inject,
+  type INestApplication,
+  type InjectionToken,
+  type LoggerService,
+  Module,
+  type NestInterceptor,
+  type Type,
+} from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import { WsAdapter } from '@nestjs/platform-ws';
+import { finalize, type Observable } from 'rxjs';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { createAppDatabase } from '@dozor/database/client';
 import { defineCoreModels } from '@dozor/database/models/core';
-import { AuthGuard, type RequestLimiters } from './auth.ts';
+import { AuthGuard, callerKey, type RequestLimiters } from './auth.ts';
 import { type ApiConfig, ConfigError, loadConfig } from './config.ts';
 import { ErrorFilter, sendError } from './error-filter.ts';
-import { ApiError, mapError } from './errors.ts';
+import { ApiError, clientErrorBeforeRouting, mapError } from './errors.ts';
 import { createLogger, type Logger } from './logger.ts';
 import { type ApiModuleDefinition, discoverModules, ModuleDiscoveryError } from './modules.ts';
 import { RequestPipeline } from './pipeline.ts';
-import { ADDRESS_LIMIT, addressKey, CALLER_LIMIT, type RateLimit, RateLimiter } from './rate-limit.ts';
+import { ADDRESS_LIMIT, addressKey, CALLER_LIMIT, CALLER_MAX_IN_FLIGHT, InFlightLimiter, type RateLimit, RateLimiter } from './rate-limit.ts';
+import { stateOf } from './request-state.ts';
 import { checkRoutes, type RouteDefinition, routesOfModule } from './route.ts';
 import { type ApiDatabase, AUTHENTICATORS, CLOCK, type Clock, DATABASE, KEYRING, LIMITERS, LOGGER } from './tokens.ts';
 
@@ -25,7 +41,13 @@ export interface ApiDependencies {
   readonly logger: Logger;
   readonly clock?: Clock;
   readonly modules: readonly ApiModuleDefinition[];
-  readonly limits?: { readonly address: RateLimit; readonly caller: RateLimit };
+  /** Limits of this process; `inFlight` (requests of one caller at once) defaults to CALLER_MAX_IN_FLIGHT. */
+  readonly limits?: { readonly address: RateLimit; readonly caller: RateLimit; readonly inFlight?: number };
+  /**
+   * Proxies (addresses, CIDR blocks) whose X-Forwarded-For gives the client address of the address limit (TRUSTED_PROXIES). Empty or
+   * absent: the address of the socket, whatever the request says.
+   */
+  readonly trustedProxies?: readonly string[];
 }
 
 /** Nest's own messages: errors and warnings through the redacting logger, the rest (route lists) dropped. */
@@ -73,6 +95,48 @@ export function collectRoutes(modules: readonly ApiModuleDefinition[]): RouteDef
   return routes;
 }
 
+/**
+ * The cap on requests of one caller running at once. Runs after the guard (the caller is known, its rate limit counted) and before the
+ * pipeline reads the body or takes a database connection; the slot is released when the pipeline has finished (also after an error or
+ * a client that went away), not when the connection closes, so an aborted request still counts while the server works on it.
+ */
+export class InFlightGate implements NestInterceptor {
+  constructor(private readonly limiter: InFlightLimiter) {}
+
+  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+    if (context.getType() !== 'http') return next.handle();
+    const principal = stateOf(context.switchToHttp().getRequest<object>()).principal;
+    const key = principal === undefined ? null : callerKey(principal);
+    if (key === null) return next.handle();
+    const release = this.limiter.acquire(key);
+    try {
+      return next.handle().pipe(finalize(release));
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+}
+
+/**
+ * The error filter of the API. Before routing (no route chosen yet: errors of Express itself) a 4xx `status` of an error is the client's
+ * fault; after it, only an ApiError, a Nest exception or an http-errors one with `expose` is: an upstream 401 a handler let through is a
+ * fault of the server (logged, 500), never `unauthenticated` (errors.ts, `mapError`).
+ */
+@Catch()
+export class ApiErrorFilter implements ExceptionFilter {
+  readonly #inner: ErrorFilter;
+
+  constructor(@Inject(LOGGER) logger: Logger) {
+    this.#inner = new ErrorFilter(logger);
+  }
+
+  catch(exception: unknown, host: ArgumentsHost): void {
+    const routed = stateOf(host.switchToHttp().getRequest<object>()).route !== undefined;
+    this.#inner.catch(routed ? exception : (clientErrorBeforeRouting(exception) ?? exception), host);
+  }
+}
+
 class FoundationModule {}
 class ApiRootModule {}
 Module({})(FoundationModule);
@@ -87,7 +151,11 @@ export function createLimiters(limits: ApiDependencies['limits']): RequestLimite
  * KEYRING, LOGGER, CLOCK, LIMITERS and AUTHENTICATORS (the Authenticator providers that the modules export and list in
  * `authenticators`; to collect them it imports exactly those modules).
  */
-export function createRootModule(deps: ApiDependencies, limiters: RequestLimiters = createLimiters(deps.limits)): DynamicModule {
+export function createRootModule(
+  deps: ApiDependencies,
+  limiters: RequestLimiters = createLimiters(deps.limits),
+  inFlight: InFlightLimiter = new InFlightLimiter(deps.limits?.inFlight ?? CALLER_MAX_IN_FLIGHT),
+): DynamicModule {
   const clock: Clock = deps.clock ?? (() => new Date());
   const withAuthenticators = deps.modules.filter((m) => (m.authenticators ?? []).length > 0);
   const authenticatorTokens: InjectionToken[] = withAuthenticators.flatMap((m) => [...(m.authenticators ?? [])]);
@@ -110,8 +178,10 @@ export function createRootModule(deps: ApiDependencies, limiters: RequestLimiter
     imports: [foundation, ...deps.modules.map((m) => m.module)],
     providers: [
       { provide: APP_GUARD, useClass: AuthGuard },
+      // In this order: the in-flight cap wraps the pipeline, so a refused request never reads its body or takes a connection.
+      { provide: APP_INTERCEPTOR, useFactory: () => new InFlightGate(inFlight) },
       { provide: APP_INTERCEPTOR, useClass: RequestPipeline },
-      { provide: APP_FILTER, useClass: ErrorFilter },
+      { provide: APP_FILTER, useClass: ApiErrorFilter },
     ],
   };
 }
@@ -127,14 +197,18 @@ export async function createApi(deps: ApiDependencies): Promise<INestApplication
   express.set('etag', false);
   // The pipeline parses the query itself, with a bound on the number of parameters.
   express.set('query parser', false);
+  // X-Forwarded-For only from the listed proxies (never `true`: any client could then choose its own address and rate-limit bucket).
+  const proxies = deps.trustedProxies ?? [];
+  express.set('trust proxy', proxies.length === 0 ? false : [...proxies]);
   const app = await NestFactory.create(root, adapter, { bodyParser: false, logger: nestLogger(deps.logger), abortOnError: false });
   const clock = deps.clock ?? (() => new Date());
   // The address limit runs before anything of the request is read or authenticated.
   // Every answer, also errors and 429: no MIME sniffing, no use of an answer by another origin.
-  app.use((request: { socket: { remoteAddress?: string } }, response: Parameters<typeof sendError>[0], next: () => void) => {
+  // The address is the one Express gives (`request.ip`): the socket's, or with TRUSTED_PROXIES the nearest one not of a listed proxy.
+  app.use((request: { ip?: string; socket: { remoteAddress?: string } }, response: Parameters<typeof sendError>[0], next: () => void) => {
     response.setHeader('x-content-type-options', 'nosniff');
     response.setHeader('cross-origin-resource-policy', 'same-origin');
-    const retryAfter = limiters.address.hit(addressKey(request.socket.remoteAddress), clock().getTime());
+    const retryAfter = limiters.address.hit(addressKey(request.ip ?? request.socket.remoteAddress), clock().getTime());
     if (retryAfter === null) {
       next();
       return;
@@ -182,7 +256,7 @@ export async function startFromEnvironment(env: Readonly<Record<string, string |
   try {
     // Connection, role and settings are checked once before anything is served.
     await database.lookup('public', 'startup-probe', async ({ query }) => query('SELECT 1 AS ok'));
-    const app = await createApi({ database, keyring: config.keyring, logger, modules });
+    const app = await createApi({ database, keyring: config.keyring, logger, modules, limits: config.limits, trustedProxies: config.trustedProxies });
     await app.listen(config.port, config.host);
     boundServer(app.getHttpServer() as Server);
     const url = await app.getUrl();

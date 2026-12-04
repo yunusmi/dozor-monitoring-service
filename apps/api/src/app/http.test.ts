@@ -1,7 +1,10 @@
 // The whole HTTP way of a request through Nest and Express, with a database stand-in (the real one: test/*.integration.ts).
 import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
-import { request as httpRequest } from 'node:http';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { type IncomingMessage, request as httpRequest, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Controller, Get, Inject, Injectable, type INestApplication, Module, type Type } from '@nestjs/common';
 import { type OnGatewayConnection, WebSocketGateway } from '@nestjs/websockets';
 import {
@@ -27,8 +30,9 @@ import { z } from 'zod';
 import { tokenViewScope, viewScope } from './access.ts';
 import type { AuthRequest, Authenticator, Principal, RequestLimiters } from './auth.ts';
 import { createApi, collectRoutes } from './bootstrap.ts';
+import { ConfigError, loadConfig } from './config.ts';
 import { CommitCallbacks, Ctx, Reply, type RequestContext } from './context.ts';
-import { ApiError, FoundationError } from './errors.ts';
+import { ApiError, clientErrorBeforeRouting, FoundationError } from './errors.ts';
 import { createLogger } from './logger.ts';
 import type { ApiModuleDefinition } from './modules.ts';
 import { ORG_HEADER } from './pipeline.ts';
@@ -61,6 +65,17 @@ const echo = defineEndpoint({
 });
 const broken = defineEndpoint({ ...NONE, id: 't.broken', method: 'GET', path: '/api/v1/t/broken', auth: PUBLIC, response: z.object({ ok: z.literal(true) }), summary: 'broken' });
 const throws = defineEndpoint({ ...NONE, id: 't.throws', method: 'GET', path: '/api/v1/t/throws', auth: PUBLIC, response: z.object({}), summary: 'throws' });
+/** Throws what an upstream call would: an error with a 4xx status (plain, as statusCode, or http-errors made for the client). */
+const upstream = defineEndpoint({
+  ...NONE,
+  id: 't.upstream',
+  method: 'GET',
+  path: '/api/v1/t/upstream',
+  auth: PUBLIC,
+  query: z.strictObject({ kind: z.enum(['status', 'statusCode', 'exposed']) }),
+  response: z.object({}),
+  summary: 'upstream',
+});
 const whoami = defineEndpoint({ ...NONE, id: 't.whoami', minRole: 'user', method: 'GET', path: '/api/v1/t/whoami', auth: USER, response: z.object({ user: Uuid }), summary: 'me' });
 const update = defineEndpoint({
   ...NONE,
@@ -249,6 +264,14 @@ class TestController {
   @Route(throws)
   throws(): unknown {
     throw new Error(`database password=hunter2 at ${this.clock().toISOString()}`);
+  }
+
+  @Route(upstream)
+  upstream(@Ctx() ctx: RequestContext<typeof upstream>): unknown {
+    const { kind } = ctx.query;
+    if (kind === 'exposed') throw Object.assign(new Error('made for the client'), { status: 401, statusCode: 401, expose: true });
+    if (kind === 'statusCode') throw Object.assign(new Error('upstream refused, token=hunter2'), { statusCode: 403 });
+    throw Object.assign(new Error('upstream answered 401, token=hunter2'), { status: 401 });
   }
 
   @Route(whoami, { action: null })
@@ -517,6 +540,15 @@ async function call(path: string, init: RequestInit & { user?: string; as?: As }
 
 const errorOf = (body: unknown) => ErrorResponse.parse(body).error;
 
+/** Waits until `ready` holds (true), or 2 s pass (false). */
+async function until(ready: () => boolean): Promise<boolean> {
+  for (let waited = 0; waited < 2_000; waited += 5) {
+    if (ready()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  return ready();
+}
+
 describe('errors and validation', () => {
   it('validates the body by the contract and answers with the field', async () => {
     const ok = await call('/api/v1/t/echo', { method: 'POST', body: JSON.stringify({ name: 'dozor' }) });
@@ -553,6 +585,28 @@ describe('errors and validation', () => {
     expect(line).toContain('request.failed');
     expect(line).toContain('t.throws');
     expect(line).not.toContain('hunter2');
+  });
+
+  it('a 4xx status thrown inside a handler (an upstream 401) is a logged 500, not unauthenticated; http-errors with expose stay (F1)', async () => {
+    for (const kind of ['status', 'statusCode']) {
+      logged.length = 0;
+      const answer = await call(`/api/v1/t/upstream?kind=${kind}`);
+      expect(answer.status, kind).toBe(500);
+      expect(errorOf(answer.body), kind).toEqual({ code: 'internal', message: 'internal error' });
+      expect(logged.join('\n'), kind).toContain('request.failed');
+      expect(logged.join('\n'), kind).not.toContain('hunter2');
+    }
+    const exposed = await call('/api/v1/t/upstream?kind=exposed');
+    expect(exposed.status).toBe(401);
+    expect(errorOf(exposed.body).code).toBe('unauthenticated');
+  });
+
+  it('before routing (Express itself), a 4xx status is the client error it says', () => {
+    expect(clientErrorBeforeRouting(Object.assign(new Error('x'), { status: 401 }))).toMatchObject({ code: 'unauthenticated', status: 401 });
+    expect(clientErrorBeforeRouting({ statusCode: 400 })).toMatchObject({ code: 'validation_failed', status: 400 });
+    expect(clientErrorBeforeRouting(new Error('no status'))).toBeNull();
+    expect(clientErrorBeforeRouting({ status: 503 })).toBeNull();
+    expect(clientErrorBeforeRouting(Object.assign(new URIError('bad path'), { status: 400 }))).toBeNull();
   });
 });
 
@@ -636,17 +690,33 @@ describe('answers: status, headers, broken input', () => {
 
   it('a client that goes away mid-body leaves no 500 and no error log', async () => {
     logged.length = 0;
-    await new Promise<void>((resolve) => {
-      const url = new URL(`${base}/api/v1/t/echo`);
-      const request = httpRequest({ host: url.hostname, port: url.port, path: url.pathname, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': '1000' } });
-      request.on('error', () => resolve());
-      request.write('{"name":');
-      setTimeout(() => {
-        request.destroy();
-        resolve();
-      }, 50);
-    });
+    // The request on the server side: the abort must come while readJsonBody reads it (bodyParser is off, nothing else reads a body).
+    let seen: IncomingMessage | undefined;
+    const server = app.getHttpServer() as Server;
+    const capture = (request: IncomingMessage): void => {
+      if (request.headers['x-test-abort'] === '1') seen = request;
+    };
+    server.prependListener('request', capture);
+    let readBeforeAbort = false;
+    try {
+      await new Promise<void>((resolve) => {
+        const url = new URL(`${base}/api/v1/t/echo`);
+        const headers = { 'content-type': 'application/json', 'content-length': '1000', 'x-test-abort': '1' };
+        const request = httpRequest({ host: url.hostname, port: url.port, path: url.pathname, method: 'POST', headers });
+        request.on('error', () => resolve());
+        request.write('{"name":');
+        void until(() => seen?.readableDidRead === true).then((read) => {
+          readBeforeAbort = read;
+          request.destroy();
+          resolve();
+        });
+      });
+    } finally {
+      server.removeListener('request', capture);
+    }
+    expect(readBeforeAbort).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(seen?.readableAborted).toBe(true);
     expect(logged.filter((line) => line.includes('request.failed'))).toEqual([]);
   });
 });
@@ -711,10 +781,15 @@ describe('scopes of the request', () => {
     expect(scopeLog).toEqual(['open tenant', 'rollback tenant']);
   });
 
-  it('a public route whose writing scope rolled back runs no afterCommit callback, even when the handler swallowed the error', async () => {
+  it('a public route whose writing scope rolled back cannot answer success, even when the handler swallowed the error (m3)', async () => {
     scopeLog.length = 0;
-    expect((await call('/api/v1/t/signup', { method: 'POST', body: JSON.stringify({ audit: true, swallow: true }) })).status).toBe(201);
+    logged.length = 0;
+    const answer = await call('/api/v1/t/signup', { method: 'POST', body: JSON.stringify({ audit: true, swallow: true }) });
+    expect(answer.status).toBe(500);
+    expect(errorOf(answer.body).code).toBe('internal');
+    // Rolled back, no afterCommit callback, and the fault is logged.
     expect(scopeLog).toEqual(['open tenant', 'rollback tenant']);
+    expect(logged.join('\n')).toContain('request.failed');
   });
 
   it('afterCommit runs after the COMMIT of the tenant scope; a rollback (error, answer off the contract) runs nothing', async () => {
@@ -1044,6 +1119,33 @@ describe('start-up checks', () => {
     expect(() => collectRoutes([{ name: 'plain-derived', module: PlainDerivedModule }])).toThrow(/@Route/);
   });
 
+  it('reads handlers by their property descriptors through the prototype chain; a getter never runs at start (m4)', () => {
+    let calls = 0;
+    const getterRoute = defineEndpoint({ ...NONE, id: 't.getter', method: 'GET', path: '/api/v1/t/getter', auth: PUBLIC, response: z.object({}), summary: 'g' });
+    class Base {
+      get inherited(): unknown {
+        calls += 1;
+        throw new Error('a getter ran at start');
+      }
+    }
+    @Controller()
+    class WithGetters extends Base {
+      get own(): unknown {
+        calls += 1;
+        throw new Error('a getter ran at start');
+      }
+
+      @Route(getterRoute)
+      get(): unknown {
+        return {};
+      }
+    }
+    @Module({ controllers: [WithGetters] })
+    class WithGettersModule {}
+    expect(collectRoutes([{ name: 'getters', module: WithGettersModule }]).map((route) => route.endpoint.id)).toEqual(['t.getter']);
+    expect(calls).toBe(0);
+  });
+
   it('refuses newOrg on a company route', () => {
     const company = defineEndpoint({ ...NONE, id: 't.co', method: 'POST', path: '/api/v1/t/co', auth: USER, minRole: 'admin', response: z.object({}), summary: 'c' });
     @Controller()
@@ -1152,6 +1254,168 @@ describe('rate limit', () => {
       expect(ErrorResponse.parse(await last?.json()).error.code).toBe('rate_limited');
     } finally {
       await limited.close();
+    }
+  });
+});
+
+/** A route of an account that waits until the test opens `slowGate`. */
+const slow = defineEndpoint({ ...NONE, id: 't.slow', minRole: 'user', method: 'GET', path: '/api/v1/t/slow', auth: USER, response: z.object({ ok: z.literal(true) }), summary: 'slow' });
+let slowEntered = 0;
+let openSlow: () => void = () => undefined;
+let slowGate: Promise<void> = Promise.resolve();
+
+@Controller()
+class SlowController {
+  @Route(slow)
+  async slow(): Promise<unknown> {
+    slowEntered += 1;
+    await slowGate;
+    return { ok: true };
+  }
+}
+@Module({ controllers: [SlowController] })
+class SlowModule {}
+
+describe('requests of one caller at once (T-146, Q-72)', () => {
+  it('a caller at its cap gets 429 before a scope is opened; another caller passes; the slots come back when requests end', async () => {
+    const capped = await createApi({
+      database: fakeDatabase({}, []),
+      keyring,
+      logger,
+      modules: [testModule, { name: 'slow', module: SlowModule }],
+      limits: { address: { limit: 1000, windowMs: 60_000 }, caller: { limit: 1000, windowMs: 60_000 }, inFlight: 2 },
+    });
+    await capped.listen(0, '127.0.0.1');
+    const url = (await capped.getUrl()).replace('[::1]', '127.0.0.1');
+    slowEntered = 0;
+    slowGate = new Promise<void>((resolve) => {
+      openSlow = resolve;
+    });
+    const get = (user: string): Promise<Response> => fetch(`${url}/api/v1/t/slow`, { headers: { 'x-test-user': user } });
+    try {
+      scopeLog.length = 0;
+      const running = [get(USER_ID), get(USER_ID)];
+      expect(await until(() => slowEntered === 2)).toBe(true);
+      const third = await get(USER_ID);
+      expect(third.status).toBe(429);
+      expect(third.headers.get('retry-after')).toBe('1');
+      expect(ErrorResponse.parse(await third.json()).error.code).toBe('rate_limited');
+      // The refused request never took a connection: two scopes were opened, not three.
+      expect(scopeLog.filter((line) => line === 'open user')).toHaveLength(2);
+      const other = get(VIEWER);
+      expect(await until(() => slowEntered === 3)).toBe(true);
+      openSlow();
+      expect((await Promise.all([...running, other])).map((answer) => answer.status)).toEqual([200, 200, 200]);
+      // Released, also after an error: the same caller may run two at once again.
+      expect((await fetch(`${url}/api/v1/t/items/not-a-uuid`, { method: 'PATCH', headers: { 'x-test-user': USER_ID } })).status).toBe(400);
+      expect((await Promise.all([get(USER_ID), get(USER_ID)])).map((answer) => answer.status)).toEqual([200, 200]);
+    } finally {
+      openSlow();
+      await capped.close();
+    }
+  });
+});
+
+describe('TRUSTED_PROXIES: X-Forwarded-For only from the listed proxies (T-146)', () => {
+  /** Statuses of three requests, each from the forwarded address given, to an API with an address limit of 2. */
+  const threeFrom = async (trustedProxies: readonly string[] | undefined, forwarded: readonly string[]): Promise<number[]> => {
+    const api = await createApi({
+      database: fakeDatabase({}, []),
+      keyring,
+      logger,
+      modules: [testModule],
+      limits: { address: { limit: 2, windowMs: 60_000 }, caller: { limit: 1000, windowMs: 60_000 } },
+      ...(trustedProxies === undefined ? {} : { trustedProxies }),
+    });
+    await api.listen(0, '127.0.0.1');
+    const url = (await api.getUrl()).replace('[::1]', '127.0.0.1');
+    try {
+      const statuses: number[] = [];
+      for (const address of forwarded) statuses.push((await fetch(`${url}/api/v1/nowhere`, { headers: { 'x-forwarded-for': address } })).status);
+      return statuses;
+    } finally {
+      await api.close();
+    }
+  };
+  const distinct = ['198.51.100.1', '198.51.100.2', '198.51.100.3'];
+
+  it('from a listed proxy, each forwarded client has its own address bucket', async () => {
+    expect(await threeFrom(['127.0.0.1'], distinct)).toEqual([404, 404, 404]);
+    expect(await threeFrom(['127.0.0.0/8', '10.0.0.1'], ['198.51.100.9', '198.51.100.9', '198.51.100.9'])).toEqual([404, 404, 429]);
+    // A client cannot pick its bucket by adding addresses on the left: the nearest address not of a proxy counts.
+    expect(await threeFrom(['127.0.0.1'], ['203.0.113.1, 198.51.100.9', '203.0.113.2, 198.51.100.9', '203.0.113.3, 198.51.100.9'])).toEqual([404, 404, 429]);
+  });
+
+  it('without the setting, or from an address that is not listed, X-Forwarded-For is ignored', async () => {
+    expect(await threeFrom(undefined, distinct)).toEqual([404, 404, 429]);
+    expect(await threeFrom([], distinct)).toEqual([404, 404, 429]);
+    expect(await threeFrom(['10.0.0.0/8'], distinct)).toEqual([404, 404, 429]);
+  });
+});
+
+describe('optional settings of the process (T-146)', () => {
+  const KEY = `k1:active:${randomBytes(32).toString('base64')}`;
+  const REMOTE = 'postgresql://dozor_app:s3cret-pw@db.internal:5432/dozor';
+  const LOCAL = 'postgresql://dozor_app:s3cret-pw@127.0.0.1:54329/dozor_t251';
+  const messageOf = (env: Record<string, string>): string => {
+    try {
+      loadConfig(env);
+    } catch (error) {
+      return error instanceof ConfigError ? error.message : 'not a ConfigError';
+    }
+    return '';
+  };
+
+  it('DATABASE_CA_FILE: the authority of a remote database, the certificate still verified; refused for a local one or a wrong file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dozor-ca-'));
+    try {
+      const pem = '-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUQ2E=\n-----END CERTIFICATE-----\n';
+      const caFile = join(dir, 'ca.pem');
+      writeFileSync(caFile, pem);
+      const notPem = join(dir, 'secret.txt');
+      writeFileSync(notPem, 'password=hunter2');
+      expect(loadConfig({ DATABASE_URL: REMOTE, ENCRYPTION_KEY: KEY, DATABASE_CA_FILE: caFile }).database.tls).toEqual({ ca: pem });
+      // Unset or empty: the authorities of Node for a remote database, no TLS for a local one (as before).
+      expect(loadConfig({ DATABASE_URL: REMOTE, ENCRYPTION_KEY: KEY, DATABASE_CA_FILE: '' }).database.tls).toEqual({});
+      expect(loadConfig({ DATABASE_URL: LOCAL, ENCRYPTION_KEY: KEY }).database.tls).toBe(false);
+      expect(messageOf({ DATABASE_URL: LOCAL, ENCRYPTION_KEY: KEY, DATABASE_CA_FILE: caFile })).toMatch(/^DATABASE_CA_FILE: only for a remote database/);
+      for (const file of [notPem, join(dir, 'missing.pem'), dir]) {
+        const message = messageOf({ DATABASE_URL: REMOTE, ENCRYPTION_KEY: KEY, DATABASE_CA_FILE: file });
+        expect(message, file).toMatch(/^DATABASE_CA_FILE: /);
+        expect(message).not.toContain('hunter2');
+        expect(message).not.toContain(dir);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('TRUSTED_PROXIES and the limits: optional, validated, the message names the variable and never the value', () => {
+    const base = { DATABASE_URL: LOCAL, ENCRYPTION_KEY: KEY };
+    expect(loadConfig(base)).toMatchObject({
+      trustedProxies: [],
+      limits: { address: { limit: 1200, windowMs: 60_000 }, caller: { limit: 600, windowMs: 60_000 }, inFlight: 6 },
+    });
+    expect(loadConfig({ ...base, TRUSTED_PROXIES: ' 10.0.0.1, 192.168.0.0/16 ,::1, fd00::/8,loopback' }).trustedProxies).toEqual([
+      '10.0.0.1',
+      '192.168.0.0/16',
+      '::1',
+      'fd00::/8',
+      'loopback',
+    ]);
+    const limits = loadConfig({ ...base, RATE_LIMIT_ADDRESS_PER_MINUTE: '3000', RATE_LIMIT_CALLER_PER_MINUTE: '100', CALLER_MAX_IN_FLIGHT: '3' }).limits;
+    expect(limits).toEqual({ address: { limit: 3000, windowMs: 60_000 }, caller: { limit: 100, windowMs: 60_000 }, inFlight: 3 });
+    for (const [name, value] of [
+      ['TRUSTED_PROXIES', 'proxy.s3cret.example'],
+      ['TRUSTED_PROXIES', '10.0.0.1/33'],
+      ['TRUSTED_PROXIES', '10.0.0.1,'],
+      ['CALLER_MAX_IN_FLIGHT', '0'],
+      ['CALLER_MAX_IN_FLIGHT', 's3cret'],
+      ['RATE_LIMIT_CALLER_PER_MINUTE', '-1'],
+    ] as const) {
+      const message = messageOf({ ...base, [name]: value });
+      expect(message, `${name}=${value}`).toMatch(new RegExp(`^${name}: `));
+      expect(message).not.toContain('s3cret');
     }
   });
 });

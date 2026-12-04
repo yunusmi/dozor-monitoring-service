@@ -118,12 +118,36 @@ function fromStatus(status: number): ApiError {
   return new ApiError('internal', 'internal error');
 }
 
-/** An error of Express or Node with a 4xx `status`/`statusCode` (http-errors); null for anything else. */
-function clientErrorOf(error: unknown): ApiError | null {
+/** The 4xx `status`/`statusCode` of a thrown object, or null. */
+function clientStatusOf(error: unknown): number | null {
   if (typeof error !== 'object' || error === null) return null;
   const status: unknown = Reflect.get(error, 'status') ?? Reflect.get(error, 'statusCode');
-  if (typeof status !== 'number' || status < 400 || status > 499) return null;
+  return typeof status === 'number' && status >= 400 && status <= 499 ? status : null;
+}
+
+function fromClientStatus(status: number): ApiError {
   return status === 400 ? new ApiError('validation_failed', 'the request is not valid') : fromStatus(status);
+}
+
+/**
+ * A client error of Express or Node: http-errors with `expose === true` (made for the client, like the 400 of a broken path). Anything
+ * else with a 4xx status may come from an upstream call inside a handler (a 401 of another service is not the caller's sign-in): null,
+ * so it is a fault of the server, logged and answered 500.
+ */
+function clientErrorOf(error: unknown): ApiError | null {
+  const status = clientStatusOf(error);
+  if (status === null || Reflect.get(error as object, 'expose') !== true) return null;
+  return fromClientStatus(status);
+}
+
+/**
+ * Before routing (Express itself failed, no handler ran yet), any 4xx `status`/`statusCode` is the client's: the error as an ApiError,
+ * or null for anything else. Only the error filter calls it, and only for a request without a chosen route.
+ */
+export function clientErrorBeforeRouting(error: unknown): ApiError | null {
+  if (error instanceof ApiError || error instanceof HttpException || error instanceof URIError) return null;
+  const status = clientStatusOf(error);
+  return status === null ? null : fromClientStatus(status);
 }
 
 export interface MappedError {

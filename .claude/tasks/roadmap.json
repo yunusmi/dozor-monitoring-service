@@ -519,6 +519,21 @@
       "id": "Q-93",
       "status": "open",
       "text": "Heartbeat flapping: the contract says heartbeat checks have no flapping window, but the API stores flap 2 of 3 for them, so two missed fires out of three open an incident (T-191). Should a heartbeat open on the first missed fire (1 of 1), or keep the stored window? Related to Q-35."
+    },
+    {
+      "id": "Q-94",
+      "status": "open",
+      "text": "Agent unavailable incident (T-070): severity (interim warning), which escalation policy pages it (interim the admins copy, like Q-40), one incident per environment (the schema unique index is agent+environment), and the maximum age of a result buffered by the agent (interim 24 h)."
+    },
+    {
+      "id": "Q-95",
+      "status": "open",
+      "text": "secrets.deliver for agents (T-071 review C, T-070): may the cloud send secret values to an agent so agent checks can use passwords/tokens? Interim off: every agent check with a secret ends secret_missing (no_data, never pages)."
+    },
+    {
+      "id": "Q-96",
+      "status": "open",
+      "text": "Outgoing HTTPS proxy for the agent (T-071 review D): should the agent support HTTPS_PROXY for its WSS connection to Dozor (and for checks)? Not implemented."
     }
   ],
   "tasks": [
@@ -2611,7 +2626,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "agent receives only its checks and secrets",
         "60 s offline gives one incident and no_data",
@@ -7561,6 +7576,114 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T21:12:41.576Z"
+    },
+    {
+      "id": "T-215",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent results reach the incident engine (found during T-070): the API hands each agent result to the worker over a durable RabbitMQ queue with publisher confirms (pong after confirm); the worker writer de-duplicates on (check, env, agent, at) and calls afterResult in the result transaction",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-070",
+        "T-191"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/**",
+        "apps/worker/src/results/**",
+        "apps/worker/src/jobs/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an agent result that fails opens an incident like a cloud result",
+        "a pong still means durable (confirmed) storage",
+        "a redelivered result is stored once",
+        "broker outage: the agent is not ponged and resends",
+        "integration test API -> broker -> worker -> incident"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-216",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent offline detection survives an API crash (found during T-070): a worker sweep as dozor_system finds agents whose last_seen_at is older than 60 s but still online and runs the offline decision (incident per environment, no_data)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-070"
+      ],
+      "owns": [
+        "apps/worker/src/agents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an agent held by a crashed API process goes offline within about 90 s with one incident per environment",
+        "no double incident when the API and the sweep both judge",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-217",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent protocol follow-ups (found during T-070): contracts invariant test that every ServerToAgent key is an identifier (<= 64 chars, <= 64 keys per object); document the agent name resolution difference (getaddrinfo for data checks vs c-ares for http/ssl/tcp)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-070"
+      ],
+      "owns": [
+        "packages/contracts/src/protocols.test.ts",
+        "infra/agent/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the invariant test fails on a sample with a non-identifier key",
+        "the README states which checks read the hosts file and search domains"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-218",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agents module follow-ups (found during T-070): store discover.result, check.run_now, close open offline incidents when an agent is deleted, pin the Nest WS adapter JSON.parse bypass with a test",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-070"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each item tested",
+        "deleting an agent resolves its offline incidents with a recovery or cancel event per core"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

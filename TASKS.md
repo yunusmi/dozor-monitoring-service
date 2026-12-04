@@ -128,6 +128,10 @@
 | T-212 | Notification payload carries the decision instant and plan base (found during the T-051 review): the resolver resolves on-call at the decision at, not at the outbox created_at | backend | T-051, T-052 | ⬜ TODO |  |  |
 | T-213 | Unverified domain limits on services changes and domain removal (found during T-199): a base_url moved to an unconfirmed host, an environment enabled or a check scope widened, or a confirmed domain d… | backend | T-199, T-200 | ⬜ TODO |  |  |
 | T-214 | Web contracts boundary red on main (found while checking T-162): features/analytics/source.ts and features/slo/SloDialog.tsx import @dozor/contracts directly since T-153; route them through features/… | frontend | T-153 | 🟡 IN_PROGRESS |  |  |
+| T-215 | Agent results reach the incident engine (found during T-070): the API hands each agent result to the worker over a durable RabbitMQ queue with publisher confirms (pong after confirm); the worker writ… | backend | T-070, T-191 | ⬜ TODO |  |  |
+| T-216 | Agent offline detection survives an API crash (found during T-070): a worker sweep as dozor_system finds agents whose last_seen_at is older than 60 s but still online and runs the offline decision (i… | backend | T-070 | ⬜ TODO |  |  |
+| T-217 | Agent protocol follow-ups (found during T-070): contracts invariant test that every ServerToAgent key is an identifier (<= 64 chars, <= 64 keys per object); document the agent name resolution differe… | backend | T-070 | ⬜ TODO |  |  |
+| T-218 | Agents module follow-ups (found during T-070): store discover.result, check.run_now, close open offline incidents when an agent is deleted, pin the Nest WS adapter JSON.parse bypass with a test | backend | T-070 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -199,7 +203,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | 🟡 IN_PROGRESS |  |  |
+| T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | 🔍 IN_REVIEW |  |  |
 | T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028, T-034, T-072, T-073 | ⚙️ CONFIGURED | merged; on main 86 agent tests green, tsc clean, build and --help ok (orchestrator); main gate GREEN before the merge |  |
 | T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | ⚙️ CONFIGURED | correction (review of T-018): the merged version still has B1, a queue list of 256 KiB blocks the event loop for 0.9 s; fixed in T-018 before any use |  |
 | T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | ⚙️ CONFIGURED | clean run at 5834522 with free space: 1768 tests, gate GREEN 43 of 43, 0 cached; merged 6d42a74; on main lint, typecheck and 2037 tests of @dozor/checkers green (with T-018) |  |
@@ -335,3 +339,6 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-91** An escalation step targets a user who has left the company: skip silently, page nobody for that step, or fall back to the company admins? Interim (T-051): explicit nobody for that target, listed as departed.
 - **Q-92** Should people paged by an escalation policy who cannot see the incident environment (limited members, Q-51) be filtered out? Interim (T-051): only the admin fallback is filtered by environment scope.
 - **Q-93** Heartbeat flapping: the contract says heartbeat checks have no flapping window, but the API stores flap 2 of 3 for them, so two missed fires out of three open an incident (T-191). Should a heartbeat open on the first missed fire (1 of 1), or keep the stored window? Related to Q-35.
+- **Q-94** Agent unavailable incident (T-070): severity (interim warning), which escalation policy pages it (interim the admins copy, like Q-40), one incident per environment (the schema unique index is agent+environment), and the maximum age of a result buffered by the agent (interim 24 h).
+- **Q-95** secrets.deliver for agents (T-071 review C, T-070): may the cloud send secret values to an agent so agent checks can use passwords/tokens? Interim off: every agent check with a secret ends secret_missing (no_data, never pages).
+- **Q-96** Outgoing HTTPS proxy for the agent (T-071 review D): should the agent support HTTPS_PROXY for its WSS connection to Dozor (and for checks)? Not implemented.

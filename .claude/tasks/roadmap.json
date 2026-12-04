@@ -4496,13 +4496,15 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "axe contrast passes for Button ghost and primary, Tag outline and Card kicker in the light theme (WCAG AA 4.5:1 for text)",
         "the axe region finding at 390 px traced and fixed in the kit or reported with the owner",
         "kit tests and visual checks green"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (af8b54cb4162cfe06) at c67f3ae; merged 2b543dc; ui on main lint/typecheck OK, 560/560"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

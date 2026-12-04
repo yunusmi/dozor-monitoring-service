@@ -1,0 +1,272 @@
+// Everything the gateway reads and writes, each call in ONE tenant scope of the agent's company (dozor_app, RLS): an agent never reads
+// a row of another company, and every statement names the agent, so it never reads the checks or secrets of another agent.
+import { CHECK_KINDS } from '@dozor/contracts/common';
+import { AgentCheck, MAX_AGENT_CHECKS } from '@dozor/contracts/agent-protocol';
+import { nextRunAt } from '@dozor/core/checks';
+import { parseToken, verifyToken } from '@dozor/crypto/tokens';
+import { findAgentByHash, type JsonObject } from '@dozor/database/models/core';
+import { insertResults } from '@dozor/database/models/ops';
+import type { ApiDatabase } from '../../app/index.ts';
+import { hasOnlyIdentifierKeys } from './bounded-json.ts';
+import { closeOnline, markOffline, type OfflineReport, type Query } from './incidents.ts';
+import type { AgentParams } from './params.ts';
+import { agentLocation, readResult, type ResultMessage, roundOf } from './results.ts';
+
+export interface AgentPrincipal {
+  readonly agentId: string;
+  readonly orgId: string;
+}
+
+/**
+ * The incident engine as the result writer of the worker calls it (apps/worker/src/incidents/engine.ts IncidentEngine.afterResult): in
+ * the transaction of the stored result, with the check's due row locked. DESIGN QUESTION (T-070 report): the engine lives in
+ * apps/worker and the API cannot import it; until it moves to a package, the module is built with `engine: null` and agent results are
+ * stored without rounds or incidents.
+ */
+export interface ResultEngine {
+  afterResult(scope: { readonly query: Query; readonly orgId: string }, result: { readonly checkId: string; readonly envId: string; readonly roundAt: number }, now: number): Promise<unknown>;
+}
+
+export type WriteOutcome =
+  | 'written'
+  /** The same run (check, environment, agent, `at`) is stored already: a result sent again after a lost acknowledgement. */
+  | 'duplicate'
+  /** Another run of the same round is stored already: this one is kept outside the round (round_at NULL), the engine is not asked. */
+  | 'extra_run'
+  /** Not a check of this agent in this environment (any more): dropped. */
+  | 'not_assigned'
+  | 'at_in_future'
+  | 'too_old';
+
+/** The table bounds the jsonb text (65,536 bytes, with a space after every colon and comma): the compact JSON stays below this. */
+const MAX_PAYLOAD_BYTES = 40_000;
+const RESULT_LOOKBACK_MS = 5 * 60_000;
+/** The agent refuses a server message larger than this (apps/agent MAX_SERVER_MESSAGE_BYTES). */
+export const MAX_SYNC_BYTES = 16 * 1024 * 1024;
+
+const str = (value: unknown): string => (typeof value === 'string' ? value : '');
+const KNOWN_KINDS: ReadonlySet<string> = new Set(CHECK_KINDS);
+
+export interface ConfigSyncMessage {
+  readonly type: 'config.sync';
+  readonly checks: unknown[];
+  readonly secrets_needed: { readonly name: string; readonly env_id: string | null }[];
+}
+
+export interface BuiltSync {
+  readonly message: ConfigSyncMessage;
+  /** Checks of the agent left out: their config does not pass the contract or has keys the agent's parser refuses. */
+  readonly skipped: number;
+}
+
+/** Every `{secret: name}` in a config, at any depth (contracts SecretRef). */
+export function secretNames(config: unknown, out: Set<string> = new Set(), depth = 0): Set<string> {
+  if (depth > 32 || typeof config !== 'object' || config === null) return out;
+  if (Array.isArray(config)) {
+    for (const item of config) secretNames(item, out, depth + 1);
+    return out;
+  }
+  for (const [key, value] of Object.entries(config)) {
+    if (key === 'secret' && typeof value === 'string') out.add(value);
+    else secretNames(value, out, depth + 1);
+  }
+  return out;
+}
+
+export interface AssignedRow {
+  readonly checkId: string;
+  readonly kind: string;
+  readonly config: unknown;
+  readonly intervalS: number;
+  readonly timeoutMs: number;
+  readonly envId: string;
+  readonly baseUrl: string | null;
+}
+
+/** config.sync of the rows of ONE agent (pure): grouped by check, each check checked by the contract and by the agent's key rule. */
+export function buildConfigSync(rows: readonly AssignedRow[]): BuiltSync {
+  const byCheck = new Map<string, AssignedRow[]>();
+  for (const row of rows) byCheck.set(row.checkId, [...(byCheck.get(row.checkId) ?? []), row]);
+  const checks: unknown[] = [];
+  const needed = new Map<string, { name: string; env_id: string | null }>();
+  let skipped = 0;
+  for (const [checkId, envRows] of [...byCheck].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const first = envRows[0];
+    if (first === undefined) continue;
+    const envIds = [...new Set(envRows.map((row) => row.envId))].sort();
+    const candidate = {
+      id: checkId,
+      kind: first.kind,
+      config: first.config,
+      env_ids: envIds,
+      targets: envIds.map((envId) => ({ env_id: envId, base_url: envRows.find((row) => row.envId === envId)?.baseUrl ?? null })),
+      interval_s: first.intervalS,
+      timeout_ms: first.timeoutMs,
+    };
+    const parsed = AgentCheck.safeParse(candidate);
+    if (!KNOWN_KINDS.has(first.kind) || !parsed.success || !hasOnlyIdentifierKeys(parsed.data) || checks.length >= MAX_AGENT_CHECKS) {
+      skipped += 1;
+      continue;
+    }
+    checks.push(parsed.data);
+    for (const name of [...secretNames(parsed.data.config)].sort()) {
+      needed.set(`\u0000${name}`, { name, env_id: null });
+      for (const envId of envIds) needed.set(`${envId}\u0000${name}`, { name, env_id: envId });
+    }
+  }
+  return { message: { type: 'config.sync', checks, secrets_needed: [...needed.values()].slice(0, 5000) }, skipped };
+}
+
+const ASSIGNED_SQL = `SELECT c.id, c.kind, c.config, c.interval_s, c.timeout_ms, se.env_id, se.base_url
+  FROM checks c
+  JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.enabled
+  JOIN environments e ON e.org_id = se.org_id AND e.id = se.env_id AND e.archived_at IS NULL
+  WHERE c.org_id = $1 AND c.kind <> 'heartbeat' AND $2 = ANY (c.run_from) AND se.env_id = ANY ($3::uuid[])
+    AND (c.env_ids IS NULL OR se.env_id = ANY (c.env_ids))`;
+
+export class AgentStore {
+  constructor(
+    private readonly db: ApiDatabase,
+    private readonly params: AgentParams,
+    private readonly engine: ResultEngine | null,
+  ) {}
+
+  /**
+   * The agent of an `Authorization: Bearer dz_agent_...` header, or null. Form and checksum first (no query), then the row by the
+   * SHA-256 of the token (only the hash is stored), then the stored hash compared in constant time.
+   */
+  async authenticate(authorization: string | undefined): Promise<AgentPrincipal | null> {
+    if (typeof authorization !== 'string' || !authorization.startsWith('Bearer ') || authorization.length > 100) return null;
+    const token = authorization.slice('Bearer '.length);
+    const parsed = parseToken(token, 'agent');
+    if (parsed === null) return null;
+    const hit = await findAgentByHash(this.db, parsed.hash);
+    if (hit === null) return null;
+    return this.db.tenant(hit.orgId, async ({ models, transaction }) => {
+      const row = await models.Agent.findOne({ where: { id: hit.agentId }, attributes: ['id', 'tokenHash'], transaction });
+      return row !== null && verifyToken(token, 'agent', row.tokenHash) ? { agentId: row.id, orgId: hit.orgId } : null;
+    });
+  }
+
+  /** A connection was accepted: online, seen now, its address; its offline incidents close (core decideAgentOnline). */
+  async connected(agent: AgentPrincipal, ip: string | null, now: number): Promise<{ readonly wasOffline: boolean; readonly closed: number } | null> {
+    return this.db.tenant(agent.orgId, async ({ query }) => {
+      const [row] = await query('SELECT status FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [agent.orgId, agent.agentId]);
+      if (row === undefined) return null;
+      await query("UPDATE agents SET status = 'online', last_seen_at = $3, ip = $4::inet WHERE org_id = $1 AND id = $2", [agent.orgId, agent.agentId, new Date(now), ip]);
+      const closed = await closeOnline(query, agent.orgId, agent.agentId, now, now, this.params);
+      return { wasOffline: row['status'] !== 'online', closed };
+    });
+  }
+
+  /** hello / heartbeat: seen now (never moved back), and the version of hello. False: the agent is gone (removed). */
+  async seen(agent: AgentPrincipal, now: number, version?: string): Promise<boolean> {
+    return this.db.tenant(agent.orgId, async ({ query }) => {
+      const rows = await query(
+        `UPDATE agents SET last_seen_at = greatest(coalesce(last_seen_at, $3), $3), status = 'online', version = coalesce($4, version)
+          WHERE org_id = $1 AND id = $2 RETURNING 1 AS seen`,
+        [agent.orgId, agent.agentId, new Date(now), version ?? null],
+      );
+      return rows.length > 0;
+    });
+  }
+
+  /** The config.sync of this agent: its checks in its environments, null when the agent is gone. */
+  async configSync(agent: AgentPrincipal): Promise<BuiltSync | null> {
+    return this.db.tenant(agent.orgId, async ({ query }) => {
+      const [row] = await query('SELECT env_ids FROM agents WHERE org_id = $1 AND id = $2', [agent.orgId, agent.agentId]);
+      if (row === undefined) return null;
+      const envIds = (Array.isArray(row['env_ids']) ? row['env_ids'] : []).map(str);
+      const rows = await query(ASSIGNED_SQL, [agent.orgId, agentLocation(agent.agentId), envIds]);
+      return buildConfigSync(
+        rows.map((r) => ({
+          checkId: str(r['id']),
+          kind: str(r['kind']),
+          config: r['config'],
+          intervalS: Number(r['interval_s']),
+          timeoutMs: Number(r['timeout_ms']),
+          envId: str(r['env_id']),
+          baseUrl: typeof r['base_url'] === 'string' ? r['base_url'] : null,
+        })),
+      );
+    });
+  }
+
+  /**
+   * One result, once: in one transaction the assignment is checked (a check of this agent, in an environment of the agent and of the
+   * check), the due row of the check locked (writers of one check wait for each other, as in the worker), a duplicate refused on
+   * (check_id, env_id, location, at), the row inserted and the engine run on it. An engine error rolls the result back with it.
+   */
+  async writeResult(agent: AgentPrincipal, message: ResultMessage, receivedAt: number, droppedKeys: number): Promise<WriteOutcome> {
+    const reading = readResult(message, receivedAt, { maxSkewMs: this.params.maxSkewMs, maxAgeMs: this.params.maxResultAgeMs });
+    if (!reading.ok) return reading.reason;
+    const result = reading.result;
+    const checkId = message.check_id.toLowerCase();
+    const envId = message.env_id.toLowerCase();
+    const location = agentLocation(agent.agentId);
+    return this.db.tenant(agent.orgId, async ({ query }): Promise<WriteOutcome> => {
+      const [check] = await query(
+        `SELECT c.interval_s FROM checks c
+           JOIN agents a ON a.org_id = c.org_id AND a.id = $3
+           JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.env_id = $4 AND se.enabled
+           JOIN environments e ON e.org_id = se.org_id AND e.id = se.env_id AND e.archived_at IS NULL
+          WHERE c.org_id = $1 AND c.id = $2 AND c.kind <> 'heartbeat' AND $5 = ANY (c.run_from) AND $4 = ANY (a.env_ids)
+            AND (c.env_ids IS NULL OR $4 = ANY (c.env_ids))`,
+        [agent.orgId, checkId, agent.agentId, envId, location],
+      );
+      if (check === undefined) return 'not_assigned';
+      const intervalS = Number(check['interval_s']);
+      if (!(await this.lockDue(query, agent.orgId, checkId, intervalS, receivedAt))) return 'not_assigned';
+      const round = roundOf(checkId, intervalS, result.at);
+      const existing = await query(
+        `SELECT time FROM check_results_of_org WHERE check_id = $1 AND env_id = $2 AND location = $3 AND (time = $4 OR round_at = $5) AND time >= $6`,
+        [checkId, envId, location, new Date(result.at), new Date(round), new Date(round - RESULT_LOOKBACK_MS)],
+      );
+      if (existing.some((row) => row['time'] instanceof Date && row['time'].getTime() === result.at)) return 'duplicate';
+      const extra = existing.length > 0;
+      await insertResults(query, agent.orgId, [
+        {
+          time: new Date(result.at),
+          checkId,
+          envId,
+          location,
+          roundAt: extra ? null : new Date(round),
+          outcome: result.outcome,
+          latencyMs: result.latencyMs,
+          status: result.status,
+          error: result.error,
+          payload: payloadOf(message.payload, droppedKeys, result.atFromAgent),
+        },
+      ]);
+      if (extra) return 'extra_run';
+      await this.engine?.afterResult({ query, orgId: agent.orgId }, { checkId, envId, roundAt: round }, receivedAt);
+      return 'written';
+    });
+  }
+
+  /** The due row of the check, locked; a check the scheduler has not seeded yet gets its first due time (the scheduler's grid). */
+  private async lockDue(query: Query, orgId: string, checkId: string, intervalS: number, now: number): Promise<boolean> {
+    const lock = 'SELECT 1 AS found FROM check_due WHERE org_id = $1 AND check_id = $2 FOR NO KEY UPDATE';
+    if ((await query(lock, [orgId, checkId])).length > 0) return true;
+    await query('INSERT INTO check_due (org_id, check_id, due_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [orgId, checkId, new Date(nextRunAt(checkId, intervalS, now))]);
+    return (await query(lock, [orgId, checkId])).length > 0;
+  }
+
+  /** Called when the agent may have been silent too long; judged by the stored last_seen_at in the transaction. */
+  async markOffline(agent: AgentPrincipal, now: number): Promise<OfflineReport> {
+    return this.db.tenant(agent.orgId, ({ query }) => markOffline(query, agent.orgId, agent.agentId, now, this.params));
+  }
+}
+
+function payloadOf(payload: ResultMessage['payload'], droppedKeys: number, atFromAgent: boolean): JsonObject | null {
+  if (payload === null && droppedKeys === 0 && atFromAgent) return null;
+  // What the server changed, in the payload of the row: keys it could not keep, and a time it supplied itself.
+  const out: JsonObject = {
+    ...(payload ?? {}),
+    ...(droppedKeys > 0 ? { keys_dropped: droppedKeys } : {}),
+    ...(atFromAgent ? {} : { at_by_server: true }),
+  };
+  if (Buffer.byteLength(JSON.stringify(out), 'utf8') <= MAX_PAYLOAD_BYTES) return out;
+  const outcome = out['outcome'];
+  return { ...(outcome === undefined ? {} : { outcome }), details_dropped: true };
+}

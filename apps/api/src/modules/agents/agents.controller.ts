@@ -1,0 +1,92 @@
+// T3 agents: list, register (the token is answered once, only its SHA-256 is stored), remove. Who: `agents.list` is `view` (company
+// reach: a member limited to some environments is refused centrally), register and remove are `agents.manage` (admin).
+import { Controller, Inject } from '@nestjs/common';
+import { agentsCreate, agentsDelete, agentsList } from '@dozor/contracts/agents';
+import { issueToken } from '@dozor/crypto/tokens';
+import { ApiError, Ctx, FoundationError, type RequestContext, Route } from '../../app/index.ts';
+import { type AgentInstallSettings, installCommands } from './install.ts';
+import { AGENT_REGISTRY, type AgentRegistry } from './registry.ts';
+
+/** The contract lists at most this many agents, so a company has at most this many. */
+export const MAX_AGENTS = 1000;
+export const INSTALL_SETTINGS = Symbol('dozor.agents.install');
+
+const LISTED = ['id', 'name', 'version', 'envIds', 'lastSeenAt', 'ip', 'status'] as const;
+
+interface AgentRow {
+  readonly id: string;
+  readonly name: string;
+  readonly version: string | null;
+  readonly envIds: string[];
+  readonly lastSeenAt: Date | null;
+  readonly ip: string | null;
+  readonly status: 'online' | 'offline';
+}
+
+export function agentView(row: AgentRow) {
+  return {
+    id: row.id,
+    name: row.name,
+    version: row.version,
+    env_ids: [...row.envIds],
+    last_seen_at: row.lastSeenAt === null ? null : row.lastSeenAt.toISOString(),
+    ip: row.ip,
+    status: row.status,
+  };
+}
+
+const auditOf = (row: Pick<AgentRow, 'id' | 'name' | 'envIds'>) => ({ id: row.id, name: row.name, env_ids: [...row.envIds] });
+
+function tenantOf(ctx: RequestContext): NonNullable<RequestContext['tenant']> {
+  if (ctx.tenant === null) throw new FoundationError('a company route runs in a tenant scope');
+  return ctx.tenant;
+}
+
+@Controller()
+export class AgentsController {
+  constructor(
+    @Inject(INSTALL_SETTINGS) private readonly install: AgentInstallSettings,
+    @Inject(AGENT_REGISTRY) private readonly registry: AgentRegistry,
+  ) {}
+
+  @Route(agentsList)
+  async list(@Ctx() ctx: RequestContext<typeof agentsList>): Promise<unknown> {
+    const { models, transaction } = tenantOf(ctx);
+    const rows = await models.Agent.findAll({ attributes: [...LISTED], order: [['createdAt', 'DESC'], ['id', 'DESC']], limit: MAX_AGENTS, transaction });
+    return rows.map((row) => agentView(row));
+  }
+
+  @Route(agentsCreate)
+  async create(@Ctx() ctx: RequestContext<typeof agentsCreate>): Promise<unknown> {
+    const { models, transaction, orgId } = tenantOf(ctx);
+    // Creations of one company one after another (the count below); FOR NO KEY UPDATE, never FOR UPDATE (see tokens.controller.ts).
+    const org = await models.Org.findOne({ where: { id: orgId }, attributes: ['id', 'region'], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
+    if (org === null) throw new ApiError('not_found', 'no such company');
+    if ((await models.Agent.count({ transaction })) >= MAX_AGENTS) throw new ApiError('limit_reached', `a company has at most ${MAX_AGENTS} agents`);
+    const envIds = [...new Set(ctx.body.env_ids.map((id) => id.toLowerCase()))];
+    // The environments named, locked: none of them can be deleted (or archived) before the agent is stored.
+    const envs = await models.Environment.findAll({ where: { id: envIds }, attributes: ['id', 'archivedAt'], transaction, lock: transaction.LOCK.SHARE });
+    if (envs.length !== envIds.length || envs.some((env) => env.archivedAt !== null)) {
+      throw new ApiError('validation_failed', 'an environment does not exist', { field: 'env_ids' });
+    }
+    const issued = issueToken('agent');
+    const row = await models.Agent.create({ orgId, name: ctx.body.name, tokenHash: issued.hash, envIds }, { transaction });
+    const stored: AgentRow = { id: row.id, name: row.name, version: null, envIds, lastSeenAt: null, ip: null, status: 'offline' };
+    await ctx.audit.record({ objectType: 'agent', objectId: row.id, after: auditOf(stored) });
+    // The only answer with the token (storeResponse false in the contract).
+    return { agent: agentView(stored), token: issued.token.expose(), install: installCommands(org.region, ctx.body.name, this.install) };
+  }
+
+  @Route(agentsDelete)
+  async remove(@Ctx() ctx: RequestContext<typeof agentsDelete>): Promise<undefined> {
+    const { models, transaction } = tenantOf(ctx);
+    const row = await models.Agent.findOne({ where: { id: ctx.params.id }, attributes: ['id', 'name', 'envIds'], transaction, lock: transaction.LOCK.UPDATE });
+    if (row === null) throw new ApiError('not_found', 'no such agent');
+    await models.Agent.destroy({ where: { id: row.id }, transaction });
+    await ctx.audit.record({ objectType: 'agent', objectId: row.id, before: auditOf(row) });
+    // A live connection of the agent ends after the COMMIT (its token is gone with the row).
+    const agentId = row.id;
+    ctx.afterCommit(() => this.registry.disconnect(agentId, 'removed'));
+    return undefined;
+  }
+}

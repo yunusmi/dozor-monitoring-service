@@ -4,8 +4,9 @@
 // check_rounds, and it never reads what a check expects. The round is created by the incident engine in the transaction of the FIRST
 // result of the round (dozor_app, tenant scope), with the expected locations of the check at that moment and its deadline. A round in
 // which no location reported at all is never created: it would be blind, and a blind round takes no place in the flapping window.
-import { type ExpectedLocation, MAX_ROUND_SPAN_MS, type Round } from '@dozor/core/incidents';
+import { type ExpectedLocation, heartbeatRoundDeadline, MAX_ROUND_SPAN_MS, type Round } from '@dozor/core/incidents';
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
+import { HEARTBEAT_LOCATION } from '../checks/heartbeat/rules.ts';
 
 const CLOUD: ReadonlySet<string> = new Set(CLOUD_REGIONS);
 const AGENT = /^agent:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
@@ -29,6 +30,30 @@ export function expectedLocations(runFrom: readonly string[], offlineAgents: Rea
     }
   }
   return out;
+}
+
+/**
+ * Who is expected in a round of a heartbeat check: its one location `heartbeat` (the heartbeat sweep writes it). As an agent-like
+ * location: without clouds there is no quorum and the one location confirms (core quorum.ts), whatever min_locations says.
+ */
+export const HEARTBEAT_EXPECTED: readonly ExpectedLocation[] = Object.freeze([
+  Object.freeze({ location: HEARTBEAT_LOCATION, source: 'agent' as const, offline: false }),
+]);
+
+/** What a round of a check is created with; null: no valid round can be created (a heartbeat without a valid grace). */
+export interface RoundPlan {
+  readonly expected: readonly ExpectedLocation[];
+  readonly deadlineAt: number;
+}
+
+/**
+ * The round of a heartbeat check at fire `at`: deadline = fire + grace + settle + sweep margin (core heartbeatRoundDeadline), so the
+ * missed result of the sweep is judged before the round goes blind. Null for a grace that is missing or out of range.
+ */
+export function heartbeatRound(at: number, graceMin: number | null): RoundPlan | null {
+  if (graceMin === null) return null;
+  const deadlineAt = heartbeatRoundDeadline(at, graceMin);
+  return deadlineAt === null ? null : { expected: HEARTBEAT_EXPECTED, deadlineAt };
 }
 
 /**

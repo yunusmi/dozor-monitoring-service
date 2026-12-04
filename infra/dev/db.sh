@@ -3,10 +3,11 @@
 #   sh infra/dev/db.sh create <slot>   PostgreSQL database  dozor_<slot>  (extensions and privileges as in `dozor`)
 #                                      RabbitMQ vhost and user  slot_<slot>  (own password dev-only-rabbit-<slot>)
 #   sh infra/dev/db.sh drop <slot>     removes exactly these; asks for the slot name twice on stdin
-# <slot> is [a-z0-9_]{1,40} and not a reserved word. The RabbitMQ names have their own prefix, so no slot can ever
-# hit the administrator (dozor_admin) or the default vhost (dozor).
+# <slot> is [a-z][a-z0-9_]{0,39} and not a reserved word (the names the stand itself uses). The RabbitMQ names have
+# their own prefix, so no slot can ever hit the administrator (dozor_admin) or the default vhost (dozor).
 # create is all or nothing: on failure it removes only what THIS run created (a slot that already existed, or that a
-# concurrent run is creating, is never touched). It does not touch the three cluster roles; they come from the
+# concurrent run is creating, is never touched). RabbitMQ add_vhost succeeds on an existing vhost, so existence is
+# checked first and a slot with a leftover vhost or user is refused. It does not touch the three cluster roles; they come from the
 # first start of the volume (roles.sql in dev.compose.yml).
 # Talks to the containers by name; refuses a docker daemon that is not on this machine.
 set -eu
@@ -18,14 +19,16 @@ case "$cmd" in create | drop) ;; *)
   exit 2
   ;;
 esac
-case "$slot" in '' | *[!a-z0-9_]*)
-  echo "slot must match [a-z0-9_]+" >&2
+# Explicit character set (no a-z ranges: they depend on the locale). First character is a letter.
+case "$slot" in '' | [!abcdefghijklmnopqrstuvwxyz]* | *[!abcdefghijklmnopqrstuvwxyz0123456789_]*)
+  echo "slot must match [a-z][a-z0-9_]{0,39}" >&2
   exit 2
   ;;
 esac
 [ "${#slot}" -le 40 ] || { echo "slot too long" >&2; exit 2; }
+# Names the stand itself uses (roles, databases, RabbitMQ administrator and vhost, services) must not become a slot.
 case "$slot" in
-  admin | app | owner | system | default | guest | postgres | template0 | template1 | test)
+  admin | app | owner | system | default | guest | postgres | template0 | template1 | test | dozor | rabbit | rabbitmq | redis | mailpit | root | public)
     echo "slot name '$slot' is reserved" >&2
     exit 2
     ;;
@@ -85,6 +88,18 @@ if [ "$cmd" = create ]; then
   trap 'exit 130' INT TERM
   roles="$(psqlx -d postgres -Atc "SELECT count(*) FROM pg_roles WHERE rolname IN ('dozor_owner','dozor_app','dozor_system')")"
   [ "$roles" = 3 ] || { echo "the roles dozor_owner/dozor_app/dozor_system are missing: the stand is not provisioned" >&2; exit 1; }
+  # add_vhost does not fail on an existing vhost: look first, so a flag below always means "created by this run".
+  # Captured first, so a failing rabbitmqctl stops the script (set -e) instead of looking like "not there".
+  vhosts="$(rmq list_vhosts --no-table-headers name </dev/null)"
+  users="$(rmq list_users --no-table-headers </dev/null)"
+  if printf '%s\n' "$vhosts" | grep -qx "$mqname"; then
+    echo "RabbitMQ vhost $mqname already exists, refusing (drop the slot first)" >&2
+    exit 1
+  fi
+  if printf '%s\n' "$users" | grep -q "^$mqname\([[:space:]]\|\$\)"; then
+    echo "RabbitMQ user $mqname already exists, refusing (drop the slot first)" >&2
+    exit 1
+  fi
   # CREATE DATABASE fails when it exists, then nothing is flagged and nothing of the other run is removed.
   # template0, not template1: no surprises (extensions, ACLs) inherited from the image's own init scripts.
   psqlx -d postgres -c "CREATE DATABASE \"$db\" TEMPLATE template0 ENCODING 'UTF8'" >/dev/null

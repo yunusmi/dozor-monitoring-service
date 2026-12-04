@@ -333,10 +333,22 @@ describe('S3 links to the other screens of the service', () => {
     expect(screen.queryByRole('link', { name: 'Добавить эндпоинт' })).toBeNull();
   });
 
+  it('a limited engineer who does not cover every environment of the service gets no add-endpoint link (Q-51)', async () => {
+    await renderServices(make(), { role: 'engineer', unrestrictedScope: false, environments: [{ id: PROD.id, key: 'production', name: 'production' }] }, `/probe/${id}`);
+    await screen.findByRole('table', { name: 'Эндпоинты' });
+    expect(screen.queryByRole('link', { name: 'Добавить эндпоинт' })).toBeNull();
+  });
+
+  it('a limited engineer who covers all environments of the service gets the link', async () => {
+    await renderServices(make(), { role: 'engineer', unrestrictedScope: false, environments: [{ id: PROD.id, key: 'production', name: 'production' }, { id: STAGE.id, key: 'staging', name: 'staging' }] }, `/probe/${id}`);
+    await screen.findByRole('table', { name: 'Эндпоинты' });
+    expect(hrefOf('Добавить эндпоинт')).toBe(`/services/${id}/checks/new`);
+  });
+
   it('the add-endpoint link is also there when there are no endpoints yet, and in English', async () => {
     await renderServices(make({ checks: { [id]: [] } }), { role: 'engineer', locale: 'en' }, `/probe/${id}`);
     await screen.findByRole('heading', { name: /gateway/, level: 1 });
-    await vi.waitFor(() => { expect(hrefOf('Add endpoint')).toBe(`/services/${id}/checks/new`); });
+    expect((await screen.findByRole('link', { name: 'Add endpoint' })).getAttribute('href')).toBe(`/services/${id}/checks/new`);
   });
 });
 

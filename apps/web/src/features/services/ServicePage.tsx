@@ -10,7 +10,7 @@ import { EditDialog } from './EditDialog';
 import { EndpointsTab } from './EndpointsTab';
 import { HistoryTab } from './HistoryTab';
 import { SslTab } from './SslTab';
-import { canChange, canCreate, dotOf, envEntry } from './logic';
+import { canChange, dotOf, envEntry } from './logic';
 import { messages } from './messages';
 import { DOT_LABEL, typeLabelKey } from './present';
 import type { ServicesSource } from './source';
@@ -75,8 +75,8 @@ export function ServiceView({ source, serviceId, now }: { source: ServicesSource
 
       {hasRole(company?.role, 'viewer') && (
         <nav aria-label={t('moreLabel')} className="svc-sections">
-        {/* Routes of features/metrics-deploys (K3, K5) and heartbeat (X5); paths are hardcoded: app/public does not export them.
-            All three need viewer (their feature.ts), so the role check is the same as the route guard. Order of the screen map: K3, K5, X5. */}
+          {/* Routes of features/deploys (K3, K5) and heartbeat (X5); paths are hardcoded: app/public does not export them.
+              All three need viewer (their feature.ts), so the role check is the same as the route guard. Order of the screen map: K3, K5, X5. */}
           <Link to="/services/$serviceId/metrics" params={{ serviceId: service.id }} className="svc-section-link">{t('linkMetrics')}</Link>
           <Link to="/services/$serviceId/deploys" params={{ serviceId: service.id }} className="svc-section-link">{t('linkDeploys')}</Link>
           <Link to="/services/$serviceId/heartbeat" params={{ serviceId: service.id }} className="svc-section-link">{t('linkHeartbeat')}</Link>
@@ -88,7 +88,7 @@ export function ServiceView({ source, serviceId, now }: { source: ServicesSource
         value={tab}
         onChange={(id) => { setTab(id as TabId); }}
         items={[
-          { id: 'endpoints', label: t('tabEndpoints'), panel: <EndpointsTab source={source} serviceId={service.id} envId={envId} mayAdd={canCreate(company)} /> },
+          { id: 'endpoints', label: t('tabEndpoints'), panel: <EndpointsTab source={source} serviceId={service.id} envId={envId} mayAdd={mayChange} /> },
           { id: 'deps', label: t('tabDeps'), panel: <DepsTab source={source} service={service} /> },
           { id: 'ssl', label: t('tabSsl'), panel: <SslTab source={source} serviceId={service.id} envId={envId} now={clock} /> },
           { id: 'history', label: t('tabHistory'), panel: <HistoryTab source={source} serviceId={service.id} envId={envId} /> },

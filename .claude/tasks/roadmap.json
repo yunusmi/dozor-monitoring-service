@@ -2770,7 +2770,7 @@
         "apps/api/src/modules/deploys/**",
         "apps/api/src/modules/maintenance/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "deploy linked to incidents within 30 min",
         "the screens of T-081 (built against a fake) work against the real endpoints",
@@ -2780,7 +2780,8 @@
       ],
       "evidence": [
         "dc74514..b4fd435 on T-025 base; lint/typecheck green; modules 37/37; integration 3/3 on dozor_t080 with T-023 merged locally; check-diff OK 14 files",
-        "review ACCEPT (ac9a007a344a1006d), 37/37; merge after T-023 and T-151, rerun deploys.integration on merged migrations"
+        "review ACCEPT (ac9a007a344a1006d), 37/37; merge after T-023 and T-151, rerun deploys.integration on merged migrations",
+        "review ACCEPT; adaptation review ACCEPT (aa63bc6e598cb5526); merged 38ca5a3 with T-165 lock order; after main merge api 344/344, tc/lint clean, integration 108/108 on t080; check-diff OK 13 files; endpoints answer 500 (fail closed) until T-152 loads the ops models"
       ],
       "review": null,
       "blockers": [],

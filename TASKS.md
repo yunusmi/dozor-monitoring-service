@@ -86,7 +86,8 @@
 | T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⚙️ CONFIGURED | merged 582b7c7; demo mode served at 127.0.0.1:5199 | critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner |
 | T-028 | Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs | backend | T-020 | ⚙️ CONFIGURED | cc585fe: the bracket blocker and key lines; 1260 bound-parameter cases in the differential test; merged 84066d5, 1242 crypto tests on main; three PEM-armoured test texts checked: none decodes to a key | retry budget 2 of 2 is used; extra round found X1 (a regression: a value before its name is shown) and X2 (Sequelize optimistic lock error shows values), a few lines each; waits for the owner |
 | T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029, T-009, T-144 | ⬜ TODO |  |  |
-| T-031 | API orgs: company, members, roles, invites, API tokens, audit, export | backend | T-025, T-029, T-016, T-017 | ⬜ TODO |  |  |
+| T-031 | API orgs: company, members, roles, invites, leaving (split; tokens and audit are T-150) | backend | T-029, T-016, T-017 | 🟡 IN_PROGRESS |  |  |
+| T-150 | API tokens, token authenticator, audit log, usage and exports (split from T-031) | backend | T-029, T-016, T-017 | 🟡 IN_PROGRESS |  |  |
 | T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016, T-034, T-033, T-017, T-147 | ⬜ TODO |  |  |
 | T-033 | API secrets | backend | T-025, T-028, T-147 | ⬜ TODO |  |  |
 | T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | ⚙️ CONFIGURED | 73228b8 (N1-N5) and 75b3afb (tests follow the merged contract, a tab in a header value refused as the contract does); merged ebf3356; 3155 checker tests on main | critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner |
@@ -98,6 +99,7 @@
 | T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a5626fa1a1c7a3f33) at 61d1a43; merged e6cc423; checks 95/95, build OK, dist grep 0 fake hits; web lint/typecheck on main OK; full web suite red only in T-138 areas |  |
 | T-041 | Web environments S1 and copy dialog | gemini | T-027, T-024 | ⚙️ CONFIGURED | merged 390035f; on main 23 web files, 518 tests green, tsc clean |  |
 | T-042 | Web secrets S6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 37dea41; on main 23 web files, 518 tests green, tsc clean; dist search 0 fake strings (implementer) |  |
+| T-149 | API SLO and analytics (split from T-080) | backend | T-015 | 🟡 IN_PROGRESS |  |  |
 | T-019 | core under the toolchain: typecheck, lint, shared time helpers | backend | T-011, T-012, T-014, T-015, T-016, T-020, T-017 | ⚙️ CONFIGURED | merged 493b2ba; on main core 1087 tests, lint and typecheck green; orchestrator confirmed the Kelvin fix with a run |  |
 | T-029 | packages/mailer: SMTP sender used by auth, invites and the notifier | backend | T-020, T-021 | ⚙️ CONFIGURED | the gate of the branch was red only on a T-020 tooling test timing out under load, outside T-029 | retry budget 2 of 2 is used; three lines in test servers remain (B1); product code accepted; not merged; waits for the owner |
 | T-009 | packages/crypto for auth: argon2id wrapper, TOTP, backup codes (found during the review of T-028) | backend | T-028 | ⚙️ CONFIGURED | merged 415e419; branch gate GREEN (implementer); on main 1425 crypto tests green; parameters await Q-48 |  |
@@ -113,7 +115,7 @@
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |
 | T-055 | API incidents | backend | T-025, T-012, T-051, T-147 | ⬜ TODO |  |  |
-| T-056 | WebSocket gateway | backend | T-025 | ⬜ TODO |  |  |
+| T-056 | WebSocket gateway | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged; on main 28 web files, 628 tests, tsc clean, production build ok |  |
 | T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | ⬜ TODO |  |  |
 
@@ -147,7 +149,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-080 | API SLO, deploys, analytics, maintenance | backend | T-025, T-015 | ⬜ TODO |  |  |
+| T-080 | API deploys and maintenance (split from T-080; SLO and analytics are T-149) | backend | T-015 | 🟡 IN_PROGRESS |  |  |
 | T-081 | Web SLO N1, analytics I2, deploys K5, metrics K3, maintenance X4 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a854324773696ea62, da60bd2); merged ecf1e22; deploys tests red on main after the merge with T-115 (stale fixtures or session change), fixed in T-138; minors in T-135 |  |
 | T-082 | AI summary and postmortem draft | backend | T-055 | ⬜ TODO |  |  |
 | T-083 | Web postmortem N3 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a8ffac48ffba16992) at ebfb8c1; merged 29a12a6; postmortem 50/50, build OK, dist grep 0 hits; web lint/typecheck on main OK; full web suite on main has pre-existing failures tra… |  |

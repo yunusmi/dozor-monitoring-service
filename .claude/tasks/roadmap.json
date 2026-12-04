@@ -1462,11 +1462,10 @@
       "id": "T-031",
       "phase": 2,
       "priority": "P0",
-      "title": "API orgs: company, members, roles, invites, API tokens, audit, export",
+      "title": "API orgs: company, members, roles, invites, leaving (split; tokens and audit are T-150)",
       "agent": "backend",
       "model": "opus",
       "deps": [
-        "T-025",
         "T-029",
         "T-016",
         "T-017"
@@ -1474,27 +1473,56 @@
       "owns": [
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "role matrix and env_scope enforced on the server",
         "last owner cannot leave",
-        "token hash and scopes",
-        "audit filters and CSV",
-        "role matrix incl. Q-34; token rights are the intersection with the current rights of the creator (Q-39); leaving a company",
         "ownerCount is read inside the transaction that writes the change; accepted_at is set by a conditional update",
         "an invite is checked against the current rights of the inviter at acceptance (Q-51)",
         "the web screens of T-065 (built against a fake) work against the real endpoints",
         "the screens of T-064 (built against a fake) work against the real endpoints",
-        "AuditSource in packages/contracts matches Q-62 (web, api, telegram, push, system, and ios/android if kept); GET /orgs/{org}/usage for the company page; the audit CSV and the data export downloads; company deletion: endpoint or not, owner decision (T-117)",
-        "API token authenticator narrows scopes and environments to the creator's current rights, also after the creator is demoted or removed (T-025 security review)",
-        "action tokens (push, Telegram) get their own audit source, not api (T-025 security review)"
+        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T12:58:26.476Z"
+    },
+    {
+      "phase": 2,
+      "priority": "P1",
+      "agent": "backend",
+      "model": "opus",
+      "status": "IN_PROGRESS",
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T12:58:27.041Z",
+      "title": "API tokens, token authenticator, audit log, usage and exports (split from T-031)",
+      "deps": [
+        "T-029",
+        "T-016",
+        "T-017"
+      ],
+      "owns": [
+        "apps/api/src/modules/tokens/**",
+        "apps/api/src/modules/audit/**"
+      ],
+      "acceptance": [
+        "token hash and scopes",
+        "audit filters and CSV",
+        "role matrix incl. Q-34; token rights are the intersection with the current rights of the creator (Q-39); leaving a company",
+        "AuditSource in packages/contracts matches Q-62 (web, api, telegram, push, system, and ios/android if kept); GET /orgs/{org}/usage for the company page; the audit CSV and the data export downloads; company deletion: endpoint or not, owner decision (T-117)",
+        "API token authenticator narrows scopes and environments to the creator's current rights, also after the creator is demoted or removed (T-025 security review)",
+        "action tokens (push, Telegram) get their own audit source, not api (T-025 security review)",
+        "token hash and scopes; the token authenticator is registered through apiModule.authenticators",
+        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**"
+      ],
+      "id": "T-150"
     },
     {
       "id": "T-032",
@@ -2074,26 +2102,25 @@
       "title": "WebSocket gateway",
       "agent": "backend",
       "model": "sonnet",
-      "deps": [
-        "T-025"
-      ],
+      "deps": [],
       "owns": [
         "apps/api/src/modules/ws/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "all events of API.md",
         "org and env isolation tests",
         "Nest WebSocket gateway on the ws adapter",
         "the screens of T-038 (built against a fake) work against the real endpoints",
-        "the screens of T-057 (built against a fake) work against the real endpoints"
+        "the screens of T-057 (built against a fake) work against the real endpoints",
+        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T12:58:27.576Z"
     },
     {
       "id": "T-057",
@@ -2653,33 +2680,58 @@
       "id": "T-080",
       "phase": 6,
       "priority": "P1",
-      "title": "API SLO, deploys, analytics, maintenance",
+      "title": "API deploys and maintenance (split from T-080; SLO and analytics are T-149)",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-025",
         "T-015"
       ],
       "owns": [
-        "apps/api/src/modules/slo/**",
         "apps/api/src/modules/deploys/**",
-        "apps/api/src/modules/analytics/**",
         "apps/api/src/modules/maintenance/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "burn-rate numbers equal core/slo",
         "deploy linked to incidents within 30 min",
-        "the screens of T-064 (built against a fake) work against the real endpoints",
         "the screens of T-081 (built against a fake) work against the real endpoints",
-        "deploys: the server stamps deployed_by for user sessions, not a free-text field from the client (T-081 review)"
+        "deploys: the server stamps deployed_by for user sessions, not a free-text field from the client (T-081 review)",
+        "maintenance windows per the contracts, with audit",
+        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T12:58:28.116Z"
+    },
+    {
+      "phase": 2,
+      "priority": "P1",
+      "agent": "backend",
+      "model": "opus",
+      "status": "IN_PROGRESS",
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T12:58:28.681Z",
+      "title": "API SLO and analytics (split from T-080)",
+      "deps": [
+        "T-015"
+      ],
+      "owns": [
+        "apps/api/src/modules/slo/**",
+        "apps/api/src/modules/analytics/**"
+      ],
+      "acceptance": [
+        "burn-rate numbers equal core/slo",
+        "the screens of T-064 (built against a fake) work against the real endpoints",
+        "analytics endpoints per API.md",
+        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**"
+      ],
+      "id": "T-149"
     },
     {
       "id": "T-081",

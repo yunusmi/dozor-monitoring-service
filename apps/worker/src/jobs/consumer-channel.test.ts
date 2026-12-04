@@ -2,7 +2,8 @@
 import { EventEmitter } from 'node:events';
 import type { ChannelModel, ConsumeMessage } from 'amqplib';
 import { describe, expect, it, vi } from 'vitest';
-import { Broker } from '../amqp/broker.ts';
+import { Broker, DEFAULT_CONFIRM_TIMEOUT_MS } from '../amqp/broker.ts';
+import { DEFAULT_SCOPE_TIMEOUT_MS } from '../schedule/scheduler.ts';
 import { DELAY_HEADER, RETRY_EXCHANGE } from '../amqp/topology.ts';
 import { silentLogger } from '../logger.ts';
 import { inProcessRunner, type RunResult } from '../runner/runner.ts';
@@ -50,7 +51,7 @@ class FakeChannel extends EventEmitter {
     this.onMessage = onMessage;
     return Promise.resolve({ consumerTag: `tag-${queue}` });
   };
-  cancel = () => Promise.resolve({});
+  cancel: (tag: string) => Promise<object> = () => Promise.resolve({});
   ack = (message: unknown) => {
     this.#open();
     this.acked.push(message);
@@ -135,6 +136,44 @@ async function deliver(channel: FakeChannel, consumer: RunConsumer): Promise<Con
 
 const failing = () => Promise.reject(new Error('runner crashed'));
 
+describe('claimed copies', () => {
+  const build = (nowMs: number) => {
+    const claims = memoryClaims(() => nowMs);
+    const consumer = new RunConsumer({
+      broker: new Broker({ url: 'amqp://127.0.0.1', logger: silentLogger, connectionName: 'test' }),
+      locations: ['fra'],
+      runner: inProcessRunner(() => Promise.resolve(ok)),
+      writer: { exists: () => Promise.resolve(false), write: () => Promise.resolve('written' as const) },
+      claims,
+      logger: silentLogger,
+      now: () => nowMs,
+    });
+    return { claims, consumer };
+  };
+  const body = encodeJob(job);
+
+  it('is deferred by the largest tier within the claim and never past expiresAt', async () => {
+    const { claims, consumer } = build(NOW);
+    await claims.acquire(job.key, 'other', 40_000); // claim outlives the job (30 s): the deadline limits
+    expect(await consumer.decide({ body, location: 'fra', attempt: 0 })).toMatchObject({ kind: 'defer', reason: 'claimed', delayMs: 15_000 });
+  });
+
+  it('is deferred by a shorter tier when the claim ends sooner, at least 1 s', async () => {
+    const { claims, consumer } = build(NOW);
+    await claims.acquire(job.key, 'other', 7_000);
+    expect(await consumer.decide({ body, location: 'fra', attempt: 0 })).toMatchObject({ delayMs: 5_000 });
+    const second = build(NOW + 29_900);
+    await second.claims.acquire(job.key, 'other', 60_000);
+    expect(await second.consumer.decide({ body, location: 'fra', attempt: 0 })).toMatchObject({ delayMs: 1_000 });
+  });
+});
+
+describe('timeouts', () => {
+  it('the publisher confirm timeout is shorter than the scheduler claim scope', () => {
+    expect(DEFAULT_CONFIRM_TIMEOUT_MS).toBeLessThan(DEFAULT_SCOPE_TIMEOUT_MS);
+  });
+});
+
 describe('RunConsumer on its channel', () => {
   it('acknowledges a run that was written', async () => {
     const { model, consumer, broker } = await setup();
@@ -198,6 +237,62 @@ describe('RunConsumer on its channel', () => {
     await vi.waitFor(() => expect(model.consumers()).toHaveLength(1));
     expect(model.consumers()[0]).not.toBe(first);
     expect(consumer.subscribed).toEqual(['fra']);
+    await broker.close();
+  });
+
+  it('registers no consumer when stop runs while the consumer is being set up', async () => {
+    const model = new FakeModel();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const cancelled: string[] = [];
+    model.createChannel = () => {
+      const channel = new FakeChannel(() => model.confirm);
+      channel.consume = (queue: string, onMessage: (message: ConsumeMessage | null) => void) => {
+        channel.queue = queue;
+        channel.onMessage = onMessage;
+        return gate.then(() => ({ consumerTag: `tag-${queue}` }));
+      };
+      channel.cancel = (tag: string) => {
+        cancelled.push(tag);
+        return Promise.resolve({});
+      };
+      model.channels.push(channel);
+      return Promise.resolve(channel);
+    };
+    const broker = new Broker({
+      url: 'amqp://127.0.0.1',
+      logger: silentLogger,
+      connectionName: 'test',
+      connect: () => Promise.resolve(model as unknown as ChannelModel),
+    });
+    const consumer = new RunConsumer({
+      broker,
+      locations: ['fra'],
+      runner: inProcessRunner(() => Promise.resolve(ok)),
+      writer: { exists: () => Promise.resolve(false), write: () => Promise.resolve('written' as const) },
+      claims: memoryClaims(() => NOW),
+      logger: silentLogger,
+      now: () => NOW,
+    });
+    const started = broker.start();
+    await vi.waitFor(() => expect(model.channels).toHaveLength(1));
+    await consumer.stop(50);
+    release();
+    await started;
+    expect(cancelled).toEqual(['tag-dozor.run.fra']);
+    expect(model.channels[0]!.closed).toBe(true);
+    expect(consumer.subscribed).toEqual([]);
+    await broker.close();
+  });
+
+  it('does not handle a message delivered after stop', async () => {
+    const { model, consumer, broker } = await setup();
+    const channel = model.consumers()[0]!;
+    await consumer.stop(50);
+    channel.onMessage?.(delivery());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(consumer.inFlight).toBe(0);
+    expect(channel.acked).toHaveLength(0);
     await broker.close();
   });
 

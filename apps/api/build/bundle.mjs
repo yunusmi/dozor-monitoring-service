@@ -55,10 +55,18 @@ function generated(names, modulesDir, realModules) {
   ].join('\n');
 }
 
-/** Throws when a module of `modulesDir` is not among the inputs of the bundle (metafile of esbuild). */
+/** Key of the generated stand-in of modules.ts among the inputs of the metafile. */
+export const GENERATED_INPUT = `${NAMESPACE}:modules.ts`;
+
+/**
+ * Throws when the generated modules.ts is not among the inputs of the bundle (the plugin did not match, the bundle would fall back to the
+ * real modules.ts and find nothing), or when a module of `modulesDir` is not (exact path, metafile of esbuild).
+ */
 export function verifyBundle(metafile, modulesDir, names = listModules(modulesDir)) {
-  const inputs = Object.keys(metafile.inputs).map(slashes);
-  const missing = names.filter((name) => !inputs.some((p) => p.endsWith(`/${name}/module.ts`) || p === `${name}/module.ts`));
+  const keys = Object.keys(metafile.inputs);
+  if (!keys.includes(GENERATED_INPUT)) throw new Error('the generated module list is not in the bundle (the modules.ts plugin did not match)');
+  const inputs = new Set(keys.filter((key) => key !== GENERATED_INPUT).map((key) => slashes(resolve(key))));
+  const missing = names.filter((name) => !inputs.has(slashes(resolve(modulesDir, name, 'module.ts'))));
   if (missing.length > 0) throw new Error(`not in the bundle: modules/${missing.join(', modules/')}`);
 }
 
@@ -80,7 +88,7 @@ export async function buildBundle(options = {}) {
     },
   };
   const result = await build({
-    entryPoints: [join(root, 'src', 'main.ts')],
+    entryPoints: [options.entry ?? join(root, 'src', 'main.ts')],
     bundle: true,
     platform: 'node',
     target: 'node22',

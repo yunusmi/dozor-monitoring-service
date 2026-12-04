@@ -3708,7 +3708,7 @@
         "scripts/harness/gate.mjs",
         "scripts/harness/tests/gate.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "I5, I6, I7, M1, R1 of the T-004/T-005 review are fixed with regression tests",
         "the gate fails when a step prints an interactive install prompt, and runs with a closed stdin and CI=1",

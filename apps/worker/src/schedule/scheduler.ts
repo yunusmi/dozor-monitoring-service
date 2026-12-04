@@ -1,0 +1,236 @@
+// The scheduler. Due times live in Postgres (check_due); every instance claims due rows with FOR UPDATE SKIP LOCKED in a transaction of
+// dozor_system, publishes one job per environment and cloud location with publisher confirms, moves due_at past the slot and commits.
+//
+// No leader: the claim is the lock. Two instances never claim the same row at once (SKIP LOCKED), and a committed claim has moved due_at
+// past the slot, so the slot is never claimed again. If the publish is confirmed but the commit fails, the row is claimed again with the
+// same due_at and the same slot: the jobs are published again with the same idempotency keys and the consumers drop the copies. A crash
+// before the commit rolls the claim back, a restart picks the row up where it was (a row late by more than one interval runs its latest
+// grid point once, see planSlot).
+//
+// Rows are added for checks that have none (a check made by any path is scheduled), at the first point of the check's jittered grid.
+// Heartbeat checks are not scheduled here (they have no location; T-171 evaluates them). Agent locations are not published here.
+import type { Scope, SystemDatabase } from '@dozor/database/client';
+import { z } from 'zod';
+import type { Broker, OutgoingMessage } from '../amqp/broker.ts';
+import { RUN_EXCHANGE } from '../amqp/topology.ts';
+import { CHECK_KINDS, encodeJob, type RunJob } from '../jobs/job.ts';
+import type { Logger } from '../logger.ts';
+import { cloudEnvironments, cloudLocations, firstDueAt, planSlot, runKey, type ServiceEnvRow } from './slots.ts';
+
+export interface SchedulerOptions {
+  readonly db: SystemDatabase<unknown>;
+  readonly broker: Pick<Broker, 'publish'>;
+  readonly logger: Logger;
+  readonly now?: () => number;
+  /** Rows claimed per transaction. */
+  readonly batchSize?: number;
+  /** Claim transactions per tick at most (a backlog is worked off over several ticks, never in one endless loop). */
+  readonly maxBatchesPerTick?: number;
+  /** Checks without a due row added per tick at most. */
+  readonly seedBatchSize?: number;
+  readonly tickMs?: number;
+  /** Time limit of one claim transaction. */
+  readonly scopeTimeoutMs?: number;
+}
+
+export interface TickReport {
+  readonly seeded: number;
+  readonly claimed: number;
+  readonly published: number;
+}
+
+const CLAIM_SQL = `SELECT d.org_id, d.check_id, d.due_at, c.service_id, c.kind, c.interval_s, c.timeout_ms, c.run_from, c.env_ids
+  FROM check_due d JOIN checks c ON c.org_id = d.org_id AND c.id = d.check_id
+  WHERE d.due_at <= $1 AND c.kind <> 'heartbeat'
+  ORDER BY d.due_at LIMIT $2
+  FOR UPDATE OF d SKIP LOCKED`;
+
+const SERVICE_ENVS_SQL = `SELECT se.org_id, se.service_id, se.env_id, se.address_via
+  FROM service_envs se JOIN environments e ON e.org_id = se.org_id AND e.id = se.env_id
+  WHERE se.service_id = ANY ($1::uuid[]) AND se.enabled AND e.archived_at IS NULL`;
+
+const MOVE_SQL = `UPDATE check_due d SET due_at = v.due_at
+  FROM (SELECT unnest($1::uuid[]) AS org_id, unnest($2::uuid[]) AS check_id, unnest($3::timestamptz[]) AS due_at) v
+  WHERE d.org_id = v.org_id AND d.check_id = v.check_id`;
+
+const UNSCHEDULED_SQL = `SELECT c.org_id, c.id, c.interval_s FROM checks c
+  WHERE c.kind <> 'heartbeat' AND NOT EXISTS (SELECT 1 FROM check_due d WHERE d.org_id = c.org_id AND d.check_id = c.id)
+  LIMIT $1`;
+
+const SEED_SQL = `INSERT INTO check_due (org_id, check_id, due_at)
+  SELECT unnest($1::uuid[]), unnest($2::uuid[]), unnest($3::timestamptz[])
+  ON CONFLICT DO NOTHING`;
+
+const ClaimedRow = z.object({
+  org_id: z.string(),
+  check_id: z.string(),
+  due_at: z.date(),
+  service_id: z.string(),
+  kind: z.string(),
+  interval_s: z.number().int().positive(),
+  timeout_ms: z.number().int().positive(),
+  run_from: z.array(z.string()),
+  env_ids: z.array(z.string()).nullable(),
+});
+
+const ServiceEnv = z.object({
+  org_id: z.string(),
+  service_id: z.string(),
+  env_id: z.string(),
+  address_via: z.enum(['cloud', 'agent']),
+});
+
+const Unscheduled = z.object({ org_id: z.string(), id: z.string(), interval_s: z.number().int().positive() });
+
+type Query = Scope<unknown>['query'];
+
+export class Scheduler {
+  readonly #db: SystemDatabase<unknown>;
+  readonly #broker: Pick<Broker, 'publish'>;
+  readonly #logger: Logger;
+  readonly #now: () => number;
+  readonly #batchSize: number;
+  readonly #maxBatches: number;
+  readonly #seedBatch: number;
+  readonly #tickMs: number;
+  readonly #scopeTimeoutMs: number;
+  #timer: NodeJS.Timeout | null = null;
+  #running: Promise<unknown> | null = null;
+  #stopped = true;
+
+  constructor(options: SchedulerOptions) {
+    this.#db = options.db;
+    this.#broker = options.broker;
+    this.#logger = options.logger;
+    this.#now = options.now ?? Date.now;
+    this.#batchSize = options.batchSize ?? 200;
+    this.#maxBatches = options.maxBatchesPerTick ?? 20;
+    this.#seedBatch = options.seedBatchSize ?? 500;
+    this.#tickMs = options.tickMs ?? 1_000;
+    this.#scopeTimeoutMs = options.scopeTimeoutMs ?? 15_000;
+  }
+
+  /** Ticks every `tickMs` until `stop`; a failed tick is logged and the next one tries again. */
+  start(): void {
+    if (!this.#stopped) return;
+    this.#stopped = false;
+    const loop = (): void => {
+      if (this.#stopped) return;
+      this.#running = this.tick()
+        .catch((error: unknown) => {
+          this.#logger.error('scheduler.tick_failed', error);
+        })
+        .finally(() => {
+          this.#running = null;
+          if (!this.#stopped) this.#timer = setTimeout(loop, this.#tickMs);
+        });
+    };
+    loop();
+  }
+
+  /** Stops ticking and waits for the tick in progress (its transaction commits or rolls back). */
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = null;
+    await this.#running;
+  }
+
+  /** One round: add missing due rows, then claim and publish batches until nothing is due or the limit of batches is reached. */
+  async tick(): Promise<TickReport> {
+    const seeded = await this.seed();
+    let claimed = 0;
+    let published = 0;
+    for (let batch = 0; batch < this.#maxBatches; batch += 1) {
+      const result = await this.claimBatch();
+      claimed += result.claimed;
+      published += result.published;
+      if (result.claimed < this.#batchSize) break;
+    }
+    return { seeded, claimed, published };
+  }
+
+  /** Due rows for checks that have none, at the first point of their grid. */
+  async seed(): Promise<number> {
+    const now = this.#now();
+    return this.#db.system(
+      async ({ query }) => {
+        const rows = (await query(UNSCHEDULED_SQL, [this.#seedBatch])).map((row) => Unscheduled.parse(row));
+        if (rows.length === 0) return 0;
+        const dues = rows.map((row) => new Date(firstDueAt(row.id, row.interval_s, now)));
+        await query(SEED_SQL, [rows.map((row) => row.org_id), rows.map((row) => row.id), dues]);
+        return rows.length;
+      },
+      { timeoutMs: this.#scopeTimeoutMs },
+    );
+  }
+
+  /** One claim transaction. */
+  async claimBatch(): Promise<{ claimed: number; published: number }> {
+    const now = this.#now();
+    return this.#db.system(
+      async ({ query }) => {
+        const rows = (await query(CLAIM_SQL, [new Date(now), this.#batchSize])).map((row) => ClaimedRow.parse(row));
+        if (rows.length === 0) return { claimed: 0, published: 0 };
+        const envs = await serviceEnvironments(query, [...new Set(rows.map((row) => row.service_id))]);
+        const messages: OutgoingMessage[] = [];
+        const moves: { orgId: string; checkId: string; dueAt: Date }[] = [];
+        for (const row of rows) {
+          const plan = planSlot(row.check_id, row.interval_s, row.due_at.getTime(), now);
+          moves.push({ orgId: row.org_id, checkId: row.check_id, dueAt: new Date(plan.nextDueAt) });
+          if (!isRunnable(row.kind)) continue;
+          const envIds = cloudEnvironments(row.env_ids, envs.get(`${row.org_id}/${row.service_id}`) ?? []);
+          for (const envId of envIds) {
+            for (const location of cloudLocations(row.run_from)) {
+              const job: RunJob = {
+                v: 1,
+                key: runKey(row.org_id, row.check_id, envId, location, plan.slotAt),
+                orgId: row.org_id,
+                checkId: row.check_id,
+                envId,
+                location,
+                kind: row.kind,
+                slotAt: plan.slotAt,
+                expiresAt: plan.expiresAt,
+                timeoutMs: row.timeout_ms,
+              };
+              messages.push({
+                exchange: RUN_EXCHANGE,
+                routingKey: location,
+                body: encodeJob(job),
+                options: {
+                  persistent: true,
+                  messageId: job.key,
+                  contentType: 'application/json',
+                  timestamp: Math.floor(now / 1000),
+                },
+              });
+            }
+          }
+        }
+        await query(MOVE_SQL, [moves.map((m) => m.orgId), moves.map((m) => m.checkId), moves.map((m) => m.dueAt)]);
+        // Last before the commit: a confirmed publish followed by a failed commit only repeats the same keys.
+        if (messages.length > 0) await this.#broker.publish(messages);
+        return { claimed: rows.length, published: messages.length };
+      },
+      { timeoutMs: this.#scopeTimeoutMs },
+    );
+  }
+}
+
+const RUNNABLE: ReadonlySet<string> = new Set(CHECK_KINDS);
+function isRunnable(kind: string): kind is RunJob['kind'] {
+  return RUNNABLE.has(kind);
+}
+
+async function serviceEnvironments(query: Query, serviceIds: readonly string[]): Promise<Map<string, ServiceEnvRow[]>> {
+  const rows = (await query(SERVICE_ENVS_SQL, [serviceIds])).map((row) => ServiceEnv.parse(row));
+  const byService = new Map<string, ServiceEnvRow[]>();
+  for (const row of rows) {
+    const key = `${row.org_id}/${row.service_id}`;
+    const list = byService.get(key) ?? [];
+    list.push({ envId: row.env_id, addressVia: row.address_via });
+    byService.set(key, list);
+  }
+  return byService;
+}

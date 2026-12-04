@@ -1,0 +1,176 @@
+// One AMQP connection that comes back: on loss it reconnects with backoff, declares the topology again, reopens the confirm channel of
+// the publisher and runs every registered setup (the consumers). A message is published only with a publisher confirm; while the
+// connection is down a publish fails at once (the scheduler rolls its claim back and tries again on the next tick).
+import { type ChannelModel, type ConfirmChannel, connect as amqpConnect, type Options } from 'amqplib';
+import { backoffDelay, type BackoffOptions, RECONNECT_BACKOFF } from '../backoff.ts';
+import type { Logger } from '../logger.ts';
+import { assertTopology } from './topology.ts';
+
+export class BrokerUnavailableError extends Error {
+  override readonly name = 'BrokerUnavailableError';
+}
+
+export interface OutgoingMessage {
+  readonly exchange: string;
+  readonly routingKey: string;
+  readonly body: Buffer;
+  readonly options: Options.Publish;
+}
+
+export type Setup = (model: ChannelModel) => Promise<void>;
+
+export interface BrokerOptions {
+  readonly url: string;
+  readonly logger: Logger;
+  /** Shown in the management UI. */
+  readonly connectionName: string;
+  readonly backoff?: BackoffOptions;
+  readonly random?: () => number;
+  readonly connect?: (url: string, socketOptions: object) => Promise<ChannelModel>;
+}
+
+const HEARTBEAT_S = 15;
+
+export class Broker {
+  readonly #options: BrokerOptions;
+  readonly #setups: Setup[] = [];
+  #model: ChannelModel | null = null;
+  #publisher: ConfirmChannel | null = null;
+  #closed = false;
+  #attempt = 0;
+  #timer: NodeJS.Timeout | null = null;
+  #connecting: Promise<void> | null = null;
+  #firstConnect: { resolve: () => void; reject: (error: Error) => void } | null = null;
+
+  constructor(options: BrokerOptions) {
+    this.#options = options;
+  }
+
+  get connected(): boolean {
+    return this.#publisher !== null;
+  }
+
+  /** Runs after every (re)connect, after the topology. Register before `start`. */
+  onConnect(setup: Setup): void {
+    this.#setups.push(setup);
+  }
+
+  /** Resolves on the first connection; retries with backoff until then, rejects only when closed first. */
+  start(): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      this.#firstConnect = { resolve, reject };
+      this.#tryConnect();
+    });
+  }
+
+  /** Publishes and waits for the broker's confirm of every message; rejects if any is nacked or the channel is lost. */
+  async publish(messages: readonly OutgoingMessage[]): Promise<void> {
+    const channel = this.#publisher;
+    if (channel === null) throw new BrokerUnavailableError('the broker is not connected');
+    const confirms: Promise<void>[] = [];
+    for (const message of messages) {
+      confirms.push(
+        new Promise<void>((resolve, reject) => {
+          channel.publish(message.exchange, message.routingKey, message.body, message.options, (error: unknown) => {
+            if (error === null || error === undefined) resolve();
+            else reject(new BrokerUnavailableError('the broker did not confirm a message'));
+          });
+        }),
+      );
+    }
+    await Promise.all(confirms);
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true;
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = null;
+    this.#firstConnect?.reject(new BrokerUnavailableError('closed before connecting'));
+    this.#firstConnect = null;
+    await this.#connecting?.catch(() => undefined);
+    const model = this.#model;
+    this.#model = null;
+    this.#publisher = null;
+    if (model !== null) await model.close().catch(() => undefined);
+  }
+
+  #tryConnect(): void {
+    if (this.#closed || this.#connecting !== null) return;
+    this.#connecting = this.#connectOnce().then(
+      () => {
+        this.#connecting = null;
+        this.#attempt = 0;
+        this.#firstConnect?.resolve();
+        this.#firstConnect = null;
+      },
+      (error: unknown) => {
+        this.#connecting = null;
+        this.#options.logger.warn('amqp.connect_failed', { attempt: this.#attempt + 1, reason: reason(error) });
+        this.#schedule();
+      },
+    );
+  }
+
+  #schedule(): void {
+    if (this.#closed || this.#timer !== null) return;
+    this.#attempt += 1;
+    const delay = backoffDelay(this.#attempt, this.#options.backoff ?? RECONNECT_BACKOFF, this.#options.random);
+    this.#timer = setTimeout(() => {
+      this.#timer = null;
+      this.#tryConnect();
+    }, delay);
+  }
+
+  async #connectOnce(): Promise<void> {
+    const connect = this.#options.connect ?? ((url: string, socketOptions: object) => amqpConnect(url, socketOptions));
+    const model = await connect(this.#options.url, {
+      heartbeat: HEARTBEAT_S,
+      clientProperties: { connection_name: this.#options.connectionName },
+    });
+    let lost = false;
+    const onLost = (): void => {
+      if (lost) return;
+      lost = true;
+      if (this.#model === model) {
+        this.#model = null;
+        this.#publisher = null;
+      }
+      if (!this.#closed) {
+        this.#options.logger.warn('amqp.connection_lost', {});
+        this.#schedule();
+      }
+    };
+    model.on('error', (error: Error) => {
+      this.#options.logger.warn('amqp.connection_error', { reason: reason(error) });
+    });
+    model.on('close', onLost);
+    try {
+      const publisher = await model.createConfirmChannel();
+      publisher.on('error', (error: Error) => {
+        this.#options.logger.warn('amqp.channel_error', { reason: reason(error) });
+      });
+      // A lost publisher channel on a live connection: drop the connection, the reconnect brings both back.
+      publisher.on('close', () => {
+        if (!lost && !this.#closed) void model.close().catch(() => undefined);
+      });
+      await assertTopology(publisher);
+      if (this.#closed) throw new BrokerUnavailableError('closed while connecting');
+      this.#model = model;
+      for (const setup of this.#setups) await setup(model);
+      this.#publisher = publisher;
+      this.#options.logger.info('amqp.connected', {});
+    } catch (error) {
+      lost = true;
+      if (this.#model === model) this.#model = null;
+      await model.close().catch(() => undefined);
+      throw error;
+    }
+  }
+}
+
+/** The class and code of a broker error, never its text (a URL or a credential could be in it). */
+function reason(error: unknown): string {
+  if (!(error instanceof Error)) return typeof error;
+  const code: unknown = Reflect.get(error, 'code');
+  return typeof code === 'string' || typeof code === 'number' ? `${error.name}:${String(code)}` : error.name;
+}

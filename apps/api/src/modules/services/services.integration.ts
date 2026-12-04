@@ -11,6 +11,7 @@ import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../a
 import { createLogger } from '../../app/logger.ts';
 import { insertResults } from '@dozor/database/models/ops';
 import { uuidv7 } from '@dozor/database/client';
+import { writeValue } from '../secrets/store.ts';
 import { apiModule as tokens } from '../tokens/module.ts';
 import { apiModule as ws } from '../ws/module.ts';
 import { apiModule as services } from './module.ts';
@@ -526,5 +527,29 @@ describe('SSL checks that follow an address (T-200)', () => {
     expect(await sslOf(svc)).toEqual([]);
     const envs = Service.parse((await call(`/services/${svc}`)).body).envs;
     expect(envs.find((e) => e.env_id === devEnv)?.base_url).toBe('https://ssl-f2.example.com');
+  });
+});
+
+describe('environment copy of secret values (T-227)', () => {
+  it('keeps the not_after of a CA certificate value', async () => {
+    const notAfter = new Date('2031-03-04T05:06:07.000Z');
+    const secretId = await db.tenant(a.orgId, async (tenant) => {
+      const row = await tenant.models.Secret.create({ orgId: tenant.orgId, name: 'copy-ca', type: 'ca_cert' }, { transaction: tenant.transaction });
+      await writeValue(tenant, parseKeyring(KEY), row.id, a.envId, 'pem-text', notAfter);
+      await writeValue(tenant, parseKeyring(KEY), row.id, devEnv, 'dev-pem', null);
+      return row.id;
+    });
+    const body = { name: 'CopyCa', key: 'copyca', rewrite: { from: 'x', to: 'y' }, copy: { secrets: true } };
+    const copied = await call(`/environments/${a.envId}/copy`, { method: 'POST', body });
+    expect(copied.status, JSON.stringify(copied.body)).toBe(201);
+    const copyId = copied.body['id'] as string;
+    const values = await db.tenant(a.orgId, ({ models, transaction }) => models.SecretValue.findAll({ where: { secretId }, attributes: ['envId', 'notAfter'], transaction }));
+    expect(values.find((v) => v.envId === copyId)?.notAfter?.toISOString()).toBe(notAfter.toISOString());
+    // The source keeps its own, and a value without an expiry stays without one.
+    expect(values.find((v) => v.envId === a.envId)?.notAfter?.toISOString()).toBe(notAfter.toISOString());
+    const dev = await call(`/environments/${devEnv}/copy`, { method: 'POST', body: { ...body, name: 'CopyDev', key: 'copydev' } });
+    expect(dev.status, JSON.stringify(dev.body)).toBe(201);
+    const again = await db.tenant(a.orgId, ({ models, transaction }) => models.SecretValue.findAll({ where: { secretId, envId: dev.body['id'] as string }, attributes: ['notAfter'], transaction }));
+    expect(again.map((v) => v.notAfter)).toEqual([null]);
   });
 });

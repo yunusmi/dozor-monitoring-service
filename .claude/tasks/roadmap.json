@@ -569,6 +569,11 @@
       "id": "Q-103",
       "status": "open",
       "text": "Admins page when an escalation policy copy is broken (T-219 review): should it bypass the admins personal rules (quiet hours, warning-level rules, Q-21 intersection / only-step source that can leave nobody paged; Q-30 quiet hours can postpone past MAX_WAIT and drop it) the way the round_invalid admin page does (\"whatever their rules\")? And should it always go at critical severity, not the incident severity? Interim: personal rules apply, incident severity."
+    },
+    {
+      "id": "Q-104",
+      "status": "open",
+      "text": "Invite mail limits (T-158 review): invites now send real mail. Interim limits: a per-address cooldown on create/resend equal to the auth MailCooldown, and at most 100 invite mails per company per day. The company name is inserted into the mail body (phishing risk with free sign-up). Confirm the numbers, and whether the company name should be shown in the mail at all."
     }
   ],
   "tasks": [
@@ -5816,7 +5821,7 @@
         "packages/contracts/src/contract.test.ts",
         "packages/contracts/src/actions.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "contracts get GET /orgs/{org}/invites, POST .../invites/{id}/resend, DELETE .../invites/{id}; the API implements them; the web team screen (T-065) works against them",
         "InviteRequest may name teams (Q-62 answer 9)",
@@ -5832,9 +5837,9 @@
         "a test that accept and an environment archive serialise on the org row (T-032 review); the lock order invite FOR UPDATE then inviter membership FOR SHARE is checked against deleting the inviter (possible deadlock via ON DELETE SET NULL, T-032 review)"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: resend race (old token accepted via id-only relock); accept throttle keyed by raw socket address (proxy/IPv6); invite mail unlimited (per-address cooldown, per-company daily cap); minors: unconfirmed account blocks invitee, token in query (T-204), throttle tests",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T21:59:23.640Z"
     },
@@ -7803,7 +7808,7 @@
         "apps/worker/src/escalation/timer.test.ts",
         "apps/worker/src/incidents/notifications.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a broken policy copy pages the admins of the environment exactly once through the real notifier (integration test escalation -> outbox -> notifier)",
         "the shape is one zod schema shared by writer and reader",
@@ -7811,8 +7816,10 @@
         "the ack race test comment matches what it proves (m3)",
         "must land before qa-live"
       ],
-      "evidence": [],
-      "review": "round 1: MAX_HELD comment wrong and 1000 bound lets held invalid incidents starve healthy timers (warn on overflow, do not count held re-fires); unit test that notificationsOf/recoveryOf pass IncidentNotifySchema; fanout test should prove the plan is ignored; comment on slot-wide outbox expiry. Follow-ups: T-245, Q-103",
+      "evidence": [
+        "merged main e99eb9b: worker 406/406, tsc 0, lint 0; escalation+notifier integration 21/21 on t219; check-diff OK 11 files"
+      ],
+      "review": "round 1 CHANGES_REQUESTED (MAX_HELD, schema test, fanout plan test); round 2 ACCEPT (minors to T-245)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -8769,6 +8776,33 @@
         "rate limit",
         "works when the agent is held by another process",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-254",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invite to an address with an unconfirmed account (found during the T-158 review): accept answers 409 sign in first even when the account was never confirmed (possibly squatted); give the invitee a way through (hint to verify/reset, or the invite token as mailbox proof takes over per T-030 verify-email rules)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-158"
+      ],
+      "owns": [
+        "apps/api/src/modules/orgs/accept.controller.ts",
+        "apps/api/src/modules/orgs/accept.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "consistent with T-030 verify-email precedence",
+        "test",
+        "no enumeration"
       ],
       "evidence": [],
       "review": null,

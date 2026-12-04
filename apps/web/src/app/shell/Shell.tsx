@@ -14,6 +14,7 @@ import { appMessages } from '../i18n/app-messages';
 import { ErrorPage, PendingPage } from '../router/pages';
 import { usePageTitle } from '../router/title';
 import { useServices, useSessionState } from '../services';
+import { shellMessages } from './shell-messages';
 import { ShellSlotContext, useLayout, type Layout } from './layout';
 import { NavItem, useLinkClick, useNavModel } from './nav';
 import { OnCall, PreferenceButtons } from './OnCall';
@@ -118,6 +119,7 @@ function RailBar() {
 
 export function Shell() {
   const t = appMessages.useT();
+  const tShell = shellMessages.useT();
   const state = useSessionState();
   const { registry } = useServices();
   const layout = useLayout();
@@ -259,7 +261,7 @@ export function Shell() {
               />
             )}
             {main}
-            {layout === 'narrow' && <aside ref={setSlot} className="app-bottom-slot" aria-label={t('bottomActions')} />}
+            {layout === 'narrow' && <aside ref={setSlot} className="app-bottom-slot" aria-label={tShell('bottomActions')} />}
           </div>
           {layout === 'narrow' && (
             <Drawer

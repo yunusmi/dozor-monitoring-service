@@ -2,19 +2,25 @@ import { ApiError } from '../api/errors';
 import { MARKER } from '../demo/marker';
 import type { OnCallNow, SessionBootstrap, SessionSnapshot } from './types';
 
+/** Named ids of the demo session: the fakes of the features take them from here instead of keeping their own copies. */
+export const DEMO_USER_ID = '00000000-0000-4000-8000-0000000000c1';
+export const DEMO_COMPANY_ID = '00000000-0000-4000-8000-0000000000a1';
+export const DEMO_ENV_PROD_ID = '00000000-0000-4000-8000-0000000000b1';
+export const DEMO_ENV_STAGING_ID = '00000000-0000-4000-8000-0000000000b2';
+
 export const FAKE_SNAPSHOT: SessionSnapshot = {
-  user: { id: '00000000-0000-4000-8000-0000000000c1', email: 'anna@acme.test', name: 'Аня Ковалёва', locale: 'ru', timezone: 'Europe/Moscow' },
+  user: { id: DEMO_USER_ID, email: 'anna@acme.test', name: 'Аня Ковалёва', locale: 'ru', timezone: 'Europe/Moscow' },
   companies: [
     {
-      id: '00000000-0000-4000-8000-0000000000a1',
+      id: DEMO_COMPANY_ID,
       name: 'Acme',
       slug: 'acme',
       timezone: 'Europe/Moscow',
       role: 'owner',
       unrestrictedScope: true,
       environments: [
-        { id: '00000000-0000-4000-8000-0000000000b1', key: 'production', name: 'production' },
-        { id: '00000000-0000-4000-8000-0000000000b2', key: 'staging', name: 'staging' },
+        { id: DEMO_ENV_PROD_ID, key: 'production', name: 'production' },
+        { id: DEMO_ENV_STAGING_ID, key: 'staging', name: 'staging' },
       ],
     },
     {
@@ -28,6 +34,13 @@ export const FAKE_SNAPSHOT: SessionSnapshot = {
     },
   ],
 };
+
+/** The id of an environment of the demo session's first company by its key; throws when there is none. */
+export function demoEnv(key: string): string {
+  const env = FAKE_SNAPSHOT.companies[0]?.environments.find((e) => e.key === key);
+  if (env === undefined) throw new Error(`the demo session has no ${key} environment`);
+  return env.id;
+}
 
 export interface FakeBootstrapOptions {
   snapshot?: SessionSnapshot;

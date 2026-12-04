@@ -1634,8 +1634,7 @@
         "T-034",
         "T-028",
         "T-033",
-        "T-008",
-        "T-147"
+        "T-008"
       ],
       "owns": [
         "apps/worker/src/app/**",
@@ -2043,7 +2042,8 @@
       "deps": [
         "T-025",
         "T-012",
-        "T-051"
+        "T-051",
+        "T-147"
       ],
       "owns": [
         "apps/api/src/modules/incidents/**"

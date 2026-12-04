@@ -469,6 +469,11 @@
       "id": "Q-83",
       "status": "open",
       "text": "Main checkout node_modules is stale: pnpm kept an old skipped list, so @emnapi/core is missing and astro check cannot load (found during T-180). Repair: pnpm install --frozen-lockfile --force at the root, about 1 minute, changes no git files, but rewrites the shared node_modules. I will run it when no agents are running, unless you object."
+    },
+    {
+      "id": "Q-84",
+      "status": "open",
+      "text": "T-179: environment copy with copy.rules=true. The data model has no environment-scoped rules: thresholds (interval, timeout, severity, flap_n/m, min_locations) are columns on checks and are copied by copy.checks; on-call schedules and escalation policies are company-wide (no env_id). Proposal: copy.rules and on-call schedules are reported in the dry-run preview and audit as not_copied with a reason (no schema change). Alternative: add environment-scoped threshold overrides (schema change). Which one?"
     }
   ],
   "tasks": [
@@ -2005,7 +2010,7 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/integration/incidents.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "closing by the database on every successful run",
         "unique open incident",
@@ -3010,7 +3015,7 @@
         "apps/api/src/modules/admin/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "separate operator role",
         "suspicious sign-ups flagged",
@@ -3020,8 +3025,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:01:08.649Z"
     },
     {
       "id": "T-087",
@@ -5985,7 +5990,7 @@
       "claimedAt": "2026-12-04T16:24:06.339Z"
     },
     {
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "notes": [],
       "id": "T-166",
       "title": "API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032)",
@@ -6014,7 +6019,9 @@
         "saving a check that references secrets takes the referenced secret rows FOR SHARE (conflicts with the secrets PATCH NO KEY UPDATE), so a rename or retype cannot race a new reference (T-033 review C)",
         "handlers of objects routes call viewScope; per-environment results are filtered by objectView().envIds; tests for limited members",
         "GET /checks/not-running (Q-62) is built here (moved from T-032 by its review)"
-      ]
+      ],
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:01:08.147Z"
     },
     {
       "status": "TODO",
@@ -6307,7 +6314,8 @@
       ],
       "owns": [
         "scripts/harness/gate.mjs",
-        "scripts/harness/tests/gate.test.mjs"
+        "scripts/harness/tests/gate.test.mjs",
+        ".claude/skills/quality-gate/SKILL.md"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -6324,7 +6332,8 @@
       "blockers": [],
       "retries": 0,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-04T18:18:13.585Z"
+      "claimedAt": "2026-12-04T18:18:13.585Z",
+      "notes": "Review round 1: the astro-check criterion is met by T-180 (site/status typecheck fails unless astro check really ran clean); the test-time criterion is split out to T-190."
     },
     {
       "id": "T-177",
@@ -6369,21 +6378,25 @@
         "T-032"
       ],
       "owns": [
-        "packages/core/src/access/**"
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts"
       ],
-      "status": "TODO",
+      "status": "BLOCKED",
       "acceptance": [
         "only after the owner answers Q-58",
         "core tokenObjectView shows a single service to services:write within the token env scope",
         "apps/api services access.ts drops the fake member and calls tokenObjectView",
-        "tests in core and in the services module"
+        "tests in core and in the services module",
+        "follow-up for the API (from the T-178 analysis): services access.ts serviceView uses loadTokenAccess + tokenObjectView(services:write) instead of the fake viewer member; README Tokens paragraph, DECISIONS T-032 interim row and STATUS line removed; services tests for expired token, lost creator role/env, checks:write-only token"
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "waits for the owner's answer to Q-58 (read scope for services/checks); owns corrected to core config/rbac.ts; design in the T-178 report: SCOPE_SHOWS services:write -> [service], TOKEN_SHOWS mirror in tests"
+      ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:01:09.116Z"
     },
     {
       "id": "T-179",
@@ -6393,12 +6406,18 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-032"
+        "T-032",
+        "T-183"
       ],
       "owns": [
-        "apps/api/src/modules/services/copy.ts"
+        "apps/api/src/modules/services/copy.ts",
+        "apps/api/src/modules/services/environments.controller.ts",
+        "apps/api/src/modules/services/services.test.ts",
+        "apps/api/src/modules/services/services.integration.ts",
+        "apps/api/src/modules/services/README.md",
+        "packages/contracts/src/environments/index.ts"
       ],
-      "status": "TODO",
+      "status": "BLOCKED",
       "acceptance": [
         "copy.rules copies the alert rules of the source environment as the spec says",
         "the dry run lists them",
@@ -6407,10 +6426,12 @@
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "waits for T-183 (environments.controller.ts) and Q-84; owns extended to controller, contracts environments, services tests and README; proposed: notCopied(flags) in the dry-run preview and audit"
+      ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:01:09.586Z"
     },
     {
       "id": "T-180",
@@ -6520,9 +6541,11 @@
       ],
       "owns": [
         "apps/api/src/modules/services/overview.ts",
-        "apps/api/src/modules/services/environments.controller.ts"
+        "apps/api/src/modules/services/environments.controller.ts",
+        "apps/api/src/modules/services/services.test.ts",
+        "apps/api/src/modules/services/services.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "p95 from the 1h histogram is capped by latency_max of the same rows (fast services do not show ~95 ms)",
         "recent/state counts total minus no_data, a service whose last 24 h are all no_data is no_data",
@@ -6533,8 +6556,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:01:10.088Z"
     },
     {
       "id": "T-184",
@@ -6547,9 +6570,11 @@
         "T-032"
       ],
       "owns": [
-        "apps/web/src/features/incidents/Events.tsx"
+        "apps/web/src/features/incidents/Events.tsx",
+        "apps/web/src/features/incidents/messages.ts",
+        "apps/web/src/features/incidents/Events.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "Events.tsx shows a ru/en text for reason environment_archived",
         "test"
@@ -6558,8 +6583,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T19:01:10.557Z"
     },
     {
       "id": "T-185",
@@ -6633,7 +6658,7 @@
         "apps/worker/src/amqp/broker.ts",
         "apps/worker/src/amqp/broker.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the heartbeat reaches the AMQP connection (URL query or supported option), a test proves the value passed to connect",
         "a connect timeout is set so an unreachable broker does not stall start/stop for the OS SYN timeout"
@@ -6642,8 +6667,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:01:11.110Z"
     },
     {
       "id": "T-188",
@@ -6691,6 +6716,32 @@
         "ops.test.ts 'the policy copies of the fixture are what core/oncall readSnapshot accepts' is green",
         "the fixture policy version matches the core rule (starts at 1)",
         "full packages/database unit suite green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-190",
+      "phase": 1,
+      "priority": "P2",
+      "title": "gate.test.mjs runs in under a minute (split out of T-176): share fixture repos, run independent tests concurrently",
+      "agent": "orchestrator",
+      "model": "sonnet",
+      "deps": [
+        "T-176"
+      ],
+      "owns": [
+        "scripts/harness/tests/gate.test.mjs"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "gate.test.mjs finishes in under 60 s on an idle machine (174 s at T-176)",
+        "no test loses coverage",
+        "deterministic"
       ],
       "evidence": [],
       "review": null,

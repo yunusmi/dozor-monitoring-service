@@ -8574,7 +8574,9 @@
         "apps/worker/src/notifier/webhook/webhook.test.ts",
         "apps/worker/src/escalation/escalator.ts",
         "apps/worker/src/escalation/escalator.test.ts",
-        "apps/worker/src/incidents/notifications.ts"
+        "apps/worker/src/incidents/notifications.ts",
+        "apps/worker/src/notifier/core/README.md",
+        "apps/worker/src/escalation/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -9086,6 +9088,37 @@
         "reversible migration",
         "timeline, worker resolver and simulate skip a member on vacation",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-264",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Notifier text per recipient language (found during T-245): render.ts has one Russian-only HEAD/TAIL table and MessageFacts carries no locale; pick ru/en per recipient from users.locale (company default as fallback) with a table per language",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-245"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/render.ts",
+        "apps/worker/src/notifier/core/render.test.ts",
+        "apps/worker/src/notifier/core/load.ts",
+        "apps/worker/src/notifier/core/fanout.ts",
+        "apps/worker/src/notifier/core/fanout.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every built-in event has ru and en subject and text",
+        "a recipient with users.locale=en gets English, others Russian",
+        "tenant templates unchanged",
+        "unit tests"
       ],
       "evidence": [],
       "review": null,

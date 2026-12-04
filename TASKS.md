@@ -176,6 +176,7 @@
 | T-261 | On-call contracts gaps (found during T-060): move the TODO descriptors of apps/api/src/modules/oncall/descriptors.ts into packages/contracts (timeline warnings, overrides list, vacations, layers.upda… | backend | T-060, T-158 | ⬜ TODO |  |  |
 | T-262 | Swap request expiry sweeper (found during T-060): pending swap requests whose shift has started are marked expired by a worker sweep and the core expiry notification goes out | backend | T-060, T-260 | ⬜ TODO |  |  |
 | T-263 | Vacation calendar for on-call (found during T-060; blocked by Q-106): vacations as dated entries per member that the timeline, resolver and simulate skip | backend | T-060 | ⬜ TODO |  |  |
+| T-264 | Notifier text per recipient language (found during T-245): render.ts has one Russian-only HEAD/TAIL table and MessageFacts carries no locale; pick ru/en per recipient from users.locale (company defau… | backend | T-245 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

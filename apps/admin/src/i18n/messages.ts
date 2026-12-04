@@ -1,0 +1,195 @@
+// Strings of the operator panel. Russian is the main language; `en` must have exactly the keys of `ru` (a compile error otherwise,
+// and messages.test.ts checks it at run time). Own small module: the tenant app's i18n lives in apps/web and is not imported.
+export const LOCALES = ['ru', 'en'] as const;
+export type Locale = (typeof LOCALES)[number];
+export const DEFAULT_LOCALE: Locale = 'ru';
+
+const ru = {
+  'app.title': 'Cloud Admin',
+  'app.nav': 'Разделы оператора',
+  'app.language': 'Язык',
+  'app.signOut': 'Выйти',
+  'nav.companies': 'Компании',
+  'nav.health': 'Здоровье Dozor',
+
+  'signin.title': 'Вход оператора',
+  'signin.hint': 'Отдельный ключ оператора (dz_op_…). Это не вход в компанию. Ключ хранится только в памяти этой вкладки.',
+  'signin.label': 'Ключ оператора',
+  'signin.submit': 'Войти',
+  'signin.invalid': 'Это не похоже на ключ оператора.',
+  'signin.rejected': 'Ключ не принят.',
+
+  'common.loading': 'Загрузка…',
+  'common.retry': 'Повторить',
+  'common.refresh': 'Обновить',
+  'common.none': '—',
+  'common.error.title': 'Не удалось загрузить данные',
+  'common.error.unavailable': 'Сервер не отвечает. Попробуйте ещё раз.',
+  'common.error.invalid_response': 'Ответ сервера не удалось прочитать. Данные не показаны.',
+  'common.error.not_found': 'Раздел недоступен для этого ключа.',
+  'common.error.unauthenticated': 'Сессия оператора закончилась.',
+
+  'health.title': 'Состояние сервера Dozor',
+  'health.updated': 'Обновлено {time}',
+  'health.empty.title': 'Ни одна часть не сообщает о себе',
+  'health.empty.text': 'Нет данных, а не «всё хорошо». Проверьте пробы здоровья.',
+  'health.banner.down': 'Есть части, которые не работают',
+  'health.banner.degraded': 'Часть Dozor работает с перебоями',
+  'health.banner.unknown': 'О некоторых частях нет данных',
+  'health.banner.unknownText': 'Пока нет ответа, эти части не считаются исправными.',
+  'health.ok': 'Все части сообщают, что работают.',
+  'health.state.ok': 'Работает',
+  'health.state.degraded': 'Перебои',
+  'health.state.down': 'Не работает',
+  'health.state.unknown': 'Нет данных',
+  'health.component.api': 'API',
+  'health.component.workers_checks': 'Воркеры проверок',
+  'health.component.notifier': 'Notifier',
+  'health.component.scheduler': 'Scheduler',
+  'health.component.postgres': 'Postgres',
+  'health.component.timescale': 'TimescaleDB',
+  'health.component.redis': 'Redis',
+  'health.component.agents': 'Агенты',
+  'health.component.queue_webhooks': 'Очередь вебхуков',
+  'health.component.backups': 'Бэкапы',
+  'health.code.timeout': 'не ответил вовремя',
+  'health.code.probe_failed': 'проба завершилась ошибкой',
+  'health.code.report_invalid': 'ответ пробы не распознан',
+  'health.code.unspecified': 'причина не указана',
+  'health.code.agent_offline': 'агент не на связи',
+  'health.code.queue_failures': 'есть ошибки в очереди',
+
+  'companies.title': 'Компании',
+  'companies.region': 'Регион',
+  'companies.region.all': 'Все регионы',
+  'companies.region.ru': 'РФ · Москва',
+  'companies.region.eu': 'EU · Франкфурт',
+  'companies.kpi.companies': 'Компаний',
+  'companies.kpi.active': 'Активных за 7 дней',
+  'companies.kpi.alerts': 'Алертов за сутки',
+  'companies.kpi.checks': 'Проверок/мин',
+  'companies.col.company': 'Компания',
+  'companies.col.members': 'Участн.',
+  'companies.col.region': 'Регион',
+  'companies.col.checks': 'Проверок',
+  'companies.col.incidents': 'Инцид./30д',
+  'companies.col.status': 'Статус',
+  'companies.caption': 'Компании: только сводные данные',
+  'companies.state.active': 'активна',
+  'companies.state.noisy_alerts': 'шумные алерты',
+  'companies.state.inactive_30d': 'неактивна 30 дн',
+  'companies.state.unknown': 'нет данных',
+  'companies.flag.many_companies_same_address': 'подозрение: много компаний с одного адреса',
+  'companies.flag.check_burst': 'подозрение: сотни проверок сразу',
+  'companies.flag.port_scan': 'подозрение: сканер',
+  'companies.flag.signals_invalid': 'подозрение: сигналы не прочитаны',
+  'companies.empty.title': 'Компаний нет',
+  'companies.empty.text': 'В этом регионе пока ни одной компании.',
+  'companies.truncated': 'Показаны не все компании: список обрезан.',
+  'companies.privacy': 'Только сводные данные: детали проверок компаний оператору не показываются.',
+} as const;
+
+export type MessageKey = keyof typeof ru;
+
+const en: Readonly<Record<MessageKey, string>> = {
+  'app.title': 'Cloud Admin',
+  'app.nav': 'Operator sections',
+  'app.language': 'Language',
+  'app.signOut': 'Sign out',
+  'nav.companies': 'Companies',
+  'nav.health': 'Dozor health',
+
+  'signin.title': 'Operator sign-in',
+  'signin.hint': 'A separate operator key (dz_op_…). This is not a company sign-in. The key is kept in this tab memory only.',
+  'signin.label': 'Operator key',
+  'signin.submit': 'Sign in',
+  'signin.invalid': 'This does not look like an operator key.',
+  'signin.rejected': 'The key was not accepted.',
+
+  'common.loading': 'Loading…',
+  'common.retry': 'Retry',
+  'common.refresh': 'Refresh',
+  'common.none': '—',
+  'common.error.title': 'Could not load the data',
+  'common.error.unavailable': 'The server does not answer. Try again.',
+  'common.error.invalid_response': 'The answer of the server could not be read. No data is shown.',
+  'common.error.not_found': 'This section is not available for this key.',
+  'common.error.unauthenticated': 'The operator session has ended.',
+
+  'health.title': 'Dozor server status',
+  'health.updated': 'Updated {time}',
+  'health.empty.title': 'No part reports about itself',
+  'health.empty.text': 'No data, which is not "all well". Check the health probes.',
+  'health.banner.down': 'Some parts are down',
+  'health.banner.degraded': 'A part of Dozor is degraded',
+  'health.banner.unknown': 'There is no data about some parts',
+  'health.banner.unknownText': 'Until they answer, these parts are not counted as healthy.',
+  'health.ok': 'All parts report that they work.',
+  'health.state.ok': 'Working',
+  'health.state.degraded': 'Degraded',
+  'health.state.down': 'Down',
+  'health.state.unknown': 'No data',
+  'health.component.api': 'API',
+  'health.component.workers_checks': 'Check workers',
+  'health.component.notifier': 'Notifier',
+  'health.component.scheduler': 'Scheduler',
+  'health.component.postgres': 'Postgres',
+  'health.component.timescale': 'TimescaleDB',
+  'health.component.redis': 'Redis',
+  'health.component.agents': 'Agents',
+  'health.component.queue_webhooks': 'Webhook queue',
+  'health.component.backups': 'Backups',
+  'health.code.timeout': 'did not answer in time',
+  'health.code.probe_failed': 'the probe failed',
+  'health.code.report_invalid': 'the probe answer was not recognised',
+  'health.code.unspecified': 'no reason given',
+  'health.code.agent_offline': 'an agent is offline',
+  'health.code.queue_failures': 'the queue has failures',
+
+  'companies.title': 'Companies',
+  'companies.region': 'Region',
+  'companies.region.all': 'All regions',
+  'companies.region.ru': 'RU · Moscow',
+  'companies.region.eu': 'EU · Frankfurt',
+  'companies.kpi.companies': 'Companies',
+  'companies.kpi.active': 'Active in 7 days',
+  'companies.kpi.alerts': 'Alerts per day',
+  'companies.kpi.checks': 'Checks/min',
+  'companies.col.company': 'Company',
+  'companies.col.members': 'Members',
+  'companies.col.region': 'Region',
+  'companies.col.checks': 'Checks',
+  'companies.col.incidents': 'Incid./30d',
+  'companies.col.status': 'Status',
+  'companies.caption': 'Companies: aggregates only',
+  'companies.state.active': 'active',
+  'companies.state.noisy_alerts': 'noisy alerts',
+  'companies.state.inactive_30d': 'inactive 30 d',
+  'companies.state.unknown': 'no data',
+  'companies.flag.many_companies_same_address': 'suspicious: many companies from one address',
+  'companies.flag.check_burst': 'suspicious: hundreds of checks at once',
+  'companies.flag.port_scan': 'suspicious: scanner',
+  'companies.flag.signals_invalid': 'suspicious: signals unreadable',
+  'companies.empty.title': 'No companies',
+  'companies.empty.text': 'There are no companies in this region yet.',
+  'companies.truncated': 'Not all companies are shown: the list is cut.',
+  'companies.privacy': 'Aggregates only: the check details of companies are not shown to the operator.',
+};
+
+export const MESSAGES: Readonly<Record<Locale, Readonly<Record<MessageKey, string>>>> = { ru, en };
+
+export type MessageParams = Readonly<Record<string, string | number>>;
+
+export function translate(locale: Locale, key: MessageKey, params?: MessageParams): string {
+  const text = MESSAGES[locale][key];
+  if (params === undefined) return text;
+  return text.replace(/\{([A-Za-z_]+)\}/g, (whole, name: string) => {
+    const value = params[name];
+    return value === undefined ? whole : String(value);
+  });
+}
+
+/** Keys that exist for data values (probe names, codes) are looked up dynamically; an unknown value is shown as it is. */
+export function isMessageKey(key: string): key is MessageKey {
+  return Object.hasOwn(ru, key);
+}

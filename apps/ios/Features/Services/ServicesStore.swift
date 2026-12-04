@@ -44,6 +44,7 @@ final class ServicesStore: ObservableObject {
     }
 
     func setTimeZone(_ zone: TimeZone) {
+        objectWillChange.send()
         timeZone = zone
     }
 
@@ -190,7 +191,7 @@ final class ServiceDetailStore: ObservableObject {
         silenceState = .running
         let action: String = "silence:" + service.id
         let frozen: SilencePlan
-        if keys.hasKey(for: action), let existing: SilencePlan = plan {
+        if keys.hasKey(for: action), let existing: SilencePlan = plan, existing.endsAt > clock.now() {
             frozen = existing
         } else {
             frozen = SilencePlan.make(now: clock.now(), minutes: ServiceDetailStore.silenceMinutes, title: L10n.string("service.silence.title"))

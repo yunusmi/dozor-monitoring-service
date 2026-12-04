@@ -30,7 +30,9 @@ final class ActionKeys {
             return
         }
         if let api: APIError = failure as? APIError {
-            if api.isDefiniteClientError { keys[action] = nil }
+            // A 409 `idempotency_in_progress` means the first try is still running: the outcome is unknown, so the key stays
+            // (a new key would create a second window or swap request).
+            if api.isDefiniteClientError && api.code != "idempotency_in_progress" { keys[action] = nil }
         }
     }
 

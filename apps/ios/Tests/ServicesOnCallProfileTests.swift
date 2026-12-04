@@ -33,6 +33,42 @@ final class StringSink: @unchecked Sendable {
 }
 
 @MainActor
+final class ActionKeysTests: XCTestCase {
+    private func server(_ status: Int, _ code: String) -> APIError {
+        return APIError.server(status: status, code: code, message: "", field: nil)
+    }
+
+    func testKeyIsKeptOrDroppedByOutcome() {
+        let keep: [APIError] = [
+            server(500, "internal"), server(503, "unavailable"), server(408, "timeout"), server(409, "idempotency_in_progress"),
+            .invalidResponse, .offline, .timeout, .transport, .rateLimited(retryAfter: nil)
+        ]
+        let drop: [APIError] = [
+            server(400, "validation_failed"), server(403, "forbidden"), server(404, "not_found"),
+            server(409, "conflict"), server(409, "idempotency_conflict"), server(422, "validation_failed")
+        ]
+        let keys: ActionKeys = ActionKeys(make: { "k" })
+        for error in keep {
+            _ = keys.key(for: "a")
+            keys.settle("a", error: error)
+            XCTAssertTrue(keys.hasKey(for: "a"), "must keep the key after " + String(describing: error))
+        }
+        for error in drop {
+            _ = keys.key(for: "a")
+            keys.settle("a", error: error)
+            XCTAssertFalse(keys.hasKey(for: "a"), "must drop the key after " + String(describing: error))
+        }
+        _ = keys.key(for: "a")
+        keys.settle("a", error: nil)
+        XCTAssertFalse(keys.hasKey(for: "a"))
+    }
+
+    func testInProgressHasItsOwnMessage() {
+        XCTAssertEqual(server(409, "idempotency_in_progress").messageKey, "error.idempotency_in_progress")
+    }
+}
+
+@MainActor
 final class ServicesStoreTests: XCTestCase {
     private let frozen: Date = Date(timeIntervalSince1970: 1_796_000_000)
 
@@ -125,6 +161,21 @@ final class ServicesStoreTests: XCTestCase {
         XCTAssertEqual(plans.count, 1)
         XCTAssertEqual(plans.first?.startsAt, frozen)
         XCTAssertEqual(detail.silencedUntil, frozen.addingTimeInterval(3600))
+    }
+
+    func testSilenceWithAPlanInThePastGetsAFreshKeyAndWindow() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let counter: KeyCounter = KeyCounter()
+        let manual: ManualClock = ManualClock(frozen)
+        let service: Service = Service(id: FakeDozorSource.demoServiceID(0), name: "gateway", type: "http", ownerTeam: nil, envs: [])
+        let detail: ServiceDetailStore = ServiceDetailStore(service: service, state: nil, envID: nil, source: fake, keys: ActionKeys(make: { counter.next() }), clock: manual.clock)
+        await fake.setNextError(.offline)
+        await detail.silence()
+        manual.advance(by: 2 * 3600)
+        await detail.silence()
+        let keys: [String] = await fake.keys
+        XCTAssertEqual(keys, ["key-1", "key-2"])
+        XCTAssertEqual(detail.silencedUntil, frozen.addingTimeInterval(2 * 3600 + 3600))
     }
 
     func testSilencedServiceCannotBeSilencedAgain() async {

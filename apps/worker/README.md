@@ -31,7 +31,7 @@ runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256). A remote bro
   fixed: changing one needs a new queue name.
 - **Consumer** (`src/jobs/consumer.ts`): a failed settle requeues (nack); a consumer channel that closes or is cancelled is
   subscribed again (after 3 failures the connection is closed for a full reconnect); manual ack, prefetch per location; stale -> drop; result exists -> ack; Redis claim `SET NX PX`
-  (run limit + write timeout) so two copies never run at once; a claimed copy is deferred until the claim ends; a failed run releases the claim and
+  (run limit + write timeout) so two copies never run at once; a claimed copy is deferred by the largest delay tier not longer than the claim's remainder and the job's time left (at least 1 s; it may return early and defer again, never after `expiresAt`); a failed run releases the claim and
   retries with backoff, then dead-letters.
 - **Writer** (`src/results/writer.ts`): in the scope of the company, locks the check's due row (`FOR NO KEY UPDATE`), looks for a result
   of the same environment, location and round, inserts through `check_results_of_org` only when there is none. A deleted check's result

@@ -1,5 +1,5 @@
 // Calendar days as plain 'YYYY-MM-DD' strings and integer day numbers (days since 1970-01-01).
-// Civil-date arithmetic is done by hand: no Date objects, so no clock and no local-zone surprises.
+// Civil-date arithmetic is done by hand; only localTime reads the zone, through time/wallClockMs (Intl, no clock, no host zone).
 
 import { DAY, floorDiv, MINUTE, mod, wallClockMs } from '../time/index.ts';
 import { invalid, SloError } from './errors.ts';

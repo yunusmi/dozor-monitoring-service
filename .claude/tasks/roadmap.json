@@ -3074,12 +3074,14 @@
       "owns": [
         "apps/admin/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "separate app, no tenant session reuse"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; admin tests 49/49, typecheck 0, lint 0; check-diff OK 18 files (worktree .claude/worktrees/T-087-panel)"
+      ],
+      "review": "round 1 (sonnet) ACCEPT; 6 minors fixed in 3041b6e (dynamic import of the fake under DEV, absent flags fail closed, stale snapshot marked, unknown parts get the attention card, document lang, cancelQueries before clear). Built against a typed fake; shell in T-206, real API and remaining Q5 sections in T-207 after T-198",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

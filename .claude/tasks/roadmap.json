@@ -4688,7 +4688,7 @@
         "apps/web/src/features/auth/**",
         "packages/ui/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "incident events reach shouldNotify (deny by default: switch on, permission granted, on shift, isError counts as off shift)",
         "the tab title counter and the icon from M13",
@@ -4702,8 +4702,10 @@
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
-      "retries": 0,
+      "blockers": [
+        "review (ae947a7271ee03dfc): baseline from stale cached data after an off-shift gap; minors 2-6"
+      ],
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T15:58:06.186Z"
     },
@@ -5675,14 +5677,15 @@
       "owns": [
         "packages/checkers/src/cloud/index.ts",
         "packages/contracts/src/secrets/**",
-        "apps/api/src/modules/secrets/**"
+        "apps/api/src/modules/secrets/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
         "@dozor/checkers/cloud exports secretHeaderIssues, secretForHeader and SecretInHeader; the secrets module imports them from the package, not by a relative path into the source",
         "Secret in contracts gets ca_expires_at (nullable, optional); the API returns it; the web secrets screen shows it if the mockup has it",
         "decide and record in DECISIONS: secrets.used_by is dropped or maintained by check writes (T-032); the API derives used_by meanwhile",
-        "secret_values.not_after is filled on write (migration in the database zone) so GET /secrets does not decrypt and parse CA values; the double parse in ca.ts goes (T-033 review B)",
+        "secret_values.not_after is filled on write (migration in the database zone) so GET /secrets does not decrypt and parse CA values; the double parse in ca.ts goes (T-033 review B) -> moved to T-169 (needs a migration)",
         "secrets routes drop the route-level action now carried by the descriptors (T-144)"
       ],
       "evidence": [],
@@ -5834,14 +5837,16 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/auth/**",
         "apps/api/src/modules/me/**",
-        "apps/api/src/app/index.ts"
+        "apps/api/src/app/index.ts",
+        "apps/api/src/app/README.md"
       ],
       "status": "TODO",
       "acceptance": [
         "modules import the descriptors from @dozor/contracts",
         "no local descriptors left",
         "web/mobile fakes still match",
-        "tests"
+        "tests",
+        "README line about handlers calling loadTokenAccess updated: the pipeline re-reads token principals via Authenticator.reread (T-165)"
       ],
       "evidence": [],
       "review": null,
@@ -5918,7 +5923,7 @@
         "apps/api/src/modules/tokens/**",
         "apps/api/src/modules/audit/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "tokens authenticator implements reread (loadTokenAccess with the given lock, then tokenRights)",
         "handlers stop re-reading the token themselves",
@@ -5992,6 +5997,71 @@
         "the screens of T-076 (built against a fake) work against the real endpoints",
         "blocked by Q-46 (X-Dozor-Org header) until answered"
       ]
+    },
+    {
+      "id": "T-168",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: move helpers shared by agents, heartbeat and graph (useActor, scope, subjectOf, list error state) into app/public or a shared helper (found during T-076 review, left by T-125)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-125"
+      ],
+      "owns": [
+        "apps/web/src/features/agents/**",
+        "apps/web/src/features/heartbeat/**",
+        "apps/web/src/features/graph/**",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/features/profile/contract.ts",
+        "apps/web/src/features/profile/source.ts",
+        "apps/web/src/app/api/contracts-boundary.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one copy of each helper",
+        "the three features import it",
+        "tests pass unchanged",
+        "profile: move the @dozor/contracts import of source.ts into features/profile/contract.ts and drop profile from TO_MIGRATE (T-125 review)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-169",
+      "phase": 1,
+      "priority": "P2",
+      "title": "secret_values.not_after: migration 0003-03 (nullable timestamptz, backfill of ca_cert rows), model attribute; the secrets API fills it on write and lists without decrypting (found during T-159)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-023",
+        "T-159"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-03-secret-values-not-after.cjs",
+        "packages/database/src/models/core/**",
+        "apps/api/src/modules/secrets/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration, up-down-up on a disposable DB (skill database-migration)",
+        "backfill or lazy fill decided and recorded",
+        "writeValue fills notAfter",
+        "caExpiries reads the column",
+        "the readCaBundle double parse goes",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

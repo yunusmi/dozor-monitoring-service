@@ -58,6 +58,8 @@ describe('sign-up and email code', () => {
 
   it('answers a taken address exactly like a new one and mails its owner instead (Q-73)', async () => {
     const { email } = await signedUp(api);
+    // The sign-up mail used the minute of this address.
+    api.advance(61_000);
     const before = api.mails.length;
     const taken = await post('/api/v1/auth/signup', { email: email.toUpperCase(), password: 'another long password 1' });
     expect(taken.status).toBe(201);
@@ -191,7 +193,7 @@ describe('second factor', () => {
     expect(setup.status).toBe(200);
     const secret = String(setup.body['secret']);
     expect(String(setup.body['otpauth_url'])).toMatch(/^otpauth:\/\/totp\//);
-    const enable = await post('/api/v1/me/mfa/enable', { code: totpAt(secret, Date.now() - 30_000) }, { cookie });
+    const enable = await post('/api/v1/me/mfa/enable', { code: totpAt(secret, api.now() - 30_000) }, { cookie });
     expect(enable.status).toBe(200);
     const codes = enable.body['backup_codes'] as string[];
     expect(codes).toHaveLength(10);
@@ -201,14 +203,14 @@ describe('second factor', () => {
     expect(login.cookies).toEqual([]);
     const ticket = String(login.body['mfa_ticket']);
     // The step used by enable cannot be used again (replay).
-    const replay = await post('/api/v1/auth/mfa', { ticket, code: totpAt(secret, Date.now() - 30_000) });
+    const replay = await post('/api/v1/auth/mfa', { ticket, code: totpAt(secret, api.now() - 30_000) });
     expect(replay.body.error?.code).toBe('invalid_code');
     expect(replay.headers.get('x-dozor-attempts-left')).toBe('4');
-    const ok = await post('/api/v1/auth/mfa', { ticket, code: totpAt(secret, Date.now()) });
+    const ok = await post('/api/v1/auth/mfa', { ticket, code: totpAt(secret, api.now()) });
     expect(ok.status).toBe(200);
     expect(cookieOf(ok, 'dozor_session')).toBeDefined();
     // The ticket is single use.
-    expect((await post('/api/v1/auth/mfa', { ticket, code: totpAt(secret, Date.now() + 30_000) })).body.error?.code).toBe('token_invalid');
+    expect((await post('/api/v1/auth/mfa', { ticket, code: totpAt(secret, api.now() + 30_000) })).body.error?.code).toBe('token_invalid');
 
     const second = String((await post('/api/v1/auth/login', { email, password: PASSWORD })).body['mfa_ticket']);
     const backup = codes[0] ?? '';
@@ -218,29 +220,37 @@ describe('second factor', () => {
     for (let i = 0; i < 3; i += 1) await post('/api/v1/auth/mfa', { ticket: third, code: '000000' });
     const locked = await post('/api/v1/auth/mfa', { ticket: third, code: '000000' });
     expect(locked.body.error?.code).toBe('account_locked');
-    expect((await post('/api/v1/auth/mfa', { ticket: third, code: totpAt(secret, Date.now() + 30_000) })).body.error?.code).toBe('account_locked');
+    expect((await post('/api/v1/auth/mfa', { ticket: third, code: totpAt(secret, api.now() + 30_000) })).body.error?.code).toBe('account_locked');
   });
 
   it('regenerates backup codes one at a time (never more than one set of unused codes)', async () => {
     const { cookie, userId } = await signedUp(api);
     const secret = String((await post('/api/v1/me/mfa/setup', undefined, { cookie })).body['secret']);
-    const codes = (await post('/api/v1/me/mfa/enable', { code: totpAt(secret, Date.now()) }, { cookie })).body['backup_codes'] as string[];
+    const codes = (await post('/api/v1/me/mfa/enable', { code: totpAt(secret, api.now()) }, { cookie })).body['backup_codes'] as string[];
     const [a, b] = await Promise.all([
       post('/api/v1/me/mfa/backup-codes', { backup_code: codes[1] }, { cookie }),
       post('/api/v1/me/mfa/backup-codes', { backup_code: codes[2] }, { cookie }),
     ]);
-    expect([a.status, b.status]).toEqual([200, 200]);
+    // Serialised on the credentials row: the second request either ran after the first (200, its code was still unused) or its
+    // code was deleted by the new set of the first (400 invalid_code). Never a deadlock or a conflict, never two sets.
+    const answers = [a, b].sort((x, y) => x.status - y.status);
+    expect([[200, 200], [200, 400]]).toContainEqual(answers.map((x) => x.status));
+    if (answers[1]?.status === 400) expect(answers[1].body.error?.code).toBe('invalid_code');
     const unused = await database.user(userId, ({ models, transaction }) => models.BackupCode.count({ where: { userId, usedAt: null }, transaction }));
     expect(unused).toBe(10);
-    const disabled = await post('/api/v1/me/mfa/disable', { backup_code: (a.body['backup_codes'] as string[])[0] ?? '' }, { cookie });
-    // One of the two sets survived; the other's codes no longer work.
-    expect([204, 400]).toContain(disabled.status);
+    const winner = answers[1]?.status === 400 ? answers[0] : a;
+    const disabled = await post('/api/v1/me/mfa/disable', { backup_code: (winner?.body['backup_codes'] as string[])[0] ?? '' }, { cookie });
+    // With one 400 the set of the 200 is the live one; with two 200s one of the sets survived and the other's codes no longer work.
+    if (answers[1]?.status === 400) expect(disabled.status).toBe(204);
+    else expect([204, 400]).toContain(disabled.status);
   });
 });
 
 describe('password reset', () => {
   it('forgot answers 202 for every address; the link sets a new password once and ends every session', async () => {
     const { email, cookie, userId } = await signedUp(api);
+    // The sign-up mail used the minute of this address.
+    api.advance(61_000);
     expect((await post('/api/v1/auth/password/forgot', { email: newEmail() })).status).toBe(202);
     expect((await post('/api/v1/auth/password/forgot', { email })).status).toBe(202);
     const mail = await waitForMail(api, email, 'password_reset');
@@ -320,6 +330,7 @@ describe('OAuth', () => {
 describe('logs', () => {
   it('no address, code or token of these tests reached a log line', () => {
     const text = api.logs.join('\n');
+    expect(api.logs.filter((l) => l.includes('"level":"error"'))).toEqual([]);
     expect(text).not.toMatch(/@example\.com|dz_(ses|at|rt|rst|pair)_|correct horse/);
   });
 });

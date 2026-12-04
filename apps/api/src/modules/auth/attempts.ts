@@ -22,33 +22,32 @@ export class AttemptStore {
 
   /** A wrong password of an existing account. 5 within 15 minutes: password_locked_until = now + 15 min. */
   passwordFailed(userId: string, now: Date): Promise<FailureOutcome> {
-    return this.database.user(userId, async ({ models, transaction }) => {
-      const row = await models.UserCredential.findOne({ where: { userId }, attributes: ['failedPasswordAttempts', 'updatedAt'], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
-      if (row === null) return { attemptsLeft: AUTH_LIMITS.maxFailures, locked: false };
-      // updated_at is the time of the last change of the row: an old count does not add up over days.
-      const fresh = now.getTime() - row.updatedAt.getTime() < AUTH_LIMITS.failureWindowMs;
-      const count = (fresh ? row.failedPasswordAttempts : 0) + 1;
-      const locked = count >= AUTH_LIMITS.maxFailures;
-      await models.UserCredential.update(
-        locked ? { failedPasswordAttempts: 0, passwordLockedUntil: new Date(now.getTime() + AUTH_LIMITS.lockMs) } : { failedPasswordAttempts: count },
-        { where: { userId }, transaction },
-      );
-      return { attemptsLeft: locked ? 0 : AUTH_LIMITS.maxFailures - count, locked };
-    });
+    return this.#count(userId, 'password', now);
   }
 
   /** A wrong TOTP or backup code. 5 within 15 minutes: mfa_locked_until = now + 15 min. */
   mfaFailed(userId: string, now: Date): Promise<FailureOutcome> {
-    return this.database.user(userId, async ({ models, transaction }) => {
-      const row = await models.UserCredential.findOne({ where: { userId }, attributes: ['failedMfaAttempts', 'updatedAt'], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
-      if (row === null) return { attemptsLeft: AUTH_LIMITS.maxFailures, locked: false };
-      const fresh = now.getTime() - row.updatedAt.getTime() < AUTH_LIMITS.failureWindowMs;
-      const count = (fresh ? row.failedMfaAttempts : 0) + 1;
-      const locked = count >= AUTH_LIMITS.maxFailures;
-      await models.UserCredential.update(
-        locked ? { failedMfaAttempts: 0, mfaLockedUntil: new Date(now.getTime() + AUTH_LIMITS.lockMs) } : { failedMfaAttempts: count },
-        { where: { userId }, transaction },
+    return this.#count(userId, 'mfa', now);
+  }
+
+  async #count(userId: string, factor: 'password' | 'mfa', now: Date): Promise<FailureOutcome> {
+    return this.database.user(userId, async ({ models, transaction, query }) => {
+      // updated_at is the time of the last change of the row (set by the database): an old count does not add up over days. It is
+      // compared with the clock of the database, so a skew between the API host and the database cannot switch the counting off.
+      const [row] = await query(
+        "SELECT failed_password_attempts AS password, failed_mfa_attempts AS mfa, updated_at > now() - make_interval(secs => $2) AS fresh FROM public.user_credentials WHERE user_id = $1 FOR NO KEY UPDATE",
+        [userId, AUTH_LIMITS.failureWindowMs / 1000],
       );
+      if (row === undefined) return { attemptsLeft: AUTH_LIMITS.maxFailures, locked: false };
+      const previous = Number(row[factor] ?? 0);
+      const count = (row['fresh'] === true ? previous : 0) + 1;
+      const locked = count >= AUTH_LIMITS.maxFailures;
+      const until = new Date(now.getTime() + AUTH_LIMITS.lockMs);
+      const values =
+        factor === 'password'
+          ? locked ? { failedPasswordAttempts: 0, passwordLockedUntil: until } : { failedPasswordAttempts: count }
+          : locked ? { failedMfaAttempts: 0, mfaLockedUntil: until } : { failedMfaAttempts: count };
+      await models.UserCredential.update(values, { where: { userId }, transaction });
       return { attemptsLeft: locked ? 0 : AUTH_LIMITS.maxFailures - count, locked };
     });
   }

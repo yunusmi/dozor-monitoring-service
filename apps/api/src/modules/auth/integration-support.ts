@@ -32,6 +32,8 @@ export interface TestAuthApi {
   /** What the fake provider answers for the next code. */
   identity: OAuthIdentity;
   advance(ms: number): void;
+  /** The clock of the API in milliseconds. */
+  now(): number;
   close(): Promise<void>;
 }
 
@@ -77,6 +79,7 @@ export async function startAuthApi(database: ApiDatabase): Promise<TestAuthApi> 
     advance: (ms) => {
       offset += ms;
     },
+    now: () => clock().getTime(),
     close: () => app.close(),
   };
 }

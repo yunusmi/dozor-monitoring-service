@@ -43,6 +43,8 @@ export const authRefresh = defineEndpoint({
   body: z.strictObject({ refresh_token: text(4096, 1) }),
   response: SessionResponse,
   status: 200,
+  // A rotation every 15 minutes per app would flood the account log; sign-in, logout and a detected reuse are audited.
+  audited: false,
   summary: 'New access and refresh tokens for a refresh token (mobile)',
 });
 

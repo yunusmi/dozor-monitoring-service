@@ -374,16 +374,19 @@ export class AuthController {
     // The cookie is cleared whatever happens next.
     clearSessionCookie(response, this.settings);
     const refreshToken = ctx.body?.refresh_token;
-    let target: { userId: string; sessionId: string } | null = null;
+    // One writing scope per public request: the session is found from the lookup, read and ended in the same scope of the account.
+    let target: { userId: string; sessionOf: (scope: UserScope<ApiModels>) => Promise<string | null> } | null = null;
     if (refreshToken !== undefined) {
       const parsed = parseToken(refreshToken, 'refresh');
       const hit = parsed === null ? null : await findRefreshTokenByHash(scopes, parsed.hash);
       if (hit !== null && parsed !== null) {
-        const sessionId = await scopes.user(hit.userId, async ({ models, transaction }) => {
-          const row = await models.RefreshToken.findOne({ where: { id: hit.refreshTokenId, userId: hit.userId }, attributes: ['sessionId', 'tokenHash'], transaction });
-          return row !== null && row.tokenHash.equals(parsed.hash) ? row.sessionId : null;
-        });
-        if (sessionId !== null) target = { userId: hit.userId, sessionId };
+        target = {
+          userId: hit.userId,
+          sessionOf: async ({ models, transaction }) => {
+            const row = await models.RefreshToken.findOne({ where: { id: hit.refreshTokenId, userId: hit.userId }, attributes: ['sessionId', 'tokenHash'], transaction });
+            return row !== null && row.tokenHash.equals(parsed.hash) ? row.sessionId : null;
+          },
+        };
       }
     } else {
       const value = readCookie(request.headers.cookie, sessionCookieName(this.settings));
@@ -392,15 +395,16 @@ export class AuthController {
         assertNotCrossSite(request.headers);
         const parsed = parseToken(value, 'session');
         const hit = parsed === null ? null : await findSessionByTokenHash(scopes, parsed.hash);
-        if (hit !== null) target = { userId: hit.userId, sessionId: hit.sessionId };
+        if (hit !== null) target = { userId: hit.userId, sessionOf: () => Promise.resolve(hit.sessionId) };
       }
     }
     if (target === null) return undefined;
-    const { userId, sessionId } = target;
+    const { userId, sessionOf } = target;
     const ended = await scopes.user(userId, async (scope) => {
-      const done = await this.sessions.revoke(scope, sessionId, now);
-      if (done) await ctx.audit.recordIn(scope, { action: 'auth.logout', objectType: 'session', objectId: sessionId, after: { revoked: true } });
-      return done;
+      const sessionId = await sessionOf(scope);
+      if (sessionId === null || !(await this.sessions.revoke(scope, sessionId, now))) return false;
+      await ctx.audit.recordIn(scope, { action: 'auth.logout', objectType: 'session', objectId: sessionId, after: { revoked: true } });
+      return true;
     });
     if (ended) this.events.sessionEnded(response, userId);
     return undefined;

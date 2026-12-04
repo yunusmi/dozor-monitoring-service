@@ -6030,14 +6030,16 @@
         "apps/web/src/features/profile/source.ts",
         "apps/web/src/app/api/contracts-boundary.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "one copy of each helper",
         "the three features import it",
         "tests pass unchanged",
         "profile: move the @dozor/contracts import of source.ts into features/profile/contract.ts and drop profile from TO_MIGRATE (T-125 review)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a526c9a245c93156b); merged 277130a; after main merge web agents/heartbeat/graph/profile/app 496/496, tc clean; check-diff OK 12 files; follow-up to T-167"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

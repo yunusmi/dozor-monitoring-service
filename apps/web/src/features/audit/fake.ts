@@ -22,8 +22,8 @@ export const U_YOU = uuid(1);
 export const U_ALEX = uuid(2);
 export const U_GONE = uuid(99);
 /** The ids of the environments of the demo session (app/session/fake.ts). */
-export const ENV_PROD = 'e-prod';
-export const ENV_STAGING = 'e-stage';
+export const ENV_PROD = '00000000-0000-4000-8000-0000000000b1';
+export const ENV_STAGING = '00000000-0000-4000-8000-0000000000b2';
 
 const member = (id: string, name: string, role: string): AuditMember => ({ user_id: id, email: `${name.length}@padelapp.club`, name, role, env_scope: null, teams: [] });
 export const SAMPLE_MEMBERS: readonly AuditMember[] = [member(U_YOU, 'Вы', 'owner'), member(U_ALEX, 'Алексей Кузнецов', 'admin')];

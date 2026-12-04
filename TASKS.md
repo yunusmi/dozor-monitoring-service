@@ -16,7 +16,7 @@
 | T-166 | API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032) | backend | T-032, T-033, T-034, T-144 | ⬜ TODO |  |  |
 | T-167 | Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032) | frontend | T-032, T-166 | ⬜ TODO |  |  |
 | T-171 | Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035) | backend | T-035 | 🟡 IN_PROGRESS |  |  |
-| T-172 | Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5) | backend | T-035, T-056 | 🟡 IN_PROGRESS |  |  |
+| T-172 | Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5) | backend | T-035, T-056 | 🔍 IN_REVIEW |  |  |
 
 ## Phase 1 — Harness and preparation
 
@@ -96,6 +96,10 @@
 | T-180 | astro check in apps/site and apps/status silently checks nothing: @astrojs/check fails to load (@napi-rs/wasm-runtime cannot find @emnapi/core) and astro prints [ERROR] but exits 0 (found during T-17… | implementer |  | 🔍 IN_REVIEW |  |  |
 | T-181 | Worker follow-ups from the T-035 review round 2: no consumer registered after stop, claimed copies defer within their slot, confirm timeout shorter than the claim scope | backend | T-035 | 🔍 IN_REVIEW |  |  |
 | T-182 | Secrets follow-ups from the T-169 review: database README for not_after and the narrowed trigger, deploy note against mixed API versions, batched lazy fill, no false not_a_ca_bundle log | backend | T-169 | ⬜ TODO |  |  |
+| T-183 | Services overview follow-ups (found during the T-032 review): p95 not above latency_max, recent ignores no_data, archived list only restorable | backend | T-032 | ⬜ TODO |  |  |
+| T-184 | Web: incident event reason environment_archived has an i18n text (found during the T-032 review) | frontend | T-032 | ⬜ TODO |  |  |
+| T-185 | SLO /budget judges on observed time (found during the T-153 review): left_pct and used_min on the same basis as the web; docs say approximately | backend | T-153 | ⬜ TODO |  |  |
+| T-186 | Index incident_alerts (org_id, first_at) for analytics (found during T-153) | backend | T-153 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

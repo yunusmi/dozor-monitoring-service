@@ -1182,7 +1182,7 @@
         "packages/database/src/models/core/access.ts",
         "packages/database/src/models/core/company.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "hypertable, continuous aggregates and retention",
         "one_open_per_check index",
@@ -1211,7 +1211,9 @@
         "incidents.escalation_policy_snapshot jsonb NOT NULL with CHECK octet_length(::text) <= 65536 (shape from core/oncall snapshotPolicy, Q-56 = A) and incidents.escalation_plan_base int NOT NULL DEFAULT 0 (T-013 step 2)",
         "Q-19: escalation_policies.repeat_pause_min int NOT NULL DEFAULT 15 CHECK 0..1440; Q-40: schedules.same_person_both_layers boolean NOT NULL DEFAULT false (validation refuses true); Q-62: one retention 30/400 days; sessions and tokens kept 90 days for the janitor (T-058)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review fixes accepted; merged 449b050; DB integration on t231/t232: 1950/1951, the one failure is the extension meta-test hitting its hard-coded 40 min nested-run limit under load (the same 4 files passed in the outer run); after main merge database 533/533, core fail 0, tc clean; check-diff OK 24 files; meta-test rerun in the final gate (T-170)"
+      ],
       "review": null,
       "blockers": [
         "Q-49 proof (2026-12-02): everything the owner asked holds (no rights of dozor_app on the hypertable, chunks, aggregates, internal tables; views by app.org_id isolate; compression, retention, aggregates work), but the acceptance item 'no USAGE on _timescaledb_internal' cannot hold: Timescale 2.17 needs USAGE for every querying role (PUBLIC grant), revoking it breaks every query. Also Timescale metadata functions show cross-company totals and sizes (not rows) to a raw app connection; the SQL filter refuses them. Owner: A) keep variant a, drop the USAGE item, accept the metadata residual risk; or B) variant b"
@@ -6055,6 +6057,32 @@
         "caExpiries reads the column",
         "the readCaBundle double parse goes",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-170",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Database: the extension meta-test nested-run timeout is configurable (DOZOR_IT_NESTED_TIMEOUT_MS) and the final gate reruns it on a quiet machine (found during T-023)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-023"
+      ],
+      "owns": [
+        "packages/database/src/client/integration/extension.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "timeout from env with the current default",
+        "README note",
+        "the meta-test passes in the final gate run"
       ],
       "evidence": [],
       "review": null,

@@ -5812,13 +5812,15 @@
         "apps/ios/Core/App/**",
         "apps/ios/Tests/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "onOpenURL and onContinueUserActivity open the incidents tab or the incident",
         "unknown URLs are ignored",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a8ed33fd78f97bbde) at 3cd3a2c; merged; not compiled (no Xcode): build, XCTest and the cold-start widget check PENDING the owner's Mac; minors: sheet vs critical-alert cover, iPad split selection"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

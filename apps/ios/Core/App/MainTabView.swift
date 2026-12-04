@@ -1,33 +1,78 @@
 import SwiftUI
 
-/// Tab bar from the spec: Инциденты / Сервисы / Дежурства / Профиль. All but the profile are placeholders until their tasks land.
+/// Tab bar from the spec: Инциденты / Сервисы / Дежурства / Профиль.
 /// Icons are SF Symbols for now; Phosphor is a follow-up.
 @MainActor
 struct MainTabView: View {
     let user: SessionUser
-    @StateObject private var incidents: IncidentsStore
+    /// Owned by the session (created at restore, shared with widgets and watch): the view only observes it.
+    @ObservedObject private var incidents: IncidentsStore
+    @StateObject private var services: ServicesStore
+    @StateObject private var onCall: OnCallStore
+    @StateObject private var profile: ProfileStore
+    @EnvironmentObject private var router: DeepLinkRouter
+    @State private var selection: AppTab = .incidents
+    @State private var openedIncident: IncidentRoute? = nil
 
     @MainActor
     init(user: SessionUser, session: SessionManager) {
         self.user = user
-        _incidents = StateObject(wrappedValue: IncidentsStore.make(session: session, user: user))
+        let zone: TimeZone = IncidentFormat.timeZone(named: user.timezone)
+        self.incidents = session.incidentsStore(for: user)
+        _services = StateObject(wrappedValue: ServicesStore(source: session.source, timeZone: zone, extras: session.extras))
+        _onCall = StateObject(wrappedValue: OnCallStore(source: session.source, userID: user.id, viewerZone: zone, extras: session.extras))
+        _profile = StateObject(wrappedValue: ProfileStore(source: session.source, user: user, onUserChanged: { [weak session] (changed: SessionUser) in
+            session?.updateUser(changed)
+        }))
     }
 
     var body: some View {
-        TabView {
-            IncidentsListView(store: incidents)
+        TabView(selection: $selection) {
+            AdaptiveIncidentsView(store: incidents)
                 .tabItem { Label("tab.incidents", systemImage: "exclamationmark.triangle") }
-            PlaceholderTab(titleKey: "tab.services")
+                .tag(AppTab.incidents)
+            ServicesListView(store: services)
                 .tabItem { Label("tab.services", systemImage: "square.stack.3d.up") }
-            PlaceholderTab(titleKey: "tab.oncall")
+                .tag(AppTab.services)
+            OnCallView(store: onCall)
                 .tabItem { Label("tab.oncall", systemImage: "calendar") }
-            ProfileTab(user: user)
+                .tag(AppTab.onCall)
+            ProfileView(store: profile)
                 .tabItem { Label("tab.profile", systemImage: "person.crop.circle") }
+                .tag(AppTab.profile)
         }
         .toolbarBackground(DZColor.surface, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
+        .onChange(of: user.timezone) { (_: String, newZone: String) in
+            let zone: TimeZone = IncidentFormat.timeZone(named: newZone)
+            onCall.setViewerZone(zone)
+            services.setTimeZone(zone)
+        }
+        .onAppear { apply(router.consume()) }
+        .onChange(of: router.pending) { (_: DeepLink?, _: DeepLink?) in apply(router.consume()) }
+        .sheet(item: $openedIncident) { (route: IncidentRoute) in
+            NavigationStack {
+                IncidentDetailView(store: incidents, incidentID: route.id)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("incident.alert.close") { openedIncident = nil }
+                        }
+                    }
+            }
+        }
         .fullScreenCover(item: alertBinding) { (alert: Incident) in
             CriticalAlertView(store: incidents, incident: alert)
+        }
+    }
+
+    private func apply(_ link: DeepLink?) {
+        guard let link: DeepLink = link else { return }
+        switch link {
+        case .tab(let tab):
+            selection = tab
+        case .incident(let id):
+            selection = .incidents
+            openedIncident = IncidentRoute(id: id)
         }
     }
 
@@ -38,62 +83,5 @@ struct MainTabView: View {
             // A full-screen cover cannot be swiped away; it closes only through the store (take, escalate, snooze).
             set: { (_: Incident?) in }
         )
-    }
-}
-
-struct PlaceholderTab: View {
-    let titleKey: LocalizedStringKey
-
-    var body: some View {
-        ZStack {
-            DZColor.bg.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: DZSpace.s3) {
-                Text(titleKey)
-                    .font(DZFont.title)
-                    .foregroundColor(DZColor.text)
-                Text("placeholder.soon")
-                    .font(DZFont.body)
-                    .foregroundColor(DZColor.neutral400)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, DZSpace.screen)
-            .padding(.top, DZSpace.screen)
-        }
-    }
-}
-
-struct ProfileTab: View {
-    @EnvironmentObject private var session: SessionManager
-    let user: SessionUser
-    @State private var isSigningOut: Bool = false
-
-    var body: some View {
-        ZStack {
-            DZColor.bg.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: DZSpace.s6) {
-                Text("tab.profile")
-                    .font(DZFont.title)
-                    .foregroundColor(DZColor.text)
-                Text(L10n.format("profile.signedInAs", user.email))
-                    .font(DZFont.body)
-                    .foregroundColor(DZColor.neutral300)
-                Button {
-                    isSigningOut = true
-                    Task {
-                        await session.signOut()
-                        isSigningOut = false
-                    }
-                } label: {
-                    Text("profile.signout")
-                }
-                .buttonStyle(DZButtonStyle(kind: .secondary))
-                .disabled(isSigningOut)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, DZSpace.screen)
-            .padding(.top, DZSpace.screen)
-        }
     }
 }

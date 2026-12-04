@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
 import { PREVIEW_ROWS, selectionFingerprint } from './CopyDialog';
-import { restoreDeadline } from './ArchiveSection';
+import { createFormatters } from '../../app/i18n/format';
+import { formatRestoreDeadline, restoreDeadline } from './ArchiveSection';
 import { createFakeEnvironmentsSource, SAMPLE_ARCHIVED, SAMPLE_ENVIRONMENTS, type FakeOptions } from './fake';
 import { renderEnvironments, type Member } from './harness.test-utils';
 import { cleanName, keyProblem, nameProblem, normalizeName, rightsOf, rulePatternProblem, suggestKey } from './names';
@@ -901,15 +902,48 @@ describe('Q-65: archive, 409 reasons, restore', () => {
 
   it('restore announces the news and ends the busy state while the session reload is still pending', async () => {
     const app = await openWith(archivedOptions());
-    const before = app.fake.loads;
-    app.fake.state.delayMs = 1500;
+    // a deferred session load: it is asked for, and stays unanswered until the test lets it go
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const real = app.fake.load.bind(app.fake);
+    let asked = 0;
+    let answered = 0;
+    vi.spyOn(app.fake, 'load').mockImplementation(async (signal) => {
+      asked += 1;
+      await gate;
+      const snapshot = await real(signal);
+      answered += 1;
+      return snapshot;
+    });
     fireEvent.click(await screen.findByRole('button', { name: 'Восстановить окружение sandbox' }));
     expect(await screen.findByText('Окружение «sandbox» восстановлено')).toBeTruthy();
-    // the reload was asked for but has not answered yet
-    await waitFor(() => { expect(app.fake.loads).toBeGreaterThan(before); });
+    await waitFor(() => { expect(asked).toBeGreaterThan(0); });
+    // the reload has not answered yet, and still the news is out and the button is free
+    expect(answered).toBe(0);
     expect(app.app.services.session.getState().status).toBe('authenticated');
     expect(screen.queryByRole('button', { name: 'Восстановление…' })).toBeNull();
-    app.fake.state.delayMs = 0;
+    release();
+    await waitFor(() => { expect(answered).toBeGreaterThan(0); });
+  });
+
+  it('a restored row leaves the archived list before the news, so a second Restore click cannot meet a 404', async () => {
+    const source = archivedOptions();
+    const app = await openWith(source);
+    // keep the reload (and so the refetch of the list) away: only the cache edit can remove the row
+    const real = app.fake.load.bind(app.fake);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.spyOn(app.fake, 'load').mockImplementation(async (signal) => { await gate; return real(signal); });
+    const listArchived = vi.spyOn(source, 'listArchived');
+    const button = await screen.findByRole('button', { name: 'Восстановить окружение sandbox' });
+    fireEvent.click(button);
+    expect(await screen.findByText('Окружение «sandbox» восстановлено')).toBeTruthy();
+    fireEvent.click(button);
+    await waitFor(() => { expect(screen.queryByRole('list', { name: 'Архивные окружения' })).toBeNull(); });
+    expect(source.calls.restores).toEqual([SAMPLE_ARCHIVED[0]?.id]);
+    expect(screen.queryByText(/Срок восстановления истёк/)).toBeNull();
+    expect(listArchived).toHaveBeenCalledTimes(1);
+    release();
   });
 
   it('rename of an environment that is gone (404 not_found): the list and the session reload, the banner says it may be archived', async () => {
@@ -970,6 +1004,44 @@ describe('Q-65: archive, 409 reasons, restore', () => {
   it('409 idempotency_in_progress is an unknown outcome, not a refusal', () => {
     expect(readServerProblem(new ApiError({ code: 'idempotency_in_progress', status: 409, message: 'x' }))).toEqual({ kind: 'unknown' });
     expect(readServerProblem(new ApiError({ code: 'not_found', status: 404, message: 'x' }))).toEqual({ kind: 'gone', notFound: true });
+  });
+
+  it('a 5xx or 408 is unknown even when it carries the code conflict, not_found or forbidden', () => {
+    expect(readServerProblem(new ApiError({ code: 'conflict', status: 503, message: 'x', field: 'key' }))).toEqual({ kind: 'unknown' });
+    expect(readServerProblem(new ApiError({ code: 'not_found', status: 502, message: 'x' }))).toEqual({ kind: 'unknown' });
+    expect(readServerProblem(new ApiError({ code: 'forbidden', status: 500, message: 'x' }))).toEqual({ kind: 'unknown' });
+    expect(readServerProblem(new ApiError({ code: 'not_found', status: 408, message: 'x' }))).toEqual({ kind: 'unknown' });
+    // a settled answer keeps its meaning
+    expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: 'x', field: 'key' }))).toEqual({ kind: 'conflict', field: 'key' });
+  });
+
+  it('formatRestoreDeadline: one call in the configured zone; the year only when it is not the current one in that zone (ru and en)', () => {
+    const deadline = new Date('2026-12-31T21:30:00.000Z'); // 2027-01-01 00:30 in Moscow, still 2026 in UTC
+    const ruMsk = createFormatters('ru', 'Europe/Moscow');
+    const enMsk = createFormatters('en', 'Europe/Moscow');
+    const enUtc = createFormatters('en', 'UTC');
+    const beforeNewYear = new Date('2026-12-31T20:00:00.000Z'); // 2026 in both zones
+    const afterNewYearInMoscow = new Date('2026-12-31T21:10:00.000Z'); // 2027 in Moscow, 2026 in UTC
+    expect(formatRestoreDeadline(ruMsk, deadline, beforeNewYear)).toMatch(/^1 янв\.? 2027 г\.?,? 00:30$/);
+    expect(formatRestoreDeadline(enMsk, deadline, beforeNewYear)).toMatch(/^Jan 1, 2027,? (at )?00:30$/);
+    // the same moment in UTC is 21:30 on 31 Dec 2026: the same year as "now", so no year
+    expect(formatRestoreDeadline(enUtc, deadline, beforeNewYear)).toMatch(/^Dec 31,? (at )?21:30$/);
+    // "now" is already 2027 in Moscow although it is 2026 in UTC: compared in the zone, the deadline carries no year
+    expect(formatRestoreDeadline(ruMsk, deadline, afterNewYearInMoscow)).toMatch(/^1 янв\.?,? 00:30$/);
+    expect(formatRestoreDeadline(createFormatters('ru', 'Europe/Moscow'), new Date('2026-12-20T10:00:00.000Z'), beforeNewYear)).toMatch(/^20 дек\.?,? 13:00$/);
+  });
+
+  it('the archive shows the year of a deadline that falls in another year, in the zone of the profile', async () => {
+    const row = { ...SAMPLE_ARCHIVED[0] as never as typeof DEV, archivedAt: '2026-12-01T21:30:00.000Z' };
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-04T10:00:00.000Z') });
+    try {
+      await openWith(createFakeEnvironmentsSource(SAMPLE_ENVIRONMENTS, {}, [row]));
+      const list = await screen.findByRole('list', { name: 'Архивные окружения' });
+      expect(list.textContent).toMatch(/1\s+янв\.?\s+2027/);
+      expect(list.textContent).toContain('00:30');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('the archive lists archived environments with the date until which they can be restored', async () => {

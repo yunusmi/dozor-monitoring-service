@@ -71,27 +71,27 @@ const IdParams = z.strictObject({ id: Uuid });
 const SERVICES = userOrToken('services:write');
 
 /** Services */
-export const servicesList = defineEndpoint({ ...NONE, id: 'services.list', method: 'GET', path: '/api/v1/services', auth: SERVICES, query: ListServicesQuery, response: Page(Service), summary: 'Services' });
+export const servicesList = defineEndpoint({ ...NONE, id: 'services.list', action: 'services.view', method: 'GET', path: '/api/v1/services', auth: SERVICES, query: ListServicesQuery, response: Page(Service), summary: 'Services' });
 
 /** Create a service */
-export const servicesCreate = defineEndpoint({ ...NONE, id: 'services.create', minRole: 'engineer', method: 'POST', path: '/api/v1/services', auth: SERVICES, body: CreateServiceRequest, response: Service, summary: 'Create a service' });
+export const servicesCreate = defineEndpoint({ ...NONE, id: 'services.create', action: 'services.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/services', auth: SERVICES, body: CreateServiceRequest, response: Service, summary: 'Create a service' });
 
 /** Dependency graph of an environment */
-export const servicesGraph = defineEndpoint({ ...NONE, id: 'services.graph', method: 'GET', path: '/api/v1/services/graph', auth: USER, query: GraphQuery, response: ServiceGraph, summary: 'Dependency graph of an environment' });
+export const servicesGraph = defineEndpoint({ ...NONE, id: 'services.graph', action: 'view', method: 'GET', path: '/api/v1/services/graph', auth: USER, query: GraphQuery, response: ServiceGraph, summary: 'Dependency graph of an environment' });
 
 /** Service */
-export const servicesGet = defineEndpoint({ ...NONE, id: 'services.get', method: 'GET', path: '/api/v1/services/{id}', auth: SERVICES, params: IdParams, response: Service, summary: 'Service' });
+export const servicesGet = defineEndpoint({ ...NONE, id: 'services.get', action: 'services.view', method: 'GET', path: '/api/v1/services/{id}', auth: SERVICES, params: IdParams, response: Service, summary: 'Service' });
 
 /** Change a service */
-export const servicesUpdate = defineEndpoint({ ...NONE, id: 'services.update', minRole: 'engineer', method: 'PATCH', path: '/api/v1/services/{id}', auth: SERVICES, params: IdParams, body: UpdateServiceRequest, response: Service, summary: 'Change a service' });
+export const servicesUpdate = defineEndpoint({ ...NONE, id: 'services.update', action: 'services.manage', minRole: 'engineer', method: 'PATCH', path: '/api/v1/services/{id}', auth: SERVICES, params: IdParams, body: UpdateServiceRequest, response: Service, summary: 'Change a service' });
 
 /** Delete a service */
-export const servicesDelete = defineEndpoint({ ...NONE, id: 'services.delete', minRole: 'engineer', method: 'DELETE', path: '/api/v1/services/{id}', auth: SERVICES, params: IdParams, response: NoContent, status: 204, summary: 'Delete a service' });
+export const servicesDelete = defineEndpoint({ ...NONE, id: 'services.delete', action: 'services.manage', minRole: 'engineer', method: 'DELETE', path: '/api/v1/services/{id}', auth: SERVICES, params: IdParams, response: NoContent, status: 204, summary: 'Delete a service' });
 
 /** Set the address and the on/off switch of a service in an environment */
 export const servicesSetEnv = defineEndpoint({
     ...NONE,
-    id: 'services.setEnv', minRole: 'engineer',
+    id: 'services.setEnv', action: 'services.manage', minRole: 'engineer',
     method: 'PUT',
     path: '/api/v1/services/{id}/envs/{env}',
     auth: SERVICES,
@@ -102,6 +102,6 @@ export const servicesSetEnv = defineEndpoint({
   });
 
 /** Replace the dependencies of a service */
-export const servicesSetDeps = defineEndpoint({ ...NONE, id: 'services.setDeps', minRole: 'engineer', method: 'PUT', path: '/api/v1/services/{id}/deps', auth: SERVICES, params: IdParams, body: SetDepsRequest, response: list(ServiceDep, MAX_DEPS), summary: 'Replace the dependencies of a service' });
+export const servicesSetDeps = defineEndpoint({ ...NONE, id: 'services.setDeps', action: 'services.manage', minRole: 'engineer', method: 'PUT', path: '/api/v1/services/{id}/deps', auth: SERVICES, params: IdParams, body: SetDepsRequest, response: list(ServiceDep, MAX_DEPS), summary: 'Replace the dependencies of a service' });
 
 export const endpoints = [servicesList, servicesCreate, servicesGraph, servicesGet, servicesUpdate, servicesDelete, servicesSetEnv, servicesSetDeps] as const;

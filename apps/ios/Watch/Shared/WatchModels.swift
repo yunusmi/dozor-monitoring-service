@@ -180,10 +180,13 @@ enum WatchLogic {
     /// Phone side: may the watch take this incident? Nil = go ahead. The id must be one of the CURRENT account's incidents
     /// as the phone shows them (queued actions applied) and still untaken: a command from a stale watch screen (another
     /// account, an incident taken meanwhile) is refused instead of acting on the wrong thing.
-    static func ackRefusal(incidentID: String, current: [WatchIncident]) -> WatchOutcome? {
+    /// `queuedAcks`: incidents whose ack of THIS phone waits in the offline queue. Such an incident reads as taken by the person only
+    /// through that queued ack: a repeated "Беру" is answered `.queued` (it is on its way), not `.failed`.
+    static func ackRefusal(incidentID: String, current: [WatchIncident], queuedAcks: Set<String> = []) -> WatchOutcome? {
         guard let incident: WatchIncident = current.first(where: { (item: WatchIncident) -> Bool in item.id == incidentID }) else {
             return .unavailable
         }
+        if incident.state == .acknowledged && incident.ownedByMe && queuedAcks.contains(incidentID) { return .queued }
         return incident.state == .triggered ? nil : .failed
     }
 

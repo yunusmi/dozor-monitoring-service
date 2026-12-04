@@ -1,7 +1,9 @@
 export * from './types.ts';
 export * from './errors.ts';
 export {
+  DEFAULT_REPEAT_PAUSE_MIN,
   LIMITS,
+  MAX_ADMINS,
   MAX_DELAY_MIN,
   MAX_INSTANT,
   MAX_LEVELS,

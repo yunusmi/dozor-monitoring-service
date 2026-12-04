@@ -19,12 +19,12 @@ export const AgentInstall = z.object({ docker: text(4096), helm: text(4096), bin
 export const CreatedAgent = z.object({ agent: Agent, token: text(256, 1), install: AgentInstall });
 
 /** Agents */
-export const agentsList = defineEndpoint({ ...NONE, id: 'agents.list', method: 'GET', path: '/api/v1/agents', auth: USER, response: list(Agent, 1000), summary: 'Agents' });
+export const agentsList = defineEndpoint({ ...NONE, id: 'agents.list', action: 'view', method: 'GET', path: '/api/v1/agents', auth: USER, response: list(Agent, 1000), summary: 'Agents' });
 
 /** Register an agent; the token is shown once */
-export const agentsCreate = defineEndpoint({ ...NONE, id: 'agents.create', minRole: 'admin', storeResponse: false, method: 'POST', path: '/api/v1/agents', auth: USER, body: CreateAgentRequest, response: CreatedAgent, summary: 'Register an agent; the token is shown once' });
+export const agentsCreate = defineEndpoint({ ...NONE, id: 'agents.create', action: 'agents.manage', minRole: 'admin', storeResponse: false, method: 'POST', path: '/api/v1/agents', auth: USER, body: CreateAgentRequest, response: CreatedAgent, summary: 'Register an agent; the token is shown once' });
 
 /** Remove an agent */
-export const agentsDelete = defineEndpoint({ ...NONE, id: 'agents.delete', minRole: 'admin', method: 'DELETE', path: '/api/v1/agents/{id}', auth: USER, params: z.strictObject({ id: Uuid }), response: NoContent, status: 204, summary: 'Remove an agent' });
+export const agentsDelete = defineEndpoint({ ...NONE, id: 'agents.delete', action: 'agents.manage', minRole: 'admin', method: 'DELETE', path: '/api/v1/agents/{id}', auth: USER, params: z.strictObject({ id: Uuid }), response: NoContent, status: 204, summary: 'Remove an agent' });
 
 export const endpoints = [agentsList, agentsCreate, agentsDelete] as const;

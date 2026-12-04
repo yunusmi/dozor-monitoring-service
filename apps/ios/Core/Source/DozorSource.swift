@@ -27,6 +27,39 @@ protocol DozorSource: Sendable {
     /// Sends one queued action with its own key (`action.id`). Only the status matters: a 2xx counts as sent even if the body
     /// cannot be read, so a damaged answer can never keep an applied action in the queue.
     func performQueued(_ action: QueuedAction) async throws
+
+    // MARK: services (contracts/services, environments, checks, maintenance)
+
+    /// `GET /environments`.
+    func environments() async throws -> [DozorEnvironment]
+    /// `GET /services`: `env` filters the list to one environment.
+    func services(env: String?, cursor: String?, limit: Int) async throws -> ServicePage
+    /// `GET /services/graph`: the nodes carry the current state of each service in an environment.
+    func serviceGraph(env: String?) async throws -> ServiceGraphDTO
+    /// `GET /services/{id}/checks`.
+    func serviceChecks(serviceID: String, env: String?) async throws -> [CheckSummary]
+    /// `POST /maintenance` with `suppress_alerts`: silences one service in ALL environments (the contract has no environment on a window).
+    /// One key per action and one frozen plan per key.
+    func silenceService(serviceID: String, plan: SilencePlan, idempotencyKey: String) async throws
+
+    // MARK: on-call (contracts/oncall, orgs members)
+
+    func schedules() async throws -> [Schedule]
+    /// `GET /schedules/{id}/timeline`.
+    func timeline(scheduleID: String, from: Date, to: Date) async throws -> Timeline
+    /// Names for user ids. Empty when the company reference is not known to the app (see `HTTPDozorSource.orgRef`).
+    func members() async throws -> [OrgMember]
+    /// `POST /schedules/{id}/swap-requests`. One key per action.
+    func createSwapRequest(scheduleID: String, toUserID: String, startsAt: Date, endsAt: Date, idempotencyKey: String) async throws -> SwapRequest
+
+    // MARK: profile (contracts/me)
+
+    func me() async throws -> Me
+    /// `PATCH /me`: PATCH carries no Idempotency-Key.
+    func updateMe(_ request: UpdateMeRequest) async throws -> Me
+    func notificationRules() async throws -> UserRules
+    /// `PUT /me/notification-rules` replaces the whole list; PUT carries no Idempotency-Key.
+    func saveNotificationRules(_ rules: UserRules) async throws -> UserRules
 }
 
 /// Convenience calls with a fresh key (one-shot actions, tests).
@@ -51,6 +84,8 @@ extension DozorSource {
 /// Real backend. Paths are the descriptor paths from packages/contracts (they already start with /api/v1).
 struct HTTPDozorSource: DozorSource {
     let client: APIClient
+    /// Company reference (uuid or slug) for `/orgs/{org}/members`. The session carries none yet, so it stays nil and `members()` is empty.
+    var orgRef: String? = nil
 
     func login(email: String, password: String, idempotencyKey: String) async throws -> LoginOutcome {
         let dto: LoginResponseDTO = try await client.send(.post, path: "/api/v1/auth/login", body: LoginRequest(email: email, password: password), idempotencyKey: idempotencyKey, as: LoginResponseDTO.self)
@@ -152,5 +187,102 @@ struct HTTPDozorSource: DozorSource {
             let body: Data = try JSONEncoder().encode(NoteRequest(text: action.noteText ?? ""))
             _ = try await client.perform(.post, path: HTTPDozorSource.incidentPath(id, "/notes"), body: body, authorized: true, idempotencyKey: action.id)
         }
+    }
+
+    // MARK: services
+
+    /// A path segment: `/`, `?`, `#` and `%` are encoded, so an id can never add segments.
+    static func segment(_ value: String) -> String {
+        var allowed: CharacterSet = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?#%")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+
+    static func servicesPath(env: String?, cursor: String?, limit: Int) -> String {
+        var parts: [String] = ["limit=" + String(limit)]
+        if let env: String = env, !env.isEmpty { parts.append("env=" + queryEncode(env)) }
+        if let cursor: String = cursor, !cursor.isEmpty { parts.append("cursor=" + queryEncode(cursor)) }
+        return "/api/v1/services?" + parts.joined(separator: "&")
+    }
+
+    static func graphPath(env: String?) -> String {
+        if let env: String = env, !env.isEmpty { return "/api/v1/services/graph?env=" + queryEncode(env) }
+        return "/api/v1/services/graph"
+    }
+
+    static func checksPath(serviceID: String, env: String?) -> String {
+        let base: String = "/api/v1/services/" + segment(serviceID) + "/checks"
+        if let env: String = env, !env.isEmpty { return base + "?env=" + queryEncode(env) }
+        return base
+    }
+
+    static func timelinePath(scheduleID: String, from: Date, to: Date) -> String {
+        return "/api/v1/schedules/" + segment(scheduleID) + "/timeline?from=" + queryEncode(DozorDate.format(from)) + "&to=" + queryEncode(DozorDate.format(to))
+    }
+
+    func environments() async throws -> [DozorEnvironment] {
+        return try await client.get(path: "/api/v1/environments", as: [DozorEnvironment].self)
+    }
+
+    func services(env: String?, cursor: String?, limit: Int) async throws -> ServicePage {
+        return try await client.get(path: HTTPDozorSource.servicesPath(env: env, cursor: cursor, limit: limit), as: ServicePage.self)
+    }
+
+    func serviceGraph(env: String?) async throws -> ServiceGraphDTO {
+        return try await client.get(path: HTTPDozorSource.graphPath(env: env), as: ServiceGraphDTO.self)
+    }
+
+    func serviceChecks(serviceID: String, env: String?) async throws -> [CheckSummary] {
+        return try await client.get(path: HTTPDozorSource.checksPath(serviceID: serviceID, env: env), as: [CheckSummary].self)
+    }
+
+    func silenceService(serviceID: String, plan: SilencePlan, idempotencyKey: String) async throws {
+        let body: MaintenanceRequest = MaintenanceRequest(
+            title: plan.title,
+            startsAt: DozorDate.format(plan.startsAt),
+            endsAt: DozorDate.format(plan.endsAt),
+            serviceIDs: [serviceID],
+            message: "",
+            suppressAlerts: true
+        )
+        try await client.sendVoid(.post, path: "/api/v1/maintenance", body: body, authorized: true, idempotencyKey: idempotencyKey)
+    }
+
+    // MARK: on-call
+
+    func schedules() async throws -> [Schedule] {
+        return try await client.get(path: "/api/v1/schedules", as: [Schedule].self)
+    }
+
+    func timeline(scheduleID: String, from: Date, to: Date) async throws -> Timeline {
+        return try await client.get(path: HTTPDozorSource.timelinePath(scheduleID: scheduleID, from: from, to: to), as: Timeline.self)
+    }
+
+    func members() async throws -> [OrgMember] {
+        guard let org: String = orgRef, !org.isEmpty else { return [] }
+        return try await client.get(path: "/api/v1/orgs/" + HTTPDozorSource.segment(org) + "/members", as: [OrgMember].self)
+    }
+
+    func createSwapRequest(scheduleID: String, toUserID: String, startsAt: Date, endsAt: Date, idempotencyKey: String) async throws -> SwapRequest {
+        let body: SwapRequestInput = SwapRequestInput(toUserID: toUserID, startsAt: DozorDate.format(startsAt), endsAt: DozorDate.format(endsAt))
+        return try await client.send(.post, path: "/api/v1/schedules/" + HTTPDozorSource.segment(scheduleID) + "/swap-requests", body: body, authorized: true, idempotencyKey: idempotencyKey, as: SwapRequest.self)
+    }
+
+    // MARK: profile
+
+    func me() async throws -> Me {
+        return try await client.get(path: "/api/v1/me", as: Me.self)
+    }
+
+    func updateMe(_ request: UpdateMeRequest) async throws -> Me {
+        return try await client.send(.patch, path: "/api/v1/me", body: request, authorized: true, as: Me.self)
+    }
+
+    func notificationRules() async throws -> UserRules {
+        return try await client.get(path: "/api/v1/me/notification-rules", as: UserRules.self)
+    }
+
+    func saveNotificationRules(_ rules: UserRules) async throws -> UserRules {
+        return try await client.send(.put, path: "/api/v1/me/notification-rules", body: rules, authorized: true, as: UserRules.self)
     }
 }

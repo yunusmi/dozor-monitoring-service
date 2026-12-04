@@ -514,6 +514,11 @@
       "id": "Q-92",
       "status": "open",
       "text": "Should people paged by an escalation policy who cannot see the incident environment (limited members, Q-51) be filtered out? Interim (T-051): only the admin fallback is filtered by environment scope."
+    },
+    {
+      "id": "Q-93",
+      "status": "open",
+      "text": "Heartbeat flapping: the contract says heartbeat checks have no flapping window, but the API stores flap 2 of 3 for them, so two missed fires out of three open an incident (T-191). Should a heartbeat open on the first missed fire (1 of 1), or keep the stored window? Related to Q-35."
     }
   ],
   "tasks": [
@@ -6688,7 +6693,8 @@
         "apps/web/src/features/slo/source.ts",
         "packages/contracts/src/slo/index.ts",
         "apps/api/src/modules/slo/slo.test.ts",
-        "apps/web/src/features/slo/slo.test.tsx"
+        "apps/web/src/features/slo/slo.test.tsx",
+        "apps/api/src/modules/slo/slo.integration.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -6874,7 +6880,7 @@
         "apps/worker/src/checks/heartbeat/sweep.ts",
         "apps/worker/src/integration/heartbeat-incidents.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the build emits dist/check-child.cjs next to dist/main.cjs and a built worker with WORKER_LOCATIONS starts",
         "shutdown calls runner.close()",
@@ -7427,13 +7433,15 @@
       "owns": [
         "apps/worker/src/worker.ts",
         "apps/worker/src/integration/worker.integration.ts",
-        "apps/worker/README.md"
+        "apps/worker/README.md",
+        "apps/worker/src/incidents/README.md"
       ],
       "status": "TODO",
       "acceptance": [
         "a running worker fires due escalation timers",
         "shutdown stops the timer before the databases close",
-        "integration test"
+        "integration test",
+        "src/incidents/README.md: the Not-here line on heartbeat checks is replaced (heartbeat results reach afterResult from the heartbeat sweep since T-191)"
       ],
       "evidence": [],
       "review": null,

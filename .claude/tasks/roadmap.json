@@ -6032,15 +6032,17 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reset page reads #token and strips it from history",
         "old ?token links still work once or show expired, per DECISIONS",
         "tests",
         "verify-email sends the password typed in the signup form (optional body field from T-030 round 2); without it the server confirms the address, clears the password and asks to set a new one - the web shows that outcome"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - M1 the email-match test can never fail (cleanup clears the password); m2 mismatched password cleared silently (T-205); m3 stale captured reset token across history entries; m4 strip-before-request not proven. No token or password leak found; fragment format matches the API.",
+      "evidence": [
+        "after merging main: web 105/105 in the affected run, tc and lint clean, auth.test.tsx 77/77 (reviewer), check-diff OK 6 files; merged e4b4c4b"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED (M1 test could not fail, m3 stale token, m4 strip timing); round 2: ACCEPT (fixed in 88e222d; m2 is T-205; nit: auth.test.tsx:1107 duplicates the unmount cleanup; qa-live: Back/history must not show the fragment)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "frontend",
@@ -6716,7 +6718,7 @@
         "apps/web/src/features/slo/slo.test.tsx",
         "apps/api/src/modules/slo/slo.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "/budget left_pct and used_min are computed on observed time (core errorBudget with spent = failed share x observed_min)",
         "the web uses left_pct directly",
@@ -6724,8 +6726,10 @@
         "README and source.ts say list and detail agree approximately (equal when events are even)",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "after merging main: api 618/618, lint and tc clean, slo integration 10/10 on dozor_t185 (list/detail test fixed in d33b4a5, test side), web slo 37/37, check-diff OK 8 files; merged 40ac5ac"
+      ],
+      "review": "round 1: ACCEPT",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

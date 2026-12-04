@@ -4837,6 +4837,39 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-138",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: main is red after the T-115, T-117 and T-081 merges (audit, company, deploys, states tests)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-115",
+        "T-117",
+        "T-081"
+      ],
+      "owns": [
+        "apps/web/src/features/audit/**",
+        "apps/web/src/features/company/**",
+        "apps/web/src/features/deploys/**",
+        "apps/web/src/features/states/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the 17-18 failing tests in audit, company, deploys and states pass on main",
+        "root cause named (env id fixtures, session snapshot changes of T-115, or code)",
+        "product code fixed where the feature is wrong, tests fixed where the fixture is stale",
+        "no assertion weakened",
+        "full web suite green once"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

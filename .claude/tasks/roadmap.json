@@ -5828,7 +5828,7 @@
         "packages/contracts/src/contract.test.ts",
         "packages/contracts/src/actions.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "contracts get GET /orgs/{org}/invites, POST .../invites/{id}/resend, DELETE .../invites/{id}; the API implements them; the web team screen (T-065) works against them",
         "InviteRequest may name teams (Q-62 answer 9)",

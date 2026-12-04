@@ -40,8 +40,10 @@ export function ArchiveSection({ source, onRestored }: ArchiveSectionProps) {
     mutationFn: (id: string) => source.restore(id),
     onMutate: (id) => { setProblem(null); setBusyId(id); },
     onSuccess: async (env) => {
-      await refresh();
+      // the news first: the write is done, the reload of the session may take long (or fail) and must not hold it back
       onRestored(env);
+      setBusyId(null);
+      await refresh();
     },
     onError: async (error) => {
       const next = readServerProblem(error);
@@ -81,7 +83,7 @@ export function ArchiveSection({ source, onRestored }: ArchiveSectionProps) {
               <div className="env-row-main">
                 <span className="env-row-name">{env.name}</span>
                 <span className="env-row-key env-mono">{t('keyPrefix')}: {env.key}</span>
-                {deadline !== null && <span className="env-quiet">{t('restoreUntil', { date: f.dateTime(deadline) })}</span>}
+                {deadline !== null && <span className="env-quiet">{t('restoreUntil', { date: f.dateTime(deadline) + (deadline.getFullYear() === new Date().getFullYear() ? '' : ` ${f.date(deadline, { year: 'numeric' })}`) })}</span>}
               </div>
               <div className="env-row-actions">
                 <Button

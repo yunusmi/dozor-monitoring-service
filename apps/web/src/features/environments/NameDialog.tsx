@@ -11,7 +11,7 @@ import { cleanName, keyProblem, nameProblem, suggestKey, type Named } from './na
 import { messages } from './messages';
 import type { EnvironmentRecord } from './contract';
 import type { EnvironmentsSource } from './source';
-import { failureText, readServerProblem, useRefreshEnvironments, type ServerProblem } from './useEnvironments';
+import { failureText, isVanished, readServerProblem, useRefreshEnvironments, type ServerProblem } from './useEnvironments';
 
 export interface NameDialogProps {
   mode: 'create' | 'rename';
@@ -55,8 +55,8 @@ export function NameDialog({ mode, source, existing, target, onClose, onDone }: 
       action.settle(error);
       const problem = readServerProblem(error);
       setServer(problem);
-      // an unknown outcome or a vanished environment (404, archived elsewhere): the change may be saved, so look at the server's list instead of guessing
-      if (problem.kind === 'unknown' || problem.kind === 'gone') await refresh();
+      // an unknown outcome (the change may be saved) or a renamed environment that is gone (not_found, archived elsewhere): look at the server's list instead of guessing
+      if (problem.kind === 'unknown' || (mode === 'rename' && isVanished(problem))) await refresh();
     },
   });
 
@@ -72,7 +72,7 @@ export function NameDialog({ mode, source, existing, target, onClose, onDone }: 
   const nameText = server?.kind === 'conflict' && server.field === 'name' ? t('nameTaken') : shownName === null || (!submitted && shownName === 'required') ? null : t(NAME_ERRORS[shownName]);
   const keyText = server?.kind === 'conflict' && server.field === 'key' ? t('keyTaken') : keyError === null || (!submitted && keyError === 'required') ? null : t(KEY_ERRORS[keyError]);
   const failed = server !== null && server.kind !== 'conflict';
-  const failure = server === null ? null : failureText(server, t);
+  const failure = server === null ? null : failureText(server, t, mode === 'rename');
   const title = mode === 'create' ? t('createTitle') : t('renameTitle');
 
   return (

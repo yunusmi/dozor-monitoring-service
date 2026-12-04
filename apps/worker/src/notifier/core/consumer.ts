@@ -231,12 +231,16 @@ export class DeliveryConsumer {
     }
     // the handler ends before the take lapses: its result is written while the row is still ours
     const takeLeaseMs = this.#o.takeLeaseMs ?? TAKE_LEASE_MS;
-    const signal = AbortSignal.any([this.#abort.signal, AbortSignal.timeout(takeLeaseMs - TAKE_MARGIN_MS)]);
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(new Error('the take is about to lapse')), takeLeaseMs - TAKE_MARGIN_MS);
+    const signal = AbortSignal.any([this.#abort.signal, deadline.signal]);
     try {
       return await handler.handle(row, signal);
     } catch (error) {
       this.#o.logger.error('notifier.handler_failed', error, where);
       return { kind: 'retry', reason: 'handler_failed' };
+    } finally {
+      clearTimeout(timer);
     }
   }
 

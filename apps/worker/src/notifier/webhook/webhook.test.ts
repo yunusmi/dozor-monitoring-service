@@ -225,6 +225,12 @@ describe('WebhookSender', () => {
     expect(received).toEqual([]);
   });
 
+  it('a request timeout beyond the webhook bound is refused at construction', () => {
+    const http = publicOnly({});
+    expect(() => new WebhookSender({ app: fakeTenant(fakeQuery(() => NOW).query), logger: memoryLogger(), http: { ...http, timeoutMs: 15_001 }, keyring })).toThrow(RangeError);
+    expect(() => new WebhookSender({ app: fakeTenant(fakeQuery(() => NOW).query), logger: memoryLogger(), http: { ...http, timeoutMs: 0 }, keyring })).toThrow(RangeError);
+  });
+
   it('a 503 with Retry-After is retried after that delay', async () => {
     status = 503;
     const { sender: s } = sender(null);

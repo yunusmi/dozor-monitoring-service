@@ -2,7 +2,7 @@ import type { Row } from '@dozor/database/client';
 import { describe, expect, it } from 'vitest';
 import { DeliveryConsumer, type DeliveryOutcome, type MessageHandler } from './consumer.ts';
 import { fakeQuery, fakeSystem, memoryLogger } from './fakes.test-support.ts';
-import { TAKE_LEASE_MS } from './params.ts';
+import { NO_SENDER_WAIT_MS, TAKE_LEASE_MS, TAKE_MARGIN_MS } from './params.ts';
 import { encodeClaim } from './topology.ts';
 
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
@@ -63,6 +63,50 @@ function setup(rows: Row[] | null, outcome: DeliveryOutcome | Error) {
 }
 
 const state = (values: readonly unknown[]) => ({ status: values[2], attempts: values[3], nextRetryAt: values[4] });
+
+describe('DeliveryConsumer guards', () => {
+  it('a row that expired while its message waited is written expired at the take and never handled', async () => {
+    const t = setup([taken({ created_at: new Date(NOW - 61 * 60_000) })], { kind: 'sent' });
+    expect(await t.consumer.process(encodeClaim(claim))).toBe('expired');
+    expect(t.calls).toEqual([]);
+    expect(state(t.writes[0]!)).toEqual({ status: 'expired', attempts: 0, nextRetryAt: null });
+  });
+
+  it('a delivery without a sender here waits for another instance without counting an attempt', async () => {
+    const t = setup([taken({ kind: 'webhook', attempts: 2, payload: { ...delivery, channel: 'webhook', target: { type: 'channel', channelId: INCIDENT } } })], { kind: 'sent' });
+    expect(await t.consumer.process(encodeClaim(claim))).toBe('done');
+    expect(t.calls).toEqual([]);
+    expect(state(t.writes[0]!)).toEqual({ status: 'pending', attempts: 2, nextRetryAt: new Date(NOW + NO_SENDER_WAIT_MS) });
+    expect(t.logger.events()).toContain('notifier.no_sender');
+  });
+
+  it('the handler signal aborts before the take lapses, and a take too short for that is refused', async () => {
+    let signal: AbortSignal | null = null;
+    const { query } = fakeQuery(() => NOW, (sql) => (sql.includes('RETURNING kind, payload') ? [taken()] : sql.includes('RETURNING 1 AS written') ? [{ written: 1 }] : undefined));
+    const takeLeaseMs = TAKE_MARGIN_MS + 20_000 + 200;
+    const consumer = new DeliveryConsumer({
+      system: fakeSystem(query),
+      broker: { onConnect: () => undefined },
+      logger: memoryLogger(),
+      takeLeaseMs,
+      handlers: {
+        fanout: { handle: () => Promise.resolve({ kind: 'sent' }) },
+        channels: {
+          email: {
+            handle: async (_row, given) => {
+              signal = given;
+              await new Promise((resolve) => setTimeout(resolve, takeLeaseMs - TAKE_MARGIN_MS + 100));
+              return { kind: 'sent' };
+            },
+          },
+        },
+      },
+    });
+    await consumer.process(encodeClaim(claim));
+    expect((signal as AbortSignal | null)?.aborted).toBe(true);
+    expect(() => new DeliveryConsumer({ system: fakeSystem(query), broker: { onConnect: () => undefined }, logger: memoryLogger(), takeLeaseMs: TAKE_MARGIN_MS, handlers: { fanout: { handle: () => Promise.resolve({ kind: 'sent' }) }, channels: {} } })).toThrow(RangeError);
+  }, 30_000);
+});
 
 describe('DeliveryConsumer.process', () => {
   it('takes the row only under the claim of the message, then writes sent', async () => {

@@ -1,5 +1,5 @@
 // Copied from packages/mailer/src/testing/tls-material.ts (not exported by @dozor/mailer): test-only TLS material built at run time
-// certificate file exists in the repository.
+// with node:crypto: a self-signed certificate assembled by hand in DER. No key or certificate file exists in the repository.
 import { generateKeyPairSync, sign } from 'node:crypto';
 
 function len(n: number): Buffer {

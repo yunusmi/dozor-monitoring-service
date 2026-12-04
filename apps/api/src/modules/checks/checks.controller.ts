@@ -14,7 +14,7 @@ import { uuidv7 } from '@dozor/database/client';
 import type { JsonObject } from '@dozor/database/models/core';
 import { ApiError, Ctx, FoundationError, KEYRING, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
 import { assertSees, listScope, tenantOf } from '../services/access.ts';
-import { companyEnvIds, loadService, shareCompany, type StoredService } from '../services/store.ts';
+import { companyEnvIds, loadService, serialiseCompany, shareCompany, type StoredService } from '../services/store.ts';
 import { assertMayChangeCheck, callerScope, checkNotFound, checkObject, checkView as seeCheck, serviceEnvIdsOf } from './access.ts';
 import { checksGet, checksNotRunning, checksTestWithService, MAX_NOT_RUNNING } from './descriptors.ts';
 import { TEST_RUNS, type TestRuns } from './gate.ts';
@@ -24,6 +24,7 @@ import { assertHeadersUsable, assertLimitedMayUse, lockReferenced, secretRefs, v
 import { plannedSslChecks, SSL_DEFAULTS } from './ssl.ts';
 import { type CheckKind, countChecksOf, loadAgents, loadAllChecks, loadCheck, loadChecksOf, type StoredCheck, type Tenant } from './store.ts';
 import { agentIdsOf, checkAddresses, checkHeartbeat, checkHttpEndpoints, checkTiming, hostOrThrow, viaOf } from './validate.ts';
+import { COUNT_SCAN_LIMIT, enforceLimits, subjectToLimits } from './unverified.ts';
 import { checkAudit, checkLabel, checkView } from './view.ts';
 
 /** The list of a service holds at most this many checks (contract), so a service has at most this many. */
@@ -48,6 +49,28 @@ interface Fields {
   readonly flapN: number;
   readonly flapM: number;
   readonly minLocations: number;
+}
+
+/** JSON with the keys of every object sorted, so that two equal values in another key order compare equal. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (isRecord(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/** Did the address, the interval, the locations or the environments of a check change (what the limits of unconfirmed domains judge). */
+function reachChanged(stored: StoredCheck, fields: Fields): boolean {
+  return (
+    stored.intervalS !== fields.intervalS ||
+    canonical(stored.config) !== canonical(fields.config) ||
+    canonical(stored.runFrom) !== canonical(fields.runFrom) ||
+    canonical(stored.envIds) !== canonical(fields.envIds)
+  );
 }
 
 const lower = (ids: readonly string[] | null): string[] | null => (ids === null ? null : ids.map((id) => id.toLowerCase()));
@@ -175,6 +198,7 @@ export class ChecksController {
     @Inject(LOGGER) private readonly logger: Logger,
     @Inject(PROBE_TOOLS) private readonly tools: ProbeTools,
     @Inject(TEST_RUNS) private readonly runs: TestRuns,
+    @Inject(COUNT_SCAN_LIMIT) private readonly scanLimit: number,
   ) {}
 
   /** The heartbeat token for a caller who may see the ping URL, else null. */
@@ -259,6 +283,8 @@ export class ChecksController {
     if (existing.length + plans.length > MAX_CHECKS_PER_SERVICE) throw new ApiError('limit_reached', `a service has at most ${String(MAX_CHECKS_PER_SERVICE)} checks`);
     for (const plan of plans) {
       await assertMayChangeCheck(ctx, tenant, 'checks.manage', { before: 'new', after: checkObject(plan.envIds, serviceEnvIdsOf(service), envIds) }, envIds);
+      // The SSL check of an https host is a check of that host too: it counts and is judged as any other (Q-06).
+      await enforceLimits(tenant, { kind: 'ssl', config: { host: plan.host }, runFrom: http.runFrom, envIds: plan.envIds, intervalS: http.intervalS }, service, envIds, null, this.scanLimit);
       const row = await models.Check.create(
         {
           orgId,
@@ -287,7 +313,10 @@ export class ChecksController {
     const tenant = tenantOf(ctx);
     const { models, transaction, orgId } = tenant;
     // Parents of the insert: the company (KEY SHARE), its environments (KEY SHARE), the service (NO KEY UPDATE, as the trigger does).
-    await shareCompany(tenant);
+    // A check subject to the limits of unconfirmed domains (Q-06) takes the company row NO KEY UPDATE instead, before the service (the
+    // order of backend.md): two saves of one company never both pass the count of the other unconfirmed checks.
+    if (ctx.body.kind !== 'heartbeat' && subjectToLimits({ kind: ctx.body.kind, runFrom: ctx.body.run_from })) await serialiseCompany(tenant);
+    else await shareCompany(tenant);
     const envIds = await companyEnvIds(tenant, true);
     const service = assertSees(ctx, await loadService(tenant, ctx.params.id.toLowerCase(), 'change'), envIds);
     if ((await countChecksOf(tenant, service.id)) >= MAX_CHECKS_PER_SERVICE) {
@@ -313,6 +342,7 @@ export class ChecksController {
     checkOwnEnvs(asked.envIds, service, envIds);
     await assertMayChangeCheck(ctx, tenant, 'checks.manage', { before: 'new', after: checkObject(asked.envIds, serviceEnvIdsOf(service), envIds) }, envIds);
     const fields = await this.validated(ctx, tenant, asked, service, envIds, null);
+    await enforceLimits(tenant, fields, service, envIds, null, this.scanLimit);
 
     const id = uuidv7(ctx.now.getTime());
     let heartbeat: { heartbeatTokenHash: Buffer; heartbeatTokenEnc: Buffer } | null = null;
@@ -347,9 +377,13 @@ export class ChecksController {
   async update(@Ctx() ctx: RequestContext<typeof checksUpdate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const { models, transaction } = tenant;
+    // A change of what a check reaches or how often it runs is judged against the limits of unconfirmed domains (Q-06): the company
+    // row first (NO KEY UPDATE), before the service and the check, so that two saves of one company cannot both pass the count.
+    const body = ctx.body;
+    const locked = body.kind !== 'heartbeat' && (body.config !== undefined || body.interval_s !== undefined || body.run_from !== undefined || body.env_ids !== undefined);
+    if (locked) await serialiseCompany(tenant);
     const envIds = await companyEnvIds(tenant, true);
     const { check: stored, service } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'change');
-    const body = ctx.body;
     if (body.kind !== stored.kind) throw new ApiError('validation_failed', 'the kind of a check does not change', { field: 'body.kind' });
     const envList = body.env_ids === undefined ? stored.envIds : lower(body.env_ids);
     const merged: Fields =
@@ -373,6 +407,9 @@ export class ChecksController {
     const svcEnvs = serviceEnvIdsOf(service);
     await assertMayChangeCheck(ctx, tenant, 'checks.manage', { before: checkObject(stored.envIds, svcEnvs, envIds), after: checkObject(merged.envIds, svcEnvs, envIds) }, envIds);
     const fields = await this.validated(ctx, tenant, merged, service, envIds, stored);
+    // What it reaches, how often, or where from changed: judged again (the other checks of the company are counted without this one).
+    const reach = locked && reachChanged(stored, fields);
+    if (reach) await enforceLimits(tenant, fields, service, envIds, stored.id, this.scanLimit);
     await models.Check.update(
       {
         config: fields.config,
@@ -387,7 +424,8 @@ export class ChecksController {
     const after = await loadCheck(tenant, stored.id);
     if (after === null) throw new FoundationError('a check written in this transaction is missing');
     await ctx.audit.record({ objectType: 'check', objectId: stored.id, before: checkAudit(stored), after: checkAudit(after) });
-    await this.addSslChecks(ctx, tenant, after, service, envIds);
+    // The SSL checks of the https hosts are judged against the limits, so only when the reach changed (and the company row is held).
+    if (reach) await this.addSslChecks(ctx, tenant, after, service, envIds);
     return this.shown(ctx, tenant, after, service, envIds);
   }
 

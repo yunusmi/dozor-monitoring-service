@@ -69,10 +69,13 @@ function helmValue(value: string): string {
 
 // Step 1 is its own block and is run ALONE: a prompt inside a pasted block would swallow the next lines as the "token" (no bracketed
 // paste, zsh). `bash -c` makes `read -s -p` the same everywhere (zsh's read has other flags); the secret never reaches the history.
-/** Docker, step 1: the token goes into a file readable by the owner only. */
-export const DOCKER_TOKEN_STEP = `bash -c 'umask 077; read -rs -p "Agent token: " t; printf %s "$t" > dozor-agent.token'`;
+/**
+ * Docker, step 1: the token goes into a file readable by the owner only, then the file is handed to uid 65532 (the user of the image),
+ * so step 2 never prompts. `&&`: a failed read (Ctrl-D) writes no empty file and changes nothing.
+ */
+export const DOCKER_TOKEN_STEP = `bash -c 'umask 077; read -rs -p "Agent token: " t && printf %s "$t" > dozor-agent.token' && sudo chown 65532:65532 dozor-agent.token`;
 /** Helm, step 1: the token goes into a Secret through stdin, no file. */
-export const HELM_TOKEN_STEP = `bash -c 'read -rs -p "Agent token: " t; printf %s "$t" | kubectl create secret generic dozor-agent-token --from-file=token=/dev/stdin'`;
+export const HELM_TOKEN_STEP = `bash -c 'read -rs -p "Agent token: " t && printf %s "$t" | kubectl create secret generic dozor-agent-token --from-file=token=/dev/stdin'`;
 
 export function dockerCommand(input: InstallInput): string {
   const env = [
@@ -83,7 +86,6 @@ export function dockerCommand(input: InstallInput): string {
     `-e AGENT_NAME=${shellWord(input.name)}`,
   ];
   return [
-    'sudo chown 65532:65532 dozor-agent.token   # readable by uid 65532, the user of the image',
     `docker run -d --name dozor-agent --restart=always${CONT}`,
     `  --read-only --cap-drop=ALL --security-opt no-new-privileges${CONT}`,
     `  -v "$PWD/dozor-agent.token:/run/secrets/dozor_token:ro"${CONT}`,

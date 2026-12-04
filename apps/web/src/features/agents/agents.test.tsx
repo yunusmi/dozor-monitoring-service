@@ -59,6 +59,11 @@ describe('install commands (infra/agent/README.md)', () => {
       expect(step).not.toContain('helm install');
     }
     expect(DOCKER_TOKEN_STEP).toContain('umask 077');
+    // a failed read (Ctrl-D) must not leave an empty token file or Secret: the write is chained with &&, never with ;
+    expect(DOCKER_TOKEN_STEP).toContain('read -rs -p "Agent token: " t && printf');
+    expect(HELM_TOKEN_STEP).toContain('read -rs -p "Agent token: " t && printf');
+    expect(DOCKER_TOKEN_STEP).toContain("' && sudo chown 65532:65532 dozor-agent.token");
+    expect(dockerCommand(input)).not.toContain('sudo');
     expect(HELM_TOKEN_STEP).toContain('--from-file=token=/dev/stdin');
     expect(dockerCommand(input)).not.toContain('read ');
     expect(helmCommand(input)).not.toContain('read ');

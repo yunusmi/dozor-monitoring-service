@@ -72,7 +72,8 @@ describe('X5 heartbeat', () => {
   it('the ping URL is masked until asked for, shown on request, and masked again after a time', async () => {
     const source = await page();
     expect(document.body.textContent).not.toContain(SECRET);
-    expect(screen.getByLabelText('Адрес скрыт').textContent).toContain('curl -fsS -m 10');
+    // the masked URL holds characters a shell would treat as syntax, so it is quoted
+    expect(screen.getByLabelText('Адрес скрыт').textContent).toMatch(/curl -fsS -m 10 'http/);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     click(screen.getByRole('button', { name: 'Показать адрес' }));
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
@@ -99,8 +100,9 @@ describe('X5 heartbeat', () => {
     expect(everything()).not.toContain(SECRET);
     click(screen.getByRole('button', { name: 'Показать адрес' }));
     await screen.findByRole('button', { name: 'Скрыть адрес' });
-    // quoted for the shell, and in no cache, storage or URL
+    // the shown URL is a safe shell word (no quotes needed), and it is in no cache, storage or URL
     expect(document.body.textContent).toContain(`curl -fsS -m 10 http`);
+    expect(document.body.textContent).not.toContain(`curl -fsS -m 10 'http`);
     expect(everything()).not.toContain(SECRET);
     click(screen.getByRole('button', { name: 'Скрыть адрес' }));
     expect(document.body.innerHTML).not.toContain(SECRET);

@@ -1718,7 +1718,7 @@
       "id": "T-035",
       "phase": 2,
       "priority": "P0",
-      "title": "Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer",
+      "title": "Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, result writer (check runner split to T-171, relay to T-172)",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
@@ -1729,29 +1729,22 @@
         "T-008"
       ],
       "owns": [
-        "apps/worker/src/app/**",
-        "apps/worker/src/scheduler/**",
-        "apps/worker/src/checks/**"
+        "apps/worker/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no duplicate runs with two instances",
         "survives restart",
         "results land in check_results with location",
         "RabbitMQ only distributes work: durable quorum queues, publisher confirms, manual ack, prefetch, dead-letter queue, reconnect; due times live in Postgres and are claimed with FOR UPDATE SKIP LOCKED",
-        "a message redelivered or delivered twice does not run a check or write a result twice",
-        "heartbeat evaluation: all event fields and sinceMs from one snapshot of the log; a throw is caught per check and becomes visible (no_data or an own alert), never a silent outage; dueFireMs null without an open run is a configuration error",
-        "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072",
-        "the screens of T-038 (built against a fake) work against the real endpoints",
-        "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)",
-        "cloud checks read the same secret header rule as the API (SECRET_IN_HEADER exact while Q-53 is open, apps/api/src/modules/secrets/header-rule.ts) (T-033)"
+        "a message redelivered or delivered twice does not run a check or write a result twice"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:53:56.526Z"
     },
     {
       "id": "T-036",
@@ -4690,7 +4683,7 @@
         "apps/web/src/features/auth/**",
         "packages/ui/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "incident events reach shouldNotify (deny by default: switch on, permission granted, on shift, isError counts as off shift)",
         "the tab title counter and the icon from M13",
@@ -4702,7 +4695,9 @@
         "from T-160: errNetwork/errTimeout either removed or reached",
         "from T-160: tests that fail without the change"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 + final fix (0ee073a) checked by the orchestrator; reviewer ae947a7271ee03dfc; merged 8dd3a6a; after main merge web src/app+profile+auth 543/543, tc/build clean, dist grep 0; ui 568 (implementer); check-diff OK 31 files; qa-live deferred"
+      ],
       "review": null,
       "blockers": [
         "review (ae947a7271ee03dfc): baseline from stale cached data after an off-shift gap; minors 2-6"
@@ -5321,13 +5316,14 @@
         "T-025"
       ],
       "owns": [
-        "packages/database/src/index.ts",
+        "packages/database/src/client/index.ts",
         "packages/database/README.md",
-        "apps/api/src/app/pagination.ts"
+        "apps/api/src/app/pagination.ts",
+        "packages/database/src/client/op.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
-        "@dozor/database re-exports Sequelize Op",
+        "@dozor/database/client re-exports Sequelize Op",
         "apps/api pagination uses it instead of Symbol.for",
         "the README no longer says audit diffs come from toJSON"
       ],
@@ -5335,8 +5331,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:54:01.080Z"
     },
     {
       "id": "T-146",
@@ -5460,7 +5456,8 @@
         "the action_token Principal carries source push|telegram and pipeline actorOf uses it instead of the hardcoded api; tests",
         "the orgsUsage descriptor moves from apps/api/src/modules/audit/usage.ts into packages/contracts/src/orgs and the endpoint list, so OpenAPI includes it",
         "lint, typecheck, unit and integration suites green",
-        "after T-023: ApiModels (apps/api/src/app/tokens.ts) and createAppDatabase (bootstrap.ts) include the ops models, so modules use tenant.models directly; the models.ts accessors of deploys and maintenance (T-080) are removed in a follow-up of those modules"
+        "after T-023: ApiModels (apps/api/src/app/tokens.ts) and createAppDatabase (bootstrap.ts) include the ops models, so modules use tenant.models directly; the models.ts accessors of deploys and maintenance (T-080) are removed in a follow-up of those modules",
+        "PRIORITY: deploys and maintenance (T-080) answer 500 until ApiModels = CoreModels & OpsModels and bootstrap defines both (app/tokens.ts, bootstrap.ts:181); integration test through createApi"
       ],
       "evidence": [],
       "review": null,
@@ -5611,9 +5608,11 @@
       ],
       "owns": [
         "packages/contracts/src/policies/**",
-        "packages/core/src/oncall/**"
+        "packages/core/src/oncall/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/web/src/features/policies/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "T-023 already stores repeat_pause_min (0..1440, default 15) and version (>=1, default 1); the contract Policy.version (min 0) and core follow the database (min 1), or a reasoned alternative is recorded in DECISIONS",
         "tests in contracts and core"
@@ -5622,8 +5621,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:54:05.942Z"
     },
     {
       "id": "T-158",
@@ -5682,7 +5681,7 @@
         "apps/api/src/modules/secrets/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "@dozor/checkers/cloud exports secretHeaderIssues, secretForHeader and SecretInHeader; the secrets module imports them from the package, not by a relative path into the source",
         "Secret in contracts gets ca_expires_at (nullable, optional); the API returns it; the web secrets screen shows it if the mockup has it",
@@ -5690,7 +5689,9 @@
         "secret_values.not_after is filled on write (migration in the database zone) so GET /secrets does not decrypt and parse CA values; the double parse in ca.ts goes (T-033 review B) -> moved to T-169 (needs a migration)",
         "secrets routes drop the route-level action now carried by the descriptors (T-144)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (ae5cc02c16c53baa7); merged b744294; after main merge api 277/277, contracts 253/253, tc clean; checkers 3187/3187 (implementer); check-diff OK 7 files; item 4 moved to T-169"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5925,7 +5926,7 @@
         "apps/api/src/modules/tokens/**",
         "apps/api/src/modules/audit/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "tokens authenticator implements reread (loadTokenAccess with the given lock, then tokenRights)",
         "handlers stop re-reading the token themselves",
@@ -5933,7 +5934,9 @@
         "tokens and audit routes drop the route-level action where the descriptor has it",
         "orgsUsage descriptor keeps or moves its action"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (ae2afba48d1aa4f25), minors fixed in 7036d19; merged 6b41c50; after main merge api 275/275, tc clean; integration 97/97 on t150 (implementer); check-diff OK 8 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5997,7 +6000,8 @@
         "the screens of T-040 (built against a fake) work against the real endpoints",
         "the screens of T-064 (built against a fake) work against the real endpoints",
         "the screens of T-076 (built against a fake) work against the real endpoints",
-        "blocked by Q-46 (X-Dozor-Org header) until answered"
+        "blocked by Q-46 (X-Dozor-Org header) until answered",
+        "the screens of T-038 (built against a fake) work against the real endpoints"
       ]
     },
     {
@@ -6019,7 +6023,7 @@
         "apps/web/src/features/profile/source.ts",
         "apps/web/src/app/api/contracts-boundary.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "one copy of each helper",
         "the three features import it",
@@ -6030,8 +6034,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T17:07:40.999Z"
     },
     {
       "id": "T-169",
@@ -6049,7 +6053,7 @@
         "packages/database/src/models/core/**",
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration, up-down-up on a disposable DB (skill database-migration)",
         "backfill or lazy fill decided and recorded",
@@ -6062,8 +6066,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T17:14:19.790Z"
     },
     {
       "id": "T-170",
@@ -6078,7 +6082,7 @@
       "owns": [
         "packages/database/src/client/integration/extension.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "timeout from env with the current default",
         "README note",
@@ -6088,8 +6092,46 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:54:15.168Z"
+    },
+    {
+      "status": "TODO",
+      "notes": [],
+      "id": "T-171",
+      "title": "Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035)",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-035"
+      ],
+      "owns": [
+        "apps/worker/src/checks/**"
+      ],
+      "acceptance": [
+        "heartbeat evaluation: all event fields and sinceMs from one snapshot of the log; a throw is caught per check and becomes visible (no_data or an own alert), never a silent outage; dueFireMs null without an open run is a configuration error",
+        "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072",
+        "cloud checks read the same secret header rule as the API (SECRET_IN_HEADER exact while Q-53 is open, apps/api/src/modules/secrets/header-rule.ts) (T-033)"
+      ]
+    },
+    {
+      "status": "TODO",
+      "notes": [],
+      "id": "T-172",
+      "title": "Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-035",
+        "T-056"
+      ],
+      "owns": [
+        "apps/api/src/modules/ws/**"
+      ],
+      "acceptance": [
+        "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)",
+        "tests with malformed and mixed-case messages"
+      ]
     }
   ]
 }

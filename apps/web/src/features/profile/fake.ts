@@ -1,4 +1,4 @@
-import type { DesktopApi, DesktopPermission } from './notify';
+import type { DesktopApi, DesktopPermission } from '../../app/public';
 import type { PersonalRule, ProfileMe, ProfilePatch, ProfileSource, ShiftState } from './source';
 
 export const SAMPLE_ME: ProfileMe = { id: 'u-fake-1', email: 'you@padelapp.example', name: 'Анна Демо', locale: 'ru', timezone: 'Europe/Moscow', mfaEnabled: true };

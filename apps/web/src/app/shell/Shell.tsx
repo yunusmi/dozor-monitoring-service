@@ -10,10 +10,12 @@ import { Outlet, useRouter } from '@tanstack/react-router';
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { OfflineBanner } from '../../features/states/Banners';
+import { Boundary } from '../Boundary';
 import { appMessages } from '../i18n/app-messages';
 import { ErrorPage, PendingPage } from '../router/pages';
 import { usePageTitle } from '../router/title';
 import { useServices, useSessionState } from '../services';
+import { DesktopAlerts } from './DesktopAlerts';
 import { shellMessages } from './shell-messages';
 import { ShellSlotContext, useLayout, type Layout } from './layout';
 import { NavItem, useLinkClick, useNavModel } from './nav';
@@ -284,6 +286,10 @@ export function Shell() {
           )}
         </div>
         <Palette open={palette} onClose={() => { setPalette(false); }} />
+        {/* M13: notifications, the tab counter and icon. A failure there costs the alerts, never the panel. */}
+        <Boundary fallback={null} resetKey={scopeKey}>
+          <DesktopAlerts />
+        </Boundary>
       </ShellSlotContext>
     </PaletteContext>
   );

@@ -10,7 +10,6 @@ import { createApi } from '../../app/bootstrap.ts';
 import { type ApiDatabase, type AuthRequest, type Authenticator, Ctx, type Principal, type RequestContext, Route } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { apiModule as audit } from '../audit/module.ts';
-import { currentRights, loadTokenAccess } from './access.ts';
 import { apiModule as tokens } from './module.ts';
 
 export const TEST_USER_HEADER = 'x-test-user';
@@ -29,6 +28,7 @@ class HeaderAuthenticator implements Authenticator {
 export const probe = defineEndpoint({
   ...NONE,
   id: 'it150.probe',
+  action: 'deploys.mark',
   method: 'POST',
   path: '/api/v1/orgs/{org}/it150/probe',
   auth: userOrToken(...API_TOKEN_SCOPES),
@@ -46,13 +46,11 @@ export const probe = defineEndpoint({
 
 @Controller()
 class ProbeController {
-  @Route(probe, { action: 'deploys.mark' })
+  @Route(probe)
   async probe(@Ctx() ctx: RequestContext<typeof probe>): Promise<unknown> {
     const principal = ctx.principal;
-    let fresh: string[] | null = null;
-    if (principal.kind === 'token' && ctx.tenant !== null) {
-      fresh = [...currentRights(await loadTokenAccess(ctx.tenant, principal, 'share')).scopes].sort();
-    }
+    // The pipeline read the token again in this transaction (Authenticator.reread): ctx.principal is the fresh one.
+    const fresh = principal.kind === 'token' && ctx.tenant !== null ? [...principal.scopes].sort() : null;
     await ctx.audit.record({ objectType: 'probe', after: { ok: true } });
     return {
       kind: principal.kind,

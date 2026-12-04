@@ -3,6 +3,7 @@ import { Table, Td, Th } from '@dozor/ui/table';
 import { Tag } from '@dozor/ui/tag';
 import { UptimeBars } from '@dozor/ui/uptime-bars';
 import { Pulse } from '@phosphor-icons/react/dist/ssr/Pulse';
+import { Link } from '@tanstack/react-router';
 import { useMemo } from 'react';
 import { belongsTo, isNotRunning } from './logic';
 import { messages } from './messages';
@@ -34,17 +35,20 @@ function expectText(t: T, row: CheckRow): string {
 export const endpointsOf = (checks: readonly CheckRow[], envId: string | null): CheckRow[] =>
   checks.filter((c) => c.kind !== 'ssl' && belongsTo(c, envId));
 
-export function EndpointsTab({ source, serviceId, envId }: { source: ServicesSource; serviceId: string; envId: string | null }) {
+export function EndpointsTab({ source, serviceId, envId, mayAdd }: { source: ServicesSource; serviceId: string; envId: string | null; mayAdd: boolean }) {
   const t = messages.useT();
   const query = useCheckList(source, serviceId, envId, true);
   const rows = useMemo(() => endpointsOf(query.data ?? [], envId), [query.data, envId]);
   const state = <TabState query={query} loading="endpointsLoading" errorTitle="tabErrorTitle" />;
   if (!query.isSuccess) return state;
+  // route of features/checks (T-040), minRole engineer; the path is hardcoded: app/public does not export it
+  const add = mayAdd ? <Link to="/services/$serviceId/checks/new" params={{ serviceId }} className="svc-section-link">{t('addEndpoint')}</Link> : null;
   if (rows.length === 0) {
-    return <EmptyState className="svc-empty" icon={<Pulse size={30} />} titleLevel={3} title={t('endpointsEmptyTitle')} description={t('endpointsEmptyText')} />;
+    return <>{add}<EmptyState className="svc-empty" icon={<Pulse size={30} />} titleLevel={3} title={t('endpointsEmptyTitle')} description={t('endpointsEmptyText')} /></>;
   }
   return (
     <div className="svc-scroll">
+      {add}
       <Table caption={t('endpointsTitle')} className="svc-table svc-endpoints">
         <thead>
           <tr>

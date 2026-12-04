@@ -4267,7 +4267,7 @@
         "apps/web/src/app/public.ts",
         "apps/web/src/features/secrets/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "app/api/contracts.ts stays the only web file importing @dozor/contracts, or its comment is relaxed by a recorded decision",
         "features/secrets imports Secret, SecretName, SecretValue and toClient through app/public",
@@ -4688,7 +4688,7 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
         "tests",
@@ -4912,7 +4912,7 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/status/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the 17-18 failing tests in audit, company, deploys and states pass on main",
         "root cause named (env id fixtures, session snapshot changes of T-115, or code)",
@@ -5182,6 +5182,36 @@
         "the route declares the object-scoped mode explicitly and the start check enforces it",
         "tests in core and api",
         "BUSINESS_LOGIC 1.16"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-148",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web test setup: one async wait timeout and named demo ids (found during T-138)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-138"
+      ],
+      "owns": [
+        "apps/web/src/app/test/**",
+        "apps/web/src/app/session/fake.ts",
+        "apps/web/src/features/states/states.test.tsx",
+        "apps/web/src/features/status/status.test.tsx",
+        "apps/web/src/features/oncall/oncall.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the shared test setup sets asyncUtilTimeout once (e.g. 5000 ms) and the per-file workarounds in states and status are removed",
+        "app/session/fake.ts exports named demo ids (user, company, production, staging) used by app/test helpers",
+        "oncall focus tests pass 3 runs under full-suite load"
       ],
       "evidence": [],
       "review": null,

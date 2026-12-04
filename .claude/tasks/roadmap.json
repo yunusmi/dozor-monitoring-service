@@ -5017,7 +5017,7 @@
         "apps/ios/Watch/Shared/**",
         "apps/ios/Tests/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "project.yml includes Widgets/targets.yml and Watch/targets.yml, Dozor target sources/dependencies/entitlements (group.dev.dozor.app), TARGETED_DEVICE_FAMILY 1,2, iPad orientations, NSUserActivityTypes, dozor URL scheme, per the T-104 report",
         "MainTabView attaches AppExtrasBridge and uses AdaptiveIncidentsView",
@@ -5031,7 +5031,9 @@
         "the on-call screens publish through the WidgetLogic multi-schedule helper of T-104",
         "the on-call caller passes merged back-to-back shifts to WidgetLogic.onCallDecision (as Android OnCallLogic.mineCurrentOrNext); ackRefusal answers .queued when the incident is ownedByMe only through a queued ack of the phone (T-104 round 2 minors)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a636f92f8477a70c9) at 618b822; merged f71f3b3; check-diff OK 13 files; not compiled (no Xcode): xcodegen, build of 5 targets and xcodebuild test PENDING the owner's Mac"
+      ],
       "review": null,
       "blockers": [
         "review (a636f92f8477a70c9): syncExtras treats an unknown session as sign-out; openTotal cost and order; queued state in openTotal; N+1 on-call timelines; test gaps"

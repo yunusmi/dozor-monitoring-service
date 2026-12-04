@@ -1522,9 +1522,10 @@
       "priority": "P1",
       "agent": "backend",
       "model": "opus",
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "evidence": [
-        "1003249,90eb0b0,1f0730b on T-025 base; lint/typecheck green; modules 38/38; integration 22/22 on dozor_t150/t150b; check-diff OK 19 files; Q-62 sources moved to T-152, merge after T-151"
+        "1003249,90eb0b0,1f0730b on T-025 base; lint/typecheck green; modules 38/38; integration 22/22 on dozor_t150/t150b; check-diff OK 19 files; Q-62 sources moved to T-152, merge after T-151",
+        "review (ab550edca0449f599): export memory/concurrency HIGH, CSV concurrency, 500-token cap; Q-62 sources and action-token source moved to T-152"
       ],
       "review": null,
       "blockers": [],
@@ -1549,7 +1550,8 @@
         "API token authenticator narrows scopes and environments to the creator's current rights, also after the creator is demoted or removed (T-025 security review)",
         "action tokens (push, Telegram) get their own audit source, not api (T-025 security review)",
         "token hash and scopes; the token authenticator is registered through apiModule.authenticators",
-        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**"
+        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**",
+        "the Q-62 AuditSource values and the action-token audit source moved to T-152 (orchestrator, 2026-12-04)"
       ],
       "id": "T-150"
     },
@@ -5319,7 +5321,8 @@
         "modules.test.ts no longer asserts that src/modules is missing; main.ts drops allowNoModules once a module exists",
         "the integration config also collects apps/api/src/modules/**/*.integration.ts so module tasks can add database tests",
         "lint, typecheck, unit and integration suites green",
-        "optional from T-150: the pipeline re-reads an api_token creator membership inside the request transaction (closes the gap between authentication and the request)"
+        "optional from T-150: the pipeline re-reads an api_token creator membership inside the request transaction (closes the gap between authentication and the request)",
+        "README of the foundation documents that handlers changing data on behalf of an api_token re-read the token and creator (loadTokenAccess share) unless the pipeline does it (T-150 review follow-up 1)"
       ],
       "evidence": [],
       "review": null,

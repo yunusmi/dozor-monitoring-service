@@ -1,0 +1,57 @@
+# Checks module (T-166)
+
+Checks of services: CRUD, a test run without saving (SSRF-safe), SSL checks per https host, secret references, and the checks that
+run nowhere (Q-62). The web wiring is T-167.
+
+## API (API.md style)
+
+```
+GET    /services/{id}/checks?env=            → Check[]                 checks.view (objects)
+POST   /services/{id}/checks {kind, config, ...} → 201 Check           checks.manage (engineer, or token checks:write)
+GET    /checks/{id}                          → Check                   checks.view (objects)                    TODO-contracts
+PATCH  /checks/{id} {kind, ...}              → Check                   checks.manage
+DELETE /checks/{id}                          → 204                     checks.manage
+POST   /checks/test {kind, config, env_id, run_from, service_id?, timeout_ms?} → 200 TestCheckResponse
+                                                                       checks.test (engineer, people only)      TODO-contracts (service_id, timeout_ms)
+GET    /checks/not-running                   → {items[{id, kind, name, service_id, service_name, reason}], truncated}
+                                                                       checks.view (objects)                    TODO-contracts
+```
+
+`GET /checks/{id}/results` (contract) is not built here.
+
+## Rules
+
+- **Seeing (Q-51).** The service goes through objectView of services (404 when not visible), each check through objectView of core
+  (`kind: 'check'`, its own list or null, the stored environments of its service). A limited caller sees only the environments in
+  view of an own list; the list, `env` filter and not-running list go by what the caller sees. A `checks:write` token sees what a
+  viewer with its environments sees (the interim of DECISIONS 2026-12-04 for services, until T-178).
+- **Changing.** canChange / tokenCanChange with `before` the stored check read and locked in the same transaction and the stored
+  environments of its service; archived and deleted environments are left out of both lists (they grant nothing). Creation is
+  `before: 'new'`, deletion `after: 'deleted'`. The test is create-shaped: `{before: 'new', after: {envIds: [env_id], serviceEnvIds}}`.
+- **Locks.** Insert: KEY SHARE on the company and its environments, NO KEY UPDATE on the service (as the triggers of `checks`).
+  Change: the service first (NO KEY UPDATE), then the check (NO KEY UPDATE; FOR UPDATE for a deletion). Referenced secrets FOR SHARE
+  in name order: a secret PATCH (NO KEY UPDATE) waits, so a rename, retype or rotation and a new reference cannot both pass
+  (`checks.integration.ts`).
+- **Saving.** Beyond the contract: environments of the service, agents of the company, timeout at most the interval (Q-36
+  provisional), `min_locations` at most the locations, a heartbeat schedule that can fire (Q-35 provisional DST policy), addresses
+  as the run reads them: `host[:port]` through parseHost of the checkers (numeric, octal, hex IPv4 spellings become the address)
+  then core (an IP only through an agent, Q-39; `_` only through an agent, Q-51), URLs through parseBaseUrl, HTTP endpoints through
+  validateHttpUrl (base_url + path of every environment it runs in). Hosts are stored normalised.
+- **Secrets.** `{secret: name}` at the top of a config or in an HTTP header. The name must be a secret of the company; its type must
+  fit the field (`auth` of rabbitmq/kafka: login, `token` of k8s: token, `ca`: ca_cert, a password or header: password/token/login).
+  Header values must be usable as header values in every environment the check runs in. Q-58 (open): `LIMITED_SECRET_RULE =
+  'env_values_only'`: a limited caller references a secret only when it has its own value for every environment of the run.
+- **SSL per https host** (`ssl.ts`): saving an HTTP check creates one SSL check per https host:port of the base URLs of its
+  environments that the service does not have yet, in those environments, with the locations and timing of the HTTP check.
+- **Heartbeat token.** Issued at creation, stored hashed and encrypted (Q-42), never in `config`; shown to members engineer and up.
+- **Test (`probe.ts`).** From the cloud only (an agent location is 409 `invalid_state`; kafka, k8s, node are not run yet). Public
+  addresses only; names resolved once and every answer checked; redirects re-checked by the checker; data checkers connect to the
+  address `guardedDial` approved. A refused internal address and a name that does not exist give the same answer (`ENOTFOUND`).
+- **Not running (Q-62).** `no_environments` (no enabled, live environment of its service in its list), `agent_removed`,
+  `agent_offline` (agent locations only, none usable).
+
+## Not done here
+
+- SSL checks when an address is changed in the services module (no HTTP check saved): services/ is not owned by T-166.
+- Tests through an agent; tests of kafka, k8s and node from the cloud; `GET /checks/{id}/results`.
+- Limits of unverified domains (Q-06).

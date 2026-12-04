@@ -7,6 +7,7 @@ import {
   CLOCK,
   type Clock,
   DATABASE,
+  FoundationError,
   LIMITERS,
   LOGGER,
   type Logger,
@@ -26,8 +27,8 @@ export const REALTIME_BUS = Symbol('dozor.realtime.bus');
 export const REALTIME_RELAY = Symbol('dozor.realtime.relay');
 
 /** Starts the relay with the application and stops it at shutdown (Nest calls the hooks of every provider instance). */
-class RelayLifecycle {
-  constructor(private readonly relay: RealtimeRelay | null) {}
+export class RelayLifecycle {
+  constructor(readonly relay: RealtimeRelay | null) {}
   onModuleInit(): void {
     this.relay?.start();
   }
@@ -41,7 +42,7 @@ function relayOptions(relay: RelayOptions | null | undefined): RelayOptions | nu
   if (relay !== undefined) return relay;
   const url = process.env['AMQP_URL'];
   if (url === undefined || url === '') return null;
-  if (!/^amqps?:\/\//.test(url)) throw new Error('AMQP_URL must be an amqp:// or amqps:// URL');
+  if (!/^amqps?:\/\//.test(url)) throw new FoundationError('AMQP_URL must be an amqp:// or amqps:// URL');
   return { url };
 }
 

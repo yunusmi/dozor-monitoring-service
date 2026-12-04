@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { ChannelModel, ConsumeMessage } from 'amqplib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BusMessage, RealtimeBus } from './bus.ts';
-import { MAX_RELAY_BYTES, parseRelayMessage, REALTIME_EXCHANGE, RealtimeRelay, RelayMessageError, relayDelay } from './relay.ts';
+import { MAX_RELAY_BYTES, parseRelayMessage, REALTIME_EXCHANGE, RealtimeRelay, RelayMessageError, relayDelay, withHeartbeat } from './relay.ts';
 
 const ORG = '0190A5B0-0000-7000-8000-00000000000A';
 const ENV = '0190A5B0-0000-7000-8000-0000000000A1';
@@ -56,16 +56,51 @@ describe('parseRelayMessage', () => {
     expect(codeOf(body({ kind: 'event', event: { ...incident, data: { ...incident.data, email: 'a@b.c' } } }))).toBe('unknown_field');
   });
 
+  it('inherited names are not known fields', () => {
+    expect(codeOf(body({ kind: 'event', event: { ...incident, data: { ...incident.data, constructor: 1 } } }))).toBe('unknown_field');
+    expect(codeOf(Buffer.from(`{"kind":"event","event":${JSON.stringify(incident).replace('{', '{"__proto__":{"x":1},')}}`))).toBe('unknown_field');
+    expect(codeOf(Buffer.from(`{"kind":"event","event":${JSON.stringify(incident).replace('{', '{"toString":1,')}}`))).toBe('unknown_field');
+  });
+
+  it('the routing key must match the body', () => {
+    const o = ORG.toLowerCase();
+    const u = USER.toLowerCase();
+    const code = (message: unknown, key: string): string | undefined => {
+      try {
+        parseRelayMessage(body(message), key);
+      } catch (error) {
+        return (error as RelayMessageError).code;
+      }
+      return undefined;
+    };
+    expect(code({ kind: 'event', event: incident }, `event.${o}`)).toBeUndefined();
+    expect(code({ kind: 'event', event: incident }, 'event.0190a5b0-0000-7000-8000-0000000000ff')).toBe('routing_mismatch');
+    expect(code({ kind: 'event', event: incident }, `access.${o}`)).toBe('routing_mismatch');
+    expect(code({ kind: 'access', org_id: ORG, user_id: null }, `access.${o}`)).toBeUndefined();
+    expect(code({ kind: 'access', org_id: ORG, user_id: null }, 'access.x')).toBe('routing_mismatch');
+    expect(code({ kind: 'session', user_id: USER }, 'session')).toBeUndefined();
+    expect(code({ kind: 'session', user_id: USER }, `session.${u}`)).toBe('routing_mismatch');
+  });
+
   it('rejects an oversized body before parsing it', () => {
     expect(codeOf(Buffer.alloc(MAX_RELAY_BYTES + 1, 0x20))).toBe('too_large');
   });
 
   it('an error never carries the content', () => {
+    expect.assertions(1);
     try {
       parseRelayMessage(body({ kind: 'session', user_id: 'secret-user-value' }));
     } catch (error) {
       expect(String((error as Error).message)).not.toContain('secret-user-value');
     }
+  });
+});
+
+describe('withHeartbeat', () => {
+  it('puts the heartbeat in the query of the URL, unless it is there', () => {
+    expect(withHeartbeat('amqp://u:p@h/v')).toBe('amqp://u:p@h/v?heartbeat=15');
+    expect(withHeartbeat('amqps://h/v?frameMax=1')).toBe('amqps://h/v?frameMax=1&heartbeat=15');
+    expect(withHeartbeat('amqp://h/v?heartbeat=5')).toBe('amqp://h/v?heartbeat=5');
   });
 });
 
@@ -120,8 +155,8 @@ class FakeModel extends EventEmitter {
     return Promise.resolve();
   }
 }
-const deliver = (channel: FakeChannel, content: Buffer): void => {
-  channel.consumer?.({ content } as unknown as ConsumeMessage);
+const deliver = (channel: FakeChannel, content: Buffer, routingKey = 'session'): void => {
+  channel.consumer?.({ content, fields: { routingKey } } as unknown as ConsumeMessage);
 };
 
 describe('RealtimeRelay', () => {
@@ -132,7 +167,7 @@ describe('RealtimeRelay', () => {
     vi.useRealTimers();
   });
 
-  function setup(connect: () => Promise<FakeModel>) {
+  function setup(connect: () => Promise<FakeModel>, observe?: (url: string, options: object) => void) {
     const published: BusMessage[] = [];
     const bus: RealtimeBus = { publish: (message) => published.push(message), subscribe: () => () => undefined };
     const lines: string[] = [];
@@ -142,7 +177,10 @@ describe('RealtimeRelay', () => {
       error: (event: string) => lines.push(event),
     };
     const relay = new RealtimeRelay(
-      { url: 'amqp://user:pw-secret@broker/vhost', random: () => 0, backoff: { initialMs: 100, maxMs: 1000, factor: 2 }, connect: connect as unknown as () => Promise<ChannelModel> },
+      { url: 'amqp://user:pw-secret@broker/vhost', random: () => 0, backoff: { initialMs: 100, maxMs: 1000, factor: 2 }, now: () => Date.now(), connect: ((url: string, options: object) => {
+          observe?.(url, options);
+          return connect();
+        }) as unknown as () => Promise<ChannelModel> },
       bus,
       logger,
     );
@@ -216,5 +254,78 @@ describe('RealtimeRelay', () => {
     await relay.stop();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes the heartbeat in the URL and a connect timeout to connect', async () => {
+    const seen: { url: string; options: Record<string, unknown> }[] = [];
+    const model = new FakeModel();
+    const { relay } = setup(() => Promise.resolve(model), (url, options) => seen.push({ url, options: options as Record<string, unknown> }));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen[0]?.url).toContain('heartbeat=15');
+    expect(seen[0]?.options['timeout']).toBe(10_000);
+    await relay.stop();
+  });
+
+  it('stop returns promptly while a connect hangs, and a late connection is closed', async () => {
+    const model = new FakeModel();
+    let resolveConnect: (m: FakeModel) => void = () => undefined;
+    const { relay } = setup(() => new Promise<FakeModel>((resolve) => (resolveConnect = resolve)));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    let stopped = false;
+    const stopping = relay.stop().then(() => (stopped = true));
+    await vi.advanceTimersByTimeAsync(2_001);
+    await stopping;
+    expect(stopped).toBe(true);
+    resolveConnect(model);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(model.closed).toBe(true);
+    expect(relay.connected).toBe(false);
+  });
+
+  it('a connection lost while declaring is never kept', async () => {
+    const model = new FakeModel();
+    model.channel.assertQueue = () => {
+      model.emit('close');
+      return Promise.resolve({ queue: 'q' });
+    };
+    const { relay } = setup(() => Promise.resolve(model));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(relay.connected).toBe(false);
+    await relay.stop();
+  });
+
+  it('a closed channel leads to a reconnect', async () => {
+    const first = new FakeModel();
+    const second = new FakeModel();
+    const models = [first, second];
+    const { relay } = setup(() => Promise.resolve(models.shift() ?? second));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    first.channel.emit('close');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.closed).toBe(true);
+    expect(relay.connected).toBe(false);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(relay.connected).toBe(true);
+    await relay.stop();
+  });
+
+  it('logs drops once per code per minute with the count', async () => {
+    const model = new FakeModel();
+    const { relay, lines } = setup(() => Promise.resolve(model));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 5; i += 1) deliver(model.channel, Buffer.from('garbage'));
+    deliver(model.channel, body({ kind: 'nope' }));
+    const dropped = () => lines.filter((line) => line.startsWith('ws.relay_message_dropped'));
+    expect(dropped()).toHaveLength(2); // one per code: not_json, invalid
+    await vi.advanceTimersByTimeAsync(60_000);
+    deliver(model.channel, Buffer.from('garbage'));
+    expect(dropped()).toHaveLength(3);
+    expect(dropped()[2]).toContain('"count":5');
+    await relay.stop();
   });
 });

@@ -25,6 +25,28 @@ describe('upgradeAddress', () => {
   });
 });
 
+describe('upgradeAddress, other shapes', () => {
+  it('IPv6 and IPv4-mapped addresses are returned as they are', () => {
+    expect(upgradeAddress(req('::ffff:10.0.0.1', '2001:db8::1'), trusting('::ffff:10.0.0.1'))).toBe('2001:db8::1');
+    expect(upgradeAddress(req('2001:db8::5'), trusting('2001:db8::5'))).toBe('2001:db8::5');
+    expect(upgradeAddress(req('10.0.0.1', '::ffff:1.2.3.4'), trusting('10.0.0.1'))).toBe('::ffff:1.2.3.4');
+  });
+  it('an empty or garbage header', () => {
+    expect(upgradeAddress(req('10.0.0.1', ''), trusting('10.0.0.1'))).toBe('10.0.0.1');
+    expect(upgradeAddress(req('10.0.0.1', ' , ,'), trusting('10.0.0.1'))).toBe('10.0.0.1');
+    expect(upgradeAddress(req('10.0.0.1', 'not-an-address'), trusting('10.0.0.1'))).toBe('not-an-address');
+  });
+  it('passes the hop index to trust', () => {
+    const seen: [string, number][] = [];
+    const trust: TrustProxy = (address, index) => {
+      seen.push([address, index]);
+      return true;
+    };
+    upgradeAddress(req('10.0.0.1', '1.1.1.1, 2.2.2.2'), trust);
+    expect(seen).toEqual([['10.0.0.1', 0], ['2.2.2.2', 1]]);
+  });
+});
+
 describe('trustOf', () => {
   it('reads the compiled setting of an Express app, tolerates anything else', () => {
     const fn: TrustProxy = () => true;

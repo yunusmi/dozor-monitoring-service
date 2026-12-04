@@ -104,9 +104,13 @@ T-172) brings in what other processes publish:
    - `{"kind":"access","org_id":"<uuid>","user_id":"<uuid>|null"}`
    - `{"kind":"session","user_id":"<uuid>"}`
 
+   The routing key must agree with the body (`event.<org_id>` / `access.<org_id>` with the body's company, `session` exactly), else
+   the message is dropped as `routing_mismatch`. **The worker must send lower-case ids inside `data` too**: only the ids of the
+   envelope (`org_id`, `env_id`) are lower-cased by the relay.
+
    Events are validated by the contract and every id of the envelope is lower-cased, exactly as `publishCommitted` does; access and
    session ids are lower-cased too. A message that fails (too large, not JSON, wrong shape, unknown field) is acked and dropped, and
-   logged as `ws.relay_message_dropped {name, code}` (`too_large`, `not_json`, `invalid`, `unknown_field`): never its content.
+   counted per code and logged as `ws.relay_message_dropped {name, code, count}` at most once per code per minute (`too_large`, `not_json`, `invalid`, `unknown_field`, `routing_mismatch`): never its content. The connect has a 10 s socket timeout, the heartbeat (15 s) goes in the URL query, and `stop` waits at most 2 s for a connect in flight (a late connection closes itself).
 5. API-side `publish` stays on the in-process bus for now: a connection on instance B does not yet see a change committed on instance A
    through the API (only worker facts are relayed). Sending API facts through the exchange as well (`REALTIME_BUS` is the one place to
    swap) needs the exchange to carry them without echo to their own instance; not done. Delivery stays at-most-once: clients refetch

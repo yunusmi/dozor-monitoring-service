@@ -32,6 +32,10 @@ final class ReloadCounter: @unchecked Sendable {
     }
 }
 
+final class OutcomeBox: @unchecked Sendable {
+    var outcome: WatchOutcome?
+}
+
 final class PublishGateTests: XCTestCase {
     private let start: Date = Date(timeIntervalSince1970: 1_796_000_000)
 
@@ -252,6 +256,103 @@ final class ExtrasBridgeTests: XCTestCase {
         XCTAssertEqual(WatchLogic.ackRefusal(incidentID: "i", current: [mine], queuedAcks: ["i"]), .queued)
         mine.queued = false
         XCTAssertEqual(WatchLogic.ackRefusal(incidentID: "i", current: [mine]), .failed)
+    }
+
+    private func tokens(_ access: String) -> MobileTokens {
+        return MobileTokens(accessToken: access, refreshToken: "r", expiresIn: 60)
+    }
+
+    private func user(_ id: String) -> SessionUser {
+        return SessionUser(id: id, email: id + "@dozor.dev", name: nil, locale: "ru", timezone: "UTC")
+    }
+
+    private func makeManager(vault: SessionVault, defaults: UserDefaults? = nil, protectedData: Bool = true) -> SessionManager {
+        let fake: FakeDozorSource = FakeDozorSource()
+        return SessionManager(vault: vault, defaults: defaults ?? freshDefaults(), initialTarget: .cloud(.ru), protectedDataAvailable: protectedData) { (_: ServerTarget) -> DozorSource in fake }
+    }
+
+    func testWatchAckOfAnIncidentTakenByAQueuedAckIsAnsweredQueued() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let store: IncidentsStore = IncidentsStore(
+            source: fake,
+            queue: OfflineActionQueue(store: InMemoryQueueStore()),
+            userID: FakeDozorSource.demoUserID,
+            timeZone: TimeZone(identifier: "UTC")!,
+            clock: DozorClock.fixed(frozen),
+            owner: "a",
+            defaults: freshDefaults()
+        )
+        await store.refresh()
+        await fake.setNextError(.offline)
+        let first: IncidentsStore.ActionResult = await store.perform(.ack, incidentID: FakeDozorSource.criticalIncidentID)
+        XCTAssertEqual(first, .queued)
+        let watch: PhoneWatchBridge = PhoneWatchBridge()
+        let bridge: AppExtrasBridge = AppExtrasBridge(widgets: WidgetSnapshotStore(defaults: freshDefaults()), watch: watch)
+        bridge.attach(store: store, owner: "a")
+        let message: [String: Any] = WatchCodec.message(WatchCommand(kind: .ack, incidentID: FakeDozorSource.criticalIncidentID), key: WatchCodec.commandKey)
+        let answered: XCTestExpectation = expectation(description: "reply")
+        let box: OutcomeBox = OutcomeBox()
+        watch.session(WCSession.default, didReceiveMessage: message) { (answer: [String: Any]) in
+            box.outcome = WatchCodec.decode(WatchReply.self, from: answer, key: WatchCodec.replyKey)?.outcome
+            answered.fulfill()
+        }
+        await fulfillment(of: [answered], timeout: 5)
+        XCTAssertEqual(box.outcome, .queued)
+        XCTAssertEqual(store.pending.count, 1, "no second action was queued")
+    }
+
+    func testAnUnknownSessionIsNotASignOut() throws {
+        let keychain: InMemoryKeychain = InMemoryKeychain()
+        let vault: SessionVault = SessionVault(keychain: keychain)
+        try vault.save(StoredSession(user: user("u"), tokens: tokens("keep"), savedAt: frozen, serverTarget: "cloud:ru"))
+        let defaults: UserDefaults = freshDefaults()
+        defaults.set(true, forKey: SessionManager.installMarkerKey)
+        keychain.failure = .unexpectedStatus(-25308)
+        let manager: SessionManager = makeManager(vault: vault, defaults: defaults)
+        XCTAssertEqual(manager.state, .signedOut)
+
+        let widgets: WidgetSnapshotStore = WidgetSnapshotStore(defaults: freshDefaults())
+        let owner: String = QueueOwner.make(targetStorage: "cloud:ru", userID: "u")
+        widgets.startSession(owner: owner)
+        widgets.publishOnCall(owner: owner, WidgetOnCallData(onCallNow: false, at: nil, timeZone: "UTC", updatedAt: frozen))
+        let watch: PhoneWatchBridge = PhoneWatchBridge()
+        manager.enableExtras(AppExtrasBridge(widgets: widgets, watch: watch))
+        XCTAssertNotNil(widgets.read().onCall, "nothing is wiped while the session is unknown")
+        XCTAssertEqual(reply(watch), .unavailable)
+
+        keychain.failure = nil
+        manager.protectedDataBecameAvailable()
+        XCTAssertEqual(manager.state, .signedIn(user("u")))
+        XCTAssertNotNil(widgets.read().onCall, "the same account keeps its data")
+    }
+
+    func testSwitchingAccountThroughTheSessionWipesTheWidgetData() throws {
+        let vault: SessionVault = SessionVault(keychain: InMemoryKeychain())
+        let manager: SessionManager = makeManager(vault: vault)
+        let widgets: WidgetSnapshotStore = WidgetSnapshotStore(defaults: freshDefaults())
+        let bridge: AppExtrasBridge = AppExtrasBridge(widgets: widgets, watch: PhoneWatchBridge())
+        manager.enableExtras(bridge)
+        try manager.complete(SessionResponse(user: user("one"), tokens: tokens("t1")))
+        bridge.publishServices(sampleServices())
+        XCTAssertNotNil(widgets.read().services)
+        try manager.complete(SessionResponse(user: user("two"), tokens: tokens("t2")))
+        XCTAssertNil(widgets.read().services)
+        XCTAssertEqual(widgets.read().owner, WidgetSnapshotStore.ownerTag(QueueOwner.make(targetStorage: "cloud:ru", userID: "two")))
+    }
+
+    func testExpiredSessionWipesTheWidgetsAndTheWatchHearsSignedOut() throws {
+        let vault: SessionVault = SessionVault(keychain: InMemoryKeychain())
+        let manager: SessionManager = makeManager(vault: vault)
+        let widgets: WidgetSnapshotStore = WidgetSnapshotStore(defaults: freshDefaults())
+        let watch: PhoneWatchBridge = PhoneWatchBridge()
+        let bridge: AppExtrasBridge = AppExtrasBridge(widgets: widgets, watch: watch)
+        manager.enableExtras(bridge)
+        try manager.complete(SessionResponse(user: user("one"), tokens: tokens("t1")))
+        bridge.publishServices(sampleServices())
+        manager.expireSession(rejectedTokenHash: "t1".hashValue)
+        XCTAssertEqual(manager.state, .signedOut)
+        XCTAssertEqual(widgets.read(), WidgetSnapshot.empty)
+        XCTAssertEqual(reply(watch), .signedOut)
     }
 
     func testTheSessionAttachesItsOwnStoreAndSignOutWipesTheWidgets() async throws {

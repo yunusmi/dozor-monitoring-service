@@ -316,4 +316,6 @@ enum IncidentLimits {
     static let maxSnoozeMinutes: Int = 1440
     static let maxNoteLength: Int = 4000
     static let pageLimit: Int = 50
+    /// `MAX_PAGE_LIMIT` of the contracts: counting open incidents uses the biggest pages.
+    static let countPageLimit: Int = 200
 }

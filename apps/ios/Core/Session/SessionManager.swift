@@ -153,6 +153,9 @@ final class SessionManager: ObservableObject {
     private func syncExtras() {
         guard case .signedIn(let user) = state else {
             activeIncidents = nil
+            // The session is not known yet (before first unlock, unreadable Keychain): that is not a sign-out. Nothing is wiped and the
+            // watch keeps hearing "unavailable" (PhoneWatchBridge: no handler and not known signed out), until the repeated restore decides.
+            if needsReload { return }
             extras?.signedOut()
             return
         }

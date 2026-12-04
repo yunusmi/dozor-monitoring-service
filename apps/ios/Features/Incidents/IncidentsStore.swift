@@ -43,6 +43,11 @@ final class IncidentsStore: ObservableObject {
     /// count. Only requested while `countsOpenOnServer` is on (widgets and watch show a count that must not depend on paging).
     @Published private(set) var openTotal: Int? = nil
     var countsOpenOnServer: Bool = false
+    /// The count is asked at most this often, unless an action or the loaded list says it changed.
+    static let openCountInterval: TimeInterval = 60
+    private var openCountedAt: Date? = nil
+    private var openCountDirty: Bool = true
+    private var openCountedLoaded: Int? = nil
     /// Pages followed per status when counting: a bound against a server that never ends a cursor.
     static let maxCountPages: Int = 20
 
@@ -153,10 +158,11 @@ final class IncidentsStore: ObservableObject {
             incidents = page.items
             nextCursor = page.nextCursor
             loadState = .loaded
-            lastLoadedAt = clock.now()
             isStale = false
             updateAlert()
-            if countsOpenOnServer { await refreshOpenTotal() }
+            // The count is settled BEFORE `lastLoadedAt` moves, so one refresh is one publish to the widgets.
+            if countsOpenOnServer { await refreshOpenTotalIfNeeded(loadedOpen: page.items.filter { (item: Incident) -> Bool in item.isOpen }.count) }
+            lastLoadedAt = clock.now()
         } catch let error as APIError {
             // A failed refresh keeps what is on screen (offline reading of the last list), marked with its age.
             if incidents.isEmpty { loadState = .failed(error.messageKey) } else { loadState = .loaded; isStale = true }
@@ -172,13 +178,42 @@ final class IncidentsStore: ObservableObject {
             var cursor: String? = nil
             var pages: Int = 0
             repeat {
-                guard let page: IncidentPage = try? await source.listIncidents(status: status, cursor: cursor, limit: IncidentLimits.pageLimit) else { return }
+                guard let page: IncidentPage = try? await source.listIncidents(status: status, cursor: cursor, limit: IncidentLimits.countPageLimit) else { return }
                 total += page.items.count
                 cursor = page.nextCursor
                 pages += 1
             } while cursor != nil && pages < IncidentsStore.maxCountPages
+            // The cap was hit: the count would be an undercount. Unknown (nil) makes the consumers use the loaded pages.
+            if cursor != nil {
+                if openTotal != nil { openTotal = nil }
+                openCountedAt = clock.now()
+                openCountDirty = false
+                return
+            }
         }
+        openCountedAt = clock.now()
+        openCountDirty = false
         if openTotal != total { openTotal = total }
+    }
+
+    /// Throttled: once per `openCountInterval`, sooner when an action ran or the number of open incidents on the loaded page changed.
+    private func refreshOpenTotalIfNeeded(loadedOpen: Int) async {
+        let changed: Bool = openCountedLoaded != loadedOpen
+        openCountedLoaded = loadedOpen
+        let due: Bool = openCountedAt.map { (at: Date) -> Bool in
+            let age: TimeInterval = clock.now().timeIntervalSince(at)
+            return age >= IncidentsStore.openCountInterval || age < 0
+        } ?? true
+        if openCountDirty || changed || due { await refreshOpenTotal() }
+    }
+
+    /// The server's open count with queued actions applied, like `displayedIncidents`: a queued resolve of an incident that is open on the
+    /// server is subtracted. Nil while unknown.
+    var displayedOpenTotal: Int? {
+        guard let total: Int = openTotal else { return nil }
+        let serverOpen: Int = incidents.filter { (item: Incident) -> Bool in item.isOpen }.count
+        let shownOpen: Int = displayedIncidents.filter { (item: Incident) -> Bool in item.isOpen }.count
+        return max(0, total - max(0, serverOpen - shownOpen))
     }
 
     func loadMore() async {
@@ -212,7 +247,7 @@ final class IncidentsStore: ObservableObject {
             try await client.performQueued(action)
         })
         await reloadPending()
-        if result.sent > 0 { flushGeneration += 1 }
+        if result.sent > 0 { flushGeneration += 1; openCountDirty = true }
         if !result.rejected.isEmpty { announceRejected(result.rejected) }
         return result
     }
@@ -243,6 +278,7 @@ final class IncidentsStore: ObservableObject {
         if let position: Int = incidents.firstIndex(where: { $0.id == updated.id }) {
             incidents[position] = updated
         }
+        openCountDirty = true
         updateAlert()
     }
 

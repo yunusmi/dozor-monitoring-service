@@ -104,7 +104,7 @@ final class AppExtrasBridge {
         var data: WidgetIncidentsData = WidgetLogic.incidentsData(open: candidates, updatedAt: loadedAt)
         var context: WatchContext = WatchLogic.context(incidents: AppExtrasBridge.watchItems(open, store: store), updatedAt: loadedAt)
         // The count is the server's open filter, not the pages that happen to be loaded.
-        if let total: Int = store.openTotal {
+        if let total: Int = store.displayedOpenTotal {
             data.openCount = total
             context.openCount = total
         }

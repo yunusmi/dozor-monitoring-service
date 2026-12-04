@@ -48,17 +48,26 @@ final class OnCallStore: ObservableObject {
     /// Back-to-back shifts are merged first, so "on call until" is the end of the whole run.
     private func publishExtras(schedules list: [Schedule], chosenID: String?, chosen: Timeline?, generation mine: Int) async {
         guard let extras: WidgetPublishing = extras else { return }
-        var inputs: [WidgetScheduleInput] = []
-        for schedule in list {
-            var timeline: Timeline? = nil
-            if ExtrasLogic.listsMe(schedule, userID: userID) {
-                if schedule.id == chosenID {
-                    timeline = chosen
-                } else {
-                    timeline = try? await loadTimeline(for: schedule)
+        // The other schedules that list the viewer are loaded in parallel (the screen already shows its own result).
+        var loaded: [String: Timeline] = [:]
+        if let chosenID: String = chosenID, let timeline: Timeline = chosen { loaded[chosenID] = timeline }
+        let others: [Schedule] = list.filter { (item: Schedule) -> Bool in
+            item.id != chosenID && ExtrasLogic.listsMe(item, userID: userID)
+        }
+        await withTaskGroup(of: (String, Timeline?).self) { (group: inout TaskGroup<(String, Timeline?)>) in
+            for schedule in others {
+                group.addTask { [self] in
+                    let timeline: Timeline? = try? await self.loadTimeline(for: schedule)
+                    return (schedule.id, timeline)
                 }
             }
-            inputs.append(ExtrasLogic.scheduleInput(schedule, userID: userID, timeline: timeline))
+            for await (id, timeline) in group {
+                if let timeline: Timeline = timeline { loaded[id] = timeline }
+            }
+        }
+        var inputs: [WidgetScheduleInput] = []
+        for schedule in list {
+            inputs.append(ExtrasLogic.scheduleInput(schedule, userID: userID, timeline: loaded[schedule.id]))
         }
         // A newer refresh started meanwhile: its own result is the one to hand over.
         guard mine == generation else { return }

@@ -30,12 +30,12 @@ function Part({ part }: { part: ComponentHealth }) {
   const name = label('health.component.', part.name);
   return (
     <li className="adm-li">
-      <Card problem={part.state === 'down' || part.state === 'degraded'}>
+      <Card problem={part.state !== 'ok'}>
         <div className="adm-part-head">
           <StatusDot status={DOT[part.state]} label={stateText} pulse={part.state === 'down'} />
           <span>{name}</span>
         </div>
-        <span className="adm-part-state">{stateText}</span>
+        <span className={`adm-part-state adm-part-${part.state}`}>{stateText}</span>
         {part.code !== null && <span className="adm-muted adm-small">{label('health.code.', part.code)}</span>}
       </Card>
     </li>
@@ -70,12 +70,17 @@ export function HealthPage() {
     <>
       {header}
       {query.isError && <QueryError error={query.error} onRetry={() => void query.refetch()} />}
-      {data !== undefined && <Snapshot snapshot={data} />}
+      {data !== undefined && query.isError && <Banner icon={<WarningCircle size={18} />} title={t('health.stale.title')}>{t('health.stale.text')}</Banner>}
+      {data !== undefined && (
+        <div className={query.isError ? 'adm-stale' : undefined} data-stale={query.isError ? 'true' : undefined}>
+          <Snapshot snapshot={data} stale={query.isError} />
+        </div>
+      )}
     </>
   );
 }
 
-function Snapshot({ snapshot }: { snapshot: NonNullable<ReturnType<typeof useHealth>['data']> }) {
+function Snapshot({ snapshot, stale }: { snapshot: NonNullable<ReturnType<typeof useHealth>['data']>; stale: boolean }) {
   const { t } = useI18n();
   if (snapshot.components.length === 0) {
     return <EmptyState icon={<HeartBreak size={28} />} title={t('health.empty.title')} description={t('health.empty.text')} />;
@@ -83,7 +88,8 @@ function Snapshot({ snapshot }: { snapshot: NonNullable<ReturnType<typeof useHea
   return (
     <>
       {snapshot.state === 'ok' ? (
-        <p className="adm-muted">{t('health.ok')}</p>
+        // A stale "ok" is never shown as a quiet "all working".
+        stale ? null : <p className="adm-muted">{t('health.ok')}</p>
       ) : snapshot.state === 'unknown' ? (
         <Banner icon={<WarningCircle size={18} />} title={t('health.banner.unknown')}>
           {t('health.banner.unknownText')}

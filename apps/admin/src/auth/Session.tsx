@@ -30,6 +30,7 @@ export function SessionProvider({ api, children }: { api: AdminApi; children: Re
       setCredential(null);
       setNotice(reason);
       // Nothing of the operator's session stays in the cache.
+      void queryClient.cancelQueries();
       queryClient.clear();
     },
     [queryClient],

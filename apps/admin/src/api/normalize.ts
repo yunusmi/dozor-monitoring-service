@@ -73,7 +73,8 @@ function totals(raw: unknown): PlatformTotals {
 }
 
 function flagsOf(raw: unknown): readonly SignupFlag[] {
-  if (raw === undefined || raw === null) return [];
+  // No `flags` at all is not "clean": an unknown is shown to the operator (fail closed, like abuse.ts `signals_invalid`).
+  if (raw === undefined || raw === null) return ['signals_invalid'];
   if (!Array.isArray(raw)) return ['signals_invalid'];
   const flags = new Set<SignupFlag>();
   // A flag this panel does not know is shown as the generic one: an unknown mark is never read as "clean".

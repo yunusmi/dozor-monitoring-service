@@ -106,8 +106,8 @@ describe('normalizeCompanies', () => {
     expect(flagsOf(['port_scan', 'new_flag'])).toEqual(['port_scan', 'signals_invalid']);
     expect(flagsOf('port_scan')).toEqual(['signals_invalid']);
     expect(flagsOf(['port_scan', 'port_scan'])).toEqual(['port_scan']);
-    expect(flagsOf(undefined)).toEqual([]);
-    expect(flagsOf(null)).toEqual([]);
+    expect(flagsOf(undefined)).toEqual(['signals_invalid']);
+    expect(flagsOf(null)).toEqual(['signals_invalid']);
     expect(flagsOf([])).toEqual([]);
   });
 

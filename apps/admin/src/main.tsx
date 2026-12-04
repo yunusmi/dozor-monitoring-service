@@ -2,7 +2,6 @@ import '@dozor/ui/tokens';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { createFakeAdminApi } from './api/fake';
 import { AdminApiError, type AdminApi } from './api/types';
 // LAST: at equal specificity the later stylesheet wins.
 import './app.css';
@@ -16,7 +15,8 @@ const unwired: AdminApi = {
   health: () => Promise.reject(new AdminApiError('unavailable')),
   companies: () => Promise.reject(new AdminApiError('unavailable')),
 };
-const api: AdminApi = import.meta.env.DEV ? createFakeAdminApi() : unwired;
+// The fake is loaded by a dynamic import inside the DEV branch: production does not depend on tree-shaking.
+const api: AdminApi = import.meta.env.DEV ? (await import('./api/fake')).createFakeAdminApi() : unwired;
 
 createRoot(container).render(
   <StrictMode>

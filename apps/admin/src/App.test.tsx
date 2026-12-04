@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { createFakeAdminApi, FAKE_COMPANIES } from './api/fake';
@@ -115,7 +116,7 @@ describe('companies (Q5)', () => {
   });
 
   it('unreadable counts are dashes, not zeros', async () => {
-    await signIn(createFakeAdminApi({ companies: { totals: {}, companies: [{ id: 'a', name: 'Alpha', checks: 'many' }] } }));
+    await signIn(createFakeAdminApi({ companies: { totals: {}, companies: [{ id: 'a', name: 'Alpha', checks: 'many', flags: [] }] } }));
     const row = (await screen.findByText('Alpha')).closest('tr');
     expect(row?.textContent).toContain('—');
     expect(row?.textContent).not.toMatch(/\b0\b/);
@@ -156,6 +157,12 @@ describe('companies (Q5)', () => {
     const companies = Array.from({ length: 1001 }, (_, i) => ({ id: String(i), name: `c${String(i)}` }));
     await signIn(createFakeAdminApi({ companies: { totals: {}, companies } }));
     expect(await screen.findByText('Показаны не все компании: список обрезан.')).toBeTruthy();
+  });
+
+  it('a company without a flags field is marked as unreadable, not clean', async () => {
+    await signIn(createFakeAdminApi({ companies: { companies: [{ id: 'a', name: 'Alpha', state: 'active' }] } }));
+    const row = (await screen.findByText('Alpha')).closest('tr');
+    expect(row?.textContent).toContain('подозрение: сигналы не прочитаны');
   });
 
   it('never shows details of checks that an answer happens to carry', async () => {
@@ -221,6 +228,17 @@ describe('health of Dozor (Q4)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Обновить' }));
     expect(await screen.findByText('Не удалось загрузить данные')).toBeTruthy();
     expect(screen.getByText('API')).toBeTruthy();
+    expect(screen.getByText('Данные устарели')).toBeTruthy();
+    expect(document.querySelector('[data-stale="true"]')).not.toBeNull();
+    expect(screen.queryByText('Все части сообщают, что работают.')).toBeNull();
+  });
+
+  it('an unknown part has an attention card, not a quiet one; an ok part has none', async () => {
+    await signIn(createFakeAdminApi({ health: { state: 'ok', components: [{ name: 'api', state: 'ok' }, { name: 'backups', state: 'unknown', code: 'timeout' }] } }));
+    openHealth();
+    const unknown = (await screen.findByText('Бэкапы')).closest('section');
+    expect(unknown?.className).toContain('dz-card-problem');
+    expect(screen.getByText('API').closest('section')?.className).not.toContain('dz-card-problem');
   });
 
   it('an invalid answer shows the error and no green', async () => {
@@ -231,7 +249,31 @@ describe('health of Dozor (Q4)', () => {
   });
 });
 
+describe('session end', () => {
+  it('cancels in-flight queries before the cache is cleared', async () => {
+    const order: string[] = [];
+    const cancel = vi.spyOn(QueryClient.prototype, 'cancelQueries').mockImplementation(() => { order.push('cancel'); return Promise.resolve(); });
+    const clear = vi.spyOn(QueryClient.prototype, 'clear').mockImplementation(() => { order.push('clear'); });
+    try {
+      await signIn(createFakeAdminApi());
+      await screen.findByText('PadelApp');
+      fireEvent.click(screen.getByRole('button', { name: 'Выйти' }));
+      expect(order).toEqual(['cancel', 'clear']);
+    } finally {
+      cancel.mockRestore();
+      clear.mockRestore();
+    }
+  });
+});
+
 describe('language', () => {
+  it('keeps <html lang> in step with the locale', async () => {
+    await signIn(createFakeAdminApi());
+    expect(document.documentElement.lang).toBe('ru');
+    fireEvent.click(screen.getByRole('button', { name: 'Язык: en' }));
+    expect(document.documentElement.lang).toBe('en');
+  });
+
   it('switches to English and back', async () => {
     await signIn(createFakeAdminApi());
     await screen.findByText('PadelApp');

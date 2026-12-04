@@ -13,6 +13,9 @@
 .adm-li { display: contents; }
 .adm-part-head { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .adm-part-state { font-size: 20px; font-weight: 500; }
+.adm-part-unknown, .adm-part-degraded { color: var(--color-accent-300); }
+.adm-part-down { color: var(--color-accent-200); }
+.adm-stale { opacity: .55; }
 .adm-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .adm-state { font-size: 12px; color: var(--color-neutral-300); }
 .adm-state-noisy_alerts { color: var(--color-accent-300); }

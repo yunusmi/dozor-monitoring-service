@@ -31,6 +31,8 @@ const ru = {
 
   'health.title': 'Состояние сервера Dozor',
   'health.updated': 'Обновлено {time}',
+  'health.stale.title': 'Данные устарели',
+  'health.stale.text': 'Последнее обновление не удалось. Ниже последний полученный ответ: он может не соответствовать действительности.',
   'health.empty.title': 'Ни одна часть не сообщает о себе',
   'health.empty.text': 'Нет данных, а не «всё хорошо». Проверьте пробы здоровья.',
   'health.banner.down': 'Есть части, которые не работают',
@@ -118,6 +120,8 @@ const en: Readonly<Record<MessageKey, string>> = {
 
   'health.title': 'Dozor server status',
   'health.updated': 'Updated {time}',
+  'health.stale.title': 'The data is stale',
+  'health.stale.text': 'The last refresh failed. Below is the last answer received: it may no longer be true.',
   'health.empty.title': 'No part reports about itself',
   'health.empty.text': 'No data, which is not "all well". Check the health probes.',
   'health.banner.down': 'Some parts are down',

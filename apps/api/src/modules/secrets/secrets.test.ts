@@ -1,6 +1,7 @@
 // Rules of the secrets module without a database: CA reading, value rules, access of limited members, the answer and the audit
 // snapshot, and the route declarations. The HTTP way on a real database is secrets.integration.ts.
 import 'reflect-metadata';
+import { secretForHeader, secretHeaderIssues } from '@dozor/checkers/cloud';
 import { Secret } from '@dozor/contracts/secrets';
 import { describe, expect, it } from 'vitest';
 import { createAuthority } from '../../../../../packages/checkers/src/data-shared/testing/pki.ts';
@@ -143,6 +144,7 @@ describe('the answer and the audit', () => {
       type: 'ca_cert',
       used_by: [CHECK_1, CHECK_2],
       value_env_ids: [null, ENV_B],
+      ca_expires_at: SOON.toISOString(),
       updated_at: '2026-12-03T10:00:00.000Z',
     });
     expect(view.ca_expires_at).toBe(SOON.toISOString());
@@ -171,5 +173,22 @@ describe('routes', () => {
     expect(routes.map((route) => route.endpoint.id).sort()).toEqual(['secrets.create', 'secrets.delete', 'secrets.list', 'secrets.update']);
     expect(() => checkRoutes(routes)).not.toThrow();
     expect(routes.every((route) => route.action === 'secrets.manage')).toBe(true);
+  });
+});
+
+describe('ca_expires_at in the contract (T-159)', () => {
+  const base = { id: '11111111-1111-4111-8111-111111111111', name: 'x', type: 'token', used_by: [], value_env_ids: [], updated_at: '2026-12-03T10:00:00.000Z' };
+  it('is optional and nullable, and a date is kept', () => {
+    expect(Secret.parse(base)).not.toHaveProperty('ca_expires_at');
+    expect(Secret.parse({ ...base, ca_expires_at: null }).ca_expires_at).toBeNull();
+    expect(Secret.parse({ ...base, ca_expires_at: '2027-01-01T00:00:00.000Z' }).ca_expires_at).toBe('2027-01-01T00:00:00.000Z');
+  });
+});
+
+describe('the header rule comes from the package entry (T-159)', () => {
+  it('@dozor/checkers/cloud exports the rule the API applies', () => {
+    expect(secretHeaderIssues('abc', 'Bearer ', 'exact')).toHaveLength(0);
+    expect(secretHeaderIssues(['a', 'b'].join(String.fromCharCode(10)), '', 'exact').length).toBeGreaterThan(0);
+    expect(secretForHeader(`abc${String.fromCharCode(10)}`, 'trim_line_breaks')).toBe('abc');
   });
 });

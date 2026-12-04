@@ -161,4 +161,32 @@ describe('ApiTokenAuthenticator', () => {
     await principal();
     expect(touched).toHaveLength(1);
   });
+
+  describe('reread (the pipeline, in the transaction of the request)', () => {
+    const scope = { orgId: ORG, models, transaction: { LOCK: { SHARE: 'share', UPDATE: 'update' } } } as never;
+    const was = { kind: 'token', tokenId: TOKEN_ID, orgId: ORG, scopes: [], envScope: null } as Principal;
+
+    it('gives the current rights of the token and its creator', async () => {
+      members[0]!.role = 'viewer';
+      for (const lock of ['share', 'none'] as const) {
+        const fresh = await authenticator.reread(scope, was, lock);
+        expect(fresh).toMatchObject({ kind: 'token', tokenId: TOKEN_ID, orgId: ORG, envScope: null });
+        expect(fresh.kind === 'token' ? [...fresh.scopes].sort() : null).toEqual(['incidents:read', 'metrics:read']);
+      }
+    });
+
+    it('refuses a token revoked or expired meanwhile, a creator who left leaves no scope', async () => {
+      rows[0]!.expiresAt = NOW;
+      await expect(authenticator.reread(scope, was, 'share')).rejects.toMatchObject({ code: 'token_expired' });
+      rows[0]!.expiresAt = null;
+      rows[0]!.createdBy = null;
+      expect(await authenticator.reread(scope, was, 'share')).toMatchObject({ scopes: [], envScope: [] });
+      rows = [];
+      await expect(authenticator.reread(scope, was, 'share')).rejects.toMatchObject({ code: 'token_invalid' });
+    });
+
+    it('refuses a principal that is not a token', async () => {
+      await expect(authenticator.reread(scope, { kind: 'agent', agentId: TOKEN_ID, orgId: ORG }, 'none')).rejects.toMatchObject({ code: 'forbidden' });
+    });
+  });
 });

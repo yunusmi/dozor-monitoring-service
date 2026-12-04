@@ -389,6 +389,16 @@
       "id": "Q-67",
       "status": "open",
       "text": "Custom domains of status pages (T-092 review): only subdomains (status.example.com, CNAME to pages.dozor.dev), or also apex domains (example.com) through ALIAS/ANAME or A records? Should Cyrillic domains (.рф, punycode TLDs like xn--p1ai) be accepted (the contract DomainName refuses them today)?"
+    },
+    {
+      "id": "Q-68",
+      "status": "open",
+      "text": "Public status API prefix (T-093 review): /api/public/v1/{page}/... as mockup Q2 and the landing docs show, or /public/v1/... under base https://dozor.dev/api/v1 as API.md says? The answer goes into T-090 acceptance and the docs page."
+    },
+    {
+      "id": "Q-69",
+      "status": "open",
+      "text": "Landing and app addresses (T-093): where does the app live (app.dozor.dev?) so the site links Sign in / Create account to it (today https://dozor.dev/login and /signup, which would collide with the site at /)? App Store / Google Play links: none yet, the site shows \"About the app\". Inter font on the site needs @dozor/ui and @fontsource/inter as dependencies of apps/site (both already in the repo): allowed? Should the site go public only at launch, since it describes the public API, Terraform/OpenAPI and mobile apps that are not built yet? Keep the headline \"break through Do Not Disturb\" before Apple grants the Critical Alerts entitlement (Q-15)?"
     }
   ],
   "tasks": [
@@ -1762,7 +1772,7 @@
       "owns": [
         "apps/web/src/features/checks/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "save only after a successful test, any edit resets it",
         "path must start with /",
@@ -2718,7 +2728,7 @@
       "owns": [
         "apps/web/src/features/postmortem/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "draft, review, published",
         "export",
@@ -2947,7 +2957,8 @@
         "T-020"
       ],
       "owns": [
-        "apps/site/src/**"
+        "apps/site/src/**",
+        "turbo.json"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -3139,11 +3150,13 @@
         "apps/ios/Watch/**",
         "apps/ios/Pad/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "screens match the mockups"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a1f85bcee152dee08, d0b56b7); check-diff OK; merged 4b90749; wiring in T-136; build on the owner's Mac (manualCheck)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4192,14 +4205,16 @@
         "eslint.config.mjs",
         "packages/core/package.json"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "no-floating-promises stays on for core tests with allowForKnownSafeCalls for node:test test/describe/it (an un-awaited assert.rejects is caught)",
         "a rule forbids Intl.DateTimeFormat outside packages/core/src/time",
         "no-restricted-properties (or a lib setting) forbids toReversed/toSorted/toSpliced/findLast/findLastIndex/with in core product code",
         "the core lint script runs eslint once"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a93f6911a97937210, ad3da78); repo-wide lint 15/15; merged 590d9c3"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4365,9 +4380,9 @@
       "owns": [
         "apps/web/src/features/team/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
-        "mayHaveBeenApplied relies on error.mayHaveBeenApplied only (invalid_response of a non-2xx answer is a definite refusal)",
+        "unknown outcomes (mayHaveBeenApplied on ApiError, NetworkError or TimeoutError, 5xx, 408, idempotency_in_progress) say \"may already be done\"; only invalid_response of a 4xx answer is a definite refusal (corrected after the T-118 review)",
         "tokenWarnText reads «У токена не может быть больше прав, чем у его автора»",
         "ScopeDialog compares scopes as sets"
       ],
@@ -4535,9 +4550,10 @@
         "T-038"
       ],
       "owns": [
-        "apps/web/src/features/overview/**"
+        "apps/web/src/features/overview/**",
+        "apps/web/src/app/public.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "poll stops only on a non-retryable error (isRetryable), not on 408 or 429",
         "the unknown-role and CTA tests assert exact names",
@@ -4549,8 +4565,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:08:27.982Z"
     },
     {
       "id": "T-128",
@@ -4561,12 +4577,15 @@
       ],
       "owns": [
         "packages/core/src/checks/cron.ts",
-        "packages/core/src/checks/cron-dst.test.ts"
+        "packages/core/src/checks/cron-dst.test.ts",
+        "packages/core/src/checks/index.ts"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "nextFire, previousFire and firesInZone throw a typed RangeError for NaN, Infinity, out-of-range instants, fractions and non-numbers (previousFire(8.64e15) and nextFire(-8.64e15) included); tests"
-      ]
+      ],
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:08:28.761Z"
     },
     {
       "id": "T-129",
@@ -4578,11 +4597,13 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "tokenCanChange knows the action as well as the scope, so a token cannot delete an incident or turn a deploy into something else outside the ACTION_FLOW table; token tests updated; the API passes the action",
         "checks.test flow is update (not any) (T-108 review)"
-      ]
+      ],
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:08:31.589Z"
     },
     {
       "id": "T-130",
@@ -4598,7 +4619,7 @@
         "packages/core/src/time/time.test.ts",
         "packages/core/src/config/rbac.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "U+2800 written as ⠀ from one shared character-class constant for isBlank and stripLeadingBlank",
         "stripLeadingBlank keeps leading newlines and tabs and Arabic prepended concatenation marks",
@@ -4606,7 +4627,10 @@
         "the read-once test checks rule too; the cron late assertion can fail; the time.test comment fixed; Place.inherited renamed or documented for rules with null lists"
       ],
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-04T10:28:19.204Z"
+      "claimedAt": "2026-12-04T10:28:19.204Z",
+      "evidence": [
+        "review ACCEPT (a002ffa3dea81b12f) + M1-M3 fixed in 0470dd6; core 1124 tests; merged 8df880f"
+      ]
     },
     {
       "id": "T-131",
@@ -4615,7 +4639,8 @@
       "deps": [
         "T-081",
         "T-076",
-        "T-126"
+        "T-126",
+        "T-040"
       ],
       "owns": [
         "apps/web/src/features/services/**"
@@ -4623,7 +4648,8 @@
       "status": "TODO",
       "acceptance": [
         "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
-        "tests"
+        "tests",
+        "the endpoints tab links to /services/{id}/checks/new (\"Add endpoint\", T-040) for roles that may create checks"
       ]
     },
     {
@@ -4773,7 +4799,37 @@
         "signed-out wipes widget data",
         "services and on-call screens publish widget data",
         "README build steps updated",
-        "owner builds on the Mac (manual check)"
+        "owner builds on the Mac (manual check)",
+        "the incidents store and AppExtrasBridge.attach are created at session restore (App/SessionManager level), not in MainTabView, so a watch \"Беру\" works when iOS launches the app in the background (T-104 review, major 2)",
+        "widget/watch publishing does not reload timelines or update the watch context when nothing visible changed (WidgetKit reload budget); the open count comes from an open-filter request, not from loaded pages (T-104 review, minor 5)",
+        "DozorTests cover PhoneWatchBridge outcome mapping (signedOut vs unavailable) and AppExtrasBridge wipe on sign-out and on account switch (T-104 review, minor 11)",
+        "the on-call screens publish through the WidgetLogic multi-schedule helper of T-104",
+        "the on-call caller passes merged back-to-back shifts to WidgetLogic.onCallDecision (as Android OnCallLogic.mineCurrentOrNext); ackRefusal answers .queued when the incident is ownedByMe only through a queued ack of the phone (T-104 round 2 minors)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-137",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web incident page: link to the postmortem N3 (found during T-083)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-083"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the incident page shows a Postmortem link to /incidents/{incidentId}/postmortem when the incident is resolved (and for an existing postmortem), visible to viewers",
+        "test"
       ],
       "evidence": [],
       "review": null,

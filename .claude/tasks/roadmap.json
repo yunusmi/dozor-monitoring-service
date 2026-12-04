@@ -4847,8 +4847,7 @@
       "model": "sonnet",
       "deps": [
         "T-115",
-        "T-117",
-        "T-081"
+        "T-117"
       ],
       "owns": [
         "apps/web/src/features/audit/**",
@@ -4869,7 +4868,8 @@
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "T-081 and T-076 are merged into main but stay IN_PROGRESS until main is green again (T-138)."
     }
   ]
 }

@@ -2,6 +2,7 @@
 // contract item 3), and one recovery row per closure that wants one. A group outcome has two changes (the root and the own incident):
 // each sends by its own events, so the `notify` flag of the outcome is never what decides who gets a message.
 import type { Closure, IncidentEventDraft, Severity } from '@dozor/core/incidents';
+import type { IncidentNotify } from '../notifier/core/payload.ts';
 
 /**
  * Who a message goes to; the notifier (T-052) resolves the people and channels.
@@ -25,18 +26,12 @@ const AUDIENCE: Readonly<Record<string, Audience>> = {
   critical_in_quiet_root: 'incident',
 };
 
-/** The payload of an outbox row of kind `notify`: keys only, never names, addresses or texts of a result. */
-export interface NotifyPayload {
-  readonly v: 1;
-  readonly source: 'incident';
-  readonly incidentId: string;
-  readonly envId: string;
-  readonly severity: Severity;
-  readonly reason: string;
-  readonly audience: Audience;
-  /** The escalation step, for `escalation` only. */
-  readonly index?: number;
-}
+/**
+ * The payload of an outbox row of kind `notify`: keys only, never names, addresses or texts of a result. It is the type of the schema
+ * the notifier reads (notifier/core/payload.ts), so the writers and the reader cannot drift apart. The audience `admins` is written
+ * by the escalation timer only (escalation/store.ts), never by this module.
+ */
+export type NotifyPayload = IncidentNotify;
 
 export interface Notified {
   readonly incidentId: string;
@@ -71,13 +66,5 @@ export function notificationsOf(change: Notified, unknownReason: (reason: string
 /** The recovery message of a closure, or nothing (a manual or orphaned closing, or a maintenance record under Q-31). */
 export function recoveryOf(closure: Closure, envId: string, severity: Severity): NotifyPayload | null {
   if (!closure.notifyRecovery) return null;
-  return {
-    v: 1,
-    source: 'incident',
-    incidentId: closure.incidentId,
-    envId,
-    severity,
-    reason: 'recovery',
-    audience: 'recovery',
-  };
+  return { v: 1, source: 'incident', incidentId: closure.incidentId, envId, severity, reason: 'recovery', audience: 'recovery' };
 }

@@ -21,7 +21,7 @@ export interface FanoutOptions {
 
 /** The template event of an audience. */
 export function eventOf(audience: Audience, severity: 'warning' | 'critical'): 'warning' | 'critical' | 'escalation' | 'recovery' {
-  if (audience === 'escalation') return 'escalation';
+  if (audience === 'escalation' || audience === 'admins') return 'escalation';
   if (audience === 'recovery') return 'recovery';
   return severity;
 }
@@ -36,6 +36,8 @@ export function stepIndexOf(payload: IncidentNotify, incident: { planBase: numbe
     case 'repeat':
     case 'incident':
       return incident.escalationLevel;
+    case 'admins':
+      return null; // no step: the targets are the admins (#incident)
     case 'recovery':
       return policy.recoveryPeople === 'current_step' ? incident.escalationLevel : null;
   }
@@ -71,7 +73,11 @@ export class FanoutHandler implements MessageHandler {
     const admins = await loadAdmins(query, row.orgId, incident.envId);
     const problems: string[] = [];
     let targets: Target[] | null = null;
-    if (index !== null) {
+    if (payload.audience === 'admins') {
+      // The escalation could not decide its timer (escalation_invalid): the admins of the environment are paged, whatever the plan says.
+      problems.push('notifier.escalation_invalid');
+      targets = admins.map((userId): Target => ({ type: 'user', userId }));
+    } else if (index !== null) {
       try {
         targets = [...(lookupStep(incident.snapshot, index, { planBase: Math.min(incident.planBase, index) })?.targets ?? [])];
       } catch (error) {

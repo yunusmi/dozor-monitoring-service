@@ -29,7 +29,7 @@ import { IncidentStore, type Query } from '../incidents/store.ts';
 import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
 import { type EscalationParams, escalationParamsProblem } from './params.ts';
-import { checkState, insertOutbox, invalidNoted, INVALID_REASON, lockIncident } from './store.ts';
+import { adminsPayload, checkState, insertOutbox, invalidNoted, INVALID_REASON, lockIncident } from './store.ts';
 
 export interface EscalationScope {
   readonly query: Query;
@@ -270,16 +270,7 @@ export class Escalator {
     if (await invalidNoted(scope.query, scope.orgId, incident.id)) return { kind: 'invalid', field, paged: false };
     const store = new IncidentStore(scope.query, scope.orgId, this.#newId);
     await store.appendEvents(incident.id, [{ type: 'note', at: now, actorId: null, data: { kind: INVALID_REASON, field } }]);
-    await insertOutbox(scope.query, scope.orgId, {
-      v: 1,
-      source: 'incident',
-      incidentId: incident.id,
-      envId: incident.envId,
-      // A broken severity column still pages: as critical.
-      severity: incident.severity === 'warning' ? 'warning' : 'critical',
-      reason: INVALID_REASON,
-      audience: 'admins',
-    });
+    await insertOutbox(scope.query, scope.orgId, adminsPayload(incident));
     return { kind: 'invalid', field, paged: true };
   }
 

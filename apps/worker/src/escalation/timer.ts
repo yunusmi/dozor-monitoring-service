@@ -50,8 +50,12 @@ const DUE = `SELECT org_id, id, escalate_at::text AS cursor_at FROM incidents WH
 const FIRST_PAGE = `${DUE} ORDER BY escalate_at, id LIMIT $2`;
 const NEXT_PAGE = `${DUE} AND (escalate_at, id) > ($4::timestamptz, $5::uuid) ORDER BY escalate_at, id LIMIT $2`;
 
-/** At most this many incidents are remembered as left alone; the oldest is forgotten first. */
-const MAX_HELD = 10_000;
+/**
+ * At most this many incidents are remembered as left alone; the oldest is forgotten first. Every held key (about 73 characters,
+ * "org_id/id") goes into the parameter of every page query, so the bound keeps that array (about 73 KB) and the query small. A key
+ * forgotten early only costs one more look at a locked row at the next tick (it is skipped again), never a lost timer.
+ */
+const MAX_HELD = 1_000;
 
 export class EscalationTimer {
   readonly #o: TimerOptions;

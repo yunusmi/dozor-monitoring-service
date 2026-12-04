@@ -18,7 +18,7 @@ beforeEach(() => {
 const owner = snapshotWithRole('owner');
 /** The loading state of the page (the on-call block says "loading" too, so the text alone is ambiguous). */
 const pendingShown = (): boolean => document.querySelector('.app-pending') !== null;
-const CACHE_KEY = ['dozor', 'c-acme', 'all', 'incidents', 'list'];
+const CACHE_KEY = ['dozor', '00000000-0000-4000-8000-0000000000a1', 'all', 'incidents', 'list'];
 
 // R3-1: a role or scope change while the page stays allowed
 describe('a change of rights in the same company', () => {
@@ -49,7 +49,7 @@ describe('a change of rights in the same company', () => {
     app.queryClient.setQueryData(CACHE_KEY, { fetchedAs: 'owner' });
     await act(async () => { await app.services.session.load(); });
     expect(app.queryClient.getQueryData(CACHE_KEY)).toEqual({ fetchedAs: 'owner' });
-    act(() => { app.services.session.select('c-padel', null); });
+    act(() => { app.services.session.select('00000000-0000-4000-8000-0000000000a2', null); });
     await waitFor(() => { expect(app.router.state.location.pathname).toBe('/'); });
     expect(app.queryClient.getQueryData(CACHE_KEY)).toEqual({ fetchedAs: 'owner' });
   });
@@ -58,9 +58,9 @@ describe('a change of rights in the same company', () => {
   it('clears the cache of company A when its rights dropped while the user was in company B, and keeps the cache of B', async () => {
     const { app, fake } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: snapshotWithRole('admin') } });
     await screen.findByRole('heading', { level: 1 });
-    const B_KEY = ['dozor', 'c-padel', 'all', 'incidents', 'list'];
+    const B_KEY = ['dozor', '00000000-0000-4000-8000-0000000000a2', 'all', 'incidents', 'list'];
     app.queryClient.setQueryData(CACHE_KEY, { fetchedAs: 'admin' });
-    act(() => { app.services.session.select('c-padel', null); });
+    act(() => { app.services.session.select('00000000-0000-4000-8000-0000000000a2', null); });
     await waitFor(() => { expect(app.router.state.location.pathname).toBe('/'); });
     app.queryClient.setQueryData(B_KEY, { fetchedAs: 'viewer' });
     expect(app.queryClient.getQueryData(CACHE_KEY)).toEqual({ fetchedAs: 'admin' });
@@ -70,7 +70,7 @@ describe('a change of rights in the same company', () => {
     await waitFor(() => { expect(app.queryClient.getQueryData(CACHE_KEY)).toBeUndefined(); });
     expect(app.queryClient.getQueryData(B_KEY)).toEqual({ fetchedAs: 'viewer' });
     // back in A nothing of the admin rights is served
-    act(() => { app.services.session.select('c-acme', null); });
+    act(() => { app.services.session.select('00000000-0000-4000-8000-0000000000a1', null); });
     expect(app.queryClient.getQueryData(CACHE_KEY)).toBeUndefined();
   });
 });
@@ -81,21 +81,21 @@ describe('what the cache clearing cannot attribute, and companies that disappear
     const { app, fake } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: owner } });
     await screen.findByRole('heading', { level: 1 });
     app.queryClient.setQueryData(['incidents', 'list'], { fetchedAs: 'owner' });
-    app.queryClient.setQueryData(['dozor', 'c-padel', 'all', 'incidents', 'list'], { other: 'company' });
+    app.queryClient.setQueryData(['dozor', '00000000-0000-4000-8000-0000000000a2', 'all', 'incidents', 'list'], { other: 'company' });
     fake.state.snapshot = snapshotWithRole('viewer');
     await act(async () => { await app.services.session.load(); });
     await waitFor(() => { expect(app.queryClient.getQueryData(['incidents', 'list'])).toBeUndefined(); });
     // a properly built key of ANOTHER company stays
-    expect(app.queryClient.getQueryData(['dozor', 'c-padel', 'all', 'incidents', 'list'])).toEqual({ other: 'company' });
+    expect(app.queryClient.getQueryData(['dozor', '00000000-0000-4000-8000-0000000000a2', 'all', 'incidents', 'list'])).toEqual({ other: 'company' });
   });
 
   it('a company that left the snapshot loses its cache and its remembered rights', async () => {
     const { app, fake } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: owner } });
     await screen.findByRole('heading', { level: 1 });
-    const GONE = ['dozor', 'c-padel', 'all', 'incidents', 'list'];
+    const GONE = ['dozor', '00000000-0000-4000-8000-0000000000a2', 'all', 'incidents', 'list'];
     app.queryClient.setQueryData(GONE, { fetchedAs: 'member' });
     app.queryClient.setQueryData(CACHE_KEY, { fetchedAs: 'owner' });
-    fake.state.snapshot = { ...owner, companies: owner.companies.filter((c) => c.id !== 'c-padel') };
+    fake.state.snapshot = { ...owner, companies: owner.companies.filter((c) => c.id !== '00000000-0000-4000-8000-0000000000a2') };
     await act(async () => { await app.services.session.load(); });
     await waitFor(() => { expect(app.queryClient.getQueryData(GONE)).toBeUndefined(); });
     // the company the user is in is not touched by the removal of another one
@@ -105,14 +105,14 @@ describe('what the cache clearing cannot attribute, and companies that disappear
   it('a company removed and then added back with other rights starts with a clean cache and its new rights are the ones remembered', async () => {
     const { app, fake } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: owner } });
     await screen.findByRole('heading', { level: 1 });
-    const BACK = ['dozor', 'c-padel', 'all', 'incidents', 'list'];
-    const padel = owner.companies.find((c) => c.id === 'c-padel');
+    const BACK = ['dozor', '00000000-0000-4000-8000-0000000000a2', 'all', 'incidents', 'list'];
+    const padel = owner.companies.find((c) => c.id === '00000000-0000-4000-8000-0000000000a2');
     if (padel === undefined) throw new Error('fixture');
     app.queryClient.setQueryData(BACK, { fetchedAs: 'old rights' });
-    fake.state.snapshot = { ...owner, companies: owner.companies.filter((c) => c.id !== 'c-padel') };
+    fake.state.snapshot = { ...owner, companies: owner.companies.filter((c) => c.id !== '00000000-0000-4000-8000-0000000000a2') };
     await act(async () => { await app.services.session.load(); });
     await waitFor(() => { expect(app.queryClient.getQueryData(BACK)).toBeUndefined(); });
-    fake.state.snapshot = { ...owner, companies: owner.companies.map((c) => (c.id === 'c-padel' ? { ...c, role: 'viewer' } : c)) };
+    fake.state.snapshot = { ...owner, companies: owner.companies.map((c) => (c.id === '00000000-0000-4000-8000-0000000000a2' ? { ...c, role: 'viewer' } : c)) };
     await act(async () => { await app.services.session.load(); });
     expect(app.queryClient.getQueryData(BACK)).toBeUndefined();
     // data fetched under the new rights survives an unchanged probe (the remembered rights are the new ones)
@@ -130,7 +130,7 @@ describe('a switch whose navigation is slow or fails', () => {
     let arrive: () => void = () => undefined;
     const spy = vi.spyOn(app.router, 'navigate').mockImplementationOnce(() => new Promise<void>((resolve) => { arrive = resolve; }));
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    act(() => { app.services.session.select('c-padel', null); });
+    act(() => { app.services.session.select('00000000-0000-4000-8000-0000000000a2', null); });
     expect(pendingShown()).toBe(true);
     expect(screen.queryByText('Загрузка идёт дольше обычного.')).toBeNull();
     act(() => { vi.advanceTimersByTime(9_000); });
@@ -162,7 +162,7 @@ describe('a switch whose navigation is slow or fails', () => {
         .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { failLate = reject; }))
         .mockRejectedValueOnce(new Error('second attempt failed'));
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      act(() => { app.services.session.select('c-padel', null); });
+      act(() => { app.services.session.select('00000000-0000-4000-8000-0000000000a2', null); });
       act(() => { vi.advanceTimersByTime(10_500); });
       // retry while the first attempt still runs: the first is superseded
       vi.useRealTimers();

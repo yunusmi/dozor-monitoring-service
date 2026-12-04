@@ -47,6 +47,12 @@ export interface NavIconProps {
   readonly 'aria-hidden'?: boolean | 'true' | 'false';
 }
 
+/** A count that is only a lower bound: the list was cut at `count`. The shell shows `count+`. */
+export interface CappedCount {
+  readonly count: number;
+  readonly capped: boolean;
+}
+
 export interface NavEntry {
   /** Unique across all features. */
   readonly id: string;
@@ -58,8 +64,11 @@ export interface NavEntry {
   readonly to: string;
   /** Sorting inside the section (ascending); ties by id. */
   readonly order: number;
-  /** Counter next to the label and the dot on the icon rail (new incidents). A hook with no arguments, called once per render of the entry. */
-  readonly useBadge?: () => number | undefined;
+  /**
+   * Counter next to the label and the dot on the icon rail (new incidents). A hook with no arguments, called once per render of the entry.
+   * A plain number is exact; `{ count, capped: true }` says "at least this many" and is shown as `count+` (T-057: above 400 open incidents).
+   */
+  readonly useBadge?: () => number | CappedCount | undefined;
 }
 
 export type CommandAction = { readonly kind: 'navigate'; readonly to: string } | { readonly kind: 'run'; readonly run: () => void };

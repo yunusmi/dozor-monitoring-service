@@ -708,7 +708,7 @@ test('T-108: the list of an object is read once (a getter that answers different
       serviceEnvIds: ['dev'],
     } as unknown as ChangedObject;
     const allowed = canChange(dev, kind === 'check' ? 'checks.manage' : 'rules.manage', { before: 'new', after: object });
-    assert.equal(reads.length <= 1 || kind === 'rule', true, `${kind}: ${reads.length} reads`);
+    assert.equal(reads.length <= 1, true, `${kind}: ${reads.length} reads`);
     // the rule of every environment is closed to a limited subject; a check that takes over the list is a dev check
     assert.equal(allowed, kind === 'check', kind);
   }

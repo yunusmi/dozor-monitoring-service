@@ -65,10 +65,10 @@ export function createFakeSecretsSource(initial: readonly SecretRow[], options: 
 
 /** Demo rows (the mockup of S6), environments of the demo session. */
 export const SAMPLE_SECRETS: readonly SecretRow[] = [
-  { id: 'sec-pg', name: 'pg-monitor-password', type: 'password', usedBy: ['chk-1', 'chk-2'], valueEnvIds: ['e-prod', 'e-stage'], updatedAt: '2026-11-12T09:00:00Z' },
+  { id: 'sec-pg', name: 'pg-monitor-password', type: 'password', usedBy: ['chk-1', 'chk-2'], valueEnvIds: ['00000000-0000-4000-8000-0000000000b1', '00000000-0000-4000-8000-0000000000b2'], updatedAt: '2026-11-12T09:00:00Z' },
   { id: 'sec-ca', name: 'yc-root-ca', type: 'ca_cert', usedBy: ['chk-1', 'chk-3', 'chk-4'], valueEnvIds: [null], updatedAt: '2026-10-03T09:00:00Z' },
-  { id: 'sec-redis', name: 'redis-password', type: 'password', usedBy: ['chk-3'], valueEnvIds: ['e-prod', 'e-stage'], updatedAt: '2026-10-03T09:00:00Z' },
-  { id: 'sec-rmq', name: 'rabbitmq-admin', type: 'login', usedBy: ['chk-5'], valueEnvIds: ['e-prod', 'e-stage'], updatedAt: '2026-10-03T09:00:00Z' },
+  { id: 'sec-redis', name: 'redis-password', type: 'password', usedBy: ['chk-3'], valueEnvIds: ['00000000-0000-4000-8000-0000000000b1', '00000000-0000-4000-8000-0000000000b2'], updatedAt: '2026-10-03T09:00:00Z' },
+  { id: 'sec-rmq', name: 'rabbitmq-admin', type: 'login', usedBy: ['chk-5'], valueEnvIds: ['00000000-0000-4000-8000-0000000000b1', '00000000-0000-4000-8000-0000000000b2'], updatedAt: '2026-10-03T09:00:00Z' },
   { id: 'sec-tg', name: 'telegram-bot-token', type: 'token', usedBy: [], valueEnvIds: [null], updatedAt: '2026-09-28T09:00:00Z' },
-  { id: 'sec-gw', name: 'gateway-health-token', type: 'token', usedBy: ['chk-6'], valueEnvIds: ['e-prod'], updatedAt: '2026-12-02T09:00:00Z' },
+  { id: 'sec-gw', name: 'gateway-health-token', type: 'token', usedBy: ['chk-6'], valueEnvIds: ['00000000-0000-4000-8000-0000000000b1'], updatedAt: '2026-12-02T09:00:00Z' },
 ];

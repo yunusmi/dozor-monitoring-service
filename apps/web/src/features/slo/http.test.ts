@@ -1,0 +1,90 @@
+import { CreateSloRequest, Slo, SloBudget, UpdateSloRequest } from '@dozor/contracts/slo';
+import { describe, expect, it } from 'vitest';
+import type { Api } from './shared';
+import { createHttpSloSource, toBody, type SloInput } from './source';
+
+const UUID = (n: number): string => `8f4b6e2e-2f0a-4b8e-9c1a-${String(n).padStart(12, '0')}`;
+
+interface Call { method?: string | undefined; path: string; body?: unknown; query?: Record<string, unknown> | undefined }
+
+/** An api whose answers come from `answer(path)`; each answer goes through the `parse` the source passed, as the real client does. */
+function fakeApi(answer: (path: string, method: string) => unknown, track?: { inFlight: number; max: number }) {
+  const calls: Call[] = [];
+  const request = async (o: { method?: string; path: string; body?: unknown; query?: Record<string, unknown>; parse: (raw: unknown) => unknown }) => {
+    calls.push({ method: o.method, path: o.path, body: o.body, query: o.query });
+    if (track !== undefined) {
+      track.inFlight++;
+      track.max = Math.max(track.max, track.inFlight);
+      await new Promise((r) => setTimeout(r, 1));
+      track.inFlight--;
+    }
+    return o.parse(answer(o.path, o.method ?? 'GET'));
+  };
+  return { api: { request } as unknown as Api, calls };
+}
+
+const SLO = { id: UUID(1), name: 'x', service_ids: [UUID(2)], sli: { kind: 'availability', check_ids: [UUID(3)], route: '/pay' }, target: 99.5, window_days: 30 };
+const BUDGET = { target: 99.5, budget_min: 216, used_min: 164, left_pct: 24, burn_rate_1h: 6, burn_rate_6h: 1 };
+const input = (over: Partial<SloInput> = {}): SloInput => ({ name: 'N', kind: 'availability', checkIds: [UUID(3)], serviceIds: [UUID(2)], thresholdMs: null, route: null, target: 99.5, windowDays: 30, ...over });
+
+describe('the HTTP source of N1 against the contract', () => {
+  it('the body of a create and of an update passes the contract schemas, for both kinds of SLI', () => {
+    expect(CreateSloRequest.safeParse(toBody(input())).success).toBe(true);
+    expect(CreateSloRequest.safeParse(toBody(input({ kind: 'latency', thresholdMs: 800 }))).success).toBe(true);
+    expect(UpdateSloRequest.safeParse(toBody(input({ route: '/pay' }))).success).toBe(true);
+    // a latency SLI without its threshold is refused by the contract: the screen never sends one
+    expect(CreateSloRequest.safeParse(toBody(input({ kind: 'latency', thresholdMs: null }))).success).toBe(false);
+  });
+
+  it('an edit sends the route back when the SLO has one, and none when it has none', () => {
+    expect(toBody(input({ route: '/pay' })).sli).toMatchObject({ route: '/pay' });
+    expect('route' in toBody(input()).sli).toBe(false);
+  });
+
+  it('create and update go to the documented paths, are parsed and the answers are contract SLOs', async () => {
+    const { api, calls } = fakeApi(() => SLO);
+    const http = createHttpSloSource(api);
+    const created = await http.create(input({ route: '/pay' }), 'key-123456789');
+    await http.update(UUID(1), input({ route: '/pay' }));
+    expect(Slo.safeParse(SLO).success).toBe(true);
+    expect(created.sli.route).toBe('/pay');
+    expect(calls[0]).toMatchObject({ method: 'POST', path: '/slos' });
+    expect(calls[1]).toMatchObject({ method: 'PATCH', path: `/slos/${UUID(1)}` });
+    expect(CreateSloRequest.safeParse(calls[0]?.body).success).toBe(true);
+    expect(UpdateSloRequest.safeParse(calls[1]?.body).success).toBe(true);
+  });
+
+  it('an unreadable answer is an error, not a half row', async () => {
+    const { api } = fakeApi(() => ({ nonsense: true }));
+    await expect(createHttpSloSource(api).create(input(), 'key-123456789')).rejects.toThrow();
+  });
+
+  it('the list reads the page, then the budget of each SLO, at most six requests at a time', async () => {
+    expect(SloBudget.safeParse(BUDGET).success).toBe(true);
+    const slos = Array.from({ length: 20 }, (_, i) => ({ ...SLO, id: UUID(100 + i), name: `slo-${String(i)}` }));
+    const track = { inFlight: 0, max: 0 };
+    const { api, calls } = fakeApi((path) => (path === '/slos' ? { items: slos, next_cursor: null } : BUDGET), track);
+    const rows = await createHttpSloSource(api).list(new AbortController().signal);
+    expect(rows).toHaveLength(20);
+    expect(rows[0]?.budget?.usedMin).toBe(164);
+    expect(calls.filter((c) => c.path.endsWith('/budget'))).toHaveLength(20);
+    expect(track.max).toBeLessThanOrEqual(6);
+    expect(track.max).toBeGreaterThan(1);
+  });
+
+  it('a budget that fails blanks that row only', async () => {
+    const { api } = fakeApi((path) => { if (path.endsWith('/budget')) throw new Error('boom'); return { items: [SLO], next_cursor: null }; });
+    const rows = await createHttpSloSource(api).list(new AbortController().signal);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.budget).toBeNull();
+  });
+
+  it('the checks of every service are read with the same limit', async () => {
+    const services = Array.from({ length: 15 }, (_, i) => ({ id: UUID(200 + i), name: `svc-${String(i)}` }));
+    const track = { inFlight: 0, max: 0 };
+    const { api } = fakeApi((path) => (path === '/services' ? { items: services, next_cursor: null } : { items: [{ id: UUID(300), kind: 'http' }], next_cursor: null }), track);
+    const checks = await createHttpSloSource(api).checks(new AbortController().signal);
+    expect(checks).toHaveLength(15);
+    expect(track.max).toBeLessThanOrEqual(6);
+  });
+});

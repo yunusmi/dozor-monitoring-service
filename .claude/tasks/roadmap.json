@@ -136,7 +136,7 @@
     },
     {
       "id": "Q-20",
-      "text": "Are there probes in 3 regions in v1? CONTEXT decisions say yes, the CONTEXT plan moves multi-region probes to \"later\". With min_locations = 2 and one point no HTTP incident ever opens | Interim since T-050: the incident engine uses core baseline underProvisioned=block (spec: confirmed by at least min_locations points), so a check with fewer run_from locations than min_locations never opens an incident; the engine logs a warning per such check.",
+      "text": "Are there probes in 3 regions in v1? CONTEXT decisions say yes, the CONTEXT plan moves multi-region probes to \"later\". With min_locations = 2 and one point no HTTP incident ever opens | Interim since T-050: the incident engine uses core baseline underProvisioned=block (spec: confirmed by at least min_locations points), so a check with fewer run_from locations than min_locations never opens an incident; the engine logs a warning per such check. Note (T-050 review): a one-location check under block silently never alerts; the API/UI must show this on the check (follow-up after the answer).",
       "status": "open"
     },
     {

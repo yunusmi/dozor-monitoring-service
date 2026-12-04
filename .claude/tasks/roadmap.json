@@ -1528,12 +1528,13 @@
       "priority": "P1",
       "agent": "backend",
       "model": "opus",
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "evidence": [
         "1003249,90eb0b0,1f0730b on T-025 base; lint/typecheck green; modules 38/38; integration 22/22 on dozor_t150/t150b; check-diff OK 19 files; Q-62 sources moved to T-152, merge after T-151",
         "review (ab550edca0449f599): export memory/concurrency HIGH, CSV concurrency, 500-token cap; Q-62 sources and action-token source moved to T-152",
         "fixing review findings",
-        "fixes 5fe7171+7d67440 after main merge 8ac5e81; lint/typecheck green; module 47/47; integration 24/24; check-diff OK 20 files; round 2 review requested"
+        "fixes 5fe7171+7d67440 after main merge 8ac5e81; lint/typecheck green; module 47/47; integration 24/24; check-diff OK 20 files; round 2 review requested",
+        "round 2 (ab550edca0449f599): FOR UPDATE on orgs deadlocks with FK KEY SHARE; use NO_KEY_UPDATE, assert limit_reached; zip unhandled rejection; cooldown on limit_reached"
       ],
       "review": null,
       "blockers": [],
@@ -5298,7 +5299,8 @@
         "T-025 security round 2 F4: document in public-scopes.ts that a lookup goes before the writing scope (a second pool connection otherwise)",
         "T-025 general round 2 m2: the client-abort test in http.test.ts proves the request reached readJsonBody before the abort",
         "T-025 general round 2 m3: public-scopes.ts refuses a success answer when the handler swallowed the failure of its own scope (pending.failed())",
-        "T-025 general round 2 m4: route.ts start check reads property descriptors through the prototype chain instead of calling getters"
+        "T-025 general round 2 m4: route.ts start check reads property descriptors through the prototype chain instead of calling getters",
+        "export and CSV gates of T-150 are per process: document for deployment or move to a shared store (T-150 review round 2)"
       ],
       "evidence": [],
       "review": null,

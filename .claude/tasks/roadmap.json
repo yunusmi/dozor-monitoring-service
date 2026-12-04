@@ -4740,12 +4740,14 @@
         "apps/web/src/features/team/team.test.tsx",
         "apps/web/vitest.config.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "services.test.tsx:371 SLOW findByText, alerting 'G2 alert rules > dirty state' and team 'shows loading, then an error with a retry that works' do not fail under full-suite load: fake timers or explicit waits, not longer timeouts alone",
         "the full web suite passes 3 times in a row"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a20589587829c0ed1) at 9bb88d8; merged 9bc5f74 (LF on main); on main incidents+postmortem+services+alerting 235/235; 3x full-suite evidence pending until T-138 makes main green; review minors M-1/M-3 moved to T-131"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

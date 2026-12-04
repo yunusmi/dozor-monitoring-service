@@ -65,10 +65,10 @@ let viewer: Person;
 let a: Company;
 let devEnv: string;
 
-async function call(path: string, options: { method?: string; body?: unknown; user?: Person; token?: string } = {}): Promise<Answer> {
+async function call(path: string, options: { method?: string; body?: unknown; user?: Person; token?: string; org?: Company } = {}): Promise<Answer> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> =
-    options.token === undefined ? { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId } : { authorization: `Bearer ${options.token}` };
+    options.token === undefined ? { 'x-dozor-org': (options.org ?? a).slug, [USER_HEADER]: (options.user ?? owner).userId } : { authorization: `Bearer ${options.token}` };
   if (method === 'POST' || method === 'PATCH' || method === 'PUT') headers['idempotency-key'] = randomUUID();
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(`${base}/api/v1${path}`, { method, headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }) });
@@ -82,6 +82,12 @@ async function newService(name: string, envs: { env_id: string; base_url: string
   return answer.body['id'] as string;
 }
 
+async function confirm(company: Company, domain: string): Promise<void> {
+  await db.tenant(company.orgId, ({ models, transaction, orgId }) =>
+    models.DomainVerification.create({ orgId, domain, method: 'dns', challenge: 'c'.repeat(43), verifiedAt: new Date() }, { transaction }),
+  );
+}
+
 const http = (extra: Record<string, unknown> = {}) => ({ kind: 'http', config: { method: 'GET', path: '/health', expect: { status: 200 } }, run_from: ['fra'], min_locations: 1, ...extra });
 const listOf = async (serviceId: string, user: Person = owner) => (await call(`/services/${serviceId}/checks`, { user })).body as unknown as { id: string; kind: string; env_ids: string[] | null; config: Record<string, unknown> }[];
 
@@ -92,6 +98,8 @@ beforeAll(async () => {
   viewer = await createPerson(db);
   a = await createCompany(db, owner);
   devEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Environment.create({ orgId, name: 'Dev', key: 'dev', oncallEnabled: false }, { transaction })).id);
+  // example.com is confirmed (by a DNS record: its subdomains too), so the checks below are not under the limits of unconfirmed domains.
+  await confirm(a, 'example.com');
   await addMember(db, a, devOnly, 'engineer', [devEnv]);
   await addMember(db, a, viewer, 'viewer');
   app = await createApi({
@@ -365,5 +373,225 @@ describe('GET /checks/not-running (Q-62)', () => {
     expect(limited.find((c) => c.id === agentCheck)).toMatchObject({ reason: 'agent_offline' });
     expect(limited.some((c) => c.id === prodAgentCheck)).toBe(false);
     expect(items.find((c) => c.id === prodAgentCheck)).toMatchObject({ reason: 'agent_offline' });
+  });
+});
+
+describe('limits of unconfirmed domains (Q-06)', () => {
+  let b: Company;
+  let bEnv: string;
+  const tcpBody = (host: string, extra: Record<string, unknown> = {}) => ({ kind: 'tcp', config: { host, port: 25 }, run_from: ['fra'], min_locations: 1, interval_s: 300, timeout_ms: 5000, ...extra });
+  const post = (svc: string, body: unknown) => call(`/services/${svc}/checks`, { method: 'POST', body, org: b });
+  const service = async (name: string, baseUrl: string | null = null): Promise<string> => {
+    const answer = await call('/services', { method: 'POST', body: { name, type: 'http', envs: [{ env_id: b.envId, base_url: baseUrl, enabled: true }] }, org: b });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+    return answer.body['id'] as string;
+  };
+
+  beforeAll(async () => {
+    b = await createCompany(db, owner);
+    bEnv = b.envId;
+    await confirm(b, 'confirmed.example.org');
+  });
+
+  it('an unconfirmed host below the interval limit: domain_not_verified on body.interval_s; at the limit and on a confirmed host it passes', async () => {
+    const svc = await service('interval');
+    const short = await post(svc, tcpBody('free.example.net', { interval_s: 299 }));
+    expect(short.status).toBe(409);
+    expect(short.body.error).toMatchObject({ code: 'domain_not_verified', field: 'body.interval_s' });
+    expect((await post(svc, tcpBody('free.example.net', { interval_s: 300 }))).status).toBe(201);
+    // A confirmed domain covers its subdomains and its own name; the interval is free there.
+    expect((await post(svc, tcpBody('confirmed.example.org', { interval_s: 30 }))).status).toBe(201);
+    expect((await post(svc, tcpBody('db.confirmed.example.org', { interval_s: 30 }))).status).toBe(201);
+    // badconfirmed.example.org is not below confirmed.example.org.
+    expect((await post(svc, tcpBody('badconfirmed.example.org', { interval_s: 30 }))).body.error).toMatchObject({ code: 'domain_not_verified' });
+    // Nothing was stored by a refusal.
+    const hosts = (await listOfB(svc)).map((c) => c.config['host']);
+    expect(hosts.sort()).toEqual(['confirmed.example.org', 'db.confirmed.example.org', 'free.example.net']);
+  });
+
+  const listOfB = async (svc: string) => (await call(`/services/${svc}/checks`, { org: b })).body as unknown as { id: string; kind: string; config: Record<string, unknown>; interval_s: number }[];
+
+  it('an HTTP check: every environment address is judged; its SSL checks count too', async () => {
+    const svc = await service('web', 'https://web.example.net');
+    const fast = await post(svc, { ...http(), interval_s: 30 });
+    expect(fast.body.error).toMatchObject({ code: 'domain_not_verified', field: 'body.interval_s' });
+    expect((await post(svc, { ...http(), interval_s: 300 })).status).toBe(201);
+    expect((await listOfB(svc)).map((c) => c.kind).sort()).toEqual(['http', 'ssl']);
+  });
+
+  it('a check on agents only is exempt (AGENT_CHECKS_EXEMPT); changing it to a cloud location is judged again', async () => {
+    const agentId = await db.tenant(b.orgId, async ({ models, transaction, orgId }) => (await models.Agent.create({ orgId, name: 'edge', tokenHash: randomBytes(32), envIds: [bEnv], status: 'online' }, { transaction })).id);
+    const svc = await service('agents');
+    const created = await post(svc, tcpBody('inside.example.net', { interval_s: 30, run_from: [`agent:${agentId}`] }));
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const id = created.body['id'] as string;
+    const toCloud = await call(`/checks/${id}`, { method: 'PATCH', body: { kind: 'tcp', run_from: ['fra', `agent:${agentId}`] }, org: b });
+    expect(toCloud.body.error).toMatchObject({ code: 'domain_not_verified', field: 'body.interval_s' });
+    expect((await call(`/checks/${id}`, { method: 'PATCH', body: { kind: 'tcp', run_from: ['fra'], interval_s: 300 }, org: b })).status).toBe(200);
+  });
+
+  it('a change is judged again: interval down, host change; a change of the severity only is not', async () => {
+    const svc = await service('change');
+    const id = (await post(svc, tcpBody('change.example.net'))).body['id'] as string;
+    const patch = (body: Record<string, unknown>) => call(`/checks/${id}`, { method: 'PATCH', body: { kind: 'tcp', ...body }, org: b });
+    expect((await patch({ interval_s: 60 })).body.error).toMatchObject({ code: 'domain_not_verified', field: 'body.interval_s' });
+    expect((await patch({ interval_s: 600 })).status).toBe(200);
+    expect((await patch({ config: { host: 'other.example.net', port: 25 }, interval_s: 60 })).body.error).toMatchObject({ code: 'domain_not_verified' });
+    expect((await patch({ severity: 'warning' })).status).toBe(200);
+    // Moving to a confirmed host frees the interval.
+    expect((await patch({ config: { host: 'a.confirmed.example.org', port: 25 }, interval_s: 30 })).status).toBe(200);
+  });
+
+  it('the 21st unconfirmed check of a company is limit_reached; two saves at once never both pass; a confirmed host and deleting free a place', async () => {
+    // A company of its own: the count starts at zero.
+    const c = await createCompany(db, owner);
+    await confirm(c, 'confirmed.example.org');
+    const mk = async (name: string): Promise<string> => {
+      const answer = await call('/services', { method: 'POST', body: { name, type: 'http', envs: [{ env_id: c.envId, base_url: null, enabled: true }] }, org: c });
+      return answer.body['id'] as string;
+    };
+    const put = (svc: string, host: string, extra: Record<string, unknown> = {}) => call(`/services/${svc}/checks`, { method: 'POST', body: tcpBody(host, extra), org: c });
+    const [s1, s2, s3] = [await mk('c1'), await mk('c2'), await mk('c3')] as [string, string, string];
+    const first = await put(s1, 'fill0.example.net');
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    for (let i = 1; i < 19; i += 1) expect((await put(s1, `fill${String(i)}.example.net`)).status).toBe(201);
+    // 19 now; two saves of two services at once: one takes the 20th place, the other is refused.
+    const [x, y] = await Promise.all([put(s2, 'race-a.example.net'), put(s3, 'race-b.example.net')]);
+    expect([x.status, y.status].sort()).toEqual([201, 409]);
+    expect((x.status === 201 ? y : x).body.error).toMatchObject({ code: 'limit_reached' });
+    expect((await put(s2, 'late.example.net')).body.error).toMatchObject({ code: 'limit_reached' });
+    // A confirmed host is neither counted nor limited.
+    expect((await put(s2, 'ok.confirmed.example.org', { interval_s: 30 })).status).toBe(201);
+    // Deleting one frees a place.
+    expect((await call(`/checks/${first.body['id'] as string}`, { method: 'DELETE', org: c })).status).toBe(204);
+    expect((await put(s2, 'late.example.net')).status).toBe(201);
+  });
+
+  /** A company with a confirmed domain, a service without an address and `count` unconfirmed TCP checks (interval 300). */
+  async function companyWith(count: number, baseUrl: string | null = null): Promise<{ c: Company; svc: string; put: (host: string, extra?: Record<string, unknown>) => Promise<Answer> }> {
+    const c = await createCompany(db, owner);
+    await confirm(c, 'confirmed.example.org');
+    const made = await call('/services', { method: 'POST', body: { name: 'svc', type: 'http', envs: [{ env_id: c.envId, base_url: baseUrl, enabled: true }] }, org: c });
+    const svc = made.body['id'] as string;
+    const put = (host: string, extra: Record<string, unknown> = {}) => call(`/services/${svc}/checks`, { method: 'POST', body: tcpBody(host, extra), org: c });
+    for (let i = 0; i < count; i += 1) expect((await put(`fill${String(i)}.example.net`)).status).toBe(201);
+    return { c, svc, put };
+  }
+
+  it('the 21st check reached through the SSL check of an HTTP check is limit_reached and nothing is stored', async () => {
+    const { c, svc } = await companyWith(19, 'https://web.example.net');
+    // The HTTP check is the 20th, its SSL check would be the 21st: the whole save is refused.
+    const answer = await call(`/services/${svc}/checks`, { method: 'POST', body: { ...http(), interval_s: 300 }, org: c });
+    expect(answer.status).toBe(409);
+    expect(answer.body.error).toMatchObject({ code: 'limit_reached' });
+    const kinds = ((await call(`/services/${svc}/checks`, { org: c })).body as unknown as { kind: string }[]).map((x) => x.kind);
+    expect(kinds).toHaveLength(19);
+    expect(kinds.every((k) => k === 'tcp')).toBe(true);
+  });
+
+  it('a severity-only change of an HTTP check at the limit is not judged and adds no SSL check', async () => {
+    const { c, svc } = await companyWith(18, 'https://web.example.net');
+    const created = await call(`/services/${svc}/checks`, { method: 'POST', body: { ...http(), interval_s: 300 }, org: c });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const list = async () => (await call(`/services/${svc}/checks`, { org: c })).body as unknown as { id: string; kind: string }[];
+    const ssl = (await list()).find((x) => x.kind === 'ssl');
+    expect(ssl).toBeDefined();
+    expect((await call(`/checks/${ssl?.id ?? ''}`, { method: 'DELETE', org: c })).status).toBe(204);
+    // 19 now; one more fills the company to 20, and the SSL check would be the 21st.
+    expect((await call(`/services/${svc}/checks`, { method: 'POST', body: tcpBody('last.example.net'), org: c })).status).toBe(201);
+    const patched = await call(`/checks/${created.body['id'] as string}`, { method: 'PATCH', body: { kind: 'http', severity: 'warning' }, org: c });
+    expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+    expect((await list()).some((x) => x.kind === 'ssl')).toBe(false);
+  });
+
+  it('a change that resends the same config (keys in another order, host in another case) is not judged', async () => {
+    const { c, svc, put } = await companyWith(20);
+    // A 21st check that is there already (saved before the limits existed): judged only if its reach changes.
+    const legacy = await db.tenant(c.orgId, async ({ models, transaction, orgId }) =>
+      (await models.Check.create({ orgId, serviceId: svc, kind: 'tcp', config: { host: 'legacy.example.net', port: 25 }, intervalS: 300, timeoutMs: 5000, severity: 'critical', runFrom: ['fra'], envIds: null, flapN: 2, flapM: 3, minLocations: 1 }, { transaction })).id,
+    );
+    expect((await put('refused.example.net')).body.error).toMatchObject({ code: 'limit_reached' });
+    const patch = (body: Record<string, unknown>) => call(`/checks/${legacy}`, { method: 'PATCH', body: { kind: 'tcp', ...body }, org: c });
+    expect((await patch({ config: { port: 25, host: 'LEGACY.Example.NET' } })).status).toBe(200);
+    expect((await patch({ interval_s: 300, run_from: ['fra'] })).status).toBe(200);
+    expect((await patch({ interval_s: 600 })).body.error).toMatchObject({ code: 'limit_reached' });
+  });
+
+  it('a multi-host check: one unconfirmed broker puts the whole check under the limits', async () => {
+    const { c, svc } = await companyWith(0);
+    const kafka = (brokers: string[], interval: number) => ({ kind: 'kafka', config: { brokers, tls: true, min_brokers: 1, groups: '*' }, run_from: ['fra'], min_locations: 1, interval_s: interval, timeout_ms: 5000 });
+    const post = (body: unknown) => call(`/services/${svc}/checks`, { method: 'POST', body, org: c });
+    expect((await post(kafka(['k1.confirmed.example.org:9092', 'k2.example.net:9092'], 30))).body.error).toMatchObject({ code: 'domain_not_verified', field: 'body.interval_s' });
+    expect((await post(kafka(['k1.confirmed.example.org:9092', 'k2.confirmed.example.org:9092'], 30))).status).toBe(201);
+    expect((await post(kafka(['k1.confirmed.example.org:9092', 'k2.example.net:9092'], 300))).status).toBe(201);
+  });
+});
+
+describe('the scan cap of the count fails closed', () => {
+  /** An API on the same database whose count looks at `cap` checks at most, and a caller of it. */
+  async function cappedApi(cap: number): Promise<{ app: INestApplication; send: (org: Company, method: string, path: string, body: unknown) => Promise<Answer> }> {
+    const capped = await createApi({
+      database: db,
+      keyring: parseKeyring(KEY),
+      logger: createLogger(() => undefined),
+      modules: [
+        services,
+        secrets,
+        tokens,
+        ws,
+        { name: 'checks', module: checksModule({ dns, dialer, clock: systemClock, policy: cloudPolicy(), families: [4] }, new TestRuns(), cap) },
+        { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] },
+      ],
+    });
+    await capped.listen(0, '127.0.0.1');
+    const url = (await capped.getUrl()).replace('[::1]', '127.0.0.1');
+    const send = async (org: Company, method: string, path: string, body: unknown): Promise<Answer> => {
+      const response = await fetch(`${url}/api/v1${path}`, {
+        method,
+        headers: { 'x-dozor-org': org.slug, [USER_HEADER]: owner.userId, 'idempotency-key': randomUUID(), 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, retryAfter: null, body: (await response.json()) as Answer['body'] };
+    };
+    return { app: capped, send };
+  }
+  const tcpOf = (host: string, extra: Record<string, unknown> = {}) => ({ kind: 'tcp', config: { host, port: 25 }, run_from: ['fra'], min_locations: 1, interval_s: 300, timeout_ms: 5000, ...extra });
+
+  it('a company with more checks than the cap is at the limit for an unconfirmed host, not for a confirmed one', async () => {
+    const other = await createCompany(db, owner);
+    await confirm(other, 'confirmed.example.org');
+    const { app: capped, send } = await cappedApi(5);
+    try {
+      const svc = (await send(other, 'POST', '/services', { name: 'cap', type: 'http', envs: [{ env_id: other.envId, base_url: null, enabled: true }] })).body['id'] as string;
+      const tcp = (host: string) => send(other, 'POST', `/services/${svc}/checks`, tcpOf(host));
+      // Confirmed hosts: many checks, never counted.
+      for (let i = 0; i < 6; i += 1) expect((await tcp(`h${String(i)}.confirmed.example.org`)).status).toBe(201);
+      // More checks than the cap are there, so the count is unknown: an unconfirmed host is refused although none is unconfirmed.
+      expect((await tcp('unknown.example.net')).body.error).toMatchObject({ code: 'limit_reached' });
+      expect((await tcp('again.confirmed.example.org')).status).toBe(201);
+    } finally {
+      await capped.close();
+    }
+  });
+
+  it('the overflow is seen on the rows as loaded: the changed check and an agent-only check among the oldest do not hide it', async () => {
+    const other = await createCompany(db, owner);
+    await confirm(other, 'confirmed.example.org');
+    const agentId = await db.tenant(other.orgId, async ({ models, transaction, orgId }) => (await models.Agent.create({ orgId, name: 'edge', tokenHash: randomBytes(32), envIds: [other.envId], status: 'online' }, { transaction })).id);
+    const { app: capped, send } = await cappedApi(5);
+    try {
+      const svc = (await send(other, 'POST', '/services', { name: 'cap2', type: 'http', envs: [{ env_id: other.envId, base_url: null, enabled: true }] })).body['id'] as string;
+      const post = (body: unknown) => send(other, 'POST', `/services/${svc}/checks`, body);
+      // The oldest two rows: the check that is changed below, and an agent-only one (exempt, so dropped from the count).
+      const changed = await post(tcpOf('changed.example.net'));
+      expect(changed.status, JSON.stringify(changed.body)).toBe(201);
+      expect((await post(tcpOf('inside.example.net', { run_from: [`agent:${agentId}`] }))).status).toBe(201);
+      // Five more rows on a confirmed host: 7 rows, cap 5; none of them is unconfirmed.
+      for (let i = 0; i < 5; i += 1) expect((await post(tcpOf(`h${String(i)}.confirmed.example.org`))).status).toBe(201);
+      const patched = await send(other, 'PATCH', `/checks/${changed.body['id'] as string}`, { kind: 'tcp', interval_s: 600 });
+      expect(patched.body.error).toMatchObject({ code: 'limit_reached' });
+    } finally {
+      await capped.close();
+    }
   });
 });

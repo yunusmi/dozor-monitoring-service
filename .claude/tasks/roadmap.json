@@ -4618,7 +4618,7 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "tokenCanChange knows the action as well as the scope, so a token cannot delete an incident or turn a deploy into something else outside the ACTION_FLOW table; token tests updated; the API passes the action",
         "checks.test flow is update (not any) (T-108 review)"
@@ -4851,7 +4851,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the incident page shows a Postmortem link to /incidents/{incidentId}/postmortem when the incident is resolved (and for an existing postmortem), visible to viewers",
         "test",
@@ -4971,7 +4971,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/postmortem/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "checks outcomeUnknown matches keyIsSettled exactly: an unreadable 4xx (invalid_response, mayHaveBeenApplied false) is a definite refusal with a new key, tested",
         "the checks race test waits for the test request to start instead of a fixed sleep",

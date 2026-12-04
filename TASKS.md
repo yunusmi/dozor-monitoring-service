@@ -63,7 +63,7 @@
 | T-144 | Contracts: endpoint descriptor carries the core action (found during T-025) | backend | T-025, T-147, T-151 | ⬜ TODO |  |  |
 | T-145 | Database: re-export Op for modules, README audit diff line (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
 | T-146 | API: per-caller in-flight cap, TRUSTED_PROXIES, custom DB CA (found during the T-025 security review) | backend | T-025, T-151 | ⬜ TODO |  |  |
-| T-151 | API foundation hooks for realtime (found during T-056): ws adapter, afterCommit, exports, modules check | backend | T-025 | 🟡 IN_PROGRESS |  |  |
+| T-151 | API foundation hooks for realtime (found during T-056): ws adapter, afterCommit, exports, modules check | backend | T-025 | 🔍 IN_REVIEW | de66be4; api 72/72, integration 26/26 on t251/t252, lint/typecheck clean, gate GREEN; check-diff OK 12 files; item 6 moved to T-144 |  |
 | T-152 | Audit sources per Q-62 (found during T-150): telegram, push, system in contracts, database and the action-token principal; usage descriptor in contracts | backend | T-151, T-023, T-150, T-146 | ⬜ TODO |  |  |
 | T-153 | SLO and analytics contract gaps (found during T-149): observed_min, series, analytics records, no-data burn rates, analytics.view for limited members | backend | T-149, T-147 | ⬜ TODO |  |  |
 | T-154 | Service deploys list and metrics endpoints, deployed_by optional for sessions (found during T-080) | backend | T-080, T-023 | ⬜ TODO |  |  |

@@ -5254,7 +5254,9 @@
         "apps/api/src/app/access.ts",
         "apps/api/src/app/pipeline.ts",
         "apps/api/src/app/index.ts",
-        "apps/api/src/app/README.md"
+        "apps/api/src/app/README.md",
+        "apps/api/src/app/auth.ts",
+        "apps/api/src/app/request-state.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -5264,7 +5266,8 @@
         "existing routes and tests pass",
         "from T-147: index.ts re-exports viewScope and isObjectScoped; README Limited members section describes the objects reach and how handlers filter; the pipeline reads the company environment ids for shown and objects actions of a limited member and passes them to checkMember so the m5 check is central",
         "runtime guard: for a limited member on a shown or objects route the pipeline records whether the handler called viewScope and raises FoundationError (rollback) if not, like the audit-count check (T-147 review)",
-        "a tokenViewScope helper intersects a limited token envScope with the company environments for list filters (T-147 review)"
+        "a tokenViewScope helper intersects a limited token envScope with the company environments for list filters (T-147 review)",
+        "from T-151: optional Authenticator.reread(tenant, principal, lock); the pipeline calls it for token principals inside the request transaction (share lock for mutations) and repeats the scope and env-scope checks on the fresh principal"
       ],
       "evidence": [],
       "review": null,
@@ -5367,7 +5370,7 @@
         "apps/api/test/**",
         "apps/api/src/app/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "createApi installs the ws adapter (app.useWebSocketAdapter(new WsAdapter(app))) before app.init(), so a discovered gateway never falls back to socket.io; test that the API starts with a gateway module",
         "RequestContext.afterCommit(cb): callbacks run only after the request scope commits, never after a rollback, errors in a callback are logged and do not change the answer; tests for commit, rollback and the public-scope path",
@@ -5379,7 +5382,9 @@
         "README of the foundation documents that handlers changing data on behalf of an api_token re-read the token and creator (loadTokenAccess share) unless the pipeline does it (T-150 review follow-up 1)",
         "apps/api/src/app/README.md drops the known gap \"bundle cannot discover modules\" (solved by T-143) and the stale bootstrap.ts message; if discoverModules changes shape, keep the T-143 generated stand-in in apps/api/build/bundle.mjs in step"
       ],
-      "evidence": [],
+      "evidence": [
+        "de66be4; api 72/72, integration 26/26 on t251/t252, lint/typecheck clean, gate GREEN; check-diff OK 12 files; item 6 moved to T-144"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

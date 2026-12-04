@@ -2,6 +2,9 @@
 // The row is inserted FIRST, in the transaction of the change: a second request with the same key waits on the primary key until the
 // first one ends, then finds the finished row and gets the stored answer. A key used for another request is a client error.
 // A call without a person or a token (sign-up, login, heartbeat, agent) has no table: the key is accepted and has no effect.
+// Q-54 (open), PLACEHOLDER until answered: a repeated key whose answer was not stored (a one-time secret, or an answer over
+// MAX_STORED_BYTES) gets 409 `idempotency_in_progress` with the same neutral message as a request that is still running. It says
+// neither that the request was done nor what it returned; the answer of Q-54 replaces `notRepeatable` only.
 import { createHash } from 'node:crypto';
 import { IdempotencyKey as IdempotencyKeyHeader } from '@dozor/contracts/common';
 import { DbError, type TenantScope, type UserScope } from '@dozor/database/client';
@@ -25,6 +28,11 @@ export interface StoredAnswer {
 export type IdempotencyOwner =
   | { readonly table: 'company'; readonly scope: TenantScope<ApiModels>; readonly actorType: 'user' | 'token'; readonly actorId: string }
   | { readonly table: 'account'; readonly scope: UserScope<ApiModels> };
+
+/** Q-54 placeholder (see the top): the same answer for "still running" and "done, answer not kept". */
+export function notRepeatable(): ApiError {
+  return new ApiError('idempotency_in_progress', 'a request with this Idempotency-Key is running or cannot be repeated');
+}
 
 /** The header value, validated by the contract; undefined when absent. */
 export function readIdempotencyKey(header: string | readonly string[] | undefined): string | undefined {
@@ -130,12 +138,12 @@ export class IdempotentCall {
         throw new ApiError('idempotency_conflict', 'this Idempotency-Key was used for another request', { field: 'header.idempotency-key' });
       }
       if (row.completedAt === null || row.responseStatus === null) {
-        throw new ApiError('idempotency_in_progress', 'a request with this Idempotency-Key is still running');
+        throw notRepeatable();
       }
       const stored = row.responseBody !== null || row.responseStatus === 204;
       return { status: row.responseStatus, body: row.responseBody ?? undefined, stored };
     }
-    throw new ApiError('idempotency_in_progress', 'a request with this Idempotency-Key is still running');
+    throw notRepeatable();
   }
 
   /** Marks the key done; the answer is kept only when `store` and it fits. */

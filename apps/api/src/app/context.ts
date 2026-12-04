@@ -9,7 +9,8 @@ import type { AuditRecorder } from './audit.ts';
 import type { Principal } from './auth.ts';
 import { FoundationError } from './errors.ts';
 import { stateOf } from './request-state.ts';
-import type { ApiDatabase, ApiModels } from './tokens.ts';
+import type { PublicScopes } from './public-scopes.ts';
+import type { ApiModels } from './tokens.ts';
 
 /** The member of the company of the request, read in the transaction of the request (with a share lock for a mutation). */
 export interface Member {
@@ -36,8 +37,11 @@ export interface RequestContext<E extends Endpoint = Endpoint> {
   /** Null for a caller who is not a person of the company (token, agent, heartbeat, anonymous). */
   readonly member: Member | null;
   readonly audit: AuditRecorder;
-  /** For routes without a scope of their own (public): open `lookup`, `user` or `tenant` yourself. */
-  readonly database: ApiDatabase;
+  /**
+   * Only for routes without a scope of their own (public): scopes owned by the request, committed after the checks (public-scopes.ts).
+   * Null on every other route: a handler never opens a second scope (another company, an e-mail lookup, a second connection).
+   */
+  readonly scopes: PublicScopes | null;
 }
 
 /** Another success answer than the primary one of the descriptor (one of its `responses`), or a body that is not JSON. */

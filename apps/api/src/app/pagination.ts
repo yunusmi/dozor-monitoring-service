@@ -8,6 +8,7 @@ import { ApiError } from './errors.ts';
 // The operators of Sequelize 6 are registered symbols (`Op.or` is `Symbol.for('or')`, lib/operators.js). The API has no dependency on
 // sequelize of its own (only @dozor/database has), so they are named here. An integration test runs a page through a real model.
 const OR = Symbol.for('or');
+const AND = Symbol.for('and');
 const LT = Symbol.for('lt');
 
 /** A `where` part with Sequelize operators. */
@@ -39,8 +40,11 @@ export function decodeCursor(text: string | undefined): Cursor | undefined {
 }
 
 export interface KeysetQuery {
-  /** Spread it into the `where` of the list: `{ ...filters, ...page.where }` (its only key is a symbol). */
-  readonly where: WherePart;
+  /**
+   * The `where` of the list: the filters AND the page condition (`{[Op.and]: [filters, page]}`). Never spread the page into the
+   * filters: both may use `Op.or`, and one key would silently replace the other.
+   */
+  where(filters?: WherePart): WherePart;
   readonly order: [string, 'DESC'][];
   /** One more than the page, to know whether there is a next one. */
   readonly limit: number;
@@ -52,7 +56,7 @@ export interface KeysetQuery {
  */
 export function keysetQuery(cursor: Cursor | undefined, limit: number, atAttribute = 'at', idAttribute = 'id'): KeysetQuery {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_LIMIT) throw new RangeError('page limit out of range');
-  const where: WherePart =
+  const page: WherePart =
     cursor === undefined
       ? {}
       : {
@@ -61,7 +65,11 @@ export function keysetQuery(cursor: Cursor | undefined, limit: number, atAttribu
             { [atAttribute]: cursor.at, [idAttribute]: { [LT]: cursor.id } },
           ],
         };
-  return { where, order: [[atAttribute, 'DESC'], [idAttribute, 'DESC']], limit: limit + 1 };
+  return {
+    where: (filters = {}) => ({ [AND]: [filters, page] }),
+    order: [[atAttribute, 'DESC'], [idAttribute, 'DESC']],
+    limit: limit + 1,
+  };
 }
 
 export interface Page<T> {

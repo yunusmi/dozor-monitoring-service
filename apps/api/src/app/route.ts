@@ -18,12 +18,19 @@ export interface RouteOptions {
   readonly action: Action | null;
   /** Open the tenant scope with the acting user as well (`app.user_id`), for handlers that write rows of the account. */
   readonly accountRows?: boolean;
+  /**
+   * `minRole: 'user'` routes that create a company (orgs.create): the whole request runs in ONE tenant scope of a fresh company id
+   * (`ctx.tenant.orgId`, made with uuidv7) with app.user_id set; the key goes to account_idempotency_keys and the audit entry to the
+   * audit_log of the new company, all in that one transaction. The handler creates the `orgs` row with exactly that id.
+   */
+  readonly newOrg?: boolean;
 }
 
 export interface RouteDefinition {
   readonly endpoint: Endpoint;
   readonly action: Action | null;
   readonly accountRows: boolean;
+  readonly newOrg: boolean;
 }
 
 const METHODS: Readonly<Record<Endpoint['method'], RequestMethod>> = {
@@ -40,7 +47,7 @@ export function expressPath(path: string): string {
 }
 
 export function Route(endpoint: Endpoint, options: RouteOptions): MethodDecorator {
-  const definition: RouteDefinition = { endpoint, action: options.action, accountRows: options.accountRows ?? false };
+  const definition: RouteDefinition = { endpoint, action: options.action, accountRows: options.accountRows ?? false, newOrg: options.newOrg ?? false };
   const remember: MethodDecorator = (_target, _key, descriptor) => {
     Reflect.defineMetadata(ROUTE_KEY, definition, descriptor.value as object);
   };
@@ -67,10 +74,14 @@ export function routesOfModule(moduleClass: Type<unknown>): RouteDefinition[] {
     if (prefix !== undefined && prefix !== '/' && prefix !== '') {
       throw new RouteDefinitionError(`${controller.name}: a controller has no path prefix, the descriptor has the full path`);
     }
-    const proto = controller.prototype as Record<string, unknown>;
-    for (const name of Object.getOwnPropertyNames(proto)) {
-      if (name === 'constructor') continue;
-      const handler: unknown = Object.getOwnPropertyDescriptor(proto, name)?.value;
+    // Nest maps inherited handlers too, so the whole prototype chain is checked (the nearest definition of a name wins, as in JS).
+    const names = new Set<string>();
+    for (let proto: object | null = controller.prototype as object; proto !== null && proto !== Object.prototype; proto = Object.getPrototypeOf(proto) as object | null) {
+      for (const name of Object.getOwnPropertyNames(proto)) if (name !== 'constructor') names.add(name);
+    }
+    const instance = controller.prototype as Record<string, unknown>;
+    for (const name of names) {
+      const handler: unknown = instance[name];
       if (typeof handler !== 'function') continue;
       const route = routeOf(handler);
       if (route !== undefined) routes.push(route);
@@ -87,6 +98,7 @@ export function checkRoutes(routes: readonly RouteDefinition[]): void {
   const seen = new Set<string>();
   for (const route of routes) {
     checkRouteAccess(route.endpoint, route.action);
+    if (route.newOrg && route.endpoint.minRole !== 'user') throw new RouteDefinitionError(`endpoint ${route.endpoint.id}: newOrg is for minRole user`);
     const key = `${route.endpoint.method} ${route.endpoint.path}`;
     if (seen.has(route.endpoint.id) || seen.has(key)) throw new RouteDefinitionError(`endpoint ${route.endpoint.id} is bound twice`);
     seen.add(route.endpoint.id);

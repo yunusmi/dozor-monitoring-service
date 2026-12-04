@@ -14,7 +14,7 @@ import { ApiError, mapError } from './errors.ts';
 import { createLogger, type Logger } from './logger.ts';
 import { type ApiModuleDefinition, discoverModules, ModuleDiscoveryError } from './modules.ts';
 import { RequestPipeline } from './pipeline.ts';
-import { ADDRESS_LIMIT, CALLER_LIMIT, type RateLimit, RateLimiter } from './rate-limit.ts';
+import { ADDRESS_LIMIT, addressKey, CALLER_LIMIT, type RateLimit, RateLimiter } from './rate-limit.ts';
 import { checkRoutes, type RouteDefinition, routesOfModule } from './route.ts';
 import { type ApiDatabase, AUTHENTICATORS, CLOCK, type Clock, DATABASE, KEYRING, LIMITERS, LOGGER } from './tokens.ts';
 
@@ -122,8 +122,11 @@ export async function createApi(deps: ApiDependencies): Promise<INestApplication
   const app = await NestFactory.create(root, adapter, { bodyParser: false, logger: nestLogger(deps.logger), abortOnError: false });
   const clock = deps.clock ?? (() => new Date());
   // The address limit runs before anything of the request is read or authenticated.
+  // Every answer, also errors and 429: no MIME sniffing, no use of an answer by another origin.
   app.use((request: { socket: { remoteAddress?: string } }, response: Parameters<typeof sendError>[0], next: () => void) => {
-    const retryAfter = limiters.address.hit(request.socket.remoteAddress ?? 'unknown', clock().getTime());
+    response.setHeader('x-content-type-options', 'nosniff');
+    response.setHeader('cross-origin-resource-policy', 'same-origin');
+    const retryAfter = limiters.address.hit(addressKey(request.socket.remoteAddress), clock().getTime());
     if (retryAfter === null) {
       next();
       return;
@@ -144,6 +147,8 @@ export function boundServer(server: Server): void {
 export interface StartOptions {
   /** `src/modules` of the source tree; undefined in a bundle, which has no directory to discover (see README). */
   readonly modulesDir: string | undefined;
+  /** A missing modules directory is no modules (only while the API has none, see modules.ts). */
+  readonly allowNoModules?: boolean;
   readonly logger?: Logger;
 }
 
@@ -161,7 +166,7 @@ export async function startFromEnvironment(env: Readonly<Record<string, string |
   if (options.modulesDir === undefined) {
     throw new ConfigError('modules are discovered from src/modules; this build has no module directory (T-025 report, bundle follow-up)');
   }
-  const modules = await discoverModules(options.modulesDir);
+  const modules = await discoverModules(options.modulesDir, { allowMissing: options.allowNoModules === true });
   const database = createAppDatabase(config.database, defineCoreModels);
   try {
     // Connection, role and settings are checked once before anything is served.

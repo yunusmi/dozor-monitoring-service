@@ -106,8 +106,7 @@ function fromDbError(error: DbError): ApiError | null {
   }
 }
 
-function fromHttpException(error: HttpException): ApiError {
-  const status = error.getStatus();
+function fromStatus(status: number): ApiError {
   if (status === 404) return new ApiError('not_found', 'no such endpoint');
   if (status === 405) return new ApiError('not_found', 'no such endpoint', { status: 405 });
   if (status === 413) return new ApiError('payload_too_large', 'the request body is too large');
@@ -117,6 +116,14 @@ function fromHttpException(error: HttpException): ApiError {
   if (status === 429) return new ApiError('rate_limited', 'too many requests');
   if (status >= 400 && status < 500) return new ApiError('validation_failed', 'the request is not valid', { status });
   return new ApiError('internal', 'internal error');
+}
+
+/** An error of Express or Node with a 4xx `status`/`statusCode` (http-errors); null for anything else. */
+function clientErrorOf(error: unknown): ApiError | null {
+  if (typeof error !== 'object' || error === null) return null;
+  const status: unknown = Reflect.get(error, 'status') ?? Reflect.get(error, 'statusCode');
+  if (typeof status !== 'number' || status < 400 || status > 499) return null;
+  return status === 400 ? new ApiError('validation_failed', 'the request is not valid') : fromStatus(status);
 }
 
 export interface MappedError {
@@ -134,7 +141,11 @@ export function mapError(error: unknown): MappedError {
   let api: ApiError | null = null;
   if (error instanceof ApiError) api = error;
   else if (error instanceof DbError) api = fromDbError(error);
-  else if (error instanceof HttpException) api = fromHttpException(error);
+  else if (error instanceof HttpException) api = fromStatus(error.getStatus());
+  // A path parameter with a broken percent-encoding (the router of Express), or another client error of Express: never logged, so the
+  // raw path never reaches a log.
+  else if (error instanceof URIError) api = new ApiError('validation_failed', 'the path is not valid', { field: 'params' });
+  else api = clientErrorOf(error);
   if (api === null || !KNOWN_CODES.has(api.code)) {
     return { status: 500, body: { error: { code: 'internal', message: 'internal error' } }, headers: {}, logged: true };
   }

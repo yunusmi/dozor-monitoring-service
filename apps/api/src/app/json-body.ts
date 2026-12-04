@@ -125,24 +125,43 @@ export function parseJsonBody(text: string, limits: BodyLimits): unknown {
 
 const tooLarge = (): ApiError => new ApiError('payload_too_large', 'the request body is too large', { headers: { connection: 'close' } });
 
+/** The client went away while sending: answered as a client error (nobody reads it), never logged as a fault. */
+const aborted = (): ApiError => new ApiError('validation_failed', 'the request was aborted', { field: 'body' });
+
+/** A body is announced by a non-zero length or a transfer encoding. */
+function announcesBody(request: IncomingMessage): boolean {
+  const length = request.headers['content-length'];
+  return (length !== undefined && length !== '0') || request.headers['transfer-encoding'] !== undefined;
+}
+
 /**
- * Reads the whole body of a request with the byte limit. A declared length above the limit is refused before anything is read;
- * a stream that grows past it stops being read. The connection is closed after the answer then.
+ * Reads the whole body of a request with the byte limit. The content type is checked before anything is read; a declared length above
+ * the limit is refused before anything is read; a stream that grows past it stops being read. The connection is closed after the
+ * answer then. A client that aborts while sending is an aborted request, not a fault of the server.
  */
 export async function readJsonBody(request: IncomingMessage, limits: BodyLimits = DEFAULT_BODY_LIMITS): Promise<unknown> {
   const declared = request.headers['content-length'];
   if (declared !== undefined && (!/^\d{1,15}$/.test(declared) || Number(declared) > limits.maxBytes)) throw tooLarge();
+  if (announcesBody(request) && !isJsonContentType(request.headers['content-type'])) {
+    throw new ApiError('unsupported', 'the body must be application/json', { headers: { connection: 'close' } });
+  }
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-    size += buffer.length;
-    if (size > limits.maxBytes) {
-      request.pause();
-      throw tooLarge();
+  try {
+    for await (const chunk of request) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      size += buffer.length;
+      if (size > limits.maxBytes) {
+        request.pause();
+        throw tooLarge();
+      }
+      chunks.push(buffer);
     }
-    chunks.push(buffer);
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw aborted();
   }
+  if (request.readableAborted || (request as { aborted?: boolean }).aborted === true) throw aborted();
   if (size === 0) return undefined;
   if (!isJsonContentType(request.headers['content-type'])) throw new ApiError('unsupported', 'the body must be application/json');
   let text: string;

@@ -62,6 +62,17 @@ export function bodyKeys(schema: z.ZodType): ReadonlySet<string> | null {
 }
 
 /**
+ * The ways of signing in agree with the role: a session or bearer route needs a role (minRole null would let any account through),
+ * and `minRole: 'user'` (an account without a company) is never for an API token.
+ */
+export function checkAuthRoles(endpoint: Endpoint): void {
+  const kinds = new Set(endpoint.auth.map((method) => method.kind));
+  const where = `endpoint ${endpoint.id}`;
+  if (endpoint.minRole === null && (kinds.has('session') || kinds.has('bearer'))) throw new RouteDefinitionError(`${where}: a session or bearer route needs a minRole`);
+  if (endpoint.minRole === 'user' && kinds.has('api_token')) throw new RouteDefinitionError(`${where}: minRole user is not for API tokens`);
+}
+
+/**
  * Start-up check of one route: the action and the descriptor agree, fieldRoles are well formed. Throws RouteDefinitionError.
  * - minRole null (public, agent, token in the path or an action token only): no action.
  * - minRole `user` (a signed-in person, no company): no action, no fieldRoles.
@@ -70,6 +81,7 @@ export function bodyKeys(schema: z.ZodType): ReadonlySet<string> | null {
 export function checkRouteAccess(endpoint: Endpoint, action: Action | null): void {
   const where = `endpoint ${endpoint.id}`;
   const minRole: MinRole | null = endpoint.minRole;
+  checkAuthRoles(endpoint);
   if (minRole === null || minRole === 'user') {
     if (action !== null) throw new RouteDefinitionError(`${where}: minRole ${String(minRole)} takes no action (got ${action})`);
   } else {
@@ -112,7 +124,13 @@ export interface MemberRights {
  */
 export function checkMember(member: MemberRights, action: Action): void {
   if (!can({ role: member.role, envScope: null }, action)) throw new ApiError('forbidden', 'your role does not allow this');
-  if (member.envScope !== null && actionReach(action) === 'company') {
+  if (member.envScope === null) return;
+  // core with the REAL scope: a malformed scope, a limited owner (a corrupt record) and a company-wide action are all refused there.
+  // The member's own environments stand in for the object, which only the handler knows: the question here is "could this member do
+  // the action on anything", the handler asks again for the real object (canChange, objectView).
+  const scope = member.envScope;
+  const allowed = can({ role: member.role, envScope: scope }, action, { envIds: scope, companyEnvIds: scope });
+  if (!allowed || actionReach(action) === 'company') {
     throw new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
   }
 }

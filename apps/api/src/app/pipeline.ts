@@ -1,15 +1,18 @@
 // The way of every request after the guard, in this order:
 //   1. body read with its limits, then params, query and body validated by the contract (ContractPipe);
 //   2. the company of the request: `{org}` of the path, the company of the token, agent or path secret, or the X-Dozor-Org header;
-//   3. ONE transaction with app.org_id (db.tenant), or app.user_id for `minRole: 'user'` (db.user), or none for public routes;
+//   3. ONE transaction with app.org_id (db.tenant), or app.user_id for `minRole: 'user'` (db.user), or a tenant scope of a fresh
+//      company id with app.user_id (`newOrg` routes), or none for public routes (they get request-owned scopes, public-scopes.ts);
 //   4. in it: the member is read (share lock for a change), the role is checked against the action (core), fieldRoles, Idempotency-Key;
 //   5. the handler; an audited endpoint must have recorded audit_log; the answer is checked against the contract and stored for the key;
 //   6. COMMIT, then the answer is sent. Any error rolls everything back, also the audit entry and the key.
-import type { IncomingMessage, ServerResponse } from 'node:http';
-import { type CallHandler, type ExecutionContext, Inject, Injectable, type NestInterceptor, StreamableFile } from '@nestjs/common';
+// The answer leaves as a web `Response`: Nest sends its status and headers as they are (they win over @HttpCode), so a `Reply` with
+// another status of the descriptor, and the replay of a stored answer, keep their own status.
+import type { IncomingMessage } from 'node:http';
+import { type CallHandler, type ExecutionContext, Inject, Injectable, type NestInterceptor } from '@nestjs/common';
 import { actionReach } from '@dozor/core/config';
 import { type Endpoint, isUuidShaped, OrgRef, type ResponseSpec } from '@dozor/contracts/common';
-import type { TenantScope, UserScope } from '@dozor/database/client';
+import { type TenantScope, type UserScope, uuidv7 } from '@dozor/database/client';
 import { loadMember } from '@dozor/database/models/core';
 import { from, lastValueFrom, type Observable } from 'rxjs';
 import { checkMember, enforceFieldRoles } from './access.ts';
@@ -17,9 +20,10 @@ import { type AuditActor, AuditRecorder } from './audit.ts';
 import { authRequestOf, type Principal } from './auth.ts';
 import { type Member, Reply, type RequestContext } from './context.ts';
 import { ApiError, FoundationError } from './errors.ts';
-import { IdempotentCall, type IdempotencyOwner, readIdempotencyKey, requestHash, type StoredAnswer } from './idempotency.ts';
+import { IdempotentCall, type IdempotencyOwner, notRepeatable, readIdempotencyKey, requestHash, type StoredAnswer } from './idempotency.ts';
 import { ContractPipe, parseQuery, type RawInput, type ValidInput } from './input.ts';
 import { DEFAULT_BODY_LIMITS, readJsonBody } from './json-body.ts';
+import { PublicScopes } from './public-scopes.ts';
 import { stateOf } from './request-state.ts';
 import type { RouteDefinition } from './route.ts';
 import { type ApiDatabase, type ApiModels, CLOCK, type Clock, DATABASE } from './tokens.ts';
@@ -42,6 +46,7 @@ interface Outcome {
 type Target =
   | { readonly kind: 'tenant'; readonly orgId: string; readonly orgRef: string | undefined }
   | { readonly kind: 'account'; readonly userId: string }
+  | { readonly kind: 'new_org'; readonly orgId: string; readonly userId: string }
   | { readonly kind: 'none' };
 
 function actorOf(principal: Principal): AuditActor {
@@ -100,10 +105,28 @@ export function toOutcome(endpoint: Endpoint, value: unknown): Outcome {
 }
 
 function replayOf(stored: StoredAnswer): Outcome {
-  // Q-54 (open): what a repeated key returns when the answer was not stored (a one-time secret). Until answered: a conflict.
-  if (!stored.stored) throw new ApiError('idempotency_conflict', 'this request was already done; its answer is not stored');
+  // Q-54 (open), placeholder: an answer that was not stored is not repeated (idempotency.ts, `notRepeatable`).
+  if (!stored.stored) throw notRepeatable();
   const payload = stored.body === undefined ? undefined : JSON.stringify(stored.body);
   return { status: stored.status, contentType: 'application/json; charset=utf-8', payload, json: stored.body };
+}
+
+/** The input as hashed for the key: `{org}` of the path is the resolved company id, so the slug and the id are the same request. */
+function hashedInput(input: ValidInput, tenant: TenantScope<ApiModels> | null): ValidInput {
+  const params = input.params as Readonly<Record<string, unknown>>;
+  if (tenant === null || params['org'] === undefined) return input;
+  return { ...input, params: { ...params, org: tenant.orgId } };
+}
+
+/** The answer as a web Response: its status and headers are sent as they are. */
+function toResponse(outcome: Outcome, personal: boolean): Response {
+  const headers = new Headers();
+  if (personal) headers.set('cache-control', 'no-store');
+  if (outcome.payload === undefined) return new Response(null, { status: outcome.status, headers });
+  headers.set('content-type', outcome.contentType);
+  headers.set('content-length', String(Buffer.byteLength(outcome.payload)));
+  const body = typeof outcome.payload === 'string' ? outcome.payload : new Uint8Array(outcome.payload);
+  return new Response(body, { status: outcome.status, headers });
 }
 
 @Injectable()
@@ -120,7 +143,6 @@ export class RequestPipeline implements NestInterceptor {
   async #run(context: ExecutionContext, next: CallHandler): Promise<unknown> {
     const http = context.switchToHttp();
     const request = http.getRequest<IncomingMessage & { params?: Record<string, string>; url?: string }>();
-    const response = http.getResponse<ServerResponse>();
     const state = stateOf(request);
     const { route, principal } = state;
     if (route === undefined || principal === undefined) throw new FoundationError('the guard did not run');
@@ -135,26 +157,49 @@ export class RequestPipeline implements NestInterceptor {
     const key = route.endpoint.idempotent ? readIdempotencyKey(request.headers['idempotency-key']) : undefined;
     const target = await this.#target(route, principal, input, request.headers[ORG_HEADER]);
 
-    const run = (scope: TenantScope<ApiModels> | UserScope<ApiModels> | null): Promise<Outcome> =>
-      this.#inScope({ route, principal, now, raw, input, key, scope, next, requestId: state.requestId, setContext: (c) => (state.context = c) });
-    let outcome: Outcome;
-    if (target.kind === 'tenant') {
-      const options = route.accountRows && personOf(principal) !== null ? { userId: personOf(principal) ?? '' } : {};
-      outcome = await this.database.tenant(target.orgId, options, async (scope) => {
-        if (target.orgRef !== undefined) await this.#checkOrgRef(scope, target.orgRef);
-        return run(scope);
+    const run = (scope: TenantScope<ApiModels> | UserScope<ApiModels> | null, scopes: PublicScopes | null = null): Promise<Outcome> =>
+      this.#inScope({
+        route,
+        principal,
+        now,
+        raw,
+        input,
+        key,
+        scope,
+        scopes,
+        next,
+        requestId: state.requestId,
+        setContext: (c) => (state.context = c),
       });
-    } else if (target.kind === 'account') {
-      outcome = await this.database.user(target.userId, (scope) => run(scope));
-    } else {
-      outcome = await run(null);
+    let outcome: Outcome;
+    switch (target.kind) {
+      case 'tenant': {
+        const person = personOf(principal);
+        const options = route.accountRows && person !== null ? { userId: person } : {};
+        outcome = await this.database.tenant(target.orgId, options, async (scope) => {
+          if (target.orgRef !== undefined) await this.#checkOrgRef(scope, target.orgRef);
+          return run(scope);
+        });
+        break;
+      }
+      case 'new_org':
+        outcome = await this.database.tenant(target.orgId, { userId: target.userId }, (scope) => run(scope));
+        break;
+      case 'account':
+        outcome = await this.database.user(target.userId, (scope) => run(scope));
+        break;
+      default: {
+        const scopes = new PublicScopes(this.database);
+        try {
+          outcome = await run(null, scopes);
+        } catch (error) {
+          await scopes.finish(false);
+          throw error;
+        }
+        await scopes.finish(true);
+      }
     }
-
-    response.statusCode = outcome.status;
-    if (outcome.payload === undefined) return undefined;
-    response.setHeader('content-type', outcome.contentType);
-    if (principal.kind !== 'anonymous') response.setHeader('cache-control', 'no-store');
-    return Buffer.isBuffer(outcome.payload) ? new StreamableFile(outcome.payload, { type: outcome.contentType }) : outcome.payload;
+    return toResponse(outcome, principal.kind !== 'anonymous');
   }
 
   /** Which scope the request runs in. A company named by a caller who is not in it is `not_found`, never `forbidden`. */
@@ -170,6 +215,7 @@ export class RequestPipeline implements NestInterceptor {
       case 'action_token':
         return { kind: 'tenant', orgId: principal.orgId, orgRef: pathRef };
       case 'user': {
+        if (route.newOrg) return { kind: 'new_org', orgId: uuidv7(this.clock().getTime()), userId: principal.userId };
         if (route.endpoint.minRole === 'user') return { kind: 'account', userId: principal.userId };
         const ref = pathRef ?? (header === undefined ? undefined : readOrgRef(header));
         if (ref === undefined) throw new ApiError('validation_failed', 'the company is not named', { field: `header.${ORG_HEADER}` });
@@ -205,6 +251,7 @@ export class RequestPipeline implements NestInterceptor {
     readonly input: ValidInput;
     readonly key: string | undefined;
     readonly scope: TenantScope<ApiModels> | UserScope<ApiModels> | null;
+    readonly scopes: PublicScopes | null;
     readonly next: CallHandler;
     readonly requestId: string;
     readonly setContext: (context: RequestContext) => void;
@@ -234,9 +281,9 @@ export class RequestPipeline implements NestInterceptor {
 
     let idempotent: IdempotentCall | null = null;
     if (call.key !== undefined) {
-      const owner = this.#owner(principal, tenant, account);
+      const owner = this.#owner(call.route, principal, tenant, account);
       if (owner !== null) {
-        idempotent = new IdempotentCall(owner, call.key, endpoint.id, requestHash(endpoint.id, call.input), call.now);
+        idempotent = new IdempotentCall(owner, call.key, endpoint.id, requestHash(endpoint.id, hashedInput(call.input, tenant)), call.now);
         const stored = await idempotent.begin();
         if (stored !== null) return replayOf(stored);
       }
@@ -256,7 +303,7 @@ export class RequestPipeline implements NestInterceptor {
       account,
       member,
       audit,
-      database: this.database,
+      scopes: scope === null ? call.scopes : null,
     };
     call.setContext(context);
     const value: unknown = await lastValueFrom(call.next.handle(), { defaultValue: undefined });
@@ -267,10 +314,13 @@ export class RequestPipeline implements NestInterceptor {
   }
 
   #owner(
+    route: RouteDefinition,
     principal: Principal,
     tenant: TenantScope<ApiModels> | null,
     account: UserScope<ApiModels> | null,
   ): IdempotencyOwner | null {
+    // A new company: the key belongs to the account (account_idempotency_keys has no company), in the tenant scope that has app.user_id.
+    if (route.newOrg && tenant !== null && principal.kind === 'user') return { table: 'account', scope: { ...tenant, userId: principal.userId } };
     if (tenant !== null && principal.kind === 'user') return { table: 'company', scope: tenant, actorType: 'user', actorId: principal.userId };
     if (tenant !== null && principal.kind === 'action_token') return { table: 'company', scope: tenant, actorType: 'user', actorId: principal.userId };
     if (tenant !== null && principal.kind === 'token') return { table: 'company', scope: tenant, actorType: 'token', actorId: principal.tokenId };

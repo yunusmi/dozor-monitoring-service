@@ -6150,7 +6150,7 @@
       "claimedAt": "2026-12-04T16:54:15.168Z"
     },
     {
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": [],
       "id": "T-171",
       "title": "Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035)",
@@ -6574,7 +6574,7 @@
         "apps/web/src/features/incidents/messages.ts",
         "apps/web/src/features/incidents/Events.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "Events.tsx shows a ru/en text for reason environment_archived",
         "test"
@@ -6742,6 +6742,69 @@
         "gate.test.mjs finishes in under 60 s on an idle machine (174 s at T-176)",
         "no test loses coverage",
         "deterministic"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-191",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker wiring for the check runner (found during T-171): bundle check-child.cjs, runner.close on shutdown, HeartbeatSweep started with the scheduler, ENCRYPTION_KEY in config",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-171",
+        "T-050"
+      ],
+      "owns": [
+        "apps/worker/package.json",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/main.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/README.md",
+        "apps/worker/.env.example"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the build emits dist/check-child.cjs next to dist/main.cjs and a built worker with WORKER_LOCATIONS starts",
+        "shutdown calls runner.close()",
+        "HeartbeatSweep starts and stops with the scheduler when WORKER_SCHEDULER is on",
+        "ENCRYPTION_KEY is read in config.ts (typed error) and documented in README and .env.example",
+        "the incident engine accepts heartbeat results (location 'heartbeat', round_at = fire instant, one row per enabled environment) - integration test",
+        "README Not-here line about rounds points to src/incidents/README.md"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-192",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Index heartbeat_runs (org_id, check_id, event, at DESC) (found during T-171)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-171",
+        "T-186"
+      ],
+      "owns": [
+        "packages/database/migrations/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration adds the index",
+        "up-down-up on a slot DB",
+        "recorded migration hash updated",
+        "heartbeat snapshot query uses it (EXPLAIN in the test or README)"
       ],
       "evidence": [],
       "review": null,

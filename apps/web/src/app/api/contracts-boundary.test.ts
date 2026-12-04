@@ -21,6 +21,7 @@ const TO_MIGRATE: readonly string[] = [
   'features/agents/source.ts',
   'features/alerting/contract.ts',
   'features/audit/source.ts',
+  'features/checks/contract.ts',
   'features/company/source.ts',
   'features/deploys/http.test.ts',
   'features/deploys/source.ts',

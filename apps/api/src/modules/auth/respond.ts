@@ -53,7 +53,6 @@ export function lockedError(ms: number): ApiError {
 
 export const invalidCredentials = (): ApiError => new ApiError('invalid_credentials', 'the email or the password is wrong');
 
-
 export function invalidCode(attemptsLeft?: number): ApiError {
   return new ApiError('invalid_code', 'the code is not valid', {
     field: 'body.code',

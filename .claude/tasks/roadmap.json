@@ -459,6 +459,16 @@
       "id": "Q-81",
       "status": "open",
       "text": "Service metrics (README K3: p50/p95/p99, 5xx, slow routes, source Prometheus). T-154 computes them from our own check probes (probe latency, probes per second, failed-probe share, one row per check), because there is no Prometheus integration yet. Keep probe metrics as an interim with honest labels, or hide the metrics card until a real metrics source (Prometheus/OpenTelemetry) exists - and which source and auth?"
+    },
+    {
+      "id": "Q-82",
+      "status": "OPEN",
+      "text": "T-032 M4: copying an environment with copy.checks=false. Source checks that follow their service stay pinned to the environments they had before the copy, so the new environment gets the service without those checks. The alternative is a switched-off check row in the new environment, but that switches the whole service off there. Is the current behaviour (pinning) acceptable?"
+    },
+    {
+      "id": "Q-83",
+      "status": "OPEN",
+      "text": "Main checkout node_modules is stale: pnpm kept an old skipped list, so @emnapi/core is missing and astro check cannot load (found during T-180). Repair: pnpm install --frozen-lockfile --force at the root, about 1 minute, changes no git files, but rewrites the shared node_modules. I will run it when no agents are running, unless you object."
     }
   ],
   "tasks": [
@@ -1476,7 +1486,7 @@
         "apps/api/src/modules/me/**",
         "packages/contracts/src/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API.md authentication section",
         "argon2id",
@@ -1620,7 +1630,7 @@
         "packages/core/src/incidents/**",
         "apps/api/src/modules/orgs/accept.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API.md section",
         "dependency cycles rejected",
@@ -5508,7 +5518,7 @@
         "apps/web/src/features/slo/**",
         "apps/web/src/features/analytics/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "SloBudget gets observed_min (minutes of the window with a non-no_data event); the server fills it; the web reads it (T-135 follow-up)",
         "GET /slos/{id}/series (burn-down buckets and the 1h/6h/3d burn windows) and GET /analytics/records (raw records, names, previous_available) get contract descriptors and API handlers matching what the web T-081 screens read",
@@ -6408,7 +6418,7 @@
         "apps/site/scripts/**",
         "apps/status/scripts/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "root cause found: why @astrojs/check loads @napi-rs/wasm-runtime on win32 and why @emnapi/core is missing from node_modules although pnpm-lock.yaml lists it (incomplete install, optional/peer resolution, a missing native binding)",
         "repaired WITHOUT new dependencies (if a new or changed dependency is needed, stop and report it for the owner)",
@@ -6441,7 +6451,7 @@
         "apps/worker/src/schedule/scheduler.ts",
         "apps/worker/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "after consume resolves during stop(), the new channel is cancelled and closed instead of registered (unit test with a fake channel)",
         "a copy deferred because of a claim waits the largest tier not longer than min(claim left, expiresAt - now), at least 1 s, or a 30 s tier exists, so it does not come back stale (unit test), README updated",

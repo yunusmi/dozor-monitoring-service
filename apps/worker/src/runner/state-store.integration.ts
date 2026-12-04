@@ -20,7 +20,7 @@ const ORG = '00000000-0000-7000-8000-0000000001a1';
 const CHECK = '00000000-0000-7000-8000-0000000001a2';
 const ENV = '00000000-0000-7000-8000-0000000001a3';
 const KEY: StateKey = { orgId: ORG, checkId: CHECK, envId: ENV, location: 'fra' };
-const SLOT = 1_800_000_000_000;
+const SLOT = Date.now();
 const prefix = redisPrefix();
 const NAME = `${prefix}state:${ORG}/${CHECK}/${ENV}/fra`;
 
@@ -114,14 +114,18 @@ describe('the state store on Redis', () => {
     expect(events).toEqual(['runner.state_invalid']);
   });
 
-  it('a key of another type is Redis failing: the run goes on with the copy of the process', async () => {
+  it('a key of another type is an error answer (ReplyError): logged for that entry, no pause, the copy of the process serves', async () => {
     const key = { ...KEY, location: 'agent:hash' };
     await raw.hset(`${prefix}state:${ORG}/${CHECK}/${ENV}/agent:hash`, 'f', 'v');
     const own = store(clientA);
     events.length = 0;
     await expect(own.put(key, { kind: 'redis', slotAt: SLOT, state: { n: 1 } })).resolves.toBeUndefined();
     expect(await own.get(key, 'redis')).toEqual({ n: 1 });
-    expect(events).toEqual(['runner.state_store_unavailable']);
+    expect(events).toEqual(['runner.state_invalid', 'runner.state_invalid']);
+    // no pause: the next check is written to Redis at once
+    await own.put({ ...KEY, location: 'agent:next' }, { kind: 'redis', slotAt: SLOT, state: { n: 2 } });
+    expect(await store(clientB).get({ ...KEY, location: 'agent:next' }, 'redis')).toEqual({ n: 2 });
+    expect(events).toEqual(['runner.state_invalid', 'runner.state_invalid']);
   });
 
   it('a Redis that is away costs no run: the calls end at once and the copy of the process serves', async () => {

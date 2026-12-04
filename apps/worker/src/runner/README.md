@@ -57,7 +57,9 @@ restart counts and the node CPU sample. Code: `state-store.ts`.
 - **Bounds.** A state over 64 KB of JSON or nested deeper than 16 levels is not kept. The entry is emptied (the next run starts
   without a baseline) and `runner.state_dropped` is logged.
 - **Untrusted on read.** At most 64 KB + 256 bytes of an entry are read. The format, JSON, depth, envelope, slot and kind are
-  checked; a bad entry is dropped with `runner.state_invalid`.
+  checked; a bad entry is dropped with `runner.state_invalid`. An entry more than a day ahead of the clock is not served, from
+  Redis or the process. An error answer of Redis (`ReplyError`, for example WRONGTYPE) is logged the same way, for that entry
+  only. It does not pause Redis for the other checks.
 - **Redis away.** The runner has its own fail-fast client (no offline queue). Every state is also kept in the process (at most
   10,000 entries, `runner.state_evicted`). A read takes the newer slot of Redis and the process copy. After a failure Redis is left
   alone for 5 s, and each call waits at most 500 ms. Logged are `runner.state_store_unavailable` (at most once a minute),

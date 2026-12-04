@@ -204,7 +204,7 @@ class CheckerStates implements CheckerStateStore {
 
   constructor(redis: StateRedis | null, options: StateStoreOptions) {
     const prefix = options.prefix ?? 'dozor:';
-    if (!PREFIX.test(prefix)) throw new RangeError('state store: prefix must match [A-Za-z0-9:_-]{0,64}');
+    checkStatePrefix(prefix);
     this.#redis = redis;
     this.#logger = options.logger;
     this.#prefix = prefix;
@@ -219,7 +219,7 @@ class CheckerStates implements CheckerStateStore {
   async get(key: StateKey, kind: CloudKind): Promise<unknown> {
     const name = this.#name(key, kind);
     if (name === null) return null;
-    const local = this.#localEntry(name);
+    let local = this.#localEntry(name);
     let remote: Entry | null = null;
     const redis = this.#redis;
     if (redis !== null && this.#available()) {
@@ -230,8 +230,19 @@ class CheckerStates implements CheckerStateStore {
         if (decoded.ok) remote = decoded.entry;
         else this.#logger.warn('runner.state_invalid', { checkId: key.checkId, kind, reason: decoded.reason });
       } catch (error) {
-        this.#failed('read', error);
+        this.#failed('read', error, key.checkId, kind);
       }
+    }
+    // an entry more than a day ahead of this clock is not believed (a broken clock or writer), here or in Redis
+    const latest = this.#now() + MAX_SLOT_AHEAD_MS;
+    if (remote !== null && remote.slotAt > latest) {
+      this.#logger.warn('runner.state_invalid', { checkId: key.checkId, kind, reason: 'ahead' });
+      remote = null;
+    }
+    if (local !== undefined && local.slotAt > latest) {
+      this.#logger.warn('runner.state_invalid', { checkId: key.checkId, kind, reason: 'ahead' });
+      this.#local.delete(name);
+      local = undefined;
     }
     // the newer slot wins; on a tie Redis (what every worker sees)
     const chosen = remote !== null && (local === undefined || remote.slotAt >= local.slotAt) ? remote : (local ?? null);
@@ -264,7 +275,7 @@ class CheckerStates implements CheckerStateStore {
       await this.#bounded(() => redis.eval(WRITE_SCRIPT, 1, name, slotAt, value, this.#ttlMs, slotAt + MAX_SLOT_AHEAD_MS));
       this.#succeeded();
     } catch (error) {
-      this.#failed('write', error);
+      this.#failed('write', error, key.checkId, kind);
     }
   }
 
@@ -285,7 +296,8 @@ class CheckerStates implements CheckerStateStore {
 
   #keepLocal(name: string, entry: LocalEntry): void {
     const current = this.#localEntry(name);
-    if (current !== undefined && current.slotAt > entry.slotAt) return;
+    // as WRITE_SCRIPT: a newer slot stays unless it is too far ahead to be believed
+    if (current !== undefined && current.slotAt > entry.slotAt && current.slotAt <= entry.slotAt + MAX_SLOT_AHEAD_MS) return;
     // delete first: the map keeps the order of insertion, and the oldest write goes first
     this.#local.delete(name);
     this.#local.set(name, entry);
@@ -312,7 +324,12 @@ class CheckerStates implements CheckerStateStore {
     this.#logger.info('runner.state_store_recovered', {});
   }
 
-  #failed(op: 'read' | 'write', error: unknown): void {
+  #failed(op: 'read' | 'write', error: unknown, checkId: string, kind: CloudKind): void {
+    // Redis answered with an error (a key of another type, out of memory): a fault of this entry, not an outage of every check
+    if (error instanceof Error && error.name === 'ReplyError') {
+      this.#logger.warn('runner.state_invalid', { checkId, kind, reason: 'reply', op });
+      return;
+    }
     const now = this.#now();
     this.#downUntil = now + this.#retryAfterMs;
     this.#down = true;
@@ -336,6 +353,34 @@ class CheckerStates implements CheckerStateStore {
       clearTimeout(timer);
     }
   }
+}
+
+/** Throws a RangeError when `prefix` cannot be the prefix of the state keys (call it before anything is created). */
+export function checkStatePrefix(prefix: string): void {
+  if (!PREFIX.test(prefix)) throw new RangeError('state store: prefix must match [A-Za-z0-9:_-]{0,64}');
+}
+
+/** How long closeStateRedis waits for QUIT by default. */
+export const QUIT_TIMEOUT_MS = 1_000;
+
+/** Ends a Redis client: QUIT (pending replies are read) within `timeoutMs`, else, or when it fails, the socket is closed. Never throws. */
+export async function closeStateRedis(redis: { quit(): Promise<unknown>; disconnect(): void }, timeoutMs = QUIT_TIMEOUT_MS): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const quit = Promise.resolve()
+    .then(() => redis.quit())
+    .then(() => true);
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), timeoutMs);
+  });
+  let quitted = false;
+  try {
+    quitted = await Promise.race([quit, late]);
+  } catch {
+    // QUIT refused (no connection, no offline queue): the socket is closed below
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!quitted) redis.disconnect();
 }
 
 /** The state of this process only (T-171): for a worker without Redis and for tests. */

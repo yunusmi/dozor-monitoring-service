@@ -26,7 +26,7 @@ import { createLogger, type Logger } from '../logger.ts';
 import { IsolatedRunner } from './isolated.ts';
 import { ThreadPool } from './pool.ts';
 import type { CheckRunner } from './runner.ts';
-import { redisStateStore } from './state-store.ts';
+import { checkStatePrefix, closeStateRedis, redisStateStore } from './state-store.ts';
 
 export { type CheckRunner, inProcessRunner, type RunResult } from './runner.ts';
 export { IsolatedRunner, KILL_GRACE_MS } from './isolated.ts';
@@ -105,6 +105,8 @@ export function checkRunner(env: Readonly<Record<string, string | undefined>> = 
   const keyring = parseKeyring(env['ENCRYPTION_KEY']);
   const entry = options.entry ?? childEntry();
   if (!existsSync(entry)) throw new Error(`the check thread entry is missing: ${String(entry)}`);
+  const prefix = options.redisPrefix ?? DEFAULT_REDIS_PREFIX;
+  checkStatePrefix(prefix);
   const logger = options.logger ?? createLogger();
   const wanted = config.prefetch * config.locations.length;
   const memory = memoryLimitBytes();
@@ -118,15 +120,9 @@ export function checkRunner(env: Readonly<Record<string, string | undefined>> = 
     size,
     resourceLimits: CHECK_RESOURCE_LIMITS,
   });
-  // last, so that no check above leaves a client connecting; an invalid prefix ends it again
+  // last, after every check that can throw: nothing is left connecting
   const redis = statesRedis(config.redisUrl, logger);
-  let states;
-  try {
-    states = redisStateStore(redis, { logger, prefix: options.redisPrefix ?? DEFAULT_REDIS_PREFIX });
-  } catch (error) {
-    redis.disconnect();
-    throw error;
-  }
+  const states = redisStateStore(redis, { logger, prefix });
   return new IsolatedRunner({
     loader: new CheckLoader({ db, keyring, logger }),
     pool,
@@ -136,7 +132,8 @@ export function checkRunner(env: Readonly<Record<string, string | undefined>> = 
       try {
         await db.close();
       } finally {
-        await redis.quit().catch(() => redis.disconnect());
+        // QUIT within QUIT_TIMEOUT_MS, else the socket is closed: a Redis that is away never holds up the shutdown
+        await closeStateRedis(redis);
       }
     },
   });

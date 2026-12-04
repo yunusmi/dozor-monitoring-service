@@ -5,12 +5,15 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { Logger } from '../logger.ts';
 import {
   type CheckerStateStore,
+  checkStatePrefix,
+  closeStateRedis,
   decodeValue,
   MAX_SLOT_AHEAD_MS,
   MAX_STATE_BYTES,
   MAX_STATE_DEPTH,
   MAX_VALUE_BYTES,
   memoryStateStore,
+  QUIT_TIMEOUT_MS,
   redisStateStore,
   type StateKey,
   type StateRedis,
@@ -26,7 +29,9 @@ const CHECK = '00000000-0000-7000-8000-000000000002';
 const ENV = '00000000-0000-7000-8000-000000000003';
 const KEY: StateKey = { orgId: ORG, checkId: CHECK, envId: ENV, location: 'fra' };
 const NAME = `dozor:state:${ORG}/${CHECK}/${ENV}/fra`;
-const SLOT = 1_800_000_000_000;
+// in the past of the real clock: the stores without a clock of their own use Date.now()
+const SLOT = 1_700_000_000_000;
+const DAY = 24 * 60 * 60_000;
 
 interface Line {
   readonly level: 'info' | 'warn' | 'error';
@@ -46,11 +51,19 @@ function recordingLogger(): Logger & { readonly lines: Line[]; events(): string[
 }
 
 class Clock {
-  at = 1_000_000;
+  at = SLOT + 60_000;
   readonly now = (): number => this.at;
 }
 
-type Mode = 'ok' | 'error' | 'hang' | 'late-error' | 'throw';
+type Mode = 'ok' | 'error' | 'reply' | 'hang' | 'late-error' | 'throw';
+
+/** What ioredis rejects with when Redis answers with an error (WRONGTYPE, OOM). */
+class ReplyError extends Error {
+  constructor() {
+    super('WRONGTYPE Operation against a key holding the wrong kind of value');
+    this.name = 'ReplyError';
+  }
+}
 
 /** Redis with GETRANGE and the WRITE_SCRIPT, keys expiring on the test clock. */
 class FakeRedis implements StateRedis {
@@ -76,6 +89,8 @@ class FakeRedis implements StateRedis {
         return Promise.resolve().then(value);
       case 'error':
         return Promise.reject(new Error('connect ECONNREFUSED 10.0.0.9:6379'));
+      case 'reply':
+        return Promise.reject(new ReplyError());
       case 'hang':
         return new Promise<T>(() => undefined);
       case 'late-error':
@@ -256,6 +271,39 @@ describe('ordered by slot', () => {
     redis.plant(NAME, envelope(SLOT + MAX_SLOT_AHEAD_MS + 1, { hits: 9 }, 'redis'));
     await worker().put(KEY, { kind: 'redis', slotAt: SLOT, state: { hits: 1 } });
     expect(await worker().get(KEY, 'redis')).toEqual({ hits: 1 });
+  });
+
+  it('one store that once kept a slot more than a day ahead neither serves it nor refuses the next writes', async () => {
+    for (const make of [(w: World) => w.worker(), (w: World) => memoryStateStore({ logger: w.logger, now: w.clock.now })]) {
+      const w = world();
+      const store = make(w);
+      const now = w.clock.at;
+      // the process copy replaces an entry too far ahead (no read in between)
+      await store.put(KEY, { kind: 'redis', slotAt: now + 2 * DAY, state: { broken: true } });
+      await store.put(KEY, { kind: 'redis', slotAt: now, state: { hits: 1 } });
+      expect(await store.get(KEY, 'redis')).toEqual({ hits: 1 });
+      // and a read does not serve it
+      await store.put(KEY, { kind: 'redis', slotAt: now + 2 * DAY, state: { broken: true } });
+      expect(await store.get(KEY, 'redis')).toBeNull();
+      await store.put(KEY, { kind: 'redis', slotAt: now + 1, state: { hits: 3 } });
+      expect(await store.get(KEY, 'redis')).toEqual({ hits: 3 });
+      // a day ahead exactly is still believed: an older slot does not replace it
+      await store.put(KEY, { kind: 'redis', slotAt: now + DAY, state: { hits: 2 } });
+      await store.put(KEY, { kind: 'redis', slotAt: now + 2, state: { hits: 4 } });
+      expect(await store.get(KEY, 'redis')).toEqual({ hits: 2 });
+      const reasons = w.logger.lines.map((line) => line.fields['reason']);
+      expect(reasons.length).toBeGreaterThan(0);
+      expect(new Set(reasons)).toEqual(new Set(['ahead']));
+    }
+  });
+
+  it('an entry in Redis more than a day ahead of the clock is not served', async () => {
+    const { worker, redis, clock, logger } = world();
+    redis.plant(NAME, envelope(clock.at + DAY + 1, { hits: 9 }, 'redis'));
+    expect(await worker().get(KEY, 'redis')).toBeNull();
+    redis.plant(NAME, envelope(clock.at + DAY, { hits: 9 }, 'redis'));
+    expect(await worker().get(KEY, 'redis')).toEqual({ hits: 9 });
+    expect(logger.lines).toEqual([{ level: 'warn', event: 'runner.state_invalid', fields: { checkId: CHECK, kind: 'redis', reason: 'ahead' } }]);
   });
 
   it('a slot that is not a safe integer is not written', async () => {
@@ -475,6 +523,25 @@ describe('Redis unavailable', () => {
     await new Promise((resolve) => setTimeout(resolve, 60));
   });
 
+  it('an error answer of Redis (WRONGTYPE) is a fault of the entry: logged, no pause for the other checks', async () => {
+    const { worker, redis, logger } = world();
+    const a = worker();
+    redis.mode = 'reply';
+    await a.put(KEY, { kind: 'redis', slotAt: SLOT, state: { hits: 1 } });
+    expect(await a.get(KEY, 'redis')).toEqual({ hits: 1 });
+    expect(logger.lines).toEqual([
+      { level: 'warn', event: 'runner.state_invalid', fields: { checkId: CHECK, kind: 'redis', reason: 'reply', op: 'write' } },
+      { level: 'warn', event: 'runner.state_invalid', fields: { checkId: CHECK, kind: 'redis', reason: 'reply', op: 'read' } },
+    ]);
+    // Redis is asked again at once, for this check and for another
+    redis.mode = 'ok';
+    const other = { ...KEY, location: 'hel' };
+    await a.put(other, { kind: 'redis', slotAt: SLOT, state: { hits: 2 } });
+    expect(await worker().get(other, 'redis')).toEqual({ hits: 2 });
+    expect(redis.calls).toHaveLength(4);
+    expect(logger.events()).not.toContain('runner.state_store_unavailable');
+  });
+
   it('a client that throws instead of rejecting is handled the same', async () => {
     const { worker, redis, logger } = world();
     redis.mode = 'throw';
@@ -501,7 +568,60 @@ describe('Redis unavailable', () => {
   });
 });
 
+describe('closeStateRedis', () => {
+  const client = (quit: () => Promise<unknown>) => {
+    const seen: string[] = [];
+    return {
+      seen,
+      quit: () => {
+        seen.push('quit');
+        return quit();
+      },
+      disconnect: () => {
+        seen.push('disconnect');
+      },
+    };
+  };
+
+  it('a QUIT that never settles: the socket is closed after the timeout', async () => {
+    const redis = client(() => new Promise(() => undefined));
+    const started = Date.now();
+    await closeStateRedis(redis, 20);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(15);
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(redis.seen).toEqual(['quit', 'disconnect']);
+  });
+
+  it('a QUIT that is answered closes nothing more', async () => {
+    const redis = client(() => Promise.resolve('OK'));
+    await closeStateRedis(redis, 1_000);
+    expect(redis.seen).toEqual(['quit']);
+  });
+
+  it('a QUIT that fails or throws: the socket is closed, nothing is thrown', async () => {
+    const failing = client(() => Promise.reject(new Error('Connection is closed.')));
+    await expect(closeStateRedis(failing)).resolves.toBeUndefined();
+    expect(failing.seen).toEqual(['quit', 'disconnect']);
+    const throwing = client(() => {
+      throw new Error('closed');
+    });
+    await expect(closeStateRedis(throwing)).resolves.toBeUndefined();
+    expect(throwing.seen).toEqual(['quit', 'disconnect']);
+  });
+
+  it('waits about a second by default', () => {
+    expect(QUIT_TIMEOUT_MS).toBe(1_000);
+  });
+});
+
 describe('options', () => {
+  it('checkStatePrefix refuses what the store refuses', () => {
+    expect(() => checkStatePrefix('dozor:')).not.toThrow();
+    expect(() => checkStatePrefix('')).not.toThrow();
+    expect(() => checkStatePrefix('a b')).toThrow(RangeError);
+    expect(() => checkStatePrefix('x'.repeat(65))).toThrow(RangeError);
+  });
+
   it.each([
     ['ttlMs', { ttlMs: 0 }],
     ['ttlMs', { ttlMs: Number.NaN }],

@@ -102,11 +102,11 @@
 | T-186 | Index incident_alerts (org_id, first_at) for analytics (found during T-153) | backend | T-153 | ⬜ TODO |  |  |
 | T-187 | Worker AMQP heartbeat is ignored (found during the T-172 review): amqplib takes heartbeat only from the URL query | backend | T-181 | ⚙️ CONFIGURED | merged; worker vitest 63/63, typecheck 0, lint 0; check-diff OK 2 files |  |
 | T-188 | Realtime across API instances (found during the T-172 review): API-side publish, accessChanged and sessionEnded go through dozor.realtime with echo suppression | backend | T-172 | ⬜ TODO |  |  |
-| T-189 | Database ops fixture: policy copies fail core readSnapshot after T-157 made policy version start at 1 (found during T-154; red on main) | backend | T-154 | ⬜ TODO |  |  |
+| T-189 | Database ops fixture: policy copies fail core readSnapshot after T-157 made policy version start at 1 (found during T-154; red on main) | backend | T-154 | 🟡 IN_PROGRESS |  |  |
 | T-190 | gate.test.mjs runs in under a minute (split out of T-176): share fixture repos, run independent tests concurrently | orchestrator | T-176 | ⬜ TODO |  |  |
 | T-191 | Worker wiring for the check runner (found during T-171): bundle check-child.cjs, runner.close on shutdown, HeartbeatSweep started with the scheduler, ENCRYPTION_KEY in config | backend | T-171, T-050 | ⬜ TODO |  |  |
 | T-192 | Index heartbeat_runs (org_id, check_id, event, at DESC) (found during T-171) | backend | T-171, T-186 | ⬜ TODO |  |  |
-| T-193 | Migration 0003-02 refusal path integration test (found during the T-154 review) | backend | T-154 | ⬜ TODO |  |  |
+| T-193 | Migration 0003-02 refusal path integration test (found during the T-154 review) | backend | T-154 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

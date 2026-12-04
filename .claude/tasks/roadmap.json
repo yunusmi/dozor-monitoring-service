@@ -6724,7 +6724,7 @@
         "packages/database/src/models/ops/area.ts",
         "packages/database/src/models/ops/ops.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "ops.test.ts 'the policy copies of the fixture are what core/oncall readSnapshot accepts' is green",
         "the fixture policy version matches the core rule (starts at 1)",
@@ -6734,8 +6734,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:23:00.676Z"
     },
     {
       "id": "T-190",
@@ -6839,7 +6839,7 @@
       "owns": [
         "packages/database/src/client/integration/deploy-note-unique.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "two deploy notes for one deploy and incident on a slot: up of 0003-02 refuses with the count",
         "FORCE row level security is back on incident_events afterwards",
@@ -6849,8 +6849,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:23:01.141Z"
     }
   ]
 }

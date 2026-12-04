@@ -123,6 +123,7 @@
 | T-207 | Operator panel remaining Q5 sections and real API (found during T-087): load, regions and probes, abuse and limits, announcements, admin audit; AdminApi over fetch once T-198 routes exist | frontend | T-087, T-198 | ⬜ TODO |  |  |
 | T-208 | Runner exposes its thread count (found during T-191): main.ts takes the pool size from checkRunner instead of computing it again | backend | T-191, T-195 | ⬜ TODO |  |  |
 | T-209 | Audited reveal of the heartbeat URL (X5, Q-42; found during T-074): GET /checks/{id}/heartbeat-url decrypts the stored copy, engineer and up, never API tokens, audited; the check read stops returning… | backend | T-074, T-201 | ⬜ TODO |  |  |
+| T-210 | Escalation timer started by the worker (found during T-051): worker.ts creates EscalationTimer with Escalator next to RoundSweeper, starts it with the scheduler and stops it on close | backend | T-051, T-191 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -168,7 +169,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | ⚙️ CONFIGURED | merged; worker unit 175/175 after merging main (with T-171), typecheck 0, lint 0; full worker integration on t050 6 files 37/37; check-diff OK 15 files |  |
-| T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | 🟡 IN_PROGRESS |  |  |
+| T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | 🔍 IN_REVIEW |  |  |
 | T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | 🟡 IN_PROGRESS |  |  |
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |
@@ -325,3 +326,7 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-86** Cloud checks with credentials over an unencrypted connection (Redis without TLS plus a password, RabbitMQ management over http:// with basic auth, Postgres without ssl): Kafka plain SASL is already refused. Interim since T-171: refused as a configuration no_data (parameter cleartextCredentials=refuse). Allow with a warning instead? Also: TLS with reject_unauthorized=false is encrypted but a man i…
 - **Q-87** T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 10 s (…
 - **Q-88** Old password reset links with ?token= (sent before T-030 moved the token into the URL fragment): interim (T-164) the web shows "link expired, request a new one" and never sends the query token. Accept, or honour them once?
+- **Q-89** May a person escalate an incident that is muted by the maintenance label or a maintenance window? Interim (T-051): allow (manualWhileMuted).
+- **Q-90** What does environments.oncall_enabled mean? Should escalation (and paging at opening) stop in an environment with on-call disabled? Today neither the engine nor the escalation timer reads it (T-051).
+- **Q-91** An escalation step targets a user who has left the company: skip silently, page nobody for that step, or fall back to the company admins? Interim (T-051): explicit nobody for that target, listed as departed.
+- **Q-92** Should people paged by an escalation policy who cannot see the incident environment (limited members, Q-51) be filtered out? Interim (T-051): only the admin fallback is filtered by environment scope.

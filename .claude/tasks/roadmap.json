@@ -494,6 +494,26 @@
       "id": "Q-88",
       "status": "open",
       "text": "Old password reset links with ?token= (sent before T-030 moved the token into the URL fragment): interim (T-164) the web shows \"link expired, request a new one\" and never sends the query token. Accept, or honour them once?"
+    },
+    {
+      "id": "Q-89",
+      "status": "open",
+      "text": "May a person escalate an incident that is muted by the maintenance label or a maintenance window? Interim (T-051): allow (manualWhileMuted)."
+    },
+    {
+      "id": "Q-90",
+      "status": "open",
+      "text": "What does environments.oncall_enabled mean? Should escalation (and paging at opening) stop in an environment with on-call disabled? Today neither the engine nor the escalation timer reads it (T-051)."
+    },
+    {
+      "id": "Q-91",
+      "status": "open",
+      "text": "An escalation step targets a user who has left the company: skip silently, page nobody for that step, or fall back to the company admins? Interim (T-051): explicit nobody for that target, listed as departed."
+    },
+    {
+      "id": "Q-92",
+      "status": "open",
+      "text": "Should people paged by an escalation policy who cannot see the incident environment (limited members, Q-51) be filtered out? Interim (T-051): only the admin fallback is filtered by environment scope."
     }
   ],
   "tasks": [
@@ -2068,7 +2088,7 @@
       "owns": [
         "apps/worker/src/escalation/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ack cancels all timers in one transaction",
         "escalated is set before sending",
@@ -2212,7 +2232,8 @@
         "the screens of T-100 (built against a fake) work against the real endpoints",
         "the screens of T-110 (built against a fake) work against the real endpoints",
         "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)",
-        "the incident timeline (incidents.get / events) shows only the newest possible_deploy note per incident: incident_events is append-only, so T-154 adds a later note with supersedes: <older deployId> instead of replacing it; collapse by (at, id) (found during the T-154 review)"
+        "the incident timeline (incidents.get / events) shows only the newest possible_deploy note per incident: incident_events is append-only, so T-154 adds a later note with supersedes: <older deployId> instead of replacing it; collapse by (at, id) (found during the T-154 review)",
+        "manual escalation from the API behaves exactly like the worker Escalator.manual of T-051 (shared code in a package, or the same rules with shared tests); the T-057 screens work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -7380,6 +7401,35 @@
         "the list and get of checks no longer carry the token",
         "web X5 uses the new endpoint (note for T-167)",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-210",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Escalation timer started by the worker (found during T-051): worker.ts creates EscalationTimer with Escalator next to RoundSweeper, starts it with the scheduler and stops it on close",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-051",
+        "T-191"
+      ],
+      "owns": [
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/integration/worker.integration.ts",
+        "apps/worker/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a running worker fires due escalation timers",
+        "shutdown stops the timer before the databases close",
+        "integration test"
       ],
       "evidence": [],
       "review": null,

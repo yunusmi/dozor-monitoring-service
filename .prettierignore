@@ -5,17 +5,7 @@ coverage
 .astro
 pnpm-lock.yaml
 TASKS.md
-# the harness parts of .claude (owned by the orchestrator); NOT .claude/worktrees: files of task worktrees are formatted
-# (the paths are relative to this file, so a run inside a worktree is not affected either)
-/.claude/agents
-/.claude/hooks
-/.claude/rules
-/.claude/skills
-/.claude/state
-/.claude/tasks
-/.claude/settings*.json
-/.claude/harness.config.json
-/.claude/worktrees/*/.claude
+.claude
 .github
 design_handoffs
 # not formatted yet: the harness (owned by the orchestrator) and packages/core (T-019)

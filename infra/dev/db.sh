@@ -3,7 +3,8 @@
 #   sh infra/dev/db.sh create <slot>   PostgreSQL database  dozor_<slot>  (extensions and privileges as in `dozor`)
 #                                      RabbitMQ vhost and user  slot_<slot>  (own password dev-only-rabbit-<slot>)
 #   sh infra/dev/db.sh drop <slot>     removes exactly these; asks for the slot name twice on stdin
-# <slot> is [a-z][a-z0-9_]{0,39} and not a reserved word (the names the stand itself uses). The RabbitMQ names have
+# <slot> of create is [a-z][a-z0-9_]{0,39} and not a reserved word (the names the stand itself uses); drop also accepts the
+# legacy [a-z0-9_]{1,40} so that slots made by older versions can still be removed (only the old reserved words are refused). The RabbitMQ names have
 # their own prefix, so no slot can ever hit the administrator (dozor_admin) or the default vhost (dozor).
 # create is all or nothing: on failure it removes only what THIS run created (a slot that already existed, or that a
 # concurrent run is creating, is never touched). RabbitMQ add_vhost succeeds on an existing vhost, so existence is
@@ -19,20 +20,35 @@ case "$cmd" in create | drop) ;; *)
   exit 2
   ;;
 esac
-# Explicit character set (no a-z ranges: they depend on the locale). First character is a letter.
-case "$slot" in '' | [!abcdefghijklmnopqrstuvwxyz]* | *[!abcdefghijklmnopqrstuvwxyz0123456789_]*)
-  echo "slot must match [a-z][a-z0-9_]{0,39}" >&2
+# Legacy rule, for create and drop: the old script accepted [a-z0-9_]{1,40}, so drop must still reach those slots.
+# Explicit character set (no a-z ranges: they depend on the locale).
+case "$slot" in '' | *[!abcdefghijklmnopqrstuvwxyz0123456789_]*)
+  echo "slot must match [a-z0-9_]{1,40}" >&2
   exit 2
   ;;
 esac
-[ "${#slot}" -le 40 ] || { echo "slot too long" >&2; exit 2; }
-# Names the stand itself uses (roles, databases, RabbitMQ administrator and vhost, services) must not become a slot.
+[ "${#slot}" -le 40 ] || { echo "slot too long (max 40)" >&2; exit 2; }
+# Names the old script already reserved: refused by create and drop.
 case "$slot" in
-  admin | app | owner | system | default | guest | postgres | template0 | template1 | test | dozor | rabbit | rabbitmq | redis | mailpit | root | public)
+  admin | app | owner | system | default | guest | postgres | template0 | template1 | test)
     echo "slot name '$slot' is reserved" >&2
     exit 2
     ;;
 esac
+# Strict rule for NEW slots only (create): first character a letter, and no further names the stand uses itself.
+if [ "$cmd" = create ]; then
+  case "$slot" in [!abcdefghijklmnopqrstuvwxyz]*)
+    echo "slot must match [a-z][a-z0-9_]{0,39} (first character a letter)" >&2
+    exit 2
+    ;;
+  esac
+  case "$slot" in
+    dozor | rabbit | rabbitmq | redis | mailpit | root | public)
+      echo "slot name '$slot' is reserved" >&2
+      exit 2
+      ;;
+  esac
+fi
 db="dozor_$slot"
 mqname="slot_$slot"
 mqpass="dev-only-rabbit-$slot"
@@ -100,6 +116,8 @@ if [ "$cmd" = create ]; then
     echo "RabbitMQ user $mqname already exists, refusing (drop the slot first)" >&2
     exit 1
   fi
+  # CREATE DATABASE is the real mutex between concurrent creates of one slot: only one run gets past it, the other
+  # fails with nothing flagged. (The vhost/user look-up above is only a guard against leftovers.)
   # CREATE DATABASE fails when it exists, then nothing is flagged and nothing of the other run is removed.
   # template0, not template1: no surprises (extensions, ACLs) inherited from the image's own init scripts.
   psqlx -d postgres -c "CREATE DATABASE \"$db\" TEMPLATE template0 ENCODING 'UTF8'" >/dev/null

@@ -51,12 +51,19 @@ expect_has() { if grep -q -- "$2" "$LOG"; then ok "$1"; else bad "$1 (no call ma
 expect_not() { if grep -q -- "$2" "$LOG"; then bad "$1 (unexpected call matching: $2)"; else ok "$1"; fi; }
 
 # Refused before any docker call.
-for s in admin postgres dozor Admin 1abc _x 'a b' 'a-b' '' abcdefghijklmnopqrstuvwxyz0123456789abcde; do
+for s in admin postgres Admin 'a b' 'a-b' '' abcdefghijklmnopqrstuvwxyz0123456789abcde; do
   for c in create drop; do
     run '' -- "$c" "$s"
     expect_rc "$c '$s' is refused" 2
     expect_not "$c '$s' made no docker call" '.'
   done
+done
+
+# Names that only create refuses (strict format, new reserved words).
+for s in dozor redis 1abc _x; do
+  run '' -- create "$s"
+  expect_rc "create '$s' is refused" 2
+  expect_not "create '$s' made no docker call" '.'
 done
 
 run '' -- create
@@ -120,6 +127,16 @@ expect_has 'it drops the slot database' 'DROP DATABASE IF EXISTS "dozor_s9"'
 expect_has 'it deletes the slot vhost' 'delete_vhost slot_s9'
 expect_has 'it deletes the slot user' 'delete_user slot_s9'
 expect_not 'it never names the administrator' 'dozor_admin'
+
+# Legacy names of the old script: drop still reaches them.
+for s in 1abc _x redis; do
+  run "$s
+$s
+" -- drop "$s"
+  expect_rc "drop legacy '$s' succeeds" 0
+  expect_has "drop legacy '$s' drops the database" "DROP DATABASE IF EXISTS \"dozor_$s\""
+  expect_has "drop legacy '$s' deletes the vhost" "delete_vhost slot_$s"
+done
 
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
 echo "all passed"

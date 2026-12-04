@@ -1,14 +1,14 @@
-// SLOs (N1): list, create, change, error budget and burn rate. Seeing an SLO is `slo.view` (a member limited to some environments
-// sees it, Q-51, and its budget only from the results of their environments); creating and changing is `slo.manage` (company-wide,
-// so never for a limited member). Every number of the budget comes from @dozor/core/slo (budget.ts).
+// SLOs (N1): list, create, change, error budget and burn rate, burn-down series. Seeing an SLO is `slo.view` (a member limited to
+// some environments sees it, Q-51, and its budget and series only from the results of their environments); creating and changing is
+// `slo.manage` (company-wide, so never for a limited member). Every number of the budget comes from @dozor/core/slo (budget.ts).
 import { Controller, Inject, Module } from '@nestjs/common';
 import { SloError } from '@dozor/core/slo';
-import { slosBudget, slosCreate, slosList, slosUpdate } from '@dozor/contracts/slo';
+import { MAX_LATENCY_THRESHOLD_MS, slosBudget, slosCreate, slosList, slosSeries, slosUpdate } from '@dozor/contracts/slo';
 import { uuidv7 } from '@dozor/database/client';
 import { ApiError, Ctx, decodeCursor, type RequestContext, Route, toPage, viewScope } from '../../app/index.ts';
-import { budgetWindows, sloBudget, storedTargetMilli } from './budget.ts';
+import { BUDGET_BURN_WINDOWS_MS, budgetEdges, budgetWindows, bucketEdges, SERIES_BURN_WINDOWS_MS, seriesGridMs, sloBudget, sloSeries, storedTargetMilli, sumCounts } from './budget.ts';
 import { auditOf, envFilterFor, inputOf, type SloInput, sloFields, sloOf, storedCheckIds, type Viewer } from './rules.ts';
-import { type EnvFilter, type SloStore, sqlSloStore, type StoredSlo, type Tenant } from './store.ts';
+import { type EnvFilter, type SliQuery, type SloStore, sqlSloStore, type StoredSlo, type Tenant } from './store.ts';
 
 /** `SloStore`: the SQL one, a stand-in in tests. */
 export const SLO_STORE = Symbol('dozor.slo.store');
@@ -83,9 +83,30 @@ export class SloController {
 
   @Route(slosBudget)
   async budget(@Ctx() ctx: RequestContext<typeof slosBudget>): Promise<unknown> {
+    const { t, slo, targetMilli, query } = await this.#counted(ctx, ctx.params.id);
+    const windows = budgetWindows(ctx.now.getTime(), slo.windowDays);
+    const counts = sumCounts(await this.store.windowCounts(t, query, windows, budgetEdges(windows)));
+    const [short, long] = await this.store.burnCounts(t, query, windows.toMs, BUDGET_BURN_WINDOWS_MS);
+    if (short === undefined || long === undefined) throw new Error('slo: the store answered fewer burn windows than asked');
+    // core: no event in the window is "no data" (status no_data, null numbers), never a full budget and never an error.
+    return sloBudget(targetMilli, slo.windowDays, counts, [short, long]);
+  }
+
+  @Route(slosSeries)
+  async series(@Ctx() ctx: RequestContext<typeof slosSeries>): Promise<unknown> {
+    const { t, slo, targetMilli, query } = await this.#counted(ctx, ctx.params.id);
+    const windows = budgetWindows(ctx.now.getTime(), slo.windowDays);
+    const edges = bucketEdges(windows, seriesGridMs(slo.windowDays));
+    const buckets = await this.store.windowCounts(t, query, windows, edges);
+    const burn = await this.store.burnCounts(t, query, windows.toMs, SERIES_BURN_WINDOWS_MS);
+    return sloSeries(targetMilli, slo.windowDays, windows, edges, buckets, SERIES_BURN_WINDOWS_MS, burn);
+  }
+
+  /** The SLO of a viewing route with its target and the query of its SLI for the caller (their environments only). */
+  async #counted(ctx: RequestContext, id: string): Promise<{ t: Tenant; slo: StoredSlo; targetMilli: number; query: SliQuery }> {
     const t = tenantOf(ctx);
     const viewer = await viewed(ctx, this.store, t);
-    const slo = await this.store.find(t, ctx.params.id, false);
+    const slo = await this.store.find(t, id, false);
     if (slo === null) throw notFound();
     let targetMilli: number;
     try {
@@ -96,15 +117,13 @@ export class SloController {
     }
     const { sli } = inputOf(slo);
     if (sli.kind === 'latency' && sli.threshold_ms === undefined) throw new ApiError('invalid_state', 'the SLI of this SLO has no threshold');
+    // The hourly histogram ends at 10 s: a threshold above it (stored before T-153 capped it) cannot be counted, so no number at all.
+    if (sli.kind === 'latency' && (sli.threshold_ms ?? 0) > MAX_LATENCY_THRESHOLD_MS) {
+      throw new ApiError('invalid_state', 'the latency threshold of this SLO is above 10000 ms; lower it to see the budget');
+    }
     const checkIds = storedCheckIds(slo);
     const query = { kind: sli.kind, checkIds, envs: await this.#envs(t, viewer, checkIds), thresholdMs: sli.threshold_ms ?? null };
-    const windows = budgetWindows(ctx.now.getTime(), slo.windowDays);
-    const counts = await this.store.windowCounts(t, query, windows);
-    const burn = await this.store.burnCounts(t, query, windows.toMs);
-    const answer = sloBudget(targetMilli, slo.windowDays, counts, burn);
-    // core: no event in the window is "no data", never a full budget; the contract has no such answer (see the report of T-149).
-    if (answer === null) throw new ApiError('invalid_state', 'the SLO has no data in its window yet');
-    return answer;
+    return { t, slo, targetMilli, query };
   }
 
   async #fields(t: Tenant, input: SloInput, before: StoredSlo | null) {

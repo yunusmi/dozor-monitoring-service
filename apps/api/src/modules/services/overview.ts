@@ -14,7 +14,7 @@ export interface Figures {
   readonly counted: number;
   readonly failed: number;
   readonly p95: number | null;
-  /** Results in the last 24 hours (hourly aggregate). */
+  /** Results with data in the last 24 hours (hourly aggregate, total minus no_data). */
   readonly recent: number;
 }
 
@@ -34,16 +34,19 @@ export async function serviceFigures(tenant: Tenant, serviceIds: readonly string
   // p95 from the hourly aggregate (`histogram(latency_ms, 0, 10000, 100)`: one bucket below 0, 100 buckets of 100 ms, one at 10 s
   // and above), never from the raw rows: the overview is the home page.
   const hours = await tenant.query(
-    `SELECT c.service_id, h.total, h.latency_histogram
+    `SELECT c.service_id, h.total, h.no_data, h.latency_max, h.latency_histogram
        FROM public.check_results_1h_of_org h JOIN public.checks c ON c.org_id = h.org_id AND c.id = h.check_id
       WHERE h.bucket >= $1 AND h.env_id = ANY ($2::uuid[]) AND c.service_id = ANY ($3::uuid[])`,
     [new Date(now.getTime() - DAY_MS), [...envIds], [...serviceIds]],
   );
-  const recent = new Map<string, { results: number; histogram: number[] }>();
+  const recent = new Map<string, { results: number; max: number | null; histogram: number[] }>();
   for (const row of hours) {
     const id = String(row['service_id']);
-    const entry = recent.get(id) ?? { results: 0, histogram: [] };
-    entry.results += num(row['total']);
+    const entry = recent.get(id) ?? { results: 0, max: null, histogram: [] };
+    // Results with data only: a service whose last 24 hours are all no_data (an agent offline) knows nothing about now.
+    entry.results += num(row['total']) - num(row['no_data']);
+    const peak = row['latency_max'];
+    if (peak !== null && peak !== undefined && Number.isFinite(Number(peak))) entry.max = Math.max(entry.max ?? 0, Number(peak));
     const buckets = row['latency_histogram'];
     if (Array.isArray(buckets)) buckets.forEach((count, i) => (entry.histogram[i] = (entry.histogram[i] ?? 0) + num(count)));
     recent.set(id, entry);
@@ -55,7 +58,7 @@ export async function serviceFigures(tenant: Tenant, serviceIds: readonly string
     out.set(id, {
       counted: num(u?.['total']) - num(u?.['no_data']),
       failed: num(u?.['failed']),
-      p95: l === undefined ? null : percentileOf(l.histogram, 0.95),
+      p95: l === undefined ? null : percentileOf(l.histogram, 0.95, l.max),
       recent: l?.results ?? 0,
     });
   }
@@ -67,9 +70,15 @@ const TOP_MS = 10_000;
 
 /**
  * A percentile of a Timescale histogram (index 0: below 0, 1..100: [100 (i-1), 100 i) ms, 101: 10 s and above), interpolated
- * linearly inside its bucket; null for an empty one.
+ * linearly inside its bucket; null for an empty one. `max` (the largest latency of the same rows) caps the answer: interpolation
+ * inside a 100 ms bucket must never put the percentile above the slowest answer.
  */
-export function percentileOf(histogram: readonly number[], q: number): number | null {
+export function percentileOf(histogram: readonly number[], q: number, max: number | null = null): number | null {
+  const value = rawPercentile(histogram, q);
+  return value === null || max === null || !Number.isFinite(max) ? value : Math.min(value, Math.max(0, Math.round(max)));
+}
+
+function rawPercentile(histogram: readonly number[], q: number): number | null {
   const total = histogram.reduce((sum, n) => sum + n, 0);
   if (total <= 0) return null;
   const target = q * total;

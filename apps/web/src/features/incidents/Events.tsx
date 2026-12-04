@@ -73,7 +73,7 @@ export function Events({ events, number, userId }: EventsProps) {
       case 'resolved': {
         const reason = str(d, 'reason');
         const mttr = seconds(num(d, 'mttr_ms', 'mttrMs'));
-        const why = reason === 'auto' ? t('evResolvedAuto') : reason === 'manual' ? t('evResolvedManual') : reason === 'orphaned' ? t('evResolvedOrphan') : null;
+        const why = reason === 'auto' ? t('evResolvedAuto') : reason === 'manual' ? t('evResolvedManual') : reason === 'orphaned' ? t('evResolvedOrphan') : reason === 'environment_archived' ? t('evResolvedEnvArchived') : null;
         return { title: t('evResolved'), detail: join(why, mttr === null ? null : t('mttr', { time: mttr })), tone: 'done' };
       }
       case 'grouped':

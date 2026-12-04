@@ -1,13 +1,19 @@
 import { z } from 'zod';
-import { NONE, Name, Page, USER, Uuid, defineEndpoint, pageQueryShape, text } from '../common/index.ts';
+import { NONE, Name, Page, Timestamp, USER, Uuid, defineEndpoint, list, pageQueryShape, text } from '../common/index.ts';
 
 const MAX_SLI_CHECKS = 100;
+/**
+ * The highest latency threshold a new or changed SLI may have (T-153). Whole hours of a latency SLI are counted from the hourly
+ * histogram of the results, which has buckets of 100 ms up to 10 s: above that the server could not tell a fast result from a slow one.
+ */
+export const MAX_LATENCY_THRESHOLD_MS = 10_000;
 const sliBase = { check_ids: z.array(Uuid).min(1).max(MAX_SLI_CHECKS), route: text(500, 1).optional() } as const;
-/** `{kind:'availability'|'latency', check_ids, route?, threshold_ms?}`; a latency SLI needs the threshold. */
+/** `{kind:'availability'|'latency', check_ids, route?, threshold_ms?}`; a latency SLI needs the threshold (1..10 000 ms). */
 export const SliInput = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('availability'), ...sliBase }),
-  z.strictObject({ kind: z.literal('latency'), ...sliBase, threshold_ms: z.int().min(1).max(600_000) }),
+  z.strictObject({ kind: z.literal('latency'), ...sliBase, threshold_ms: z.int().min(1).max(MAX_LATENCY_THRESHOLD_MS) }),
 ]);
+/** A stored SLI as answered: a threshold above 10 000 ms of an SLO made before T-153 still reads (its budget answers 409). */
 export const Sli = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('availability'), ...sliBase }),
   z.object({ kind: z.literal('latency'), ...sliBase, threshold_ms: z.int().min(1).max(600_000) }),
@@ -41,13 +47,56 @@ export const UpdateSloRequest = z.strictObject({
   window_days: WindowDays.optional(),
 });
 
+/** `no_data`: no event of the SLI in the window (core: never a full budget); used_min and left_pct are null then. */
+export const SLO_DATA_STATUSES = ['ok', 'no_data'] as const;
+export const SloDataStatus = z.enum(SLO_DATA_STATUSES);
+
+/**
+ * Error budget of the window. `budget_min` is the budget of the whole window; `used_min` the failed share of the events of the
+ * window taken as a share of the whole window; `observed_min` the observed time of the window at hour precision: 60 for every whole
+ * hour with an event of the SLI (a result other than no_data; latency: a measured latency), the elapsed minutes of the hour in
+ * progress when it has one. It does not depend on how often a check runs.
+ * A burn rate is null when its look-back window has no event (never 0 for "no data").
+ */
 export const SloBudget = z.object({
   target: SloTarget,
+  status: SloDataStatus,
   budget_min: z.number().min(0),
-  used_min: z.number().min(0),
-  left_pct: z.number(),
-  burn_rate_1h: z.number().min(0),
-  burn_rate_6h: z.number().min(0),
+  used_min: z.number().min(0).nullable(),
+  left_pct: z.number().min(0).max(100).nullable(),
+  observed_min: z.int().min(0),
+  burn_rate_1h: z.number().min(0).nullable(),
+  burn_rate_6h: z.number().min(0).nullable(),
+});
+
+/** At most 400 daily buckets plus the partial first day, the hour in progress and the part before the first whole hour. */
+export const MAX_SERIES_BUCKETS = 500;
+/**
+ * A stretch [start, end) of the SLO window. `observed_ms`: its observed time at hour precision (see SloBudget.observed_min);
+ * `down_ms`: that time times the failed share of the events of the stretch (an estimate from counts, never above observed_ms).
+ */
+export const SloSeriesBucket = z.object({
+  start: Timestamp,
+  end: Timestamp,
+  down_ms: z.number().min(0),
+  observed_ms: z.int().min(0),
+});
+/** Counts of a look-back window ending at `now`: `bad` of `total` events; `burn_rate` null without an event. */
+export const SloBurnWindow = z.object({
+  window_ms: z.int().positive(),
+  bad: z.int().min(0),
+  total: z.int().min(0),
+  burn_rate: z.number().min(0).nullable(),
+});
+/**
+ * The burn-down of the SLO window [now - window_days, now): consecutive buckets without holes (hourly for a window up to 7 days,
+ * else by UTC day; the part before the first whole hour has observed_ms 0, it is not counted) and the look-back windows of the burn
+ * rules (1 h, 6 h, 3 d). `now` is the last whole minute.
+ */
+export const SloSeries = z.object({
+  now: Timestamp,
+  buckets: list(SloSeriesBucket, MAX_SERIES_BUCKETS),
+  windows: list(SloBurnWindow, 10),
 });
 
 const IdParams = z.strictObject({ id: Uuid });
@@ -64,4 +113,7 @@ export const slosUpdate = defineEndpoint({ ...NONE, id: 'slos.update', action: '
 /** Error budget and burn rate */
 export const slosBudget = defineEndpoint({ ...NONE, id: 'slos.budget', action: 'slo.view', method: 'GET', path: '/api/v1/slos/{id}/budget', auth: USER, params: IdParams, response: SloBudget, summary: 'Error budget and burn rate' });
 
-export const endpoints = [slosList, slosCreate, slosUpdate, slosBudget] as const;
+/** Burn-down series and burn windows */
+export const slosSeries = defineEndpoint({ ...NONE, id: 'slos.series', action: 'slo.view', method: 'GET', path: '/api/v1/slos/{id}/series', auth: USER, params: IdParams, response: SloSeries, summary: 'Burn-down series and burn windows' });
+
+export const endpoints = [slosList, slosCreate, slosUpdate, slosBudget, slosSeries] as const;

@@ -17,7 +17,7 @@ export const FAKE_NOW = Date.parse('2026-12-03T12:00:00Z');
 export function sampleRecords(nowMs: number = FAKE_NOW): AnalyticsRecords {
   const incidents: AnalyticsRecords['incidents'][number][] = [];
   const alerts: AnalyticsRecords['alerts'][number][] = [];
-  const pages: AnalyticsRecords['pages'][number][] = [];
+  const pages: NonNullable<AnalyticsRecords['pages']>[number][] = [];
   for (let d = 0; d < 60; d++) {
     const day = nowMs - d * DAY;
     // the current half of the history is busier than the earlier one

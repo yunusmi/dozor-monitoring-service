@@ -60,4 +60,11 @@ GET    /checks/not-running                   → {items[{id, kind, name, service
 
 - SSL checks when an address is changed in the services module (no HTTP check saved): services/ is not owned by T-166.
 - Tests through an agent; tests of kafka, k8s and node from the cloud; `GET /checks/{id}/results`.
-- Limits of unverified domains (Q-06).
+
+## Limits of unconfirmed domains (T-199, Q-06)
+
+`unverified.ts`: create, change and the automatic SSL checks call `enforceUnverifiedDomainLimits` (domains/limits.ts) when a cloud
+check reaches a host no confirmed domain covers (every host: one per environment for http, the config address for the others; a change
+of address, interval, locations or environments is judged again). The other unconfirmed checks of the company are counted in the
+transaction under the company row (NO KEY UPDATE, taken before the service). `AGENT_CHECKS_EXEMPT = true` (Q-06, placeholder):
+agent-only checks and heartbeats are exempt. Gap: an address change in the services module does not re-judge its checks.

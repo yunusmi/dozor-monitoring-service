@@ -70,7 +70,7 @@
 | T-151 | API foundation hooks for realtime (found during T-056): ws adapter, afterCommit, exports, modules check | backend | T-025 | ⚙️ CONFIGURED | review ACCEPT (a99049d4344305aea); merged 478e137; check-diff OK 13 files; api 72/72, integration 26/26, gate green |  |
 | T-152 | Audit sources per Q-62 (found during T-150): telegram, push, system in contracts, database and the action-token principal; usage descriptor in contracts | backend | T-151, T-023, T-150, T-146 | ⬜ TODO |  |  |
 | T-153 | SLO and analytics contract gaps (found during T-149): observed_min, series, analytics records, no-data burn rates, analytics.view for limited members | backend | T-149, T-147 | 🔍 IN_REVIEW |  |  |
-| T-154 | Service deploys list and metrics endpoints, deployed_by optional for sessions (found during T-080) | backend | T-080, T-023 | 🟡 IN_PROGRESS |  |  |
+| T-154 | Service deploys list and metrics endpoints, deployed_by optional for sessions (found during T-080) | backend | T-080, T-023 | 🔍 IN_REVIEW |  |  |
 | T-155 | Crypto: password test refuses digits from the worktree path in the stack (found during T-124) | backend |  | ⚙️ CONFIGURED | review ACCEPT (a50ae51b0fccfa33a); merged 0a29c46; crypto 1430/1430 on main |  |
 | T-156 | Web policies: simulation pages admins when nobody is on call, shows the fallback, reads version (found during T-124) | frontend | T-124 | ⚙️ CONFIGURED | review ACCEPT (acb443606f07b3581); merged 57a0da8; policies + contracts-boundary 49/49 after main merge, web tsc clean; check-diff OK 9 files |  |
 | T-157 | Escalation policy version starts at 1 in the database and at 0 in the contract: align (found during T-124) | backend | T-023, T-124 | ⚙️ CONFIGURED | review ACCEPT (afa8dc1fc48aa0b3c); merged; after main merge contracts 253/253, core fail 0, web policies 40/41 under load with the 20-level editing test passing alone (load flake); check-diff OK 10 f… |  |
@@ -102,6 +102,7 @@
 | T-186 | Index incident_alerts (org_id, first_at) for analytics (found during T-153) | backend | T-153 | ⬜ TODO |  |  |
 | T-187 | Worker AMQP heartbeat is ignored (found during the T-172 review): amqplib takes heartbeat only from the URL query | backend | T-181 | ⬜ TODO |  |  |
 | T-188 | Realtime across API instances (found during the T-172 review): API-side publish, accessChanged and sessionEnded go through dozor.realtime with echo suppression | backend | T-172 | ⬜ TODO |  |  |
+| T-189 | Database ops fixture: policy copies fail core readSnapshot after T-157 made policy version start at 1 (found during T-154; red on main) | backend | T-154 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

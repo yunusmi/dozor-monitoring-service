@@ -5557,7 +5557,7 @@
         "packages/contracts/src/actions.test.ts",
         "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "GET /services/{id}/deploys?env= (message, first_incident) and GET /services/{id}/metrics get contract descriptors and API handlers matching what the web T-081/T-131 screens read; limited members see only their environments",
         "deployed_by is optional in the create body for user sessions (the server stamps it); the web form drops or prefills the field",
@@ -6658,6 +6658,33 @@
         "an event published through the API on instance A reaches subscribers on B",
         "the publishing instance does not deliver its own message twice",
         "tests with two app instances over a fake or real broker"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-189",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Database ops fixture: policy copies fail core readSnapshot after T-157 made policy version start at 1 (found during T-154; red on main)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-154"
+      ],
+      "owns": [
+        "packages/database/src/models/ops/area.ts",
+        "packages/database/src/models/ops/ops.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "ops.test.ts 'the policy copies of the fixture are what core/oncall readSnapshot accepts' is green",
+        "the fixture policy version matches the core rule (starts at 1)",
+        "full packages/database unit suite green"
       ],
       "evidence": [],
       "review": null,

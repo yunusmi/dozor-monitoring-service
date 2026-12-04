@@ -276,6 +276,7 @@ describe('edit and markup', () => {
 
   it('the notice of a save from the empty state is announced by a region that was mounted before', async () => {
     await mount(createFakeSloSource([]));
+    await screen.findByText('SLO пока нет');
     const region = document.querySelector('.slo-notice');
     expect(region).not.toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: 'Создать SLO' }));

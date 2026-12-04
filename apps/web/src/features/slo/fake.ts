@@ -22,7 +22,7 @@ export const FAKE_NOW = Date.parse('2026-12-03T12:00:00Z');
 function budgetOf(target: number, windowDays: number, usedMin: number): NonNullable<SloRow['budget']> {
   const budgetMin = (windowDays * 1440 * (100 - target)) / 100;
   const leftPct = Math.max(0, ((budgetMin - usedMin) / budgetMin) * 100);
-  return { budgetMin, usedMin, leftPct, burn1h: 0, burn6h: 0, observedMin: windowDays * 1440 };
+  return { noData: false, budgetMin, usedMin, leftPct, burn1h: 0, burn6h: 0, observedMin: windowDays * 1440 };
 }
 
 /** Stand-in for the missing API (tests, demo mode). */

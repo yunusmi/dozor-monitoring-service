@@ -295,6 +295,8 @@ describe('archiving an environment (Q-65)', () => {
     expect((await call(`/environments/${arch}`, { method: 'DELETE' })).status).toBe(204);
     await db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt: new Date(Date.now() - 31 * 24 * 3600 * 1000) }, { where: { id: arch }, transaction }));
     expect((await call(`/environments/${arch}/restore`, { method: 'POST' })).body.error?.code).toBe('invalid_state');
+    // ... and the list of what can be restored no longer shows it.
+    expect(((await call('/environments/archived')).body as unknown as { id: string }[]).map((e) => e.id)).not.toContain(arch);
   });
 });
 
@@ -317,15 +319,22 @@ describe('overview with results and incidents', () => {
     await db.tenant(a.orgId, ({ query, orgId }) =>
       insertResults(query, orgId, [{ time: new Date(now - 2 * 24 * 3600 * 1000), checkId: oldCheck, envId: ov, location: 'fra', roundAt: null, outcome: 'ok', latencyMs: 50, status: 200, error: null, payload: null }]),
     );
+    // Only no_data results in the last 24 hours (an agent offline): not ok.
+    const dark = await newService('ov-dark', [{ env_id: ov, base_url: 'https://ovd.example.com', enabled: true }]);
+    const darkCheck = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Check.create({ orgId, serviceId: dark, kind: 'http', config: {}, runFrom: ['fra'] }, { transaction })).id);
+    await db.tenant(a.orgId, ({ query, orgId }) =>
+      insertResults(query, orgId, [1, 2].map((i) => ({ time: new Date(now - i * 60_000), checkId: darkCheck, envId: ov, location: 'fra', roundAt: null, outcome: 'no_data' as const, latencyMs: null, status: null, error: null, payload: null }))),
+    );
     const answer = await call(`/overview?env=${ov}`);
     expect(answer.status, JSON.stringify(answer.body)).toBe(200);
     const rows = answer.body['services'] as { id: string; state: string; uptime: number | null; p95_ms: number | null }[];
-    expect(rows.find((r) => r.id === svc)).toMatchObject({ state: 'warning', uptime: 75, p95_ms: 480 });
+    expect(rows.find((r) => r.id === svc)).toMatchObject({ state: 'warning', uptime: 75, p95_ms: 400 });
     expect(rows.find((r) => r.id === old)).toMatchObject({ state: 'no_data', uptime: 100 });
     expect(answer.body['truncated']).toBe(false);
+    expect(rows.find((r) => r.id === dark)).toMatchObject({ state: 'no_data' });
     expect(rows.find((r) => r.id === quiet)).toMatchObject({ state: 'no_data', uptime: null, p95_ms: null });
     expect((answer.body['open_incidents'] as { id: string }[]).map((i) => i.id)).toEqual([incident]);
-    expect(answer.body['kpis']).toMatchObject({ services_total: 3, services_ok: 0, services_failing: 1, open_incidents: 1, uptime: 80 });
+    expect(answer.body['kpis']).toMatchObject({ services_total: 4, services_ok: 0, services_failing: 1, open_incidents: 1, uptime: 80 });
     // The member limited to dev sees neither the incident nor the figures of ov.
     const limited = await call('/overview', { user: devOnly });
     expect((limited.body['open_incidents'] as unknown[]).length).toBe(0);

@@ -2155,7 +2155,7 @@
         "apps/worker/src/notifier/email/**",
         "apps/worker/src/notifier/webhook/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no duplicates with two instances",
         "expiry without sending",

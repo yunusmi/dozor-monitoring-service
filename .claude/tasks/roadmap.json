@@ -5012,7 +5012,7 @@
         "apps/ios/Watch/Shared/**",
         "apps/ios/Tests/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "project.yml includes Widgets/targets.yml and Watch/targets.yml, Dozor target sources/dependencies/entitlements (group.dev.dozor.app), TARGETED_DEVICE_FAMILY 1,2, iPad orientations, NSUserActivityTypes, dozor URL scheme, per the T-104 report",
         "MainTabView attaches AppExtrasBridge and uses AdaptiveIncidentsView",
@@ -5028,8 +5028,10 @@
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
-      "retries": 0,
+      "blockers": [
+        "review (a636f92f8477a70c9): syncExtras treats an unknown session as sign-out; openTotal cost and order; queued state in openTotal; N+1 on-call timelines; test gaps"
+      ],
+      "retries": 1,
       "claimedBy": "mobile",
       "claimedAt": "2026-12-04T15:29:45.954Z"
     },
@@ -5770,6 +5772,32 @@
         "a failed GET of the invite preview shows a network or server error, not 'the action may already have been applied'",
         "errNetwork/errTimeout either removed or reached",
         "tests that fail without the change"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-161",
+      "phase": 1,
+      "priority": "P2",
+      "title": "iOS: dozor:// URL and dev.dozor.incident user activity routing to tabs and incidents (found during T-136)",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-136"
+      ],
+      "owns": [
+        "apps/ios/Core/App/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "onOpenURL and onContinueUserActivity open the incidents tab or the incident",
+        "unknown URLs are ignored",
+        "tests"
       ],
       "evidence": [],
       "review": null,

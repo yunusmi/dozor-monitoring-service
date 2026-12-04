@@ -4745,13 +4745,15 @@
         "packages/core/src/time/**",
         "eslint.config.mjs"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "slo/day.ts uses a formatter from src/time",
         "the coreProductConfig.ignores entry for slo/day.ts is gone",
         "core lint and tests green"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a781a1800d672a87e) + fixes c190d16; merged ffaa3be; core on main lint/typecheck OK, tests 1130/1130"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4905,7 +4907,7 @@
         "packages/core/src/checks/heartbeat.test.ts",
         "packages/core/src/checks/index.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "evaluateHeartbeat, maxRunMs and validateHeartbeatConfig require integer ms and name the right field instead of a CronInstantRangeError",
         "the cron-dst.test.ts:402 comment no longer says cron does not validate",

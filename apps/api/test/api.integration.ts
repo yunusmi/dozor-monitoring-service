@@ -353,7 +353,7 @@ describe('start', () => {
     const logger = createLogger((_l, line) => lines.push(line));
     const wrong = url('dozor_app').replace('dev-only-app', 'not-the-password');
     const env = { DATABASE_URL: wrong, ENCRYPTION_KEY: KEY, PORT: '38252', HOST: '127.0.0.1' };
-    await expect(startFromEnvironment(env, { modulesDir: undefined, logger })).rejects.toThrow(/module directory/);
+    await expect(startFromEnvironment(env, { modulesDir: undefined, logger })).rejects.toThrow(/modules directory is not known/);
     await expect(startFromEnvironment(env, { modulesDir: '/nonexistent', logger })).rejects.toThrow(/the modules directory does not exist/);
     let failure: unknown;
     try {

@@ -157,7 +157,8 @@ export function boundServer(server: Server): void {
 }
 
 export interface StartOptions {
-  /** `src/modules` of the source tree; undefined in a bundle, which has no directory to discover (see README). A missing one fails. */
+  /** `src/modules` of the source tree. A missing directory fails; undefined (no directory known) fails too. The bundle of
+   *  build/bundle.mjs passes a placeholder and replaces discoverModules with its generated list (README, "Bundle"). */
   readonly modulesDir: string | undefined;
   readonly logger?: Logger;
 }
@@ -174,7 +175,7 @@ export async function startFromEnvironment(env: Readonly<Record<string, string |
   const logger = options.logger ?? createLogger();
   const config = loadConfig(env);
   if (options.modulesDir === undefined) {
-    throw new ConfigError('modules are discovered from src/modules; this build has no module directory (T-025 report, bundle follow-up)');
+    throw new ConfigError('the modules directory is not known; run the source tree, or the bundle made by build/bundle.mjs');
   }
   const modules = await discoverModules(options.modulesDir);
   const database = createAppDatabase(config.database, defineCoreModels);

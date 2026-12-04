@@ -5,7 +5,8 @@ import { startFromEnvironment } from './app/bootstrap.ts';
 import { createLogger } from './app/logger.ts';
 
 const logger = createLogger();
-// import.meta.dirname exists in the source tree (tsx); a CommonJS bundle has none and refuses to start without its module list.
+// import.meta.dirname exists in the source tree (tsx); build/bundle.mjs defines a placeholder and bundles a generated module list, which
+// ignores the directory.
 const here: unknown = import.meta.dirname;
 
 // A missing src/modules fails the start: a lost directory never runs an API without its modules.

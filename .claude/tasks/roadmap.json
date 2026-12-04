@@ -6741,7 +6741,7 @@
       "owns": [
         "apps/api/src/modules/ws/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a logout or revoke on API instance A closes or rechecks sockets on instance B within seconds, not after the 120 s recheck",
         "an event published through the API on instance A reaches subscribers on B",

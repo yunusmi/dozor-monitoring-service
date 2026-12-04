@@ -162,6 +162,11 @@ const anchoredIgnores = ['dist', 'coverage', '.turbo', '.astro'].flatMap((dir) =
   `packages/*/${dir}/**`,
 ]);
 
+const sequelizeModelSyntax = {
+  selector: "ClassDeclaration[superClass.name='Model'] > ClassBody > PropertyDefinition[static=false][declare=false]",
+  message: 'Sequelize model attributes must be declared with `declare` (useDefineForClassFields would shadow them).',
+};
+
 const baseConfigs = tseslint.config(
   { ignores: ['**/node_modules/**', ...anchoredIgnores, 'design_handoffs/**', '.claude/**'] },
 
@@ -177,10 +182,7 @@ const baseConfigs = tseslint.config(
       // Sequelize models: a class field without `declare` is (re)defined by the constructor and shadows the model attribute.
       'no-restricted-syntax': [
         'error',
-        {
-          selector: "ClassDeclaration[superClass.name='Model'] > ClassBody > PropertyDefinition[static=false][declare=false]",
-          message: 'Sequelize model attributes must be declared with `declare` (useDefineForClassFields would shadow them).',
-        },
+        sequelizeModelSyntax,
       ],
     },
   },
@@ -199,33 +201,49 @@ const coreConfig = {
   rules: { 'dozor/core-isolation': 'error' },
 };
 
-// Product code of core (not tests): no ES2023 array methods (the browser target lacks them) and Intl.DateTimeFormat only in
-// src/time. Tests may use Intl as an oracle. The property rule matches any receiver, so `.with(` is also flagged on non-arrays.
+// Product code of core (not tests): no ES2023 array methods (the browser target lacks them) and no Intl.DateTimeFormat /
+// toLocale*String outside src/time. Tests may use Intl as an oracle. The property rule matches any receiver, so `.with(` is also
+// flagged on non-arrays. noInlineConfig is on, so the time exemption is a separate later block (B), not an ignore of block A.
+// Rule options REPLACE the base list, so the base Sequelize selector is spread into every no-restricted-syntax here.
 const es2023Methods = ['toReversed', 'toSorted', 'toSpliced', 'findLast', 'findLastIndex', 'with'];
+const es2023Restrictions = es2023Methods.map((property) => ({
+  property,
+  message: `'${property}' is ES2023: not available in the browser target of core, use a copy plus the older method.`,
+}));
+const intlMessage = 'Date/time formatting (Intl.DateTimeFormat, toLocale*String) only in packages/core/src/time.';
+const coreFiles = ['packages/core/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'];
+const coreTestGlobs = ['**/*.test.*', '**/*.spec.*'];
+
+// Block A: all core product code.
 const coreProductConfig = {
-  files: ['packages/core/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
-  // slo/day.ts (line 78) still builds Intl.DateTimeFormat itself: TEMPORARY exemption, follow-up: move it into src/time and drop it here.
-  ignores: ['packages/core/src/time/**', 'packages/core/src/slo/day.ts', '**/*.test.*', '**/*.spec.*'],
+  files: coreFiles,
+  ignores: coreTestGlobs,
   rules: {
     'no-restricted-properties': [
       'error',
-      ...es2023Methods.map((property) => ({
-        property,
-        message: `'${property}' is ES2023: not available in the browser target of core, use a copy plus the older method.`,
-      })),
-      { object: 'Intl', property: 'DateTimeFormat', message: 'Intl.DateTimeFormat only in packages/core/src/time.' },
+      ...es2023Restrictions,
+      { object: 'Intl', property: 'DateTimeFormat', message: intlMessage },
+      ...['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'].map((property) => ({ property, message: intlMessage })),
     ],
     'no-restricted-syntax': [
       'error',
+      sequelizeModelSyntax,
       {
-        selector: "VariableDeclarator[init.name='Intl']",
-        message: 'Do not alias or destructure Intl outside packages/core/src/time (Intl.DateTimeFormat is time-only).',
-      },
-      {
-        selector: "ImportExpression, MemberExpression[object.name='globalThis'][property.name='Intl']",
-        message: 'Intl.DateTimeFormat only in packages/core/src/time.',
+        selector: "VariableDeclarator[init.name='Intl'], MemberExpression[object.name='globalThis'][property.name='Intl']",
+        message: 'Do not alias, destructure or reach Intl through globalThis outside packages/core/src/time.',
       },
     ],
+  },
+};
+
+// Block B (after A): src/time may use Intl; the ES2023 ban still applies. slo/day.ts (line 78) still builds
+// Intl.DateTimeFormat itself: TEMPORARY exemption, follow-up T-134 (move it into src/time and drop it here).
+const coreTimeConfig = {
+  files: ['packages/core/src/time/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}', 'packages/core/src/slo/day.ts'],
+  ignores: coreTestGlobs,
+  rules: {
+    'no-restricted-properties': ['error', ...es2023Restrictions],
+    'no-restricted-syntax': ['error', sequelizeModelSyntax],
   },
 };
 
@@ -331,4 +349,4 @@ export const migrationsConfig = {
   rules: { 'no-undef': 'error', 'no-unused-vars': ['error', { args: 'none' }] },
 };
 
-export default [...baseConfigs, coreConfig, coreProductConfig, coreTestConfig, nestConfig, reactConfig, modelsConfig, migrationsConfig];
+export default [...baseConfigs, coreConfig, coreProductConfig, coreTimeConfig, coreTestConfig, nestConfig, reactConfig, modelsConfig, migrationsConfig];

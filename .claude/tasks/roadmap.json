@@ -1595,7 +1595,7 @@
       "id": "T-032",
       "phase": 2,
       "priority": "P0",
-      "title": "API services: environments, copy with dry run, services, envs, deps, graph, checks, test check",
+      "title": "API services: environments, copy with dry run, services, envs, deps, graph, overview (checks split to T-166, web wiring to T-167)",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
@@ -1610,40 +1610,26 @@
       "owns": [
         "apps/api/src/modules/services/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "API.md section",
-        "SSL check auto-created per https host",
         "dependency cycles rejected",
-        "POST /checks/test protected from SSRF",
         "reads are filtered by the visible environments, a partly visible object shows only the data of the environments in scope (Q-51)",
-        "POST /checks/test does not tell a refused internal address from a name that does not exist",
-        "handlers use objectView for services, checks and incidents and filter ALL data, counts included, by its envIds; `before` of canChange is the stored object read in the transaction that writes the change (T-017)",
-        "the service and its environments are created in one transaction; secrets a check of a limited member may reference follow Q-58",
-        "connect only to the normalised value of core, with the resolved address checked; host[:port] gets its own core check (T-024 round 3)",
-        "every change of a service, check, incident, deploy or rule goes through canChange (can with envIds does not know the service); serviceEnvIds null never means \"not loaded\" (T-017)",
         "the review looks for `new` passed for a stored object and `none` for an incident that has a service: canChange sees no ids (T-017)",
-        "the approval hook of the checkers: refused by the policy and a name that does not resolve look the same to users (T-073)",
-        "a referenced secret has the right type: auth of rabbitmq and kafka a login secret, token of k8s a token, ca a ca_cert; otherwise the check is refused at save time (T-024 round 4)",
-        "the web environments screens of T-041 (built against a fake) work against the real endpoints",
-        "the screens of T-038 (built against a fake) work against the real endpoints",
-        "the screens of T-039 (built against a fake) work against the real endpoints",
-        "the screens of T-040 (built against a fake) work against the real endpoints",
-        "the screens of T-064 (built against a fake) work against the real endpoints",
-        "the screens of T-076 (built against a fake) work against the real endpoints",
         "DELETE /environments/{id} as Q-65 decides: archive with a 30-day restore (POST /environments/{id}/restore), 409 while an agent or a member, invite or token scope names only this environment, production refused",
         "an overview read model for the web A1 (T-038 assumed GET /overview?env= returning {as_of, services[] with state, uptime and p95, open incidents, kpis}); add its schema to packages/contracts or agree another shape with the web",
         "service deps: PATCH /services/{id}/deps/{to} (or If-Match/ETag on PUT deps) to confirm one edge without a lost update; the server never filters deps by the reader scope (Q-58), so a read-modify-write cannot delete unseen deps (T-076 review); GET /checks/not-running (checks without an agent or environment, Q-62) as the web assumed",
-        "saving a check that references a secret takes FOR KEY SHARE on the secret row so a save and a rotation cannot both pass their checks (T-033)",
         "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)",
-        "saving a check that references secrets takes the referenced secret rows FOR SHARE (conflicts with the secrets PATCH NO KEY UPDATE), so a rename or retype cannot race a new reference (T-033 review C)"
+        "handlers use objectView for services, checks and incidents and filter ALL data, counts included, by its envIds; `before` of canChange is the stored object read in the transaction that writes the change (T-017)",
+        "the service and its environments are created in one transaction; secrets a check of a limited member may reference follow Q-58",
+        "every change of a service, check, incident, deploy or rule goes through canChange (can with envIds does not know the service); serviceEnvIds null never means \"not loaded\" (T-017)"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:24:05.560Z"
     },
     {
       "id": "T-033",
@@ -5371,7 +5357,7 @@
         "apps/api/src/app/route.ts",
         "apps/api/src/app/idempotency.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "per-caller concurrent request cap with a test",
         "optional TRUSTED_PROXIES env var, X-Forwarded-For trusted only from it, tested",
@@ -5390,8 +5376,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:24:05.207Z"
     },
     {
       "id": "T-151",
@@ -5691,7 +5677,7 @@
         "packages/contracts/src/secrets/**",
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "@dozor/checkers/cloud exports secretHeaderIssues, secretForHeader and SecretInHeader; the secrets module imports them from the package, not by a relative path into the source",
         "Secret in contracts gets ca_expires_at (nullable, optional); the API returns it; the web secrets screen shows it if the mockup has it",
@@ -5703,8 +5689,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:24:05.986Z"
     },
     {
       "id": "T-147",
@@ -5932,7 +5918,7 @@
         "apps/api/src/modules/tokens/**",
         "apps/api/src/modules/audit/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "tokens authenticator implements reread (loadTokenAccess with the given lock, then tokenRights)",
         "handlers stop re-reading the token themselves",
@@ -5944,8 +5930,68 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:24:06.339Z"
+    },
+    {
+      "status": "TODO",
+      "notes": [],
+      "id": "T-166",
+      "title": "API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032)",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-032",
+        "T-033",
+        "T-034",
+        "T-144"
+      ],
+      "owns": [
+        "apps/api/src/modules/checks/**"
+      ],
+      "acceptance": [
+        "SSL check auto-created per https host",
+        "POST /checks/test protected from SSRF",
+        "POST /checks/test does not tell a refused internal address from a name that does not exist",
+        "handlers use objectView for services, checks and incidents and filter ALL data, counts included, by its envIds; `before` of canChange is the stored object read in the transaction that writes the change (T-017)",
+        "the service and its environments are created in one transaction; secrets a check of a limited member may reference follow Q-58",
+        "connect only to the normalised value of core, with the resolved address checked; host[:port] gets its own core check (T-024 round 3)",
+        "every change of a service, check, incident, deploy or rule goes through canChange (can with envIds does not know the service); serviceEnvIds null never means \"not loaded\" (T-017)",
+        "the approval hook of the checkers: refused by the policy and a name that does not resolve look the same to users (T-073)",
+        "a referenced secret has the right type: auth of rabbitmq and kafka a login secret, token of k8s a token, ca a ca_cert; otherwise the check is refused at save time (T-024 round 4)",
+        "saving a check that references a secret takes FOR KEY SHARE on the secret row so a save and a rotation cannot both pass their checks (T-033)",
+        "saving a check that references secrets takes the referenced secret rows FOR SHARE (conflicts with the secrets PATCH NO KEY UPDATE), so a rename or retype cannot race a new reference (T-033 review C)",
+        "handlers of objects routes call viewScope; per-environment results are filtered by objectView().envIds; tests for limited members"
+      ]
+    },
+    {
+      "status": "TODO",
+      "notes": [],
+      "id": "T-167",
+      "title": "Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-032",
+        "T-166"
+      ],
+      "owns": [
+        "apps/web/src/features/services/**",
+        "apps/web/src/features/environments/**",
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/overview/**",
+        "apps/web/src/features/agents/**",
+        "apps/web/src/features/graph/**"
+      ],
+      "acceptance": [
+        "the web environments screens of T-041 (built against a fake) work against the real endpoints",
+        "the screens of T-038 (built against a fake) work against the real endpoints",
+        "the screens of T-039 (built against a fake) work against the real endpoints",
+        "the screens of T-040 (built against a fake) work against the real endpoints",
+        "the screens of T-064 (built against a fake) work against the real endpoints",
+        "the screens of T-076 (built against a fake) work against the real endpoints",
+        "blocked by Q-46 (X-Dozor-Org header) until answered"
+      ]
     }
   ]
 }

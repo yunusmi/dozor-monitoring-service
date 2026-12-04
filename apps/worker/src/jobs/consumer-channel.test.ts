@@ -51,7 +51,7 @@ class FakeChannel extends EventEmitter {
     this.onMessage = onMessage;
     return Promise.resolve({ consumerTag: `tag-${queue}` });
   };
-  cancel = (_tag: string) => Promise.resolve({});
+  cancel: (tag: string) => Promise<object> = () => Promise.resolve({});
   ack = (message: unknown) => {
     this.#open();
     this.acked.push(message);

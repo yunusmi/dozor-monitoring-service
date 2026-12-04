@@ -38,6 +38,26 @@ export interface BrokerOptions {
 export const DEFAULT_CONFIRM_TIMEOUT_MS = 5_000;
 
 const HEARTBEAT_S = 15;
+/** amqplib arms a connect timeout only from the socket option `timeout`; without it an unreachable broker stalls for the OS SYN timeout. */
+export const CONNECT_TIMEOUT_MS = 10_000;
+/** `close` waits for a pending connect at most this long (the connect itself is bounded by CONNECT_TIMEOUT_MS). */
+const CLOSE_WAIT_MS = 2_000;
+
+/**
+ * amqplib reads the heartbeat only from the URL query, not from the socket options. The URL is parsed (a password may contain
+ * `&heartbeat=`); an explicit heartbeat in the query wins, the rest of the URL is kept. An unparsable URL is left to amqplib to refuse.
+ */
+export function withHeartbeat(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  if (parsed.searchParams.has('heartbeat')) return url;
+  parsed.searchParams.set('heartbeat', String(HEARTBEAT_S));
+  return parsed.href;
+}
 
 export class Broker {
   readonly #options: BrokerOptions;
@@ -106,7 +126,18 @@ export class Broker {
     this.#timer = null;
     this.#firstConnect?.reject(new BrokerUnavailableError('closed before connecting'));
     this.#firstConnect = null;
-    await this.#connecting?.catch(() => undefined);
+    if (this.#connecting !== null) {
+      // A connect still pending after the bound finishes on its own: it sees `#closed` and closes its connection.
+      let timer: NodeJS.Timeout | undefined;
+      const bound = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, CLOSE_WAIT_MS);
+      });
+      try {
+        await Promise.race([this.#connecting.catch(() => undefined), bound]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     const model = this.#model;
     this.#model = null;
     this.#publisher = null;
@@ -142,8 +173,8 @@ export class Broker {
 
   async #connectOnce(): Promise<void> {
     const connect = this.#options.connect ?? ((url: string, socketOptions: object) => amqpConnect(url, socketOptions));
-    const model = await connect(this.#options.url, {
-      heartbeat: HEARTBEAT_S,
+    const model = await connect(withHeartbeat(this.#options.url), {
+      timeout: CONNECT_TIMEOUT_MS,
       clientProperties: { connection_name: this.#options.connectionName },
     });
     let lost = false;

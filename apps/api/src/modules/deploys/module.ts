@@ -1,14 +1,17 @@
 // Deploy marks (BUSINESS_LOGIC 10, API.md `POST /deploys`): CI with an API token `deploys:write`, or a person from the service page (K5).
 import { Controller, Inject, Module } from '@nestjs/common';
-import { type Deploy, deploysCreate } from '@dozor/contracts/deploys';
+import { FIRST_INCIDENT_WINDOW_S, type Deploy, type ServiceDeploy, type ServiceMetrics, deploysCreate, deploysList, servicesMetrics } from '@dozor/contracts/deploys';
 import { isUuid } from '@dozor/database/client';
+import { objectView } from '@dozor/core/config';
 import { loadServiceEnvIds } from '@dozor/database/models/core';
 import type { z } from 'zod';
-import { ApiError, Ctx, FoundationError, Route, type RequestContext } from '../../app/index.ts';
+import { ApiError, Ctx, decodeCursor, FoundationError, keysetQuery, type Page, Route, toPage, type RequestContext, viewScope } from '../../app/index.ts';
 import { decideDeploy, deployCaller, refusal, seesService, stampedBy } from './access.ts';
 import { REALTIME, type Realtime } from '../ws/publisher.ts';
 import { loadTokenAccess } from '../tokens/access.ts';
+import { FIRST_INCIDENTS_SQL, firstIncidentsOf } from './list.ts';
 import { linkIncidentsTo } from './link.ts';
+import { RANGES, readMetrics } from './metrics.ts';
 import { type DeployRecord, deployModels, type Tenant } from './models.ts';
 
 export function deployAnswer(row: DeployRecord): z.input<typeof Deploy> {
@@ -37,9 +40,74 @@ async function findService(tenant: Tenant, ref: string): Promise<string | null> 
   return row?.id ?? null;
 }
 
+/**
+ * The service of a service screen and the environments of it the caller may read (Q-51): a limited member gets the service only when
+ * one of its environments is in their scope (`objectView`), else it is a 404 like a missing one, and only data of those environments.
+ * `envIds` is null for a caller of every environment.
+ */
+async function readableService(ctx: RequestContext<typeof deploysList> | RequestContext<typeof servicesMetrics>, tenant: Tenant, serviceId: string): Promise<{ serviceEnvIds: readonly string[]; envIds: readonly string[] | null }> {
+  const member = ctx.member;
+  if (member === null) throw new ApiError('forbidden', 'not allowed');
+  const companyEnvIds = (await tenant.models.Environment.findAll({ attributes: ['id'], transaction: tenant.transaction })).map((row) => row.id);
+  const envIds = viewScope(member, 'services.view', companyEnvIds);
+  const service = await tenant.models.Service.findOne({ where: { id: serviceId }, attributes: ['id'], transaction: tenant.transaction });
+  const serviceEnvIds = service === null ? [] : await loadServiceEnvIds(tenant, serviceId, 'none');
+  const view = objectView({ role: member.role, envScope: member.envScope }, { kind: 'service', envIds: serviceEnvIds }, companyEnvIds);
+  if (service === null || !view.visible) throw new ApiError('not_found', 'no such service');
+  return { serviceEnvIds, envIds };
+}
+
 @Controller()
 class DeploysController {
   constructor(@Inject(REALTIME) private readonly realtime: Realtime) {}
+
+  @Route(deploysList)
+  async list(@Ctx() ctx: RequestContext<typeof deploysList>): Promise<Page<z.input<typeof ServiceDeploy>>> {
+    const tenant = ctx.tenant;
+    if (tenant === null) throw new FoundationError('deploys.list runs in a company');
+    const models = deployModels(tenant);
+    const serviceId = ctx.params.id.toLowerCase();
+    const { envIds } = await readableService(ctx, tenant, serviceId);
+    const asked = ctx.query.env?.toLowerCase();
+    // An environment outside the scope of a limited member does not exist for them.
+    if (asked !== undefined && envIds !== null && !envIds.includes(asked)) throw new ApiError('not_found', 'no such environment', { field: 'query.env' });
+    const scope = asked !== undefined ? [asked] : envIds;
+    const page = keysetQuery(decodeCursor(ctx.query.cursor), ctx.query.limit);
+    const rows = await models.Deploy.findAll({
+      where: page.where({ serviceId, ...(scope === null ? {} : { envId: [...scope] }) }),
+      order: page.order,
+      limit: page.limit,
+      attributes: ['id', 'envId', 'serviceId', 'version', 'deployedBy', 'source', 'at'],
+      transaction: tenant.transaction,
+    });
+    const shown = rows.slice(0, ctx.query.limit);
+    // One statement for the first incident of every deploy of the page.
+    const first: ReadonlyMap<string, { title: string; after_s: number }> = shown.length === 0 ? new Map() : firstIncidentsOf(await tenant.query(FIRST_INCIDENTS_SQL, [tenant.orgId, shown.map((row) => row.id), FIRST_INCIDENT_WINDOW_S]));
+    return toPage(rows, ctx.query.limit, (row) => ({ at: row.at, id: row.id }), (row) => ({ ...deployAnswer(row), message: null, first_incident: first.get(row.id) ?? null }));
+  }
+
+  @Route(servicesMetrics)
+  async metrics(@Ctx() ctx: RequestContext<typeof servicesMetrics>): Promise<z.input<typeof ServiceMetrics>> {
+    const tenant = ctx.tenant;
+    if (tenant === null) throw new FoundationError('services.metrics runs in a company');
+    const models = deployModels(tenant);
+    const serviceId = ctx.params.id.toLowerCase();
+    const { serviceEnvIds, envIds } = await readableService(ctx, tenant, serviceId);
+    const readable = envIds === null ? serviceEnvIds : serviceEnvIds.filter((id) => envIds.includes(id));
+    const asked = ctx.query.env?.toLowerCase();
+    if (asked !== undefined && !readable.includes(asked)) throw new ApiError('not_found', 'no such environment', { field: 'query.env' });
+    const read = asked === undefined ? readable : [asked];
+    const empty = { source: null, points: [], summary: { rps: null, rps_prev: null, p95_ms: null, err_pct: null, err_pct_after_deploy: null, sql_p95_ms: null }, routes: [] };
+    if (read.length === 0) return empty;
+    const since = new Date(ctx.now.getTime() - RANGES[ctx.query.range].windowMs);
+    const latest = await models.Deploy.findOne({
+      where: { serviceId, envId: [...read], at: { [Symbol.for('gte')]: since } },
+      attributes: ['id', 'envId', 'serviceId', 'version', 'deployedBy', 'source', 'at'],
+      order: [['at', 'DESC'], ['id', 'DESC']],
+      transaction: tenant.transaction,
+    });
+    return readMetrics(tenant, { serviceId, envIds: read, range: ctx.query.range, now: ctx.now, lastDeployAt: latest?.at ?? null });
+  }
 
   @Route(deploysCreate)
   async create(@Ctx() ctx: RequestContext<typeof deploysCreate>): Promise<z.input<typeof Deploy>> {
@@ -69,11 +137,13 @@ class DeploysController {
     if (decision !== 'allowed') throw refusal(decision);
 
     let deployedBy = ctx.body.deployed_by;
+    if (caller.kind === 'token' && deployedBy === undefined) throw new ApiError('validation_failed', 'a CI job says who deployed', { field: 'body.deployed_by' });
     if (caller.kind === 'member') {
       const user = await tenant.models.User.findOne({ where: { id: caller.userId }, attributes: ['name', 'email'], transaction });
       if (user === null) throw new FoundationError('the member has no visible account');
       deployedBy = stampedBy({ name: user.name ?? null, email: user.email });
     }
+    if (deployedBy === undefined) throw new FoundationError('no one to stamp as the deployer');
     const source = caller.kind === 'member' ? 'manual' : 'ci';
     const created = await models.Deploy.create({ orgId: tenant.orgId, envId, serviceId, version: ctx.body.version, deployedBy, source }, { transaction });
     // `at` is the time of the database; read the row back rather than trusting what the insert returned.

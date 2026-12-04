@@ -6147,7 +6147,8 @@
       "acceptance": [
         "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)",
         "tests with malformed and mixed-case messages",
-        "WebSocket upgrades use the same trusted-proxy address rule as HTTP (TRUSTED_PROXIES of T-146) for limits and logs"
+        "WebSocket upgrades use the same trusted-proxy address rule as HTTP (TRUSTED_PROXIES of T-146) for limits and logs",
+        "the WS upgrade (ws/gateway.ts) keys its address limit by the forwarded address behind TRUSTED_PROXIES, like HTTP (addressKey), not by the socket address (T-146 review)"
       ]
     },
     {
@@ -6158,14 +6159,16 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-146"
+        "T-146",
+        "T-152"
       ],
       "owns": [
         "packages/crypto/src/**",
         "apps/api/src/app/pipeline.ts",
         "apps/api/src/app/support.test.ts",
         "apps/api/src/app/README.md",
-        "apps/api/.env.example"
+        "apps/api/.env.example",
+        "apps/api/src/app/config.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -6173,7 +6176,9 @@
         "an old SHA-256 row still matches for 24h",
         "tests",
         "README env list (CALLER_MAX_IN_FLIGHT, RATE_LIMIT_*, TRUSTED_PROXIES, DATABASE_CA_FILE) and the per-process note",
-        "pipeline.ts:278-279: finish(true) never returns false since T-146; remove the dead commits.discard() branch and its comment; README mentions InFlightGate, ApiErrorFilter, that the guard authenticates before the gate refuses, and drops the proxy-trust gap (T-146 review)"
+        "pipeline.ts:278-279: finish(true) never returns false since T-146; remove the dead commits.discard() branch and its comment; README mentions InFlightGate, ApiErrorFilter, that the guard authenticates before the gate refuses, and drops the proxy-trust gap (T-146 review)",
+        "pipeline.ts: remove the dead finish(true) branch and its stale comment (T-146 review round 2)",
+        "at start, log a warning when the API apparently runs behind a proxy (X-Forwarded-For seen or config hint) without TRUSTED_PROXIES: all anonymous clients then share one in-flight bucket of the proxy address; also in the README deployment notes"
       ],
       "evidence": [],
       "review": null,

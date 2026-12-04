@@ -77,9 +77,15 @@ export function actionErrorText(t: TeamT, error: unknown): string {
   return isApiError(error, 'forbidden') ? t('actionForbidden') : t('actionFailed');
 }
 
-/** The answer was lost or unreadable: the action may have happened. Only the client's own flag says so: an unreadable non-2xx answer is a definite refusal. */
+/**
+ * The outcome is unknown, "not done" would be a guess: the client's own flag (a lost or unreadable answer, a network or timeout error of an
+ * unsafe request), a 5xx, a 408, a request still running on the server. An unreadable 4xx is a definite refusal.
+ */
 export function mayHaveBeenApplied(error: unknown): boolean {
-  return isApiError(error) && error.mayHaveBeenApplied;
+  if (isApiError(error)) return error.mayHaveBeenApplied || error.status >= 500 || error.status === 408 || error.code === 'idempotency_in_progress';
+  // NetworkError and TimeoutError are not exported by the app barrel: recognised by name, the flag is the client's own
+  const transport = error instanceof Error && (error.name === 'NetworkError' || error.name === 'TimeoutError');
+  return transport && 'mayHaveBeenApplied' in error && error.mayHaveBeenApplied === true;
 }
 
 /** `maybe`: what to say when the outcome is unknown (the default asks to check the list). */

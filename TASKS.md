@@ -119,7 +119,7 @@
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |
 | T-055 | API incidents | backend | T-025, T-012, T-051, T-147 | ⬜ TODO |  |  |
-| T-056 | WebSocket gateway | backend | T-151 | 🔍 IN_REVIEW | security fixes bc60139: ws 63/63 x2, tsc and eslint clean; security round 2 requested |  |
+| T-056 | WebSocket gateway | backend | T-151 | 🔍 IN_REVIEW | security round 2 ACCEPT (a208ea289d2633cc1), ws 63/63 x3; L1-L4 follow-ups in progress; merge after T-151 |  |
 | T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged; on main 28 web files, 628 tests, tsc clean, production build ok |  |
 | T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | ⬜ TODO |  |  |
 

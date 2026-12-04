@@ -1710,7 +1710,8 @@
         "a message redelivered or delivered twice does not run a check or write a result twice",
         "heartbeat evaluation: all event fields and sinceMs from one snapshot of the log; a throw is caught per check and becomes visible (no_data or an own alert), never a silent outage; dueFireMs null without an open run is a configuration error",
         "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072",
-        "the screens of T-038 (built against a fake) work against the real endpoints"
+        "the screens of T-038 (built against a fake) work against the real endpoints",
+        "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)"
       ],
       "evidence": [],
       "review": null,
@@ -2155,7 +2156,8 @@
       ],
       "evidence": [
         "ca3d6cb+8d22bed on T-025 base; api lint/typecheck green; ws 53/53 (x4); check-diff OK 14 files vs T-025 branch; security review running",
-        "security fixes bc60139: ws 63/63 x2, tsc and eslint clean; security round 2 requested"
+        "security fixes bc60139: ws 63/63 x2, tsc and eslint clean; security round 2 requested",
+        "security round 2 ACCEPT (a208ea289d2633cc1), ws 63/63 x3; L1-L4 follow-ups in progress; merge after T-151"
       ],
       "review": null,
       "blockers": [],

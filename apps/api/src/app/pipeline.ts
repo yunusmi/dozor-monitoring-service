@@ -32,7 +32,7 @@ import { IdempotentCall, type IdempotencyOwner, notRepeatable, readIdempotencyKe
 import { ContractPipe, parseQuery, type RawInput, type ValidInput } from './input.ts';
 import { DEFAULT_BODY_LIMITS, readJsonBody } from './json-body.ts';
 import type { Logger } from './logger.ts';
-import { Detached, type Finish, type FirstStep, type Hold, probeInSteps, ProbeSlots } from './probe-steps.ts';
+import { Detached, type Finish, type FirstStep, type Hold, probeInSteps, type ProbeSlots } from './probe-steps.ts';
 import { PublicScopes } from './public-scopes.ts';
 import { stateOf } from './request-state.ts';
 import type { RouteDefinition } from './route.ts';

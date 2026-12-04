@@ -132,19 +132,29 @@ export class ProbeSlots {
     return this.#kinds.get(name)?.running ?? 0;
   }
 
-  acquire(caps: ProbeCaps, orgId: string, caller: string): Lease {
+  /**
+   * Refuses (429) exactly when `acquire` would now, without taking a slot: a handler asks it before work that is not undone by a
+   * rollback (an in-memory cooldown). The slot itself is taken at the end of step 1; another request may take it in between.
+   */
+  check(caps: ProbeCaps, orgId: string, caller: string): void {
+    this.#free(caps, orgId, caller);
+  }
+
+  #free(caps: ProbeCaps, orgId: string, caller: string): KindState {
     validCaps(caps);
     if (orgId.length === 0 || caller.length === 0) throw new FoundationError('a probe slot needs a company and a caller');
-    let state = this.#kinds.get(caps.name);
-    if (state === undefined) {
-      state = { running: 0, byCompany: new Map(), byCaller: new Map() };
-      this.#kinds.set(caps.name, state);
-    }
-    const mine = state.byCaller.get(caller) ?? 0;
-    if (mine >= caps.perCaller) throw busy(caps, 'a network check of yours is running, try again when it ends');
+    const state = this.#kinds.get(caps.name) ?? { running: 0, byCompany: new Map<string, number>(), byCaller: new Map<string, number>() };
+    if ((state.byCaller.get(caller) ?? 0) >= caps.perCaller) throw busy(caps, 'a network check of yours is running, try again when it ends');
     if (state.running >= caps.perProcess) throw busy(caps, 'too many network checks are running, try again later');
+    if ((state.byCompany.get(orgId) ?? 0) >= caps.perCompany) throw busy(caps, 'a network check of the company is running, try again in a moment');
+    return state;
+  }
+
+  acquire(caps: ProbeCaps, orgId: string, caller: string): Lease {
+    const state = this.#free(caps, orgId, caller);
+    this.#kinds.set(caps.name, state);
+    const mine = state.byCaller.get(caller) ?? 0;
     const company = state.byCompany.get(orgId) ?? 0;
-    if (company >= caps.perCompany) throw busy(caps, 'a network check of the company is running, try again in a moment');
     state.running += 1;
     state.byCompany.set(orgId, company + 1);
     state.byCaller.set(caller, mine + 1);

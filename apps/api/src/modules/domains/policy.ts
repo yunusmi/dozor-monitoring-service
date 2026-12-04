@@ -1,5 +1,5 @@
 // How often a domain may be looked at, and what a look changes. Not in the spec: every value is a parameter here, reported in T-086.
-import { FoundationError } from '../../app/index.ts';
+import { FoundationError, type ProbeCaps } from '../../app/index.ts';
 import type { StoredDomain } from './store.ts';
 import type { VerifyOutcome } from './verifier.ts';
 
@@ -11,7 +11,7 @@ export interface VerifyPolicy {
    * `unreachable` never changes the state: a DNS or network failure is not an answer of the owner.
    */
   readonly onProofGone: 'revoke' | 'keep';
-  /** Look-ups running at once in one API process (each holds a database connection and a row lock while it runs, gate.ts). */
+  /** Look-ups running at once in one API process (the caps of the probe, VERIFY_CAPS; since T-202 no connection is held meanwhile). */
   readonly probesAtOnce: number;
   /** Look-ups of one company running at once in one process. */
   readonly probesAtOncePerCompany: number;
@@ -30,6 +30,21 @@ export const VERIFY_POLICY: VerifyPolicy = Object.freeze({
 
 /** The look-up itself (verifier.ts). PLACEHOLDER: `denyCidrs` are the public addresses of Dozor itself, an operator setting (Q-24). */
 export const PROBE_SETTINGS = Object.freeze({ timeoutMs: 5_000, denyCidrs: Object.freeze<string[]>([]) });
+
+/** What the caps add to the time-out of the verifier before they abort a look-up that did not end by itself. */
+const CAPS_GRACE_MS = 1_000;
+
+/**
+ * The caps of a look-up outside the transaction of its request (app/probe-steps.ts, T-202). The numbers are those of VERIFY_POLICY
+ * (T-086, PLACEHOLDER); one look-up per caller at once is INTERIM like the per-company cap of test runs (Q-87, open).
+ */
+export const VERIFY_CAPS: ProbeCaps = Object.freeze({
+  name: 'domains.verify',
+  perProcess: VERIFY_POLICY.probesAtOnce,
+  perCompany: VERIFY_POLICY.probesAtOncePerCompany,
+  perCaller: 1,
+  timeoutMs: PROBE_SETTINGS.timeoutMs + CAPS_GRACE_MS,
+});
 
 function validTime(date: Date, what: string): number {
   const ms = date instanceof Date ? date.getTime() : Number.NaN;

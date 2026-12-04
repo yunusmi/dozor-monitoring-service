@@ -1,0 +1,5 @@
+/* A QR code is ALWAYS dark modules on a light ground, whatever the theme: many scanners do not read an inverted code. The colours are
+   part of the code's meaning, not of the theme, so they are literal (fill attributes in QrCode.tsx) and the box takes no theme colour. */
+.dz-qr { display: block; max-width: 100%; height: auto; border-radius: var(--radius-md); }
+/* Windows high contrast must not repaint the modules either. */
+@media (forced-colors: active) { .dz-qr { forced-color-adjust: none; } }

@@ -34,7 +34,11 @@ import { INTERIM_MANUAL_PARAMS, type Query, windows, writeChange } from './escal
 import { gapAfterStepZero } from './policy.ts';
 import { INCIDENT_COLUMNS, toIncident } from './rows.ts';
 
-/** At most this many absorbed incidents are released with one resolve; more are left to the timer (it releases them within 60 s). */
+/**
+ * At most this many absorbed incidents are released with one resolve (a warning names the root). The rest stay absorbed into a resolved
+ * root: a triggered one with a timer is released by the escalation timer within its recheck (60 s); an acknowledged one, or a labelled
+ * one whose escalate_at is null, is not picked up by the timer and stays absorbed until a repeat or a failing round of its check.
+ */
 export const MAX_RELEASED = 1000;
 
 export interface ReleaseInput {
@@ -94,19 +98,22 @@ export interface Released {
 /**
  * The incidents absorbed into `rootId` that are still open, locked FOR NO KEY UPDATE in id order (waiting, never skipping), each
  * released by core's rule with its events and outbox rows. Returns those released; the caller audits and publishes them.
+ * Only those in the environment of the root (`rootEnvId`): the engine absorbs only within one environment, and a row that says
+ * otherwise must not let a caller who may change the root (and maybe nothing else) release, audit and publish an incident elsewhere.
  */
 export async function releaseAbsorbed(
   query: Query,
   orgId: string,
   rootId: string,
+  rootEnvId: string,
   now: number,
   newId: () => string,
   warn: (event: string, fields: Readonly<Record<string, unknown>>) => void,
 ): Promise<Released[]> {
   const rows = await query(
     `SELECT ${INCIDENT_COLUMNS}, escalation_policy_snapshot, policy_id FROM incidents
-      WHERE org_id = $1 AND grouped_into = $2 AND status <> 'resolved' ORDER BY id LIMIT $3 FOR NO KEY UPDATE`,
-    [orgId, rootId, MAX_RELEASED + 1],
+      WHERE org_id = $1 AND grouped_into = $2 AND env_id = $3 AND status <> 'resolved' ORDER BY id LIMIT $4 FOR NO KEY UPDATE`,
+    [orgId, rootId, rootEnvId, MAX_RELEASED + 1],
   );
   if (rows.length > MAX_RELEASED) warn('incident.release_overflow', { orgId, incidentId: rootId, max: MAX_RELEASED });
   const open = rows.slice(0, MAX_RELEASED);

@@ -148,7 +148,7 @@ const UUID = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 
 /**
  * The schema the notifier reads an incident message with: a copy of IncidentNotifySchema of apps/worker/src/notifier/core/payload.ts
- * (the API cannot import the worker; rows.test.ts pins it). Every outbox row of this module is built through it, so a payload the
+ * (the API cannot import the worker; open.test.ts checks what it accepts and refuses; keeping it equal to the worker's is T-240). Every outbox row of this module is built through it, so a payload the
  * notifier would refuse as a defect of its writer is refused here, before COMMIT. `admins` is written by the escalation timer only.
  */
 export const IncidentNotifySchema = z.strictObject({

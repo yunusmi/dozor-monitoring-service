@@ -40,14 +40,24 @@ Not built here: `/snooze`, `/status-page`, `/postmortem/draft` (see "Not done").
   RELEASED, not resolved: core says it speaks again when its root stops carrying the alarm, closing included, and its own check still
   decides when it closes. Core's release: grouped_into and escalation_waits cleared with a `released` note; one never told gets its
   step 0 (`first_notice`, step-0 audience) and its timer from its own copy; a muted one (label or window) stays absorbed for the timer.
+  Only absorbed incidents in the environment of the root are touched (the engine absorbs within one environment; a row that says
+  otherwise is left alone, so a caller limited to the root's environment never releases one elsewhere).
   Lock order: company KEY SHARE, the root FOR NO KEY UPDATE, then the absorbed incidents FOR NO KEY UPDATE in id order (at most 1000
-  per resolve, more are left to the timer, warned). Each released incident is audited and published (`incident.updated`).
+  per resolve, warned; the rest stay absorbed: a triggered one with a timer is released by the escalation timer within 60 s, an
+  acknowledged one or a labelled one with escalate_at null only by a repeat or a failing round of its check). Each released incident
+  is audited and published (`incident.updated`).
+  Dormant deadlock: under Q-31 `group_first_absorb_own` the API locks the root, then its children, while the engine applies the child
+  and the root of a group in id order. Postgres aborts one side; for the API that is a 409 and a retry with the same Idempotency-Key
+  runs again. It cannot happen under today's `own_first`, which never absorbs.
 - **Manual creation (`open.ts`).** An opening of the engine with the same rows (`open.test.ts` pins them against core decideRound
-  and the worker's statements): the company row FOR NO KEY UPDATE first, number max + 1 under it; the bound policy copied (Q-56) or the
+  and the worker's statements): number max + 1 under the company row FOR NO KEY UPDATE; the bound policy copied (Q-56) or the
   admins copy (`policy.ts`, the worker's policy.ts rebuilt, `policy.test.ts` repeats its cases); events `opened` (actor: the person
   or the token, `manual: true`) and `notified`; one outbox row of the step-0 audience built through a copy of the notifier's
   IncidentNotifySchema; escalate_at = now + the wait after step 0. Kind `check` without root_check_id and opened_round_at (the
-  table has no manual kind), no alert row, so no round closes it and it is never grouped into a dependency incident. Refusals in the
+  table has no manual kind), no alert row, so no round closes it and it is never grouped into a dependency incident. It HAS a
+  root_service_id, so it becomes a grouping root for alerts of the services that depend on its service, and it never closes on its
+  own: only a person's resolve ends it (listed under Q-107). The company row FOR NO KEY UPDATE is taken after the checks (environment
+  and service KEY SHARE, token SHARE), so a refused caller never makes the engine's openings wait. Refusals in the
   order of POST /deploys: a service not seen 404, an environment outside a limited scope env_scope_denied, a missing environment
   validation_failed, an archived one invalid_state, an environment not of the service validation_failed, then core canChange /
   tokenCanChange (`incidents.create`, flow `create`). The title is audited by its length only.

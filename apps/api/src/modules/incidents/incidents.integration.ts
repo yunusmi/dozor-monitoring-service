@@ -597,6 +597,11 @@ describe('POST /incidents: a manual opening is an opening of the engine (T-233)'
     const dev = await create({ env_id: devEnv }, { user: devOnly });
     expect(dev.status, JSON.stringify(dev.body)).toBe(201);
     expect((await create({ env_id: devEnv, service_id: null }, { user: devOnly })).status).toBe(201);
+    // A service that lives only outside the caller's environments is answered as one that does not exist, never env_scope_denied.
+    const prodOnly = await call('/services', { method: 'POST', body: { name: `prod-only-${Date.now()}`, type: 'http', envs: [{ env_id: a.envId, base_url: 'https://p.example.com', enabled: true }] } });
+    expect(prodOnly.status, JSON.stringify(prodOnly.body)).toBe(201);
+    const hidden = await create({ env_id: devEnv, service_id: prodOnly.body['id'] }, { user: devOnly });
+    expect([hidden.status, hidden.body.error?.code, hidden.body.error?.field]).toEqual([404, 'not_found', 'body.service_id']);
     expect((await eventRows(String(dev.body['id']))).find((e) => e['type'] === 'opened')?.['actor_id']).toBe(devOnly.userId);
   });
 });
@@ -674,7 +679,7 @@ describe('API tokens and action tokens on the incident routes (T-233)', () => {
 
 describe('resolving a root incident: its absorbed incidents are released, not resolved (T-233)', () => {
   /** An incident absorbed into `root` (Q-31 absorb_own), as the engine leaves it. */
-  async function absorbed(root: string, o: { told?: boolean; maintenance?: boolean; status?: string } = {}): Promise<string> {
+  async function absorbed(root: string, o: { told?: boolean; maintenance?: boolean; status?: string; env?: string } = {}): Promise<string> {
     const id = uuidv7();
     const told = o.told ?? true;
     await q(
@@ -685,7 +690,7 @@ describe('resolving a root incident: its absorbed incidents are released, not re
       [
         a.orgId,
         id,
-        a.envId,
+        o.env ?? a.envId,
         uuidv7(),
         serviceId,
         o.status ?? 'triggered',
@@ -708,6 +713,8 @@ describe('resolving a root incident: its absorbed incidents are released, not re
     const never = await absorbed(root, { told: false });
     const labelled = await absorbed(root, { told: false, maintenance: true });
     const closed = await absorbed(root, { status: 'resolved' });
+    // A row the engine never writes: absorbed across environments. It must stay untouched.
+    const elsewhere = await absorbed(root, { env: devEnv });
     const resolved = await call(`/incidents/${root}/resolve`, { method: 'POST' });
     expect(resolved.status, JSON.stringify(resolved.body)).toBe(200);
     expect(resolved.body['status']).toBe('resolved');
@@ -724,10 +731,34 @@ describe('resolving a root incident: its absorbed incidents are released, not re
     expect(await outbox(never)).toEqual([{ v: 1, source: 'incident', incidentId: never, envId: a.envId, severity: 'critical', reason: 'first_notice', audience: 'step0' }]);
     expect(await rowOf(labelled)).toMatchObject({ grouped_into: root, maintenance: true });
     expect(await rowOf(closed)).toMatchObject({ grouped_into: root, status: 'resolved' });
+    expect(await rowOf(elsewhere)).toMatchObject({ grouped_into: root, status: 'triggered', escalation_waits: 'grouped' });
+    expect(await eventRows(elsewhere)).toEqual([]);
+    expect(await auditOf(elsewhere)).toEqual([]);
     expect((await auditOf(told)).map((r) => r.action)).toEqual(['incidents.resolve']);
     // A repeat resolves nothing and releases nothing more.
     expect((await call(`/incidents/${root}/resolve`, { method: 'POST' })).status).toBe(200);
     expect(await eventRows(told)).toHaveLength(1);
+  });
+
+  it('one muted by a maintenance window over its service stays absorbed on a root resolve (core: a muted incident is not released)', async () => {
+    const root = await newIncident();
+    const child = await absorbed(root);
+    const windowId = uuidv7();
+    await q(
+      `INSERT INTO maintenance_windows (org_id, id, title, starts_at, ends_at, service_ids, message, suppress_alerts)
+       VALUES ($1, $2, 'Upgrade', now() - interval '1 minute', now() + interval '1 hour', $3, '', true)`,
+      [a.orgId, windowId, [serviceId]],
+    );
+    try {
+      const answer = await call(`/incidents/${root}/resolve`, { method: 'POST' });
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+      expect(await rowOf(root)).toMatchObject({ status: 'resolved' });
+      expect(await rowOf(child)).toMatchObject({ grouped_into: root, status: 'triggered', escalation_waits: 'grouped' });
+      expect(await eventRows(child)).toEqual([]);
+      expect(await outbox(child)).toEqual([]);
+    } finally {
+      await q('DELETE FROM maintenance_windows WHERE org_id = $1 AND id = $2', [a.orgId, windowId]);
+    }
   });
 
   it('lock order: the root, then its absorbed incidents; a held child makes the resolve wait, it then commits both', async () => {

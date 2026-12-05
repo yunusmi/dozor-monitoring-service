@@ -100,7 +100,7 @@ export class IncidentsController {
     const tenant = tenantOf(ctx);
     return this.transition(ctx, 'incidents.resolve', async (q, orgId, incident, actor, now) => {
       const outcome = await applyResolve(q, orgId, incident, actor.eventActorId, now, uuidv7);
-      if (outcome.kind === 'changed') await this.releaseChildren(ctx, tenant, incident.id, now);
+      if (outcome.kind === 'changed') await this.releaseChildren(ctx, tenant, incident.id, incident.envId, now);
       return outcome;
     });
   }
@@ -109,14 +109,17 @@ export class IncidentsController {
   async create(@Ctx() ctx: RequestContext<typeof incidentsCreate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const { orgId, query } = tenant;
-    // The company row first, FOR NO KEY UPDATE: the number is max + 1 under it, as the engine takes it (DECISIONS 2026-12-05).
-    if (!(await serialiseOpenings(query, orgId))) throw new ApiError('not_found', 'no such company');
     const envIds = await companyEnvIds(tenant);
     assertScopeAlive(ctx, envIds);
     const envId = ctx.body.env_id.toLowerCase();
     const serviceId = ctx.body.service_id === null ? null : ctx.body.service_id.toLowerCase();
+    // The environment and the service KEY SHARE, the token and its creator SHARE: they stay as checked until COMMIT.
     const place = await readNewPlace(query, orgId, envId, serviceId);
     const actorId = await assertMayCreate(ctx, place, envIds);
+    // Only then the company row FOR NO KEY UPDATE, so a refused caller never makes the openings of the engine wait; the number is
+    // max + 1 under it, as the engine takes it (DECISIONS 2026-12-05). No writer holds this lock and then wants one of the rows above
+    // in a mode KEY SHARE / SHARE refuses: environment and dependency writers take NO KEY UPDATE on them, deletions do not take it.
+    if (!(await serialiseOpenings(query, orgId))) throw new ApiError('not_found', 'no such company');
     const id = uuidv7();
     const opened = await openManual({
       query,
@@ -235,8 +238,8 @@ export class IncidentsController {
   // ---- helpers ------------------------------------------------------------------------------------------------------------
 
   /** Releases the incidents absorbed into a root this request resolved; each one is audited and published after COMMIT. */
-  private async releaseChildren(ctx: RequestContext<typeof incidentsResolve>, tenant: Tenant, rootId: string, now: number): Promise<void> {
-    const released = await releaseAbsorbed(tenant.query, tenant.orgId, rootId, now, uuidv7, (event, fields) => this.logger.warn(event, fields));
+  private async releaseChildren(ctx: RequestContext<typeof incidentsResolve>, tenant: Tenant, rootId: string, rootEnvId: string, now: number): Promise<void> {
+    const released = await releaseAbsorbed(tenant.query, tenant.orgId, rootId, rootEnvId, now, uuidv7, (event, fields) => this.logger.warn(event, fields));
     for (const child of released) {
       const row = await readIncident(tenant.query, tenant.orgId, child.incidentId);
       if (row === null) throw new FoundationError('a locked incident is still there');

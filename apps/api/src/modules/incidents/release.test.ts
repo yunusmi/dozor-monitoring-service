@@ -195,15 +195,15 @@ describe('releaseAbsorbed', () => {
     return { query, calls };
   }
   const run = (db: ReturnType<typeof scripted>, warnings: unknown[] = []) =>
-    releaseAbsorbed(db.query, ORG, ROOT, T0, () => '0190a1b2-c3d4-7e5f-8a9b-00000000ee01', (event, fields) => warnings.push({ event, ...fields }));
+    releaseAbsorbed(db.query, ORG, ROOT, ENV, T0, () => '0190a1b2-c3d4-7e5f-8a9b-00000000ee01', (event, fields) => warnings.push({ event, ...fields }));
 
-  it('locks the open absorbed incidents of the root in id order, waiting, bounded', async () => {
+  it('locks the open absorbed incidents of the root in its environment only, in id order, waiting, bounded', async () => {
     const db = scripted([]);
     expect(await run(db)).toEqual([]);
     const [lock] = db.calls;
-    expect(lock?.sql).toMatch(/WHERE org_id = \$1 AND grouped_into = \$2 AND status <> 'resolved' ORDER BY id LIMIT \$3 FOR NO KEY UPDATE$/);
+    expect(lock?.sql).toMatch(/WHERE org_id = \$1 AND grouped_into = \$2 AND env_id = \$3 AND status <> 'resolved' ORDER BY id LIMIT \$4 FOR NO KEY UPDATE$/);
     expect(lock?.sql).not.toContain('SKIP LOCKED');
-    expect(lock?.values).toEqual([ORG, ROOT, MAX_RELEASED + 1]);
+    expect(lock?.values).toEqual([ORG, ROOT, ENV, MAX_RELEASED + 1]);
     // Nothing absorbed: nothing else is read.
     expect(db.calls).toHaveLength(1);
   });

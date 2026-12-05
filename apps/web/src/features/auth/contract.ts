@@ -1,9 +1,12 @@
 // The one place of the auth feature that imports @dozor/contracts (see app/api/contracts-boundary.test.ts): the tolerant client
 // schemas and the payload types. Everything else in the feature imports from here and from app/public.
 import {
+  ATTEMPTS_LEFT_HEADER,
   Accepted,
   LoginResponse,
   MfaRequiredResponse,
+  OAuthCallbackResponse,
+  OAuthNext,
   type LoginRequest,
   type MfaRequest,
   type OAUTH_PROVIDERS,
@@ -19,10 +22,17 @@ import { type AcceptInviteRequest } from '@dozor/contracts/orgs';
 /** The output type of a contract schema (zod is not a dependency of the web app: `_output` is the same as `z.infer`). */
 type Out<S extends { readonly _output: unknown }> = S['_output'];
 
+/** The response header with the tries left after a wrong second factor. */
+export { ATTEMPTS_LEFT_HEADER };
+
+/** The strict `next` of an OAuth callback answer (the tolerant client schemas do not enforce its length). */
+export { OAuthNext };
+
 export type AuthProvider = (typeof OAUTH_PROVIDERS)[number];
 
 export const CLIENT_ACCEPTED = toClient(Accepted);
 export const CLIENT_LOGIN = toClient(LoginResponse);
+export const CLIENT_OAUTH_CALLBACK = toClient(OAuthCallbackResponse);
 export const CLIENT_MFA_REQUIRED = toClient(MfaRequiredResponse);
 export const CLIENT_SESSION = toClient(SessionResponse);
 export const CLIENT_ME = toClient(Me);

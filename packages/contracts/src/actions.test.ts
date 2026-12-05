@@ -65,7 +65,7 @@ describe('the action of every descriptor (T-144)', () => {
       'orgs.members.update': 'roles.manage',
       'orgs.members.remove': 'members.manage',
       'orgs.invites.create': 'members.manage',
-      'orgs.leave': 'view',
+      'orgs.leave': 'org.leave',
       'orgs.apiTokens.create': 'tokens.manage',
       'orgs.audit': 'audit.view',
       'orgs.export': 'org.export',

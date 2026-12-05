@@ -37,7 +37,7 @@ export interface GatewayClient extends AgentSocket {
 }
 
 /** The adapter must not read frames of an agent (see the header): its 'message' registration is refused on this client only. */
-export function shieldFromAdapter(client: GatewayClient): void {
+export function shieldFromAdapter(client: Pick<GatewayClient, 'addEventListener'>): void {
   const original = client.addEventListener.bind(client);
   Object.defineProperty(client, 'addEventListener', {
     configurable: true,

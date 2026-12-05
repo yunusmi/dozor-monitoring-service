@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClient, isValidIdempotencyKey, type ApiClientOptions } from './client';
 import { MissingCsrfTokenError, csrfHeaders, readCookie } from './csrf';
 import { keyIsSettled } from './action-key';
+import { attemptsLeftOf } from '../../features/auth/validation';
 import { AbortedError, ApiError, NetworkError, TimeoutError, apiErrorFrom, isApiError, isRetryable } from './errors';
 
 afterEach(() => {
@@ -203,6 +204,53 @@ describe('typed errors', () => {
   it('a network failure is a NetworkError', async () => {
     const { client } = setup(() => { throw new TypeError('Failed to fetch'); });
     await expect(client.request({ path: '/x', parse: identity })).rejects.toBeInstanceOf(NetworkError);
+  });
+});
+
+describe('response headers on ApiError', () => {
+  function withHeaders(status: number, body: unknown, headers: Record<string, string>): Response {
+    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+  }
+
+  it.each([400, 422, 429, 500, 503])('keeps the headers of a %i answer on the error', async (status) => {
+    const { client } = setup(() => withHeaders(status, { error: { code: 'internal', message: 'm' } }, { 'X-Dozor-Attempts-Left': '2', 'X-Other': 'v' }), { newId: () => 'k' });
+    const error = await client.request({ path: '/x', parse: identity }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    const headers = (error as ApiError).headers;
+    expect(headers).toBeInstanceOf(Headers);
+    expect(headers.get('x-dozor-attempts-left')).toBe('2');
+    expect(headers.get('x-other')).toBe('v');
+  });
+
+  it('keeps the headers when the error body is malformed or not JSON', async () => {
+    const { client } = setup(() => new Response('<html>', { status: 502, headers: { 'X-Trace': 't1' } }));
+    const error = await client.request({ path: '/x', parse: identity }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'invalid_response', status: 502 });
+    expect((error as ApiError).headers.get('x-trace')).toBe('t1');
+  });
+
+  it('a network failure has no response: NetworkError carries no headers, and an ApiError built without a response has an empty Headers', async () => {
+    const { client } = setup(() => { throw new TypeError('Failed to fetch'); });
+    const error = await client.request({ path: '/x', parse: identity }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(NetworkError);
+    expect('headers' in (error as NetworkError)).toBe(false);
+    expect(attemptsLeftOf(error)).toBeNull();
+    const bare = apiErrorFrom(500, { error: { code: 'internal', message: 'm' } });
+    expect(bare.headers).toBeInstanceOf(Headers);
+    expect([...bare.headers.keys()]).toEqual([]);
+  });
+
+  it('attemptsLeftOf reads x-dozor-attempts-left from a real client error', async () => {
+    const { client } = setup(() => withHeaders(422, { error: { code: 'invalid_code', message: 'wrong' } }, { 'x-dozor-attempts-left': '3' }));
+    const error = await client.request({ path: '/x', parse: identity }).catch((e: unknown) => e);
+    expect(attemptsLeftOf(error)).toBe(3);
+  });
+
+  it('attemptsLeftOf is null when the server sent no header or another code', async () => {
+    const plain = setup(() => json(422, { error: { code: 'invalid_code', message: 'wrong' } }));
+    expect(attemptsLeftOf(await plain.client.request({ path: '/x', parse: identity }).catch((e: unknown) => e))).toBeNull();
+    const other = setup(() => withHeaders(422, { error: { code: 'validation_failed', message: 'm' } }, { 'x-dozor-attempts-left': '3' }));
+    expect(attemptsLeftOf(await other.client.request({ path: '/x', parse: identity }).catch((e: unknown) => e))).toBeNull();
   });
 });
 

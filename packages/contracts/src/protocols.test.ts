@@ -1,5 +1,6 @@
 // WebSocket, agent protocol, push payloads, and compatibility of responses with older mobile clients.
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { AgentToServer, ServerToAgent } from './agent-protocol/index.ts';
 import { LoginResponse } from './auth/index.ts';
 import { SessionResponse } from './common/index.ts';
@@ -91,6 +92,104 @@ describe('agent protocol', () => {
   it('config.sync has no place for a secret value: an extra value is dropped on parse', () => {
     const parsed = ServerToAgent.parse({ type: 'config.sync', checks: [], secrets_needed: [{ name: 'pw', env_id: null, value: 'leak' }] });
     expect(JSON.stringify(parsed)).not.toContain('leak');
+  });
+});
+
+// The agent's bounded-json parser (apps/agent/src/protocol/bounded-json.ts, mirrored by apps/api/src/modules/agents/bounded-json.ts)
+// refuses a whole server message when a key is not an identifier, is longer than 64 characters, or an object has over 64 keys.
+// This test WALKS the zod schemas of ServerToAgent (zod 4 `_zod.def`): every declared object key is checked, through unions,
+// optional/nullable/default wrappers, pipes, arrays, tuples and record values. Keys of `record` (user data such as headers)
+// are not declared by the schema, so only the record's value schema is walked; the runtime check on emitted samples is
+// hasOnlyIdentifierKeys in the API. An unknown def type is a failure, not a skip, so a new zod construct cannot hide keys.
+const KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const MAX_KEY_LENGTH = 64;
+const MAX_KEYS = 64;
+
+interface Def {
+  type: string;
+  shape?: Record<string, unknown>;
+  element?: unknown;
+  options?: unknown[];
+  innerType?: unknown;
+  in?: unknown;
+  items?: unknown[];
+  valueType?: unknown;
+  getter?: () => unknown;
+}
+const LEAVES = new Set(['string', 'number', 'int', 'boolean', 'literal', 'enum', 'null', 'undefined', 'unknown', 'any', 'never', 'bigint', 'date', 'nan', 'custom', 'template_literal']);
+
+function defOf(schema: unknown): Def {
+  const def = (schema as { _zod?: { def?: Def } })._zod?.def;
+  if (def === undefined) throw new Error('not a zod schema');
+  return def;
+}
+
+function schemaKeyProblems(schema: unknown, path: string, seen: Set<unknown>, visited: { keys: number }): string[] {
+  if (seen.has(schema)) return [];
+  seen.add(schema);
+  const def = defOf(schema);
+  const problems: string[] = [];
+  const walk = (child: unknown, at: string): void => void problems.push(...schemaKeyProblems(child, at, seen, visited));
+  switch (def.type) {
+    case 'object': {
+      const keys = Object.keys(def.shape ?? {});
+      visited.keys += keys.length;
+      if (keys.length > MAX_KEYS) problems.push(`${path}: ${keys.length} keys`);
+      for (const key of keys) {
+        if (key.length > MAX_KEY_LENGTH || !KEY_PATTERN.test(key) || key === '__proto__') problems.push(`${path}.${key}: not an identifier of at most ${MAX_KEY_LENGTH}`);
+        walk(def.shape?.[key], `${path}.${key}`);
+      }
+      return problems;
+    }
+    case 'array':
+      walk(def.element, `${path}[]`);
+      return problems;
+    case 'union':
+      (def.options ?? []).forEach((option, index) => walk(option, `${path}|${index}`));
+      return problems;
+    case 'optional':
+    case 'nullable':
+    case 'default':
+    case 'prefault':
+    case 'nonoptional':
+    case 'readonly':
+    case 'catch':
+      walk(def.innerType, path);
+      return problems;
+    case 'pipe':
+      walk(def.in, path);
+      return problems;
+    case 'tuple':
+      (def.items ?? []).forEach((item, index) => walk(item, `${path}[${index}]`));
+      return problems;
+    case 'record':
+      walk(def.valueType, `${path}{}`);
+      return problems;
+    case 'lazy':
+      walk(def.getter?.(), path);
+      return problems;
+    default:
+      if (!LEAVES.has(def.type)) problems.push(`${path}: unhandled zod type "${def.type}"`);
+      return problems;
+  }
+}
+
+describe('server -> agent messages stay inside what the agent bounded parser accepts', () => {
+  it('every key of every ServerToAgent shape is an identifier of at most 64 characters, at most 64 keys per object', () => {
+    const visited = { keys: 0 };
+    expect(schemaKeyProblems(ServerToAgent, 'ServerToAgent', new Set(), visited)).toEqual([]);
+    // the walk really went deep: a walker that stops at the union would pass vacuously
+    expect(visited.keys).toBeGreaterThan(30);
+  });
+  it('the walker fails on a deliberately bad sample (a non-identifier key, a long key, too many keys, an unknown construct)', () => {
+    const probe = (schema: unknown): string[] => schemaKeyProblems(schema, 'S', new Set(), { keys: 0 });
+    expect(probe(z.object({ 'bad-key': z.string() }))).toHaveLength(1);
+    expect(probe(z.object({ '1abc': z.string() }))).toHaveLength(1);
+    expect(probe(z.object({ ['k'.repeat(65)]: z.string() }))).toHaveLength(1);
+    expect(probe(z.object(Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`k${i}`, z.string()]))))).toHaveLength(1);
+    expect(probe(z.object({ ok: z.array(z.union([z.object({ 'a b': z.int() }).nullable(), z.string()])) }))).toHaveLength(1);
+    expect(probe(z.object({ ok: z.string(), fine_key_1: z.int() }))).toEqual([]);
+    expect(probe(z.promise(z.string()))).toHaveLength(1);
   });
 });
 

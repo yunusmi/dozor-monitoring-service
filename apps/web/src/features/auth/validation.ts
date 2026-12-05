@@ -1,4 +1,5 @@
 import { isAbort, isApiError, keyIsSettled, type ApiError } from '../../app/public';
+import { ATTEMPTS_LEFT_HEADER } from './contract';
 import type { AuthMessageKey } from './messages';
 
 /** Email pattern from product README ("Формы и валидация"). */
@@ -297,4 +298,20 @@ export function clearPendingSignupPassword(): void {
 export function readTokenOnce(searchStr: string): string | null {
   const raw = new URLSearchParams(searchStr).get('token');
   return raw !== null && raw.trim() !== '' ? raw.trim() : null;
+}
+
+/** The most tries a person can be told about; anything larger is not a counter of this server. */
+const ATTEMPTS_LEFT_MAX = 20;
+
+/**
+ * The tries left after a wrong second factor: the `x-dozor-attempts-left` header of the 400 `invalid_code` answer, read from the
+ * `headers` the API client keeps on the error. Only a plain small integer counts; a missing, malformed or absurd value gives null
+ * (nothing is shown), never a guess.
+ */
+export function attemptsLeftOf(error: unknown): number | null {
+  if (!isApiError(error, 'invalid_code') || !('headers' in error) || !(error.headers instanceof Headers)) return null;
+  const raw = error.headers.get(ATTEMPTS_LEFT_HEADER);
+  if (raw === null || !/^\d{1,2}$/.test(raw)) return null;
+  const left = Number(raw);
+  return left <= ATTEMPTS_LEFT_MAX ? left : null;
 }

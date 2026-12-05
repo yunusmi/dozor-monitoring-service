@@ -1,0 +1,54 @@
+# Incidents module (T-055)
+
+Incidents of a company: list, one incident with its timeline and alerts, ack, resolve, manual escalation, notes, postmortem. Incidents
+are opened by the worker (T-050); escalation timers run in the worker (T-051). This module writes a person's actions the same way.
+
+## API (API.md style)
+
+```
+GET  /incidents?status=&env=&service=&assignee=&from=&cursor=&limit= → Page<Incident>         incidents.view (objects)
+GET  /incidents/{id}?events_cursor=&events_limit=  → IncidentDetail (events, alerts, ai_summary)  incidents.view (objects)
+POST /incidents/{id}/ack {source}                  → 200 Incident                              incidents.ack (engineer; token incidents:write; action token)
+POST /incidents/{id}/escalate                      → 200 Incident                              incidents.escalate (same)
+POST /incidents/{id}/resolve                       → 200 Incident                              incidents.resolve (engineer; token)
+POST /incidents/{id}/notes {text}                  → 201 IncidentEvent                         incidents.note
+GET  /incidents/{id}/postmortem                    → Postmortem (404 while none)               incidents.view (objects)
+PUT  /incidents/{id}/postmortem {status, body, tasks} → 200 Postmortem                        postmortems.manage
+```
+
+Not built here: `POST /incidents` (manual creation), `/snooze`, `/status-page`, `/postmortem/draft` (see "Not done").
+
+## Rules
+
+- **Seeing (Q-51).** Every route reads the live environments of the company in the request and asks viewScope / tokenViewScope. The
+  list filters by it (`env_id = ANY`). One incident goes through objectView of core (`kind: 'incident'`, its environment and the stored
+  environments of its root service; `service: 'none'` for an agent incident or a service that is gone) and is a 404 when not visible.
+  Events and alerts are shown only when the environment of the incident is in objectView().envIds for a limited caller. A token sees
+  what a viewer with its environments sees (interim of the services and checks modules, until T-178).
+- **Changing.** Company `FOR KEY SHARE`, then the incident `FOR NO KEY UPDATE` (waiting, never SKIP LOCKED), then seeing (404) and
+  canChange / tokenCanChange with the stored incident (`before` = `after`: core action flow `update`). Then core decides and ONE
+  conditional UPDATE (`changeStatement`, the same text as apps/worker/src/incidents/rows.ts) writes it with its events, audited in the
+  same transaction; realtime `incident.acked|resolved|escalated|event` after COMMIT, only when something changed.
+- **Ack.** core `acknowledge`: status, acked_at, acked_by and `escalate_at = NULL` in the same UPDATE, so the ack cancels every timer of
+  the incident with the status. The worker timer skips a row an ack holds; an ack waits for a step in progress and commits after it
+  (`incidents.integration.ts`, the worker's SQL shape). A repeat is a no-change (200, nothing written); a resolved incident is 409.
+- **Resolve.** core `resolve` (reason `manual`, closed_round_at = round_cursors.last_round_at of its check, ackOnResolve
+  `leave_null` = the engine's interim). No recovery message (core: a manual closing sends none). A repeat is a no-change.
+- **Escalate.** `escalate.ts` is the worker's `Escalator.manual` rebuilt with the same rules, interim parameters and statements
+  (`escalate.test.ts` repeats the worker's cases as shared vectors). escalated / unchanged -> 200 with the incident, not_found -> 404,
+  refused -> 409 `invalid_state`, invalid (broken row or policy copy) -> 500, logged without values.
+- **Timeline.** Oldest first by (at, id) at millisecond precision, keyset `events_cursor`. incident_events is append only: of the
+  `possible_deploy` notes of an incident (T-154) only the newest by (at, id) is shown.
+- **Idempotency.** Every POST takes `Idempotency-Key` (pipeline); a repeat without one changes nothing (core no-change).
+
+## Interim values and open questions
+
+- `assignee` of the list = `acked_by` (the contract does not define it).
+- API token actor (orchestrator interim until Q-100): acked_by = the creator of the token (refused `forbidden` when the creator left); incident_events.actor_id = the token id.
+- Escalation parameters: `INTERIM_MANUAL_PARAMS` (Q-29, Q-85 (4), Q-89), equal to the worker's; change both places together.
+
+## Not done
+
+- `POST /incidents` (needs the opening of the engine: number under the company NO KEY UPDATE lock, policy copy Q-56, step 0 message).
+- `/snooze` (no table for a per-person mute yet), `/status-page` (which page of the company), `/postmortem/draft` (AI, T-0xx).
+- `expectLevel` of a manual escalation: the contract has no body and `Incident` has no `escalation_level` (TODO-contracts).

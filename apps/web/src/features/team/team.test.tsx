@@ -321,6 +321,48 @@ describe('T2 invites', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  const limited = (retryAfter?: string) =>
+    new ApiError({ code: 'rate_limited', status: 429, message: 'x', headers: new Headers(retryAfter === undefined ? {} : { 'Retry-After': retryAfter }) });
+  async function resendLimited(error: ApiError, who: Who = OWNER) {
+    const source = createFakeTeamSource({ fail: (c) => (c === 'resendInvite' ? error : null) });
+    await team(source, who);
+    click(await screen.findByRole('button', { name: who.locale === 'en' ? 'Send again: stas@padelapp.club' : 'Отправить ещё раз: stas@padelapp.club' }));
+    const dialog = await screen.findByRole('dialog');
+    click(within(dialog).getByRole('button', { name: who.locale === 'en' ? 'Send' : 'Отправить' }));
+    return dialog;
+  }
+
+  it.each([
+    ['60', 'Слишком много приглашений. Попробуйте через 1 минуту.'],
+    ['7200', 'Слишком много приглашений. Попробуйте через 2 часа.'],
+    ['30', 'Слишком много приглашений. Попробуйте через 30 секунд.'],
+    [undefined, 'Слишком много приглашений. Попробуйте позже.'],
+    ['NaN', 'Слишком много приглашений. Попробуйте позже.'],
+    ['-5', 'Слишком много приглашений. Попробуйте позже.'],
+    ['Wed, 21 Oct 2026 07:28:00 GMT', 'Слишком много приглашений. Попробуйте позже.'],
+  ])('tells a resend refused with 429 (Retry-After %s) how long to wait', async (retryAfter, text) => {
+    const dialog = await resendLimited(limited(retryAfter));
+    expect(await within(dialog).findByText(text)).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/NaN|Не удалось выполнить действие/);
+    // a definite refusal: the dialog stays open for another try
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('speaks English about the wait', async () => {
+    const dialog = await resendLimited(limited('7200'), { role: 'owner', locale: 'en' });
+    expect(await within(dialog).findByText('Too many invites. Try again in 2 hours.')).toBeTruthy();
+  });
+
+  it('tells the invite form the same when a new invite is refused with 429', async () => {
+    const source = createFakeTeamSource({ fail: (c) => (c === 'createInvite' ? limited('60') : null) });
+    await team(source);
+    click(await screen.findByRole('button', { name: 'Пригласить' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Пригласить в команду' });
+    fireEvent.change(within(dialog).getByLabelText(/Эл\. почта/), { target: { value: 'new@padelapp.club' } });
+    click(within(dialog).getByRole('button', { name: 'Отправить приглашение' }));
+    expect(await within(dialog).findByText('Слишком много приглашений. Попробуйте через 1 минуту.')).toBeTruthy();
+  });
+
   it('asks before resending and before revoking, and does nothing on cancel', async () => {
     const source = createFakeTeamSource();
     await team(source);

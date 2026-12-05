@@ -16,6 +16,7 @@ The action of every route is the one of its descriptor (T-144); no route names i
 | `POST /orgs/{org}/invites/{id}/resend` | `members.manage` | same id, new token and 7 days; the resender becomes the sender (checked against their rights now) |
 | `DELETE /orgs/{org}/invites/{id}` | `members.manage` | the row is deleted; accepted or unknown: 404 |
 | `POST /invites/{token}/accept` | public | `accept.controller.ts` + `accept.ts`: new account (cookie or app tokens) or the signed-in account of the invited address |
+| `GET /invites/{token}` | public | preview for web A5 (`preview.ts`, T-250): company name, address, role, environment NAMES of the scope, sender's name, expiry; `no-store` |
 
 Invites:
 
@@ -31,7 +32,14 @@ Invites:
   and at most 100 letters per company within 24 hours (counted from the audit log, so across processes). 429 with Retry-After.
 - Acceptance: the locked invite must still carry the hash of the presented token (a resend keeps the id, changes the hash).
   Refused tries are keyed by `addressKey(request.ip)`: TRUSTED_PROXIES followed, IPv6 by its /64.
-- Not yet: teams on an invite (Q-62 9) need an `invites.teams` column (database task); `GET /invites/{token}` preview (web A5).
+- Preview (`GET /invites/{token}`): the same hash lookup, then `inviteOfToken` and `usableScope` of `accept.ts` without locks, so it
+  shows a link exactly when acceptance would take it now; token_invalid alike for unknown, malformed, expired, used, revoked, replaced
+  and resent-old links; invalid_state (409) like the acceptance for a sender without the right to invite and a scope with no
+  environment left. Refused previews count in the SAME counter and key as refused acceptances (one budget of 5 per 15 minutes per
+  client address for both routes), and a good preview resets nothing. No ids, token, hash or sender address in the answer; archived
+  environments are not named. The address is shown in full or masked (`previewEmail` of the module options, no default; shipped
+  `full`, INTERIM: an open product point of T-250). Not shown: teams (no column yet), member and service counts (data minimisation).
+- Not yet: teams on an invite (Q-62 9) need an `invites.teams` column (database task).
 
 Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and, with two slots,
 `DOZOR_IT_DATABASES=dozor_tNNN,dozor_tNNNb pnpm exec vitest run --config test/vitest.integration.config.ts src/modules/orgs` in `apps/api`.

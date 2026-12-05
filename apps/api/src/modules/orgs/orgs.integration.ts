@@ -6,7 +6,7 @@ import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, type INestApplication, Module, type Type } from '@nestjs/common';
 import { ErrorResponse } from '@dozor/contracts/common';
-import { Invite, Member, Org } from '@dozor/contracts/orgs';
+import { Invite, InvitePreview, Member, Org } from '@dozor/contracts/orgs';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { parseToken } from '@dozor/crypto/tokens';
 import { type TenantScope, uuidv7 } from '@dozor/database/client';
@@ -55,7 +55,7 @@ function withHeaderAuth(orgs: Type<unknown>): Type<unknown> {
 const testCore = defineAuthCore({ settings: SETTINGS, mailer: { send: () => undefined } });
 /** Small enough to reach in a test: 6 letters a company a day, the real 60 s per address. */
 const TEST_LIMITS: InviteMailLimits = { cooldownMs: 60_000, dailyPerCompany: 6, windowMs: 24 * 3600 * 1000 };
-const CapturingOrgs = withHeaderAuth(defineOrgsModule(testCore, { delivery: capture, inviteLimits: TEST_LIMITS }));
+const CapturingOrgs = withHeaderAuth(defineOrgsModule(testCore, { delivery: capture, inviteLimits: TEST_LIMITS, previewEmail: 'full' }));
 /** The clock of the apps with the stub authenticator; `later` moves it past the cooldown of an address. */
 let offset = 0;
 const clock = (): Date => new Date(Date.now() + offset);
@@ -63,7 +63,7 @@ const later = (ms = 60_000): void => {
   offset += ms;
 };
 /** The module as shipped (the default delivery: no SMTP in SETTINGS, so it logs) with the stub authenticator. */
-const ShippedOrgs = withHeaderAuth(defineOrgsModule(testCore));
+const ShippedOrgs = withHeaderAuth(defineOrgsModule(testCore, { previewEmail: 'full' }));
 
 let db: ApiDatabase;
 let app: INestApplication;
@@ -99,7 +99,7 @@ async function startSignin(): Promise<{ app: INestApplication; base: string }> {
       database: db,
       keyring: parseKeyring(KEY),
       logger: createLogger(() => undefined),
-      modules: [auth.auth, { name: 'orgs', module: defineOrgsModule(auth.core, { delivery: capture }) }],
+      modules: [auth.auth, { name: 'orgs', module: defineOrgsModule(auth.core, { delivery: capture, previewEmail: 'full' }) }],
       trustedProxies: ['127.0.0.1'],
       limits: { address: { limit: 100_000, windowMs: 60_000 }, caller: { limit: 100_000, windowMs: 60_000 } },
     }),
@@ -837,5 +837,168 @@ describe('invites', () => {
     // Another company has its own budget.
     const other = await team();
     expect((await invite(other, other.admin, { email: email(), role: 'viewer' })).status).toBe(201);
+  });
+
+  // ---- T-250: GET /invites/{token}, the preview of web A5 ----
+
+  /** Every token a preview test presented: none of them may reach a log line. */
+  const presented: string[] = [];
+  /** A preview on `at` (default: the app with the captured log); `fresh` forgets the refused tries of 127.0.0.1 first. */
+  const previewCall = async (token: string, init: { at?: 'app' | 'signin'; headers?: Record<string, string>; fresh?: boolean } = {}) => {
+    presented.push(token);
+    const target = init.at === 'signin' ? { server: signin, url: signinBase } : { server: app, url: base };
+    if (init.fresh !== false) target.server.get<LoginThrottle>(ACCEPT_THROTTLE).succeed('invite-accept:127.0.0.1');
+    const response = await fetch(`${target.url}/api/v1/invites/${encodeURIComponent(token)}`, { headers: init.headers ?? {} });
+    return { status: response.status, text: await response.text(), headers: response.headers };
+  };
+  const named = async (t: Awaited<ReturnType<typeof team>>, company: string, sender: string): Promise<void> => {
+    await db.tenant(t.company.orgId, ({ models, transaction }) => models.Org.update({ name: company }, { where: { id: t.company.orgId }, transaction }));
+    await db.user(t.admin.userId, ({ models, transaction }) => models.User.update({ name: sender }, { where: { id: t.admin.userId }, transaction }));
+  };
+
+  it('preview: company, address, role, names of the scope, sender, expiry; no ids, token or hash; not cached, nothing written, not single-use', async () => {
+    const t = await team();
+    await named(t, 'Падел Клуб', 'Аня Ковалёва');
+    const address = email();
+    const created = Invite.parse((await invite(t, t.admin, { email: address, role: 'engineer', env_scope: [t.staging] })).body);
+    const token = tokenOf(created.id).token.expose();
+    const auditBefore = await db.tenant(t.company.orgId, ({ models, transaction }) => models.AuditLog.count({ transaction }));
+
+    const answer = await previewCall(token);
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get('cache-control')).toBe('no-store');
+    expect(answer.headers.get('referrer-policy')).toBe('no-referrer');
+    const body: unknown = JSON.parse(answer.text);
+    expect(InvitePreview.parse(body)).toEqual(body);
+    expect(body).toEqual({ org_name: 'Падел Клуб', email: address, role: 'engineer', env_scope: ['staging'], inviter_name: 'Аня Ковалёва', expires_at: created.expires_at });
+    for (const hidden of [created.id, t.company.orgId, t.admin.userId, t.admin.email, t.staging, 'dz_inv_', 'hash']) expect(answer.text).not.toContain(hidden);
+
+    // A read: no audit entry, the invite unchanged; a second look answers the same; the link is still accepted afterwards.
+    expect(await db.tenant(t.company.orgId, ({ models, transaction }) => models.AuditLog.count({ transaction }))).toBe(auditBefore);
+    expect((await previewCall(token)).text).toBe(answer.text);
+    expect(await accept(t.company, tokenOf(created.id))).toMatchObject({ role: 'engineer', envScope: [t.staging] });
+
+    // Without a limit: every environment, null; a sender whose account has no name: null.
+    await db.user(t.owner.userId, ({ models, transaction }) => models.User.update({ name: null }, { where: { id: t.owner.userId }, transaction }));
+    const all = Invite.parse((await invite(t, t.owner, { email: email(), role: 'viewer' })).body);
+    expect(JSON.parse((await previewCall(tokenOf(all.id).token.expose())).text)).toMatchObject({ env_scope: null, role: 'viewer', inviter_name: null });
+  });
+
+  it('preview: the scope shows the environments acceptance would keep, in their order; an archived one is not shown', async () => {
+    const t = await team();
+    const extra = await addEnv(t.company, 'extra');
+    const gone = await addEnv(t.company, 'gone');
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer', env_scope: [extra, t.company.envId, gone, t.staging] })).body);
+    const token = tokenOf(created.id).token.expose();
+    expect(JSON.parse((await previewCall(token)).text)).toMatchObject({ env_scope: ['extra', 'Production', 'gone', 'staging'] });
+    await db.tenant(t.company.orgId, async ({ models, transaction }) => {
+      await models.Environment.update({ archivedAt: new Date() }, { where: { id: extra }, transaction });
+      await models.Environment.destroy({ where: { id: gone }, transaction });
+    });
+    expect(JSON.parse((await previewCall(token)).text)).toMatchObject({ env_scope: ['Production', 'staging'] });
+  });
+
+  it('preview: unknown, malformed, expired, used, revoked, replaced and resent-old links answer byte for byte alike, as accept does', async () => {
+    const reference = await previewCall(junk());
+    expect(reference.status).toBe(401);
+    expect(JSON.parse(reference.text)).toEqual(errorStatus.body);
+    expect(reference.status).toBe(errorStatus.status);
+
+    const t = await team();
+    const expired = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.update({ expiresAt: new Date(clock().getTime() - 1000) }, { where: { id: expired.id }, transaction }));
+    const used = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    await accept(t.company, tokenOf(used.id));
+    const revoked = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    expect((await call(`${t.org}/invites/${revoked.id}`, t.admin, { method: 'DELETE' })).status).toBe(204);
+    // A second company for the rest: TEST_LIMITS allows 6 letters a company a day.
+    const u = await team();
+    const address = email();
+    const replaced = Invite.parse((await invite(u, u.admin, { email: address, role: 'viewer' })).body);
+    const resent = Invite.parse((await invite(u, u.admin, { email: email(), role: 'viewer' })).body);
+    const oldLink = tokenOf(resent.id).token.expose();
+    later();
+    expect((await invite(u, u.admin, { email: address, role: 'viewer' })).status).toBe(201);
+    expect((await call(`${u.org}/invites/${resent.id}/resend`, u.admin, { method: 'POST', key: randomUUID() })).status).toBe(200);
+
+    const unusable = ['nope', `dz_inv_${'A'.repeat(500)}`, tokenOf(expired.id).token.expose(), tokenOf(used.id).token.expose(), tokenOf(revoked.id).token.expose(), tokenOf(replaced.id).token.expose(), oldLink];
+    for (const token of unusable) {
+      const answer = await previewCall(token);
+      expect({ status: answer.status, text: answer.text }).toEqual({ status: reference.status, text: reference.text });
+      expect(answer.headers.get('cache-control')).toBe('no-store');
+    }
+    // The new link of the resent invite works.
+    const fresh = letters.filter((l) => l.inviteId === resent.id).at(-1);
+    expect(fresh?.token.expose()).not.toBe(oldLink);
+    expect((await previewCall(fresh?.token.expose() ?? '')).status).toBe(200);
+  });
+
+  it('preview: an invite the acceptance would refuse for its sender (Q-51) or its environments (Q-62 2) answers like the acceptance', async () => {
+    const t = await team();
+    const demoted = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const onlyStaging = Invite.parse((await invite(t, t.owner, { email: email(), role: 'viewer', env_scope: [t.staging] })).body);
+    expect((await call(`${t.org}/members/${t.admin.userId}`, t.owner, { method: 'PATCH', body: { role: 'viewer' } })).status).toBe(200);
+    await db.tenant(t.company.orgId, ({ models, transaction }) => models.Environment.destroy({ where: { id: t.staging }, transaction }));
+    for (const id of [demoted.id, onlyStaging.id]) {
+      const answer = await previewCall(tokenOf(id).token.expose());
+      expect(answer.status).toBe(409);
+      expect(JSON.parse(answer.text)).toMatchObject({ error: { code: 'invalid_state' } });
+      await expect(accept(t.company, tokenOf(id))).rejects.toMatchObject({ code: 'invalid_state' });
+    }
+  });
+
+  it('preview: each link shows its own company only; a company never sees through another one', async () => {
+    const a = await team();
+    const b = await team();
+    await named(a, 'Company A', 'Sender A');
+    await named(b, 'Company B', 'Sender B');
+    const inA = Invite.parse((await invite(a, a.admin, { email: email(), role: 'viewer', env_scope: [a.staging] })).body);
+    const inB = Invite.parse((await invite(b, b.admin, { email: email(), role: 'engineer' })).body);
+    const shownA = await previewCall(tokenOf(inA.id).token.expose());
+    const shownB = await previewCall(tokenOf(inB.id).token.expose());
+    expect(JSON.parse(shownA.text)).toMatchObject({ org_name: 'Company A', inviter_name: 'Sender A', email: inA.email, env_scope: ['staging'] });
+    expect(JSON.parse(shownB.text)).toMatchObject({ org_name: 'Company B', inviter_name: 'Sender B', email: inB.email, env_scope: null });
+    for (const leak of ['Company B', 'Sender B', inB.email, b.company.orgId]) expect(shownA.text).not.toContain(leak);
+    for (const leak of ['Company A', 'Sender A', inA.email, a.company.orgId]) expect(shownB.text).not.toContain(leak);
+  });
+
+  it('preview and accept share one budget of refused tries per client address: 429 with Retry-After on both, other clients not', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const good = tokenOf(created.id).token.expose();
+    const client = { 'x-forwarded-for': '203.0.113.50' };
+    for (let i = 0; i < 3; i += 1) expect((await previewCall(junk(), { at: 'signin', headers: client, fresh: false })).status).toBe(401);
+    for (let i = 0; i < 2; i += 1) expect((await rawAccept(junk(), client)).code).toBe('token_invalid');
+    const locked = await previewCall(good, { at: 'signin', headers: client, fresh: false });
+    expect(locked.status).toBe(429);
+    expect(JSON.parse(locked.text)).toMatchObject({ error: { code: 'rate_limited' } });
+    expect(Number(locked.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(locked.headers.get('cache-control')).toBe('no-store');
+    expect(await rawAccept(junk(), client)).toMatchObject({ status: 429, code: 'rate_limited' });
+    // Another client is not locked, and the good link still answers it.
+    expect((await previewCall(good, { at: 'signin', headers: { 'x-forwarded-for': '203.0.113.51' }, fresh: false })).status).toBe(200);
+  });
+
+  it('a successful preview does not forget the refused tries (one good link cannot reset the count between guesses)', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const good = tokenOf(created.id).token.expose();
+    const client = { 'x-forwarded-for': '203.0.113.60' };
+    for (let i = 0; i < 4; i += 1) expect((await previewCall(junk(), { at: 'signin', headers: client, fresh: false })).status).toBe(401);
+    expect((await previewCall(good, { at: 'signin', headers: client, fresh: false })).status).toBe(200);
+    expect((await previewCall(junk(), { at: 'signin', headers: client, fresh: false })).status).toBe(401);
+    expect((await previewCall(good, { at: 'signin', headers: client, fresh: false })).status).toBe(429);
+  });
+
+  it('no presented token and no invited address of a preview reaches the log', async () => {
+    const t = await team();
+    const address = email();
+    const created = Invite.parse((await invite(t, t.admin, { email: address, role: 'viewer' })).body);
+    expect((await previewCall(tokenOf(created.id).token.expose())).status).toBe(200);
+    expect(presented.length).toBeGreaterThan(10);
+    const logged = logs.join('\n');
+    for (const token of presented) expect(logged).not.toContain(token);
+    expect(logged).not.toContain(address);
+    expect(logged).not.toContain('dz_inv_');
   });
 });

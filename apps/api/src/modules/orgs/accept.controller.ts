@@ -11,9 +11,11 @@
 // the invite's company with app.user_id of the account), committed after the answer passed its checks.
 // An acceptance racing the sender leaving or being removed is serialised on the company row (accept.ts); should Postgres still end one
 // of them with a deadlock, the answer is 409 conflict and nothing is kept.
+// `GET /invites/{token}` (public, T-250): the preview of web A5 (preview.ts). The same token lookup, the same rules without locks, the
+// same token_invalid for every unusable link and the SAME counter and key of refused tries as the acceptance; `Cache-Control: no-store`.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Controller, Inject, Req, Res } from '@nestjs/common';
-import { invitesAccept } from '@dozor/contracts/orgs';
+import { invitesAccept, invitesPreview } from '@dozor/contracts/orgs';
 import type { PasswordHasher } from '@dozor/crypto/password';
 import { parseToken } from '@dozor/crypto/tokens';
 import { type TenantScope, type UserScope, uuidv7 } from '@dozor/database/client';
@@ -29,9 +31,12 @@ import type { LoginThrottle } from '../auth/throttle.ts';
 import { AUTH_SETTINGS, PASSWORD_HASHER } from '../auth/tokens.ts';
 import { acceptInvite, noInvite, sameHash } from './accept.ts';
 import { ACCESS_CHANGES, type AccessChanges } from './access-changes.ts';
+import { type PreviewEmail, previewInvite } from './preview.ts';
 
-/** The counter of refused acceptances (LoginThrottle of the sign-in module, an instance of its own). */
+/** The counter of refused acceptances and previews (LoginThrottle of the sign-in module, an instance of its own). */
 export const ACCEPT_THROTTLE = Symbol('dozor.orgs.accept-throttle');
+/** How the preview shows the invited address (PreviewEmail of preview.ts); given to the module explicitly. */
+export const PREVIEW_EMAIL = Symbol('dozor.orgs.preview-email');
 
 /** The answers that count as a refused try: a token that is not usable, or a signed-in account of another address. */
 const COUNTED = new Set(['token_invalid', 'forbidden']);
@@ -74,16 +79,38 @@ export class AcceptInviteController {
     @Inject(SessionService) private readonly sessions: SessionService,
     @Inject(ACCEPT_THROTTLE) private readonly throttle: LoginThrottle,
     @Inject(ACCESS_CHANGES) private readonly access: AccessChanges,
+    @Inject(PREVIEW_EMAIL) private readonly previewEmail: PreviewEmail,
   ) {}
 
   @Route(invitesAccept)
-  async accept(@Ctx() ctx: RequestContext<typeof invitesAccept>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
-    const now = ctx.now;
+  accept(@Ctx() ctx: RequestContext<typeof invitesAccept>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+    return this.#counted(request, ctx.now, () => this.#accept(ctx, request, response));
+  }
+
+  /**
+   * `GET /invites/{token}` (web A5): what the link offers. The same lookup, the same rules and the same refused-try counter as the
+   * acceptance (one budget per client address for both routes), so the preview is no cheaper way to test tokens than accepting them.
+   * A successful preview forgets nothing: the holder of one good link cannot reset the count between guesses.
+   */
+  @Route(invitesPreview)
+  preview(@Ctx() ctx: RequestContext<typeof invitesPreview>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+    // The answer is about one link and its person: kept by no cache; the page that asks must not pass its address (with the token) on.
+    response.setHeader('cache-control', 'no-store');
+    response.setHeader('referrer-policy', 'no-referrer');
+    return this.#counted(request, ctx.now, async () => {
+      const scopes = scopesOf(ctx);
+      const invite = await this.#findInvite(scopes, ctx.params.token, ctx.now);
+      return scopes.tenant(invite.orgId, {}, (scope) => previewInvite(scope, invite.id, invite.hash, ctx.now, this.previewEmail));
+    });
+  }
+
+  /** A locked client address is 429 before any work; a refused try (COUNTED) counts against it. */
+  async #counted(request: IncomingMessage, now: Date, run: () => Promise<unknown>): Promise<unknown> {
     const key = acceptThrottleKey(request);
     const locked = this.throttle.lockedFor(key, now.getTime());
     if (locked > 0) throw rateLimited(locked);
     try {
-      return await this.#accept(ctx, request, response);
+      return await run();
     } catch (error) {
       if (error instanceof ApiError && COUNTED.has(error.code)) this.throttle.fail(key, now.getTime());
       throw error;

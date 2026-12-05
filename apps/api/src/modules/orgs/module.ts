@@ -5,13 +5,14 @@ import { Module, type Provider, type Type } from '@nestjs/common';
 import type { ApiModuleDefinition } from '../../app/index.ts';
 import { authCore } from '../auth/module.ts';
 import { LoginThrottle } from '../auth/throttle.ts';
-import { ACCEPT_THROTTLE, AcceptInviteController } from './accept.controller.ts';
+import { ACCEPT_THROTTLE, AcceptInviteController, PREVIEW_EMAIL } from './accept.controller.ts';
 import { accessChangesProvider } from './access-changes.ts';
 import { DefaultInviteDelivery, INVITE_DELIVERY, type InviteDelivery } from './invite-delivery.ts';
 import { DEFAULT_INVITE_MAIL_LIMITS, INVITE_COOLDOWN, INVITE_LIMITS, InviteCooldown, type InviteMailLimits } from './invite-limits.ts';
 import { InvitesController } from './invites.controller.ts';
 import { MembersController } from './members.controller.ts';
 import { OrgsController } from './orgs.controller.ts';
+import { PREVIEW_EMAIL_MODES, type PreviewEmail } from './preview.ts';
 
 export const ORGS_CONTROLLERS = [OrgsController, MembersController, InvitesController, AcceptInviteController];
 
@@ -20,25 +21,35 @@ export interface OrgsModuleOptions {
   readonly delivery?: InviteDelivery;
   /** Tests pass smaller ones; default DEFAULT_INVITE_MAIL_LIMITS (INTERIM, Q-104). */
   readonly inviteLimits?: InviteMailLimits;
+  /** How `GET /invites/{token}` shows the invited address: an open product point (T-250), so there is no default. */
+  readonly previewEmail: PreviewEmail;
 }
 
 /** The providers of the module: the letter of an invite, the live connections (REALTIME when present), the counter of acceptances. */
-export function orgsProviders(options: OrgsModuleOptions = {}): Provider[] {
+export function orgsProviders(options: OrgsModuleOptions): Provider[] {
   const limits = options.inviteLimits ?? DEFAULT_INVITE_MAIL_LIMITS;
+  if (!PREVIEW_EMAIL_MODES.includes(options.previewEmail)) throw new Error('orgs: previewEmail is full or masked');
   return [
     options.delivery === undefined ? { provide: INVITE_DELIVERY, useClass: DefaultInviteDelivery } : { provide: INVITE_DELIVERY, useValue: options.delivery },
     accessChangesProvider,
     { provide: ACCEPT_THROTTLE, useFactory: () => new LoginThrottle() },
+    { provide: PREVIEW_EMAIL, useValue: options.previewEmail },
     { provide: INVITE_LIMITS, useValue: limits },
     { provide: INVITE_COOLDOWN, useFactory: () => new InviteCooldown(limits.cooldownMs) },
   ];
 }
 
 /** The module on the sign-in services of `core` (authCore of the process, or the one a test built with its own settings). */
-export function defineOrgsModule(core: Type<unknown>, options: OrgsModuleOptions = {}): Type<unknown> {
+export function defineOrgsModule(core: Type<unknown>, options: OrgsModuleOptions): Type<unknown> {
   class OrgsModule {}
   Module({ imports: [core], controllers: ORGS_CONTROLLERS, providers: orgsProviders(options) })(OrgsModule);
   return OrgsModule;
 }
 
-export const apiModule: ApiModuleDefinition = { name: 'orgs', module: defineOrgsModule(authCore) };
+/**
+ * INTERIM (T-250, open product point): the preview shows the invited address in full. Web A5 fills the read-only address field of the
+ * new account with it and checks the password against it; masking would break both, and the link alone accepts the invite anyway.
+ */
+export const SHIPPED_PREVIEW_EMAIL: PreviewEmail = 'full';
+
+export const apiModule: ApiModuleDefinition = { name: 'orgs', module: defineOrgsModule(authCore, { previewEmail: SHIPPED_PREVIEW_EMAIL }) };

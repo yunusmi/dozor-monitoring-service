@@ -3414,10 +3414,9 @@
         "T-090"
       ],
       "owns": [
-        "packages/openapi/src/**",
-        "terraform/**"
+        "packages/openapi/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "resources of Q2",
         "managed_by mark",
@@ -11156,6 +11155,33 @@
         "a mixed bucket test (19 null fail + 1 ok at 5000 ms in one hour -> p95 about 5000) fails without the correction",
         "latency_count is read in the same statement as the histogram so newest-bucket races cannot inflate the excess",
         "or alternatively filter nulls in the continuous aggregates via a migration if chosen (decision recorded)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-324",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Terraform provider in Go (split from T-094; blocked by Q-119): resources from the OpenAPI x-dozor-terraform map, managed_by enforced by the API, GET /api/v1/openapi.json served",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-094"
+      ],
+      "owns": [
+        "terraform/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "blocked by Q-119 (Go toolchain and terraform-plugin-framework are new dependencies) until answered",
+        "resources service, check, environment, alert_route, channel, status_page, maintenance per Q2 (names dozor_check vs dozor_http_check decided)",
+        "environments/routes/channels/status pages/maintenance become token-callable or the provider documents the gap",
+        "the API serves the generated document (auth of the full variant decided)"
       ],
       "evidence": [],
       "review": null,

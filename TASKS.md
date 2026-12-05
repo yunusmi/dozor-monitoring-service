@@ -236,6 +236,7 @@
 | T-321 | Web imports minors (found during T-085 review) | frontend | T-085 | ⬜ TODO |  |  |
 | T-322 | Services SSL/limits test minors (found during T-200 review) | backend | T-200 | ⬜ TODO |  |  |
 | T-323 | p95 ignores null latencies everywhere: services overview reader + results correction tests (found during T-201 review, data correctness) | backend | T-201, T-200 | ⬜ TODO |  |  |
+| T-324 | Terraform provider in Go (split from T-094; blocked by Q-119): resources from the OpenAPI x-dozor-terraform map, managed_by enforced by the API, GET /api/v1/openapi.json served | backend | T-094 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -337,7 +338,7 @@
 | T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026, T-020 | ⚙️ CONFIGURED | merged; status tests 77, astro check 0 errors, lint 0, build passes, check-diff OK 37 files |  |
 | T-092 | Web status page editor P1 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT; merged ea35815; main web: 906/906 tests, tsc 0, lint and build ok |  |
 | T-093 | Landing L1 and docs Q2 | frontend | T-026, T-020 | ⚙️ CONFIGURED | review R1-R3 fixed in 707d34c; merged c976e2a; check-diff OK 20 files; site tests 9/9 on main |  |
-| T-094 | Terraform provider and OpenAPI | implementer | T-032, T-055, T-060, T-061, T-080, T-090 | 🟡 IN_PROGRESS |  |  |
+| T-094 | Terraform provider and OpenAPI | implementer | T-032, T-055, T-060, T-061, T-080, T-090 | 🔍 IN_REVIEW |  |  |
 
 ## Phase 8 — iOS
 

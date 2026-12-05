@@ -7888,7 +7888,7 @@
         "apps/worker/src/incidents/store.ts",
         "apps/worker/src/integration/round-invalid.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an invalid round pages the environment admins once through the real notifier (integration test)",
         "no page for a round that is only blind"
@@ -7897,8 +7897,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T01:44:55.960Z"
     },
     {
       "id": "T-221",
@@ -8364,7 +8364,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the escalation level shows from data.index",
         "no dead postmortem link",
@@ -8374,8 +8374,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T01:44:54.826Z"
     },
     {
       "id": "T-238",
@@ -8940,7 +8940,7 @@
       "owns": [
         "packages/database/migrations/0003-7*"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration with catalog",
         "EXPLAIN shows the index used by the engine read"
@@ -8949,8 +8949,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T01:44:52.832Z"
     },
     {
       "id": "T-257",
@@ -9516,7 +9516,7 @@
         "apps/web/src/app/public.ts",
         "apps/web/src/app/public/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "one useLeaveGuard in app/public used by alerting",
         "no behaviour change",
@@ -9526,8 +9526,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T01:44:53.807Z"
     },
     {
       "id": "T-277",

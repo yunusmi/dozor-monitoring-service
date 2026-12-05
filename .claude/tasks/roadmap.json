@@ -10568,7 +10568,7 @@
       "owns": [
         "apps/api/src/modules/me/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "register upserts per (user, token) (integration)",
         "another user's token row not touched",

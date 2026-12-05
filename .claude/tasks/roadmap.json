@@ -9772,7 +9772,7 @@
         "apps/api/src/modules/agents/store.ts",
         "apps/api/src/modules/agents/incidents.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "API integration asserts error and payload of the no_data row",
         "exact SQL equality test",
@@ -9781,8 +9781,10 @@
         "from the T-246 review: the worker params graceMs doc says the stored last_seen_at is the database time of the write (it may lead or lag the last frame)",
         "from the T-246 review round 2: store.ts says last_seen_at/closing time depend on the separate FOR NO KEY UPDATE statement before the UPDATE; the comment on monotonic DB time names a database clock step back (retryInMs then about 60 s plus the step); incidents.ts:189 doc names retryInMs; the m5 lock-wait test uses a latch after the holder SELECT instead of a 100 ms assumption"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; core 29 pass, tsc/lint 0; api agents unit 67, tsc only copy.ts(131), lint 0, agents integration 17; worker unit 415, tsc/lint 0, agents integration 8; check-diff OK 10 files"
+      ],
+      "review": "independent reviewer ACCEPT (nits only)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

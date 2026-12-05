@@ -6,8 +6,21 @@
 // is bounded (session.ts, 8 MiB pause, 16 MiB hard cap), but a thousand agents replaying after an outage are not. Above the global
 // high-water mark a session stops reading once its own waiting frames reach the fair share (fairShare: the low mark divided among the
 // live sessions, at least 64 KiB) and reads again when its own queue has drained below half of it, or the total is below the low
-// mark. So the total stays below mark + sessions x (share + one frame of 512 KiB), a pause lasts as long as the session's own store
-// needs to drain half a share, and a quiet agent (of any company) holding less than the share is never paused.
+// mark. A session that joins or leaves while overloaded changes the share, so every live session is judged again at once (add,
+// remove, disconnect): those holding at least the new share pause, those below half of it read. A quiet agent (of any company)
+// holding less than the share is never paused, and a paused session always has queued work (its share is above zero), so it drains.
+//
+// The real bound (T-266). A pause stops reading, it does not take back what a session holds: a session that filled up under a larger
+// share keeps its bytes while the share shrinks around it. Per live count k the share is max(64 KiB, resumeBytes / k), and sessions
+// that joined one after another each fill under the share of their time, so the waiting bytes of the process stay below
+//
+//     pauseBytes + sum over k = 1..N of max(64 KiB, resumeBytes / k) + (N + 1) x frame
+//
+// N live sessions, frame at most 512 KiB (the frame that reaches the share, and the one that crossed the mark). The sum is about
+// resumeBytes x (1 + ln N) for sessions joining one by one, and at most 2 x resumeBytes when they join in a batch (300 agents fill to
+// resumeBytes / 300 each, 700 more join: resumeBytes + 700 x resumeBytes / 1000), so pauseBytes + 2 x resumeBytes + N x frame is the
+// usual worst case. Without a cap on N the frame term is not bounded: maxConnections (a connection above it is refused with 1013,
+// maxConnectionsForHeap: one 2 MiB per heap, so N x frame stays within a quarter of the heap) bounds it.
 //
 // And the budget of each agent over time (budget.ts), here and not in the session, so that a reconnect does not reset it.
 import { getHeapStatistics } from 'node:v8';
@@ -47,7 +60,7 @@ export const AGENT_CLOSE = Object.freeze({
   policy: 1008,
   /** The server could not store a result: the agent sends what was not acknowledged again after reconnecting. */
   serverError: 1011,
-  /** Beyond a hard cap of a connection (it did not respect the pause); shutdown. */
+  /** Beyond a hard cap of a connection (it did not respect the pause), or the process holds as many connections as it may: try again later. */
   tryLater: 1013,
   goingAway: 1001,
 });
@@ -71,6 +84,15 @@ export function limitsForHeap(heapLimit: number = getHeapStatistics().heap_size_
   return { pauseBytes: Math.floor(limit / 8), resumeBytes: Math.floor(limit / 16) };
 }
 
+/** One connection per this many bytes of heap: with frames of at most 512 KiB the waiting frames of all of them stay within a quarter of it. */
+const HEAP_BYTES_PER_CONNECTION = 2 * 1024 * 1024;
+
+/** The connections one process holds at most, from its heap limit (1,024 for a 2 GiB heap, 2,048 for 4 GiB); the fallback when it cannot be read. */
+export function maxConnectionsForHeap(heapLimit: number = getHeapStatistics().heap_size_limit): number {
+  const limit = Number.isFinite(heapLimit) && heapLimit >= 64 * 1024 * 1024 ? heapLimit : FALLBACK_HEAP_LIMIT;
+  return Math.floor(limit / HEAP_BYTES_PER_CONNECTION);
+}
+
 /** The smallest fair share: a few results of the agent, so a busy agent is never paused for every frame. */
 export const MIN_FAIR_SHARE_BYTES = 64 * 1024;
 
@@ -85,21 +107,38 @@ export class AgentRegistry {
   private overloadedNow = false;
   private readonly budgets = new Map<string, AgentBudget>();
 
-  constructor(readonly limits: RegistryLimits = limitsForHeap()) {
+  constructor(
+    readonly limits: RegistryLimits = limitsForHeap(),
+    readonly maxConnections: number = maxConnectionsForHeap(),
+  ) {
+    if (!(Number.isInteger(maxConnections) && maxConnections > 0)) throw new RangeError('registry: maxConnections is a positive integer');
     if (!(Number.isFinite(limits.pauseBytes) && Number.isFinite(limits.resumeBytes) && limits.resumeBytes > 0 && limits.resumeBytes < limits.pauseBytes)) {
       throw new RangeError('registry limits: 0 < resumeBytes < pauseBytes');
     }
   }
 
-  /** Registers the connection of an agent; an older one of the same agent is closed. */
-  add(agentId: string, connection: LiveConnection): void {
+  /**
+   * Registers the connection of an agent; an older one of the same agent is closed (it does not count twice). False when the process
+   * holds as many connections as it may and this agent has none: the caller closes with 1013 (try again later).
+   */
+  add(agentId: string, connection: LiveConnection): boolean {
     const old = this.live.get(agentId);
+    if (old === undefined && this.live.size >= this.maxConnections) return false;
     this.live.set(agentId, connection);
     if (old !== undefined && old !== connection) old.close(AGENT_CLOSE.replaced, 'replaced');
+    this.sharesChanged();
+    return true;
   }
 
   remove(agentId: string, connection: LiveConnection): void {
-    if (this.live.get(agentId) === connection) this.live.delete(agentId);
+    if (this.live.get(agentId) !== connection) return;
+    this.live.delete(agentId);
+    this.sharesChanged();
+  }
+
+  /** The fair share depends on the live count: while overloaded every session is judged again against the new one. */
+  private sharesChanged(): void {
+    if (this.overloadedNow) for (const connection of [...this.live.values()]) connection.pressureChanged();
   }
 
   /** The budget of the agent over time, the same across its connections. */
@@ -165,6 +204,7 @@ export class AgentRegistry {
     if (connection === undefined) return;
     this.live.delete(agentId);
     connection.close(AGENT_CLOSE[reason], reason);
+    this.sharesChanged();
   }
 
   /** Runs `check` after `delayMs` (an offline judgement); not kept past stop(). */

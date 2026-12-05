@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../../app/logger.ts';
 import { INTERIM_AGENT_PARAMS } from './params.ts';
 import { AgentCommands } from './commands.ts';
-import { AGENT_CLOSE, AgentRegistry, limitsForHeap } from './registry.ts';
+import { AGENT_CLOSE, AgentRegistry, limitsForHeap, MIN_FAIR_SHARE_BYTES, maxConnectionsForHeap } from './registry.ts';
 import { BYTE_BURST, FRAME_BURST, MAX_PAUSE_MS } from './budget.ts';
 import {
   AgentSession,
@@ -543,6 +543,135 @@ describe('the backlog of the process (T-070 review 2 m3, T-218 review 1)', () =>
     expect(busy.session.isPaused).toBe(false);
     expect(busy.socket.resumes).toBe(1);
     expect(late.socket.pauses).toBe(0);
+  });
+
+  it('sessions that join during an overload shrink the share: those holding at least the new share pause at once, the bytes stay within the bound at every step, a quiet joiner is never paused (T-266)', async () => {
+    vi.useFakeTimers();
+    const registry = new AgentRegistry({ pauseBytes: 8 * MIB, resumeBytes: 4 * MIB });
+    const slow = fakeStore([], { writeResult: () => new Promise<WriteOutcome>(() => undefined) });
+    const frame = Buffer.from(JSON.stringify({ type: 'result', check_id: CHECK, env_id: ENV, ok: false, latency_ms: 1, error: 'x', payload: { pad: ['q'.repeat(10_000), 'q'.repeat(10_000)] } }));
+    const agentOf = (n: number) => ({ agentId: `0190a5b0-0000-7000-8000-${String(400 + n).padStart(12, '0')}`, orgId: NOISY_ORG });
+    const sessions: ReturnType<typeof start>[] = [];
+    // sum of the shares for 1..N live sessions, and a frame each (+ the one that crossed the mark): registry.ts, the real bound
+    const bound = (): number => {
+      let shares = 0;
+      for (let k = 1; k <= sessions.length; k += 1) shares += Math.max(MIN_FAIR_SHARE_BYTES, Math.floor(registry.limits.resumeBytes / k));
+      return registry.limits.pauseBytes + shares + (sessions.length + 1) * frame.length;
+    };
+    let highest = 0;
+    const send = (one: ReturnType<typeof start>): void => {
+      one.socket.emit('message', frame, false);
+      highest = Math.max(highest, registry.backlogBytes);
+      expect(registry.backlogBytes).toBeLessThanOrEqual(bound());
+    };
+    for (let n = 1; n <= 3; n += 1) sessions.push(start(slow, Date.now, registry, [], [], agentOf(n)));
+    await vi.advanceTimersByTimeAsync(0);
+    // three agents fill the process up to its mark, round robin
+    for (let guard = 0; !registry.overloaded && guard < 10_000; guard += 1) for (const one of sessions) if (!registry.overloaded) send(one);
+    expect(registry.overloaded).toBe(true);
+    const checkShares = (): void => {
+      const share = registry.fairShare;
+      for (const one of sessions) if (one.session.backlogBytes >= share) expect(one.session.isPaused).toBe(true);
+    };
+    checkShares();
+    let pausedByJoins = 0;
+    for (let n = 4; n <= 20; n += 1) {
+      const pausedBefore = sessions.filter((one) => one.session.isPaused).length;
+      const joiner = start(slow, Date.now, registry, [], [], agentOf(n));
+      sessions.push(joiner);
+      // judged again at the join, before any frame of the joiner: sessions at the new share are paused (they were below the old one)
+      checkShares();
+      pausedByJoins += sessions.filter((one) => one.session.isPaused).length - pausedBefore;
+      // a joiner holds nothing: it reads
+      expect(joiner.session.isPaused).toBe(false);
+      expect(joiner.socket.pauses).toBe(0);
+      // every session that may send fills up to 97 % of the share (below it: not paused yet), so the next join finds it above its share
+      for (const one of sessions) {
+        while (!one.session.isPaused && one.session.backlogBytes < 0.97 * registry.fairShare) send(one);
+        expect(one.socket.closedWith).toBeNull();
+      }
+      checkShares();
+    }
+    // now every session that may send sends until all are paused (honest peers: nothing while paused)
+    for (let guard = 0; guard < 1000; guard += 1) {
+      const active = sessions.filter((one) => !one.session.isPaused);
+      if (active.length === 0) break;
+      for (const one of active) send(one);
+      checkShares();
+    }
+    expect(sessions.every((one) => one.session.isPaused)).toBe(true);
+    // nobody is closed by the hard caps, and a paused session always has queued work (it drains, no deadlock)
+    for (const one of sessions) {
+      expect(one.socket.closedWith).toBeNull();
+      expect(one.session.backlogBytes).toBeGreaterThan(0);
+    }
+    expect(highest).toBeGreaterThan(registry.limits.pauseBytes);
+    expect(pausedByJoins).toBeGreaterThan(0);
+
+    // leaving grows the share: paused sessions now below half of it read again, the others stay paused
+    const before = new Set(sessions.filter((one) => one.session.isPaused));
+    // the middle ones leave: two early sessions (holding a lot) and the last five (holding about their late shares) stay
+    for (const one of sessions.splice(2, 13)) one.socket.close(1000);
+    const share = registry.fairShare;
+    expect(registry.size).toBe(7);
+    expect(share).toBe(Math.floor((4 * MIB) / 7));
+    let resumed = 0;
+    let stillPaused = 0;
+    for (const one of sessions) {
+      expect(before.has(one)).toBe(true);
+      expect(one.session.isPaused).toBe(one.session.backlogBytes >= share / 2);
+      if (one.session.isPaused) stillPaused += 1;
+      else resumed += 1;
+    }
+    expect(resumed).toBeGreaterThan(0);
+    expect(stillPaused).toBeGreaterThan(0);
+  });
+
+  it('the process holds at most maxConnections: one more is closed with 1013 before anything is stored, none is accepted until one leaves; a reconnect of a connected agent replaces its connection (T-266)', async () => {
+    const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB }, 3);
+    const connected: string[] = [];
+    const store = fakeStore([], { connected: (agent) => (connected.push(agent.agentId), Promise.resolve({ wasOffline: false, closed: 0 })) });
+    const agentOf = (n: number) => ({ agentId: `0190a5b0-0000-7000-8000-${String(500 + n).padStart(12, '0')}`, orgId: NOISY_ORG });
+    const taken = [1, 2, 3].map((n) => start(store, Date.now, registry, [], [], agentOf(n)));
+    expect(registry.size).toBe(3);
+    const refusedLogged: string[] = [];
+    const fourth = start(store, Date.now, registry, [], refusedLogged, agentOf(4));
+    expect(fourth.socket.closedWith).toBe(AGENT_CLOSE.tryLater);
+    expect(registry.size).toBe(3);
+    expect(registry.has(agentOf(4).agentId)).toBe(false);
+    expect(refusedLogged.join('')).toContain('agents.connection_refused');
+    // a refused connection reads nothing and stores nothing
+    fourth.socket.emit('message', resultFrame(1), false);
+    await fourth.session.idle();
+    await Promise.all(taken.map((one) => one.session.idle()));
+    expect(connected).not.toContain(agentOf(4).agentId);
+    expect(fourth.session.backlogBytes).toBe(0);
+    const fifth = start(store, Date.now, registry, [], [], agentOf(5));
+    expect(fifth.socket.closedWith).toBe(AGENT_CLOSE.tryLater);
+    // an agent that has a connection here may reconnect: the old one is replaced, the count stays
+    const again = start(store, Date.now, registry, [], [], agentOf(2));
+    expect(again.socket.closedWith).toBeNull();
+    expect(taken[1]?.socket.closedWith).toBe(AGENT_CLOSE.replaced);
+    expect(registry.size).toBe(3);
+    // one leaves: exactly one more is accepted
+    taken[0]?.socket.close(1000);
+    expect(registry.size).toBe(2);
+    const sixth = start(store, Date.now, registry, [], [], agentOf(6));
+    expect(sixth.socket.closedWith).toBeNull();
+    expect(registry.size).toBe(3);
+    const seventh = start(store, Date.now, registry, [], [], agentOf(7));
+    expect(seventh.socket.closedWith).toBe(AGENT_CLOSE.tryLater);
+  });
+
+  it('the cap follows the heap limit (one connection per 2 MiB), with a fallback; an explicit cap is a positive integer', () => {
+    expect(maxConnectionsForHeap(2 * 1024 * MIB)).toBe(1024);
+    expect(maxConnectionsForHeap(4 * 1024 * MIB)).toBe(2048);
+    expect(maxConnectionsForHeap(Number.NaN)).toBe(1024);
+    expect(maxConnectionsForHeap(0)).toBe(1024);
+    expect(new AgentRegistry().maxConnections).toBe(maxConnectionsForHeap());
+    for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: MIB }, bad)).toThrow(RangeError);
+    }
   });
 
   it('the marks follow the heap limit (1/8 and 1/16), with a fallback; an explicit pair is checked: 0 < resume < pause, finite', () => {

@@ -34,7 +34,7 @@ agents until they reconnect); this needs a sweep with `dozor_system` in the work
 ## Limits of a connection (session.ts)
 
 At most 600 messages and 16 MiB of frames wait to be handled; above 8 MiB the socket is paused (TCP pushes back on the agent) and it
-reads again below 4 MiB; beyond 600 / 16 MiB the connection closes with 1013.
+reads again below 4 MiB; beyond 600 / 16 MiB the connection closes with 1013, as does a new connection above the cap of the process.
 
 **Budget over time** (budget.ts, T-070 review 2 m1 and T-218 review 1): two token buckets per AGENT, kept in the registry so a
 reconnect does not reset them: 25,000 frames and 64 MiB per 60 s, burst 10 s of that rate (about 4,167 frames, 10.7 MiB). A frame
@@ -53,14 +53,23 @@ store anyway.
 process is overloaded, below 1/16 it is not (256 / 128 MiB for a 2 GiB heap, 512 / 256 MiB for 4 GiB; the constructor takes an
 explicit pair). While overloaded, a session stops reading once its own waiting frames reach the fair share, and reads again once its
 own queue has drained below half of it (or the process is below the low mark). The share is the low mark divided among the live
-sessions, at least 64 KiB: `share = max(64 KiB, resumeBytes / live sessions)`. No timer ends such a pause, so however long the overload
-lasts the waiting frames of the process stay below
+sessions, at least 64 KiB: `share = max(64 KiB, resumeBytes / live sessions)`. A session that joins or leaves while overloaded
+changes the share, so every live session is judged again at once: those holding at least the new share pause, those below half of it
+read. No timer ends such a pause, so however long the overload lasts, the waiting frames of the process stay below
 
-    pauseBytes + sessions x (share + one frame)      (one frame: at most 512 KiB, the frame that reaches the share)
+    pauseBytes + sum over k = 1..N of max(64 KiB, resumeBytes / k) + (N + 1) x frame      (frame: at most 512 KiB)
 
-e.g. 256 MiB + 1,000 x (128 KiB + 512 KiB) at worst for 1,000 agents on a 2 GiB heap, about 256 + 1,000 x 150 KiB with typical
-results. A pause lasts as long as the session's own store needs to drain half a share; a quiet agent (of any company) holding less
-than the share is never paused. A store stalled past the agent's pong timeout ends in a reconnect, as any stalled store does.
+with N live sessions. A pause stops reading, it does not take back what a session holds: bytes held under a larger share stay held
+while the share shrinks. The sum is about resumeBytes x (1 + ln N) for sessions that join one after another, and at most
+2 x resumeBytes for a batch (300 agents fill to 437 KiB each, 700 more join), so the usual worst case is
+`pauseBytes + 2 x resumeBytes + N x frame`: 256 + 2 x 128 MiB + N x 512 KiB for a 2 GiB heap, about 256 + 128 MiB + N x 150 KiB with
+typical results. The N x frame term is bounded by the **connection cap** (registry.ts `maxConnections`, heap / 2 MiB: 1,024 for a
+2 GiB heap, 2,048 for 4 GiB; the second constructor argument overrides it): a connection above it is closed with 1013 at start, before
+anything is stored, and none is accepted until one leaves. A reconnect of an agent that has a connection here replaces it and does
+not count twice. The agent treats 1013 like any close: it requeues what was not acknowledged and reconnects after its backoff
+(apps/agent connection.ts `closed`; only 401/403 at the upgrade make it wait longest). A pause lasts as long as the session's own
+store needs to drain half a share; a quiet agent (of any company) holding less than the share is never paused, and a paused session
+always has queued work, so it drains. A store stalled past the agent's pong timeout ends in a reconnect, as any stalled store does.
 
 **Silence and last_seen_at:** silence (60 s without a frame) is counted also while paused, so a dead agent behind a paused socket is
 dropped and judged offline as usual (every pause but the backlog's is far shorter). last_seen_at is only ever the time of a real frame,

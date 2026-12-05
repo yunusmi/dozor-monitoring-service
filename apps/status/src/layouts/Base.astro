@@ -11,6 +11,7 @@ import '../../../../packages/ui/src/dialog/dialog.css';
 import '../../../../packages/ui/src/uptime-bars/uptime-bars.css';
 import '../styles/status.css';
 import { otherLocale, t } from '../i18n';
+import { pagePath } from '../lib/api';
 import { DOZOR_SITE_URL } from '../lib/config';
 import { href, type ViewState } from '../lib/view-state';
 import Icon from '../components/Icon.astro';
@@ -19,7 +20,7 @@ interface Props {
   view: ViewState;
   title: string;
   description?: string;
-  /** Path of this page ("/acme"): the language and theme links point at it. */
+  /** Path of this page ("/acme", "/" on its custom domain): the language and theme links point at it. */
   path: string;
   /** Query parameters the language and theme links keep (besides lang and theme). */
   keep?: Record<string, string>;
@@ -44,7 +45,7 @@ const otherTheme = theme === 'dark' ? 'light' : 'dark';
     <title>{title}</title>
     {description !== undefined && <meta name="description" content={description} />}
     {noindex && <meta name="robots" content="noindex, nofollow" />}
-    {slug !== undefined && <link rel="alternate" type="application/rss+xml" title={title} href={`/${slug}/feed.rss`} />}
+    {slug !== undefined && <link rel="alternate" type="application/rss+xml" title={title} href={pagePath(Astro.locals, slug, '/feed.rss')} />}
   </head>
   <body>
     <a class="skip-link" href="#main">{t(locale, 'a11y.skip')}</a>
@@ -60,7 +61,7 @@ const otherTheme = theme === 'dark' ? 'light' : 'dark';
             {
               slug !== undefined && (
                 <li>
-                  <a href={`/${slug}/feed.rss`}>
+                  <a href={pagePath(Astro.locals, slug, '/feed.rss')}>
                     <Icon name="rss" size={14} />
                     {t(locale, 'footer.rss')}
                   </a>

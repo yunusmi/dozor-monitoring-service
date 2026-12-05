@@ -43,6 +43,8 @@ struct MainTabView: View {
         }
         .toolbarBackground(DZColor.surface, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
+        // A push or a notification action refreshes the list; each loaded list updates the Live Activities (T-103).
+        .pushIncidentSync(store: incidents)
         .onChange(of: user.timezone) { (_: String, newZone: String) in
             let zone: TimeZone = IncidentFormat.timeZone(named: newZone)
             onCall.setViewerZone(zone)

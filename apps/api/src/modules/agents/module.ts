@@ -1,11 +1,12 @@
 // Agents (T3, T-070): the REST endpoints of agents and the agent gateway `wss://<host>/agent`. See README.md here.
 import { Module, type Type } from '@nestjs/common';
 import type { ApiDatabase, Logger } from '../../app/index.ts';
-import { DATABASE, LOGGER } from '../../app/index.ts';
+import { DATABASE, FoundationError, LOGGER } from '../../app/index.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
 import { AgentsController, INSTALL_SETTINGS } from './agents.controller.ts';
 import { AGENT_COMMANDS, AgentCommands } from './commands.ts';
-import { AGENT_PARAMS, AGENT_STATUS, AGENT_STORE, defineAgentGateway, type StatusListener } from './gateway.ts';
+import { AGENT_PARAMS, AGENT_RESULTS, AGENT_STATUS, AGENT_STORE, defineAgentGateway, type StatusListener } from './gateway.ts';
+import { AgentResults, type HandoffOptions, ResultHandoff } from './handoff.ts';
 import { installSettingsFrom } from './install.ts';
 import { type AgentParams, INTERIM_AGENT_PARAMS } from './params.ts';
 import { AGENT_REGISTRY, AgentRegistry } from './registry.ts';
@@ -14,10 +15,33 @@ import { AgentStore, type ResultEngine } from './store.ts';
 export interface AgentsModuleOptions {
   readonly params?: AgentParams;
   /**
-   * The incident engine for agent results. DESIGN QUESTION of T-070: it lives in apps/worker (IncidentEngine), which the API cannot
-   * import; until it moves to a package the API module runs with null (results are stored, no rounds or incidents from them).
+   * The engine of results the store writes itself (only without a broker, see `results`; tests). The incident engine lives in the
+   * worker: with a broker, results go there (T-215) and this is not used.
    */
   readonly engine?: ResultEngine | null;
+  /**
+   * The broker results are handed to the worker through (handoff.ts). Default: AMQP_URL of the environment. null, or no AMQP_URL: the
+   * store writes results itself, without rounds or incidents (logged once at start as agents.results_engine_off).
+   */
+  readonly results?: Pick<HandoffOptions, 'url' | 'confirmTimeoutMs' | 'backoff'> | null;
+}
+
+/**
+ * The handoff settings: `results` as given, or AMQP_URL of the environment, or none. In production (NODE_ENV=production) AMQP_URL is
+ * required: without it agent results would be stored without the incident engine, so a failing agent check would never page anyone.
+ */
+export function handoffSettings(
+  results: AgentsModuleOptions['results'],
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Pick<HandoffOptions, 'url' | 'confirmTimeoutMs' | 'backoff'> | null {
+  if (results !== undefined) return results;
+  const url = env['AMQP_URL'];
+  if (url === undefined || url === '') {
+    if (env['NODE_ENV'] === 'production') throw new FoundationError('AMQP_URL is required in production: agent results reach the incident engine only through the broker');
+    return null;
+  }
+  if (!/^amqps?:\/\//.test(url)) throw new FoundationError('AMQP_URL must be an amqp:// or amqps:// URL');
+  return { url };
 }
 
 export function defineAgentsModule(options: AgentsModuleOptions = {}): Type<unknown> {
@@ -33,6 +57,16 @@ export function defineAgentsModule(options: AgentsModuleOptions = {}): Type<unkn
       { provide: AGENT_REGISTRY, useFactory: () => new AgentRegistry() },
       { provide: AGENT_COMMANDS, useFactory: (registry: AgentRegistry) => new AgentCommands(registry), inject: [AGENT_REGISTRY] },
       { provide: AGENT_STORE, useFactory: (db: ApiDatabase) => new AgentStore(db, params, engine), inject: [DATABASE] },
+      {
+        // The environment is read when the application is created, not when this file is imported.
+        provide: AGENT_RESULTS,
+        useFactory: (logger: Logger): AgentResults => {
+          const settings = handoffSettings(options.results);
+          if (settings === null) logger.warn('agents.results_engine_off', {});
+          return new AgentResults(settings === null ? null : new ResultHandoff({ ...settings, logger }), params);
+        },
+        inject: [LOGGER],
+      },
       {
         provide: AGENT_STATUS,
         useFactory: (realtime: Realtime | undefined, logger: Logger): StatusListener =>

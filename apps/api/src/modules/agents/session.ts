@@ -11,9 +11,12 @@
 // connection closes with 1013. The budget of the agent over time (budget.ts, kept per agent in the registry) bounds parsing and
 // transactions: an agent ahead of its rate is paused for the time its rate needs (250 ms to MAX_PAUSE_MS), so an agent replaying its
 // buffer after an outage is metered, never dropped (T-070 review 2 m1); only a debt of a whole burst closes with 1013. Above the
-// registry's global mark, a session pauses once its waiting frames reach the fair share (registry.fairShare) and reads again when its
-// own queue has drained below half of it (T-218 review 2): the process stays below mark + sessions x (share + one frame), a pause lasts
-// as long as the session's own store needs, and a quiet session (below the share) is never paused. Every pause but those that wait
+// registry's global mark, a session pauses once its waiting frames reach the fair share (registry.fairShare, fixed: the low mark
+// divided by the connection cap) and reads again when its own queue has drained below half of it (T-218 review 2). A pause lasts
+// as long as the session's own store needs, and a quiet session (below the share) is never paused. The bytes of the process are
+// bounded as registry.ts says: pauseBytes + cap x (share + frame) + frame, about a quarter of the heap. A process holding
+// registry.maxConnections refuses the connection before the upgrade (gateway.ts, 503); start() ends one that raced past it with
+// terminate(), so the agent's first burst is never read. Every pause but those that wait
 // for the store is far below the agent's pong timeout (budget.ts AGENT_PONG_TIMEOUT_MS): a paused socket reads no ping.
 // A connection without any frame for lostAfterMs (the agent beats every 15 s) is dropped, paused or not; the agent is then judged
 // offline by its stored last_seen_at (store.markOffline) after the same time. last_seen_at is only ever the time of a real frame.
@@ -124,7 +127,17 @@ export class AgentSession implements LiveConnection {
   }
 
   start(): void {
-    this.deps.registry.add(this.agent.agentId, this);
+    if (!this.deps.registry.add(this.agent.agentId, this)) {
+      // The process is full (registry.maxConnections), and the check of the upgrade was raced: nothing is read, stored or judged for
+      // this one. terminate(), not close(1013): the agent reads 1006 as any lost connection and retries after its backoff, and a
+      // close handshake would leave the socket reading the agent's first burst.
+      const now = this.deps.now();
+      const count = this.deps.registry.noteRefused(now);
+      if (count !== null) this.deps.logger.warn('agents.connections_refused', { count, max: this.deps.registry.maxConnections });
+      this.closed = true;
+      this.socket.terminate();
+      return;
+    }
     this.socket.on('message', (data, isBinary) => this.received(data, isBinary));
     this.socket.on('ping', (data) => this.pinged(data));
     this.socket.on('close', () => this.ended());
@@ -253,7 +266,7 @@ export class AgentSession implements LiveConnection {
   /**
    * The process's backlog (T-218 review 2): above the mark this session stops reading once its own waiting frames reach the fair
    * share, and reads again once its own queue has drained below half of it (or the process is below its low mark). Tied to the own
-   * queue only: never a timer, so the process's backlog stays near mark + sessions x (share + one frame) however long it lasts.
+   * queue only: never a timer, so the process's backlog stays within the bound of registry.ts however long the overload lasts.
    */
   private updateGlobal(): void {
     const registry = this.deps.registry;

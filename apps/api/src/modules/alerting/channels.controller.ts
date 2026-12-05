@@ -2,17 +2,20 @@
 // `integrations.manage` (admin, Q-54 provisional), both of reach `company`, so a member limited to some environments is refused by the
 // foundation before a handler runs. Every route is for a signed-in person (USER auth of the contract).
 import { Controller, Inject } from '@nestjs/common';
+import { can } from '@dozor/core/config';
 import { channelsCreate, channelsList, channelsTest, channelsUpdate } from '@dozor/contracts/channels';
 import type { Secret as Hidden } from '@dozor/crypto/redact';
 import { uuidv7 } from '@dozor/database/client';
 import { ApiError, Ctx, callerOf, detached, LOGGER, type Logger, PROBE_SLOTS, type ProbeSlots, type RequestContext, Route } from '../../app/index.ts';
 import { type ChannelTester, TEST_CAPS, TEST_ERRORS, type TestRequest, type TestResult } from './channel-test.ts';
-import { assertSecretsUsable, channelAnswer, channelAudit, MAX_CHANNELS, secretRefsOf, testPlace } from './channels.ts';
+import { assertSecretsUsable, channelAnswer, channelAudit, CHANNELS_MANAGE, MAX_CHANNELS, secretRefsOf, testPlace } from './channels.ts';
 import { tenantOf } from './access.ts';
 import type { AlertingStore, ChannelRecord, ReferencedSecret, Tenant } from './store.ts';
 import type { TelegramBots } from './telegram.ts';
 import { ALERTING_STORE, CHANNEL_TESTER, TELEGRAM_BOTS } from './tokens.ts';
 
+/** Whether the caller may manage channels and so reads webhook URLs whole. A caller who is not a member of the company (a token) does not. */
+const mayManage = (ctx: RequestContext): boolean => ctx.member !== null && can(ctx.member, CHANNELS_MANAGE);
 const notFound = (): ApiError => new ApiError('not_found', 'no such channel');
 /** The config as stored: the parsed contract value without undefined members. */
 const plain = (config: unknown): Record<string, unknown> => JSON.parse(JSON.stringify(config ?? {})) as Record<string, unknown>;
@@ -32,7 +35,8 @@ export class ChannelsController {
   @Route(channelsList)
   async list(@Ctx() ctx: RequestContext<typeof channelsList>): Promise<unknown> {
     const t = tenantOf(ctx);
-    return (await this.store.listChannels(t, MAX_CHANNELS)).map(channelAnswer);
+    const reveal = mayManage(ctx);
+    return (await this.store.listChannels(t, MAX_CHANNELS)).map((row) => channelAnswer(row, reveal));
   }
 
   @Route(channelsCreate)
@@ -47,7 +51,7 @@ export class ChannelsController {
     const row = await this.store.insertChannel(t, id, body.type, { name: body.name, config, enabled: body.enabled });
     await ctx.audit.record({ objectType: 'notification_channel', objectId: id, after: channelAudit(row) });
     await this.#registerBotAfterCommit(ctx, t, row, secrets);
-    return channelAnswer(row);
+    return channelAnswer(row, mayManage(ctx));
   }
 
   @Route(channelsUpdate)
@@ -63,7 +67,7 @@ export class ChannelsController {
     const row = await this.store.updateChannel(t, before.id, { name: body.name ?? before.name, config, enabled: body.enabled ?? before.enabled });
     await ctx.audit.record({ objectType: 'notification_channel', objectId: before.id, before: channelAudit(before), after: channelAudit(row) });
     if (body.config !== undefined) await this.#registerBotAfterCommit(ctx, t, row, secrets);
-    return channelAnswer(row);
+    return channelAnswer(row, mayManage(ctx));
   }
 
   /**

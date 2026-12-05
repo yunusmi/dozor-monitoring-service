@@ -10089,7 +10089,7 @@
         "apps/api/src/modules/status/domain.ts",
         "apps/api/src/modules/status/module.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "no DNS look-up while a transaction or row lock is held",
         "cooldown and gate semantics unchanged",
@@ -10560,6 +10560,33 @@
         "a dropped value is reported",
         "scheduler stop/start tests",
         "worker unit, tsc, lint green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-307",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status verify-domain minors (found during the T-291 review): a domain row deleted between ensureDomainRow and the locked re-read answers 409 conflict instead of 500 FoundationError; the lock-wait integration test polls pg_stat_activity for a Lock wait instead of sleeping 500 ms",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-291"
+      ],
+      "owns": [
+        "apps/api/src/modules/status/status.controller.ts",
+        "apps/api/src/modules/status/status.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "race answers 409 (test)",
+        "no fixed sleep in the lock test",
+        "api unit, lint, status integration green"
       ],
       "evidence": [],
       "review": null,

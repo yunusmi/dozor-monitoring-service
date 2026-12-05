@@ -6,10 +6,16 @@ import { createLogger } from './logger.ts';
 import { checkRunner } from './runner/index.ts';
 import { startWorker } from './worker.ts';
 
-// The hard limit covers the whole stop: the scheduler's claim in progress (its scope timeout, 10 s), the grace of the runs (12 s) and
-// closing the connections. The deployment's termination grace period must be longer than the hard limit.
+// The hard limit covers the whole stop (worker.ts close()), worst case of each phase:
+//   producers  25 s  the passes in flight end; they run side by side, so the longest counts: the outbox relay's pass (its database
+//                    scope, notifier SCOPE_TIMEOUT_MS 20 s, then the publisher confirms, 5 s); the scheduler's claim is shorter
+//                    (scope 10 s + confirms 5 s), so are the sweeps and the escalation timer
+//   consumers  12 s  the grace of runs and deliveries (STOP_GRACE_MS), both consumers at once; after it they are aborted
+//   closing     8 s  the mailer (its sends are aborted by then; at most its close timeout, 5 s), the broker (2 s), the databases
+// 45 s in total. Past it the process exits anyway: nothing is lost (claims and takes lapse, the relay claims again), at most a
+// delivery is sent twice. The deployment's termination grace period must be longer than the hard limit (for example 60 s).
 const STOP_GRACE_MS = 12_000;
-const STOP_HARD_LIMIT_MS = 28_000;
+const STOP_HARD_LIMIT_MS = 45_000;
 
 const logger = createLogger();
 

@@ -7943,7 +7943,7 @@
         ".env.example",
         "apps/worker/src/main.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a built worker relays and delivers a notify row end to end on the dev stand",
         "config refuses a missing SMTP host only when email channels exist",
@@ -7951,8 +7951,10 @@
         "the children lookup uses an index (EXPLAIN in the PR)",
         "shutdown order relay -> consumers -> broker"
       ],
-      "evidence": [],
-      "review": "reviewer a4231463e75f8e3fc round 1 CHANGES_REQUESTED: SMTP_PORT 1025 (container port) in apps/worker/.env.example; no DECISIONS row (orchestrator); no EXPLAIN evidence; start-failure test does not cover a ticking relay; fake transport only (opt-in Mailpit run); main.ts shutdown budget; close() rejection skips cleanup; http webhook scheme silent; error text names PORTS for deny CIDRs; SMTP_* provisional under Q-24",
+      "evidence": [
+        "merged 95eef32; worker unit 439, tsc 0, eslint 0, integration notifier-wiring+worker+runner 19 passed, database tests 537, database tsc 0, check-diff OK 14 files; EXPLAIN of the fan-out children query uses outbox_children_idx (implementer, dozor_t221); opt-in Mailpit test passed once; full worker integration 82/83 with the T-052 two-instance notifier test a load flake (T-278)"
+      ],
+      "review": "independent reviewer round 2 ACCEPT; minors in T-293",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -8979,9 +8981,10 @@
         "T-222"
       ],
       "owns": [
-        "packages/database/migrations/0003-7*"
+        "packages/database/migrations/0003-7*",
+        "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration with catalog",
         "EXPLAIN shows the index used by the engine read"
@@ -9035,7 +9038,7 @@
       "owns": [
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "company A's invite does not 429 company B's invite to the same address within the cooldown, and the 429 does not reveal another company's invite",
         "a looser per-address cap across companies (interim number, recorded under Q-104)",
@@ -9044,8 +9047,10 @@
         "unit + orgs integration tests",
         "from the T-250 review: orgs README says a header-less script behind the same NAT or IPv6 /64 can use up that key's preview/accept budget for 15 minutes (accepted limit as in T-158), and that browsers without Sec-Fetch-Site (Safari before 16.4) still get cross-site image loads counted; note for T-024/Q-10 that a web app and API on different origins would 403 every preview and accept"
       ],
-      "evidence": [],
-      "review": "reviewer acc46a607e884227e round 1 CHANGES_REQUESTED: one company can fill the cross-company per-address cap alone (blocks every other company for 24 h and reveals letters; Retry-After exact); misindented line; vacuous org-id assertion; constructor default perAddress Infinity; README refund wording",
+      "evidence": [
+        "merged; api unit 831, tsc only the known copy.ts(131), eslint 0, orgs integration 52, check-diff OK 6 files"
+      ],
+      "review": "independent reviewer round 2 ACCEPT; minors in T-292 and Q-104",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -9767,7 +9772,7 @@
         "apps/api/src/modules/agents/store.ts",
         "apps/api/src/modules/agents/incidents.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API integration asserts error and payload of the no_data row",
         "exact SQL equality test",
@@ -9959,9 +9964,17 @@
         "apps/ios/**/WatchModels.swift",
         "apps/ios/**/AppExtrasBridge.swift",
         "apps/ios/**/Tests/**",
-        "apps/android/**/incidents/**"
+        "apps/android/**/incidents/**",
+        "apps/ios/Core/Source/DozorSource.swift",
+        "apps/ios/Core/Offline/OfflineActionQueue.swift",
+        "apps/ios/Core/Logic/IncidentLogic.swift",
+        "apps/ios/Features/Incidents/**",
+        "apps/ios/Pad/PadIncidentsView.swift",
+        "apps/ios/Core/Resources/*.lproj/Localizable.strings",
+        "apps/android/app/src/main/res/values/strings.xml",
+        "apps/android/app/src/main/res/values-en/strings.xml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "models decode the new fields",
         "escalate sends expect_level",
@@ -9989,7 +10002,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "an optional body is fingerprinted by its inner schema",
         "the escalate row updated",
@@ -10047,10 +10060,41 @@
       "owns": [
         "apps/api/src/modules/orgs/orgs.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "unit test in orgs.test.ts pins that release of a repeat reservation keeps the earlier slot",
         "orgs unit green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T03:29:43.072Z"
+    },
+    {
+      "id": "T-293",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker stop order follow-ups (found during the T-221 review): close() tells all producers to stop at once (settled together) so the 45 s STOP_HARD_LIMIT_MS budget holds, or the main.ts comment states the sum; runner.close() counted in the closing budget; broker.close() in the start-failure path gets its own catch; close() rethrows when failures.length > 0 (an undefined rejection value is not lost)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-221"
+      ],
+      "owns": [
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/main.ts",
+        "apps/worker/src/integration/notifier-wiring.integration.ts",
+        "apps/worker/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "producers stopped concurrently or the budget comment is a correct sum",
+        "test of a stalled producer not delaying the others' stop",
+        "broker.close failure in start cleanup still closes mailer, runner and databases",
+        "undefined rejection rethrown",
+        "worker unit, tsc, eslint and notifier-wiring integration green"
       ],
       "evidence": [],
       "review": null,

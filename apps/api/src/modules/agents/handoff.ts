@@ -1,0 +1,350 @@
+// Agent results to the worker (T-215). The incident engine lives in the worker, so the API does not store an agent result itself: it
+// reads it (results.ts: outcome, time, bounds), publishes it to the durable queue dozor.agent.results with a publisher confirm, and the
+// session acknowledges the agent (pong) only after the broker confirmed every result received before the ping. The worker
+// (apps/worker/src/jobs/agent-consumer.ts, results/agent-writer.ts) stores it once and runs the engine in the same transaction.
+//
+// - A confirm means the broker has the message on disk in a quorum queue; the pong still means durable storage.
+// - Published through the default exchange with `mandatory`: a queue that does not exist (the worker declares it) returns the message,
+//   and a returned message fails like a nacked one. A full queue (reject-publish) nacks it. Neither is ever confirmed to the agent.
+// - Not connected, nacked, returned, a channel lost before the confirm, or no confirm within CONFIRM_TIMEOUT_MS: the publish fails, the
+//   session closes the connection with 1011 and sends no pong; the agent sends its unacknowledged results again after reconnecting.
+//   A result the broker took but whose confirm was lost is then sent twice; the worker de-duplicates on (check, env, agent, at).
+// - Results of one connection are published in the order they were received, on one channel (the queue keeps that order).
+// - The message names the company and the agent as authenticated at the upgrade; the worker checks them against the agent row.
+// - Nothing of a result is logged; failures are logged as counts by reason, once per minute.
+import { type ChannelModel, type ConfirmChannel, connect as amqpConnect, type ConsumeMessage } from 'amqplib';
+import type { Logger } from '../../app/index.ts';
+import { RELAY_BACKOFF, type RelayBackoff, relayDelay, withHeartbeat } from '../ws/relay.ts';
+import type { AgentParams } from './params.ts';
+import { type ReadResult, readResult, type ResultMessage } from './results.ts';
+import { type AgentPrincipal, payloadOf, type WriteOutcome } from './store.ts';
+
+/** The queue of the worker (apps/worker/src/jobs/agent-result.ts AGENT_RESULTS_QUEUE). */
+export const AGENT_RESULTS_QUEUE = 'dozor.agent.results';
+/** The worker refuses a larger message (apps/worker/src/jobs/agent-result.ts MAX_AGENT_RESULT_BYTES). */
+export const MAX_AGENT_RESULT_BYTES = 64 * 1024;
+/** A publish without a confirm this long fails: a blocked broker (memory or disk alarm) never holds a pong. */
+export const CONFIRM_TIMEOUT_MS = 5_000;
+/** Header with the number of a publish on its channel: a returned message is matched to its publish by it. */
+export const PUBLISH_SEQ_HEADER = 'x-dozor-seq';
+
+const CONNECT_TIMEOUT_MS = 10_000;
+const STOP_WAIT_MS = 2_000;
+const LOG_EVERY_MS = 60_000;
+
+export class ResultsUnavailableError extends Error {
+  override readonly name = 'ResultsUnavailableError';
+  constructor(readonly code: 'not_connected' | 'nacked' | 'returned' | 'channel_closed' | 'timeout' | 'stopped') {
+    super(`agent result not confirmed: ${code}`);
+  }
+}
+
+/** The message of one result (the worker's AgentResultSchema, snake_case like the contracts). */
+export interface AgentResultWire {
+  readonly v: 1;
+  readonly org_id: string;
+  readonly agent_id: string;
+  readonly check_id: string;
+  readonly env_id: string;
+  readonly at: number;
+  readonly received_at: number;
+  readonly outcome: ReadResult['outcome'];
+  readonly latency_ms: number | null;
+  readonly status: number | null;
+  readonly error: string | null;
+  readonly payload: Readonly<Record<string, unknown>> | null;
+}
+
+/** The message of a read result; ids lower-cased as the store wrote them. Never larger than MAX_AGENT_RESULT_BYTES. */
+export function toWire(agent: AgentPrincipal, message: ResultMessage, result: ReadResult, receivedAt: number, droppedKeys: number): AgentResultWire {
+  return {
+    v: 1,
+    org_id: agent.orgId.toLowerCase(),
+    agent_id: agent.agentId.toLowerCase(),
+    check_id: message.check_id.toLowerCase(),
+    env_id: message.env_id.toLowerCase(),
+    at: result.at,
+    received_at: receivedAt,
+    outcome: result.outcome,
+    latency_ms: result.latencyMs,
+    status: result.status,
+    error: result.error,
+    payload: payloadOf(message.payload, droppedKeys, result.atFromAgent),
+  };
+}
+
+export function encodeWire(wire: AgentResultWire): Buffer {
+  const body = Buffer.from(JSON.stringify(wire), 'utf8');
+  if (body.length <= MAX_AGENT_RESULT_BYTES) return body;
+  // Not reached with the bounds of payloadOf (40,000 bytes) and the error (1000 characters); a defence, never a refused result.
+  const outcome = wire.payload?.['outcome'];
+  return Buffer.from(JSON.stringify({ ...wire, payload: { ...(outcome === undefined ? {} : { outcome }), details_dropped: true } }), 'utf8');
+}
+
+/** The id of one run (AMQP message-id), as the worker computes it (agentResultId). */
+export const wireId = (wire: AgentResultWire): string => `${wire.agent_id}/${wire.check_id}/${wire.env_id}/${wire.at}`;
+
+export interface HandoffOptions {
+  /** `amqp://` or `amqps://` URL (AMQP_URL). It may carry a password: it is never logged. */
+  readonly url: string;
+  readonly logger: Logger;
+  readonly backoff?: RelayBackoff;
+  readonly random?: () => number;
+  readonly connect?: (url: string, socketOptions: object) => Promise<ChannelModel>;
+  readonly confirmTimeoutMs?: number;
+  readonly now?: () => number;
+}
+
+interface Outlet {
+  readonly model: ChannelModel;
+  readonly channel: ConfirmChannel;
+  /** Numbers of publishes the broker returned (no queue); their confirm follows the return and fails them. */
+  readonly returned: Set<number>;
+  seq: number;
+}
+
+/** The class and code of an error, never its text (a URL or a credential could be in it). */
+function reason(error: unknown): string {
+  if (!(error instanceof Error)) return typeof error;
+  const code: unknown = Reflect.get(error, 'code');
+  return typeof code === 'string' || typeof code === 'number' ? `${error.name}:${String(code)}` : error.name;
+}
+
+/** One reconnecting AMQP connection of this process with a confirm channel, for agent results only. */
+export class ResultHandoff {
+  readonly #o: HandoffOptions;
+  #outlet: Outlet | null = null;
+  #connecting: Promise<void> | null = null;
+  #timer: NodeJS.Timeout | null = null;
+  #attempt = 0;
+  #started = false;
+  #closed = false;
+  readonly #failures = new Map<string, number>();
+  #lastLog = 0;
+
+  constructor(options: HandoffOptions) {
+    this.#o = options;
+  }
+
+  get connected(): boolean {
+    return this.#outlet !== null;
+  }
+
+  /** Connects in the background (never blocks the start of the API) and reconnects with backoff until `stop`. */
+  start(): void {
+    if (this.#started || this.#closed) return;
+    this.#started = true;
+    this.#tryConnect();
+  }
+
+  /** Ends the connection; publishes still waiting for a confirm fail (their sessions send no pong). */
+  async stop(): Promise<void> {
+    this.#closed = true;
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = null;
+    if (this.#connecting !== null) {
+      let timer: NodeJS.Timeout | undefined;
+      const deadline = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, STOP_WAIT_MS);
+      });
+      await Promise.race([this.#connecting.catch(() => undefined), deadline]);
+      clearTimeout(timer);
+    }
+    const outlet = this.#outlet;
+    this.#outlet = null;
+    this.#flushLog(true);
+    if (outlet !== null) await outlet.model.close().catch(() => undefined);
+  }
+
+  /**
+   * Publishes one message; resolves when the broker confirmed it, rejects with ResultsUnavailableError otherwise (never with anything
+   * else, and always within the confirm timeout).
+   */
+  publish(body: Buffer, messageId: string): Promise<void> {
+    const outlet = this.#outlet;
+    if (this.#closed || outlet === null) return Promise.reject(this.#failed(this.#closed ? 'stopped' : 'not_connected'));
+    outlet.seq += 1;
+    const seq = outlet.seq;
+    return new Promise<void>((resolve, reject) => {
+      let done = false;
+      const finish = (code: ResultsUnavailableError['code'] | null): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        outlet.returned.delete(seq);
+        if (code === null) resolve();
+        else reject(this.#failed(code));
+      };
+      const timer = setTimeout(() => finish('timeout'), this.#o.confirmTimeoutMs ?? CONFIRM_TIMEOUT_MS);
+      timer.unref();
+      try {
+        outlet.channel.publish(
+          '',
+          AGENT_RESULTS_QUEUE,
+          body,
+          {
+            persistent: true,
+            mandatory: true,
+            contentType: 'application/json',
+            messageId,
+            timestamp: Math.floor(this.#now() / 1000),
+            headers: { [PUBLISH_SEQ_HEADER]: seq },
+          },
+          (error: unknown) => {
+            // amqplib: 'message nacked' for a nack, 'channel closed' for a channel lost before the confirm.
+            if (error !== null && error !== undefined) finish(error instanceof Error && error.message === 'message nacked' ? 'nacked' : 'channel_closed');
+            else finish(outlet.returned.has(seq) ? 'returned' : null);
+          },
+        );
+      } catch (error) {
+        // amqplib throws IllegalOperationError on a closed or closing channel: the reconnect follows.
+        finish('channel_closed');
+        this.#lost(outlet, error);
+      }
+    });
+  }
+
+  #now(): number {
+    return (this.#o.now ?? Date.now)();
+  }
+
+  #failed(code: ResultsUnavailableError['code']): ResultsUnavailableError {
+    this.#failures.set(code, (this.#failures.get(code) ?? 0) + 1);
+    this.#flushLog(false);
+    return new ResultsUnavailableError(code);
+  }
+
+  #flushLog(force: boolean): void {
+    const now = this.#now();
+    if (this.#failures.size === 0 || (!force && now - this.#lastLog < LOG_EVERY_MS)) return;
+    this.#lastLog = now;
+    this.#o.logger.warn('agents.results_not_confirmed', Object.fromEntries(this.#failures));
+    this.#failures.clear();
+  }
+
+  #lost(outlet: Outlet, error: unknown): void {
+    if (this.#outlet !== outlet) return;
+    this.#outlet = null;
+    this.#o.logger.warn('agents.results_channel_lost', { reason: reason(error) });
+    void outlet.model.close().catch(() => undefined);
+  }
+
+  #tryConnect(): void {
+    if (this.#closed || this.#connecting !== null) return;
+    this.#connecting = this.#connectOnce().then(
+      () => {
+        this.#connecting = null;
+        this.#attempt = 0;
+      },
+      (error: unknown) => {
+        this.#connecting = null;
+        this.#o.logger.warn('agents.results_connect_failed', { attempt: this.#attempt + 1, reason: reason(error) });
+        this.#schedule();
+      },
+    );
+  }
+
+  #schedule(): void {
+    if (this.#closed || this.#timer !== null) return;
+    this.#attempt += 1;
+    const delay = relayDelay(this.#attempt, this.#o.backoff ?? RELAY_BACKOFF, this.#o.random ?? Math.random);
+    this.#timer = setTimeout(() => {
+      this.#timer = null;
+      this.#tryConnect();
+    }, delay);
+    this.#timer.unref();
+  }
+
+  async #connectOnce(): Promise<void> {
+    const connect = this.#o.connect ?? ((url: string, socketOptions: object) => amqpConnect(url, socketOptions));
+    const model = await connect(withHeartbeat(this.#o.url), {
+      timeout: CONNECT_TIMEOUT_MS,
+      clientProperties: { connection_name: 'dozor-api-agent-results' },
+    });
+    let outlet: Outlet | null = null;
+    model.on('error', (error: Error) => {
+      this.#o.logger.warn('agents.results_connection_error', { reason: reason(error) });
+    });
+    model.on('close', () => {
+      if (outlet !== null && this.#outlet === outlet) this.#outlet = null;
+      if (!this.#closed) {
+        this.#o.logger.warn('agents.results_connection_lost', {});
+        this.#schedule();
+      }
+    });
+    try {
+      const channel = await model.createConfirmChannel();
+      const returned = new Set<number>();
+      channel.on('error', (error: Error) => {
+        this.#o.logger.warn('agents.results_channel_error', { reason: reason(error) });
+      });
+      // A lost channel on a live connection: the connection is closed, the reconnect brings both back.
+      channel.on('close', () => {
+        if (!this.#closed) void model.close().catch(() => undefined);
+      });
+      // The broker returns a mandatory message it could not route (no queue) before it confirms it.
+      channel.on('return', (message: ConsumeMessage) => {
+        const seq: unknown = message.properties.headers?.[PUBLISH_SEQ_HEADER];
+        if (typeof seq === 'number') returned.add(seq);
+      });
+      if (this.#closed) throw new ResultsUnavailableError('stopped');
+      outlet = { model, channel, returned, seq: 0 };
+      this.#outlet = outlet;
+      this.#o.logger.info('agents.results_connected', {});
+    } catch (error) {
+      await model.close().catch(() => undefined);
+      throw error;
+    }
+  }
+}
+
+/** What the session hands a result to. `queued`: the result is with the broker once `confirmed` resolves. */
+export type Submitted =
+  | { readonly outcome: WriteOutcome; readonly confirmed?: undefined }
+  | { readonly outcome: 'queued'; readonly confirmed: Promise<void>; readonly bytes: number };
+
+export interface ResultSink {
+  submit(agent: AgentPrincipal, message: ResultMessage, receivedAt: number, droppedKeys: number): Promise<Submitted>;
+}
+
+/** The sink of a process with a broker: read here, published for the worker. */
+export class BrokerResultSink implements ResultSink {
+  constructor(
+    private readonly handoff: Pick<ResultHandoff, 'publish'>,
+    private readonly params: AgentParams,
+  ) {}
+
+  submit(agent: AgentPrincipal, message: ResultMessage, receivedAt: number, droppedKeys: number): Promise<Submitted> {
+    const reading = readResult(message, receivedAt, { maxSkewMs: this.params.maxSkewMs, maxAgeMs: this.params.maxResultAgeMs });
+    if (!reading.ok) return Promise.resolve({ outcome: reading.reason });
+    const wire = toWire(agent, message, reading.result, receivedAt, droppedKeys);
+    const body = encodeWire(wire);
+    const confirmed = this.handoff.publish(body, wireId(wire));
+    // Marked as handled at once: the session takes the failure (no pong, 1011) when it tracks the promise.
+    confirmed.catch(() => undefined);
+    return Promise.resolve({ outcome: 'queued', confirmed, bytes: body.length });
+  }
+}
+
+/**
+ * The results of this process: the handoff and its sink, or neither (no broker). Started with the application, stopped in
+ * onApplicationShutdown, which Nest runs after the HTTP server and the gateway closed: no session publishes any more by then.
+ */
+export class AgentResults {
+  readonly sink: ResultSink | null;
+
+  constructor(
+    readonly handoff: ResultHandoff | null,
+    params: AgentParams,
+  ) {
+    this.sink = handoff === null ? null : new BrokerResultSink(handoff, params);
+  }
+
+  onModuleInit(): void {
+    this.handoff?.start();
+  }
+
+  async onApplicationShutdown(): Promise<void> {
+    await this.handoff?.stop();
+  }
+}

@@ -19,6 +19,8 @@ import {
   type SessionStore,
 } from './session.ts';
 import type { BuiltSync, WriteOutcome } from './store.ts';
+import { ResultsUnavailableError, type ResultSink, type Submitted } from './handoff.ts';
+import { MAX_UNCONFIRMED } from './session.ts';
 
 const AGENT = { agentId: '0190a5b0-0000-7000-8000-0000000000a1', orgId: '0190a5b0-0000-7000-8000-0000000000b1' };
 const CHECK = '0190a5b0-0000-7000-8000-000000000001';
@@ -860,5 +862,119 @@ describe('check.run_now', () => {
     expect(await commands.runNow(AGENT.orgId, OTHER.agentId, CHECK)).toBe('not_connected');
     expect(socket.sent.some((text) => text.includes('check.run_now'))).toBe(false);
     expect(await commands.runNow(AGENT.orgId.toUpperCase(), AGENT.agentId.toUpperCase(), CHECK)).toBe('sent');
+  });
+});
+
+/** A sink whose confirms the test settles; `published` in the order the session handed results over. */
+class HeldSink implements ResultSink {
+  readonly published: number[] = [];
+  readonly confirms: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  refuse: WriteOutcome | null = null;
+  submit(_agent: unknown, message: { payload: Record<string, unknown> | null }): Promise<Submitted> {
+    if (this.refuse !== null) return Promise.resolve({ outcome: this.refuse });
+    const n = message.payload?.['n'];
+    this.published.push(typeof n === 'number' ? n : -1);
+    let settle: { resolve: () => void; reject: (error: Error) => void } = { resolve: () => undefined, reject: () => undefined };
+    const confirmed = new Promise<void>((resolve, reject) => {
+      settle = { resolve, reject };
+    });
+    confirmed.catch(() => undefined);
+    this.confirms.push(settle);
+    return Promise.resolve({ outcome: 'queued', confirmed, bytes: 100 });
+  }
+}
+
+function startWithSink(sink: ResultSink, registry = new AgentRegistry(), logged: string[] = []) {
+  const log: string[] = [];
+  const socket = new FakeSocket(log);
+  const store = fakeStore(log, { writeResult: () => Promise.reject(new Error('the store must not write results with a sink')) });
+  const session = new AgentSession(socket, AGENT, '10.0.0.1', {
+    store,
+    registry,
+    logger: createLogger((_level, line) => logged.push(line)),
+    params: INTERIM_AGENT_PARAMS,
+    now: Date.now,
+    results: sink,
+  });
+  session.start();
+  return { socket, session, log, registry };
+}
+
+const flush = async (session: AgentSession): Promise<void> => {
+  for (let i = 0; i < 5; i += 1) {
+    await session.idle();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+};
+
+describe('results handed to the worker through the broker (T-215)', () => {
+  it('results are published in order without waiting for confirms; the pong waits until all before the ping are confirmed', async () => {
+    const sink = new HeldSink();
+    const registry = new AgentRegistry();
+    const { socket, session, log } = startWithSink(sink, registry);
+    socket.emit('message', resultFrame(1), false);
+    socket.emit('message', resultFrame(2), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 1]));
+    socket.emit('message', resultFrame(3), false);
+    await flush(session);
+    // all three handed over; the ping is not answered while 1 and 2 wait for their confirm
+    expect(sink.published).toEqual([1, 2]);
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual([]);
+    expect(registry.backlogBytes).toBeGreaterThanOrEqual(200);
+    sink.confirms[1]?.resolve();
+    await flush(session);
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual([]);
+    sink.confirms[0]?.resolve();
+    await flush(session);
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual(['pong 00000001']);
+    expect(sink.published).toEqual([1, 2, 3]);
+    sink.confirms[2]?.resolve();
+    await flush(session);
+    expect(session.unconfirmedCount).toBe(0);
+    expect(registry.backlogBytes).toBe(0);
+    expect(session.counts.get('queued')).toBe(3);
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it('a result the broker does not confirm ends the connection with 1011 and no pong: the agent sends its window again', async () => {
+    const sink = new HeldSink();
+    const logged: string[] = [];
+    const { socket, session, log } = startWithSink(sink, new AgentRegistry(), logged);
+    socket.emit('message', resultFrame(1), false);
+    socket.emit('message', resultFrame(2), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 2]));
+    await flush(session);
+    sink.confirms[0]?.resolve();
+    sink.confirms[1]?.reject(new ResultsUnavailableError('nacked'));
+    await flush(session);
+    expect(socket.closedWith).toBe(AGENT_CLOSE.serverError);
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual([]);
+    // broker trouble is counted by the handoff, not logged per connection
+    expect(logged.some((line) => line.includes('agents.handoff_failed'))).toBe(false);
+  });
+
+  it('a result that is not published (out of time) is counted as dropped and does not hold the pong', async () => {
+    const sink = new HeldSink();
+    sink.refuse = 'too_old';
+    const { socket, session, log } = startWithSink(sink);
+    socket.emit('message', resultFrame(1), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 3]));
+    await flush(session);
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual(['pong 00000003']);
+    expect(session.counts.get('too_old')).toBe(1);
+  });
+
+  it(`at most ${MAX_UNCONFIRMED} results wait for a confirm per connection: the next one waits until one is confirmed`, async () => {
+    const sink = new HeldSink();
+    const { socket, session } = startWithSink(sink);
+    for (let n = 0; n <= MAX_UNCONFIRMED; n += 1) socket.emit('message', resultFrame(n), false);
+    await flush(session);
+    expect(sink.published).toHaveLength(MAX_UNCONFIRMED);
+    expect(session.unconfirmedCount).toBe(MAX_UNCONFIRMED);
+    sink.confirms[7]?.resolve();
+    await flush(session);
+    expect(sink.published).toHaveLength(MAX_UNCONFIRMED + 1);
+    expect(sink.published.at(-1)).toBe(MAX_UNCONFIRMED);
+    expect(socket.closedWith).toBeNull();
   });
 });

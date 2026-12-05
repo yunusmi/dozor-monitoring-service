@@ -1,0 +1,231 @@
+// The handoff of agent results to the worker (T-215) on a stand-in broker: the message, and every way a publish fails.
+import { EventEmitter } from 'node:events';
+import type { ChannelModel } from 'amqplib';
+import { describe, expect, it } from 'vitest';
+import { createLogger } from '../../app/logger.ts';
+import {
+  AGENT_RESULTS_QUEUE,
+  BrokerResultSink,
+  encodeWire,
+  MAX_AGENT_RESULT_BYTES,
+  PUBLISH_SEQ_HEADER,
+  ResultHandoff,
+  ResultsUnavailableError,
+  toWire,
+  wireId,
+} from './handoff.ts';
+import { INTERIM_AGENT_PARAMS } from './params.ts';
+import { readResult, type ResultMessage } from './results.ts';
+
+const AGENT = { agentId: '0190A5B0-0000-7000-8000-0000000000A1', orgId: '0190a5b0-0000-7000-8000-0000000000b1' };
+const CHECK = '0190A5B0-0000-7000-8000-000000000001';
+const ENV = '0190a5b0-0000-7000-8000-0000000000e1';
+const NOW = Date.parse('2026-12-05T10:00:00Z');
+
+const message = (payload: Record<string, unknown> | null, extra: Partial<ResultMessage> = {}): ResultMessage =>
+  ({ type: 'result', check_id: CHECK, env_id: ENV, ok: false, latency_ms: 5.4, error: 'refused', payload, ...extra }) as ResultMessage;
+
+type Confirm = 'ack' | 'nack' | 'never' | 'return';
+
+class FakeChannel extends EventEmitter {
+  readonly published: { exchange: string; key: string; body: Buffer; options: Record<string, unknown> }[] = [];
+  confirm: Confirm = 'ack';
+  closed = false;
+  /** Callbacks without a confirm: amqplib fails them with 'channel closed' when the channel closes. */
+  readonly waiting: ((error: Error | null) => void)[] = [];
+  fail(): void {
+    this.closed = true;
+    for (const callback of this.waiting.splice(0)) callback(new Error('channel closed'));
+  }
+  publish(exchange: string, key: string, body: Buffer, options: Record<string, unknown>, callback: (error: Error | null) => void): boolean {
+    if (this.closed) throw Object.assign(new Error('Channel closed'), { name: 'IllegalOperationError' });
+    this.published.push({ exchange, key, body, options });
+    const mode = this.confirm;
+    if (mode === 'never') {
+      this.waiting.push(callback);
+      return true;
+    }
+    queueMicrotask(() => {
+      if (mode === 'return') this.emit('return', { content: body, fields: {}, properties: { headers: options['headers'] } });
+      callback(mode === 'nack' ? new Error('message nacked') : null);
+    });
+    return true;
+  }
+}
+
+class FakeModel extends EventEmitter {
+  readonly channel = new FakeChannel();
+  closed = false;
+  createConfirmChannel = () => Promise.resolve(this.channel);
+  close = () => {
+    if (!this.closed) {
+      this.closed = true;
+      this.channel.fail();
+      this.emit('close');
+    }
+    return Promise.resolve();
+  };
+}
+
+async function until(condition: () => boolean, ms = 2_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!condition()) {
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+}
+
+function handoff(options: { failConnects?: number; confirmTimeoutMs?: number; logged?: string[] } = {}) {
+  const models: FakeModel[] = [];
+  let failures = options.failConnects ?? 0;
+  const urls: string[] = [];
+  const instance = new ResultHandoff({
+    url: 'amqp://user:secret-pass@127.0.0.1:5672/vhost',
+    logger: createLogger((_level, line) => options.logged?.push(line)),
+    backoff: { initialMs: 1, maxMs: 2, factor: 1 },
+    random: () => 0,
+    confirmTimeoutMs: options.confirmTimeoutMs ?? 1_000,
+    connect: (url) => {
+      urls.push(url);
+      if (failures > 0) {
+        failures -= 1;
+        return Promise.reject(Object.assign(new Error('connect ECONNREFUSED secret-pass'), { code: 'ECONNREFUSED' }));
+      }
+      const model = new FakeModel();
+      models.push(model);
+      return Promise.resolve(model as unknown as ChannelModel);
+    },
+  });
+  return { instance, models, urls };
+}
+
+describe('the message of a result', () => {
+  it('carries the authenticated company and agent, lower-case ids, the read outcome, time and bounds', () => {
+    const at = new Date(NOW - 1_000).toISOString();
+    const msg = message({ v: 1, at, outcome: 'fail', details: { status: 503 } });
+    const reading = readResult(msg, NOW, { maxSkewMs: INTERIM_AGENT_PARAMS.maxSkewMs, maxAgeMs: INTERIM_AGENT_PARAMS.maxResultAgeMs });
+    if (!reading.ok) throw new Error('refused');
+    const wire = toWire(AGENT, msg, reading.result, NOW, 2);
+    expect(wire).toEqual({
+      v: 1,
+      org_id: AGENT.orgId,
+      agent_id: AGENT.agentId.toLowerCase(),
+      check_id: CHECK.toLowerCase(),
+      env_id: ENV,
+      at: NOW - 1_000,
+      received_at: NOW,
+      outcome: 'fail',
+      latency_ms: 5,
+      status: 503,
+      error: 'refused',
+      payload: { v: 1, at, outcome: 'fail', details: { status: 503 }, keys_dropped: 2 },
+    });
+    expect(wireId(wire)).toBe(`${AGENT.agentId.toLowerCase()}/${CHECK.toLowerCase()}/${ENV}/${NOW - 1_000}`);
+    expect(JSON.parse(encodeWire(wire).toString('utf8'))).toEqual(wire);
+  });
+
+  it('stays within the bound of the worker with the largest payload and error the store keeps', () => {
+    const msg = message({ outcome: 'fail', pad: '\u0001'.repeat(10_000) }, { error: '\ud800'.repeat(5_000) });
+    const reading = readResult(msg, NOW, { maxSkewMs: 1, maxAgeMs: 1 });
+    if (!reading.ok) throw new Error('refused');
+    const body = encodeWire(toWire(AGENT, msg, reading.result, NOW, 0));
+    expect(body.length).toBeLessThanOrEqual(MAX_AGENT_RESULT_BYTES);
+  });
+});
+
+describe('the sink of a process with a broker', () => {
+  it('refuses a result out of time without publishing; publishes the others with their run id and their size', async () => {
+    const published: { body: Buffer; id: string }[] = [];
+    const sink = new BrokerResultSink(
+      {
+        publish: (body, id) => {
+          published.push({ body, id });
+          return Promise.resolve();
+        },
+      },
+      INTERIM_AGENT_PARAMS,
+    );
+    const old = new Date(Date.now() - INTERIM_AGENT_PARAMS.maxResultAgeMs - 60_000).toISOString();
+    expect(await sink.submit(AGENT, message({ at: old }), Date.now(), 0)).toEqual({ outcome: 'too_old' });
+    const ahead = new Date(Date.now() + INTERIM_AGENT_PARAMS.maxSkewMs + 60_000).toISOString();
+    expect(await sink.submit(AGENT, message({ at: ahead }), Date.now(), 0)).toEqual({ outcome: 'at_in_future' });
+    expect(published).toEqual([]);
+    const submitted = await sink.submit(AGENT, message({ outcome: 'no_data', judges_target: false }), NOW, 0);
+    expect(submitted.outcome).toBe('queued');
+    await submitted.confirmed;
+    expect(published).toHaveLength(1);
+    expect(submitted).toMatchObject({ bytes: published[0]?.body.length });
+    expect(JSON.parse(published[0]?.body.toString('utf8') ?? '')).toMatchObject({ outcome: 'no_data', at: NOW, payload: { at_by_server: true } });
+    expect(published[0]?.id).toBe(`${AGENT.agentId.toLowerCase()}/${CHECK.toLowerCase()}/${ENV}/${NOW}`);
+  });
+});
+
+describe('the handoff', () => {
+  it('publishes persistent and mandatory to the queue through the default exchange, and resolves on the confirm', async () => {
+    const { instance, models, urls } = handoff();
+    instance.start();
+    await until(() => instance.connected);
+    await instance.publish(Buffer.from('{}'), 'id-1');
+    const [sent] = models[0]?.channel.published ?? [];
+    expect(sent).toMatchObject({ exchange: '', key: AGENT_RESULTS_QUEUE, options: { persistent: true, mandatory: true, messageId: 'id-1', headers: { [PUBLISH_SEQ_HEADER]: 1 } } });
+    expect(urls[0]).toContain('heartbeat=');
+    await instance.stop();
+  });
+
+  it.each([
+    ['nacked (a full queue)', 'nack', 'nacked'],
+    ['returned (no queue)', 'return', 'returned'],
+    ['never confirmed', 'never', 'timeout'],
+  ] as const)('a publish %s fails with ResultsUnavailableError', async (_name, mode, code) => {
+    const { instance, models } = handoff({ confirmTimeoutMs: 20 });
+    instance.start();
+    await until(() => instance.connected);
+    const channel = models[0]?.channel;
+    if (channel === undefined) throw new Error('no channel');
+    channel.confirm = mode;
+    await expect(instance.publish(Buffer.from('{}'), 'id')).rejects.toMatchObject({ name: 'ResultsUnavailableError', code });
+    // the next publish of the same connection is not affected
+    channel.confirm = 'ack';
+    await expect(instance.publish(Buffer.from('{}'), 'id')).resolves.toBeUndefined();
+    await instance.stop();
+  });
+
+  it('not connected, lost before the confirm, or stopped: the publish fails; the connection comes back and publishes again', async () => {
+    const logged: string[] = [];
+    const { instance, models } = handoff({ failConnects: 2, logged });
+    await expect(instance.publish(Buffer.from('{}'), 'id')).rejects.toBeInstanceOf(ResultsUnavailableError);
+    instance.start();
+    await until(() => instance.connected);
+    expect(logged.filter((line) => line.includes('agents.results_connect_failed'))).toHaveLength(2);
+    // never the URL, the password or the text of a broker error
+    expect(logged.join('\n')).not.toContain('secret-pass');
+    const first = models[0];
+    if (first === undefined) throw new Error('no model');
+    first.channel.confirm = 'never';
+    const pending = instance.publish(Buffer.from('{}'), 'id');
+    // the channel closes before the confirm: amqplib fails the callback with 'channel closed'
+    const [sent] = first.channel.published;
+    expect(sent).toBeDefined();
+    await first.close();
+    await expect(pending).rejects.toMatchObject({ code: 'channel_closed' });
+    await expect(instance.publish(Buffer.from('{}'), 'id')).rejects.toMatchObject({ code: 'not_connected' });
+    await until(() => instance.connected && models.length === 2);
+    await expect(instance.publish(Buffer.from('{}'), 'id')).resolves.toBeUndefined();
+    await instance.stop();
+    expect(models[1]?.closed).toBe(true);
+    await expect(instance.publish(Buffer.from('{}'), 'id')).rejects.toMatchObject({ code: 'stopped' });
+  });
+
+  it('a publish on a channel that is closing fails at once and the connection is dropped for a reconnect', async () => {
+    const { instance, models } = handoff();
+    instance.start();
+    await until(() => instance.connected);
+    const first = models[0];
+    if (first === undefined) throw new Error('no model');
+    first.channel.closed = true;
+    await expect(instance.publish(Buffer.from('{}'), 'id')).rejects.toMatchObject({ code: 'channel_closed' });
+    expect(first.closed).toBe(true);
+    await until(() => models.length === 2 && instance.connected);
+    await instance.stop();
+  });
+});

@@ -10119,7 +10119,8 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/main.ts",
         "apps/worker/src/integration/notifier-wiring.integration.ts",
-        "apps/worker/README.md"
+        "apps/worker/README.md",
+        "apps/worker/src/worker.stop.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

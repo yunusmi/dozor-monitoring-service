@@ -2487,7 +2487,8 @@
         "janitor: environments archived more than 30 days ago lose their check results, aggregates, per-environment secret values, deploys and maintenance windows (Q-65); audit entries stay",
         "check_rounds retention: rounds older than the results retention (or beyond max flap_m non-blind rounds per check/env) are deleted by the janitor (T-050 review I5)",
         "heartbeat_runs retention: old runs pruned (dozor_app has DELETE), window per the spec or a parameter (found during T-074)",
-        "from the T-177 review: deleting an archived environment row also strips its id from scopes (or runs only after the janitor cleaned them), so a row the janitor skipped under SKIP LOCKED leaves no dangling id"
+        "from the T-177 review: deleting an archived environment row also strips its id from scopes (or runs only after the janitor cleaned them), so a row the janitor skipped under SKIP LOCKED leaves no dangling id",
+        "split by the orchestrator 2026-12-05: this run delivers the janitor module (orphans, check_rounds, heartbeat_runs, ack_tokens and invites, archived-environment secret values) without wiring; wiring is T-327, digest and shift reminders T-328, grants for sessions/account tokens/deploys/audit source T-329, company/account/environment-row deletion waits for Q-121"
       ],
       "evidence": [],
       "review": null,

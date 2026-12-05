@@ -2,7 +2,7 @@
 // (ctx.principal). Both go through core with the environments of the company read in the transaction of the request: viewScope /
 // tokenViewScope for a list, objectView for one incident (404 when not visible), canChange / tokenCanChange for every change with the
 // stored incident read and locked in the same transaction. The same pattern as the checks and services modules.
-import { canChange, type ChangedObject, type ObjectView, objectView, tokenCanChange } from '@dozor/core/config';
+import { canChange, type ChangedObject, type ObjectView, objectView, type Subject, tokenCanChange } from '@dozor/core/config';
 import { ApiError, FoundationError, type RequestContext, tokenViewScope, viewScope } from '../../app/index.ts';
 import { loadTokenAccess } from '../tokens/access.ts';
 import type { Query } from './escalate.ts';
@@ -115,6 +115,60 @@ export async function assertMayChange(ctx: RequestContext, action: IncidentActio
   if (ctx.member === null && ctx.principal.kind !== 'token') throw new ApiError('forbidden', 'not a member of the company');
   if (companyEnvIds.includes(place.envId)) throw new ApiError('forbidden', 'your role does not allow this');
   throw new ApiError('invalid_state', 'the environment of this incident is archived');
+}
+
+/** Where a manual incident is to be opened, as read in the transaction of the request. */
+export interface NewIncidentPlace {
+  readonly envId: string;
+  /** The environment row: missing, archived (Q-65), or live. */
+  readonly env: 'missing' | 'archived' | 'live';
+  /** null: no service named. Else every environment of the service (all rows of service_envs), or 'missing' when it does not exist. */
+  readonly serviceEnvIds: readonly string[] | 'missing' | null;
+}
+
+/** The subject that sees for the caller (a token: a viewer with its environments, as incidentView). */
+function seer(ctx: RequestContext): Subject | null {
+  if (ctx.member !== null) return ctx.member;
+  if (ctx.principal.kind === 'token') return { role: 'viewer', envScope: ctx.principal.envScope };
+  return null;
+}
+
+/**
+ * POST /incidents (core action `incidents.create`, flow `create`: `{ before: 'new', after: the incident }`). Refused in this order, so
+ * that a limited caller learns nothing about what lies outside its environments (as POST /deploys):
+ *  1. a service the caller cannot see is answered like one that does not exist (404, body.service_id);
+ *  2. an environment outside a limited scope: env_scope_denied (body.env_id);
+ *  3. an environment that does not exist: validation_failed; an archived one: invalid_state (Q-65, the engine's env_archived);
+ *  4. an environment that is not one of the service (T1, the engine's env_not_in_service): validation_failed (body.env_id);
+ *  5. core decides with canChange / tokenCanChange (role, rights of the token's creator).
+ * Returns the actor of the events: the user, or the token id (Q-100 interim).
+ */
+export async function assertMayCreate(ctx: RequestContext, place: NewIncidentPlace, companyEnvIds: readonly string[]): Promise<string> {
+  const subject = seer(ctx);
+  if (subject === null) throw new ApiError('forbidden', 'not a member of the company');
+  const { serviceEnvIds } = place;
+  if (serviceEnvIds === 'missing') throw new ApiError('not_found', 'no such service', { field: 'body.service_id' });
+  if (serviceEnvIds !== null && !objectView(subject, { kind: 'service', envIds: serviceEnvIds }, companyEnvIds).visible) {
+    throw new ApiError('not_found', 'no such service', { field: 'body.service_id' });
+  }
+  if (subject.envScope !== null && !subject.envScope.includes(place.envId)) {
+    throw new ApiError('env_scope_denied', 'not allowed with access limited to some environments', { field: 'body.env_id' });
+  }
+  if (place.env === 'missing') throw new ApiError('validation_failed', 'no such environment', { field: 'body.env_id' });
+  if (place.env === 'archived') throw new ApiError('invalid_state', 'the environment is archived', { field: 'body.env_id' });
+  if (serviceEnvIds !== null && !serviceEnvIds.includes(place.envId)) {
+    throw new ApiError('validation_failed', 'the service is not in this environment', { field: 'body.env_id' });
+  }
+  const after = incidentObject({ envId: place.envId, serviceEnvIds }, companyEnvIds);
+  const change = { before: 'new', after } as const;
+  if (ctx.member !== null) {
+    if (canChange(ctx.member, 'incidents.create', change, companyEnvIds)) return ctx.member.userId;
+  } else if (ctx.principal.kind === 'token' && ctx.tenant !== null) {
+    const access = await loadTokenAccess(ctx.tenant, ctx.principal, 'share');
+    if (tokenCanChange(access.token, TOKEN_SCOPE, 'incidents.create', ctx.now.getTime(), change, companyEnvIds, access.creator)) return access.tokenId;
+  }
+  if (isLimited(ctx)) throw scopeDenied();
+  throw new ApiError('forbidden', 'your role does not allow this');
 }
 
 /** The user an incident column names (acked_by): refused clearly when an API token's creator is no longer a member. */

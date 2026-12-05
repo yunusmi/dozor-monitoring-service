@@ -261,18 +261,57 @@ describe('the gateway', () => {
   });
 });
 
+/** The agent was last seen `ms` ago by the clock of the database (the only clock last_seen_at has). */
+async function silentFor(agent: { agentId: string; orgId: string }, ms: number): Promise<void> {
+  await db.tenant(agent.orgId, ({ query }) =>
+    query('UPDATE agents SET last_seen_at = statement_timestamp() - make_interval(secs => $3::double precision / 1000) WHERE org_id = $1 AND id = $2', [agent.orgId, agent.agentId, ms]),
+  );
+}
+
+/** last_seen_at as stored (epoch ms). */
+async function lastSeenOf(agent: { agentId: string; orgId: string }): Promise<number> {
+  const [row] = await db.tenant(agent.orgId, ({ query }) => query('SELECT last_seen_at FROM agents WHERE org_id = $1 AND id = $2', [agent.orgId, agent.agentId]));
+  const at = row?.['last_seen_at'];
+  if (!(at instanceof Date)) throw new RangeError('last_seen_at is not set');
+  return at.getTime();
+}
+
+/** How far the stored last_seen_at is from the database clock now (ms). */
+async function databaseSkew(agent: { agentId: string; orgId: string }): Promise<number> {
+  const [row] = await db.tenant(agent.orgId, ({ query }) =>
+    query('SELECT (extract(epoch FROM statement_timestamp() - last_seen_at) * 1000)::float8 AS skew FROM agents WHERE org_id = $1 AND id = $2', [agent.orgId, agent.agentId]),
+  );
+  return Number(row?.['skew']);
+}
+
 describe('agent unavailable', () => {
+  it('last_seen_at is the clock of the database: an API clock an hour off, either way, neither writes it nor judges a live agent offline (T-246)', async () => {
+    const created = await register(a, [a.envId], 'skewed-clock');
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    const hour = 3_600_000;
+    for (const skew of [-hour, hour]) {
+      await store.connected(agent, null, Date.now() + skew);
+      expect(Math.abs(await databaseSkew(agent))).toBeLessThan(5_000);
+      expect(await store.seen(agent, Date.now() + skew, 'v1')).toBe('seen');
+      expect(Math.abs(await databaseSkew(agent))).toBeLessThan(5_000);
+      expect(await store.markOffline(agent)).toMatchObject({ opened: 0, skipped: true });
+    }
+    const row = await db.tenant(a.orgId, ({ models, transaction }) => models.Agent.findOne({ where: { id: created.agent.id }, transaction }));
+    expect(row?.status).toBe('online');
+  });
+
   it('silent longer than 60 s: offline, one incident per environment with the number lock, no_data for its checks; once only; back online closes it', async () => {
     const created = await register(a, [a.envId, secondEnv], 'offline');
     const checkId = await agentCheck(a, [created.agent.id], a.envId, `off-${randomUUID().slice(0, 6)}`);
     const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
     const agent = { agentId: created.agent.id, orgId: a.orgId };
-    const t0 = Date.now();
-    await store.connected(agent, '10.0.0.1', t0);
-    expect(await store.markOffline(agent, t0 + 60_000)).toEqual({ opened: 0, noData: 0, skipped: true, lastSeenAt: t0 });
-    const report = await store.markOffline(agent, t0 + 60_001);
-    expect(report).toEqual({ opened: 2, noData: 1, skipped: false, lastSeenAt: t0 });
-    expect((await store.markOffline(agent, t0 + 120_000)).skipped).toBe(true);
+    await store.connected(agent, '10.0.0.1', Date.now());
+    expect(await store.markOffline(agent)).toMatchObject({ opened: 0, noData: 0, skipped: true });
+    await silentFor(agent, 60_500);
+    const stored = await lastSeenOf(agent);
+    expect(await store.markOffline(agent)).toEqual({ opened: 2, noData: 1, skipped: false, lastSeenAt: stored });
+    expect((await store.markOffline(agent)).skipped).toBe(true);
     const incidents = await db.tenant(a.orgId, ({ query }) =>
       query("SELECT id, number, env_id, status, severity FROM incidents WHERE agent_id = $1 AND kind = 'agent_offline' ORDER BY env_id", [created.agent.id]),
     );
@@ -283,7 +322,7 @@ describe('agent unavailable', () => {
     expect(outbox).toHaveLength(2);
     const noData = await results(a, checkId);
     expect(noData.map((r) => [r['outcome'], r['round_at']])).toEqual([['no_data', null]]);
-    const state = await store.connected(agent, '10.0.0.1', t0 + 130_000);
+    const state = await store.connected(agent, '10.0.0.1', Date.now());
     expect(state).toEqual({ wasOffline: true, closed: 2 });
     const after = await db.tenant(a.orgId, ({ query }) => query("SELECT status FROM incidents WHERE agent_id = $1", [created.agent.id]));
     expect(after.map((r) => r['status'])).toEqual(['resolved', 'resolved']);
@@ -293,28 +332,28 @@ describe('agent unavailable', () => {
     const created = await register(a, [a.envId], 'late-heartbeat');
     const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
     const agent = { agentId: created.agent.id, orgId: a.orgId };
-    const t0 = Date.now();
-    await store.connected(agent, null, t0);
-    expect((await store.markOffline(agent, t0 + 61_000)).opened).toBe(1);
-    expect(await store.seen(agent, t0 + 62_000)).toBe('back_online');
+    await store.connected(agent, null, Date.now());
+    await silentFor(agent, 61_000);
+    expect((await store.markOffline(agent)).opened).toBe(1);
+    expect(await store.seen(agent, Date.now())).toBe('back_online');
     const rows = await db.tenant(a.orgId, ({ query }) => query('SELECT status FROM incidents WHERE agent_id = $1', [created.agent.id]));
     expect(rows.map((r) => r['status'])).toEqual(['resolved']);
     const row = await db.tenant(a.orgId, ({ models, transaction }) => models.Agent.findOne({ where: { id: created.agent.id }, transaction }));
     expect(row?.status).toBe('online');
-    expect(await store.seen(agent, t0 + 63_000)).toBe('seen');
+    expect(await store.seen(agent, Date.now())).toBe('seen');
     await call(`/api/v1/agents/${created.agent.id}`, { method: 'DELETE', user: owner.userId, org: a.orgId });
-    expect(await store.seen(agent, t0 + 64_000)).toBe('gone');
+    expect(await store.seen(agent, Date.now())).toBe('gone');
   });
 
   it('removing an agent closes its open offline incidents through core (resolved, reason orphaned, by the person), with no recovery message', async () => {
     const created = await register(a, [a.envId, secondEnv], 'removed-offline');
     const keeper = await register(a, [a.envId], 'keeper');
     const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
-    const t0 = Date.now() - 120_000;
     for (const id of [created.agent.id, keeper.agent.id]) {
       const agent = { agentId: id, orgId: a.orgId };
-      await store.connected(agent, null, t0);
-      await store.markOffline(agent, t0 + 61_000);
+      await store.connected(agent, null, Date.now());
+      await silentFor(agent, 61_000);
+      await store.markOffline(agent);
     }
     const open = await db.tenant(a.orgId, ({ query }) => query("SELECT id FROM incidents WHERE agent_id = $1 AND status <> 'resolved'", [created.agent.id]));
     expect(open).toHaveLength(2);

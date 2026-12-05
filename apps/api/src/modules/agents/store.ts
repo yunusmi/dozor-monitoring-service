@@ -156,7 +156,9 @@ export class AgentStore {
     return this.db.tenant(agent.orgId, async ({ query }) => {
       const [row] = await query('SELECT status FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [agent.orgId, agent.agentId]);
       if (row === undefined) return null;
-      await query("UPDATE agents SET status = 'online', last_seen_at = $3, ip = $4::inet WHERE org_id = $1 AND id = $2", [agent.orgId, agent.agentId, new Date(now), ip]);
+      // last_seen_at is always the clock of the database (T-246): the worker sweep judges by the same clock, a skewed API process cannot
+      // make a live agent look silent.
+      await query("UPDATE agents SET status = 'online', last_seen_at = statement_timestamp(), ip = $3::inet WHERE org_id = $1 AND id = $2", [agent.orgId, agent.agentId, ip]);
       const closed = await closeOnline(query, agent.orgId, agent.agentId, now, now, this.params);
       return { wasOffline: row['status'] !== 'online', closed };
     });
@@ -172,9 +174,10 @@ export class AgentStore {
       const [row] = await query('SELECT status FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [agent.orgId, agent.agentId]);
       if (row === undefined) return 'gone';
       await query(
-        `UPDATE agents SET last_seen_at = greatest(coalesce(last_seen_at, $3), $3), status = 'online', version = coalesce($4, version)
+        `UPDATE agents SET last_seen_at = greatest(coalesce(last_seen_at, statement_timestamp()), statement_timestamp()), status = 'online',
+            version = coalesce($3, version)
           WHERE org_id = $1 AND id = $2`,
-        [agent.orgId, agent.agentId, new Date(now), version ?? null],
+        [agent.orgId, agent.agentId, version ?? null],
       );
       if (row['status'] === 'online') return 'seen';
       await closeOnline(query, agent.orgId, agent.agentId, now, now, this.params);
@@ -263,9 +266,18 @@ export class AgentStore {
     return (await query(lock, [orgId, checkId])).length > 0;
   }
 
-  /** Called when the agent may have been silent too long; judged by the stored last_seen_at in the transaction. */
-  async markOffline(agent: AgentPrincipal, now: number): Promise<OfflineReport> {
-    return this.db.tenant(agent.orgId, ({ query }) => markOffline(query, agent.orgId, agent.agentId, now, this.params));
+  /**
+   * Called when the agent may have been silent too long; judged in the transaction by the stored last_seen_at against the clock of the
+   * database (the clock that wrote it, T-246), never the clock of this process.
+   */
+  async markOffline(agent: AgentPrincipal): Promise<OfflineReport> {
+    return this.db.tenant(agent.orgId, async ({ query }) => {
+      // Read before the agent row is locked: a write that lands while this waits is newer than `now` and keeps the agent online.
+      const [clock] = await query('SELECT statement_timestamp() AS now_at');
+      const now = clock?.['now_at'];
+      if (!(now instanceof Date)) throw new RangeError('the database returned no clock');
+      return markOffline(query, agent.orgId, agent.agentId, now.getTime(), this.params);
+    });
   }
 }
 

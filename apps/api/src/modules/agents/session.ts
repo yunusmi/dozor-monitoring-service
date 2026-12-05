@@ -464,7 +464,7 @@ export class AgentSession implements LiveConnection {
     this.deps.registry.later(wait, async () => {
       try {
         const at = this.deps.now();
-        const report = await this.deps.store.markOffline(this.agent, at);
+        const report = await this.deps.store.markOffline(this.agent);
         if (!report.skipped) {
           this.deps.logger.info('agents.offline', { agentId: this.agent.agentId, opened: report.opened, noData: report.noData });
           this.deps.onStatus?.(this.agent, 'offline', at);

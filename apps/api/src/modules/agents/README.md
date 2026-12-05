@@ -28,7 +28,7 @@ are handed to the worker's writer through RabbitMQ). Until then agent results ar
 ## Offline
 
 A connection ends or stays silent 60 s; after the threshold the process that held it judges the agent by its stored `last_seen_at`
-(a connection on another process keeps it fresh). Not covered: the API process dies while holding connections (nothing judges those
+(a connection on another process keeps it fresh). `last_seen_at` is written and judged only by the clock of the database (`statement_timestamp()`, T-246), never by the clock of an API process, so a skewed API host cannot make a live agent look silent; the 10 s write throttle only decides whether to write. Not covered: the API process dies while holding connections (nothing judges those
 agents until they reconnect); this needs a sweep with `dozor_system` in the worker (it may read and update `agents.status`).
 
 ## Limits of a connection (session.ts)

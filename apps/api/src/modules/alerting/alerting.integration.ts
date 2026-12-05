@@ -3,9 +3,9 @@
 // environments, audit rows. The tester and the Telegram registrar are stand-ins (no network); the secrets come from the secrets module.
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
-import type { Secret as Hidden } from '@dozor/crypto/redact';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
@@ -15,7 +15,8 @@ import { apiModule as secretsModule } from '../secrets/module.ts';
 import type { ChannelTester, TestRequest } from './channel-test.ts';
 import { alertingModule } from './module.ts';
 import { webhookChannelsSigningWith } from './store.ts';
-import type { TelegramBots } from './telegram.ts';
+import { webhookAllowed } from '../telegram/secret.ts';
+import { HttpTelegramBots } from './telegram.ts';
 
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
@@ -35,14 +36,19 @@ const tester: ChannelTester = {
     return Promise.resolve({ ok: true, error: null });
   },
 };
-const registered: { channelId: string; token: string }[] = [];
-const telegram: TelegramBots = {
-  enabled: true,
-  register: (channelId: string, token: Hidden<string>) => {
-    registered.push({ channelId, token: token.expose() });
-    return Promise.resolve({ ok: true });
-  },
-};
+/** A fake Bot API: every setWebhook it receives, by path and JSON body. */
+const MASTER = 'it-master-0123456789-abcdefghijklmnopqrstuvwxyz';
+const PUBLIC = 'https://dozor.example.com';
+const registered: { path: string; body: Record<string, unknown> }[] = [];
+const fakeTelegram: Server = createServer((request, response) => {
+  let text = '';
+  request.on('data', (chunk: Buffer) => (text += chunk.toString('utf8')));
+  request.on('end', () => {
+    registered.push({ path: request.url ?? '', body: JSON.parse(text) as Record<string, unknown> });
+    response.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true,"result":true}');
+  });
+});
+let telegram: HttpTelegramBots;
 
 let db: ApiDatabase;
 let app: INestApplication;
@@ -75,6 +81,10 @@ async function secret(name: string, type: string, value: string, org = a, who = 
 const audits = (objectType: string): Promise<number> => db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { objectType }, transaction }));
 
 beforeAll(async () => {
+  await new Promise<void>((resolve) => fakeTelegram.listen(0, '127.0.0.1', resolve));
+  const address = fakeTelegram.address();
+  if (address === null || typeof address === 'string') throw new Error('fake Telegram has no port');
+  telegram = new HttpTelegramBots({ master: MASTER, publicOrigin: PUBLIC, apiOrigin: `http://127.0.0.1:${String(address.port)}` });
   db = appDatabase();
   owner = await createPerson(db);
   [viewer, limited, bOwner] = await Promise.all([createPerson(db), createPerson(db), createPerson(db)]);
@@ -98,6 +108,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await app.close();
   await db.close();
+  await new Promise<void>((resolve) => fakeTelegram.close(() => resolve()));
 });
 
 describe('channels', () => {
@@ -162,13 +173,18 @@ describe('channels', () => {
     expect((await call(`/api/v1/channels/${hookId}/test`, viewer, { method: 'POST' })).status).toBe(403);
   });
 
-  it('a company Telegram bot: its webhook is registered after the create commits and again on a test (T-053 interface)', async () => {
+  it('a company Telegram bot: setWebhook after the create commits and again on a test, with the derived secret; no token in logs', async () => {
     registered.length = 0;
     const created = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Bot', config: { chat_id: '-100200', bot_token: { secret: 'bot' } } } });
     expect(created.status).toBe(201);
     const id = created.body['id'] as string;
     await expect.poll(() => registered.length).toBe(1);
-    expect(registered[0]).toEqual({ channelId: id, token: BOT_TOKEN });
+    expect(registered[0]?.path).toBe(`/bot${BOT_TOKEN}/setWebhook`);
+    const secretToken = registered[0]?.body['secret_token'];
+    expect(registered[0]?.body).toEqual({ url: `${PUBLIC}/api/v1/telegram/webhook/${id}`, secret_token: secretToken, allowed_updates: ['callback_query', 'message'] });
+    // the secret is the one the webhook of T-053 accepts for this channel, and only for it
+    expect(webhookAllowed({ url: `/api/v1/telegram/webhook/${id}`, headers: { 'x-telegram-bot-api-secret-token': String(secretToken) } }, MASTER)).toBe(true);
+    expect(webhookAllowed({ url: `/api/v1/telegram/webhook/${randomUUID()}`, headers: { 'x-telegram-bot-api-secret-token': String(secretToken) } }, MASTER)).toBe(false);
     const tested = await call(`/api/v1/channels/${id}/test`, owner, { method: 'POST' });
     expect(tested.body).toEqual({ ok: true, error: null });
     expect(registered).toHaveLength(2);
@@ -176,7 +192,16 @@ describe('channels', () => {
     const shared = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Shared', config: { chat_id: '-100300' } } });
     expect(shared.status).toBe(201);
     expect(registered).toHaveLength(2);
-    expect(logs.join('\n')).not.toContain(BOT_TOKEN);
+    const lines = logs.join('\n');
+    expect(lines).not.toContain(BOT_TOKEN);
+    expect(lines).not.toContain(String(secretToken));
+  });
+
+  it('a refusal of Telegram is logged by its class only and does not undo the create', async () => {
+    const refusing = new HttpTelegramBots({ master: MASTER, publicOrigin: PUBLIC, apiOrigin: 'http://127.0.0.1:1' });
+    const result = await refusing.register(randomUUID(), { expose: () => BOT_TOKEN } as never, AbortSignal.timeout(5_000));
+    expect(result).toEqual({ ok: false, reason: 'unreachable' });
+    expect(await refusing.register(randomUUID(), { expose: () => 'not-a-token' } as never, AbortSignal.timeout(5_000))).toEqual({ ok: false, reason: 'refused' });
   });
 });
 

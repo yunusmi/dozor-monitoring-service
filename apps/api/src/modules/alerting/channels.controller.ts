@@ -121,7 +121,7 @@ export class ChannelsController {
 
   /**
    * A company bot (INTERIM Q-11) gets its webhook registered after the COMMIT of its create or config change (telegram.ts). The token
-   * is read in the transaction; the call itself never runs inside it. Nothing when T-053 is not wired (`enabled` false).
+   * is read in the transaction; the call itself never runs inside it. Nothing when the registrar is not configured (`enabled` false).
    */
   async #registerBotAfterCommit(ctx: RequestContext, t: Tenant, row: ChannelRecord, secrets: ReadonlyMap<string, ReferencedSecret>): Promise<void> {
     if (row.type !== 'telegram' || !this.telegram.enabled) return;

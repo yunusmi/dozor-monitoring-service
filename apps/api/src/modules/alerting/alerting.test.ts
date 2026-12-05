@@ -7,7 +7,8 @@ import { ApiError } from '../../app/index.ts';
 import { splitUrl, testHeaders, TEST_ERRORS, webhookResult } from './channel-test.ts';
 import { channelAnswer, channelAudit, secretRefsOf, testPlace } from './channels.ts';
 import { normaliseTemplate, PERSONAL_LIMITS, requestedRoutes, routesAnswer, routesDiff, templateToStore, userRulesAnswer, userRulesToStore } from './documents.ts';
-import { TELEGRAM_ALLOWED_UPDATES, telegramWebhookPath } from './telegram.ts';
+import { HttpTelegramBots, httpsOrigin, pendingTelegramBots, TELEGRAM_ALLOWED_UPDATES, telegramBotsFromEnv, telegramWebhookPath } from './telegram.ts';
+import { webhookSecretFor } from '../telegram/secret.ts';
 
 const C1 = '0190a5b0-0000-7000-8000-000000000001';
 const C2 = '0190a5b0-0000-7000-8000-000000000002';
@@ -134,5 +135,21 @@ describe('telegram (T-053 interface)', () => {
   it('the webhook path of a company bot and the updates it asks for', () => {
     expect(telegramWebhookPath(C1.toUpperCase())).toBe(`/api/v1/telegram/webhook/${C1}`);
     expect(TELEGRAM_ALLOWED_UPDATES).toEqual(['callback_query', 'message']);
+  });
+
+  const MASTER = 'm'.repeat(40);
+  const KEYS = Buffer.from(Array.from({ length: 32 }, (_, i) => i + 1)).toString('base64');
+
+  it('registered only with TELEGRAM_WEBHOOK_SECRET and an https PUBLIC_URL (Telegram takes https webhooks only)', () => {
+    expect(telegramBotsFromEnv({})).toBe(pendingTelegramBots);
+    expect(telegramBotsFromEnv({ TELEGRAM_WEBHOOK_SECRET: MASTER, TELEGRAM_CALLBACK_KEYS: KEYS })).toBe(pendingTelegramBots);
+    expect(telegramBotsFromEnv({ TELEGRAM_WEBHOOK_SECRET: MASTER, TELEGRAM_CALLBACK_KEYS: KEYS, PUBLIC_URL: 'http://127.0.0.1:5173' })).toBe(pendingTelegramBots);
+    expect(telegramBotsFromEnv({ TELEGRAM_WEBHOOK_SECRET: MASTER, TELEGRAM_CALLBACK_KEYS: KEYS, PUBLIC_URL: 'https://dozor.example.com' }).enabled).toBe(true);
+    expect(httpsOrigin('https://dozor.example.com/')).toBe('https://dozor.example.com');
+  });
+
+  it('the body of setWebhook: the URL of the channel, the secret of T-053, the updates; no token', () => {
+    const bots = new HttpTelegramBots({ master: MASTER, publicOrigin: 'https://dozor.example.com' });
+    expect(bots.webhookRequest(C1)).toEqual({ url: `https://dozor.example.com/api/v1/telegram/webhook/${C1}`, secret_token: webhookSecretFor(MASTER, C1), allowed_updates: ['callback_query', 'message'] });
   });
 });

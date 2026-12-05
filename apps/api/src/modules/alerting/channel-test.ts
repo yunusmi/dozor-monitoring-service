@@ -7,8 +7,8 @@
 //  - webhook: one POST, SSRF-safe with the HTTP checker of @dozor/checkers (public addresses only, https on 443, no redirects, the name
 //    checked on every DNS answer), headers `X-Dozor-Event: test`, `X-Dozor-Delivery: dozor-test-<uuid>` and, with a secret, the
 //    signature of the worker's scheme over an EMPTY body (the checker sends no body). 2xx is ok.
-//  - telegram: a company bot gets its webhook registered (TelegramBots, after T-053); a test message itself needs the sender of T-053.
-//  - email, push: the senders live in the worker (T-052, T-054); the API cannot send them yet: `ok: false` with that reason.
+//  - telegram: a company bot gets its webhook registered (TelegramBots, telegram.ts); a test message itself waits for T-311.
+//  - email, push: the senders live in the worker (T-052, T-054); the API cannot send them yet (T-311): `ok: false` with that reason.
 import { randomUUID } from 'node:crypto';
 import { webhookCanonicalString } from '@dozor/core/notify';
 import { signWebhook } from '@dozor/crypto/hmac';

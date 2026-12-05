@@ -1,11 +1,11 @@
 // Alerting (T-061, API.md "Дежурства, правила, уведомления"): notification channels and their test, the routes matrix, message
-// templates and personal notification rules; alert rules and the digest (README.md: their tables are not migrated yet). See README.md.
+// templates and personal notification rules. Alert rules and the digest wait for their tables (T-310, README.md).
 import { Module, type Type } from '@nestjs/common';
 import type { ApiModuleDefinition } from '../../app/index.ts';
 import { type ChannelTester, ProductionChannelTester } from './channel-test.ts';
 import { ChannelsController } from './channels.controller.ts';
 import { DocumentsController } from './documents.controller.ts';
-import { pendingTelegramBots, type TelegramBots } from './telegram.ts';
+import { type TelegramBots, telegramBotsFromEnv } from './telegram.ts';
 import { ALERTING_STORE, CHANNEL_TESTER, TELEGRAM_BOTS } from './tokens.ts';
 import { KEYRING, LOGGER } from '../../app/index.ts';
 import type { Keyring } from '@dozor/crypto/keyring';
@@ -31,4 +31,4 @@ export function alertingModule(parts: AlertingParts): Type<unknown> {
   return AlertingModule;
 }
 
-export const apiModule: ApiModuleDefinition = { name: 'alerting', module: alertingModule({ tester: new ProductionChannelTester(), telegram: pendingTelegramBots }) };
+export const apiModule: ApiModuleDefinition = { name: 'alerting', module: alertingModule({ tester: new ProductionChannelTester(), telegram: telegramBotsFromEnv(process.env) }) };

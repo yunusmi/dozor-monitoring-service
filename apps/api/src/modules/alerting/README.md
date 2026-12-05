@@ -16,6 +16,17 @@ notification rules, alert rules and the daily digest. Contracts: `@dozor/contrac
 
 Every write locks the company row FOR NO KEY UPDATE first (store.ts), is audited, and runs in the transaction of the request.
 
+## What is live and what waits
+
+| Part | State |
+|---|---|
+| channels, routes, templates, personal rules | live (registered, integration tests) |
+| channel test of a webhook | live (real POST, SSRF-safe) |
+| setWebhook of a company Telegram bot on create, config change and test | live when TELEGRAM_WEBHOOK_SECRET and an https PUBLIC_URL are set |
+| alert rules, digest | written and HTTP-tested, NOT registered: tables, registration and integration tests are **T-310** |
+| secrets usage.ts `webhookUses` counting channels | **T-310** (snippet at the end) |
+| `/integrations`, `/me/shift`, personal rules of env-limited members, test of telegram/email/push channels, default template text | **T-311** |
+
 ## Channels
 
 - A secret is a reference (`hmac_secret`, `bot_token`), never a value. On save (channels.ts): the secret exists, is of type
@@ -35,16 +46,22 @@ nothing is written (the contract: not audited, not idempotent).
 - webhook: one POST through the HTTP checker of `@dozor/checkers` (public addresses only, https on port 443, no redirects), headers
   `X-Dozor-Event: test`, `X-Dozor-Delivery: dozor-test-<uuid>`, `X-Dozor-Signature` over an EMPTY body (the checker sends no body).
   A webhook the worker may reach (other port, http allowed by NOTIFIER_WEBHOOK_SCHEMES) can fail the test.
-- telegram, email, push: `{ok: false, error: "a test of this channel type is not available yet"}`. The senders live in the worker;
-  a test there needs an outbox source of its own (follow-up).
+- telegram, email, push: `{ok: false, error: "a test of this channel type is not available yet"}` (T-311). A company bot gets its
+  webhook registered first. The senders live in the worker; a test there needs an outbox source of its own.
 
-### Telegram company bots (pending T-053)
+### Telegram company bots (telegram.ts)
 
-`TelegramBots` (telegram.ts): after the COMMIT of a create or a config change of a channel with `bot_token`, and on every test,
-`register(channelId, token)` is called. The running API uses `pendingTelegramBots` (`enabled: false`): nothing is registered. When
-T-053 is in main, a real implementation calls `setWebhook` with `url = <public origin>/api/v1/telegram/webhook/<channelId>`,
-`secret_token = webhookSecretFor(TELEGRAM_WEBHOOK_SECRET, channelId)` and `allowed_updates = ["callback_query","message"]`
-(`TELEGRAM_ALLOWED_UPDATES`, `telegramWebhookPath`), and module.ts passes it instead. Needs a public API origin setting.
+After the COMMIT of a create or a config change of a channel with `bot_token`, and before every test of it, `HttpTelegramBots`
+sends `setWebhook` to https://api.telegram.org/bot<token>/setWebhook with `url = <PUBLIC_URL>/api/v1/telegram/webhook/<channelId>`,
+`secret_token = webhookSecretFor(TELEGRAM_WEBHOOK_SECRET, channelId)` (T-053; the one call is `channelSecret`, which T-301 moves to a
+keyring label of its own) and `allowed_updates = ["callback_query","message"]`. The token is checked against the BotFather form before
+it becomes a part of the path; redirects are refused; nothing of the request or the answer is logged (a failure after create is logged
+as `alerting.telegram_webhook_not_registered` with the channel id and one of `refused` / `unreachable`).
+
+ASSUMPTION: PUBLIC_URL (auth/settings.ts, the origin of the web app) is also the public origin of the API, as the mobile pairing
+already assumes (`server` of the QR payload). Without TELEGRAM_WEBHOOK_SECRET, without PUBLIC_URL, or with an http one (Telegram takes
+https webhooks only) the registrar is `pendingTelegramBots`: nothing is registered. A separate API origin setting, if wanted, is a
+change of telegramBotsFromEnv only.
 
 ## Routes, templates, personal rules
 
@@ -55,7 +72,7 @@ T-053 is in main, a real implementation calls `setWebhook` with `url = <public o
   per severity. Stored as the worker reads them: `steps [{channel, delay_s}]`, `quiet_hours {from, to[, timezone]}`. The worker
   ignores `quiet_hours.timezone` (it uses the zone of the person).
 
-## Alert rules and digest: tables needed (outside the owns of T-061)
+## Alert rules and digest: tables needed (T-310)
 
 rules.ts holds the logic (threshold validation, overrides, canChange over before and after); rules.http.test.ts runs it with an
 in-memory store. settings-store.ts is written against this migration; once it is in `packages/database`, register `RulesController`
@@ -100,7 +117,7 @@ module.exports = migration(__filename, {
 Nothing reads the alert rules yet: the incident engine uses check columns and its interim parameters (apps/worker/src/incidents/params.ts);
 the digest has no sender. Both are follow-ups of the worker.
 
-## Secrets module (T-033), outside the owns
+## Secrets module (T-033), T-310
 
 `apps/api/src/modules/secrets/usage.ts` must count the webhook channels that sign with a secret, so a replaced value is checked with
 `webhookSecretProblem` too:

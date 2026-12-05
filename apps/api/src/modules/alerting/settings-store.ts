@@ -1,5 +1,5 @@
 // Alert rules and the digest settings of a company. NOT MIGRATED YET: the tables `alert_rules`, `alert_rule_overrides` and
-// `digest_settings` do not exist in packages/database (outside the owns of T-061); the migration this store is written against is in
+// `digest_settings` do not exist in packages/database (T-310 adds them); the migration this store is written against is in
 // README.md. Until it lands, module.ts does not register the controllers of rules.controller.ts, so no route answers 500 for a missing
 // table (as T-053 did with telegram_chat_problems). Raw statements in the scope of the request, `org_id = $1` everywhere; writers lock
 // the company row FOR NO KEY UPDATE first (AlertingStore.lockCompany).

@@ -8268,16 +8268,16 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "manual creation behaves like an engine opening (shared vectors with the worker)",
         "grouped incidents follow the spec on root resolve",
         "token and action-token tests"
       ],
       "evidence": [],
-      "review": "reviewer a2d3e500480d8c1bf: ACCEPT with minors; orchestrator asks before merge: env filter on the release SELECT, comments (rows.test claim, timer 60 s), README notes for the dormant Q-31 deadlock and the manual-root effect, optional lock after authorization, isolation and muted-child tests; drift checks moved to T-240; manual-root effect added to Q-107",
+      "review": "fix verification a2d3e500480d8c1bf: optional lock move lets a manual incident open in an environment archived meanwhile; revert to lock-first plus regression test; worker race filed as T-279",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T23:36:18.194Z"
     },

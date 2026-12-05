@@ -1,6 +1,6 @@
 import { type CreationOptional, type InferAttributes, type InferCreationAttributes, Model, type Sequelize } from 'sequelize';
 import type { Query } from '../../client/area.ts';
-import { filled, id, integerOrNull, json, type JsonObject, jsonOrNull, text, textOrNull, time, timeOrNull, uuid, uuidPk } from './columns.ts';
+import { filled, id, integerOrNull, json, type JsonObject, jsonOrNull, requiredFlag, text, textOrNull, time, timeOrNull, uuid, uuidPk } from './columns.ts';
 import type { HEARTBEAT_EVENTS, ROUND_VERDICTS, RUN_OUTCOMES } from './values.ts';
 
 export function defineCheckDue(sequelize: Sequelize) {
@@ -27,6 +27,8 @@ export function defineCheckRound(sequelize: Sequelize) {
     declare deadlineAt: Date;
     declare expected: readonly JsonObject[];
     declare verdict: CreationOptional<(typeof ROUND_VERDICTS)[number] | null>;
+    /** The engine could not judge the round (T-220); the next round pages the admins only when this is false. */
+    declare invalid: CreationOptional<boolean>;
   }
   CheckRound.init(
     {
@@ -37,6 +39,7 @@ export function defineCheckRound(sequelize: Sequelize) {
       deadlineAt: time('deadline_at'),
       expected: json('expected'),
       verdict: textOrNull('verdict'),
+      invalid: { ...requiredFlag('invalid'), defaultValue: false },
     },
     { sequelize, tableName: 'check_rounds' },
   );

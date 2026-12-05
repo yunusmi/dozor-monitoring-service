@@ -36,8 +36,11 @@ Results -> rounds -> incidents, in the transaction of the result writer (`../res
 `round_at`). Expected = cloud locations and agents of `run_from` at that moment (offline agents as offline); deadline = slot + interval +
 timeout + run margin + write timeout of the consumer (20 s). A round older than the cursor is never created; a cursor further in the
 future than the clock skew is not trusted (core round.ts). A round left undecided behind the cursor is judged as it stands once its
-deadline passed, so the sweep stops finding it. A round core cannot decide (`invalid`) is logged at error level and closed as blind:
-it takes no place in the window, later rounds go on, the sweep does not find it again.
+deadline passed, so the sweep stops finding it. A round core cannot decide (`invalid`) is logged at error level and closed as blind
+(or with the verdict `judgeRound` gave it): it takes no place in the window, later rounds go on, the sweep does not find it again. The
+round is marked `check_rounds.invalid` in the statement that stores its verdict, and the company admins are paged (outbox row, source
+`round_invalid`, T-220) once per run: only when the previous decided round of the check and environment is not marked. A valid round
+keeps the default mark and re-arms the page; a duplicate or stale round is never decided again and pages nothing.
 
 ## Outbox payload (`kind = 'notify'`)
 
@@ -48,8 +51,6 @@ maintenance_ended, first_notice: the opening audience, never step targets nor re
 ## Not here (follow-up tasks in the tracker)
 
 - Manual escalation, ack and resolve (API). The escalation timer (`escalate_at`, T-051) is started by `worker.ts` next to the round sweep (T-210).
-- Paging the admins when a round input is `invalid` (core escalation.ts item 12): logged at error level only, until the notifier has a
-  message kind for it (notifier follow-up).
 - A quorum that can never be met (fewer locations than min_locations, `underProvisioned: block`, Q-20): logged once per check as
   `incident.quorum_misconfigured`; showing it on the check needs an API/UI follow-up.
 - Manual escalation of an incident nobody was told about (step 0 first or not): escalation path, T-051.

@@ -295,11 +295,13 @@ export class IncidentEngine {
         // the sweep does not find it again. A round in the future never moves the cursor (it would skip the real rounds before it).
         this.#logger.error('incident.round_invalid', new Error('round input is invalid'), { ...where, field: decision.field });
         if (!inFuture(target.at, now)) await store.moveCursor(check.id, envId, cursor.lastRoundAt, target.at);
-        await store.storeVerdict(check.id, envId, target.at, judged?.status === 'judged' ? judged.verdict : 'blind');
-        // The page of the admins (T-220) is written after the verdict, in the same transaction: the verdict is stored once (a conflict
-        // rolls everything back) and the cursor has passed the round, so a duplicate or retried round message never pages again.
-        await store.notifyRoundInvalid(roundInvalidPayload({ checkId: check.id, envId, roundAt: target.at, field: fieldOf(decision.field) }));
-        report.messages += 1;
+        // The page of the admins (T-220) goes once per run: when the previous decided round of the check was not invalid. It is written
+        // after the verdict, in the same transaction (a conflict rolls it back; a duplicate round is stale and never gets here).
+        const turned = await store.storeInvalidVerdict(check.id, envId, target.at, judged?.status === 'judged' ? judged.verdict : 'blind');
+        if (turned) {
+          await store.notifyRoundInvalid(roundInvalidPayload({ checkId: check.id, envId, roundAt: target.at, field: fieldOf(decision.field) }));
+          report.messages += 1;
+        }
         return 'invalid';
       }
       case 'stale':

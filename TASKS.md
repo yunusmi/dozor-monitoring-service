@@ -230,7 +230,9 @@
 | T-315 | Alerting channel secrets hygiene (found during T-061 review): webhook URLs masked for callers without channel manage rights, channel test reuses DENY_CIDRS, bot_token format checked on save | backend | T-061 | ⚙️ CONFIGURED |  |  |
 | T-316 | Alerting minors (found during T-061 review) | backend | T-315 | ⬜ TODO |  |  |
 | T-317 | Apps refuse pages addressed to another account (found during T-103 round-2 review): check PushData recipient against the session owner on iOS and Android; iOS push minors | mobile | T-314, T-103, T-112 | ⬜ TODO |  |  |
-| T-318 | Agent results queue follow-ups (found during T-215 review): shared wire schema and queue constants in contracts, API waits for the first broker connect, bound docs, worker README deploy order and dea… | backend | T-215 | 🟡 IN_PROGRESS |  |  |
+| T-318 | Agent results queue follow-ups (found during T-215 review): shared wire schema and queue constants in contracts, API waits for the first broker connect, bound docs, worker README deploy order and dea… | backend | T-215 | 🔍 IN_REVIEW |  |  |
+| T-319 | Imports follow-ups (found during T-084 review): token out of the idempotency request hash, PagerDuty slow-account message, step 3 member re-read, an export seam per owning module | backend | T-084 | ⬜ TODO |  |  |
+| T-320 | Agent results minors (found during T-318 review): first-connect waiters of a session that already failed are not published; runbook precondition on the main queue length | backend | T-318 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -319,8 +321,8 @@
 | T-081 | Web SLO N1, analytics I2, deploys K5, metrics K3, maintenance X4 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a854324773696ea62, da60bd2); merged ecf1e22; deploys tests red on main after the merge with T-115 (stale fixtures or session change), fixed in T-138; minors in T-135 |  |
 | T-082 | AI summary and postmortem draft | backend | T-055 | ⬜ TODO |  |  |
 | T-083 | Web postmortem N3 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a8ffac48ffba16992) at ebfb8c1; merged 29a12a6; postmortem 50/50, build OK, dist grep 0 hits; web lint/typecheck on main OK; full web suite on main has pre-existing failures tra… |  |
-| T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | 🟡 IN_PROGRESS |  |  |
-| T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | ⬜ TODO |  |  |
+| T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⚙️ CONFIGURED |  |  |
+| T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | 🟡 IN_PROGRESS |  |  |
 | T-086 | Anti-abuse, domain ownership, super-admin API and health Q4, Q5 | backend | T-031, T-032 | ⚙️ CONFIGURED | merged; api unit 554/554 after merging main (with T-030), typecheck 0, lint 0; domains+admin integration on t086 12/12; check-diff OK 21 files |  |
 | T-087 | Operator panel Q4, Q5 | frontend | T-086, T-026 | ⚙️ CONFIGURED | merged; admin tests 49/49, typecheck 0, lint 0; check-diff OK 18 files (worktree .claude/worktrees/T-087-panel) |  |
 
@@ -462,3 +464,4 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-115** New dependency for Android push (T-112): com.google.firebase:firebase-messaging (via firebase-bom) plus the google-services plugin and google-services.json. Without it the app cannot receive FCM pushes; the alerts package is built behind an interface and needs only a 6-line service once approved. Approve? (iOS needs no new dependency.)
 - **Q-116** Android critical alerts policy (T-112): (1) Android 14+ grants USE_FULL_SCREEN_INTENT by default only to calling/alarm apps; Play needs a declaration and may refuse an on-call pager, so D1 may fall back to a heads-up until the user allows it - accept? (2) the critical channel sounds on the alarm stream (rings on a phone set to vibrate) - keep or use the notification stream? (3) Ack/Escalate/Snooz…
 - **Q-117** Alerting channels (T-315): viewers and engineers of a company see the Telegram chat_id and the email addresses of notification channels in GET /channels. Webhook URLs are masked for them now (they are credentials). Should chat ids and addresses also be masked for callers without integrations.manage, or stay visible so the team knows where alerts go?
+- **Q-118** Imports (T-084, Q3) interim choices, each a parameter in apps/api/src/modules/imports: (1) target environment = the company production environment (mockup: Перенести в production), no env_id in the contract - add an optional env_id and a selection list for T-085? (2) imported checks run from fra+hel, confirmed by both; (3) Uptime Kuma: only http/port/dns monitors, paused/inverted/TLS-ignoring/key…

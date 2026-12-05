@@ -48,15 +48,33 @@ class HttpDeviceRegistrar(private val api: ApiClient) : DeviceRegistrar {
 }
 
 /**
- * When to (re-)register: a new FCM token, a new session, or `critical_allowed` changed since the last successful registration.
- * Pure: unit-tested. [lastSent] is what the server last accepted for this user, null when nothing yet.
+ * When to (re-)register, and what the device then belongs to. Pure: unit-tested.
+ * [Sent] is what the server last accepted: the account and API origin, the push token (hashed), `critical_allowed`, and
+ * [Sent.ownerSinceMillis], when this account first registered the device (kept across re-registrations of the same owner).
  */
 object RegistrationPolicy {
-    data class Sent(val userId: String, val tokenHash: String, val criticalAllowed: Boolean)
+    data class Sent(
+        val userId: String,
+        val origin: String,
+        val tokenHash: String,
+        val criticalAllowed: Boolean,
+        val ownerSinceMillis: Long,
+    ) {
+        val owner: DeviceOwner get() = DeviceOwner(userId, origin, ownerSinceMillis)
+    }
 
-    fun needed(userId: String?, pushToken: String?, criticalAllowed: Boolean, lastSent: Sent?): Boolean {
-        if (userId == null || pushToken.isNullOrBlank()) return false
+    fun needed(userId: String?, origin: String?, pushToken: String?, criticalAllowed: Boolean, lastSent: Sent?): Boolean {
+        if (userId == null || origin == null || pushToken.isNullOrBlank()) return false
         if (lastSent == null) return true
-        return lastSent.userId != userId || lastSent.tokenHash != HashedSpentTokens.hash(pushToken) || lastSent.criticalAllowed != criticalAllowed
+        return lastSent.userId != userId ||
+            lastSent.origin != origin ||
+            lastSent.tokenHash != HashedSpentTokens.hash(pushToken) ||
+            lastSent.criticalAllowed != criticalAllowed
+    }
+
+    /** The record after a successful registration at [nowMillis]: the owner-since time moves only with a new account or origin. */
+    fun accepted(userId: String, origin: String, pushToken: String, criticalAllowed: Boolean, lastSent: Sent?, nowMillis: Long): Sent {
+        val since = if (lastSent != null && lastSent.userId == userId && lastSent.origin == origin) lastSent.ownerSinceMillis else nowMillis
+        return Sent(userId, origin, HashedSpentTokens.hash(pushToken), criticalAllowed, since)
     }
 }

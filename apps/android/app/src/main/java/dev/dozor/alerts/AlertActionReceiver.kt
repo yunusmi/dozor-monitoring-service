@@ -9,8 +9,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * The Ack, Escalate and Snooze buttons of a notification (D2). Not exported: only our own immutable PendingIntents reach it.
  * It never starts an activity (Android 12 forbids notification trampolines); the outcome is shown in the notification itself.
- * The work runs on the graph's scope and the receiver keeps the process alive for at most [BUDGET_MILLIS]; a slower press still
- * finishes if the process survives, and a press that did not reach the server is in the session's offline queue anyway.
+ * The receiver keeps the process alive for at most [BUDGET_MILLIS]. Each network step of a press is bounded (about 4 s, see
+ * [AlertActionHandler]), so a press with no answer normally ends inside that time in the session's offline queue, when the session
+ * may act for this page. If the time still runs out, the press goes on while the process lives, and the shade says that the answer
+ * has not come and offers to open the incident; the outcome replaces that line if it comes.
  */
 class AlertActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -19,10 +21,11 @@ class AlertActionReceiver : BroadcastReceiver() {
         val push = AlertIntents.pushOf(intent) ?: return
         val graph = AlertsRuntime.graph(context)
         val pending = goAsync()
-        val work = graph.act(ActionTarget.of(push), action)
+        val target = ActionTarget.of(push)
+        val press = graph.act(target, action)
         graph.scope.launch {
             try {
-                withTimeoutOrNull(BUDGET_MILLIS) { work.await() }
+                if (withTimeoutOrNull(BUDGET_MILLIS) { press.result.await() } == null) graph.stillSending(target, press)
             } finally {
                 pending.finish()
             }

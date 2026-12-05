@@ -289,6 +289,7 @@
     <string name="alert_action_snooze">Snooze %1$d min</string>
     <string name="alert_open_incident">Open the incident</string>
     <string name="alert_sending">Sending…</string>
+    <string name="alert_sending_slow">No answer yet. If the incident does not update, open it in the app</string>
     <string name="alert_done_ack">You took INC-%1$d</string>
     <string name="alert_done_escalate">INC-%1$d passed to the next level</string>
     <string name="alert_done_snooze">Repeats of INC-%1$d snoozed for %2$d min</string>

@@ -14,6 +14,7 @@ import dev.dozor.incidents.SnoozeBody
 import dev.dozor.incidents.queue.OfflineQueue
 import dev.dozor.incidents.queue.SendOutcome
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 /** What a button needs to act: carried in the extras of the notification and of the D1 activity. */
@@ -23,11 +24,13 @@ data class ActionTarget(
     val actionToken: String?,
     /** The level the push was built at, when the server sends it (see [IncidentPush.escalationLevel]). */
     val escalationLevel: Int?,
+    /** When this device received the page ([IncidentPush.receivedAtMillis]); null: unknown, so never acted on with a session. */
+    val receivedAtMillis: Long? = null,
 ) {
     override fun toString(): String = "ActionTarget(token=${if (actionToken != null) "***" else "none"})"
 
     companion object {
-        fun of(push: IncidentPush) = ActionTarget(push.incidentId, push.number, push.actionToken, push.escalationLevel)
+        fun of(push: IncidentPush) = ActionTarget(push.incidentId, push.number, push.actionToken, push.escalationLevel, push.receivedAtMillis)
     }
 }
 
@@ -95,13 +98,34 @@ data class IncidentSnapshot(val escalationLevel: Int, val open: Boolean)
 
 /** The signed-in session's way to act: the same path (and offline queue) the incident screens use. */
 interface SessionActions {
-    /** True when someone is signed in; reads the stored session first when the process has just started. */
-    suspend fun signedIn(): Boolean
+    /** Who is signed in, and against which API origin; null when nobody. Reads the stored session first in a cold process. */
+    suspend fun owner(): SessionOwner?
 
     /** Throws [ApiException]. */
     suspend fun lookup(incidentId: String): IncidentSnapshot
 
     suspend fun perform(action: AlertAction, incidentId: String, expectLevel: Int?, snoozeMinutes: Int): ActionOutcome
+}
+
+/** The signed-in account as the session fallback sees it. */
+data class SessionOwner(val userId: String, val origin: String)
+
+/**
+ * Whom this device's pushes are addressed to: the account (and API origin) of the last successful `POST /me/devices`, and since when
+ * ([sinceMillis], this device's clock). Moves only when the account or the origin changes, not when `critical_allowed` does.
+ */
+data class DeviceOwner(val userId: String, val origin: String, val sinceMillis: Long)
+
+/**
+ * May a button fall back to the signed-in session? Only for the account the device is registered to, at the same origin, and only
+ * for a page that arrived after that registration: a page of user A must never be acted on with user B's session (A signed out,
+ * B signed in on the same phone, A's token expired). Pure: unit-tested. The server side (the device token moving to the newest user,
+ * a recipient id in the push) is T-314.
+ */
+object FallbackGuard {
+    fun allows(current: SessionOwner?, device: DeviceOwner?, receivedAtMillis: Long?): Boolean =
+        current != null && device != null && receivedAtMillis != null &&
+            current.userId == device.userId && current.origin == device.origin && receivedAtMillis >= device.sinceMillis
 }
 
 /** The end of one press, for the notification text and the D1 screen. */
@@ -118,10 +142,10 @@ sealed interface AlertResult {
     /** The server refused it (already taken, a role that may not act, ...). */
     data class Refused(val code: ApiErrorCode) : AlertResult
 
-    /** The token did not work and nobody is signed in. */
+    /** The token did not work, and the session may not act for this page (nobody signed in, or another account). */
     data object SignInNeeded : AlertResult
 
-    /** No connection and no session to queue it with. */
+    /** No connection, and nobody signed in to queue it with. */
     data object Offline : AlertResult
 
     /** It cannot be done safely from here (an escalation whose level is unknown): the incident screen can. */
@@ -163,6 +187,8 @@ sealed interface TokenNext {
  *     session through [SessionActions] (which queues the action when offline);
  *  3. a refusal of the action itself is final.
  * A token is marked spent BEFORE it is sent: the server burns it on first use whatever the outcome, so it is never sent twice.
+ * The session is used only when [FallbackGuard] allows it for this page. The token request and the level lookup are each bounded
+ * ([tokenTimeoutMillis], [lookupTimeoutMillis]), so a slow network still ends in the session's offline queue inside the receiver's time.
  *
  * Escalation pages people, so it is guarded (T-289): the request carries `expect_level`, the level the person saw. The level is
  * taken from the push if it has one, else read with the session BEFORE anything is sent (read after a lost answer it could already
@@ -173,24 +199,32 @@ class AlertActionHandler(
     private val tokens: TokenActionSender,
     private val session: SessionActions,
     private val spent: SpentTokens,
+    /** Whom the device is registered to ([DeviceOwner]); null before the first successful registration. */
+    private val deviceOwner: () -> DeviceOwner?,
     private val newKey: () -> String = { UUID.randomUUID().toString() },
     private val snoozeMinutes: Int = AlertRouting.SNOOZE_MINUTES,
+    private val tokenTimeoutMillis: Long = STEP_TIMEOUT_MILLIS,
+    private val lookupTimeoutMillis: Long = STEP_TIMEOUT_MILLIS,
 ) {
     suspend fun handle(target: ActionTarget, action: AlertAction): AlertResult {
-        val signedIn = try {
-            session.signedIn()
+        val owner = try {
+            session.owner()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            false
+            null
         }
+        val mayUseSession = FallbackGuard.allows(owner, deviceOwner(), target.receivedAtMillis)
 
         var level = if (action == AlertAction.ESCALATE) target.escalationLevel else null
-        if (action == AlertAction.ESCALATE && level == null && signedIn) {
+        if (action == AlertAction.ESCALATE && level == null && mayUseSession) {
             try {
-                val snapshot = session.lookup(target.incidentId)
-                if (!snapshot.open) return AlertResult.AlreadyResolved
-                level = snapshot.escalationLevel
+                // null: no answer in time, the level stays unknown
+                val snapshot = withTimeoutOrNull(lookupTimeoutMillis) { session.lookup(target.incidentId) }
+                if (snapshot != null) {
+                    if (!snapshot.open) return AlertResult.AlreadyResolved
+                    level = snapshot.escalationLevel
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
@@ -207,12 +241,15 @@ class AlertActionHandler(
         }
 
         var transient = false
-        val token = target.actionToken?.takeUnless { spent.contains(it) }
+        // One step: two presses of the same page cannot both send its token.
+        val token = target.actionToken?.takeIf { spent.addIfAbsent(it) }
         if (token != null) {
-            spent.add(token)
             val next = try {
-                tokens.send(request, token, newKey())
-                TokenNext.Done
+                // null: no answer in time (the request may or may not have reached the server; every fallback is guarded)
+                withTimeoutOrNull(tokenTimeoutMillis) {
+                    tokens.send(request, token, newKey())
+                    TokenNext.Done
+                } ?: TokenNext.Transient
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
@@ -226,7 +263,7 @@ class AlertActionHandler(
             }
         }
 
-        if (!signedIn) return if (transient) AlertResult.Offline else AlertResult.SignInNeeded
+        if (!mayUseSession) return if (owner == null && transient) AlertResult.Offline else AlertResult.SignInNeeded
         if (action == AlertAction.ESCALATE && level == null) return AlertResult.OpenApp
 
         return when (val outcome = session.perform(action, target.incidentId, level, snoozeMinutes)) {
@@ -236,5 +273,10 @@ class AlertActionHandler(
             ActionOutcome.NotSaved -> AlertResult.NotSaved
             ActionOutcome.SessionEnded -> AlertResult.SignInNeeded
         }
+    }
+
+    companion object {
+        /** About 4 s per network step: lookup plus token stay well inside the receiver's 9 s, leaving time to queue. */
+        const val STEP_TIMEOUT_MILLIS = 3_500L
     }
 }

@@ -39,6 +39,11 @@ data class IncidentPush(
      * yet (an additive field proposed in the T-112 report); read when present so the app can use it the day the worker sends it.
      */
     val escalationLevel: Int?,
+    /**
+     * When THIS device received the push (its clock), stamped by [PushParser.parseIncoming], never taken from the wire. The session
+     * fallback of a button only acts for pages that arrived after the signed-in owner registered the device ([FallbackGuard]).
+     */
+    val receivedAtMillis: Long? = null,
 ) : AlertPush {
     /** The token never reaches a log or a crash report. */
     override fun toString(): String = "IncidentPush($event, ${severity.wire}, token=${if (actionToken != null) "***" else "none"})"
@@ -65,6 +70,9 @@ object PushKeys {
     const val ALERT_BODY = "alert_body"
     const val CHANNEL = "channel"
     const val ESCALATION_LEVEL = "escalation_level"
+
+    /** Local only: the receive time carried in our own intent extras. A value with this key from the wire is overwritten. */
+    const val RECEIVED_AT = "dz_received_at"
 
     /** contracts ANDROID_CRITICAL_CHANNEL. */
     const val CRITICAL_CHANNEL = "critical"
@@ -126,8 +134,13 @@ object PushParser {
             alertBody = alertBody,
             criticalChannel = data[PushKeys.CHANNEL] == PushKeys.CRITICAL_CHANNEL && event != PushKeys.EVENT_RECOVERY,
             escalationLevel = data[PushKeys.ESCALATION_LEVEL]?.toIntOrNull()?.takeIf { it >= 0 },
+            receivedAtMillis = data[PushKeys.RECEIVED_AT]?.toLongOrNull()?.takeIf { it > 0 },
         )
     }
+
+    /** A message from the push service: stamped with the receive time [nowMillis], whatever the sender put under that key. */
+    fun parseIncoming(data: Map<String, String>, nowMillis: Long): AlertPush? =
+        parse(data + (PushKeys.RECEIVED_AT to nowMillis.toString()))
 
     /** Back to the wire shape: the extras of our own intents carry the push this way and [parse] reads it again. */
     fun toData(push: IncidentPush): Map<String, String> = buildMap {
@@ -143,6 +156,7 @@ object PushParser {
         put(PushKeys.ALERT_BODY, push.alertBody)
         if (push.criticalChannel) put(PushKeys.CHANNEL, PushKeys.CRITICAL_CHANNEL)
         push.escalationLevel?.let { put(PushKeys.ESCALATION_LEVEL, it.toString()) }
+        push.receivedAtMillis?.let { put(PushKeys.RECEIVED_AT, it.toString()) }
     }
 
     /** Control and bidi characters become spaces (line ends kept in a body); trimmed; at most [max] chars, never a split pair. */

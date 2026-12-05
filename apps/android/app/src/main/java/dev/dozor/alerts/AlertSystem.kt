@@ -17,10 +17,10 @@ import dev.dozor.R
 /**
  * The platform side of D5: the notification channels, what the phone currently allows, and the system settings pages that fix it.
  *
- * Do Not Disturb: `setBypassDnd(true)` on the critical channel is kept by the system only when the app holds DND (notification policy)
- * access at the moment it creates the channel, or later re-submits it while the user has not touched the channel; otherwise the system
- * drops it. So "bypass DND" is always the user's choice: the D5 card opens the channel's page, where the user switches on
- * "Override Do Not Disturb", and [ensureChannels] re-submits the channel on every start so an app that was given DND access applies it.
+ * Do Not Disturb: the system keeps `setBypassDnd(true)` on a channel only for an app that holds DND (notification policy) access.
+ * This app does not ask for that access (no ACCESS_NOTIFICATION_POLICY), so the system drops the flag and the bypass is always the
+ * user's own choice: the D5 card opens the critical channel's page, where the user switches on "Override Do Not Disturb". The flag is
+ * still set, so the channel asks for the bypass if the app is ever given that access.
  */
 object AlertSystem {
 
@@ -78,7 +78,6 @@ object AlertSystem {
             notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled(),
             criticalChannelEnabled = critical != null && critical.importance != NotificationManager.IMPORTANCE_NONE,
             criticalBypassesDnd = critical?.canBypassDnd() == true,
-            dndAccessGranted = nm?.isNotificationPolicyAccessGranted == true,
             canFullScreen = canUseFullScreenIntent(context),
             batteryOptimized = power != null && !power.isIgnoringBatteryOptimizations(context.packageName),
         )

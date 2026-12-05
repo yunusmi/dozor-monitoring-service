@@ -304,6 +304,7 @@
     <string name="alert_action_snooze">Отложить на %1$d мин</string>
     <string name="alert_open_incident">Открыть инцидент</string>
     <string name="alert_sending">Отправляем…</string>
+    <string name="alert_sending_slow">Ответ ещё не пришёл. Если инцидент не обновится, откройте его в приложении</string>
     <string name="alert_done_ack">Вы взяли INC-%1$d</string>
     <string name="alert_done_escalate">INC-%1$d передан следующему уровню</string>
     <string name="alert_done_snooze">Повторы по INC-%1$d отложены на %2$d мин</string>

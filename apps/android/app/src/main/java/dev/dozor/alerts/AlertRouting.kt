@@ -1,12 +1,14 @@
 package dev.dozor.alerts
 
 /**
- * The notification channels of D5, in the order the system settings list them. [id] is stable forever: Android keeps a channel's
- * user settings under its id, and the server names [CRITICAL] on the wire (contracts ANDROID_CRITICAL_CHANNEL).
+ * The notification channels of D5, in the order the system settings list them. [id] is LOCAL and stable forever: Android keeps a
+ * channel's user settings (and its DND bypass) under its id, and an app cannot raise a channel's importance or sound later, so a
+ * change of those needs a new id (_v2). It is deliberately not the wire value: the server's "critical" ([PushKeys.CRITICAL_CHANNEL],
+ * contracts ANDROID_CRITICAL_CHANNEL) only selects [CRITICAL] in [AlertRouting.channelOf].
  * [SHIFT_REMINDERS] is created now so the settings page matches D5; nothing posts to it yet.
  */
 enum class AlertChannel(val id: String, val importance: Importance, val bypassDnd: Boolean) {
-    CRITICAL(PushKeys.CRITICAL_CHANNEL, Importance.HIGH, bypassDnd = true),
+    CRITICAL("critical_v1", Importance.HIGH, bypassDnd = true),
     ESCALATIONS("escalations", Importance.HIGH, bypassDnd = false),
     WARNINGS("warnings", Importance.DEFAULT, bypassDnd = false),
     RECOVERY("recovery", Importance.LOW, bypassDnd = false),

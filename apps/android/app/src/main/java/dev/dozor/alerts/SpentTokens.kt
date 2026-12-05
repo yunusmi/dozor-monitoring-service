@@ -11,6 +11,10 @@ import java.security.MessageDigest
 interface SpentTokens {
     fun contains(token: String): Boolean
     fun add(token: String)
+
+    /** Marks [token] spent; true when it was not spent before. One atomic step, so two presses cannot both get true. */
+    fun addIfAbsent(token: String): Boolean
+
     fun clear()
 }
 
@@ -35,6 +39,13 @@ class HashedSpentTokens(
         s.addLast(h)
         while (s.size > max) s.removeFirst()
         save(s.toList())
+    }
+
+    @Synchronized
+    override fun addIfAbsent(token: String): Boolean {
+        if (contains(token)) return false
+        add(token)
+        return true
     }
 
     @Synchronized

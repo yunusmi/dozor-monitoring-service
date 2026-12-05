@@ -9,10 +9,8 @@ data class DeviceAlertState(
     val notificationsEnabled: Boolean,
     /** The `critical` channel exists and is not muted (importance above NONE). */
     val criticalChannelEnabled: Boolean,
-    /** The `critical` channel is allowed to override Do Not Disturb (by the user, or because the app had DND access when it set it). */
+    /** The user let the critical channel override Do Not Disturb (its "Override Do Not Disturb" switch). */
     val criticalBypassesDnd: Boolean,
-    /** The app holds DND (notification policy) access, so it can set the bypass itself. */
-    val dndAccessGranted: Boolean,
     /** Android 14+: USE_FULL_SCREEN_INTENT is granted. Always true below 14. */
     val canFullScreen: Boolean,
     /** The app is under battery optimization (pushes may arrive late on some firmware). */

@@ -134,6 +134,17 @@ class PushParserTest {
     }
 
     @Test
+    fun theReceiveTimeIsStampedHereAndNeverTakenFromTheWire() {
+        val p = PushParser.parseIncoming(critical(mapOf("dz_received_at" to "1")), nowMillis = 5_000) as IncidentPush
+        assertEquals(5_000L, p.receivedAtMillis)
+        assertEquals(5_000L, ActionTarget.of(p).receivedAtMillis)
+        // and it survives our own extras
+        assertEquals(5_000L, (PushParser.parse(PushParser.toData(p)) as IncidentPush).receivedAtMillis)
+        assertNull((PushParser.parse(critical()) as IncidentPush).receivedAtMillis)
+        assertNull(PushParser.parseIncoming(emptyMap(), 5_000))
+    }
+
+    @Test
     fun theTokenIsNeverPrinted() {
         val p = PushParser.parse(critical()) as IncidentPush
         assertFalse(p.toString().contains("dz_ack_"))

@@ -18,7 +18,6 @@ class AlertSetupTest {
         notificationsEnabled = true,
         criticalChannelEnabled = true,
         criticalBypassesDnd = true,
-        dndAccessGranted = false,
         canFullScreen = true,
         batteryOptimized = false,
     )
@@ -73,15 +72,31 @@ class AlertSetupTest {
 
     @Test
     fun registrationIsRepeatedOnlyWhenSomethingChanged() {
-        val sent = RegistrationPolicy.Sent("u-1", HashedSpentTokens.hash("t"), criticalAllowed = true)
-        assertFalse(RegistrationPolicy.needed(null, "t", true, null))
-        assertFalse(RegistrationPolicy.needed("u-1", null, true, null))
-        assertFalse(RegistrationPolicy.needed("u-1", " ", true, null))
-        assertTrue(RegistrationPolicy.needed("u-1", "t", true, null))
-        assertFalse(RegistrationPolicy.needed("u-1", "t", true, sent))
-        assertTrue(RegistrationPolicy.needed("u-2", "t", true, sent))
-        assertTrue(RegistrationPolicy.needed("u-1", "t2", true, sent))
-        assertTrue(RegistrationPolicy.needed("u-1", "t", false, sent))
+        val o = "https://ru.dozor.dev"
+        val sent = RegistrationPolicy.Sent("u-1", o, HashedSpentTokens.hash("t"), criticalAllowed = true, ownerSinceMillis = 100)
+        assertFalse(RegistrationPolicy.needed(null, o, "t", true, null))
+        assertFalse(RegistrationPolicy.needed("u-1", null, "t", true, null))
+        assertFalse(RegistrationPolicy.needed("u-1", o, null, true, null))
+        assertFalse(RegistrationPolicy.needed("u-1", o, " ", true, null))
+        assertTrue(RegistrationPolicy.needed("u-1", o, "t", true, null))
+        assertFalse(RegistrationPolicy.needed("u-1", o, "t", true, sent))
+        assertTrue(RegistrationPolicy.needed("u-2", o, "t", true, sent))
+        assertTrue(RegistrationPolicy.needed("u-1", "https://eu.dozor.dev", "t", true, sent))
+        assertTrue(RegistrationPolicy.needed("u-1", o, "t2", true, sent))
+        assertTrue(RegistrationPolicy.needed("u-1", o, "t", false, sent))
+    }
+
+    @Test
+    fun theOwnerTimeMovesOnlyWithANewAccountOrOrigin() {
+        val o = "https://ru.dozor.dev"
+        val first = RegistrationPolicy.accepted("u-1", o, "t", true, lastSent = null, nowMillis = 100)
+        assertEquals(DeviceOwner("u-1", o, 100), first.owner)
+        // same owner: a new push token or critical_allowed keeps the time, so earlier pages of this owner stay answerable
+        val again = RegistrationPolicy.accepted("u-1", o, "t2", false, lastSent = first, nowMillis = 500)
+        assertEquals(100L, again.ownerSinceMillis)
+        assertEquals(HashedSpentTokens.hash("t2"), again.tokenHash)
+        assertEquals(500L, RegistrationPolicy.accepted("u-2", o, "t2", false, lastSent = again, nowMillis = 500).ownerSinceMillis)
+        assertEquals(700L, RegistrationPolicy.accepted("u-1", "https://eu.dozor.dev", "t2", false, lastSent = again, nowMillis = 700).ownerSinceMillis)
     }
 
     // ---- spent tokens ----
@@ -111,6 +126,15 @@ class AlertSetupTest {
         assertEquals(1, loads)
         s.clear()
         assertFalse(s.contains("dz_ack_x"))
+    }
+
+    @Test
+    fun addIfAbsentIsTrueOnlyOnce() {
+        val s = HashedSpentTokens()
+        assertTrue(s.addIfAbsent("dz_ack_a"))
+        assertFalse(s.addIfAbsent("dz_ack_a"))
+        assertTrue(s.contains("dz_ack_a"))
+        assertTrue(s.addIfAbsent("dz_ack_b"))
     }
 
     @Test

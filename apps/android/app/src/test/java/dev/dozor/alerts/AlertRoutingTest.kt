@@ -93,8 +93,9 @@ class AlertRoutingTest {
 
     @Test
     fun theChannelsMatchD5AndTheWire() {
-        assertEquals("critical", AlertChannel.CRITICAL.id)
-        assertEquals(PushKeys.CRITICAL_CHANNEL, AlertChannel.CRITICAL.id)
+        // the local channel id is not the wire value: "critical" on the wire only selects the channel
+        assertEquals("critical_v1", AlertChannel.CRITICAL.id)
+        assertNotEquals(PushKeys.CRITICAL_CHANNEL, AlertChannel.CRITICAL.id)
         assertEquals(AlertChannel.entries.size, AlertChannel.entries.map { it.id }.toSet().size)
         assertEquals(listOf(AlertChannel.CRITICAL), AlertChannel.entries.filter { it.bypassDnd })
         assertEquals(5, AlertChannel.entries.size)

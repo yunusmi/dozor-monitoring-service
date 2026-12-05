@@ -78,9 +78,20 @@ class AlertNotifier(private val context: Context, private val clock: () -> Long 
             .setContentIntent(AlertIntents.openAppPending(context, null))
             .build()
 
-    /** A press is on its way: the buttons go away at once, so the spent token cannot be pressed twice. */
+    /**
+     * A press is on its way: the buttons go away at once, so the spent token cannot be pressed twice. Bounded: if the process dies
+     * before the outcome, the "sending" line does not stay forever (a tap opens the incident).
+     */
     fun showSending(target: ActionTarget) {
-        post(AlertRouting.incidentId(target.incidentId), quiet(target, context.getString(R.string.alert_sending), timeoutMillis = null))
+        post(
+            AlertRouting.incidentId(target.incidentId),
+            quiet(target, context.getString(R.string.alert_sending), timeoutMillis = SENDING_TIMEOUT_MILLIS),
+        )
+    }
+
+    /** The receiver's time ran out before the outcome: say so, and let a tap open the incident. Replaced by the outcome if it comes. */
+    fun showStillSending(target: ActionTarget) {
+        post(AlertRouting.incidentId(target.incidentId), quiet(target, context.getString(R.string.alert_sending_slow), timeoutMillis = null))
     }
 
     /** The end of a press. Success goes away by itself after a few seconds; a problem stays, with a tap that opens the app. */
@@ -164,5 +175,8 @@ class AlertNotifier(private val context: Context, private val clock: () -> Long 
         /** Nocturne accent (dark). */
         private const val ACCENT = 0xFF9184D9.toInt()
         const val DONE_TIMEOUT_MILLIS = 8_000L
+
+        /** Longer than any press can take while the process lives. */
+        const val SENDING_TIMEOUT_MILLIS = 60_000L
     }
 }

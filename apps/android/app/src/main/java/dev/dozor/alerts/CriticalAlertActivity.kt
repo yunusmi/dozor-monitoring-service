@@ -84,15 +84,20 @@ import kotlin.math.roundToInt
 class CriticalAlertActivity : ComponentActivity() {
     private var push by mutableStateOf<IncidentPush?>(null)
 
+    /** Lets the screen go dark again: the alert is not a reason to keep a phone lit for long. */
+    private val releaseScreen = Runnable { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         showOverLockScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         push = AlertIntents.pushOf(intent)
-        if (push == null) {
+        val first = push
+        if (first == null) {
             finish()
             return
         }
+        keepScreenOnFor(first)
         val graph = AlertsRuntime.graph(this)
         setContent {
             DozorTheme(dark = true) {
@@ -107,7 +112,33 @@ class CriticalAlertActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        AlertIntents.pushOf(intent)?.let { push = it }
+        AlertIntents.pushOf(intent)?.let {
+            push = it
+            keepScreenOnFor(it)
+        }
+    }
+
+    override fun onDestroy() {
+        window.decorView.removeCallbacks(releaseScreen)
+        super.onDestroy()
+    }
+
+    /**
+     * Keeps the screen on while the page can still be answered from here: only when it has buttons, and at most
+     * [KEEP_SCREEN_ON_MILLIS], or less when the action token (30 minutes from the push) runs out sooner.
+     */
+    private fun keepScreenOnFor(page: IncidentPush) {
+        val decor = window.decorView
+        decor.removeCallbacks(releaseScreen)
+        val received = page.receivedAtMillis
+        val tokenLeft = if (received == null) KEEP_SCREEN_ON_MILLIS else received + TOKEN_LIFETIME_MILLIS - System.currentTimeMillis()
+        val keepFor = minOf(KEEP_SCREEN_ON_MILLIS, tokenLeft)
+        if (page.actionToken == null || keepFor <= 0) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            return
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        decor.postDelayed(releaseScreen, keepFor)
     }
 
     private fun showOverLockScreen() {
@@ -118,7 +149,13 @@ class CriticalAlertActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private companion object {
+        const val KEEP_SCREEN_ON_MILLIS = 3 * 60_000L
+
+        /** The action token lives 30 minutes from the push (T-054). */
+        const val TOKEN_LIFETIME_MILLIS = 30 * 60_000L
     }
 
     /** The incident screen holds more than a lock screen may show: unlock first. */
@@ -174,7 +211,7 @@ private fun CriticalAlertRoute(push: IncidentPush, graph: AlertsGraph, onFinish:
                 message = null
                 scope.launch {
                     val target = ActionTarget.of(push)
-                    val result = graph.act(target, action).await()
+                    val result = graph.act(target, action).result.await()
                     message = graph.notifier.resultText(target, action, result)
                     busy = null
                     if (result is AlertResult.Done || result == AlertResult.Queued || result == AlertResult.AlreadyResolved) {

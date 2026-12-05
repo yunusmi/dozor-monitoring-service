@@ -35,6 +35,12 @@ object IncidentLinks {
         return true
     }
 
+    /** Removes a link from [intent] without opening it (nobody is signed in). */
+    fun discard(intent: Intent?) {
+        intent?.removeExtra(AlertIntents.EXTRA_INCIDENT_ID)
+        intent?.removeExtra(AlertIntents.EXTRA_INCIDENT_NUMBER)
+    }
+
     /** The shell opened [link]. A newer link offered in the meantime stays. */
     fun consume(link: IncidentLink) {
         _pending.compareAndSet(link, null)

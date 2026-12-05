@@ -216,7 +216,7 @@
 | T-301 | Telegram contracts and callback MAC in crypto (found during T-053): move apps/api/src/modules/telegram/descriptors.ts to packages/contracts/src/telegram with reviewed endpoint rows; sign/verify of ca… | backend | T-053, T-201 | ⬜ TODO |  |  |
 | T-302 | Link a Telegram account (found during T-053): POST /api/v1/me/telegram/link returns a t.me/<bot>?start=<signed code> link (user id, expiry, MAC); the webhook handles /start <code> and upserts the ver… | backend | T-053 | ⬜ TODO |  |  |
 | T-303 | Web X8 Telegram banner on the real API (found during T-053): features/states NoticeBanner kind=channel fed from GET /api/v1/telegram/problems (queued, expires_in_min) | frontend | T-300 | ⬜ TODO |  |  |
-| T-304 | Wire the push channel (found during T-054): push in DELIVERY_CHANNELS, NotifierConfig.push from pushConfigFromEnv, worker senders() builds createPushChannel and closes it, logPushStart, notifierInfo.… | backend | T-054, T-212, T-298 | 🔍 IN_REVIEW |  |  |
+| T-304 | Wire the push channel (found during T-054): push in DELIVERY_CHANNELS, NotifierConfig.push from pushConfigFromEnv, worker senders() builds createPushChannel and closes it, logPushStart, notifierInfo.… | backend | T-054, T-212, T-298 | ⚙️ CONFIGURED |  |  |
 | T-305 | POST /me/devices (found during T-054): the meDevicesRegister contract has no route, so no device can register for push; upsert on (user_id, push_token) in the user scope, account_audit_log row, token… | backend | T-054 | 🔍 IN_REVIEW |  |  |
 | T-306 | Worker minors from the T-212 and T-298 reviews: fan-out test for the step0 payload planBase branch; notificationsOf reports a dropped out-of-range at or planBase (unknownReason or a warning); stop() … | backend | T-212, T-298 | ⬜ TODO |  |  |
 | T-307 | Status verify-domain minors (found during the T-291 review): a domain row deleted between ensureDomainRow and the locked re-read answers 409 conflict instead of 500 FoundationError; the lock-wait int… | backend | T-291 | ⚙️ CONFIGURED |  |  |
@@ -227,6 +227,8 @@
 | T-312 | Push carries the escalation level (found during T-112): the APNs dozor block and the FCM data gain escalation_level (string in FCM), additive in contracts push; the mobile apps send it as expect_leve… | backend | T-304 | ⬜ TODO |  |  |
 | T-313 | Live Activity with the app closed (found during T-103): APNs liveactivity pushes (push-to-start on iOS 17.2+ via pushToStartTokenUpdates, update and end) from the worker push sender; the app register… | backend | T-103, T-304 | ⬜ TODO |  |  |
 | T-314 | Push token ownership: a token registered by a new user leaves the previous owner (found during T-103 review); DELETE /me/devices/{id} if Q-116(4) says unregister on sign-out | backend | T-305 | ⬜ TODO |  |  |
+| T-315 | Alerting channel secrets hygiene (found during T-061 review): webhook URLs masked for callers without channel manage rights, channel test reuses DENY_CIDRS, bot_token format checked on save | backend | T-061 | ⬜ TODO |  |  |
+| T-316 | Alerting minors (found during T-061 review) | backend | T-315 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -346,7 +348,7 @@
 |---|---|---|---|---|---|---|
 | T-110 | Android foundation: Gradle, tokens, API client, auth | mobile | T-024 | ⚙️ CONFIGURED | merged; never compiled (no JDK here): Gradle sync, unit tests and assembleLiveRelease are PENDING the owner's Mac build |  |
 | T-111 | Android incidents D3, D4, offline queue | mobile | T-110 | ⚙️ CONFIGURED | d |  |
-| T-112 | Android critical alert D1, D2, channels D5 | mobile | T-110, T-054 | 🔍 IN_REVIEW |  |  |
+| T-112 | Android critical alert D1, D2, channels D5 | mobile | T-110, T-054 | 🟡 IN_PROGRESS |  |  |
 | T-113 | Android services, on-call, profile, widgets D6 | mobile | T-110, T-111, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a1e4a6c0a11c8d799, fb1b40f); merged cd68681; build on the owner's Mac pending (manualCheck) |  |
 
 ## Phase 10 — Launch

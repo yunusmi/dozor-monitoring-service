@@ -3683,14 +3683,14 @@
         "apps/android/app/src/main/java/dev/dozor/profile/ProfileScreen.kt",
         "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "full-screen intent, DND bypass, notification actions"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "mobile",
       "claimedAt": "2026-12-05T06:10:53.149Z"
     },
@@ -7340,7 +7340,7 @@
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - M1 stale agent: location in the HTTP template makes the SSL insert fail checks_agent_refs -> address PUT 409 (regression); m2 limit checked before authorization; m3 rollback test cannot fail, mislabelled tests; m4 no shareCompany before insert; m5 duplicated SSL creation vs checks module (-> T-213); m6 re-created deleted auto SSL check (-> Q-97). Authorization, transaction, bounds sound.",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T20:38:17.380Z"
     },
@@ -10451,7 +10451,8 @@
         "from the T-053 review (I3): company-bot webhook secrets derive from a key of their own (keyring label dozor/v1/mac/telegram-webhook), not from TELEGRAM_WEBHOOK_SECRET, which is sent as a header on every shared-bot update",
         "from the T-053 review (I3): on a /webhook/<channelId> path the handler requires a telegram channel with that id in the callback's company (decoded.orgId); a mismatch is refused",
         "from the T-053 round-2 review (N1): the company-bot integration test in telegram.integration.ts acks through a path whose channel id does not exist; once the path is bound, it uses a real telegram channel of company A and a mismatch test is added",
-        "from the T-053 review (M1): packages/core/src/notify/outbox.ts:224 says a removed bot is retryable false, while X8 retries a refused chat; align the comment (or the behaviour) and record which rule holds"
+        "from the T-053 review (M1): packages/core/src/notify/outbox.ts:224 says a removed bot is retryable false, while X8 retries a refused chat; align the comment (or the behaviour) and record which rule holds",
+        "from the T-061 review: two channels (maybe two companies) with the same bot token - the last setWebhook wins; once the path is bound to the company, refuse a bot token already used by another channel or document the rule"
       ],
       "evidence": [],
       "review": null,
@@ -10541,7 +10542,7 @@
         "apps/worker/src/notifier/push/README.md",
         "apps/worker/src/notifier/push/payload.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a push delivery reaches PushSender in a worker with credentials (test)",
         "no credentials: push_off logged and no 60-minute retry loop (test)",
@@ -10606,7 +10607,9 @@
         "step0 test fails if step0 is removed from the fromPayload check",
         "a dropped value is reported",
         "scheduler stop/start tests",
-        "worker unit, tsc, lint green"
+        "worker unit, tsc, lint green",
+        "from the T-304 review: a test where the start fails after createPushChannel and the APNs transport is closed exactly once",
+        "from the T-304 review: push_off cancellations are visible - a counter metric or a periodic warn, not only an info line per delivery"
       ],
       "evidence": [],
       "review": null,
@@ -10724,7 +10727,8 @@
         "recorded hash",
         "/alert-rules and /digest answer from the tables (integration, including canChange and the per-environment override)",
         "a secret named by a webhook channel counts as used",
-        "api and database checks green"
+        "api and database checks green",
+        "from the T-061 review: override env_id values are lower-cased before comparing with database ids (rules.controller.ts rulesChange and live.includes), as requestedRoutes does"
       ],
       "evidence": [],
       "review": null,
@@ -10827,14 +10831,72 @@
         "T-305"
       ],
       "owns": [
-        "apps/api/src/modules/me/**"
+        "apps/api/src/modules/me/**",
+        "packages/contracts/src/push/**",
+        "apps/worker/src/notifier/push/payload.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "POST /me/devices with a token already held by another user moves it to the caller (old row removed server-side, audited without the token)",
         "after A signs out and B signs in on the same phone pages for A no longer reach that phone",
         "integration test across two users",
-        "contract change only if Q-116(4) asks for DELETE"
+        "contract change only if Q-116(4) asks for DELETE",
+        "from the T-103/T-112 reviews: PushData carries the recipient user_id (additive, contracts + worker payload) so the apps can refuse the session fallback for a page addressed to another user",
+        "from the T-305 review (minors, same files): INSERT sets last_seen_at from the request clock like the update; the cap test asserts which rows survive and the dropped_old audit; an Idempotency-Key replay test; a per-user advisory lock before the trim; a comment tying the token regexes to apns.ts/fcm.ts"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-315",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alerting channel secrets hygiene (found during T-061 review): webhook URLs masked for callers without channel manage rights, channel test reuses DENY_CIDRS, bot_token format checked on save",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-061"
+      ],
+      "owns": [
+        "apps/api/src/modules/alerting/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "GET /channels and GET /channels/{id} return a webhook config.url reduced to scheme+host+'/…' for callers without the integrations manage action (viewer, limited roles), full URL for managers",
+        "the response shape stays the contract shape",
+        "integration test per role",
+        "channel-test.ts uses the same DENY_CIDRS as checks/probe.ts",
+        "a bot_token secret that does not match BOT_TOKEN is refused on channel save with a field error (not a silent registration failure)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-316",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alerting minors (found during T-061 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-315"
+      ],
+      "owns": [
+        "apps/api/src/modules/alerting/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a Telegram refusal in the channel test says the bot token was refused/unreachable, not 'not available yet'",
+        "the telegram registration integration test really creates a channel with a refusing registrar (201, row, one alerting.telegram_webhook_not_registered log line) and covers a PATCH config change and that registration happens after COMMIT",
+        "README sentence on locks fixed for PATCH /channels/{id}"
       ],
       "evidence": [],
       "review": null,

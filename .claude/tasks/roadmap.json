@@ -7433,7 +7433,7 @@
         "apps/web/src/features/auth/InviteAcceptPage.tsx",
         "apps/web/src/features/auth/auth.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the invite token never appears in a query string, Referer or server log",
         "old ?token invite links handled like reset links (Q-88)",
@@ -7443,8 +7443,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T05:24:56.603Z"
     },
     {
       "id": "T-205",
@@ -7779,7 +7779,7 @@
         "apps/worker/src/results/**",
         "apps/worker/src/jobs/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an agent result that fails opens an incident like a cloud result",
         "a pong still means durable (confirmed) storage",
@@ -7791,8 +7791,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T05:25:00.275Z"
     },
     {
       "id": "T-216",
@@ -8641,7 +8641,7 @@
         "apps/web/src/app/router/pages.tsx",
         "apps/web/src/app/router/pages.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no company -> /onboarding",
         "a user with a company never lands there",
@@ -8651,8 +8651,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T05:24:57.622Z"
     },
     {
       "id": "T-244",
@@ -10582,7 +10582,7 @@
         "apps/api/src/modules/status/status.controller.ts",
         "apps/api/src/modules/status/status.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "race answers 409 (test)",
         "no fixed sleep in the lock test",
@@ -10592,8 +10592,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T05:24:58.747Z"
     }
   ]
 }

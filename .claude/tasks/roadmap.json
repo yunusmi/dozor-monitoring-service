@@ -573,7 +573,7 @@
     {
       "id": "Q-104",
       "status": "open",
-      "text": "Invite mail limits (T-158 review): invites now send real mail. Interim limits: a per-address cooldown on create/resend equal to the auth MailCooldown, and at most 100 invite mails per company per day. The company name is inserted into the mail body (phishing risk with free sign-up). Confirm the numbers, and whether the company name should be shown in the mail at all. Review round 2 of T-158: the per-company cap does not stop one person with many companies (sign-up and company creation are free and uncapped), so N companies give N x 100 letters a day. Options: a per-account letter cap, or a cap on companies per account. Also needed: the number for a looser per-address cap across companies (T-258 uses an interim value)."
+      "text": "Invite mail limits (T-158 review): invites now send real mail. Interim limits: a per-address cooldown on create/resend equal to the auth MailCooldown, and at most 100 invite mails per company per day. The company name is inserted into the mail body (phishing risk with free sign-up). Confirm the numbers, and whether the company name should be shown in the mail at all. Review round 2 of T-158: the per-company cap does not stop one person with many companies (sign-up and company creation are free and uncapped), so N companies give N x 100 letters a day. Options: a per-account letter cap, or a cap on companies per account. Also needed: the number for a looser per-address cap across companies (T-258 uses an interim value). T-258 interim: 60 s per company and address, 10 distinct companies per address per day, 100 letters per company per day; a company already counted for an address is limited only by its own cooldown and daily budget, so one company can still send up to 100 letters a day to one address. Decide whether a per-company daily count per address (for example 3 a day) is wanted on top."
     },
     {
       "id": "Q-105",
@@ -10024,6 +10024,31 @@
         "a page or domain changed during the probe is re-checked before the write",
         "integration test with a slow verifier shows no lock held",
         "README known gap removed"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-292",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invite limits release unit test (found during the T-258 review): releasing a failed repeat letter from a company already counted for an address keeps that company's earlier cap slot",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-258"
+      ],
+      "owns": [
+        "apps/api/src/modules/orgs/orgs.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "unit test in orgs.test.ts pins that release of a repeat reservation keeps the earlier slot",
+        "orgs unit green"
       ],
       "evidence": [],
       "review": null,

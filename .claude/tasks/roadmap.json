@@ -593,7 +593,7 @@
     {
       "id": "Q-108",
       "status": "open",
-      "text": "Public status page parameters chosen by T-090 (each one constant in apps/api/src/modules/public): only production environments count; public incident titles are the affected component names, not the internal title; day thresholds below 99.9 % degraded, below 99 % partial outage, below 95 % major outage; maintenance shown 14 days ahead; warning = partial outage, critical = major outage (Q-33); subscribe limits 20 POSTs/hour per address and 3 subscriptions/hour per email; confirm link valid 7 days; only email and RSS subscriptions for now; badge text in English. New env variables STATUS_LINK_KEYS and STATUS_PUBLIC_URL (operator, Q-24). Confirm or change. Review of T-090: (a) maintenance windows have no environment, so any window touching a page service is published with its internal title and message and turns the component to maintenance even for a staging-only job; publish verbatim, or hide text like incident titles? (b) subscribe POSTs are CORS * so a site can spread them over its visitors; the remaining bound is 3 confirmation mails/hour per email per process (about 72/day/victim/process) and the per-IP 20/hour is shared with confirm/unsubscribe. Acceptable for now?"
+      "text": "Public status page parameters chosen by T-090 (each one constant in apps/api/src/modules/public): only production environments count; public incident titles are the affected component names, not the internal title; day thresholds below 99.9 % degraded, below 99 % partial outage, below 95 % major outage; maintenance shown 14 days ahead; warning = partial outage, critical = major outage (Q-33); subscribe limits 20 POSTs/hour per address and 3 subscriptions/hour per email; confirm link valid 7 days; only email and RSS subscriptions for now; badge text in English. New env variables STATUS_LINK_KEYS and STATUS_PUBLIC_URL (operator, Q-24). Confirm or change. Review of T-090: (a) maintenance windows have no environment, so any window touching a page service is published with its internal title and message and turns the component to maintenance even for a staging-only job; publish verbatim, or hide text like incident titles? (b) subscribe POSTs are CORS * so a site can spread them over its visitors; the remaining bound is 3 confirmation mails/hour per email per process (about 72/day/victim/process) and the per-IP 20/hour is shared with confirm/unsubscribe. Acceptable for now? T-091 interim (status app): language and theme in the URL (?lang=en, ?theme=light; RU and dark default), times in UTC, at most 20 past incidents, only Email and RSS subscriptions offered, uptime cut (not rounded) to 2 decimals, the page cannot be framed. Open for production: the status server reaches the API from one address, so the API per-address subscribe limit (20 per hour) is shared by all visitors unless the API trusts the status server (TRUSTED_PROXIES, Q-24)."
     },
     {
       "id": "Q-109",
@@ -609,6 +609,36 @@
       "id": "Q-111",
       "status": "open",
       "text": "Agent connections per API process (T-266): to keep agent traffic under about a quarter of the heap, a process accepts at most heap / 8 MiB agent connections (256 for a 2 GiB heap, 512 for 4 GiB); agents above the cap are refused with HTTP 503 and retry with backoff, and an agent refused by every process is eventually judged offline (an agent-offline incident for the tenant). Size the fleet: how many agents per process and how many API processes, and should refusals page operators?"
+    },
+    {
+      "id": "Q-112",
+      "status": "open",
+      "text": "Audit source of worker writes (T-177): the scope janitor in the worker writes audit rows with source api and actor_type system, because audit_log.source has no value for the worker. Add a worker or system source (migration), or keep api?"
+    },
+    {
+      "id": "Q-113",
+      "status": "open",
+      "text": "Secrets list and archived environments (T-177): interim ARCHIVED_VALUE_PLACES = hidden, so the secrets list does not show that a value exists in an archived environment. Should it show those places (read only) so a restore is predictable?"
+    },
+    {
+      "id": "Q-114",
+      "status": "open",
+      "text": "Telegram shared bot and chat ownership (T-053 review I4): nothing proves a chat_id belongs to the company, so once channels can be saved, company A could point the shared Dozor bot at company B group or at any person who started the bot and post its own template text (links). Proposal: before a shared-bot channel is saved, the bot must be in the chat and a one-time code is confirmed from inside it (like T-302 for people). Agree, or another rule?"
+    },
+    {
+      "id": "Q-115",
+      "status": "open",
+      "text": "New dependency for Android push (T-112): com.google.firebase:firebase-messaging (via firebase-bom) plus the google-services plugin and google-services.json. Without it the app cannot receive FCM pushes; the alerts package is built behind an interface and needs only a 6-line service once approved. Approve? (iOS needs no new dependency.)"
+    },
+    {
+      "id": "Q-116",
+      "status": "open",
+      "text": "Android critical alerts policy (T-112): (1) Android 14+ grants USE_FULL_SCREEN_INTENT by default only to calling/alarm apps; Play needs a declaration and may refuse an on-call pager, so D1 may fall back to a heads-up until the user allows it - accept? (2) the critical channel sounds on the alarm stream (rings on a phone set to vibrate) - keep or use the notification stream? (3) Ack/Escalate/Snooze work from the lock screen without unlocking (as the D1 mockup shows) - keep? (4) after sign-out the device stays registered and still receives pages (no unregister endpoint) - keep for on-call reliability, or unregister on sign-out? (5) D2 mockup third button is Note, the contract has Snooze - which? (6, from T-103 iOS) the same applies on iOS: actions run from the lock screen without unlocking, and pages keep arriving after sign-out until a DELETE /me/devices (or session-bound devices) exists. (7) The APNs environment (sandbox or production) of a device token is not in the registration request; the server cannot tell debug tokens from production ones - add a field or keep it per deployment? Known risk until T-314/T-317 ship: after A signs out and B signs in on the same phone, new pages for A still arrive; B can act on them (with A`s token, or as B through the session fallback), and on another server A`s action token would be sent there. T-314 moves the token to the newest user and adds a recipient to the push; T-317 makes the apps refuse pages for another account."
+    },
+    {
+      "id": "Q-117",
+      "status": "open",
+      "text": "Alerting channels (T-315): viewers and engineers of a company see the Telegram chat_id and the email addresses of notification channels in GET /channels. Webhook URLs are masked for them now (they are credentials). Should chat ids and addresses also be masked for callers without integrations.manage, or stay visible so the team knows where alerts go?"
     }
   ],
   "tasks": [
@@ -2261,19 +2291,20 @@
         "apps/worker/src/notifier/telegram/**",
         "apps/api/src/modules/telegram/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "ack from a button",
         "webhook secret verified",
         "\"bot removed\" becomes a banner",
-        "the screens of T-066 (built against a fake) work against the real endpoints"
+        "the screens of T-066 (built against a fake) work against the real endpoints",
+        "review round 1 split (orchestrator): T-053 delivers the sender, webhook and button ack at API level; the bot-removed banner works once T-300 adds the table and registers TelegramProblemsController; delivery wiring is T-300 and T-303; linking a person is T-302; T-066 has no Telegram endpoint, so that criterion moves to T-302"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 1,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:05:23.447Z"
     },
     {
       "id": "T-054",
@@ -2292,7 +2323,7 @@
         "apps/worker/src/notifier/push/**",
         "apps/api/src/modules/push/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "one-time token bound to incident and user",
         "no real sends in tests"
@@ -2300,9 +2331,9 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 1,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:05:24.283Z"
     },
     {
       "id": "T-055",
@@ -2435,7 +2466,8 @@
         "retention and deletion: expired sessions and tokens, companies after 7 days, accounts; the grants for them (Q-62)",
         "janitor: environments archived more than 30 days ago lose their check results, aggregates, per-environment secret values, deploys and maintenance windows (Q-65); audit entries stay",
         "check_rounds retention: rounds older than the results retention (or beyond max flap_m non-blind rounds per check/env) are deleted by the janitor (T-050 review I5)",
-        "heartbeat_runs retention: old runs pruned (dozor_app has DELETE), window per the spec or a parameter (found during T-074)"
+        "heartbeat_runs retention: old runs pruned (dozor_app has DELETE), window per the spec or a parameter (found during T-074)",
+        "from the T-177 review: deleting an archived environment row also strips its id from scopes (or runs only after the janitor cleaned them), so a row the janitor skipped under SKIP LOCKED leaves no dangling id"
       ],
       "evidence": [],
       "review": null,
@@ -2490,14 +2522,12 @@
       "deps": [
         "T-025",
         "T-014",
-        "T-052",
-        "T-053",
-        "T-054"
+        "T-052"
       ],
       "owns": [
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "threshold validation",
         "per-environment override",
@@ -2507,14 +2537,17 @@
         "the screens of T-066 (built against a fake) work against the real endpoints",
         "saving a channel hmac_secret reference calls webhookSecretProblem; the secrets module usage.ts webhookUses reads the channels table (T-033)",
         "alert rules PUT (rules.manage, environments reach): canChange over the union of env_ids before and after, all for a rule without env_ids (T-144 review)",
-        "templates are saved through normaliseTemplate (apps/worker notifier core, T-052): CRLF/CR become LF on save"
+        "templates are saved through normaliseTemplate (apps/worker notifier core, T-052): CRLF/CR become LF on save",
+        "from T-053: creating or testing a company-bot Telegram channel calls setWebhook with secret_token = webhookSecretFor(master, channelId) and the URL /api/v1/telegram/webhook/<channelId>",
+        "from the T-053 review (M3): setWebhook sends allowed_updates [callback_query, message]",
+        "orchestrator 2026-12-05: started before T-053/T-054 merge; the Telegram setWebhook criteria are done after T-053 lands in main (the orchestrator merges main into the worktree); everything else does not wait"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T05:41:56.047Z"
     },
     {
       "id": "T-062",
@@ -3124,7 +3157,7 @@
       "owns": [
         "apps/api/src/modules/imports/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "dry run then apply",
         "file limits",
@@ -3134,8 +3167,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T07:44:46.278Z"
     },
     {
       "id": "T-085",
@@ -3272,19 +3305,24 @@
         "T-020"
       ],
       "owns": [
-        "apps/status/src/**"
+        "apps/status/src/**",
+        "apps/status/astro.config.mjs",
+        "apps/status/.env.example",
+        "apps/status/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "server-rendered",
         "works without JS",
         "both languages and themes",
         "from T-090: a <slug>/subscription?confirm=|unsubscribe= page that POSTs the token to the API (mail scanners must not confirm or unsubscribe), and custom-domain routing by Host"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; status tests 77, astro check 0 errors, lint 0, build passes, check-diff OK 37 files"
+      ],
+      "review": "independent reviewer rounds 1-2 (Opus); round-2 blocker (404 cache evicting good entries) fixed in 2728ba1 and verified by the orchestrator (separate bounded 404 map, status read first, unit test)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-05T03:18:57.586Z"
     },
@@ -3500,18 +3538,23 @@
       ],
       "owns": [
         "apps/ios/Notifications/**",
-        "apps/ios/LiveActivity/**"
+        "apps/ios/LiveActivity/**",
+        "apps/ios/project.yml",
+        "apps/ios/Core/Resources/Dozor.entitlements",
+        "apps/ios/Core/App/DozorApp.swift",
+        "apps/ios/Core/App/MainTabView.swift",
+        "apps/ios/Features/Profile/ProfileViews.swift"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "ack from a notification without opening the app"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 1,
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-05T06:10:52.295Z"
     },
     {
       "id": "T-104",
@@ -3634,18 +3677,27 @@
         "T-054"
       ],
       "owns": [
-        "apps/android/app/src/main/java/dev/dozor/alerts/**"
+        "apps/android/app/src/main/java/dev/dozor/alerts/**",
+        "apps/android/app/src/test/java/dev/dozor/alerts/**",
+        "apps/android/app/src/main/AndroidManifest.xml",
+        "apps/android/app/src/main/res/values/strings.xml",
+        "apps/android/app/src/main/res/values-en/strings.xml",
+        "apps/android/app/src/main/java/dev/dozor/AppContainer.kt",
+        "apps/android/app/src/main/java/dev/dozor/DozorApplication.kt",
+        "apps/android/app/src/main/java/dev/dozor/MainActivity.kt",
+        "apps/android/app/src/main/java/dev/dozor/profile/ProfileScreen.kt",
+        "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "full-screen intent, DND bypass, notification actions"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 1,
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-05T06:10:53.149Z"
     },
     {
       "id": "T-113",
@@ -5665,7 +5717,8 @@
         "the orgsUsage descriptor moves from apps/api/src/modules/audit/usage.ts into packages/contracts/src/orgs and the endpoint list, so OpenAPI includes it",
         "lint, typecheck, unit and integration suites green",
         "after T-023: ApiModels (apps/api/src/app/tokens.ts) and createAppDatabase (bootstrap.ts) include the ops models, so modules use tenant.models directly; the models.ts accessors of deploys and maintenance (T-080) are removed in a follow-up of those modules",
-        "PRIORITY: deploys and maintenance (T-080) answer 500 until ApiModels = CoreModels & OpsModels and bootstrap defines both (app/tokens.ts, bootstrap.ts:181); integration test through createApi"
+        "PRIORITY: deploys and maintenance (T-080) answer 500 until ApiModels = CoreModels & OpsModels and bootstrap defines both (app/tokens.ts, bootstrap.ts:181); integration test through createApi",
+        "from T-053: the Telegram webhook ack (apps/api/src/modules/telegram/ack.ts) records the audit row with the person as actor and source telegram instead of the interim system/api"
       ],
       "evidence": [],
       "review": null,
@@ -6562,9 +6615,10 @@
         "packages/database/src/models/core/access.ts",
         "packages/database/src/client/integration/constraints.integration.ts",
         "packages/database/src/models/core/access-loaders.ts",
-        "apps/api/src/modules/ws/access.test.ts"
+        "apps/api/src/modules/ws/access.test.ts",
+        "packages/database/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "tokens.controller, ws/access, slo, analytics and secrets ignore archived environments (a token cannot name only an archived environment)",
         "the accessChanged recheck after an archive drops subscriptions of the archived environment",
@@ -6576,7 +6630,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:27:18.521Z"
     },
@@ -7291,7 +7345,7 @@
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - M1 stale agent: location in the HTTP template makes the SSL insert fail checks_agent_refs -> address PUT 409 (regression); m2 limit checked before authorization; m3 rollback test cannot fail, mislabelled tests; m4 no shareCompany before insert; m5 duplicated SSL creation vs checks module (-> T-213); m6 re-created deleted auto SSL check (-> Q-97). Authorization, transaction, bounds sound.",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T20:38:17.380Z"
     },
@@ -7308,9 +7362,13 @@
       "owns": [
         "packages/contracts/src/checks/**",
         "packages/contracts/src/endpoint-table.ts",
-        "apps/api/src/modules/checks/**"
+        "apps/api/src/modules/checks/**",
+        "apps/api/src/modules/domains/probe-steps.integration.ts",
+        "packages/contracts/src/contract.test.ts",
+        "packages/contracts/src/actions.test.ts",
+        "apps/web/src/features/heartbeat/heartbeat.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reviewed endpoint table rows",
         "api uses the contract schemas",
@@ -7320,9 +7378,9 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 1,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T03:45:52.714Z"
     },
     {
       "id": "T-202",
@@ -7403,7 +7461,7 @@
         "apps/web/src/features/auth/InviteAcceptPage.tsx",
         "apps/web/src/features/auth/auth.test.tsx"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "the invite token never appears in a query string, Referer or server log",
         "old ?token invite links handled like reset links (Q-88)",
@@ -7413,8 +7471,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T05:24:56.603Z"
     },
     {
       "id": "T-205",
@@ -7645,9 +7703,22 @@
       ],
       "owns": [
         "apps/worker/src/incidents/notifications.ts",
-        "apps/worker/src/escalation/resolver.ts"
+        "apps/worker/src/escalation/resolver.ts",
+        "apps/worker/src/incidents/notifications.decision.test.ts",
+        "apps/worker/src/escalation/resolver.decision.test.ts",
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/fanout.ts",
+        "apps/worker/src/notifier/core/fanout.decision.test.ts",
+        "apps/worker/src/notifier/core/payload.decision.test.ts",
+        "apps/worker/src/escalation/escalator.ts",
+        "apps/worker/src/agents/sweep.ts",
+        "apps/worker/src/escalation/README.md",
+        "apps/worker/src/escalation/escalator.test.ts",
+        "apps/worker/src/escalation/escalation.integration.ts",
+        "apps/worker/src/notifier/core/README.md",
+        "apps/worker/src/agents/sweep.integration.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "near an on-call handoff the person paged is the one on call at the decision instant",
         "payload carries at and planBase",
@@ -7656,9 +7727,9 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 2,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:05:25.010Z"
     },
     {
       "id": "T-213",
@@ -7735,9 +7806,13 @@
       "owns": [
         "apps/api/src/modules/agents/**",
         "apps/worker/src/results/**",
-        "apps/worker/src/jobs/**"
+        "apps/worker/src/jobs/**",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/worker.stop.test.ts",
+        "apps/worker/src/worker.push.test.ts",
+        "apps/worker/src/worker.redis.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an agent result that fails opens an incident like a cloud result",
         "a pong still means durable (confirmed) storage",
@@ -7748,9 +7823,9 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 1,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T05:25:00.275Z"
     },
     {
       "id": "T-216",
@@ -7899,8 +7974,7 @@
         "packages/database/migrations/0003-8*",
         "packages/database/src/models/ops/results.ts",
         "packages/database/src/models/ops/access.ts",
-        "packages/database/src/models/ops/ops.integration.ts",
-        "packages/database/src/models/ops/recorded.ts"
+        "packages/database/src/models/ops/ops.integration.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -8445,7 +8519,8 @@
         "the worker neither schedules checks nor opens incidents in an archived environment",
         "the T-177 janitor runs from worker.ts on the scheduler instance",
         "agent offline incidents (API markOffline and the worker sweep of T-216) are not opened in archived environments (found during T-216)",
-        "the agents API maps or prevents 23503 (agents_env_refs) when an update adds an archived environment (found during T-177)"
+        "the agents API maps or prevents 23503 (agents_env_refs) when an update adds an archived environment (found during T-177)",
+        "from the T-177 review: a member PATCH or invite create naming an archived environment answers 400 validation_failed on body.env_scope instead of the interim 409"
       ]
     },
     {
@@ -8466,7 +8541,8 @@
       "acceptance": [
         "principal carries incident id",
         "mismatch answers 404",
-        "test per route"
+        "test per route",
+        "T-054 follow-up: the push authenticator (apps/api/src/modules/push/authenticator.ts) stops resolving the incident from the path once the principal carries it; consider using the token up inside the request transaction so a refused action (403/409) does not burn it"
       ],
       "evidence": [],
       "review": null,
@@ -8531,18 +8607,20 @@
         "apps/worker/src/integration/worker.integration.ts",
         "apps/worker/README.md"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "sweep started with the scheduler",
         "close() stops it before the DB closes",
         "integration test"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; worker unit 439, tsc 0, eslint 0, integration worker+notifier-wiring+agents 20/21 under load (sweep 'walks every page' T-278 load flake), agents alone 8/8; check-diff OK 3 files"
+      ],
+      "review": "independent reviewer ACCEPT",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T03:50:23.623Z"
     },
     {
       "id": "T-242",
@@ -8596,7 +8674,7 @@
         "apps/web/src/app/router/pages.tsx",
         "apps/web/src/app/router/pages.test.tsx"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "no company -> /onboarding",
         "a user with a company never lands there",
@@ -8606,8 +8684,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T05:24:57.622Z"
     },
     {
       "id": "T-244",
@@ -8985,7 +9063,7 @@
         "packages/database/migrations/0003-7*",
         "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "reversible migration with catalog",
         "EXPLAIN shows the index used by the engine read"
@@ -9627,7 +9705,8 @@
       "acceptance": [
         "the full worker integration suite passes in one slot in any file order",
         "each file cleans up or scopes to its own company",
-        "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)"
+        "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)",
+        "also under load (T-054 round 2): api src/modules/deploys/discovery.test.ts imports every module and hit its 60 s timeout (87 s alone); give module-importing tests a budget that holds under parallel runs, or share one import"
       ],
       "evidence": [],
       "review": null,
@@ -9649,12 +9728,14 @@
       "owns": [
         "apps/worker/src/incidents/engine.ts",
         "apps/worker/src/incidents/store.ts",
-        "apps/worker/src/integration/incidents.integration.ts"
+        "apps/worker/src/integration/incidents.integration.ts",
+        "apps/worker/src/incidents/pure.test.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "an opening that waited for an archive's company lock opens nothing in the archived environment",
-        "integration test with a side transaction"
+        "integration test with a side transaction",
+        "from T-212 (contract after the T-212 review): engine.ts about() passes stamp {planBase: incident.planBase} to notificationsOf (lines ~359 and ~442), which stamps the plan base only; pass at: true only if the engine event time is proven to be on the database clock (as the agent sweep does with statement_timestamp()); pure.test.ts expectations updated; decide whether recoveryOf is stamped"
       ],
       "evidence": [],
       "review": null,
@@ -9773,7 +9854,7 @@
         "apps/api/src/modules/agents/store.ts",
         "apps/api/src/modules/agents/incidents.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "API integration asserts error and payload of the no_data row",
         "exact SQL equality test",
@@ -9782,8 +9863,10 @@
         "from the T-246 review: the worker params graceMs doc says the stored last_seen_at is the database time of the write (it may lead or lag the last frame)",
         "from the T-246 review round 2: store.ts says last_seen_at/closing time depend on the separate FOR NO KEY UPDATE statement before the UPDATE; the comment on monotonic DB time names a database clock step back (retryInMs then about 60 s plus the step); incidents.ts:189 doc names retryInMs; the m5 lock-wait test uses a latch after the holder SELECT instead of a 100 ms assumption"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; core 29 pass, tsc/lint 0; api agents unit 67, tsc only copy.ts(131), lint 0, agents integration 17; worker unit 415, tsc/lint 0, agents integration 8; check-diff OK 10 files"
+      ],
+      "review": "independent reviewer ACCEPT (nits only)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -9932,9 +10015,11 @@
         "T-232"
       ],
       "owns": [
-        "apps/web/src/features/incidents/**"
+        "apps/web/src/features/incidents/**",
+        "apps/web/src/features/postmortem/fake.ts",
+        "apps/web/src/features/postmortem/*.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "one press pages at most one level (stale level answers 200, the page shows the current level)",
         "no postmortem GET on the incident page",
@@ -9942,8 +10027,10 @@
         "tests",
         "from the T-232 review: the fake escalate raises escalation_level, the escalated sample incident has a level above 0, the fake postmortem save sets has_postmortem"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; web tsc 0, eslint 0, incidents+postmortem+overview+oncall 200 tests; implementer full web suite 1632; check-diff OK 11 files"
+      ],
+      "review": "independent reviewer ACCEPT (minor: stale test could assert the sent body; added to T-297)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -9975,7 +10062,7 @@
         "apps/android/app/src/main/res/values/strings.xml",
         "apps/android/app/src/main/res/values-en/strings.xml"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "models decode the new fields",
         "escalate sends expect_level",
@@ -10003,14 +10090,16 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "an optional body is fingerprinted by its inner schema",
         "the escalate row updated",
         "a test that changing an optional body changes the row"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; contracts 277 tests, typecheck 0, lint 0, check-diff OK 3 files; rows changed: incidents.escalate b- -> b?40a22c6d, auth.logout b- -> b?1b5cfd9a"
+      ],
+      "review": "independent reviewer ACCEPT (minor: a default value alone does not change the row; readonly/pipe not peeled)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -10031,9 +10120,10 @@
         "apps/api/src/modules/status/status.controller.ts",
         "apps/api/src/modules/status/status.integration.ts",
         "apps/api/src/modules/status/README.md",
-        "apps/api/src/modules/status/domain.ts"
+        "apps/api/src/modules/status/domain.ts",
+        "apps/api/src/modules/status/module.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "no DNS look-up while a transaction or row lock is held",
         "cooldown and gate semantics unchanged",
@@ -10044,7 +10134,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T03:18:58.401Z"
     },
@@ -10061,13 +10151,15 @@
       "owns": [
         "apps/api/src/modules/orgs/orgs.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "unit test in orgs.test.ts pins that release of a repeat reservation keeps the earlier slot",
         "orgs unit green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; api orgs unit 54, eslint 0, check-diff OK 1 file"
+      ],
+      "review": "independent reviewer ACCEPT",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -10087,15 +10179,807 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/main.ts",
         "apps/worker/src/integration/notifier-wiring.integration.ts",
-        "apps/worker/README.md"
+        "apps/worker/README.md",
+        "apps/worker/src/worker.stop.test.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "producers stopped concurrently or the budget comment is a correct sum",
         "test of a stalled producer not delaying the others' stop",
         "broker.close failure in start cleanup still closes mailer, runner and databases",
         "undefined rejection rethrown",
         "worker unit, tsc, eslint and notifier-wiring integration green"
+      ],
+      "evidence": [
+        "merged; worker unit 443, tsc 0, eslint 0, integration worker+notifier-wiring 13, check-diff OK 4 files"
+      ],
+      "review": "independent reviewer ACCEPT; minors in T-298",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:18:23.256Z"
+    },
+    {
+      "id": "T-294",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status page custom-domain routing (found during T-091): a public lookup from a verified custom domain to its page slug (for example GET /public/v1/domains/{host} -> {page}, only domain_verified_at set, cacheable) and apps/status middleware rewriting / and /subscribe on that Host to the slug routes",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-091"
+      ],
+      "owns": [
+        "apps/api/src/modules/public/**",
+        "apps/status/src/middleware.ts",
+        "apps/status/src/lib/api.ts",
+        "apps/status/src/custom-domain.test.ts",
+        "apps/status/src/components/PageHeader.astro",
+        "apps/status/src/layouts/Base.astro",
+        "apps/status/src/pages/[slug]/index.astro",
+        "apps/status/src/pages/[slug]/subscribe.astro",
+        "apps/status/src/pages/[slug]/subscription.astro",
+        "apps/status/src/pages/index.astro",
+        "apps/status/README.md",
+        "apps/status/.env.example"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "unverified or unknown host 404",
+        "lookup answers only verified domains",
+        "status app serves the page on its custom Host",
+        "tests on both sides"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 1,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:43:54.324Z"
+    },
+    {
+      "id": "T-295",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Public status answer carries the page name and display options (found during T-091): the /status answer of the public API gains the page name (later logo and options); apps/status shows it instead of the slug",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-091"
+      ],
+      "owns": [
+        "packages/contracts/src/public/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/modules/public/**",
+        "apps/status/src/lib/page-name.ts",
+        "apps/status/src/components/PageHeader.astro",
+        "apps/status/src/lib/api.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "additive contract field with a reviewed table row",
+        "status page header shows the name",
+        "tests",
+        "from T-294: move DomainParams, DomainAnswer and publicDomain (public.domain, GET /public/v1/domains/{host}, auth PUBLIC) from apps/api/src/modules/public/descriptors.ts into packages/contracts/src/public with a reviewed endpoint-table row; apps/status lib/api.ts parses the answer with the contract schema instead of the hand-written TODO-contract parser"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-296",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Maintenance and deploys readers skip archived environments (found during the T-177 review): apps/api/src/modules/maintenance/module.ts:28 and deploys/module.ts:51,127 treat an archived environment as live; RESTORE_MS moves to core so the API archive and the worker janitor share one constant",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-177"
+      ],
+      "owns": [
+        "apps/api/src/modules/maintenance/**",
+        "apps/api/src/modules/deploys/module.ts",
+        "apps/api/src/modules/services/archive.ts",
+        "apps/worker/src/janitor/scopes.ts",
+        "packages/core/src/environments/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "archived environments grant nothing in maintenance and deploys",
+        "one RESTORE_MS in core",
+        "tests",
+        "from the T-177 review: archive and restore write and compare archived_at on the database clock (now() in SQL), not ctx.now, so API/DB skew cannot strip scopes early"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-297",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web demo: a saved postmortem sets has_postmortem (found during T-288): postmortem useSource passes the incidents demo singleton to the postmortem fake; the postmortem sample incident (INC-143) exists in the incidents sample",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-288"
+      ],
+      "owns": [
+        "apps/web/src/features/postmortem/useSource.ts",
+        "apps/web/src/features/incidents/useSource.ts",
+        "apps/web/src/features/incidents/fake.ts",
+        "apps/web/src/features/incidents/incident.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "in demo mode saving a postmortem shows the postmortem link on the incident page",
+        "test",
+        "from the T-288 review: the stale-level test in incident.test.tsx asserts the sent body {expect_level: 0}"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-298",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker stop bounds (found during the T-293 review): the scheduler tick checks its stopped flag between claim batches (a backlog pass can exceed 25 s), redis.quit() in the worker closer gets a timeout like closeStateRedis, and STOP_HARD_LIMIT_MS gets a few seconds of slack over the 55 s worst-case sum",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-293"
+      ],
+      "owns": [
+        "apps/worker/src/schedule/scheduler.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/main.ts",
+        "apps/worker/README.md",
+        "apps/worker/src/schedule/scheduler.stop.test.ts",
+        "apps/worker/src/worker.redis.test.ts"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "stop during a multi-batch tick ends after the current batch (test)",
+        "redis quit bounded (test)",
+        "budget comment and README updated"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:43:54.935Z"
+    },
+    {
+      "id": "T-299",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API incident writers stamp the decision instant (found during the T-212 review): apps/api/src/modules/incidents/escalate.ts and open.ts (its own notificationsOf) write at (database time of the decision) and planBase where the index comes from the payload, as the worker writers do after T-212",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-212"
+      ],
+      "owns": [
+        "apps/api/src/modules/incidents/escalate.ts",
+        "apps/api/src/modules/incidents/open.ts",
+        "apps/api/src/modules/incidents/incidents.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "stamps use the database clock",
+        "only step0 and escalation-with-index audiences carry planBase",
+        "tests",
+        "the reader-first deploy rule of the T-212 DECISIONS row is respected"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-300",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Telegram channel wiring (found during T-053): DELIVERY_CHANNELS gains telegram, audience addChannel routes telegram channels, config NOTIFIER_TELEGRAM (required with WORKER_NOTIFIER=on) and worker.ts builds TelegramSender; migration telegram_chat_problems (RLS, grants) so the X8 banner route works; README and .env.example (PROVISIONAL Q-24)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-053",
+        "T-212",
+        "T-298"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/audience.ts",
+        "apps/worker/src/notifier/core/audience.test.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/README.md",
+        "apps/worker/.env.example",
+        "packages/database/migrations/0003-5*",
+        "packages/database/src/models/ops/**",
+        "apps/api/src/modules/telegram/module.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a telegram channel step produces a telegram delivery that TelegramSender sends (integration with a fake Telegram)",
+        "reversible migration with RLS and grants, up/down/up",
+        "ops recorded.ts hash",
+        "banner route answers from the table",
+        "from the T-053 review: register TelegramProblemsController in apps/api/src/modules/telegram/module.ts (T-053 ships it unregistered so the route does not answer 500 before the table exists)",
+        "from the T-053 review (I4): the sender is not wired for shared-bot channels until Q-114 (proof that a chat belongs to the company) is answered and implemented, or the owner decides otherwise"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-301",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Telegram contracts and callback MAC in crypto (found during T-053): move apps/api/src/modules/telegram/descriptors.ts to packages/contracts/src/telegram with reviewed endpoint rows; sign/verify of callback data in @dozor/crypto with keyring rotation (label dozor/v1/mac/telegram-callback) replacing TELEGRAM_CALLBACK_KEYS and the duplicated callback.ts",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-053",
+        "T-201"
+      ],
+      "owns": [
+        "packages/contracts/src/telegram/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/all-endpoints.ts",
+        "packages/crypto/src/**",
+        "apps/api/src/modules/telegram/**",
+        "apps/worker/src/notifier/telegram/**",
+        "packages/core/src/notify/outbox.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one callback codec",
+        "keyring rotation tested",
+        "reviewed rows",
+        "from the T-053 review (I3): company-bot webhook secrets derive from a key of their own (keyring label dozor/v1/mac/telegram-webhook), not from TELEGRAM_WEBHOOK_SECRET, which is sent as a header on every shared-bot update",
+        "from the T-053 review (I3): on a /webhook/<channelId> path the handler requires a telegram channel with that id in the callback's company (decoded.orgId); a mismatch is refused",
+        "from the T-053 round-2 review (N1): the company-bot integration test in telegram.integration.ts acks through a path whose channel id does not exist; once the path is bound, it uses a real telegram channel of company A and a mismatch test is added",
+        "from the T-053 review (M1): packages/core/src/notify/outbox.ts:224 says a removed bot is retryable false, while X8 retries a refused chat; align the comment (or the behaviour) and record which rule holds",
+        "from the T-061 review: two channels (maybe two companies) with the same bot token - the last setWebhook wins; once the path is bound to the company, refuse a bot token already used by another channel or document the rule"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-302",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Link a Telegram account (found during T-053): POST /api/v1/me/telegram/link returns a t.me/<bot>?start=<signed code> link (user id, expiry, MAC); the webhook handles /start <code> and upserts the verified telegram user_contacts row in a user scope",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-053"
+      ],
+      "owns": [
+        "apps/api/src/modules/telegram/**",
+        "apps/api/src/modules/me/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "code single-purpose, expires, bound to the user",
+        "replay and forgery refused",
+        "tests",
+        "contract row (with T-301)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-303",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web X8 Telegram banner on the real API (found during T-053): features/states NoticeBanner kind=channel fed from GET /api/v1/telegram/problems (queued, expires_in_min)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-300"
+      ],
+      "owns": [
+        "apps/web/src/features/states/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "banner shows when items exist",
+        "fake and real sources",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-304",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Wire the push channel (found during T-054): push in DELIVERY_CHANNELS, NotifierConfig.push from pushConfigFromEnv, worker senders() builds createPushChannel and closes it, logPushStart, notifierInfo.push, APNS_*/FCM_* in .env.example (PROVISIONAL Q-17/Q-24), additive contracts push fields (action_token optional, category/dozor optional, thread-id, FCM event/alert_title/alert_body); the fan-out skips push when no instance has push credentials instead of retrying for 60 minutes",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-054",
+        "T-212",
+        "T-298"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/.env.example",
+        "packages/contracts/src/push/index.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/src/worker.stop.test.ts",
+        "apps/worker/src/integration/notifier-wiring.integration.ts",
+        "apps/worker/src/worker.push.test.ts",
+        "apps/worker/src/notifier/push/payload.test.ts",
+        "apps/worker/src/notifier/push/index.ts",
+        "apps/worker/src/notifier/push/README.md",
+        "apps/worker/src/notifier/push/payload.ts"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "a push delivery reaches PushSender in a worker with credentials (test)",
+        "no credentials: push_off logged and no 60-minute retry loop (test)",
+        "contracts additive, mobile readers unaffected",
+        "worker tsc, lint, unit green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T06:10:50.404Z"
+    },
+    {
+      "id": "T-305",
+      "phase": 1,
+      "priority": "P2",
+      "title": "POST /me/devices (found during T-054): the meDevicesRegister contract has no route, so no device can register for push; upsert on (user_id, push_token) in the user scope, account_audit_log row, token never echoed or logged; DELETE on sign-out if the contract has it",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-054"
+      ],
+      "owns": [
+        "apps/api/src/modules/me/**"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "register upserts per (user, token) (integration)",
+        "another user's token row not touched",
+        "audit row written",
+        "the token never in the response or logs",
+        "api tsc, lint, unit and integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T06:10:51.431Z"
+    },
+    {
+      "id": "T-306",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker minors from the T-212 and T-298 reviews: fan-out test for the step0 payload planBase branch; notificationsOf reports a dropped out-of-range at or planBase (unknownReason or a warning); stop() on a never-started scheduler does not leave stopRequested set for a later direct tick(); a stop-then-start cycle test",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-212",
+        "T-298"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/fanout.decision.test.ts",
+        "apps/worker/src/incidents/notifications.ts",
+        "apps/worker/src/incidents/notifications.decision.test.ts",
+        "apps/worker/src/schedule/scheduler.ts",
+        "apps/worker/src/schedule/scheduler.stop.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "step0 test fails if step0 is removed from the fromPayload check",
+        "a dropped value is reported",
+        "scheduler stop/start tests",
+        "worker unit, tsc, lint green",
+        "from the T-304 review: a test where the start fails after createPushChannel and the APNs transport is closed exactly once",
+        "from the T-304 review: push_off cancellations are visible - a counter metric or a periodic warn, not only an info line per delivery"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-307",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status verify-domain minors (found during the T-291 review): a domain row deleted between ensureDomainRow and the locked re-read answers 409 conflict instead of 500 FoundationError; the lock-wait integration test polls pg_stat_activity for a Lock wait instead of sleeping 500 ms",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-291"
+      ],
+      "owns": [
+        "apps/api/src/modules/status/status.controller.ts",
+        "apps/api/src/modules/status/status.integration.ts"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "race answers 409 (test)",
+        "no fixed sleep in the lock test",
+        "api unit, lint, status integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T05:24:58.747Z"
+    },
+    {
+      "id": "T-308",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invite page minors (found during the T-204 review): an old ?token= invite link shows an 'expired, ask for a new invitation' text like the reset page legacyQuery (new ru/en keys); remove the unused readTokenOnce from validation.ts",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-204"
+      ],
+      "owns": [
+        "apps/web/src/features/auth/InviteAcceptPage.tsx",
+        "apps/web/src/features/auth/messages.ts",
+        "apps/web/src/features/auth/validation.ts",
+        "apps/web/src/features/auth/auth.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "legacy link shows the expired text (test)",
+        "readTokenOnce gone",
+        "web tests, tsc, lint green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-309",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status domain cache eviction (found during the T-294 review): the status controller's afterCommit calls DomainCache.evict for the old and new custom_domain when a page's domain is changed, verified or removed, like evictSnapshots",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-294"
+      ],
+      "owns": [
+        "apps/api/src/modules/status/status.controller.ts",
+        "apps/api/src/modules/status/status.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an edit is visible on the next domain look-up of the same process (test)",
+        "api unit, lint, status integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-310",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alert rules and digest storage (found during T-061): migration alert_rules, alert_rule_overrides (FK environments, cascade) and digest_settings with RLS and grants (snippet in apps/api/src/modules/alerting/README.md), models and recorded hash; register RulesController in the alerting module with the SQL settings store and integration tests for GET/PUT /alert-rules and /digest; secrets usage.ts webhookUses reads the channels table via webhookChannelsSigningWith (T-033)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-061",
+        "T-256",
+        "T-177"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-6*",
+        "packages/database/src/models/ops/**",
+        "packages/database/README.md",
+        "apps/api/src/modules/alerting/module.ts",
+        "apps/api/src/modules/alerting/rules.integration.ts",
+        "apps/api/src/modules/secrets/usage.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration, up/down/up on a slot (database-migration skill)",
+        "RLS and grants like the other ops tables",
+        "recorded hash",
+        "/alert-rules and /digest answer from the tables (integration, including canChange and the per-environment override)",
+        "a secret named by a webhook channel counts as used",
+        "api and database checks green",
+        "from the T-061 review: override env_id values are lower-cased before comparing with database ids (rules.controller.ts rulesChange and live.includes), as requestedRoutes does"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-311",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alerting screens against the real API (found during T-061): contracts and endpoints the web screens use but the API lacks - GET/PUT /integrations (G4), GET /me/shift (T-066); personal notification rules usable by members limited to some environments (today 403 env_scope_denied because the contract action is company-wide view); channel test sends for telegram, email and push; a never-saved template returns the built-in default text instead of an empty body",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-061",
+        "T-315",
+        "T-201"
+      ],
+      "owns": [
+        "packages/contracts/src/alerting/**",
+        "packages/contracts/src/me/**",
+        "apps/api/src/modules/alerting/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/all-endpoints.ts"
+      ],
+      "status": "BLOCKED",
+      "acceptance": [
+        "each gap closed or recorded as an owner question",
+        "web T-064/T-066 screens work against the real API (qa-live later)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [
+        "waits for T-315 (apps/api/src/modules/alerting/**) and T-201 (endpoint-table.ts); claimed by mistake before they finish"
+      ],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T07:44:46.836Z"
+    },
+    {
+      "id": "T-312",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Push carries the escalation level (found during T-112): the APNs dozor block and the FCM data gain escalation_level (string in FCM), additive in contracts push; the mobile apps send it as expect_level and skip the GET before escalating",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-304"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/push/payload.ts",
+        "apps/worker/src/notifier/push/payload.test.ts",
+        "apps/worker/src/notifier/push/sender.ts",
+        "packages/contracts/src/push/index.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "level present on pages with a token (test)",
+        "contracts additive",
+        "worker checks green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-313",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Live Activity with the app closed (found during T-103): APNs liveactivity pushes (push-to-start on iOS 17.2+ via pushToStartTokenUpdates, update and end) from the worker push sender; the app registers its push-to-start and activity tokens",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-103",
+        "T-304"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/push/**",
+        "apps/ios/LiveActivity/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a critical incident starts the Live Activity on a locked phone (qa on a device)",
+        "updates and end on ack/resolve",
+        "tokens never logged"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-314",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Push token ownership: a token registered by a new user leaves the previous owner (found during T-103 review); DELETE /me/devices/{id} if Q-116(4) says unregister on sign-out",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-305"
+      ],
+      "owns": [
+        "apps/api/src/modules/me/**",
+        "packages/contracts/src/push/**",
+        "apps/worker/src/notifier/push/payload.ts",
+        "packages/database/migrations/0003-4*"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "POST /me/devices with a token already held by another user moves it to the caller (old row removed server-side, audited without the token)",
+        "after A signs out and B signs in on the same phone pages for A no longer reach that phone",
+        "integration test across two users",
+        "contract change only if Q-116(4) asks for DELETE",
+        "from the T-103/T-112 reviews: PushData carries the recipient user_id (additive, contracts + worker payload) so the apps can refuse the session fallback for a page addressed to another user",
+        "from the T-305 review (minors, same files): INSERT sets last_seen_at from the request clock like the update; the cap test asserts which rows survive and the dropped_old audit; an Idempotency-Key replay test; a per-user advisory lock before the trim; a comment tying the token regexes to apns.ts/fcm.ts"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T07:44:45.554Z"
+    },
+    {
+      "id": "T-315",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alerting channel secrets hygiene (found during T-061 review): webhook URLs masked for callers without channel manage rights, channel test reuses DENY_CIDRS, bot_token format checked on save",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-061"
+      ],
+      "owns": [
+        "apps/api/src/modules/alerting/**"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "GET /channels and GET /channels/{id} return a webhook config.url reduced to scheme+host+'/…' for callers without the integrations manage action (viewer, limited roles), full URL for managers",
+        "the response shape stays the contract shape",
+        "integration test per role",
+        "channel-test.ts uses the same DENY_CIDRS as checks/probe.ts",
+        "a bot_token secret that does not match BOT_TOKEN is refused on channel save with a field error (not a silent registration failure)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T07:44:45.057Z"
+    },
+    {
+      "id": "T-316",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alerting minors (found during T-061 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-315"
+      ],
+      "owns": [
+        "apps/api/src/modules/alerting/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a Telegram refusal in the channel test says the bot token was refused/unreachable, not 'not available yet'",
+        "the telegram registration integration test really creates a channel with a refusing registrar (201, row, one alerting.telegram_webhook_not_registered log line) and covers a PATCH config change and that registration happens after COMMIT",
+        "README sentence on locks fixed for PATCH /channels/{id}",
+        "from the T-315 review: maskedUrl shows a host only for http:/https: (anything else becomes …) with a test like ftp://tok@host/; a comment that only config.url is masked; unit cases for IPv6 and very long input; an integration case for a token caller; confirm the idempotency replay runs after the role check (or a test that a downgraded admin replay does not return the full URL)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-317",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Apps refuse pages addressed to another account (found during T-103 round-2 review): check PushData recipient against the session owner on iOS and Android; iOS push minors",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-314",
+        "T-103",
+        "T-112"
+      ],
+      "owns": [
+        "apps/ios/Notifications/**",
+        "apps/ios/LiveActivity/**",
+        "apps/android/app/src/main/java/dev/dozor/alerts/**",
+        "apps/android/app/src/test/java/dev/dozor/alerts/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a page whose recipient differs from the signed-in user (or arrives with no recipient after T-314 ships) sends nothing and shows the sign-in notice on iOS and Android",
+        "tests for a page of the previous account arriving after the new registration",
+        "iOS README Owner guard / Pages after sign-out describe the real guarantee",
+        "iOS: each action try raced against the remaining deadline (or a transport with timeoutIntervalForResource = deadline)",
+        "retry key taken only from local notices (trigger is not UNPushNotificationTrigger)",
+        "clear delivered notices and Live Activities when the stored PushDeviceOwner differs from the new owner at sign-in",
+        "tapping a page of another account does not open it in the new session"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-318",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent results queue follow-ups (found during T-215 review): shared wire schema and queue constants in contracts, API waits for the first broker connect, bound docs, worker README deploy order and dead-letter replay",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-215"
+      ],
+      "owns": [
+        "packages/contracts/src/agents/**",
+        "apps/api/src/modules/agents/**",
+        "apps/worker/src/jobs/agent-result.ts",
+        "apps/worker/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "AgentResult wire zod schema, queue name/arguments and size bound live in packages/contracts and both API and worker import them (handoff.integration stops importing worker sources)",
+        "after an API restart results wait (bounded) for the first broker connect instead of 1011",
+        "registry.ts and session.ts header bounds include unconfirmed bytes and updateGlobal counts them for fair share",
+        "worker README topology: worker first on rollout, and a dead-letter replay runbook for dozor.agent.results.dead"
       ],
       "evidence": [],
       "review": null,

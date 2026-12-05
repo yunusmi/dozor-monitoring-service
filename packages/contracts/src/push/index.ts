@@ -18,18 +18,36 @@ export const PushData = z.object({
   env_id: Uuid,
   /** When the incident escalates (drives the iOS Live Activity); absent when there is no pending level. */
   escalate_at: Timestamp.optional(),
-  /** One-time token for the actions; works without opening the app. */
-  action_token: text(512, 1),
+  /** One-time token for the actions; works without opening the app. Absent on a recovery or a resolved incident (nothing to act on). */
+  action_token: text(512, 1).optional(),
 });
 
 export const ApnsPayload = z.object({
   aps: z.object({
     alert: z.object({ title: text(200), body: text(1000) }),
-    category: z.literal(PUSH_CATEGORY),
+    /** Absent without an action token (a recovery, a resolved incident): there are no actions to show. */
+    category: z.literal(PUSH_CATEGORY).optional(),
+    /** Groups the notifications of one incident. */
+    'thread-id': z.string().max(64).optional(),
     'interruption-level': z.enum(['critical', 'time-sensitive', 'active']),
     sound: z.union([z.string().max(100), z.object({ critical: z.literal(1), name: z.string().max(100), volume: z.number().min(0).max(1) })]).optional(),
   }),
-  dozor: PushData,
+  /** Absent for a round_invalid page: it has no incident. */
+  dozor: PushData.optional(),
 });
 
-export const FcmDataMessage = z.object({ data: PushData.extend({ channel: z.literal(ANDROID_CRITICAL_CHANNEL).optional() }) });
+export const FcmDataMessage = z.object({
+  data: PushData.extend({
+    /** The four incident fields are absent in a page without an incident (round_invalid): `severity`, `event` and the alert text remain. */
+    incident_id: PushData.shape.incident_id.optional(),
+    number: PushData.shape.number.optional(),
+    title: PushData.shape.title.optional(),
+    env_id: PushData.shape.env_id.optional(),
+    channel: z.literal(ANDROID_CRITICAL_CHANNEL).optional(),
+    /** The event of the message (incident_opened, recovery, ...). */
+    event: z.string().max(32).optional(),
+    /** The text the app shows itself (an FCM data message has no alert). */
+    alert_title: text(200).optional(),
+    alert_body: text(1000).optional(),
+  }),
+});

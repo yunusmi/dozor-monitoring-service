@@ -112,6 +112,18 @@ class IncidentsRepositoryTest {
     }
 
     @Test
+    fun aStaleExpectedLevelEscalatesNothing() = runBlocking {
+        open()
+        assertEquals(ActionOutcome.Sent, repo.perform(IncidentAction.ESCALATE, "inc-147", expectLevel = 0))
+        assertEquals(1, repo.get("inc-147").incident.escalationLevel)
+        // The same level again (a double tap or a replay): 200, the level stays.
+        assertEquals(ActionOutcome.Sent, repo.perform(IncidentAction.ESCALATE, "inc-147", expectLevel = 0))
+        assertEquals(1, repo.get("inc-147").incident.escalationLevel)
+        assertEquals(ActionOutcome.Sent, repo.perform(IncidentAction.ESCALATE, "inc-147", expectLevel = 1))
+        assertEquals(2, repo.get("inc-147").incident.escalationLevel)
+    }
+
+    @Test
     fun aServerErrorQueuesTheAction() = runBlocking {
         open()
         server.failNextWith = ApiException(ApiErrorCode.UNAVAILABLE, 503)

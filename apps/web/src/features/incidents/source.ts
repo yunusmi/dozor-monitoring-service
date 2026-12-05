@@ -1,4 +1,4 @@
-import { isApiError, type useApi } from '../../app/public';
+import type { useApi } from '../../app/public';
 import {
   parseDetail,
   parseEvent,
@@ -47,9 +47,11 @@ import {
  *      400; the shell's badge takes a number only) when a next cursor exists. A `GET /incidents/count?status=` (or a `total` in the page) would make it exact.
  *  11. No endpoint for "was this summary useful" (thumbs of N2), snooze from the web (a push action), or the service of a manual
  *      incident (the form offers none: service_id = null). Members list for the "assignee" filter: only "me" is offered.
- *  12. POSTMORTEM LINK. `IncidentDetail` has no "has a postmortem" flag; the only way to know is GET /incidents/{id}/postmortem, which answers
- *      404 while there is none. The page asks once (no polling): 200 shows the link (any status, every role: the route is viewer-readable),
- *      404 is "none" (no link, no error), any other failure also shows no link (a missing link is not worth a banner).
+ *  12. T-232 FIELDS. Every incident carries `escalation_level`, `manual` and `has_postmortem`. Escalate sends `{expect_level}` = the level the
+ *      screen showed; a stale level is 200 with the CURRENT incident and nothing is paged. The body of that answer is the plain incident
+ *      (the `unchanged` mark goes to the audit entry only), so the client cannot tell it from a press that worked and shows no notice: the
+ *      incident it gets back is shown at once, the same way. `has_postmortem` shows the postmortem link (any status, every role); there is
+ *      no GET of the postmortem per view any more.
  */
 export const INCIDENTS_PATH = '/incidents';
 /** How often an open list and an open incident are re-read when no event arrives. */
@@ -87,10 +89,9 @@ export interface DetailRequest {
 export interface IncidentsSource {
   list(request: ListRequest): Promise<IncidentPage>;
   get(request: DetailRequest): Promise<IncidentDetailRecord>;
-  /** Whether the incident has a postmortem (item 12): GET of it answers 404 while none. */
-  hasPostmortem(id: string, signal: AbortSignal): Promise<boolean>;
   ack(id: string, idempotencyKey: string): Promise<IncidentRecord>;
-  escalate(id: string, idempotencyKey: string): Promise<IncidentRecord>;
+  /** `expectLevel` is the `escalation_level` the screen showed (item 12): another level by now answers 200 with the current incident and pages nothing. */
+  escalate(id: string, idempotencyKey: string, expectLevel?: number): Promise<IncidentRecord>;
   resolve(id: string, idempotencyKey: string): Promise<IncidentRecord>;
   note(id: string, text: string, idempotencyKey: string): Promise<IncidentEventRecord>;
   statusPage(id: string, state: StatusPageState, message: string, idempotencyKey: string): Promise<IncidentEventRecord>;
@@ -147,17 +148,8 @@ export function createHttpIncidentsSource(api: ReturnType<typeof useApi>): Incid
       return { items: page.items, nextCursor: page.next_cursor, partial: false };
     },
     get: (r) => api.request({ path: path(r.id), query: { events_limit: 200, ...(r.eventsCursor === null ? {} : { events_cursor: r.eventsCursor }) }, signal: r.signal, parse: detail }),
-    async hasPostmortem(id, signal) {
-      try {
-        await api.request({ path: path(id, '/postmortem'), signal, parse: (raw: unknown) => raw });
-        return true;
-      } catch (error) {
-        if (isApiError(error) && (error.status === 404 || error.code === 'not_found')) return false;
-        throw error;
-      }
-    },
     ack: (id, key) => post(id, '/ack', key, one, { source: 'web' }),
-    escalate: (id, key) => post(id, '/escalate', key, one),
+    escalate: (id, key, expectLevel) => post(id, '/escalate', key, one, expectLevel === undefined ? undefined : { expect_level: expectLevel }),
     resolve: (id, key) => post(id, '/resolve', key, one),
     note: (id, text, key) => post(id, '/notes', key, oneEvent, { text }),
     statusPage: (id, state, message, key) => post(id, '/status-page', key, oneEvent, { state, message }),

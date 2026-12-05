@@ -30,12 +30,20 @@
 //   NOTIFIER_WEBHOOK_PORTS      'any' (default, as the cloud checks) or a list of ports and ranges: '443,8443,9000-9100'
 //   NOTIFIER_WEBHOOK_DENY_CIDRS networks never reached, comma separated, added to the deny list of the cloud checks (CLOUD_POLICY);
 //                               the addresses are public ones only in any case (the SSRF policy of the checks)
+//
+// Push (T-304, wired from T-054; read by pushConfigFromEnv, notifier/push/config.ts). With WORKER_NOTIFIER=on, never required: a provider
+// is on when all of its variables are set, off when none is, anything in between is a start error. No provider at all: push deliveries
+// are cancelled at once (push_off, worker.ts). All instances of one deployment share these (INTERIM). Never in an error or a log.
+//   APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, APNS_PRIVATE_KEY   PROVISIONAL Q-17/Q-24  the APNs provider (.p8 key) for iOS
+//   APNS_ENVIRONMENT                                              PROVISIONAL Q-17       production (default) or sandbox
+//   FCM_SERVICE_ACCOUNT                                           PROVISIONAL Q-17/Q-24  the JSON key of a Google service account (Android)
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
 import { createNetworkPolicy, type NetworkPolicySpec, parseCidr, type PortRule } from '@dozor/checkers/cloud';
 import { type Keyring, KeyringError, parseKeyring } from '@dozor/crypto/keyring';
 import { type DatabaseOptions, DatabaseConfigError, parseDatabaseUrl } from '@dozor/database/client';
 import { type MailerConfig, MailerError, secret, type TlsMode, validateConfig } from '@dozor/mailer/mailer';
 import { CLOUD_POLICY } from './checks/rules.ts';
+import { type PushConfig, PushConfigError, pushConfigFromEnv } from './notifier/push/index.ts';
 import { EMAIL_BODY_LIMIT, MAIL_TOTAL_TIMEOUT_MS } from './notifier/core/params.ts';
 import { type CloudLocation, isCloudLocation } from './schedule/slots.ts';
 
@@ -74,6 +82,8 @@ export interface NotifierConfig {
   readonly email: EmailConfig | null;
   /** null: NOTIFIER_WEBHOOK=off, webhook deliveries wait for an instance that has the sender. */
   readonly webhook: WebhookConfig | null;
+  /** Both providers null: this deployment has no push (worker.ts cancels push deliveries at once). PROVISIONAL Q-17/Q-24. */
+  readonly push: PushConfig;
 }
 
 /**
@@ -303,6 +313,16 @@ function webhook(env: Readonly<Record<string, string | undefined>>, keyring: Key
   return { schemes: schemes(env['NOTIFIER_WEBHOOK_SCHEMES']), policy, keyring };
 }
 
+/** PushConfigError names the variable and never the value: its message is kept as it is. */
+function push(env: Readonly<Record<string, string | undefined>>): PushConfig {
+  try {
+    return pushConfigFromEnv(env);
+  } catch (error) {
+    if (error instanceof PushConfigError) throw new ConfigError(error.message);
+    throw new ConfigError('APNS_*/FCM_SERVICE_ACCOUNT: invalid');
+  }
+}
+
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): WorkerConfig {
   const runs = locations(env['WORKER_LOCATIONS']);
   // No default: a worker that silently delivers nothing must not be possible (DECISIONS, T-221).
@@ -329,6 +349,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
       email: emailOn ? email(env) : null,
       // readKeyring refused a missing key above when the webhook sender is on
       webhook: webhookOn && keyring !== null ? webhook(env, keyring) : null,
+      push: push(env),
     },
   };
 }

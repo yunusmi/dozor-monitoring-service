@@ -115,8 +115,12 @@ class FakeIncidentsSource(
             IncidentAction.ESCALATE -> {
                 // Q-40: allowed on a taken incident, too; only a resolved one refuses.
                 if (!incident.isOpen) throw ApiException(ApiErrorCode.INVALID_STATE, 409)
-                incidents[incident.id] = incident.copy(escalated = true)
-                timeline += entry(TimelineKind.ESCALATED, now, meId)
+                // T-232: a level that is not the current one is a stale request: 200, nothing changes.
+                val seen = action.expectLevel
+                if (seen == null || seen == incident.escalationLevel) {
+                    incidents[incident.id] = incident.copy(escalated = true, escalationLevel = incident.escalationLevel + 1)
+                    timeline += entry(TimelineKind.ESCALATED, now, meId)
+                }
             }
             IncidentAction.SNOOZE -> if (!incident.isOpen) throw ApiException(ApiErrorCode.INVALID_STATE, 409)
             IncidentAction.NOTE -> timeline += entry(TimelineKind.NOTE, now, meId, action.text)

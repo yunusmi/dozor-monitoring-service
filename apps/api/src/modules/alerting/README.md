@@ -1,0 +1,133 @@
+# Alerting module (T-061)
+
+API.md "Дежурства, правила, уведомления": notification channels and their test, the routes matrix, message templates, personal
+notification rules, alert rules and the daily digest. Contracts: `@dozor/contracts/{channels,routes,templates,me,alerting,digest}`.
+
+| Route | Action (role) | Where |
+|---|---|---|
+| `GET /channels` | view (viewer, company) | channels.controller.ts |
+| `POST /channels`, `PATCH /channels/{id}` | integrations.manage (admin, company) | channels.controller.ts |
+| `POST /channels/{id}/test` | integrations.manage (admin) | channels.controller.ts, channel-test.ts |
+| `GET/PUT /routes` | view / integrations.manage (admin, Q-54) | documents.controller.ts |
+| `GET/PUT /templates/{event}/{channel}` | view / integrations.manage (admin, Q-54) | documents.controller.ts |
+| `GET/PUT /me/notification-rules` | view (viewer) | documents.controller.ts |
+| `GET/PUT /alert-rules` | view / rules.manage (engineer, environments) | rules.controller.ts, **not registered** |
+| `GET/PUT /digest` | view / org.settings (admin, Q-54) | rules.controller.ts, **not registered** |
+
+Every write locks the company row FOR NO KEY UPDATE first (store.ts), is audited, and runs in the transaction of the request.
+
+## What is live and what waits
+
+| Part | State |
+|---|---|
+| channels, routes, templates, personal rules | live (registered, integration tests) |
+| channel test of a webhook | live (real POST, SSRF-safe) |
+| setWebhook of a company Telegram bot on create, config change and test | live when TELEGRAM_WEBHOOK_SECRET and an https PUBLIC_URL are set |
+| alert rules, digest | written and HTTP-tested, NOT registered: tables, registration and integration tests are **T-310** |
+| secrets usage.ts `webhookUses` counting channels | **T-310** (snippet at the end) |
+| `/integrations`, `/me/shift`, personal rules of env-limited members, test of telegram/email/push channels, default template text | **T-311** |
+
+## Channels
+
+- A secret is a reference (`hmac_secret`, `bot_token`), never a value. On save (channels.ts): the secret exists, is of type
+  `password` or `token`, has a value; for `hmac_secret` EVERY stored value passes `webhookSecretProblem` (the worker signs with the
+  value of the incident's environment and never sends unsigned). The secret row is locked FOR SHARE, so a rotation waits and then
+  sees the channel (once usage.ts counts it, below).
+- The audit log keeps id, name, type, enabled, the names of the referenced secrets and the keys of the config: no URL (it may carry a
+  token), no chat id, no address.
+- The answer carries the whole config as the contract says, the webhook URL included (risk: a viewer reads it).
+
+### Test (INTERIM)
+
+Step 1 reads the channel and the value it signs/sends with (default value, else that of the first environment by id); step 2 runs
+with no transaction (app/probe-steps.ts, caps `channels.test`: 4 per process, 2 per company, 1 per caller, 10 s, PLACEHOLDER);
+nothing is written (the contract: not audited, not idempotent).
+
+- webhook: one POST through the HTTP checker of `@dozor/checkers` (public addresses only, https on port 443, no redirects), headers
+  `X-Dozor-Event: test`, `X-Dozor-Delivery: dozor-test-<uuid>`, `X-Dozor-Signature` over an EMPTY body (the checker sends no body).
+  A webhook the worker may reach (other port, http allowed by NOTIFIER_WEBHOOK_SCHEMES) can fail the test.
+- telegram, email, push: `{ok: false, error: "a test of this channel type is not available yet"}` (T-311). A company bot gets its
+  webhook registered first. The senders live in the worker; a test there needs an outbox source of its own.
+
+### Telegram company bots (telegram.ts)
+
+After the COMMIT of a create or a config change of a channel with `bot_token`, and before every test of it, `HttpTelegramBots`
+sends `setWebhook` to https://api.telegram.org/bot<token>/setWebhook with `url = <PUBLIC_URL>/api/v1/telegram/webhook/<channelId>`,
+`secret_token = webhookSecretFor(TELEGRAM_WEBHOOK_SECRET, channelId)` (T-053; the one call is `channelSecret`, which T-301 moves to a
+keyring label of its own) and `allowed_updates = ["callback_query","message"]`. The token is checked against the BotFather form before
+it becomes a part of the path; redirects are refused; nothing of the request or the answer is logged (a failure after create is logged
+as `alerting.telegram_webhook_not_registered` with the channel id and one of `refused` / `unreachable`).
+
+ASSUMPTION: PUBLIC_URL (auth/settings.ts, the origin of the web app) is also the public origin of the API, as the mobile pairing
+already assumes (`server` of the QR payload). Without TELEGRAM_WEBHOOK_SECRET, without PUBLIC_URL, or with an http one (Telegram takes
+https webhooks only) the registrar is `pendingTelegramBots`: nothing is registered. A separate API origin setting, if wanted, is a
+change of telegramBotsFromEnv only.
+
+## Routes, templates, personal rules
+
+- Routes: the whole matrix, channels of the company only, a repeated pair refused; only the difference is written.
+- Templates: `normaliseTemplate` (CRLF/CR to LF, the same function as the worker's) then core `validateTemplate`; a webhook takes no
+  template (`params.channel` refused). A template never saved answers `body: ""`, `updated_at: null` (the worker sends its built-in text).
+- Personal rules: core `validateUserRule` with the Q-52 limits (10 steps, 3600 s; `PERSONAL_LIMITS`, the worker's values), one rule
+  per severity. Stored as the worker reads them: `steps [{channel, delay_s}]`, `quiet_hours {from, to[, timezone]}`. The worker
+  ignores `quiet_hours.timezone` (it uses the zone of the person).
+
+## Alert rules and digest: tables needed (T-310)
+
+rules.ts holds the logic (threshold validation, overrides, canChange over before and after); rules.http.test.ts runs it with an
+in-memory store. settings-store.ts is written against this migration; once it is in `packages/database`, register `RulesController`
+with `{ provide: SETTINGS_STORE, useValue: sqlSettingsStore() }` in module.ts and add the integration tests.
+
+```js
+// packages/database/migrations/0003-NN-alert-rules-digest.cjs
+const { NOW, migration, rls, tenantPolicy } = require('../config/migration.cjs');
+const orgId = (t) => `org_id uuid NOT NULL CONSTRAINT ${t}_org_fkey REFERENCES public.orgs (id) ON DELETE CASCADE`;
+const doc = (c, t) => `CONSTRAINT ${t}_${c}_check CHECK (jsonb_typeof(${c}) = 'object' AND octet_length(${c}::text) <= 65536)`;
+module.exports = migration(__filename, {
+  up: [
+    `CREATE TABLE public.alert_rules (
+       ${orgId('alert_rules')}, defaults jsonb NOT NULL ${doc('defaults', 'alert_rules')}, updated_at ${NOW},
+       CONSTRAINT alert_rules_pkey PRIMARY KEY (org_id));
+     CREATE TRIGGER alert_rules_touch BEFORE UPDATE ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
+     ${rls('alert_rules')} ${tenantPolicy('alert_rules')}
+     GRANT SELECT, INSERT (org_id, defaults), UPDATE (defaults) ON public.alert_rules TO dozor_app;`,
+    `CREATE TABLE public.alert_rule_overrides (
+       ${orgId('alert_rule_overrides')}, env_id uuid NOT NULL, rules jsonb NOT NULL ${doc('rules', 'alert_rule_overrides')}, updated_at ${NOW},
+       CONSTRAINT alert_rule_overrides_pkey PRIMARY KEY (org_id, env_id),
+       CONSTRAINT alert_rule_overrides_env_fkey FOREIGN KEY (org_id, env_id) REFERENCES public.environments (org_id, id) ON DELETE CASCADE);
+     CREATE TRIGGER alert_rule_overrides_touch BEFORE UPDATE ON public.alert_rule_overrides FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
+     ${rls('alert_rule_overrides')} ${tenantPolicy('alert_rule_overrides')}
+     GRANT SELECT, INSERT (org_id, env_id, rules), UPDATE (rules), DELETE ON public.alert_rule_overrides TO dozor_app;`,
+    `CREATE TABLE public.digest_settings (
+       ${orgId('digest_settings')}, enabled boolean NOT NULL,
+       send_time text NOT NULL CONSTRAINT digest_settings_time_check CHECK (send_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+       timezone text NOT NULL CONSTRAINT digest_settings_timezone_check CHECK (length(timezone) BETWEEN 1 AND 64),
+       sections text[] NOT NULL CONSTRAINT digest_settings_sections_check CHECK (cardinality(sections) <= 20),
+       enabled_at timestamptz(3), updated_at ${NOW},
+       CONSTRAINT digest_settings_pkey PRIMARY KEY (org_id));
+     CREATE TRIGGER digest_settings_touch BEFORE UPDATE ON public.digest_settings FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
+     ${rls('digest_settings')} ${tenantPolicy('digest_settings')}
+     GRANT SELECT, INSERT (org_id, enabled, send_time, timezone, sections, enabled_at), UPDATE (enabled, send_time, timezone, sections, enabled_at)
+       ON public.digest_settings TO dozor_app;`,
+  ],
+  down: ['DROP TABLE public.digest_settings, public.alert_rule_overrides, public.alert_rules;'],
+});
+```
+
+Nothing reads the alert rules yet: the incident engine uses check columns and its interim parameters (apps/worker/src/incidents/params.ts);
+the digest has no sender. Both are follow-ups of the worker.
+
+## Secrets module (T-033), T-310
+
+`apps/api/src/modules/secrets/usage.ts` must count the webhook channels that sign with a secret, so a replaced value is checked with
+`webhookSecretProblem` too:
+
+```ts
+import { webhookChannelsSigningWith } from '../alerting/store.ts';
+
+export function webhookUses(tenant: Tenant, name: string): Promise<number> {
+  return webhookChannelsSigningWith(tenant, name);
+}
+```
+
+The deletion of a secret a channel names is not refused yet (the secrets module counts checks only).

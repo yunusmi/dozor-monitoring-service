@@ -4,10 +4,9 @@ import { Dialog } from '@dozor/ui/dialog';
 import { Select } from '@dozor/ui/select';
 import { Broadcast } from '@phosphor-icons/react/dist/ssr/Broadcast';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
-import { useBlocker } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useApi, useSession } from '../../app/public';
+import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useApi, useLeaveGuard, useSession } from '../../app/public';
 import { CreateDialog, type ServicesLoad } from './Dialogs';
 import { Editor } from './Editor';
 import { Preview, type PreviewLoad } from './Preview';
@@ -132,7 +131,7 @@ export function StatusView({ source }: { source: StatusPagesSource }) {
   // an action that would drop the draft (switch, create) waits for the person's answer
   const [ask, setAsk] = useState<(() => void) | null>(null);
   const guard = (action: () => void): void => { if (dirty) setAsk(() => action); else action(); };
-  const blocker = useBlocker({ shouldBlockFn: () => dirty, enableBeforeUnload: () => dirty, withResolver: true });
+  const blocker = useLeaveGuard(dirty);
 
   const list = useQuery({ queryKey: key, queryFn: ({ signal }) => source.list(signal), retry: retryOnce });
   const stale = useCallback(() => { void client.invalidateQueries({ queryKey: key }); }, [client, key]);

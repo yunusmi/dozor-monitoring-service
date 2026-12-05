@@ -9962,7 +9962,7 @@
         "apps/web/src/features/postmortem/fake.ts",
         "apps/web/src/features/postmortem/*.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "one press pages at most one level (stale level answers 200, the page shows the current level)",
         "no postmortem GET on the incident page",
@@ -9970,8 +9970,10 @@
         "tests",
         "from the T-232 review: the fake escalate raises escalation_level, the escalated sample incident has a level above 0, the fake postmortem save sets has_postmortem"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; web tsc 0, eslint 0, incidents+postmortem+overview+oncall 200 tests; implementer full web suite 1632; check-diff OK 11 files"
+      ],
+      "review": "independent reviewer ACCEPT (minor: stale test could assert the sent body; added to T-297)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -10241,12 +10243,14 @@
       "owns": [
         "apps/web/src/features/postmortem/useSource.ts",
         "apps/web/src/features/incidents/useSource.ts",
-        "apps/web/src/features/incidents/fake.ts"
+        "apps/web/src/features/incidents/fake.ts",
+        "apps/web/src/features/incidents/incident.test.tsx"
       ],
       "status": "TODO",
       "acceptance": [
         "in demo mode saving a postmortem shows the postmortem link on the incident page",
-        "test"
+        "test",
+        "from the T-288 review: the stale-level test in incident.test.tsx asserts the sent body {expect_level: 0}"
       ],
       "evidence": [],
       "review": null,

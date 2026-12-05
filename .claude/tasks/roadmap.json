@@ -9035,7 +9035,7 @@
       "owns": [
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "company A's invite does not 429 company B's invite to the same address within the cooldown, and the 429 does not reveal another company's invite",
         "a looser per-address cap across companies (interim number, recorded under Q-104)",
@@ -9044,8 +9044,10 @@
         "unit + orgs integration tests",
         "from the T-250 review: orgs README says a header-less script behind the same NAT or IPv6 /64 can use up that key's preview/accept budget for 15 minutes (accepted limit as in T-158), and that browsers without Sec-Fetch-Site (Safari before 16.4) still get cross-site image loads counted; note for T-024/Q-10 that a web app and API on different origins would 403 every preview and accept"
       ],
-      "evidence": [],
-      "review": "reviewer acc46a607e884227e round 1 CHANGES_REQUESTED: one company can fill the cross-company per-address cap alone (blocks every other company for 24 h and reveals letters; Retry-After exact); misindented line; vacuous org-id assertion; constructor default perAddress Infinity; README refund wording",
+      "evidence": [
+        "merged; api unit 831, tsc only the known copy.ts(131), eslint 0, orgs integration 52, check-diff OK 6 files"
+      ],
+      "review": "independent reviewer round 2 ACCEPT; minors in T-292 and Q-104",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

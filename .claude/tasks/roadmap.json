@@ -7943,7 +7943,7 @@
         ".env.example",
         "apps/worker/src/main.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a built worker relays and delivers a notify row end to end on the dev stand",
         "config refuses a missing SMTP host only when email channels exist",
@@ -10051,6 +10051,37 @@
       "acceptance": [
         "unit test in orgs.test.ts pins that release of a repeat reservation keeps the earlier slot",
         "orgs unit green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-293",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker stop order follow-ups (found during the T-221 review): close() tells all producers to stop at once (settled together) so the 45 s STOP_HARD_LIMIT_MS budget holds, or the main.ts comment states the sum; runner.close() counted in the closing budget; broker.close() in the start-failure path gets its own catch; close() rethrows when failures.length > 0 (an undefined rejection value is not lost)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-221"
+      ],
+      "owns": [
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/main.ts",
+        "apps/worker/src/integration/notifier-wiring.integration.ts",
+        "apps/worker/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "producers stopped concurrently or the budget comment is a correct sum",
+        "test of a stalled producer not delaying the others' stop",
+        "broker.close failure in start cleanup still closes mailer, runner and databases",
+        "undefined rejection rethrown",
+        "worker unit, tsc, eslint and notifier-wiring integration green"
       ],
       "evidence": [],
       "review": null,

@@ -609,7 +609,8 @@ describe('GET /checks/{id}/results (environment filtering)', () => {
     expect(hours.status, JSON.stringify(hours.body)).toBe(200);
     expect(hours.body.step).toBe('1h');
     const sum = (points: Point[], key: 'total' | 'failed'): number => points.reduce((n, p) => n + (p[key] ?? 0), 0);
-    expect(sum(hours.body.points, 'total')).toBe(5);
+    // total leaves out no_data as every reader does (T-191): 4 of the 5 rows.
+    expect(sum(hours.body.points, 'total')).toBe(4);
     expect(sum(hours.body.points, 'failed')).toBe(1);
     const dev = await results(both, `?step=1h&env=${devEnv}`);
     expect([sum(dev.body.points, 'total'), sum(dev.body.points, 'failed')]).toEqual([2, 1]);
@@ -619,14 +620,85 @@ describe('GET /checks/{id}/results (environment filtering)', () => {
     expect(sum(limited.body.points, 'total')).toBe(2);
     const minutes = await results(both, '?step=1m');
     expect(minutes.body.step).toBe('1m');
-    expect(sum(minutes.body.points, 'total')).toBe(5);
+    expect(sum(minutes.body.points, 'total')).toBe(4);
     expect(minutes.body.points.every((p) => p.p95_latency_ms === null)).toBe(true);
-    expect((await results(both, '?step=1d')).body.points.reduce((n, p) => n + (p.total ?? 0), 0)).toBe(5);
+    const days = await results(both, '?step=1d');
+    expect(days.status, JSON.stringify(days.body)).toBe(200);
+    expect(days.body.points.reduce((n, p) => n + (p.total ?? 0), 0)).toBe(4);
     const first = await results(both, '?step=1m&limit=2');
     expect(first.body.points).toHaveLength(2);
     expect(first.body.next_cursor).not.toBeNull();
     const second = await results(both, `?step=1m&limit=2&cursor=${first.body.next_cursor ?? ''}`);
     expect(Date.parse(second.body.points[0]?.time ?? '')).toBeLessThan(Date.parse(first.body.points[1]?.time ?? ''));
+  });
+
+  const newCheck = async (user: Person = owner, org: Company = a, service: string = svc): Promise<string> => {
+    const answer = await call(`/services/${service}/checks`, { method: 'POST', user, org, body: { kind: 'tcp', config: { host: 'res.example.com', port: 1 }, run_from: ['fra'], min_locations: 1, interval_s: 300 } });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+    return answer.body['id'] as string;
+  };
+  const write = (rows: NewResult[]) => db.tenant(a.orgId, ({ query, orgId }) => insertResults(query, orgId, rows));
+
+  it('a bucket of no_data only stays, with total 0 and no latency; failed never counted it', async () => {
+    const dark = await newCheck();
+    await write([row(dark, a.envId, 7, 'no_data', null), row(dark, a.envId, 8, 'no_data', null)]);
+    for (const step of ['1m', '1h', '1d']) {
+      const answer = await results(dark, `?step=${step}`);
+      expect(answer.status, `${step} ${JSON.stringify(answer.body)}`).toBe(200);
+      expect(answer.body.points.length, step).toBeGreaterThan(0);
+      for (const p of answer.body.points) expect(p, step).toMatchObject({ total: 0, failed: 0, avg_latency_ms: null, p95_latency_ms: null });
+    }
+  });
+
+  it('results sharing an instant (a judged row, a no_data row of the same location, other locations and environments) are each served once across page boundaries', async () => {
+    const tie = await newCheck();
+    const at = new Date(T0 + 10 * 60_000);
+    const same = (envId: string, location: string, outcome: NewResult['outcome']): NewResult => ({ ...row(tie, envId, 10, outcome, outcome === 'ok' ? 5 : null), time: at, location });
+    await write([same(a.envId, 'fra', 'fail'), same(a.envId, 'fra', 'no_data'), same(a.envId, 'hel', 'ok'), same(devEnv, 'fra', 'ok'), row(tie, a.envId, 9, 'ok', 1)]);
+    const key = (p: Point): string => `${p.env_id}|${p.location}|${p.outcome}`;
+    const everything = (await results(tie)).body.points;
+    expect(everything).toHaveLength(5);
+    for (const limit of [1, 2, 3]) {
+      const seen: Point[] = [];
+      let cursor: string | null = null;
+      for (let pages = 0; pages < 10; pages++) {
+        const page: { status: number; body: Page } = await results(tie, `?limit=${String(limit)}${cursor === null ? '' : `&cursor=${cursor}`}`);
+        expect(page.status, JSON.stringify(page.body)).toBe(200);
+        seen.push(...page.body.points);
+        cursor = page.body.next_cursor;
+        if (cursor === null) break;
+      }
+      expect(seen.map(key), `limit ${String(limit)}`).toEqual(everything.map(key));
+    }
+    expect(everything.slice(0, 4).map((p) => p.time)).toEqual(Array(4).fill(at.toISOString()));
+  });
+
+  it('1d: the bucket of `from` is whole (from is rounded down to the UTC day), the days are midnight-aligned, newest first', async () => {
+    const day = new Date();
+    day.setUTCHours(0, 0, 0, 0);
+    const d3 = day.getTime() - 3 * 24 * 3_600_000;
+    const aligned = await newCheck();
+    const at = (ms: number, outcome: NewResult['outcome'], latency: number | null): NewResult => ({ ...row(aligned, a.envId, 0, outcome, latency), time: new Date(ms) });
+    await write([at(d3 + 3_600_000, 'ok', 10), at(d3 + 23 * 3_600_000, 'fail', null), at(d3 + 36 * 3_600_000, 'ok', 20)]);
+    // From the middle of the first day: its two rows are in the first bucket all the same.
+    const answer = await results(aligned, `?step=1d&from=${new Date(d3 + 12 * 3_600_000).toISOString()}`);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(answer.body.points.map((p) => [p.time, p.total, p.failed])).toEqual([
+      [new Date(d3 + 24 * 3_600_000).toISOString(), 1, 0],
+      [new Date(d3).toISOString(), 2, 1],
+    ]);
+    // A window that starts after the first day has begun but before its end still sees it; one that starts the next day does not.
+    expect((await results(aligned, `?step=1d&from=${new Date(d3 + 24 * 3_600_000).toISOString()}`)).body.points.map((p) => p.time)).toEqual([new Date(d3 + 24 * 3_600_000).toISOString()]);
+  });
+
+  it('the check of another company is a 404, whoever asks', async () => {
+    const other = await createPerson(db);
+    const company = await createCompany(db, other);
+    const otherSvc = (await call('/services', { method: 'POST', user: other, org: company, body: { name: 'theirs', type: 'http', envs: [{ env_id: company.envId, base_url: null, enabled: true }] } })).body['id'] as string;
+    const theirs = await newCheck(other, company, otherSvc);
+    expect((await results(theirs)).body.error?.code).toBe('not_found');
+    expect((await results(theirs, '?step=1h')).status).toBe(404);
+    expect((await call(`/checks/${theirs}/results`, { user: other, org: company })).status).toBe(200);
   });
 
   it('refuses a window that is empty or too long, a step or cursor that is not valid; a time window narrows', async () => {

@@ -30,17 +30,27 @@ describe('results: the window', () => {
 });
 
 describe('results: the cursor', () => {
-  it('round-trips a raw position (time, environment, location) and an aggregate one (bucket)', () => {
-    const raw = decodeResultsCursor(encodeResultsCursor(NOW, ENV, 'fra'), true);
-    expect(raw).toEqual({ at: NOW, envId: ENV, location: 'fra' });
-    expect(decodeResultsCursor(encodeResultsCursor(NOW), false).at).toEqual(NOW);
+  const FROM = new Date('2026-12-04T10:00:00.000Z');
+  const raw = { kind: 'raw', from: FROM, to: NOW, at: NOW, envId: ENV, location: 'fra', outcome: 'no_data' } as const;
+  it('round-trips a raw position (time, environment, location, outcome) with its window, and an aggregate one', () => {
+    expect(decodeResultsCursor(encodeResultsCursor(raw), 'raw')).toEqual(raw);
+    const agg = { ...raw, kind: '1h', envId: '', location: '', outcome: 'ok' } as const;
+    expect(decodeResultsCursor(encodeResultsCursor(agg), '1h')).toEqual(agg);
   });
-  it('refuses what the server did not make, and a cursor of the other kind', () => {
-    for (const bad of ['', '!!', Buffer.from('nope').toString('base64url'), Buffer.from('["2026-12-05","x","y"]').toString('base64url'), Buffer.from(`["${NOW.toISOString()}","x","fra"]`).toString('base64url')]) {
-      expect(refused(() => decodeResultsCursor(bad, true)), bad).toBe('query.cursor');
+  it('refuses what the server did not make, a cursor of another kind and an unknown outcome', () => {
+    const forge = (parts: unknown[]): string => Buffer.from(JSON.stringify(parts)).toString('base64url');
+    const t = NOW.toISOString();
+    for (const bad of ['', '!!', Buffer.from('nope').toString('base64url'), forge(['raw', t, t, t, 'x', 'fra', 'ok']), forge(['raw', t, t, t, ENV, 'fra', 'weird']), forge(['raw', '2026-12-05', t, t, ENV, 'fra', 'ok'])]) {
+      expect(refused(() => decodeResultsCursor(bad, 'raw')), bad).toBe('query.cursor');
     }
-    expect(refused(() => decodeResultsCursor(encodeResultsCursor(NOW), true))).toBe('query.cursor');
-    expect(refused(() => decodeResultsCursor(encodeResultsCursor(NOW, ENV, 'fra'), false))).toBe('query.cursor');
+    expect(refused(() => decodeResultsCursor(encodeResultsCursor(raw), '1h'))).toBe('query.cursor');
+    expect(refused(() => decodeResultsCursor(encodeResultsCursor({ ...raw, kind: '1h' }), '1m'))).toBe('query.cursor');
+  });
+  it('the window of the cursor holds the next pages still; what the request names wins', () => {
+    const w = windowOf({ from: undefined, to: undefined, now: new Date(NOW.getTime() + 5 * 60_000), step: undefined }, raw);
+    expect([w.from, w.to]).toEqual([FROM, NOW]);
+    const own = windowOf({ from: undefined, to: new Date(NOW.getTime() - 1000), now: NOW, step: undefined }, raw);
+    expect(own.from).toEqual(FROM);
   });
 });
 

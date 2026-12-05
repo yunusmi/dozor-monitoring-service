@@ -225,5 +225,5 @@ export const checksGet = defineEndpoint({ ...NONE, id: 'checks.get', action: 'ch
 /** Checks that run nowhere, with the reason (Q-62). Routed before `/checks/{id}`. */
 export const checksNotRunning = defineEndpoint({ ...NONE, id: 'checks.notRunning', action: 'checks.view', method: 'GET', path: '/api/v1/checks/not-running', auth: USER, response: NotRunningResponse, summary: 'Checks that run nowhere, with the reason' });
 
-export const endpoints = [checksList, checksCreate, checksUpdate, checksDelete, checksTest, checksResults, checksGet, checksNotRunning] as const;
+export const endpoints = [checksList, checksCreate, checksUpdate, checksDelete, checksTest, checksResults, checksNotRunning, checksGet] as const;
 

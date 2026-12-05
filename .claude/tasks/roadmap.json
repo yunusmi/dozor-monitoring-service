@@ -9971,7 +9971,7 @@
         "apps/android/app/src/main/res/values/strings.xml",
         "apps/android/app/src/main/res/values-en/strings.xml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "models decode the new fields",
         "escalate sends expect_level",

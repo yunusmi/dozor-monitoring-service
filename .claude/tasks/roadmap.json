@@ -2276,7 +2276,7 @@
         "apps/worker/src/notifier/telegram/**",
         "apps/api/src/modules/telegram/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ack from a button",
         "webhook secret verified",
@@ -7432,7 +7432,7 @@
         "apps/web/src/features/auth/InviteAcceptPage.tsx",
         "apps/web/src/features/auth/auth.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the invite token never appears in a query string, Referer or server log",
         "old ?token invite links handled like reset links (Q-88)",

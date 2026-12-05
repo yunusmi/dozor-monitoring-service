@@ -288,7 +288,7 @@
 | T-055 | API incidents | backend | T-025, T-012, T-051, T-147, T-144 | ⚙️ CONFIGURED | merged main d2f6adc: api 678/678, lint 0, tsc only the known copy.ts error (T-200); incidents integration 15/15 on dozor_t055; check-diff OK 10 files; rest of the module in T-232..T-235, T-237, T-239… |  |
 | T-056 | WebSocket gateway | backend | T-151 | ⚙️ CONFIGURED | security round 2 ACCEPT (a208ea289d2633cc1); adapted to T-151 in 554ee91; merged 24a37b3; api 236/236, tc/lint clean after main merge; check-diff OK 14 files |  |
 | T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged; on main 28 web files, 628 tests, tsc clean, production build ok |  |
-| T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | ⬜ TODO |  |  |
+| T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 4 — On-call and settings
 

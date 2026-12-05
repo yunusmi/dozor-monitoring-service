@@ -2469,7 +2469,7 @@
       "owns": [
         "apps/worker/src/jobs/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "orphans closed after 7 days",
         "digest at configured time and timezone",
@@ -2483,8 +2483,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T11:28:04.004Z"
     },
     {
       "id": "T-060",
@@ -9205,7 +9205,8 @@
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "Starts after T-271 merges (T-271 owns payload.ts for the status_email route)."
     },
     {
       "id": "T-261",
@@ -9516,7 +9517,20 @@
       ],
       "owns": [
         "apps/worker/src/notifier/status/**",
-        "apps/api/src/modules/public/**"
+        "apps/api/src/modules/public/**",
+        "apps/api/src/modules/status/**",
+        "apps/api/src/modules/maintenance/**",
+        "apps/worker/src/notifier/core/index.ts",
+        "apps/worker/src/notifier/core/consumer.ts",
+        "apps/worker/src/notifier/core/consumer.test.ts",
+        "apps/worker/src/notifier/core/relay.ts",
+        "apps/worker/src/notifier/core/relay.test.ts",
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/payload.decision.test.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/main.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -9524,7 +9538,8 @@
         "unconfirmed never",
         "unsubscribe link in every mail",
         "no enumeration",
-        "integration test"
+        "integration test",
+        "owns widened by the orchestrator 2026-12-05: the status module writes the status_email outbox rows when an update is published, the maintenance module or a notifier/status scheduler sends the 24 h reminders, the core consumer/relay route the status_email kind, worker.ts wires it; telegram and webhook subscriptions stay 422 unsupported unless Q-114 is answered (record it as not done)"
       ],
       "evidence": [],
       "review": null,

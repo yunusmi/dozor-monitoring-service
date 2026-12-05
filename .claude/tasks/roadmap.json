@@ -8268,7 +8268,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "manual creation behaves like an engine opening (shared vectors with the worker)",
         "grouped incidents follow the spec on root resolve",

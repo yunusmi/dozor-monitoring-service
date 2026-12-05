@@ -8641,7 +8641,7 @@
         "apps/web/src/app/router/pages.tsx",
         "apps/web/src/app/router/pages.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no company -> /onboarding",
         "a user with a company never lands there",

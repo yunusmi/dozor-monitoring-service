@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { inspect } from 'node:util';
 import { createNetworkPolicy, NetworkPolicy, parseIp } from '@dozor/checkers/cloud';
 import { describe, expect, it } from 'vitest';
@@ -316,5 +318,22 @@ describe('webhooks (NOTIFIER_WEBHOOK=on)', () => {
     const config = loadConfig({ ...emailOnly, NOTIFIER_WEBHOOK: 'on', ENCRYPTION_KEY: KEY });
     expect(config.notifier?.email).not.toBeNull();
     expect(config.notifier?.webhook).not.toBeNull();
+  });
+});
+
+describe('the root .env.example', () => {
+  it('its WORKER_* and NOTIFIER_* values load: the notifier runs without senders', () => {
+    const text = readFileSync(join(import.meta.dirname, '..', '..', '..', '.env.example'), 'utf8');
+    const values = Object.fromEntries(
+      text
+        .split(/\r?\n/)
+        .map((line) => /^((?:WORKER|NOTIFIER)_[A-Z_]+)=(.*)$/.exec(line))
+        .filter((match) => match !== null)
+        .map((match) => [match[1] ?? '', match[2] ?? '']),
+    );
+    expect(values).toMatchObject({ WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' });
+    // the key of the file is a placeholder: a real one stands in for it
+    const config = loadConfig({ ...base, ...values, ENCRYPTION_KEY: KEY });
+    expect(config.notifier).toEqual({ email: null, webhook: null });
   });
 });

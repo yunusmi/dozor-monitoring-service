@@ -7680,7 +7680,7 @@
         "apps/worker/src/escalation/escalation.integration.ts",
         "apps/worker/src/notifier/core/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "near an on-call handoff the person paged is the one on call at the decision instant",
         "payload carries at and planBase",

@@ -45,6 +45,21 @@ export const MAX_PLANNED = 100;
 /** A PromQL expression longer than this is not read (skipped with a reason): the patterns run on bounded text only. */
 export const MAX_EXPRESSION_CHARS = 10_000;
 
+/**
+ * PromQL of one import together (the expressions that are read). The patterns are linear, so this only bounds the work of one request:
+ * a fetched Prometheus answer may be 4 MiB per page. More and the import is refused as a whole (payload_too_large).
+ */
+export const MAX_PROMQL_CHARS = 1_000_000;
+
+/**
+ * Checks one import may create at most, counting the SSL check the checks module adds to an HTTP check of an https host. Every check
+ * is created in the same transaction (see MAX_PLANNED). More and the import is refused as a whole. INTERIM value.
+ */
+export const MAX_PLANNED_CHECKS = 300;
+
+/** Distinct e-mails of the people of a PagerDuty export that are looked up among the members of the company. More are refused. */
+export const MAX_PEOPLE = 500;
+
 /** Characters of a name shown in the preview (the contract allows 300; a service name allows 120). */
 export const MAX_NAME_CHARS = 120;
 
@@ -65,4 +80,17 @@ export const FETCH_CAPS: ProbeCaps = Object.freeze({
   perCompany: 1,
   perCaller: 1,
   timeoutMs: FETCH_TOTAL_TIMEOUT_MS + 2_000,
+});
+
+/**
+ * Slots of the judging and creating part of an import (a dry run or an apply, from a file or in step 3 of a fetch): it holds a
+ * transaction with many statements for up to 30 s, so one runs per company and per caller at once, four per process. Another one is
+ * refused with 429 (no queue). INTERIM values. `timeoutMs` is only the Retry-After hint: the slot is held until the import ends.
+ */
+export const IMPORT_CAPS: ProbeCaps = Object.freeze({
+  name: 'imports.run',
+  perProcess: 4,
+  perCompany: 1,
+  perCaller: 1,
+  timeoutMs: 30_000,
 });

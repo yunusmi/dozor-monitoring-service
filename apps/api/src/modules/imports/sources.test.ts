@@ -1,12 +1,12 @@
 // The parsers of every source: what is found, what is planned, what is skipped and why; malformed, huge and edge exports.
 import { describe, expect, it } from 'vitest';
 import { FormatError } from './json.ts';
-import { MAX_OBJECTS, MAX_PLANNED } from './limits.ts';
+import { MAX_EXPRESSION_CHARS, MAX_OBJECTS, MAX_PEOPLE, MAX_PLANNED, MAX_PLANNED_CHECKS, MAX_PROMQL_CHARS } from './limits.ts';
 import { cleanName, intervalOf, timeoutOf } from './model.ts';
 import { localParts } from './pagerduty.ts';
 import { probesOf } from './promql.ts';
 import { statusOf } from './kuma.ts';
-import { discoverDocuments, discoverFile, type Source } from './sources.ts';
+import { discoverDocuments, discoverFile, plannedChecks, type Source } from './sources.ts';
 
 const file = (source: Source, value: unknown) => discoverFile(source, JSON.stringify(value));
 const problem = (source: Source, text: string): string => {
@@ -161,6 +161,70 @@ describe('PromQL probes', () => {
     probesOf(`${'probe_success{instance="'.repeat(400)}`);
     expect(Date.now() - start).toBeLessThan(1_000);
   });
+
+  // Without the lookbehinds every position of a run of name characters starts a match that rescans the rest of the run (quadratic).
+  it.each([
+    ['a run of name characters', 'a'.repeat(10_000)],
+    ['a brace with a run of name characters', `{${'a'.repeat(9_990)}}`],
+    ['a selector with a run of name characters', `probe_success{${'a'.repeat(9_980)}}`],
+    ['a selector with an unclosed brace', `probe_success{${'a'.repeat(9_980)}`],
+    ['name characters around colons', 'a:'.repeat(5_000)],
+    ['matchers without values', `probe_success{${'a='.repeat(4_990)}}`],
+  ])('reads %s of the longest expression read within 200 ms', (_, expression) => {
+    expect(expression.length).toBeLessThanOrEqual(MAX_EXPRESSION_CHARS);
+    const start = performance.now();
+    expect(probesOf(expression)).toEqual([]);
+    expect(performance.now() - start).toBeLessThan(200);
+  });
+
+  it('refuses the export when its PromQL together is longer than MAX_PROMQL_CHARS', () => {
+    const expr = `probe_success{instance="https://a.example.com/"} == 0 ${' '.repeat(MAX_EXPRESSION_CHARS - 60)}`;
+    expect(expr.length).toBeLessThanOrEqual(MAX_EXPRESSION_CHARS);
+    const rulesOf = (n: number) => ({ groups: [{ name: 'g', rules: Array.from({ length: n }, (_, i) => ({ alert: `r${String(i)}`, expr })) }] });
+    const n = Math.floor(MAX_PROMQL_CHARS / expr.length);
+    expect(discoverDocuments('prometheus', [rulesOf(n)]).services).toHaveLength(1);
+    let refused: unknown = null;
+    try {
+      discoverDocuments('prometheus', [rulesOf(n + 1)]);
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toBeInstanceOf(FormatError);
+    expect(refused instanceof FormatError ? refused.problem : null).toBe('too_large');
+  });
+});
+
+describe('checks one import may create', () => {
+  // One https origin with n paths: n HTTP checks and the SSL check the checks module adds.
+  const paths = (n: number) => ({
+    groups: [
+      {
+        name: 'g',
+        rules: Array.from({ length: Math.ceil(n / 50) }, (_, r) => ({
+          alert: `r${String(r)}`,
+          expr: Array.from({ length: Math.min(50, n - r * 50) }, (_, i) => `probe_success{instance="https://a.example.com/p${String(r * 50 + i)}"}`).join(' or '),
+        })),
+      },
+    ],
+  });
+
+  it('counts the planned checks and the SSL check of an https host', () => {
+    const d = discoverDocuments('prometheus', [paths(3)]);
+    expect(plannedChecks(d)).toBe(4);
+    expect(plannedChecks(discoverDocuments('uptime-kuma', [{ monitorList: [{ name: 'p', type: 'port', hostname: 'h.example.com', port: 1, active: true }] }]))).toBe(1);
+  });
+
+  it('refuses an export that would create more than MAX_PLANNED_CHECKS checks, also with few services', () => {
+    expect(plannedChecks(discoverDocuments('prometheus', [paths(MAX_PLANNED_CHECKS - 1)]))).toBe(MAX_PLANNED_CHECKS);
+    expect(() => discoverDocuments('prometheus', [paths(MAX_PLANNED_CHECKS)])).toThrow(/more than 300 checks/);
+    let refused: unknown = null;
+    try {
+      discoverDocuments('prometheus', [paths(MAX_PLANNED_CHECKS)]);
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused instanceof FormatError ? refused.problem : null).toBe('too_many_objects');
+  });
 });
 
 describe('Prometheus', () => {
@@ -305,6 +369,15 @@ describe('PagerDuty', () => {
     expect(localParts('2030-01-06T23:30:00Z', 'UTC')).toEqual({ date: '2030-01-06', dow: 7, time: '23:30' });
     expect(localParts('not a date', 'UTC')).toBeNull();
     expect(localParts('2030-01-06T23:30:00Z', 'No/Zone')).toBeNull();
+  });
+
+  it('refuses an export that names more than MAX_PEOPLE people before any lookup', () => {
+    const many = (n: number) => ({
+      users: Array.from({ length: n }, (_, i) => ({ id: `U${String(i)}`, email: `p${String(i)}@example.com` })),
+      schedules: [{ id: 'SC1', name: 'All', time_zone: 'UTC', schedule_layers: [{ ...layer, users: Array.from({ length: n }, (_, i) => ({ user: { id: `U${String(i)}` } })) }] }],
+    });
+    expect(problem('pagerduty', JSON.stringify(many(MAX_PEOPLE)))).toBe('ok');
+    expect(problem('pagerduty', JSON.stringify(many(MAX_PEOPLE + 1)))).toBe('too_many_objects');
   });
 
   it('refuses another export', () => {

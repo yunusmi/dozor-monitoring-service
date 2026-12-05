@@ -1,17 +1,20 @@
 // The fetch of a URL import against a local server: the policy decides every address (a fake DNS names it), redirects are refused,
 // the body is bounded, the time-out holds, and a refused address looks like an unknown one.
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
+import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 import { createNetworkPolicy, type DnsQuery, nodeDialer, systemClock } from '@dozor/checkers/cloud';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cloudPolicy, type ProbeTools } from '../checks/probe.ts';
 import { checkedUrl, FETCH_SCHEMES, FetchError, fetchText, type FetchSettings } from './fetch.ts';
 import { type Json, FormatError } from './json.ts';
 import { fetchPagerDuty } from './pagerduty.ts';
+import { makeTlsMaterial } from './tls.test-support.ts';
 
 const DNS: Record<string, readonly string[]> = {
   'local.test': ['127.0.0.1'],
   'rebind.test': ['127.0.0.1', '10.0.0.1'],
   'meta.test': ['169.254.169.254'],
+  'other.test': ['127.0.0.1'],
 };
 const dns = {
   query: (q: DnsQuery): Promise<readonly string[]> => {
@@ -95,6 +98,8 @@ describe('fetch of a URL import', () => {
     expect(await failure(get('/ok', {}, 'nowhere.test'))).toBe('unreachable');
     expect(await failure(get('/ok', { tools: cloud }, '127.0.0.1'))).toBe('unreachable');
     expect(await failure(get('/ok', { tools: cloud }, '[::1]'))).toBe('unreachable');
+    expect(await failure(get('/ok', { tools: cloud }, '[::ffff:127.0.0.1]'))).toBe('unreachable');
+    expect(await failure(get('/ok', { tools: cloud }, '[::ffff:7f00:1]'))).toBe('unreachable');
     expect(seen.length).toBe(before);
   });
 
@@ -123,6 +128,45 @@ describe('fetch of a URL import', () => {
     expect(() => checkedUrl('https://u:p@grafana.example.com', FETCH_SCHEMES)).toThrow(FetchError);
     expect(() => checkedUrl('not a url', FETCH_SCHEMES)).toThrow(FetchError);
     expect(checkedUrl('https://grafana.example.com:8443/sub', FETCH_SCHEMES).port).toBe(8443);
+  });
+});
+
+describe('https fetch', () => {
+  // A certificate for local.test only, trusted through `ca`: the name of the URL is checked against it (servername), not the IP.
+  const material = makeTlsMaterial({ commonName: 'local.test', altNames: [{ dns: 'local.test' }] });
+  let tls: HttpsServer;
+  let tlsPort: number;
+  const tlsSeen: string[] = [];
+
+  beforeAll(async () => {
+    tls = createHttpsServer({ key: material.key, cert: material.cert }, (req, res) => {
+      tlsSeen.push(req.headers.host ?? '');
+      res.end('{"tls":true}');
+    });
+    await new Promise<void>((resolve) => tls.listen(0, '127.0.0.1', resolve));
+    const address = tls.address();
+    if (address === null || typeof address === 'string') throw new Error('no port');
+    tlsPort = address.port;
+  });
+
+  afterAll(async () => {
+    tls.closeAllConnections();
+    await new Promise<void>((resolve) => tls.close(() => resolve()));
+  });
+
+  const getTls = (host: string, ca: readonly string[] | undefined): Promise<string> =>
+    fetchText(settings({ schemes: ['https:'], ...(ca === undefined ? {} : { ca }) }), { url: `https://${host}:${String(tlsPort)}/ok`, headers: {} }, new AbortController().signal);
+
+  it('reads over TLS when the certificate names the host of the URL', async () => {
+    expect(await getTls('local.test', [material.cert])).toBe('{"tls":true}');
+    expect(tlsSeen.at(-1)).toBe(`local.test:${String(tlsPort)}`);
+  });
+
+  it('refuses a certificate of another name, and one nobody vouches for, as an unreachable address', async () => {
+    const before = tlsSeen.length;
+    expect(await failure(getTls('other.test', [material.cert]))).toBe('unreachable');
+    expect(await failure(getTls('local.test', undefined))).toBe('unreachable');
+    expect(tlsSeen.length).toBe(before);
   });
 });
 

@@ -6,13 +6,15 @@ import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { createNetworkPolicy, type DnsQuery, nodeDialer, systemClock } from '@dozor/checkers/cloud';
 import { parseKeyring } from '@dozor/crypto/keyring';
+import { DbError } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
-import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
+import { type ApiDatabase, type AuthRequest, type Authenticator, FoundationError, type Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { ProbeSlots } from '../../app/probe-steps.ts';
-import { FETCH_LIMITS } from './limits.ts';
+import type { Creators } from './engine.ts';
+import { FETCH_LIMITS, IMPORT_CAPS } from './limits.ts';
 import { importsModule } from './module.ts';
 
 const USER_HEADER = 'x-test-user';
@@ -66,6 +68,21 @@ let b: Company;
 let c: Company;
 let ownerC: Person;
 let devEnv: string;
+const probes = new ProbeSlots();
+/** Every line the API logged. */
+const logs: string[] = [];
+/** A fault the services handler throws for a service name (null: none); the real handler runs otherwise. */
+let fault: (name: string) => Error | null = () => null;
+const faulty = (creators: Creators): Creators => ({
+  ...creators,
+  services: {
+    create: async (ctx) => {
+      const error = fault(ctx.body.name);
+      if (error !== null) throw error;
+      return creators.services.create(ctx);
+    },
+  },
+});
 
 async function call(path: string, options: { body?: unknown; user?: Person; org?: Company; key?: string } = {}): Promise<Answer> {
   const headers: Record<string, string> = {
@@ -130,10 +147,12 @@ beforeAll(async () => {
   app = await createApi({
     database: db,
     keyring: parseKeyring(KEY),
-    logger: createLogger(() => undefined),
-    probes: new ProbeSlots(),
+    logger: createLogger((_level, line) => {
+      logs.push(line);
+    }),
+    probes,
     modules: [
-      { name: 'imports', module: importsModule({ fetch: { tools, schemes: ['http:'], requestTimeoutMs: 3_000, maxBytes: FETCH_LIMITS.maxChars } }) },
+      { name: 'imports', module: importsModule({ fetch: { tools, schemes: ['http:'], requestTimeoutMs: 3_000, maxBytes: FETCH_LIMITS.maxChars }, wrapCreators: faulty }) },
       { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] },
     ],
   });
@@ -302,6 +321,90 @@ describe('URL imports: fetched outside the transaction, SSRF-safe', () => {
     expect((await call('/imports/pagerduty', { body: { url: url() } })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.token' });
     expect((await call('/imports/grafana/apply', { body: { url: url(), token: TOKEN }, user: engineer })).body.error?.code).toBe('forbidden');
   });
+
+  it('a token that is not printable ASCII is refused at body.token before any fetch (it could not be sent in a header)', async () => {
+    const before = served.length;
+    for (const token of ['токен', 'tök€n', 'tokén', 'two words', 'line\nbreak']) {
+      const answer = await call('/imports/grafana', { body: { url: url(), token } });
+      expect(answer.status, JSON.stringify(token)).toBe(400);
+      expect(answer.body.error).toEqual({ code: 'validation_failed', message: 'the token may hold printable ASCII characters only', field: 'body.token' });
+    }
+    // NUL is refused already by the contract (clean text).
+    expect((await call('/imports/grafana', { body: { url: url(), token: `${TOKEN}\u0000` } })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.token' });
+    expect(served.length).toBe(before);
+  });
+});
+
+describe('one import of a company at a time; a failure in the middle leaves nothing', () => {
+  const file = kumaFile([portMonitor('Slot 1', 'slot1.example.com'), portMonitor('Slot 2', 'slot2.example.com')]);
+
+  it('a running import of the company refuses another one (file or URL) with 429; other companies go on; the slot is freed', async () => {
+    const held = probes.acquire(IMPORT_CAPS, a.orgId, 'another-caller');
+    try {
+      const before = served.length;
+      const busy = await call('/imports/uptime-kuma/apply', { body: { file } });
+      expect(busy.status).toBe(429);
+      expect(busy.body.error).toMatchObject({ code: 'rate_limited', message: 'another import is running, try again when it ends' });
+      expect((await call('/imports/uptime-kuma', { body: { file } })).status).toBe(429);
+      expect((await call('/imports/grafana', { body: { url: `http://source.test:${String(sourcePort)}`, token: TOKEN } })).body.error).toMatchObject({ code: 'rate_limited', message: 'another import is running, try again when it ends' });
+      expect(served.length).toBe(before);
+      expect((await servicesOf(a)).some((s) => s.name.startsWith('Slot'))).toBe(false);
+      expect((await call('/imports/uptime-kuma', { body: { file }, user: ownerB, org: b })).status).toBe(200);
+    } finally {
+      held.release();
+    }
+    expect(probes.running(IMPORT_CAPS.name)).toBe(0);
+    expect((await call('/imports/uptime-kuma', { body: { file } })).status).toBe(200);
+    expect(probes.running(IMPORT_CAPS.name)).toBe(0);
+  });
+
+  it('the process runs at most four imports at once', async () => {
+    const held = Array.from({ length: IMPORT_CAPS.perProcess }, () => probes.acquire(IMPORT_CAPS, randomUUID(), randomUUID()));
+    try {
+      expect((await call('/imports/uptime-kuma', { body: { file }, user: ownerB, org: b })).status).toBe(429);
+    } finally {
+      for (const lease of held) lease.release();
+    }
+    expect((await call('/imports/uptime-kuma', { body: { file }, user: ownerB, org: b })).status).toBe(200);
+  });
+
+  it('a service name taken by a concurrent import (unique index) is a skip of that service, not a failure of the import', async () => {
+    fault = (name) => (name === 'Slot 1' ? new DbError('unique_violation', { constraint: 'services_name_key', sqlState: '23505' }) : null);
+    try {
+      const applied = await call('/imports/uptime-kuma/apply', { body: { file } });
+      expect(applied.status, JSON.stringify(applied.body)).toBe(200);
+      expect(applied.body['created']).toEqual({ service: 1, 'check:tcp': 1 });
+      expect(applied.body['skipped']).toContainEqual({ kind: 'monitor', name: 'Slot 1', reason: 'a service with this name exists' });
+      expect((await servicesOf(a)).filter((s) => s.name.startsWith('Slot')).map((s) => s.name)).toEqual(['Slot 2']);
+    } finally {
+      fault = () => null;
+    }
+  });
+
+  it('any other error in the second service fails the request and rolls the whole apply back', async () => {
+    const rollback = kumaFile([portMonitor('Rollback 1', 'rb1.example.com'), portMonitor('Rollback 2', 'rb2.example.com'), portMonitor('Rollback 3', 'rb3.example.com')]);
+    const servicesBefore = await servicesOf(a);
+    const checksBefore = (await checksOf(a)).length;
+    const auditBefore = (await auditOf(a)).length;
+    // A fault of the code (500) and a database refusal that is not the name race (the foundation maps it to 409): both fail as a whole.
+    const faults: [Error, number][] = [
+      [new FoundationError('injected fault'), 500],
+      [new DbError('unique_violation', { constraint: 'checks_other_key', sqlState: '23505' }), 409],
+    ];
+    for (const [error, status] of faults) {
+      fault = (name) => (name === 'Rollback 2' ? error : null);
+      try {
+        const failed = await call('/imports/uptime-kuma/apply', { body: { file: rollback } });
+        expect(failed.status).toBe(status);
+        expect(JSON.stringify(failed.body)).not.toContain('injected');
+      } finally {
+        fault = () => null;
+      }
+      expect(await servicesOf(a)).toEqual(servicesBefore);
+      expect((await checksOf(a)).length).toBe(checksBefore);
+      expect((await auditOf(a)).length).toBe(auditBefore);
+    }
+  });
 });
 
 describe('PagerDuty on-call', () => {
@@ -334,5 +437,50 @@ describe('PagerDuty on-call', () => {
     expect(rows.layers).toEqual([{ members: [owner.userId, admin.userId], rotation_days: 7 }]);
     const service = (await servicesOf(a)).find((s) => s.name === 'PD Checkout');
     expect(rows.bindings).toEqual([{ service_id: service?.id }]);
+
+    // The same export once more: nothing is duplicated, every object that exists is a skip with its reason.
+    const again = await call('/imports/pagerduty/apply', { body: { file: JSON.stringify(exported) } });
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body['created']).toEqual({});
+    expect(again.body['skipped']).toEqual([
+      { kind: 'service', name: 'PD Checkout', reason: 'a service with this name exists' },
+      { kind: 'schedule', name: 'PD Backend', reason: 'the company already has a schedule with this name' },
+      { kind: 'schedule', name: 'PD Strangers', reason: '1 person is not members of the company (matched by e-mail)' },
+      { kind: 'escalation_policy', name: 'PD Default', reason: 'the company already has an escalation policy with this name' },
+      { kind: 'escalation_policy', name: 'PD Orphan', reason: 'a step names a schedule that was not imported or a person who is not a member' },
+    ]);
+    const counts = await db.tenant(a.orgId, async ({ query }) => ({
+      schedules: await query('SELECT name FROM schedules'),
+      policies: await query('SELECT name FROM escalation_policies'),
+      bindings: await query('SELECT service_id FROM policy_bindings'),
+    }));
+    expect(counts).toEqual({ schedules: [{ name: 'PD Backend' }], policies: [{ name: 'PD Default' }], bindings: [{ service_id: service?.id }] });
+  });
+
+  it('a policy of a service that existed before is created without that binding, which is listed as skipped', async () => {
+    const exported = {
+      users: [{ id: 'U2', email: admin.email }],
+      services: [{ id: 'S1', name: 'PD Checkout', escalation_policy: { id: 'P3' } }],
+      escalation_policies: [{ id: 'P3', name: 'PD Second', escalation_rules: [{ escalation_delay_in_minutes: 5, targets: [{ id: 'U2', type: 'user_reference' }] }] }],
+    };
+    const applied = await call('/imports/pagerduty/apply', { body: { file: JSON.stringify(exported) } });
+    expect(applied.status, JSON.stringify(applied.body)).toBe(200);
+    expect(applied.body['created']).toEqual({ escalation_policy: 1 });
+    expect(applied.body['skipped']).toEqual([
+      { kind: 'service', name: 'PD Checkout', reason: 'a service with this name exists' },
+      { kind: 'binding', name: 'PD Second → PD Checkout', reason: 'the service was not created by this import: bind it to the policy by hand' },
+    ]);
+    const bindings = await db.tenant(a.orgId, async ({ query }) => query('SELECT count(*)::int AS n FROM policy_bindings'));
+    expect(bindings).toEqual([{ n: 1 }]);
+  });
+});
+
+describe('logs', () => {
+  it('the API logged lines during these tests, and none holds a token', () => {
+    expect(logs.length).toBeGreaterThan(0);
+    const all = logs.join('\n');
+    expect(all).not.toContain(TOKEN);
+    expect(all).not.toContain('glsa_');
+    expect(all).not.toContain('токен');
   });
 });

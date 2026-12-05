@@ -4,27 +4,34 @@
 // of https hosts, the audit entries). Nothing of a business rule is repeated here.
 //
 // One planned service (with its checks) is one savepoint: it is created whole or not at all, and a refusal (ApiError of a handler,
-// or a body its contract refuses) becomes a skip with the reason, never a failure of the import. Any other error fails the request.
+// a body its contract refuses, or the unique index of service names hit by a concurrent import) becomes a skip with the reason, never
+// a failure of the import. Any other error fails the request, and with it the whole transaction: nothing of the import stays.
 // A dry run does exactly the same inside one more savepoint that is always rolled back: the preview is what an apply would create
 // at this moment, judged by the same code, and nothing of it stays.
-import { CreateCheckRequest } from '@dozor/contracts/checks';
-import { CreateServiceRequest } from '@dozor/contracts/services';
+import { type checksCreate, CreateCheckRequest } from '@dozor/contracts/checks';
+import { CreateServiceRequest, type servicesCreate } from '@dozor/contracts/services';
 import { isProductionEnvironment } from '@dozor/core/config';
-import { ApiError, FoundationError } from '../../app/index.ts';
-import type { ChecksController } from '../checks/checks.controller.ts';
+import { DbError } from '@dozor/database/client';
+import { ApiError, FoundationError, type RequestContext } from '../../app/index.ts';
 import { loadChecksOf } from '../checks/store.ts';
-import type { ServicesController } from '../services/services.controller.ts';
 import { loadEnvironments, type Tenant } from '../services/store.ts';
 import { checkCall, contractReason, idOf, type Mapped, Refusal, reasonOf, type Run, serviceCall } from './calls.ts';
 import type { Discovery, PlannedService, Skip } from './model.ts';
 import { createOnCall, type OnCallCreators } from './oncall.ts';
 
-/** The handlers of the owning modules that create objects. */
+/** The handlers of the owning modules that create objects (module.ts makes them: ServicesController, ChecksController, on-call). */
 export interface Creators {
-  readonly services: ServicesController;
-  readonly checks: ChecksController;
+  readonly services: { create(ctx: RequestContext<typeof servicesCreate>): Promise<unknown> };
+  readonly checks: { create(ctx: RequestContext<typeof checksCreate>): Promise<unknown> };
   readonly oncall: OnCallCreators;
 }
+
+/**
+ * Two imports of one company at once can both pass the name check of the services handler and meet at the unique index: the later
+ * one gets this database error from its savepoint, which is the same refusal as the handler's own conflict.
+ */
+const SERVICE_NAME_TAKEN = 'a service with this name exists';
+const isNameRace = (error: unknown): error is DbError => error instanceof DbError && error.code === 'unique_violation' && error.constraint === 'services_name_key';
 
 export interface Outcome {
   readonly mapped: readonly Mapped[];
@@ -84,6 +91,10 @@ async function createAll(run: Run, creators: Creators, discovery: Discovery): Pr
     try {
       done = await run.tenant.savepoint(() => createService(run, creators, envId, plan));
     } catch (error) {
+      if (isNameRace(error)) {
+        for (const object of plan.from) skipped.push({ ...object, reason: SERVICE_NAME_TAKEN });
+        continue;
+      }
       if (!(error instanceof ApiError) && !(error instanceof Refusal)) throw error;
       for (const object of plan.from) skipped.push({ ...object, reason: reasonOf(error) });
       continue;

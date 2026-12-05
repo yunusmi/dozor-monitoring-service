@@ -4,6 +4,7 @@
 //  - `url` (+ `token`): the request runs in the steps of app/probe-steps.ts (T-202, the T-291 pattern): step 1 authorises, audits the
 //    attempt of an apply (source and host, never the token or the path) and takes a fetch slot; step 2 fetches with no transaction
 //    or connection held; step 3 reads the rights of the caller again and judges and creates in a new short transaction.
+// The judging and creating part (the file, or step 3) holds an import slot (IMPORT_CAPS): one per company and caller at once.
 // Apply never trusts a preview: it reads the export again and every object goes through the rules of its module (engine.ts).
 // The token is only ever put into the header of the fetch: it is not stored, logged, audited or answered.
 import { Controller, Inject } from '@nestjs/common';
@@ -14,7 +15,7 @@ import type { Run } from './calls.ts';
 import { type Creators, execute, type Outcome } from './engine.ts';
 import { checkedUrl, FetchError, type FetchSettings } from './fetch.ts';
 import { FormatError, type Json } from './json.ts';
-import { FETCH_CAPS } from './limits.ts';
+import { FETCH_CAPS, IMPORT_CAPS } from './limits.ts';
 import type { Discovery } from './model.ts';
 import { discoverDocuments, discoverFile, fetchable, fetchDocuments, type Source } from './sources.ts';
 import { IMPORT_CREATORS, IMPORT_FETCH } from './tokens.ts';
@@ -56,6 +57,31 @@ function fetchError(error: FetchError): ApiError {
   }
 }
 
+/** The 429 of a busy import slot in words of imports (the slots speak of network checks); any other error as it is. */
+function importBusy(error: unknown): unknown {
+  if (!(error instanceof ApiError) || error.code !== 'rate_limited') return error;
+  const retryAfter = String(Math.ceil(IMPORT_CAPS.timeoutMs / 1000));
+  return new ApiError('rate_limited', 'another import is running, try again when it ends', { headers: { 'retry-after': retryAfter } });
+}
+
+/** Runs the judging and creating part of an import in a slot (IMPORT_CAPS): 429 when the company, the caller or the process is busy. */
+async function inSlot<T>(slots: ProbeSlots, orgId: string, caller: string, work: () => Promise<T>): Promise<T> {
+  let lease: { release(): void };
+  try {
+    lease = slots.acquire(IMPORT_CAPS, orgId, caller);
+  } catch (error) {
+    throw importBusy(error);
+  }
+  try {
+    return await work();
+  } finally {
+    lease.release();
+  }
+}
+
+/** A printable ASCII token: anything else could not be sent in a header (and would make Node throw), so it is refused first. */
+const TOKEN = /^[\x21-\x7e]+$/;
+
 function answer(mode: Mode, discovery: Discovery, outcome: Outcome): unknown {
   const skipped = outcome.skipped.slice(0, MAX_LIST);
   if (mode === 'apply') return { created: { ...outcome.created }, skipped };
@@ -89,23 +115,27 @@ export class ImportsController {
     const tenant = tenantOf(ctx);
     const source = ctx.params.source;
     const { file, url, token } = ctx.body;
+    const caller = callerOf(ctx.principal);
     if (file !== undefined) {
       if (token !== undefined) throw new ApiError('validation_failed', 'a token is only sent with a url', { field: 'body.token' });
-      let discovery: Discovery;
-      try {
-        discovery = discoverFile(source, file);
-      } catch (error) {
-        if (error instanceof FormatError) throw formatError(error, 'body.file');
-        throw error;
-      }
-      const run: Run = { ctx, tenant, audit: ctx.audit, now: ctx.now };
-      const outcome = await execute(run, this.creators, discovery, mode);
-      if (mode === 'apply') await ctx.audit.record({ objectType: 'import', after: summary(source, 'file', discovery, outcome) });
-      return answer(mode, discovery, outcome);
+      return inSlot(this.slots, tenant.orgId, caller, async () => {
+        let discovery: Discovery;
+        try {
+          discovery = discoverFile(source, file);
+        } catch (error) {
+          if (error instanceof FormatError) throw formatError(error, 'body.file');
+          throw error;
+        }
+        const run: Run = { ctx, tenant, audit: ctx.audit, now: ctx.now };
+        const outcome = await execute(run, this.creators, discovery, mode);
+        if (mode === 'apply') await ctx.audit.record({ objectType: 'import', after: summary(source, 'file', discovery, outcome) });
+        return answer(mode, discovery, outcome);
+      });
     }
     if (url === undefined) throw new ApiError('validation_failed', 'send either url or file', { field: 'body.url' });
     if (!fetchable(source)) throw new ApiError('unsupported', 'this source is imported from its export file', { field: 'body.url' });
     if (source === 'pagerduty' && token === undefined) throw new ApiError('validation_failed', 'PagerDuty needs an API key', { field: 'body.token' });
+    if (token !== undefined && !TOKEN.test(token)) throw new ApiError('validation_failed', 'the token may hold printable ASCII characters only', { field: 'body.token' });
     let host: string;
     try {
       host = checkedUrl(url, this.fetch.schemes).url.host;
@@ -114,7 +144,12 @@ export class ImportsController {
       throw error;
     }
     // A fetch that the caps would refuse at the end of step 1 is refused now, before anything is written.
-    this.slots.check(FETCH_CAPS, tenant.orgId, callerOf(ctx.principal));
+    this.slots.check(FETCH_CAPS, tenant.orgId, caller);
+    try {
+      this.slots.check(IMPORT_CAPS, tenant.orgId, caller);
+    } catch (error) {
+      throw importBusy(error);
+    }
     if (mode === 'apply') await ctx.audit.record({ action: 'imports.fetch', objectType: 'import', after: { source, host } });
     const settings = this.fetch;
     return detached<Fetched>({
@@ -140,10 +175,12 @@ export class ImportsController {
             if (error instanceof FormatError) throw formatError(error, 'body.url');
             throw error;
           }
-          const run: Run = { ctx, tenant: step.tenant, audit: step.audit, now: step.now };
-          const outcome = await execute(run, this.creators, discovery, mode);
-          if (mode === 'apply') await step.audit.record({ objectType: 'import', after: summary(source, 'url', discovery, outcome) });
-          return answer(mode, discovery, outcome);
+          return inSlot(this.slots, tenant.orgId, caller, async () => {
+            const run: Run = { ctx, tenant: step.tenant, audit: step.audit, now: step.now };
+            const outcome = await execute(run, this.creators, discovery, mode);
+            if (mode === 'apply') await step.audit.record({ objectType: 'import', after: summary(source, 'url', discovery, outcome) });
+            return answer(mode, discovery, outcome);
+          });
         },
       },
     });

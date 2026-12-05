@@ -5,8 +5,12 @@
 //  - only an exact matcher (`=`) on the label `instance` or `target` names an address; regex and negative matchers name none;
 //  - thresholds of the rule (latency, days left) are not taken over: the checks get the defaults (status 2xx; SSL 14 and 3 days);
 //  - the interval of an imported probe is DEFAULT_INTERVAL_S (60 s): the evaluation interval of a rule is not a probe interval.
-// The patterns run on text bounded by MAX_EXPRESSION_CHARS, and none of them can backtrack beyond a linear scan.
-import { MAX_EXPRESSION_CHARS } from './limits.ts';
+// Cost of the patterns. A name pattern tried at every position of a long run of name characters would rescan the rest of the run from
+// each position (quadratic). So SELECTOR and MATCHER may start only where a name starts (the lookbehinds), and every later part stops at
+// a fixed delimiter (`{`, `}`, a quote), so each start scans its own segment once. Expressions longer than MAX_EXPRESSION_CHARS are not
+// read, and the PromQL of one import together is bounded by MAX_PROMQL_CHARS (FormatError otherwise).
+import { FormatError } from './json.ts';
+import { MAX_EXPRESSION_CHARS, MAX_PROMQL_CHARS } from './limits.ts';
 import { cloudCheck, DEFAULT_INTERVAL_S, DEFAULT_TIMEOUT_MS, type PlannedCheck, type PlannedService, type Skip, type SourceObject, splitHttpUrl } from './model.ts';
 
 export type Probe =
@@ -26,8 +30,8 @@ const HTTP_METRICS: ReadonlySet<string> = new Set([
 const SSL_METRICS: ReadonlySet<string> = new Set(['probe_ssl_earliest_cert_expiry', 'probe_tls_version_info', 'probe_ssl_last_chain_expiry_timestamp_seconds']);
 const ADDRESS_LABELS: ReadonlySet<string> = new Set(['instance', 'target']);
 
-const SELECTOR = /([A-Za-z_:][A-Za-z0-9_:]*)\s*\{([^{}]*)\}/g;
-const MATCHER = /([A-Za-z_][A-Za-z0-9_]*)\s*(=~|!~|!=|=)\s*("[^"\\]*"|'[^'\\]*'|`[^`]*`)/g;
+const SELECTOR = /(?<![A-Za-z0-9_:])([A-Za-z_:][A-Za-z0-9_:]*)\s*\{([^{}]*)\}/g;
+const MATCHER = /(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*(=~|!~|!=|=)\s*("[^"\\]*"|'[^'\\]*'|`[^`]*`)/g;
 const HOST_PORT = /^([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?$/;
 
 /** The address labels of one selector: exact matchers only, values without escapes. */
@@ -121,6 +125,9 @@ export function planProbes(objects: readonly ProbeSource[], keepIn: string): { s
     return made;
   };
   const sslLater: { object: SourceObject; host: string; port: number }[] = [];
+  let promqlChars = 0;
+  for (const { expressions } of objects) for (const expression of expressions) if (expression.length <= MAX_EXPRESSION_CHARS) promqlChars += expression.length;
+  if (promqlChars > MAX_PROMQL_CHARS) throw new FormatError('too_large', `the PromQL of the export is longer than ${String(MAX_PROMQL_CHARS)} characters together: import it in parts`);
   for (const { object, expressions, probes: known } of objects) {
     let probes: Probe[] = [...(known ?? [])];
     let tooLong = false;

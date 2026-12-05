@@ -17,7 +17,13 @@ an uploaded export (`file`) or a running system (`url` + `token`). Admins and ow
   owning module (a name taken, `limit_reached`, `domain_not_verified`, an address rule...). Other errors fail the request.
 - A dry run runs exactly the apply inside a savepoint that is always rolled back: the preview is what an apply would do now.
 - Apply reads the export again (a file is sent again, a URL is fetched again); nothing of a preview is trusted.
-- Re-applying the same export creates nothing new: services that exist by name are skipped. An `Idempotency-Key` replays the answer.
+- Re-applying the same export creates nothing new: services, schedules and escalation policies whose name the company already has are
+  skipped with a reason (the on-call names are read with the company row held; a service name taken by a concurrent import is caught
+  at the unique index and skipped too). An `Idempotency-Key` replays the answer.
+- Any other error (a fault, not a refusal) fails the request and rolls the whole import back.
+- One import (dry run or apply, the judging part of a URL import) runs per company and per caller at once, four per process; another
+  one gets 429 `rate_limited` (no queue).
+- A token must be printable ASCII (it is sent in a header); anything else is `validation_failed` at `body.token` before any fetch.
 - The token goes only into the header of the fetch; it is not stored, logged, audited or answered. The audit of an apply holds the
   source, the host of the URL and counts, never names or values of the export.
 - Errors never quote the export: a refused file gets one of a fixed set of messages at `body.file`; a refused, unknown or silent
@@ -33,7 +39,9 @@ an uploaded export (`file`) or a running system (`url` + `token`). Admins and ow
 | Uptime Kuma: one monitor = one service + one check; http/port/dns only; paused, inverted, TLS-ignoring, keyword/JSON-query, header/body/credential, push, ping, group, database and other monitors skipped; notifications and proxies skipped | `kuma.ts` |
 | Prometheus/Grafana: only blackbox probes named by an exact `instance`/`target` matcher become checks (one service per origin, one HTTP check per path; an SSL rule rides on the HTTP check of its https host); everything else stays in the source; recording rules and scrape targets are counted in one skip entry each | `promql.ts`, `prometheus.ts`, `grafana.ts` |
 | PagerDuty: a service becomes a service of type `server` without address or check; only one-layer, unrestricted, whole-day schedules; policies with schedule and user targets, bound to services of the same export; people matched by e-mail to members, nobody invited | `pagerduty.ts`, `oncall.ts` |
-| Limits: 500 objects read and at most 100 objects created per import (one request transaction, ended by the database after 30 s), 1 MiB file (foundation), 4 MiB per fetched answer, 10 s per request, 25 s per fetch, PagerDuty 5 pages per list and 50 schedules; fetch slots 1 per caller and company, 4 per process | `limits.ts`, `pagerduty.ts` |
+| Names that exist: a schedule or escalation policy whose name the company has (case-insensitive) is skipped, never duplicated or merged | `oncall.ts` |
+| Bindings: a policy is bound only to services this import created; a binding to a service that existed before (or was skipped) is listed as a `binding` skip and made by hand, so an import never changes the routing of an existing service | `oncall.ts` |
+| Limits: 500 objects read; at most 100 objects and 300 checks (counting the automatic SSL check of an https host) created per import (one request transaction, ended by the database after 30 s); 500 people per PagerDuty export; 1 000 000 characters of PromQL per import; 1 MiB file (foundation), 4 MiB per fetched answer, 10 s per request, 25 s per fetch, PagerDuty 5 pages per list and 50 schedules; fetch slots 1 per caller and company, 4 per process; import slots the same | `limits.ts`, `pagerduty.ts` |
 | Fetch over https only | `fetch.ts FETCH_SCHEMES` |
 
 ## Gaps

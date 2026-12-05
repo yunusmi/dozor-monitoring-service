@@ -26,6 +26,8 @@ export interface ImportsOptions {
   readonly fetch: FetchSettings;
   /** COUNT_SCAN of the checks module (tests lower it). */
   readonly scanLimit?: number;
+  /** Tests only: wraps the create handlers (a fault in the middle of an import, a race at the unique index). */
+  readonly wrapCreators?: (creators: Creators) => Creators;
 }
 
 export function productionFetch(tools: ProbeTools = cloudProbeTools()): FetchSettings {
@@ -43,11 +45,12 @@ export function importsModule(options: ImportsOptions): Type<unknown> {
         inject: [KEYRING, LOGGER, PROBE_SLOTS],
         useFactory: (keyring: Keyring, logger: Logger, slots: ProbeSlots): Creators => {
           const store = sqlOnCallStore(() => uuidv7());
-          return {
+          const creators: Creators = {
             services: new ServicesController(),
             checks: new ChecksController(keyring, logger, options.fetch.tools, new TestRuns(), scanLimit, slots),
-            oncall: { schedules: new SchedulesController(store, logger), policies: new PoliciesController(store, logger) },
+            oncall: { schedules: new SchedulesController(store, logger), policies: new PoliciesController(store, logger), store },
           };
+          return options.wrapCreators === undefined ? creators : options.wrapCreators(creators);
         },
       },
     ],

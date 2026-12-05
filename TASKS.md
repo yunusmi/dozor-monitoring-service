@@ -200,10 +200,10 @@
 | T-285 | Web onboarding follow-ups (found during the T-037 review round 2): the O2/O4 form unlocks when a later answer settles the outcome (setFrozen(outcome === 'maybe')), so an unknown outcome then 409 lets… | frontend | T-037 | ⚙️ CONFIGURED | merge c0a29a9; web onboarding tests 51/51, web tsc 0, eslint 0, check-diff OK 6 files |  |
 | T-286 | Web pages use the shared useLeaveGuard (found during T-276): policies/PolicyEditor.tsx, status/StatusPage.tsx (reads dirty directly, not through a ref, so a stale value may block or let go) and auth/… | frontend | T-276 | ⚙️ CONFIGURED | merge d6f5c15; web policies + status + auth tests 221/221, web tsc 0, eslint 0, check-diff OK 4 files |  |
 | T-287 | Worker realtime events through the outbox (found during T-246): outbox kind 'realtime' (migration on outbox_kind_check), the worker outbox relay publishes it to the dozor.realtime exchange (routing k… | backend | T-246, T-221 | ⬜ TODO |  |  |
-| T-288 | Web uses the T-232 incident fields (found during T-232): escalate sends {expect_level: incident.escalation_level}; the incident page uses has_postmortem instead of GET /postmortem per view (T-237's u… | frontend | T-232 | ⬜ TODO |  |  |
-| T-289 | Mobile apps use the T-232 incident fields (found during T-232): iOS Core/Models/Incidents.swift, FakeDozorSource, Watch models, widgets bridge and Android IncidentModels/IncidentDomain decode escalat… | mobile | T-232 | ⬜ TODO |  |  |
-| T-290 | Endpoint-table fingerprint of optional bodies (found during the T-232 review): table-row.ts treats an optional request body as empty (escalate reads b-), so a later change to EscalateRequest is invis… | backend | T-232 | ⬜ TODO |  |  |
-| T-291 | Status page verify-domain looks up DNS outside the request transaction (found during the T-090 merge): status.controller.ts verifyDomain holds the page row and connection during verifier.verify; foll… | backend | T-090, T-202 | ⬜ TODO |  |  |
+| T-288 | Web uses the T-232 incident fields (found during T-232): escalate sends {expect_level: incident.escalation_level}; the incident page uses has_postmortem instead of GET /postmortem per view (T-237's u… | frontend | T-232 | 🟡 IN_PROGRESS |  |  |
+| T-289 | Mobile apps use the T-232 incident fields (found during T-232): iOS Core/Models/Incidents.swift, FakeDozorSource, Watch models, widgets bridge and Android IncidentModels/IncidentDomain decode escalat… | mobile | T-232 | 🟡 IN_PROGRESS |  |  |
+| T-290 | Endpoint-table fingerprint of optional bodies (found during the T-232 review): table-row.ts treats an optional request body as empty (escalate reads b-), so a later change to EscalateRequest is invis… | backend | T-232 | 🟡 IN_PROGRESS |  |  |
+| T-291 | Status page verify-domain looks up DNS outside the request transaction (found during the T-090 merge): status.controller.ts verifyDomain holds the page row and connection during verifier.verify; foll… | backend | T-090, T-202 | 🟡 IN_PROGRESS |  |  |
 | T-292 | Invite limits release unit test (found during the T-258 review): releasing a failed repeat letter from a company already counted for an address keeps that company's earlier cap slot | backend | T-258 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
@@ -303,7 +303,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-090 | Status pages API, public API, badge, subscriptions, domain verification | backend | T-025, T-055, T-015, T-052 | ⚙️ CONFIGURED | merged fc60696; api unit 827/828 (modules.test 43 s load timeout, passes alone 3/3), tsc only the known copy.ts(131), eslint 0, status+public integration 12 passed, check-diff OK 21 files |  |
-| T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026, T-020 | ⬜ TODO |  |  |
+| T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026, T-020 | 🟡 IN_PROGRESS |  |  |
 | T-092 | Web status page editor P1 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT; merged ea35815; main web: 906/906 tests, tsc 0, lint and build ok |  |
 | T-093 | Landing L1 and docs Q2 | frontend | T-026, T-020 | ⚙️ CONFIGURED | review R1-R3 fixed in 707d34c; merged c976e2a; check-diff OK 20 files; site tests 9/9 on main |  |
 | T-094 | Terraform provider and OpenAPI | implementer | T-032, T-055, T-060, T-061, T-080, T-090 | ⬜ TODO |  |  |

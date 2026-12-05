@@ -3274,7 +3274,7 @@
       "owns": [
         "apps/status/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "server-rendered",
         "works without JS",
@@ -3285,8 +3285,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T03:18:57.586Z"
     },
     {
       "id": "T-092",
@@ -9928,7 +9928,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "one press pages at most one level (stale level answers 200, the page shows the current level)",
         "no postmortem GET on the incident page",
@@ -9940,8 +9940,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T03:18:55.111Z"
     },
     {
       "id": "T-289",
@@ -9961,7 +9961,7 @@
         "apps/ios/**/Tests/**",
         "apps/android/**/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "models decode the new fields",
         "escalate sends expect_level",
@@ -9971,8 +9971,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-05T03:18:55.938Z"
     },
     {
       "id": "T-290",
@@ -9989,7 +9989,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an optional body is fingerprinted by its inner schema",
         "the escalate row updated",
@@ -9999,8 +9999,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T03:18:56.776Z"
     },
     {
       "id": "T-291",
@@ -10019,7 +10019,7 @@
         "apps/api/src/modules/status/README.md",
         "apps/api/src/modules/status/domain.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no DNS look-up while a transaction or row lock is held",
         "cooldown and gate semantics unchanged",
@@ -10031,8 +10031,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T03:18:58.401Z"
     },
     {
       "id": "T-292",

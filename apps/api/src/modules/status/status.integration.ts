@@ -16,10 +16,13 @@ import { createLogger } from '../../app/logger.ts';
 import { uuidv7 } from '@dozor/database/client';
 import { VERIFY_CAPS } from '../domains/policy.ts';
 import type { DomainVerifier, VerifyOutcome, VerifyRequest } from '../domains/verifier.ts';
-import type { SubscriptionMail, SubscriptionMailer } from '../public/mail.ts';
+import type { AnySubscriptionMail, ManageSubscriptionMail, SubscriptionMail, SubscriptionMailer } from '../public/mail.ts';
+import { readLink } from '../public/links.ts';
 import { publicModule } from '../public/module.ts';
 import { StatusPageAnswer } from './descriptors.ts';
 import { statusModule } from './module.ts';
+import { publishStatusUpdate, statusUpdatePayload } from './updates.ts';
+import { readStatusMessage } from '../../../../worker/src/notifier/status/payload.ts';
 
 const USER_HEADER = 'x-test-user';
 
@@ -50,8 +53,10 @@ class StandInVerifier implements DomainVerifier {
 
 class Recorder implements SubscriptionMailer {
   readonly sent: SubscriptionMail[] = [];
-  send(mail: SubscriptionMail): void {
-    this.sent.push(mail);
+  readonly manage: ManageSubscriptionMail[] = [];
+  send(mail: AnySubscriptionMail): void {
+    if (mail.kind === 'manage') this.manage.push(mail);
+    else this.sent.push(mail);
   }
 }
 
@@ -82,6 +87,7 @@ let a: Company;
 let b: Company;
 let serviceId: string;
 const slug = `acme-${randomUUID().slice(0, 6)}`;
+const settingsKeys = [randomBytes(32)];
 
 async function call(path: string, options: { method?: string; body?: unknown; user?: Person | null; company?: Company; headers?: Record<string, string> } = {}): Promise<Answer> {
   const method = options.method ?? 'GET';
@@ -113,7 +119,7 @@ beforeAll(async () => {
   await addMember(db, a, engineer, 'engineer');
   await addMember(db, a, viewer, 'viewer');
   serviceId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Service.create({ orgId, name: 'Internal API svc', type: 'http' }, { transaction })).id);
-  const settings = { linkKeys: [randomBytes(32)], publicUrl: 'https://status.example.test', smtp: { host: '127.0.0.1', port: 1025, tlsMode: 'plain-loopback' as const, user: null, password: null, from: 'x@example.test' } };
+  const settings = { linkKeys: settingsKeys, publicUrl: 'https://status.example.test', smtp: { host: '127.0.0.1', port: 1025, tlsMode: 'plain-loopback' as const, user: null, password: null, from: 'x@example.test' } };
   app = await createApi({
     database: db,
     keyring: parseKeyring(KEY),
@@ -258,10 +264,18 @@ describe('public status API', () => {
     const confirmed = await call(`/public/v1/${slug}/subscriptions/confirm`, { method: 'POST', user: null, body: { token: confirmToken } });
     expect(confirmed.body).toEqual({ confirmed: true });
     expect((await row())?.['confirmed_at']).toBeInstanceOf(Date);
-    // already confirmed: the same answer, no mail
+    // already confirmed (T-271): the same answer, no confirmation link, the manage mail with a working unsubscribe link; the choice stays
     const count = mailer.sent.length;
-    expect((await call(`/public/v1/${slug}/subscribe`, { method: 'POST', user: null, body: { type: 'email', value: email, component_ids: [] } })).status).toBe(202);
+    const again = await call(`/public/v1/${slug}/subscribe`, { method: 'POST', user: null, body: { type: 'email', value: email, component_ids: [] } });
+    expect(again.status).toBe(asked.status);
+    expect(again.text).toBe(asked.text);
     expect(mailer.sent.length).toBe(count);
+    const manage = mailer.manage.at(-1);
+    expect(manage?.to).toBe(email.toLowerCase());
+    expect(manage?.pageUrl).toBe(`https://status.example.test/${slug}`);
+    const manageToken = new URL(manage?.unsubscribeUrl ?? 'https://x').searchParams.get('unsubscribe');
+    expect(readLink(settingsKeys, manageToken, 'unsubscribe')).toMatchObject({ pageId: pageId });
+    expect((await row())?.['component_ids']).toEqual([componentId]);
     now = new Date(now.getTime() + 2000);
     expect((await call(`/public/v1/${slug}/subscriptions/unsubscribe`, { method: 'POST', user: null, body: { token: stopToken } })).body).toEqual({ unsubscribed: true });
     expect((await row())?.['unsubscribed_at']).toBeInstanceOf(Date);
@@ -551,5 +565,25 @@ describe('verify-domain outside the transaction (T-291)', () => {
     expect(verifier.seen.length).toBe(seenBefore);
     expect(await actions('status_page', id)).toEqual(['statusPages.create']);
     expect(probes.running(VERIFY_CAPS.name)).toBe(0);
+  });
+});
+
+describe('publishing an update (T-271)', () => {
+  it('the update and its status_email row in one transaction, read by the worker as it is written; a rollback leaves neither', async () => {
+    const published = await db.tenant(a.orgId, (tenant) => publishStatusUpdate(tenant, { pageId, incidentId: null, state: 'monitoring', message: 'Watching' }));
+    const rows = await db.tenant(a.orgId, ({ query, orgId }) => query("SELECT payload FROM outbox WHERE org_id = $1 AND kind = 'status_email' AND payload->>'updateId' = $2", [orgId, published.id]));
+    expect(rows).toHaveLength(1);
+    expect(readStatusMessage(rows[0]?.['payload'])).toEqual({ kind: 'status_update', payload: statusUpdatePayload(pageId, published.id) });
+    const failed = await db
+      .tenant(a.orgId, async (tenant) => {
+        await publishStatusUpdate(tenant, { pageId, incidentId: null, state: 'resolved', message: 'rolled back' });
+        throw new Error('rollback');
+      })
+      .catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(Error);
+    const left = await db.tenant(a.orgId, ({ query, orgId }) => query("SELECT count(*)::int AS n FROM status_updates WHERE org_id = $1 AND message = 'rolled back'", [orgId]));
+    expect(left[0]?.['n']).toBe(0);
+    // another company's page is refused by the foreign key (no row of either kind)
+    await expect(db.tenant(b.orgId, (tenant) => publishStatusUpdate(tenant, { pageId, incidentId: null, state: 'resolved', message: 'x' }))).rejects.toThrow();
   });
 });

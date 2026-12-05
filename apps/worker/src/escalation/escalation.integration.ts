@@ -198,7 +198,7 @@ describe('escalation timer', () => {
     await timer(() => T + 5 * MIN).tick();
     expect(await stateOf(c, id)).toEqual({ status: 'triggered', escalated: true, level: 1, planBase: 0, escalateAt: T + 10 * MIN });
     expect(await outbox(c, id)).toEqual([
-      { v: 1, source: 'incident', incidentId: id, envId: c.envId, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 1 },
+      { v: 1, source: 'incident', incidentId: id, envId: c.envId, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 1, planBase: 0 },
     ]);
     expect(await eventsOf(c, id)).toEqual(['escalated:1', 'notified:escalation:1']);
 

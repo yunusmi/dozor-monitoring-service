@@ -214,7 +214,7 @@ export class AgentOfflineSweep {
       await store.insertIncident({ incident: i, title: AGENT_OFFLINE_TITLE, policy });
       await store.appendEvents(i.id, env.events);
       await store.notify(
-        notificationsOf({ incidentId: i.id, envId: i.envId, severity: i.severity, events: env.events }, (reason) =>
+        notificationsOf({ incidentId: i.id, envId: i.envId, severity: i.severity, events: env.events, stamp: { planBase: i.planBase, at: true } }, (reason) =>
           this.#o.logger.warn('incident.unknown_notify_reason', { reason }),
         ),
       );

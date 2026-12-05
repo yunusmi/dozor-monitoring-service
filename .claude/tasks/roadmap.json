@@ -2276,7 +2276,7 @@
         "apps/worker/src/notifier/telegram/**",
         "apps/api/src/modules/telegram/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ack from a button",
         "webhook secret verified",
@@ -2308,7 +2308,7 @@
         "apps/worker/src/notifier/push/**",
         "apps/api/src/modules/push/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one-time token bound to incident and user",
         "no real sends in tests"
@@ -2507,14 +2507,12 @@
       "deps": [
         "T-025",
         "T-014",
-        "T-052",
-        "T-053",
-        "T-054"
+        "T-052"
       ],
       "owns": [
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "threshold validation",
         "per-environment override",
@@ -2526,14 +2524,15 @@
         "alert rules PUT (rules.manage, environments reach): canChange over the union of env_ids before and after, all for a rule without env_ids (T-144 review)",
         "templates are saved through normaliseTemplate (apps/worker notifier core, T-052): CRLF/CR become LF on save",
         "from T-053: creating or testing a company-bot Telegram channel calls setWebhook with secret_token = webhookSecretFor(master, channelId) and the URL /api/v1/telegram/webhook/<channelId>",
-        "from the T-053 review (M3): setWebhook sends allowed_updates [callback_query, message]"
+        "from the T-053 review (M3): setWebhook sends allowed_updates [callback_query, message]",
+        "orchestrator 2026-12-05: started before T-053/T-054 merge; the Telegram setWebhook criteria are done after T-053 lands in main (the orchestrator merges main into the worktree); everything else does not wait"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T05:41:56.047Z"
     },
     {
       "id": "T-062",
@@ -7433,7 +7432,7 @@
         "apps/web/src/features/auth/InviteAcceptPage.tsx",
         "apps/web/src/features/auth/auth.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the invite token never appears in a query string, Referer or server log",
         "old ?token invite links handled like reset links (Q-88)",
@@ -7687,9 +7686,10 @@
         "apps/worker/src/escalation/README.md",
         "apps/worker/src/escalation/escalator.test.ts",
         "apps/worker/src/escalation/escalation.integration.ts",
-        "apps/worker/src/notifier/core/README.md"
+        "apps/worker/src/notifier/core/README.md",
+        "apps/worker/src/agents/sweep.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "near an on-call handoff the person paged is the one on call at the decision instant",
         "payload carries at and planBase",
@@ -7698,7 +7698,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T04:05:25.010Z"
     },
@@ -9672,7 +9672,8 @@
       "acceptance": [
         "the full worker integration suite passes in one slot in any file order",
         "each file cleans up or scopes to its own company",
-        "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)"
+        "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)",
+        "also under load (T-054 round 2): api src/modules/deploys/discovery.test.ts imports every module and hit its 60 s timeout (87 s alone); give module-importing tests a budget that holds under parallel runs, or share one import"
       ],
       "evidence": [],
       "review": null,

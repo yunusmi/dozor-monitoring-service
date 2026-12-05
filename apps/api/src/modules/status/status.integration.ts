@@ -35,9 +35,12 @@ class AuthModule {}
 class StandInVerifier implements DomainVerifier {
   next: VerifyOutcome = 'not_found';
   readonly seen: VerifyRequest[] = [];
-  verify(request: VerifyRequest): Promise<VerifyOutcome> {
+  /** A look-up of a name in here waits for its latch (a slow DNS server). */
+  readonly latches = new Map<string, Promise<void>>();
+  async verify(request: VerifyRequest): Promise<VerifyOutcome> {
     this.seen.push(request);
-    return Promise.resolve(this.next);
+    await this.latches.get(request.domain);
+    return this.next;
   }
 }
 
@@ -353,5 +356,109 @@ describe('review round 1: leak paths with real rows', () => {
     } finally {
       await tiny.close();
     }
+  });
+});
+
+// T-291: the DNS look-up of verify-domain runs with no transaction, connection or row lock held (steps of app/probe-steps.ts, as T-202).
+describe('verify-domain outside the transaction (T-291)', () => {
+  const until = async (condition: () => boolean): Promise<void> => {
+    for (let i = 0; i < 250 && !condition(); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(condition()).toBe(true);
+  };
+
+  async function pageWith(domain: string): Promise<{ id: string; rowId: string }> {
+    const created = await call('/api/v1/status-pages', { method: 'POST', body: { name: 'Slow DNS', slug: `slow-${randomUUID().slice(0, 8)}`, custom_domain: domain, components: [] } });
+    expect(created.status, created.text).toBe(201);
+    const rowId = await db.tenant(a.orgId, async ({ models, transaction }) => (await models.DomainVerification.findOne({ where: { domain }, transaction }))?.id ?? '');
+    return { id: String(created.body['id']), rowId };
+  }
+
+  function latch(domain: string): () => void {
+    let open: () => void = () => undefined;
+    verifier.latches.set(domain, new Promise<void>((resolve) => (open = resolve)));
+    return () => {
+      open();
+      verifier.latches.delete(domain);
+    };
+  }
+
+  const actions = (objectType: string, objectId: string): Promise<string[]> =>
+    db.tenant(a.orgId, async ({ models, transaction }) =>
+      (await models.AuditLog.findAll({ where: { objectType, objectId }, order: [['at', 'ASC'], ['id', 'ASC']], transaction })).map((row) => row.action),
+    );
+
+  it('holds no lock meanwhile: the page and its domain row change while the look-up waits; the outcome is written after', async () => {
+    const domain = 'slow-ok.acme-test.com';
+    const { id, rowId } = await pageWith(domain);
+    now = new Date(now.getTime() + 60_000);
+    verifier.next = 'verified';
+    const open = latch(domain);
+    const look = call(`/api/v1/status-pages/${id}/verify-domain`, { method: 'POST' });
+    await until(() => verifier.seen.some((request) => request.domain === domain));
+    // Each of these would wait for a lock held across the look-up (NOWAIT turns a wait into a failure, not a hang).
+    await db.tenant(a.orgId, async ({ query, orgId }) => {
+      await query('SELECT id FROM status_pages WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE NOWAIT', [orgId, id]);
+      await query('SELECT id FROM domain_verifications WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE NOWAIT', [orgId, rowId]);
+      await query('UPDATE status_pages SET name = $3 WHERE org_id = $1 AND id = $2', [orgId, id, 'Renamed meanwhile']);
+    });
+    open();
+    const answer = await look;
+    expect(answer.status, answer.text).toBe(200);
+    expect(answer.body).toMatchObject({ verified: true, domain_verified_at: now.toISOString() });
+    expect(await actions('domain', rowId)).toEqual(['statusPages.create', 'statusPages.verifyDomain', 'statusPages.verifyDomain.outcome']);
+    expect(await actions('status_page', id)).toEqual(['statusPages.create', 'statusPages.verifyDomain']);
+    expect(verifier.latches.size).toBe(0);
+  });
+
+  it('the page names another domain meanwhile: 409, nothing written, the cooldown stamp stays', async () => {
+    const domain = 'slow-moved.acme-test.com';
+    const { id, rowId } = await pageWith(domain);
+    now = new Date(now.getTime() + 60_000);
+    verifier.next = 'verified';
+    const open = latch(domain);
+    const look = call(`/api/v1/status-pages/${id}/verify-domain`, { method: 'POST' });
+    await until(() => verifier.seen.some((request) => request.domain === domain));
+    const patched = await call(`/api/v1/status-pages/${id}`, { method: 'PATCH', body: { custom_domain: 'slow-moved-2.acme-test.com' } });
+    expect(patched.status, patched.text).toBe(200);
+    open();
+    const answer = await look;
+    expect(answer.status).toBe(409);
+    expect(answer.body.error?.code).toBe('conflict');
+    expect(await actions('domain', rowId)).toEqual(['statusPages.create', 'statusPages.verifyDomain']);
+    const row = await db.tenant(a.orgId, async ({ models, transaction }) => models.DomainVerification.findOne({ where: { id: rowId }, transaction }));
+    expect(row?.verifiedAt).toBeNull();
+    expect(row?.lastCheckedAt?.getTime()).toBe(now.getTime());
+  });
+
+  it('the page is deleted meanwhile: 404; the domain row is deleted meanwhile: 404; nothing is written', async () => {
+    const gone = await pageWith('slow-gone.acme-test.com');
+    const noRow = await pageWith('slow-norow.acme-test.com');
+    now = new Date(now.getTime() + 60_000);
+    verifier.next = 'verified';
+    const openGone = latch('slow-gone.acme-test.com');
+    const lookGone = call(`/api/v1/status-pages/${gone.id}/verify-domain`, { method: 'POST' });
+    await until(() => verifier.seen.some((request) => request.domain === 'slow-gone.acme-test.com'));
+    await db.tenant(a.orgId, async ({ query, orgId }) => {
+      await query('SELECT id FROM status_pages WHERE org_id = $1 AND id = $2 FOR UPDATE NOWAIT', [orgId, gone.id]);
+      await query('DELETE FROM status_components WHERE org_id = $1 AND page_id = $2', [orgId, gone.id]);
+      await query('DELETE FROM status_pages WHERE org_id = $1 AND id = $2', [orgId, gone.id]);
+    });
+    openGone();
+    const first = await lookGone;
+    expect(first.status).toBe(404);
+    expect(first.text).toContain('status page');
+    now = new Date(now.getTime() + 60_000);
+    const openRow = latch('slow-norow.acme-test.com');
+    const lookRow = call(`/api/v1/status-pages/${noRow.id}/verify-domain`, { method: 'POST' });
+    await until(() => verifier.seen.some((request) => request.domain === 'slow-norow.acme-test.com'));
+    await db.tenant(a.orgId, async ({ query, orgId }) => {
+      await query('SELECT id FROM domain_verifications WHERE org_id = $1 AND id = $2 FOR UPDATE NOWAIT', [orgId, noRow.rowId]);
+      await query('DELETE FROM domain_verifications WHERE org_id = $1 AND id = $2', [orgId, noRow.rowId]);
+    });
+    openRow();
+    const second = await lookRow;
+    expect(second.status).toBe(404);
+    expect(second.text).toContain('domain');
+    expect(await actions('status_page', noRow.id)).toEqual(['statusPages.create']);
   });
 });

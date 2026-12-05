@@ -19,6 +19,15 @@ the API: reads and writes are raw SQL with `org_id` (store.ts).
 - Components keep their id when their name is unchanged (TODO-contract: `ComponentInput` has no id).
 - Slug taken (in any company): 409 `slug_taken` on `body.slug`.
 
-Known gaps: the look-up runs inside the request transaction like the domains module (T-202 moves probes out of it); this module has
-its own `ProbeGate`, so a process may run the gate's numbers once for domains and once for status pages; a domain row with method
-`file` is looked up by DNS here and marked verified on that row; routing (CNAME to the pages host) is not checked (Q-67).
+- Verify-domain runs in three steps (T-291, the pattern of T-202 in app/probe-steps.ts): (1) the request transaction reads the page and
+  its domain row, makes the row when missing (audited), answers at once when a confirmed domain covers the name, else checks the
+  cooldown and the caps, stamps `last_checked_at` on the row and audits it (`statusPages.verifyDomain`), then commits; (2) the DNS
+  look-up runs with no transaction, connection or row lock held, under the caps `domains.verify` (shared with the domains module);
+  (3) a second short transaction re-reads the page and the row and writes the outcome (`statusPages.verifyDomain.outcome` on the
+  domain, the page entry with `outcome`). Page deleted or domain row deleted meanwhile: 404, nothing written. The page names another
+  domain, or the row was looked at again (another stamp): 409 `conflict`, nothing written; the stamp of step 1 stays, so the
+  cooldown holds. A look-up that ran out of time is `unreachable`; one that throws fails the request (500) after step 1 committed.
+
+Known gaps: this module has its own `ProbeGate`, so a process may run the gate's numbers once for domains and once for status pages
+(the caps of the look-up itself are shared); a domain row with method `file` is looked up by DNS here and marked verified on that
+row; routing (CNAME to the pages host) is not checked (Q-67).

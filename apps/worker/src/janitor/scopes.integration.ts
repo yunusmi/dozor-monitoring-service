@@ -1,23 +1,26 @@
-// The scope janitor and migration 0003-04 against the slot database (DOZOR_IT_SLOT, e.g. t177): the strip after 30 days with its audit
-// rows, the boundary, idempotency, the row limit, two companies, and the env-refs trigger that refuses an archived environment.
+// The scope janitor and migration 0003-04 against the slot database (DOZOR_IT_SLOT, e.g. t177): the strip after 30 days (database clock)
+// with its audit rows, the window edge, idempotency, the row limit, two companies, the lock order against a request (no 40P01), the
+// env-refs trigger that refuses an archived environment, and the scope of invites and tokens that only narrows.
 import { randomBytes, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { DbError, uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type App, appDatabase, type System, systemDatabase } from '../integration/support.ts';
+import { type App, appDatabase, DATABASE, type System, systemDatabase } from '../integration/support.ts';
+import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
 import { AUDIT_ACTION, RESTORE_MS, ScopeJanitor } from './scopes.ts';
 
 let app: App;
 let system: System;
-/** The clock of the janitor; archive times are set relative to it. */
-const T = Math.floor((Date.now() - 60_000) / 1000) * 1000;
+const GRACE_S = RESTORE_MS / 1000;
 
 interface World {
   readonly orgId: string;
   readonly live: string;
-  /** Archived 30 days and 1 ms before T: stripped at T. */
+  /** Archived 30 days and a minute ago (database clock): stripped. */
   readonly old: string;
-  /** Archived exactly 30 days before T: still restorable at T, stripped at T + 1 ms. */
+  /** Archived a minute less than 30 days ago: still restorable, stays. */
   readonly edge: string;
   readonly users: { readonly wide: string; readonly onlyOld: string; readonly all: string };
   readonly tokens: { readonly listed: string; readonly all: string };
@@ -51,8 +54,13 @@ const token = (orgId: string, scope: string[] | null): Promise<string> =>
     return id;
   });
 
-const archive = (orgId: string, envId: string, at: number | null): Promise<unknown> =>
-  app.tenant(orgId, ({ query }) => query('UPDATE environments SET archived_at = $2 WHERE id = $1', [envId, at === null ? null : new Date(at)]));
+/** Archives `envId` `agoS` seconds before now() of the database; null restores it. */
+const archive = (orgId: string, envId: string, agoS: number | null): Promise<unknown> =>
+  app.tenant(orgId, ({ query }) =>
+    agoS === null
+      ? query('UPDATE environments SET archived_at = NULL WHERE id = $1', [envId])
+      : query('UPDATE environments SET archived_at = now() - make_interval(secs => $2) WHERE id = $1', [envId, agoS]),
+  );
 
 async function world(): Promise<World> {
   const orgId = uuidv7();
@@ -90,8 +98,8 @@ async function world(): Promise<World> {
     return id;
   });
   // Archived only now: the scopes named them while they were live.
-  await archive(orgId, old, T - RESTORE_MS - 1);
-  await archive(orgId, edge, T - RESTORE_MS);
+  await archive(orgId, old, GRACE_S + 60);
+  await archive(orgId, edge, GRACE_S - 60);
   return { orgId, live, old, edge, users, tokens, invite };
 }
 
@@ -118,7 +126,40 @@ async function state(fn: () => Promise<unknown>): Promise<string> {
 }
 
 const sorted = (ids: string[]): string[] => ids.slice().sort();
-const janitor = (now: number, rowsPerStatement = 500): ScopeJanitor => new ScopeJanitor({ system, app, logger: silentLogger, now: () => now, rowsPerStatement, companiesPerRun: 10_000 });
+const janitor = (rowsPerStatement = 500, logger: Logger = silentLogger): ScopeJanitor => new ScopeJanitor({ system, app, logger, rowsPerStatement, companiesPerRun: 10_000 });
+
+// The sql guard of the database client refuses pg_* relations: a plain connection of the app role (pg of the database package) counts the
+// backends of this run (application_name worker-it) that wait for a lock.
+interface PgClient {
+  connect(): Promise<void>;
+  query(sql: string): Promise<{ rows: { n: number }[] }>;
+  end(): Promise<void>;
+}
+async function waitForLockWaits(count: number): Promise<void> {
+  const load = createRequire(join(import.meta.dirname, '..', '..', '..', '..', 'packages', 'database', 'package.json'));
+  const { Client } = load('pg') as { Client: new (options: { connectionString: string }) => PgClient };
+  const client = new Client({ connectionString: `postgresql://dozor_app:dev-only-app@127.0.0.1:54329/${DATABASE}` });
+  await client.connect();
+  try {
+    const until = Date.now() + 15_000;
+    for (;;) {
+      const { rows } = await client.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND application_name = 'worker-it'");
+      if ((rows[0]?.n ?? 0) >= count) return;
+      if (Date.now() > until) throw new Error(`fewer than ${String(count)} backends waited for a lock`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  } finally {
+    await client.end();
+  }
+}
+
+function latch(): { opened: Promise<void>; open: () => void } {
+  let open = (): void => undefined;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { opened, open };
+}
 
 beforeAll(() => {
   app = appDatabase();
@@ -130,8 +171,8 @@ afterAll(async () => {
   await system.close();
 });
 
-describe('migration 0003-04: the env-refs trigger refuses an archived environment', () => {
-  it('cannot be added to any scope or agent; an id that is already there stays; restored it can be added again', async () => {
+describe('migration 0003-04', () => {
+  it('the env-refs trigger: an archived environment cannot be added to any scope or agent; an id already there stays; restored it can', async () => {
     const w = await world();
     const add = (sql: string, values: unknown[]): Promise<string> => state(() => app.tenant(w.orgId, ({ query }) => query(sql, values)));
     expect(await add('UPDATE memberships SET env_scope = env_scope || $2::uuid WHERE user_id = $1', [w.users.onlyOld, w.edge])).toBe('23503 memberships_env_refs');
@@ -145,22 +186,32 @@ describe('migration 0003-04: the env-refs trigger refuses an archived environmen
     expect(await add('UPDATE memberships SET env_scope = env_scope || $2::uuid WHERE user_id = $1', [w.users.onlyOld, w.edge])).toBe('ok');
   });
 
-  it('dozor_app may now write env_scope of invites and API tokens (the janitor), not their scope_kind', async () => {
+  it('dozor_app may only narrow the env_scope of invites and API tokens, and never change their scope_kind', async () => {
     const w = await world();
     const run = (sql: string, values: unknown[]): Promise<string> => state(() => app.tenant(w.orgId, ({ query }) => query(sql, values)));
+    // Widening, also by a live environment, and replacing are refused whoever asks.
+    expect(await run('UPDATE api_tokens SET env_scope = env_scope || $2::uuid WHERE id = $1', [w.tokens.listed, w.edge])).toBe('23514 api_tokens_env_scope_narrow');
+    expect(await run('UPDATE invites SET env_scope = $2 WHERE id = $1', [w.invite, [w.live]])).toBe('23514 invites_env_scope_narrow');
+    expect(await run(`UPDATE invites SET env_scope = $2 WHERE id = $1`, [w.invite, [w.edge, w.old, w.live]])).toBe('23514 invites_env_scope_narrow');
+    // A scope of every environment stays so.
+    expect(await run('UPDATE api_tokens SET env_scope = $2 WHERE id = $1', [w.tokens.all, [w.live]])).toMatch(/^23514/);
+    // Narrowing passes, down to nothing.
     expect(await run('UPDATE api_tokens SET env_scope = $2 WHERE id = $1', [w.tokens.listed, [w.live]])).toBe('ok');
     expect(await run('UPDATE invites SET env_scope = $2 WHERE id = $1', [w.invite, [w.edge]])).toBe('ok');
+    expect(await run(`UPDATE invites SET env_scope = '{}' WHERE id = $1`, [w.invite])).toBe('ok');
     expect(await run(`UPDATE api_tokens SET scope_kind = 'all', env_scope = '{}' WHERE id = $1`, [w.tokens.listed])).toBe('42501');
     expect(await run(`UPDATE invites SET scope_kind = 'all' WHERE id = $1`, [w.invite])).toBe('42501');
+    // Members are changed by the API both ways (no narrow rule there).
+    expect(await run('UPDATE memberships SET env_scope = env_scope || $2::uuid WHERE user_id = $1', [w.users.onlyOld, w.live])).toBe('ok');
   });
 });
 
 describe('the scope janitor', () => {
-  it('strips ids archived more than 30 days ago, keeps the one archived exactly 30 days ago, audits each row, and is idempotent', async () => {
+  it('strips ids archived more than 30 days ago (database clock), keeps those still restorable, audits each row, and is idempotent', async () => {
     const w = await world();
     const other = await world();
     const before = await scopes(w);
-    const first = await janitor(T).run();
+    const first = await janitor().run();
     expect(first.failed).toBe(0);
     const after = await scopes(w);
     expect(after[w.users.wide]).toEqual({ kind: 'list', ids: sorted([w.live, w.edge]) });
@@ -174,13 +225,8 @@ describe('the scope janitor', () => {
     expect((await scopes(other))[other.users.wide]).toEqual({ kind: 'list', ids: sorted([other.live, other.edge]) });
 
     const entries = await audits(w);
-    expect(entries.map((e) => [e['object_type'], e['object_id']])).toEqual(
-      [
-        ['api_token', w.tokens.listed],
-        ['invite', w.invite],
-        ['member', w.users.onlyOld],
-        ['member', w.users.wide],
-      ].sort((a, b) => String(a[0]).localeCompare(String(b[0])) || String(a[1]).localeCompare(String(b[1]))),
+    expect(entries.map((e) => `${String(e['object_type'])} ${String(e['object_id'])}`).sort()).toEqual(
+      [`api_token ${w.tokens.listed}`, `invite ${w.invite}`, `member ${w.users.onlyOld}`, `member ${w.users.wide}`].sort(),
     );
     for (const entry of entries) expect(entry).toMatchObject({ actor_type: 'system', actor_id: null, action: AUDIT_ACTION, env_id: null, source: 'api' });
     const diff = entries.find((e) => e['object_id'] === w.users.wide)?.['diff'] as { before: { env_scope: string[] }; after: { env_scope: string[] } };
@@ -188,12 +234,13 @@ describe('the scope janitor', () => {
     expect(sorted(diff.after.env_scope)).toEqual(sorted([w.live, w.edge]));
 
     // A second run (or a second worker after the first): nothing changes, no new audit row.
-    expect(await janitor(T).run()).toMatchObject({ failed: 0 });
+    expect(await janitor().run()).toMatchObject({ failed: 0 });
     expect(await scopes(w)).toEqual(after);
     expect(await audits(w)).toHaveLength(4);
 
-    // One millisecond later the edge environment can no longer be restored and leaves the scopes too.
-    await janitor(T + 1).run();
+    // Once the edge environment passes the window (a second over 30 days) it leaves the scopes too.
+    await archive(w.orgId, w.edge, GRACE_S + 1);
+    await janitor().run();
     const later = await scopes(w);
     expect(later[w.users.wide]).toEqual({ kind: 'list', ids: [w.live] });
     expect(later[w.invite]).toEqual({ kind: 'list', ids: [] });
@@ -203,13 +250,13 @@ describe('the scope janitor', () => {
   it('a restored environment is never stripped', async () => {
     const w = await world();
     await archive(w.orgId, w.old, null);
-    await janitor(T).run();
+    await janitor().run();
     expect((await scopes(w))[w.users.onlyOld]).toEqual({ kind: 'list', ids: [w.old] });
   });
 
   it('a bounded statement: with one row per statement the company is finished over several runs', async () => {
     const w = await world();
-    const j = janitor(T, 1);
+    const j = janitor(1);
     for (let run = 0; run < 50; run += 1) {
       const s = await scopes(w);
       if (s[w.users.wide]?.ids.includes(w.old) !== true && s[w.users.onlyOld]?.ids.length === 0 && s[w.tokens.listed]?.ids.length === 1 && s[w.invite]?.ids.length === 1) break;
@@ -222,5 +269,51 @@ describe('the scope janitor', () => {
     expect(done[w.users.onlyOld]).toEqual({ kind: 'list', ids: [] });
     expect(done[w.tokens.listed]).toEqual({ kind: 'list', ids: [w.live] });
     expect(done[w.invite]).toEqual({ kind: 'list', ids: [w.edge] });
+  });
+
+  it('lock order against a request (membership FOR SHARE, then the company row): no 40P01, the held row is stripped on the next pass', async () => {
+    const w = await world();
+    const failures: string[] = [];
+    const logger: Logger = {
+      info: () => undefined,
+      warn: () => undefined,
+      error: (_event, error) => failures.push(error instanceof DbError ? (error.sqlState ?? '?') : 'other'),
+    };
+    const blocked = latch();
+    const holding = latch();
+    // Holds the company row, so that the janitor queues for it BEFORE the request does (the order of the waiters is the order of the queue).
+    const blocker = app.tenant(w.orgId, async ({ query }) => {
+      await query('SELECT id FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [w.orgId]);
+      holding.open();
+      await blocked.opened;
+    });
+    await holding.opened;
+    const run = janitor(500, logger).run();
+    await waitForLockWaits(1);
+    // The request: its member row FOR SHARE (the pipeline of every non-GET), then the company row (a handler) behind the janitor.
+    const shared = latch();
+    const request = state(() =>
+      app.tenant(w.orgId, async ({ query }) => {
+        await query('SELECT user_id FROM memberships WHERE user_id = $1 FOR SHARE', [w.users.wide]);
+        shared.open();
+        await query('SELECT id FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [w.orgId]);
+      }),
+    );
+    await shared.opened;
+    await waitForLockWaits(2);
+    blocked.open();
+    await blocker;
+    // Without SKIP LOCKED the janitor waits for the member row while the request waits for the company row: a deadlock (40P01).
+    const report = await run;
+    expect(await request).toBe('ok');
+    expect(failures).toEqual([]);
+    expect(report.failed).toBe(0);
+    const once = await scopes(w);
+    // The held row was skipped; the others were stripped.
+    expect(once[w.users.wide]?.ids).toContain(w.old);
+    expect(once[w.users.onlyOld]).toEqual({ kind: 'list', ids: [] });
+    expect(once[w.tokens.listed]).toEqual({ kind: 'list', ids: [w.live] });
+    await janitor().run();
+    expect((await scopes(w))[w.users.wide]).toEqual({ kind: 'list', ids: sorted([w.live, w.edge]) });
   });
 });

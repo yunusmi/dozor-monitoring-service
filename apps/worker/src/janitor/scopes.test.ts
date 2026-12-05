@@ -3,10 +3,10 @@
 import type { AppDatabase, SystemDatabase } from '@dozor/database/client';
 import { describe, expect, it } from 'vitest';
 import type { Logger } from '../logger.ts';
-import { AUDIT_ACTION, AUDIT_SOURCE, COMPANIES_SQL, cutoffOf, LOCK_COMPANY_SQL, RESTORE_MS, ScopeJanitor, stripSql, TABLES } from './scopes.ts';
+import { AUDIT_ACTION, AUDIT_SOURCE, COMPANIES_SQL, LOCK_COMPANY_SQL, PENDING_SQL, RESTORE_MS, ScopeJanitor, stripSql, TABLES } from './scopes.ts';
 
 const org = (n: number): string => `0190a5b0-0000-7000-8000-${String(n).padStart(12, '0')}`;
-const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
+const GRACE_S = RESTORE_MS / 1000;
 
 interface Call {
   /** 'system', or the company of the tenant scope. */
@@ -18,6 +18,8 @@ interface Call {
 interface Fake {
   /** Companies the system query knows, in order of id. */
   companies: string[];
+  /** Whether a company still has a scope to strip (the plain read before the lock). */
+  pending: (orgId: string) => boolean;
   /** Rows each strip statement returns, per company and table. */
   changed: (orgId: string, table: string) => number;
   /** Companies whose row is gone. */
@@ -30,16 +32,16 @@ interface Fake {
 }
 
 function fake(): Fake {
-  return { companies: [], changed: () => 0, gone: new Set(), failing: new Set(), calls: [], errors: [], infos: [] };
+  return { companies: [], pending: () => true, changed: () => 0, gone: new Set(), failing: new Set(), calls: [], errors: [], infos: [] };
 }
 
-function janitor(f: Fake, options: { now?: () => number; companiesPerRun?: number; rowsPerStatement?: number; graceMs?: number } = {}): ScopeJanitor {
+function janitor(f: Fake, options: { companiesPerRun?: number; rowsPerStatement?: number; graceMs?: number } = {}): ScopeJanitor {
   const system = {
     system: (fn: (scope: unknown) => Promise<unknown>) =>
       fn({
         query: (sql: string, values: readonly unknown[]) => {
           f.calls.push({ where: 'system', sql, values });
-          const [, after, limit] = values as [Date, string | null, number];
+          const [, after, limit] = values as [number, string | null, number];
           return Promise.resolve(f.companies.filter((id) => after === null || id > after).slice(0, limit).map((id) => ({ org_id: id })));
         },
       }),
@@ -49,6 +51,7 @@ function janitor(f: Fake, options: { now?: () => number; companiesPerRun?: numbe
       const query = (sql: string, values: readonly unknown[]) => {
         f.calls.push({ where: orgId, sql, values });
         if (f.failing.has(orgId)) return Promise.reject(new Error('database down'));
+        if (sql === PENDING_SQL) return Promise.resolve([{ pending: f.pending(orgId) }]);
         if (sql === LOCK_COMPANY_SQL) return Promise.resolve(f.gone.has(orgId) ? [] : [{ id: orgId }]);
         const table = TABLES.find((t) => sql === stripSql(t));
         if (table === undefined) return Promise.reject(new Error('unexpected statement'));
@@ -62,13 +65,15 @@ function janitor(f: Fake, options: { now?: () => number; companiesPerRun?: numbe
     warn: () => undefined,
     error: (event, _error, fields) => f.errors.push({ event, fields }),
   };
-  return new ScopeJanitor({ system, app, logger, now: options.now ?? (() => NOW), ...options });
+  return new ScopeJanitor({ system, app, logger, ...options });
 }
 
 const tenantCalls = (f: Fake, orgId: string): string[] =>
-  f.calls.filter((c) => c.where === orgId).map((c) => (c.sql === LOCK_COMPANY_SQL ? 'lock' : (TABLES.find((t) => c.sql === stripSql(t))?.table ?? '?')));
+  f.calls
+    .filter((c) => c.where === orgId)
+    .map((c) => (c.sql === PENDING_SQL ? 'pending' : c.sql === LOCK_COMPANY_SQL ? 'lock' : (TABLES.find((t) => c.sql === stripSql(t))?.table ?? '?')));
 
-describe('options and clock fail closed', () => {
+describe('options and the clock', () => {
   it('refuses a grace shorter than the restore window and limits that are not positive integers', () => {
     const f = fake();
     expect(() => janitor(f, { graceMs: RESTORE_MS - 1 })).toThrow(RangeError);
@@ -80,36 +85,36 @@ describe('options and clock fail closed', () => {
     expect(() => janitor(f, { graceMs: RESTORE_MS })).not.toThrow();
   });
 
-  it('a clock that is not a finite number stops the run before any statement', async () => {
-    expect(() => cutoffOf(Number.NaN, RESTORE_MS)).toThrow(RangeError);
-    expect(() => cutoffOf(Number.POSITIVE_INFINITY, RESTORE_MS)).toThrow(RangeError);
-    const f = fake();
-    f.companies = [org(1)];
-    await expect(janitor(f, { now: () => Number.NaN }).run()).rejects.toThrow(RangeError);
-    expect(f.calls).toEqual([]);
-  });
-
-  it('the cutoff is exactly now minus the grace: an environment archived exactly 30 days ago is still restorable and stays', () => {
-    expect(cutoffOf(NOW, RESTORE_MS).getTime()).toBe(NOW - RESTORE_MS);
-    // the statements compare archived_at < cutoff (strictly)
-    expect(COMPANIES_SQL).toContain('archived_at < $1');
-    for (const table of TABLES) expect(stripSql(table)).toContain('e.archived_at < $2');
+  it('the cutoff is now() of the database minus the grace, strictly before: archived exactly 30 days ago is still restorable and stays', () => {
+    expect(COMPANIES_SQL).toContain('archived_at < now() - make_interval(secs => $1)');
+    expect(PENDING_SQL).toContain('e.archived_at < now() - make_interval(secs => $2)');
+    for (const table of TABLES) expect(stripSql(table)).toContain('e.archived_at < now() - make_interval(secs => $2)');
+    // the worker's clock is not part of any statement
+    expect(`${COMPANIES_SQL}${PENDING_SQL}${TABLES.map(stripSql).join('')}`).not.toMatch(/\$\d+::timestamptz/);
   });
 });
 
 describe('one company', () => {
-  it('locks the company row first, then one statement per table in the lock order memberships, api_tokens, invites', async () => {
+  it('reads whether anything is left, locks the company row, then one statement per table in the order memberships, api_tokens, invites', async () => {
     const f = fake();
     f.companies = [org(1)];
     f.changed = (_o, table) => (table === 'api_tokens' ? 2 : table === 'memberships' ? 1 : 0);
     const report = await janitor(f, { rowsPerStatement: 10 }).run();
-    expect(tenantCalls(f, org(1))).toEqual(['lock', 'memberships', 'api_tokens', 'invites']);
+    expect(tenantCalls(f, org(1))).toEqual(['pending', 'lock', 'memberships', 'api_tokens', 'invites']);
     expect(report).toEqual({ companies: 1, failed: 0, wrapped: true, memberships: 1, apiTokens: 2, invites: 0 });
-    const strip = f.calls.filter((c) => c.where === org(1) && c.sql !== LOCK_COMPANY_SQL);
-    expect(strip.map((c) => c.values)).toEqual(
-      TABLES.map((t) => [org(1), new Date(NOW - RESTORE_MS), 10, AUDIT_ACTION, t.objectType, AUDIT_SOURCE]),
-    );
+    expect(f.calls[0]?.values).toEqual([GRACE_S, null, 50]);
+    expect(f.calls.find((c) => c.sql === PENDING_SQL)?.values).toEqual([org(1), GRACE_S]);
+    const strip = f.calls.filter((c) => c.where === org(1) && TABLES.some((t) => c.sql === stripSql(t)));
+    expect(strip.map((c) => c.values)).toEqual(TABLES.map((t) => [org(1), GRACE_S, 10, AUDIT_ACTION, t.objectType, AUDIT_SOURCE]));
     expect(f.infos.map((i) => i.event)).toEqual(['janitor.scopes_stripped']);
+  });
+
+  it('nothing left to strip: the company row is not locked', async () => {
+    const f = fake();
+    f.companies = [org(1)];
+    f.pending = () => false;
+    expect(await janitor(f).run()).toMatchObject({ companies: 1, memberships: 0, apiTokens: 0, invites: 0 });
+    expect(tenantCalls(f, org(1))).toEqual(['pending']);
   });
 
   it('a company deleted since it was found: no statement after the lock', async () => {
@@ -117,21 +122,22 @@ describe('one company', () => {
     f.companies = [org(1)];
     f.gone.add(org(1));
     expect(await janitor(f).run()).toMatchObject({ companies: 1, memberships: 0, apiTokens: 0, invites: 0 });
-    expect(tenantCalls(f, org(1))).toEqual(['lock']);
+    expect(tenantCalls(f, org(1))).toEqual(['pending', 'lock']);
     expect(f.infos).toEqual([]);
   });
 
-  it('only scopes of kind list, and only through archived environments of the same company', () => {
+  it('only scopes of kind list of the company, through its archived environments; rows held by a request are skipped, never waited for', () => {
     for (const table of TABLES) {
       const sql = stripSql(table);
       expect(sql).toContain(`FROM ${table.table} s`);
       expect(sql).toContain("s.scope_kind = 'list'");
       expect(sql).toContain('e.org_id = $1 AND e.archived_at IS NOT NULL');
       expect(sql).toContain('s.org_id = $1');
-      expect(sql).toContain(`LIMIT $3`);
-      expect(sql).toContain('FOR NO KEY UPDATE OF s');
+      expect(sql).toContain('LIMIT $3');
+      expect(sql).toContain('FOR NO KEY UPDATE OF s SKIP LOCKED');
       expect(sql).toContain("'system', NULL");
     }
+    expect(PENDING_SQL).not.toMatch(/FOR (NO KEY )?UPDATE|FOR (KEY )?SHARE/);
   });
 });
 
@@ -142,9 +148,9 @@ describe('walking the companies', () => {
     const j = janitor(f, { companiesPerRun: 2 });
     expect(await j.run()).toMatchObject({ companies: 2, wrapped: false });
     expect(j.cursor).toBe(org(2));
-    expect(f.calls[0]?.values).toEqual([new Date(NOW - RESTORE_MS), null, 2]);
+    expect(f.calls[0]?.values).toEqual([GRACE_S, null, 2]);
     expect(await j.run()).toMatchObject({ companies: 1, wrapped: true });
-    expect(f.calls.filter((c) => c.where === 'system')[1]?.values).toEqual([new Date(NOW - RESTORE_MS), org(2), 2]);
+    expect(f.calls.filter((c) => c.where === 'system')[1]?.values).toEqual([GRACE_S, org(2), 2]);
     expect(j.cursor).toBeNull();
     // exactly a full batch left: one more run finds nothing and wraps
     f.companies = [org(1), org(2)];
@@ -163,7 +169,7 @@ describe('walking the companies', () => {
     expect(tenantCalls(f, org(3))).toEqual([]);
     f.changed = () => 0;
     expect(await j.run()).toMatchObject({ companies: 2, wrapped: true });
-    expect(tenantCalls(f, org(3))).toEqual(['lock', 'memberships', 'api_tokens', 'invites']);
+    expect(tenantCalls(f, org(3))).toEqual(['pending', 'lock', 'memberships', 'api_tokens', 'invites']);
   });
 
   it('a company that fails is logged with its id only and skipped; the others are done', async () => {
@@ -174,7 +180,7 @@ describe('walking the companies', () => {
     const report = await janitor(f).run();
     expect(report).toMatchObject({ companies: 2, failed: 1, wrapped: true, memberships: 2 });
     expect(f.errors).toEqual([{ event: 'janitor.scopes_failed', fields: { orgId: org(2) } }]);
-    expect(tenantCalls(f, org(3))).toEqual(['lock', 'memberships', 'api_tokens', 'invites']);
+    expect(tenantCalls(f, org(3))).toEqual(['pending', 'lock', 'memberships', 'api_tokens', 'invites']);
   });
 
   it('nothing to do: no tenant scope, no log line', async () => {

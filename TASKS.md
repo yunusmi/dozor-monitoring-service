@@ -242,6 +242,8 @@
 | T-327 | Wire the T-058 janitor into the worker (found during T-058): one instance runs Janitor with janitorDatabases, heartbeatRunsRetentionMs from Q-120 (interim 30 days), start and stop on shutdown | backend | T-058 | ⬜ TODO |  |  |
 | T-328 | Digest and shift reminders (split from T-058): digest at the company time and zone, shift reminder 24 h ahead, once per day/shift across two workers | backend | T-058, T-310 | ⬜ TODO |  |  |
 | T-329 | Retention grants (split from T-058): DELETE and narrow SELECT for dozor_system on sessions, refresh_tokens, password_reset_tokens, pairing_codes, email_codes; DELETE on deploys for dozor_app; audit s… | backend | T-058, T-220 | ⬜ TODO |  |  |
+| T-330 | Janitor minors (found during T-058 review): heartbeat prune not quadratic for start-only jobs, purged archived environments not revisited every pass, a page of corrupt incidents does not block later … | backend | T-058 | ⬜ TODO |  |  |
+| T-331 | Heartbeat sweep and the rest agree on a service without service_envs rows (found during T-058 review): checks/heartbeat/sweep.ts treats it as present in every environment, escalation checkState, api … | backend | T-058 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

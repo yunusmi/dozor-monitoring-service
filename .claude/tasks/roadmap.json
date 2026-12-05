@@ -7938,7 +7938,7 @@
         "apps/worker/src/checks/runner.integration.ts",
         ".env.example"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a built worker relays and delivers a notify row end to end on the dev stand",
         "config refuses a missing SMTP host only when email channels exist",
@@ -7999,7 +7999,7 @@
       "owns": [
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the step test compares a normalised dump (hash or diff) per step",
         "a column-only migration passes without an artificial catalog change",
@@ -8678,19 +8678,18 @@
         "T-218"
       ],
       "owns": [
-        "apps/api/src/modules/agents/**",
-        "apps/worker/src/agents/**"
+        "apps/api/src/modules/agents/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
         "API clock skew cannot judge a live agent offline",
-        "the panel learns about a sweep judgement without reload (outbox or realtime bridge)",
+        "(moved to T-287) the panel learns about a sweep judgement without reload",
         "tests"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer afaf46ccafc4093b3 round 1 CHANGES_REQUESTED: M1 incidents open on the DB clock but close on the process clock (stuck open after reconnect with the API clock behind); M2 re-judge heuristic compares DB and process time; m1 clock read before the lock; m2 seen/connected asymmetry on a future value; m3 stale comments; m4 tests",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T01:59:51.940Z"
     },
@@ -9652,7 +9651,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the A5 page sets a no-referrer policy (meta or host header documented)",
         "inviter shown when present",
@@ -9742,14 +9741,16 @@
         "packages/core/src/agents/offline.test.ts",
         "apps/worker/src/agents/offline.ts",
         "apps/worker/src/agents/offline.test.ts",
-        "apps/worker/src/agents/sweep.ts"
+        "apps/worker/src/agents/sweep.ts",
+        "apps/worker/src/agents/params.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "API integration asserts error and payload of the no_data row",
         "exact SQL equality test",
         "comments and README match the code",
-        "unit, tsc, eslint and agents integration green"
+        "unit, tsc, eslint and agents integration green",
+        "from the T-246 review: the worker params graceMs doc says the stored last_seen_at is the database time of the write (it may lead or lag the last frame)"
       ],
       "evidence": [],
       "review": null,
@@ -9801,7 +9802,7 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "unknown outcome then 409 test: the name field is editable again",
         "unknown createService then edit does not create a second service (test)",
@@ -9836,6 +9837,45 @@
         "no inline useBlocker left in features",
         "leave dialogs behave as before (existing tests green), a test for StatusPage leaving right after a save",
         "web unit, tsc, eslint green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-287",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker realtime events through the outbox (found during T-246): outbox kind 'realtime' (migration on outbox_kind_check), the worker outbox relay publishes it to the dozor.realtime exchange (routing key event.<org_id>, body {kind:'event', event}) that the API ws relay already consumes; topology declares the exchange; the worker vhost user may write it; the agent offline sweep writes agent.status offline in its judgement transaction",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-246",
+        "T-221"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-9*",
+        "packages/database/src/models/ops/recorded.ts",
+        "apps/worker/src/notifier/core/rows.ts",
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/relay.ts",
+        "apps/worker/src/notifier/core/topology.ts",
+        "apps/worker/src/amqp/topology.ts",
+        "apps/worker/src/agents/sweep.ts",
+        "apps/worker/src/agents/sweep.integration.ts",
+        "infra/dev/dev.compose.yml",
+        "infra/dev/db.sh"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a sweep judgement sends exactly one agent.status offline event of the same shape as the API's, iff the judgement commits",
+        "the panel receives it through the existing API ws relay (integration test across worker and API relay or a broker-level assertion)",
+        "migration up/down/up",
+        "broker permission documented for production",
+        "notify relay behaviour unchanged"
       ],
       "evidence": [],
       "review": null,

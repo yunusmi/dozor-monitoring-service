@@ -1,11 +1,21 @@
 // Agent results from the gateway to the incident engine (T-215), end to end on the stand: a real agent WebSocket -> the API gateway ->
 // RabbitMQ (vhost slot_<slot> of the first slot database, as ws/cluster.integration.ts) -> the worker's consumer and writer (imported
-// from apps/worker: this test is the one place that runs both sides of the message against each other) -> the slot database.
+// from apps/worker: this test is the one place that runs both sides against each other) -> the slot database. The message, the queues
+// and their arguments are the shared contract (@dozor/contracts/agents, T-318), never the worker's sources.
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
-import { CreatedAgent } from '@dozor/contracts/agents';
+import {
+  AGENT_RESULTS_DEAD_QUEUE,
+  AGENT_RESULTS_DEAD_QUEUE_ARGUMENTS,
+  AGENT_RESULTS_QUEUE as CONTRACT_QUEUE,
+  AGENT_RESULTS_QUEUE_ARGUMENTS,
+  AgentResultMessage,
+  CreatedAgent,
+  MAX_AGENT_RESULT_BYTES as CONTRACT_MAX_BYTES,
+  parseAgentResult,
+} from '@dozor/contracts/agents';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { type ChannelModel, connect as amqpConnect } from 'amqplib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -14,7 +24,6 @@ import { MAIN } from '../../../test/slots.ts';
 import { Broker } from '../../../../worker/src/amqp/broker.ts';
 import { IncidentEngine } from '../../../../worker/src/incidents/engine.ts';
 import { AgentResultConsumer } from '../../../../worker/src/jobs/agent-consumer.ts';
-import { AGENT_RESULTS_DEAD_QUEUE, AGENT_RESULTS_QUEUE as WORKER_QUEUE, assertAgentResultTopology, decodeAgentResult, encodeAgentResult } from '../../../../worker/src/jobs/agent-result.ts';
 import { silentLogger } from '../../../../worker/src/logger.ts';
 import { AgentResultWriter } from '../../../../worker/src/results/agent-writer.ts';
 import { createApi } from '../../app/bootstrap.ts';
@@ -29,6 +38,25 @@ const SLOT = MAIN.replace(/^dozor_/, '');
 const AMQP_URL = `amqp://slot_${SLOT}:dev-only-rabbit-${SLOT}@127.0.0.1:56729/slot_${SLOT}`;
 /** Nothing listens here: a broker that is down. */
 const DOWN_URL = 'amqp://nobody:nothing@127.0.0.1:1/none';
+const WORKER_QUEUE = CONTRACT_QUEUE;
+
+/** The topology as the worker declares it, from the contract (dead-letter queue first: the main queue names it). */
+async function assertAgentResultTopology(channel: { assertQueue(name: string, options: object): Promise<unknown> }): Promise<void> {
+  await channel.assertQueue(AGENT_RESULTS_DEAD_QUEUE, { durable: true, arguments: { ...AGENT_RESULTS_DEAD_QUEUE_ARGUMENTS } });
+  await channel.assertQueue(WORKER_QUEUE, { durable: true, arguments: { ...AGENT_RESULTS_QUEUE_ARGUMENTS } });
+}
+
+/** A body as the worker reads it (bound, JSON, contract), or null. */
+function decodeAgentResult(body: Buffer): AgentResultMessage | null {
+  if (body.length > CONTRACT_MAX_BYTES) return null;
+  try {
+    return parseAgentResult(JSON.parse(body.toString('utf8')));
+  } catch {
+    return null;
+  }
+}
+
+const encodeAgentResult = (message: AgentResultMessage): Buffer => Buffer.from(JSON.stringify(AgentResultMessage.parse(message)), 'utf8');
 
 interface WsClient {
   readonly readyState: number;
@@ -231,8 +259,9 @@ afterAll(async () => {
 });
 
 describe('agent results through the broker to the incident engine (T-215)', () => {
-  it('the queue name and the size bound of both sides agree', () => {
-    expect(AGENT_RESULTS_QUEUE).toBe(WORKER_QUEUE);
+  it('the API publishes to the queue of the contract, with the bound of the contract', () => {
+    expect(AGENT_RESULTS_QUEUE).toBe(CONTRACT_QUEUE);
+    expect(MAX_AGENT_RESULT_BYTES).toBe(CONTRACT_MAX_BYTES);
     expect(MAX_AGENT_RESULT_BYTES).toBe(64 * 1024);
   });
 

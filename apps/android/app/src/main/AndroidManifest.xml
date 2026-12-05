@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Critical alerts (T-112): notifications (Android 13+ runtime permission) and the D1 full-screen alert. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <application
         android:name=".DozorApplication"
@@ -23,6 +26,23 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- D1: the full-screen alert over the lock screen. Reached only through our own immutable PendingIntents. -->
+        <activity
+            android:name=".alerts.CriticalAlertActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.Dozor" />
+
+        <!-- The Ack / Escalate / Snooze buttons of an alert notification (D2). -->
+        <receiver
+            android:name=".alerts.AlertActionReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".widgets.StatusWidgetProvider"
             android:exported="true"

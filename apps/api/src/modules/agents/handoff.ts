@@ -8,14 +8,19 @@
 //   and a returned message fails like a nacked one. A full queue (reject-publish) nacks it. Neither is ever confirmed to the agent.
 // - Not connected, nacked, returned, a channel lost before the confirm, or no confirm within CONFIRM_TIMEOUT_MS: the publish fails, the
 //   session closes the connection with 1011 and sends no pong; the agent sends its unacknowledged results again after reconnecting.
+//   Only right after start (an API restart, when agents reconnect at once) a result waits for the first broker connect, within the
+//   same CONFIRM_TIMEOUT_MS from its publish call, instead of failing `not_connected` at once (T-318); waiting results are published
+//   in the order of their calls as soon as the connection is there.
 //   A result the broker took but whose confirm was lost is then sent twice; the worker de-duplicates on (check, env, agent, at).
 // - Memory is bounded while the broker is slow: during a connection.blocked (a memory or disk alarm of RabbitMQ)
-//   a publish fails at once (`blocked`) without writing; and the bytes written and not yet confirmed (also those amqplib still
-//   buffers before the socket), of the whole process, are capped (MAX_IN_FLIGHT_BYTES, `overloaded`). They count until
-//   the broker confirms or nacks them or the channel closes, not until the confirm timeout of their session.
+//   a publish fails at once (`blocked`) without writing; and the bytes handed to publish and not yet confirmed (also those amqplib
+//   still buffers before the socket, and those waiting for the first connect), of the whole process, are capped (MAX_IN_FLIGHT_BYTES,
+//   `overloaded`). Written bytes count until the broker confirms or nacks them or the channel closes, not until the confirm timeout
+//   of their session; waiting bytes until they are written or their wait fails.
 // - Results of one connection are published in the order they were received, on one channel (the queue keeps that order).
 // - The message names the company and the agent as authenticated at the upgrade; the worker checks them against the agent row.
 // - Nothing of a result is logged; failures are logged as counts by reason, once per minute.
+import { AGENT_RESULTS_QUEUE, type AgentResultMessage, agentResultId, MAX_AGENT_RESULT_BYTES } from '@dozor/contracts/agents';
 import { type ChannelModel, type ConfirmChannel, connect as amqpConnect, type ConsumeMessage } from 'amqplib';
 import type { Logger } from '../../app/index.ts';
 import { RELAY_BACKOFF, type RelayBackoff, relayDelay, withHeartbeat } from '../ws/relay.ts';
@@ -23,10 +28,7 @@ import type { AgentParams } from './params.ts';
 import { type ReadResult, readResult, type ResultMessage } from './results.ts';
 import { type AgentPrincipal, payloadOf, type WriteOutcome } from './store.ts';
 
-/** The queue of the worker (apps/worker/src/jobs/agent-result.ts AGENT_RESULTS_QUEUE). */
-export const AGENT_RESULTS_QUEUE = 'dozor.agent.results';
-/** The worker refuses a larger message (apps/worker/src/jobs/agent-result.ts MAX_AGENT_RESULT_BYTES). */
-export const MAX_AGENT_RESULT_BYTES = 64 * 1024;
+export { AGENT_RESULTS_QUEUE, MAX_AGENT_RESULT_BYTES };
 /** A publish without a confirm this long fails: a blocked broker (memory or disk alarm) never holds a pong. */
 export const CONFIRM_TIMEOUT_MS = 5_000;
 /** Bytes of messages written to the broker and not confirmed yet, of the whole process, at most (a blocked broker never grows the heap). */
@@ -45,21 +47,8 @@ export class ResultsUnavailableError extends Error {
   }
 }
 
-/** The message of one result (the worker's AgentResultSchema, snake_case like the contracts). */
-export interface AgentResultWire {
-  readonly v: 1;
-  readonly org_id: string;
-  readonly agent_id: string;
-  readonly check_id: string;
-  readonly env_id: string;
-  readonly at: number;
-  readonly received_at: number;
-  readonly outcome: ReadResult['outcome'];
-  readonly latency_ms: number | null;
-  readonly status: number | null;
-  readonly error: string | null;
-  readonly payload: Readonly<Record<string, unknown>> | null;
-}
+/** The message of one result: the shared wire format (contracts AgentResultMessage, v 1), which the worker reads. */
+export type AgentResultWire = AgentResultMessage;
 
 /** The message of a read result; ids lower-cased as the store wrote them. Never larger than MAX_AGENT_RESULT_BYTES. */
 export function toWire(agent: AgentPrincipal, message: ResultMessage, result: ReadResult, receivedAt: number, droppedKeys: number): AgentResultWire {
@@ -87,8 +76,8 @@ export function encodeWire(wire: AgentResultWire): Buffer {
   return Buffer.from(JSON.stringify({ ...wire, payload: { ...(outcome === undefined ? {} : { outcome }), details_dropped: true } }), 'utf8');
 }
 
-/** The id of one run (AMQP message-id), as the worker computes it (agentResultId). */
-export const wireId = (wire: AgentResultWire): string => `${wire.agent_id}/${wire.check_id}/${wire.env_id}/${wire.at}`;
+/** The id of one run (AMQP message-id), the same for the worker (contracts agentResultId). */
+export const wireId = (wire: AgentResultWire): string => agentResultId(wire);
 
 export interface HandoffOptions {
   /** `amqp://` or `amqps://` URL (AMQP_URL). It may carry a password: it is never logged. */
@@ -101,6 +90,12 @@ export interface HandoffOptions {
   /** Default MAX_IN_FLIGHT_BYTES. */
   readonly maxInFlightBytes?: number;
   readonly now?: () => number;
+}
+
+/** A message waiting for the first connect (publish). */
+interface Waiter {
+  readonly send: (outlet: Outlet) => void;
+  readonly fail: (code: 'not_connected' | 'stopped') => void;
 }
 
 interface Outlet {
@@ -131,8 +126,12 @@ export class ResultHandoff {
   #closed = false;
   readonly #failures = new Map<string, number>();
   #lastLog = 0;
-  /** Bytes written to the broker and not confirmed, nacked or failed by a closed channel yet. */
+  /** Bytes handed to publish (written, or waiting for the first connect) and not confirmed, nacked or failed yet. */
   #inFlightBytes = 0;
+  /** The connection has been made once since start: from then on a publish never waits for one. */
+  #everConnected = false;
+  /** Messages waiting for the first connect, in the order of their publish calls (a Set keeps insertion order). */
+  readonly #waiting = new Set<Waiter>();
 
   constructor(options: HandoffOptions) {
     this.#o = options;
@@ -142,7 +141,7 @@ export class ResultHandoff {
     return this.#outlet !== null;
   }
 
-  /** Bytes written to the broker and not settled yet (tests, metrics). */
+  /** Bytes handed to publish and not settled yet, also those waiting for the first connect (tests, metrics). */
   get inFlightBytes(): number {
     return this.#inFlightBytes;
   }
@@ -154,11 +153,14 @@ export class ResultHandoff {
     this.#tryConnect();
   }
 
-  /** Ends the connection; publishes still waiting for a confirm fail (their sessions send no pong). */
+  /** Ends the connection; publishes still waiting for a confirm or for the first connect fail (their sessions send no pong). */
   async stop(): Promise<void> {
     this.#closed = true;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
+    const waiting = [...this.#waiting];
+    this.#waiting.clear();
+    for (const waiter of waiting) waiter.fail('stopped');
     if (this.#connecting !== null) {
       let timer: NodeJS.Timeout | undefined;
       const deadline = new Promise<void>((resolve) => {
@@ -175,28 +177,32 @@ export class ResultHandoff {
 
   /**
    * Publishes one message; resolves when the broker confirmed it, rejects with ResultsUnavailableError otherwise (never with anything
-   * else, and always within the confirm timeout).
+   * else, and always within the confirm timeout of the call). Until the first connect after `start` (an API restart: agents reconnect
+   * at once, the broker connection is still being made) a message waits for it, within the same timeout, and is published in the
+   * order of the calls as soon as the connection is there; it fails `not_connected` when the timeout passes first. After the first
+   * connect a lost connection fails a publish at once.
    */
   publish(body: Buffer, messageId: string): Promise<void> {
     const outlet = this.#outlet;
-    if (this.#closed || outlet === null) return Promise.reject(this.#failed(this.#closed ? 'stopped' : 'not_connected'));
-    if (outlet.blocked) return Promise.reject(this.#failed('blocked'));
+    if (this.#closed) return Promise.reject(this.#failed('stopped'));
+    const firstConnect = outlet === null && this.#started && !this.#everConnected;
+    if (outlet === null && !firstConnect) return Promise.reject(this.#failed('not_connected'));
+    if (outlet?.blocked === true) return Promise.reject(this.#failed('blocked'));
     if (this.#inFlightBytes + body.length > (this.#o.maxInFlightBytes ?? MAX_IN_FLIGHT_BYTES)) return Promise.reject(this.#failed('overloaded'));
-    outlet.seq += 1;
-    const seq = outlet.seq;
     return new Promise<void>((resolve, reject) => {
       let done = false;
+      /** Where and with which number it was written; null while it waits for the first connect. */
+      let sent: { readonly outlet: Outlet; readonly seq: number } | null = null;
       const finish = (code: ResultsUnavailableError['code'] | null): void => {
         if (done) return;
         done = true;
         clearTimeout(timer);
-        outlet.returned.delete(seq);
+        if (sent !== null) sent.outlet.returned.delete(sent.seq);
         if (code === null) resolve();
         else reject(this.#failed(code));
       };
-      const timer = setTimeout(() => finish('timeout'), this.#o.confirmTimeoutMs ?? CONFIRM_TIMEOUT_MS);
-      timer.unref();
-      // Counted from the write until amqplib settles it (confirm, nack, or the channel closing), whatever the session's timeout did.
+      // Counted from the call until amqplib settles it (confirm, nack, or the channel closing), whatever the session's timeout did;
+      // a message that waits for the first connect counts too, and is released when it fails before it was written.
       let counted = true;
       this.#inFlightBytes += body.length;
       const release = (): void => {
@@ -204,35 +210,72 @@ export class ResultHandoff {
         counted = false;
         this.#inFlightBytes -= body.length;
       };
-      try {
-        // A full socket buffer (publish returns false) does not refuse the next publishes: a burst after a restart passes amqplib's
-        // 1024 frames in one tick on a healthy broker, and every buffered byte already counts toward MAX_IN_FLIGHT_BYTES.
-        outlet.channel.publish(
-          '',
-          AGENT_RESULTS_QUEUE,
-          body,
-          {
-            persistent: true,
-            mandatory: true,
-            contentType: 'application/json',
-            messageId,
-            timestamp: Math.floor(this.#now() / 1000),
-            headers: { [PUBLISH_SEQ_HEADER]: seq },
-          },
-          (error: unknown) => {
-            release();
-            // amqplib: 'message nacked' for a nack, 'channel closed' for a channel lost before the confirm.
-            if (error !== null && error !== undefined) finish(error instanceof Error && error.message === 'message nacked' ? 'nacked' : 'channel_closed');
-            else finish(outlet.returned.has(seq) ? 'returned' : null);
-          },
-        );
-      } catch (error) {
-        // amqplib throws IllegalOperationError on a closed or closing channel: the reconnect follows.
-        release();
-        finish('channel_closed');
-        this.#lost(outlet, error);
-      }
+      const waiter: Waiter = {
+        send: (target) => this.#write(target, body, messageId, release, finish, (at) => (sent = at)),
+        fail: (code) => {
+          release();
+          finish(code);
+        },
+      };
+      const timer = setTimeout(() => {
+        if (sent !== null) {
+          finish('timeout');
+          return;
+        }
+        this.#waiting.delete(waiter);
+        waiter.fail('not_connected');
+      }, this.#o.confirmTimeoutMs ?? CONFIRM_TIMEOUT_MS);
+      timer.unref();
+      if (outlet === null) this.#waiting.add(waiter);
+      else waiter.send(outlet);
     });
+  }
+
+  /** Writes one message on the channel of `outlet`; `finish` settles the publish, `release` its bytes. */
+  #write(
+    outlet: Outlet,
+    body: Buffer,
+    messageId: string,
+    release: () => void,
+    finish: (code: ResultsUnavailableError['code'] | null) => void,
+    written: (at: { readonly outlet: Outlet; readonly seq: number }) => void,
+  ): void {
+    if (outlet.blocked) {
+      release();
+      finish('blocked');
+      return;
+    }
+    outlet.seq += 1;
+    const seq = outlet.seq;
+    written({ outlet, seq });
+    try {
+      // A full socket buffer (publish returns false) does not refuse the next publishes: a burst after a restart passes amqplib's
+      // 1024 frames in one tick on a healthy broker, and every buffered byte already counts toward MAX_IN_FLIGHT_BYTES.
+      outlet.channel.publish(
+        '',
+        AGENT_RESULTS_QUEUE,
+        body,
+        {
+          persistent: true,
+          mandatory: true,
+          contentType: 'application/json',
+          messageId,
+          timestamp: Math.floor(this.#now() / 1000),
+          headers: { [PUBLISH_SEQ_HEADER]: seq },
+        },
+        (error: unknown) => {
+          release();
+          // amqplib: 'message nacked' for a nack, 'channel closed' for a channel lost before the confirm.
+          if (error !== null && error !== undefined) finish(error instanceof Error && error.message === 'message nacked' ? 'nacked' : 'channel_closed');
+          else finish(outlet.returned.has(seq) ? 'returned' : null);
+        },
+      );
+    } catch (error) {
+      // amqplib throws IllegalOperationError on a closed or closing channel: the reconnect follows.
+      release();
+      finish('channel_closed');
+      this.#lost(outlet, error);
+    }
   }
 
   #now(): number {
@@ -333,7 +376,12 @@ export class ResultHandoff {
       if (this.#closed) throw new ResultsUnavailableError('stopped');
       outlet = { model, channel, returned, seq: 0, blocked };
       this.#outlet = outlet;
+      this.#everConnected = true;
       this.#o.logger.info('agents.results_connected', {});
+      // What waited for the first connect is written now, in order, before any later publish can be.
+      const waiting = [...this.#waiting];
+      this.#waiting.clear();
+      for (const waiter of waiting) waiter.send(outlet);
     } catch (error) {
       await model.close().catch(() => undefined);
       throw error;

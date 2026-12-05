@@ -68,7 +68,10 @@ export class SnapshotCache {
     if (running !== undefined) return running;
     const read = readSnapshot(reader, slug, now, this.params).then(
       (fresh) => {
-        if (this.#pending.get(slug) === read) this.#pending.delete(slug);
+        // Kept only while this read is still the current one: an eviction (the editor changed the page) or a newer read since it
+        // started means its rows may be older than what is stored or committed; the waiters get it, the cache does not.
+        if (this.#pending.get(slug) !== read) return fresh;
+        this.#pending.delete(slug);
         this.#entries.delete(slug);
         if (this.#entries.size >= this.maxEntries) {
           const oldest = this.#entries.keys().next();

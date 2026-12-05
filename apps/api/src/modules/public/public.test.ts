@@ -430,3 +430,82 @@ describe('review round 1: edge limits', () => {
     expect(other.headers['access-control-allow-origin']).toBeUndefined();
   });
 });
+
+describe('review round 2', () => {
+  it('a read that started before an eviction does not put its rows back; its waiters still get them', async () => {
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    let reads = 0;
+    const reader: PageReader = {
+      lookup: async <T,>(_slug: string, fn: (scope: never) => Promise<T>): Promise<T> => {
+        reads += 1;
+        await gate;
+        return fn({ query: () => Promise.resolve([{ org_id: SUB, id: PAGE }]) } as never);
+      },
+      tenant: async <T,>(_org: string, fn: (scope: never) => Promise<T>): Promise<T> => fn({ orgId: SUB, query: (sql: string) => Promise.resolve(sql.includes('FROM status_pages') ? [{ id: PAGE, name: 'Acme', slug: 'acme', options: {} }] : []) } as never),
+    };
+    const cache = new SnapshotCache(FEED_PARAMS);
+    const slow = cache.get(reader, 'acme', NOW);
+    cache.evict('acme');
+    open();
+    expect((await slow).page.name).toBe('Acme');
+    expect(cache.size).toBe(0);
+    await cache.get(reader, 'acme', NOW);
+    expect(reads).toBe(2);
+    expect(cache.size).toBe(1);
+  });
+
+  it('RSS: a failure while answering is a 500, logged, and no unhandled rejection', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    const logged: string[] = [];
+    try {
+      let status = 0;
+      let done: () => void = () => undefined;
+      const ended = new Promise<void>((resolve) => (done = resolve));
+      const headers: Record<string, string> = {};
+      const res = {
+        get statusCode() {
+          return status;
+        },
+        set statusCode(value: number) {
+          status = value;
+        },
+        headersSent: false,
+        setHeader(name: string, value: string) {
+          // the content type of the feed cannot be set: a failure inside the success path
+          if (name === 'content-type' && value.startsWith('application/rss+xml')) throw new Error('socket gone');
+          headers[name] = value;
+        },
+        getHeader: (name: string) => headers[name],
+        end: () => done(),
+      };
+      const snapshots = new SnapshotCache(FEED_PARAMS);
+      const mw = edgeMiddleware({
+        prefixes: ['/public/v1'],
+        addressLimiter: new RateLimiter({ limit: 10, windowMs: 60_000 }),
+        inFlight: new InFlightLimiter(2),
+        snapshots,
+        params: FEED_PARAMS,
+        database: {
+          lookup: <T,>(_k: string, _s: string, fn: (scope: never) => Promise<T>) => fn({ query: () => Promise.resolve([{ org_id: SUB, id: PAGE }]) } as never),
+          tenant: <T,>(_o: string, fn: (scope: never) => Promise<T>) => fn({ orgId: SUB, query: (sql: string) => Promise.resolve(sql.includes('FROM status_pages') ? [{ id: PAGE, name: 'Acme', slug: 'acme', options: {} }] : []) } as never),
+        } as never,
+        now: () => NOW,
+        logger: { ...createLogger(() => undefined), error: (event: string) => void logged.push(event) },
+        publicUrl: null,
+      });
+      mw(Object.assign(new EventEmitter(), { method: 'GET', url: '/public/v1/acme/feed.rss?secret=1', headers: {}, socket: { remoteAddress: '203.0.113.9' } }) as never, res as never, () => undefined);
+      await ended;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(status).toBe(500);
+      expect(logged).toContain('public.rss_failed');
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+});

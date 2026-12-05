@@ -98,20 +98,27 @@ export function edgeMiddleware(deps: EdgeDeps): (request: EdgeRequest, response:
       return;
     }
     const now = deps.now();
-    deps.snapshots.get(reader, params.data.page, now).finally(release).then(
-      (snap) => {
+    deps.snapshots
+      .get(reader, params.data.page, now)
+      .finally(release)
+      .then((snap) => {
         const link = deps.publicUrl === null ? null : `${deps.publicUrl}/${snap.page.slug}`;
         const body = renderRss({ title: snap.page.name, link, incidents: buildIncidents(snap.page, snap.rows, deps.params) }, now);
         response.statusCode = 200;
         response.setHeader('content-type', 'application/rss+xml; charset=utf-8');
         response.setHeader('content-length', String(Buffer.byteLength(body)));
         response.end(method === 'HEAD' ? undefined : body);
-      },
-      (error: unknown) => {
+      })
+      // One handler for a failed read and for a failure while answering: nothing may become an unhandled rejection. The error is
+      // logged by the redacting logger, never with the request (its URL).
+      .catch((error: unknown) => {
         const mapped = mapError(error);
         if (mapped.logged) deps.logger.error('public.rss_failed', error);
-        sendError(response, mapped);
-      },
-    );
+        try {
+          sendError(response, mapped);
+        } catch (failure) {
+          deps.logger.error('public.rss_answer_failed', failure);
+        }
+      });
   };
 }

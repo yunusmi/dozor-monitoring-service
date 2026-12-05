@@ -73,6 +73,8 @@ const EXPECTED: Record<Action, readonly Role[]> = {
   'incidents.create': ['owner', 'admin', 'engineer'],
   'maintenance.manage': ['owner', 'admin', 'engineer'],
   'checks.test': ['owner', 'admin', 'engineer'],
+  // Q-39 16: every member may leave.
+  'org.leave': ['owner', 'admin', 'engineer', 'viewer'],
 };
 
 test('role x action matrix matches BUSINESS_LOGIC 1 and Q-34', () => {
@@ -128,11 +130,12 @@ const COMPANY_WIDE: readonly Action[] = [
 ];
 const SHOWN: readonly Action[] = ['policies.view', 'schedules.view', 'status_page.view', 'slo.view', 'maintenance.view', 'analytics.view'];
 const OBJECTS: readonly Action[] = ['services.view', 'checks.view', 'incidents.view'];
+const SELF: readonly Action[] = ['org.leave'];
 
 test('C1: company-wide actions are denied to every limited subject, whatever the context says', () => {
-  assert.deepEqual([...IN_ENVIRONMENTS, ...COMPANY_WIDE, ...SHOWN, ...OBJECTS].sort(), [...ACTIONS].sort());
+  assert.deepEqual([...IN_ENVIRONMENTS, ...COMPANY_WIDE, ...SHOWN, ...OBJECTS, ...SELF].sort(), [...ACTIONS].sort());
   const groups: [ActionReach, readonly Action[]][] = [
-    ['environments', IN_ENVIRONMENTS], ['company', COMPANY_WIDE], ['shown', SHOWN], ['objects', OBJECTS],
+    ['environments', IN_ENVIRONMENTS], ['company', COMPANY_WIDE], ['shown', SHOWN], ['objects', OBJECTS], ['self', SELF],
   ];
   for (const [reach, actions] of groups) for (const action of actions) assert.equal(actionReach(action), reach, action);
   for (const unknown of ['', 'views', 'constructor', 'audit', 'secrets.view', 'members.view']) assert.equal(actionReach(unknown), null, unknown);
@@ -858,7 +861,7 @@ test('B1: the other inputs where a missing value must not widen: scopes, members
   }
   // A context that was not filled in.
   for (const ctx of [undefined, {}, { envIds: undefined, companyEnvIds: undefined }, { envIds: null, companyEnvIds: null }] as unknown as { envIds?: string[] }[]) {
-    for (const action of ACTIONS) assert.equal(can(limited('admin', ['dev']), action, ctx), false, action);
+    for (const action of ACTIONS) assert.equal(can(limited('admin', ['dev']), action, ctx), SELF.includes(action), action);
   }
   // Times and flags of a token and an invite.
   for (const expiresAt of [undefined, '', 0, false, NaN] as unknown as number[]) {
@@ -1044,6 +1047,19 @@ test('T5: shared answers and lists cannot be changed by whoever gets them', () =
   assert.throws(() => (none.envIds as string[]).push('prod'), TypeError);
   assert.throws(() => (rights.scopes as string[]).push('services:write'), TypeError);
   assert.deepEqual(objectView(all('ghost'), service(['dev']), COMPANY), HIDDEN);
+});
+
+test('Q-39 16: org.leave is the own membership: every valid scope may, limited, empty or gone; malformed scopes and limited owners may not', () => {
+  for (const role of ['admin', 'engineer', 'viewer']) {
+    for (const scope of [null, ['dev'], ['gone'], []]) {
+      for (const ctx of [{}, envs('prod'), { envIds: 'all' as const }, { companyEnvIds: [] }]) assert.equal(can({ role, envScope: scope }, 'org.leave', ctx), true, `${role} ${JSON.stringify(scope)}`);
+    }
+  }
+  assert.equal(can(all('owner'), 'org.leave'), true);
+  assert.equal(can(limited('owner', ['dev']), 'org.leave'), false);
+  for (const envScope of [undefined, '', 'all', {}, [''], [1]] as unknown as EnvScope[]) assert.equal(can({ role: 'viewer', envScope }, 'org.leave'), false);
+  for (const role of ['', 'ghost', null] as unknown as string[]) assert.equal(can({ role, envScope: null }, 'org.leave'), false);
+  assert.equal(actionReach('org.leave'), 'self');
 });
 
 test('a limited member never gets org-level actions', () => {

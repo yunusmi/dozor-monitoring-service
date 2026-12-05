@@ -4,7 +4,6 @@
 import { canChange, type ChangedObject, type ObjectChange, type ObjectView, objectView, tokenCanChange } from '@dozor/core/config';
 import { ApiError, type RequestContext } from '../../app/index.ts';
 import { loadTokenAccess } from '../tokens/access.ts';
-import type { StoredService } from '../services/store.ts';
 import type { Tenant } from './store.ts';
 
 const TOKEN_SCOPE = 'checks:write';
@@ -14,7 +13,7 @@ export const serviceNotFound = (): ApiError => new ApiError('not_found', 'no suc
 const scopeDenied = (): ApiError => new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
 
 /** The environments of a service as core sees them: every row of service_envs, also a switched off one. Never null. */
-export const serviceEnvIdsOf = (service: StoredService): string[] => service.envs.map((env) => env.envId);
+export const serviceEnvIdsOf = (service: { readonly envs: readonly { readonly envId: string }[] }): string[] => service.envs.map((env) => env.envId);
 
 /**
  * A check as core takes it. Environments that no longer exist or are archived (Q-65) grant nothing and are left out of both lists

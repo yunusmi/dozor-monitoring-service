@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { type Dialer, type DnsQuery, systemClock } from '@dozor/checkers/cloud';
 import { parseKeyring } from '@dozor/crypto/keyring';
+import { insertResults, type NewResult } from '@dozor/database/models/ops';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
@@ -494,6 +495,147 @@ describe('GET /checks/not-running (Q-62)', () => {
     expect(limited.find((c) => c.id === agentCheck)).toMatchObject({ reason: 'agent_offline' });
     expect(limited.some((c) => c.id === prodAgentCheck)).toBe(false);
     expect(items.find((c) => c.id === prodAgentCheck)).toMatchObject({ reason: 'agent_offline' });
+  });
+  it('many services at once: each one gets its reason, and a service without any environment row counts as no environments', async () => {
+    const names = ['nr-a', 'nr-b', 'nr-c'];
+    const ids: string[] = [];
+    for (const name of names) ids.push(await newService(name, name === 'nr-c' ? [] : [{ env_id: a.envId, base_url: null, enabled: name === 'nr-a' }]));
+    const checks: string[] = [];
+    for (const svcId of ids) checks.push((await call(`/services/${svcId}/checks`, { method: 'POST', body: { kind: 'tcp', config: { host: 'many.example.com', port: 1 }, run_from: ['fra'], min_locations: 1 } })).body['id'] as string);
+    const body = (await call('/checks/not-running')).body as { items: { id: string; reason: string; service_id: string; service_name: string; kind: string }[]; truncated: boolean };
+    expect(body.truncated).toBe(false);
+    expect(body.items.some((c) => c.id === checks[0])).toBe(false);
+    expect(body.items.find((c) => c.id === checks[1])).toMatchObject({ reason: 'no_environments', service_name: 'nr-b', service_id: ids[1], kind: 'tcp' });
+    expect(body.items.find((c) => c.id === checks[2])).toMatchObject({ reason: 'no_environments', service_name: 'nr-c' });
+    // A viewer reads it as any list.
+    expect(((await call('/checks/not-running', { user: viewer })).body['items'] as { id: string }[]).some((c) => c.id === checks[1])).toBe(true);
+  });
+});
+
+describe('GET /checks/{id}/results (environment filtering)', () => {
+  type Point = { time: string; env_id: string; location: string; ok: boolean; outcome: string; latency_ms: number | null; total?: number; failed?: number; p95_latency_ms?: number | null; avg_latency_ms?: number | null };
+  type Page = { step: string | null; next_cursor: string | null; points: Point[] };
+  let svc: string;
+  let both: string;
+  let prodOnly: string;
+  const T0 = Date.now() - 30 * 60_000;
+  const row = (checkId: string, envId: string, minute: number, outcome: NewResult['outcome'], latencyMs: number | null): NewResult => ({
+    time: new Date(T0 + minute * 60_000), checkId, envId, location: 'fra', roundAt: null, outcome, latencyMs, status: outcome === 'ok' ? 200 : null, error: outcome === 'fail' ? 'timeout' : null, payload: null,
+  });
+  const results = async (id: string, query = '', user: Person = owner): Promise<{ status: number; body: Page & { error?: { code: string; field?: string } } }> => {
+    const answer = await call(`/checks/${id}/results${query}`, { user });
+    return { status: answer.status, body: answer.body as unknown as Page & { error?: { code: string; field?: string } } };
+  };
+
+  beforeAll(async () => {
+    svc = await newService('results', [{ env_id: a.envId, base_url: null, enabled: true }, { env_id: devEnv, base_url: null, enabled: true }]);
+    const tcp = async (extra: Record<string, unknown>): Promise<string> =>
+      (await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'tcp', config: { host: 'res.example.com', port: 1 }, run_from: ['fra'], min_locations: 1, ...extra } })).body['id'] as string;
+    both = await tcp({});
+    prodOnly = await tcp({ env_ids: [a.envId] });
+    await db.tenant(a.orgId, ({ query, orgId }) =>
+      insertResults(query, orgId, [
+        row(both, a.envId, 0, 'ok', 100),
+        row(both, a.envId, 1, 'ok', 300),
+        row(both, devEnv, 2, 'fail', null),
+        row(both, devEnv, 3, 'ok', 200),
+        row(both, a.envId, 4, 'no_data', null),
+        row(prodOnly, a.envId, 5, 'ok', 50),
+        row(prodOnly, devEnv, 6, 'ok', 60), // a result of an environment the check no longer lists: never shown
+      ]),
+    );
+  });
+
+  it('raw points newest first, with the outcome; env narrows; an environment outside the caller scope gives nothing', async () => {
+    const all = await results(both);
+    expect(all.status, JSON.stringify(all.body)).toBe(200);
+    expect(all.body.step).toBeNull();
+    expect(all.body.next_cursor).toBeNull();
+    expect(all.body.points.map((p) => [p.env_id, p.outcome, p.ok])).toEqual([
+      [a.envId, 'no_data', false],
+      [devEnv, 'ok', true],
+      [devEnv, 'fail', false],
+      [a.envId, 'ok', true],
+      [a.envId, 'ok', true],
+    ]);
+    expect(all.body.points[2]).toMatchObject({ latency_ms: null, location: 'fra' });
+    expect((await results(both, `?env=${devEnv}`)).body.points.map((p) => p.env_id)).toEqual([devEnv, devEnv]);
+    expect((await results(both, `?env=${a.envId.toUpperCase()}`)).body.points).toHaveLength(3);
+    expect((await results(both, `?env=${randomUUID()}`)).body.points).toEqual([]);
+    // A viewer of every environment sees all; a dev-only member only dev, and nothing when it asks for prod.
+    expect((await results(both, '', viewer)).body.points).toHaveLength(5);
+    expect((await results(both, '', devOnly)).body.points.map((p) => p.env_id)).toEqual([devEnv, devEnv]);
+    expect((await results(both, `?env=${a.envId}`, devOnly)).body.points).toEqual([]);
+  });
+
+  it('a check only shows the environments it has: a result of another one stays hidden; a check outside the scope is a 404', async () => {
+    expect((await results(prodOnly)).body.points.map((p) => p.env_id)).toEqual([a.envId]);
+    expect((await results(prodOnly, `?env=${devEnv}`)).body.points).toEqual([]);
+    expect((await results(prodOnly, '', devOnly)).status).toBe(404);
+    expect((await results(randomUUID())).body.error?.code).toBe('not_found');
+  });
+
+  it('an archived environment grants nothing, and gives its data back when restored', async () => {
+    const archive = (archivedAt: Date | null) => db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt }, { where: { id: devEnv }, transaction }));
+    await archive(new Date());
+    try {
+      expect((await results(both)).body.points.map((p) => p.env_id)).toEqual([a.envId, a.envId, a.envId]);
+      expect((await results(both, `?env=${devEnv}`)).body.points).toEqual([]);
+      expect((await results(both, '', devOnly)).body.error?.code).toBe('env_scope_denied'); // nothing of its scope is left
+    } finally {
+      await archive(null);
+    }
+    expect((await results(both)).body.points).toHaveLength(5);
+  });
+
+  it('keyset pages: every point once, in order, whatever the page size', async () => {
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const page: { status: number; body: Page } = await results(both, `?limit=2${cursor === null ? '' : `&cursor=${cursor}`}`);
+      expect(page.status).toBe(200);
+      seen.push(...page.body.points.map((p) => `${p.time}|${p.env_id}`));
+      cursor = page.body.next_cursor;
+      pages += 1;
+    } while (cursor !== null && pages < 10);
+    expect(pages).toBe(3);
+    expect(new Set(seen).size).toBe(5);
+    expect([...seen].sort().reverse()).toEqual(seen);
+  });
+
+  it('aggregates add up the environments in view: counts, average, p95 of hours; the minute has no p95', async () => {
+    const hours = await results(both, '?step=1h');
+    expect(hours.status, JSON.stringify(hours.body)).toBe(200);
+    expect(hours.body.step).toBe('1h');
+    const sum = (points: Point[], key: 'total' | 'failed'): number => points.reduce((n, p) => n + (p[key] ?? 0), 0);
+    expect(sum(hours.body.points, 'total')).toBe(5);
+    expect(sum(hours.body.points, 'failed')).toBe(1);
+    const dev = await results(both, `?step=1h&env=${devEnv}`);
+    expect([sum(dev.body.points, 'total'), sum(dev.body.points, 'failed')]).toEqual([2, 1]);
+    expect(dev.body.points[0]).toMatchObject({ avg_latency_ms: 200 });
+    expect(dev.body.points.some((p) => typeof p.p95_latency_ms === 'number')).toBe(true);
+    const limited = await results(both, '?step=1h', devOnly);
+    expect(sum(limited.body.points, 'total')).toBe(2);
+    const minutes = await results(both, '?step=1m');
+    expect(minutes.body.step).toBe('1m');
+    expect(sum(minutes.body.points, 'total')).toBe(5);
+    expect(minutes.body.points.every((p) => p.p95_latency_ms === null)).toBe(true);
+    expect((await results(both, '?step=1d')).body.points.reduce((n, p) => n + (p.total ?? 0), 0)).toBe(5);
+    const first = await results(both, '?step=1m&limit=2');
+    expect(first.body.points).toHaveLength(2);
+    expect(first.body.next_cursor).not.toBeNull();
+    const second = await results(both, `?step=1m&limit=2&cursor=${first.body.next_cursor ?? ''}`);
+    expect(Date.parse(second.body.points[0]?.time ?? '')).toBeLessThan(Date.parse(first.body.points[1]?.time ?? ''));
+  });
+
+  it('refuses a window that is empty or too long, a step or cursor that is not valid; a time window narrows', async () => {
+    expect((await results(both, `?from=${new Date(T0 + 3_600_000).toISOString()}&to=${new Date(T0).toISOString()}`)).body.error).toMatchObject({ code: 'validation_failed', field: 'query.from' });
+    expect((await results(both, `?from=${new Date(T0 - 40 * 24 * 3_600_000).toISOString()}`)).body.error?.code).toBe('validation_failed');
+    expect((await results(both, '?step=5m')).status).toBe(400);
+    expect((await results(both, '?cursor=garbage')).body.error).toMatchObject({ code: 'validation_failed', field: 'query.cursor' });
+    const narrow = await results(both, `?from=${new Date(T0 + 2 * 60_000).toISOString()}&to=${new Date(T0 + 4 * 60_000).toISOString()}`);
+    expect(narrow.body.points.map((p) => p.outcome)).toEqual(['ok', 'fail']);
   });
 });
 

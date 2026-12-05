@@ -277,6 +277,12 @@ actor FakeDozorSource: DozorSource {
     }
 
     func escalateIncident(id: String, idempotencyKey: String) async throws -> Incident {
+        return try await escalateIncident(id: id, expectLevel: nil, idempotencyKey: idempotencyKey)
+    }
+
+    /// Escalate with the T-232 guard: `expectLevel` is the level the caller saw; if it differs from the current one the
+    /// current incident is returned unchanged (HTTP 200 on the real server).
+    func escalateIncident(id: String, expectLevel: Int?, idempotencyKey: String) async throws -> Incident {
         keys.append(idempotencyKey)
         try await begin("escalateIncident")
         if let done: Incident = replies[idempotencyKey] { return done }
@@ -284,7 +290,13 @@ actor FakeDozorSource: DozorSource {
         var item: Incident = incidents[position]
         // Q-40: an acknowledged incident can still be escalated by hand; a resolved one cannot.
         guard item.status != .resolved else { throw fail(409, "conflict") }
+        // T-232: a stale level answers with the current incident and changes nothing.
+        if let seen: Int = expectLevel, seen != item.escalationLevel {
+            replies[idempotencyKey] = item
+            return item
+        }
         item.escalated = true
+        item.escalationLevel += 1
         if item.status == .triggered { item.escalateAt = now().addingTimeInterval(5 * 60) }
         _ = record("escalated", for: id)
         incidents[position] = item

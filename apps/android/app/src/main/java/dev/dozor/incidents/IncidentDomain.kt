@@ -18,6 +18,11 @@ data class Incident(
     val resolvedAtMillis: Long?,
     val escalated: Boolean,
     val escalateAtMillis: Long?,
+    /** Policy level reached; the escalate call sends it as `expect_level`. */
+    val escalationLevel: Int = 0,
+    /** Opened by hand, not by a failing check. */
+    val manual: Boolean = false,
+    val hasPostmortem: Boolean = false,
 ) {
     val isOpen: Boolean get() = status != IncidentStatus.RESOLVED
 }
@@ -42,6 +47,9 @@ fun ApiIncident.toDomain() = Incident(
     resolvedAtMillis = Iso.parseMillis(resolvedAt),
     escalated = escalated,
     escalateAtMillis = Iso.parseMillis(escalateAt),
+    escalationLevel = escalationLevel,
+    manual = manual,
+    hasPostmortem = hasPostmortem,
 )
 
 fun ApiIncidentEvent.toEntry() = TimelineEntry(

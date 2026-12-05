@@ -23,7 +23,8 @@ class IncidentMappingTest {
         {"id":"11111111-1111-4111-8111-111111111111","number":147,"env_id":"e","root_check_id":null,"root_service_id":null,
          "severity":"critical","status":"triggered","title":"gateway 503","started_at":"2026-12-03T10:00:00Z",
          "acked_at":null,"acked_by":null,"resolved_at":null,"escalated":false,"last_notified_at":null,"policy_id":null,
-         "escalate_at":"2026-12-03T10:04:12+00:00","ai_summary":null,"future_field":1}
+         "escalate_at":"2026-12-03T10:04:12+00:00","escalation_level":2,"manual":true,"has_postmortem":true,
+         "ai_summary":null,"future_field":1}
     """.trimIndent()
 
     private fun source(t: FakeTransport) =
@@ -41,6 +42,26 @@ class IncidentMappingTest {
         assertEquals(Iso.parseMillis("2026-12-03T10:00:00Z"), i.startedAtMillis)
         assertEquals(252_000L, i.escalateAtMillis!! - i.startedAtMillis!!)
         assertTrue(i.isOpen)
+        assertEquals(2, i.escalationLevel)
+        assertTrue(i.manual)
+        assertTrue(i.hasPostmortem)
+    }
+
+    @Test
+    fun anIncidentWithoutTheNewFieldsGetsDefaults() {
+        val old = incidentJson
+            .replace("\"escalation_level\":2,", "").replace("\"manual\":true,", "").replace("\"has_postmortem\":true,", "")
+        val i = ApiJson.instance.decodeFromString(ApiIncident.serializer(), old).toDomain()
+        assertEquals(0, i.escalationLevel)
+        assertFalse(i.manual)
+        assertFalse(i.hasPostmortem)
+    }
+
+    @Test
+    fun escalateWithALevelSendsExpectLevel() = runBlocking {
+        val t = FakeTransport { reply(200, incidentJson) }
+        source(t).send(action("k-e", "inc-9", IncidentAction.ESCALATE, expectLevel = 2))
+        assertEquals("""{"expect_level":2}""", t.requests.single().body)
     }
 
     @Test

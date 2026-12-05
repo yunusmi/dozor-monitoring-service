@@ -19,6 +19,9 @@ private let incidentJSON: String = """
   "last_notified_at": "2026-12-01T10:00:05.123456789Z",
   "policy_id": null,
   "escalate_at": "2026-12-01T10:05:00.5Z",
+  "escalation_level": 2,
+  "manual": true,
+  "has_postmortem": true,
   "ai_summary": {"anything": [1, 2, 3]},
   "field_from_the_future": true
 }
@@ -48,6 +51,40 @@ final class IncidentMappingTests: XCTestCase {
         XCTAssertEqual(incident.startedAt, Date(timeIntervalSince1970: 1_796_108_400)) // 2026-12-01T07:00:00Z
         XCTAssertNotNil(incident.lastNotifiedAt, "9 fraction digits are accepted")
         XCTAssertEqual(try XCTUnwrap(incident.escalateAt).timeIntervalSince1970, 1_796_119_500.5, accuracy: 0.001)
+        XCTAssertEqual(incident.escalationLevel, 2)
+        XCTAssertTrue(incident.manual)
+        XCTAssertTrue(incident.hasPostmortem)
+    }
+
+    func testIncidentWithoutTheT232FieldsDecodesWithDefaults() throws {
+        let edited: String = incidentJSON
+            .replacingOccurrences(of: "\"escalation_level\": 2,", with: "")
+            .replacingOccurrences(of: "\"manual\": true,", with: "")
+            .replacingOccurrences(of: "\"has_postmortem\": true,", with: "")
+        let incident: Incident = try JSONDecoder().decode(Incident.self, from: data(edited))
+        XCTAssertEqual(incident.escalationLevel, 0)
+        XCTAssertFalse(incident.manual)
+        XCTAssertFalse(incident.hasPostmortem)
+    }
+
+    func testEscalateRequestEncodesExpectLevelInSnakeCase() throws {
+        let body: Data = try JSONEncoder().encode(EscalateRequest(expectLevel: 3))
+        let sent: [String: Int]? = try JSONDecoder().decode([String: Int].self, from: body)
+        XCTAssertEqual(sent, ["expect_level": 3])
+    }
+
+    func testFakeEscalateWithAStaleLevelReturnsTheCurrentIncidentUnchanged() async throws {
+        let source: FakeDozorSource = FakeDozorSource()
+        let id: String = FakeDozorSource.criticalIncidentID
+        let first: Incident = try await source.escalateIncident(id: id, expectLevel: 0, idempotencyKey: "k1")
+        XCTAssertEqual(first.escalationLevel, 1)
+        // A retry with a new key and the level it saw before: nothing moves.
+        let stale: Incident = try await source.escalateIncident(id: id, expectLevel: 0, idempotencyKey: "k2")
+        XCTAssertEqual(stale.escalationLevel, 1)
+        let fresh: Incident = try await source.escalateIncident(id: id, expectLevel: 1, idempotencyKey: "k3")
+        XCTAssertEqual(fresh.escalationLevel, 2)
+        let blind: Incident = try await source.escalateIncident(id: id, idempotencyKey: "k4")
+        XCTAssertEqual(blind.escalationLevel, 3, "no expect_level: the endpoint behaves as before")
     }
 
     func testUnknownSeverityAndStatusFallBackInsteadOfFailing() throws {

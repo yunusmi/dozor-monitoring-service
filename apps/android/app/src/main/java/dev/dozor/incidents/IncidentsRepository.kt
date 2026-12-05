@@ -89,12 +89,12 @@ class IncidentsRepository(
      * Actions of one incident run one at a time, so the "does it have queued actions" check and the send or enqueue that follows
      * cannot interleave with another action of the same incident (online FIFO).
      */
-    suspend fun perform(kind: IncidentAction, incidentId: String, minutes: Int? = null, text: String? = null): ActionOutcome =
+    suspend fun perform(kind: IncidentAction, incidentId: String, minutes: Int? = null, text: String? = null, expectLevel: Int? = null): ActionOutcome =
         scope.async {
-            incidentLocks.getOrPut(incidentId) { Mutex() }.withLock { performNow(kind, incidentId, minutes, text) }
+            incidentLocks.getOrPut(incidentId) { Mutex() }.withLock { performNow(kind, incidentId, minutes, text, expectLevel) }
         }.await()
 
-    private suspend fun performNow(kind: IncidentAction, incidentId: String, minutes: Int?, text: String?): ActionOutcome {
+    private suspend fun performNow(kind: IncidentAction, incidentId: String, minutes: Int?, text: String?, expectLevel: Int?): ActionOutcome {
         val note = text?.trim()
         if (kind == IncidentAction.NOTE && (note.isNullOrEmpty() || note.length > HttpIncidentsSource.MAX_NOTE_LENGTH)) {
             return ActionOutcome.Rejected(ApiErrorCode.VALIDATION_FAILED)
@@ -108,6 +108,7 @@ class IncidentsRepository(
             kind = kind,
             minutes = if (kind == IncidentAction.SNOOZE) minutes else null,
             text = if (kind == IncidentAction.NOTE) note else null,
+            expectLevel = if (kind == IncidentAction.ESCALATE) expectLevel else null,
             createdAtMillis = clock(),
         )
         // The session this action belongs to. If the user signs out (or another account signs in) while it is on the wire, a

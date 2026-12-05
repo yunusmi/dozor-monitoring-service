@@ -8281,7 +8281,7 @@
         "apps/web/src/features/postmortem/postmortem.test.tsx",
         "apps/web/src/features/postmortem/present.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "additive contract change with reviewed endpoint-table rows",
         "the API passes expect_level to manualEscalate",
@@ -8291,8 +8291,10 @@
         "from T-237: Incident carries has_postmortem so the web needs no extra GET per incident page",
         "old Incident fixtures in contracts tests and the web fakes carry the new fields so contracts tests and web tsc stay green (web behaviour changes are T-288, mobile T-289)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 788ffd2; contracts 275, api unit 801, api tsc only the known copy.ts(131), eslint 0, incidents integration 29 passed, web tsc 0, web incidents+postmortem 119, check-diff OK 13 files"
+      ],
+      "review": "independent reviewer ACCEPT (MAX_ESCALATION_LEVEL removed after review)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

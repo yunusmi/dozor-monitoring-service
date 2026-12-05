@@ -10054,7 +10054,7 @@
         "apps/api/src/modules/status/README.md",
         "apps/api/src/modules/status/domain.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no DNS look-up while a transaction or row lock is held",
         "cooldown and gate semantics unchanged",

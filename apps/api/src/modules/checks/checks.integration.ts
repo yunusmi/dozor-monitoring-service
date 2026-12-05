@@ -47,8 +47,11 @@ const dialer: Dialer = {
     return Promise.reject(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }));
   },
 };
+/** Hooks by name, run when the probe asks for that name (T-202: the test looks at the database while the probe runs). */
+const dnsHooks = new Map<string, () => Promise<void>>();
 const dns = {
-  query: (q: DnsQuery): Promise<readonly string[]> => {
+  query: async (q: DnsQuery): Promise<readonly string[]> => {
+    await dnsHooks.get(q.name)?.();
     const answer = q.type === 'A' ? DNS[q.name] : undefined;
     return answer === undefined ? Promise.reject(Object.assign(new Error('nx'), { code: 'ENOTFOUND' })) : Promise.resolve(answer);
   },
@@ -319,6 +322,77 @@ describe('POST /checks/test', () => {
     const diff = JSON.stringify(row?.diff);
     expect(diff).not.toContain(VALUE);
     expect(diff).not.toContain('quiet.example.com');
+  });
+
+  it('T-202, the real route: the audit entry is committed and no connection of the request is in use while the probe runs', async () => {
+    expect((await call('/secrets', { method: 'POST', body: { name: 'pg-order', type: 'password', values: [{ env_id: null, value: 'order-value-1' }] } })).status).toBe(201);
+    const seen: { audited: number; busy: number; memberLocked: boolean }[] = [];
+    const failures: string[] = [];
+    // A hook that throws looks like a name that does not exist to the probe: its failure is kept for the assertion below.
+    const look = async (): Promise<void> => {
+      const audited = await db.tenant(a.orgId, async ({ models, transaction }) =>
+        (await models.AuditLog.findAll({ where: { action: 'checks.test' }, transaction })).filter((row) => JSON.stringify(row.diff).includes('pg-order')).length,
+      );
+      // Every connection of the pool at once (appDatabase: poolMax 8, shared with the API): each transaction waits until all have
+      // started. Were the request of the probe still holding one, the last could not start and the barrier would not complete.
+      const POOL = 8;
+      let arrived = 0;
+      let all: () => void = () => undefined;
+      const barrier = new Promise<void>((resolve) => (all = resolve));
+      const busy = await Promise.race([
+        Promise.all(
+          Array.from({ length: POOL }, () =>
+            db.tenant(a.orgId, async ({ models, transaction }) => {
+              await models.Environment.count({ transaction });
+              arrived += 1;
+              if (arrived === POOL) all();
+              await barrier;
+            }),
+          ),
+        ).then(() => 0),
+        new Promise<number>((resolve) => setTimeout(() => resolve(POOL - arrived), 5_000)),
+      ]);
+      all();
+      // Step 1 read the membership FOR SHARE: were its transaction still open, the row would be locked.
+      const free = await db.tenant(a.orgId, ({ models, transaction }) =>
+        models.Membership.findOne({ where: { userId: owner.userId }, lock: transaction.LOCK.UPDATE, skipLocked: true, transaction }),
+      );
+      seen.push({ audited, busy, memberLocked: free === null });
+    };
+    dnsHooks.set('order.example.com', () => look().catch((error: unknown) => void failures.push(error instanceof Error ? error.message : String(error))));
+    const body = {
+      kind: 'postgres',
+      config: { host: 'order.example.com', port: 5432, db: 'app', user: 'app', password: { secret: 'pg-order' }, ssl: true, reject_unauthorized: true },
+      env_id: a.envId,
+      run_from: 'fra',
+    };
+    const answer = await call('/checks/test', { method: 'POST', body });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(answer.body).toMatchObject({ ok: false, error: 'ENOTFOUND' });
+    expect(failures).toEqual([]);
+    expect(seen).toEqual([{ audited: 1, busy: 0, memberLocked: false }]);
+    dnsHooks.delete('order.example.com');
+  });
+
+  it('T-202: a member removed or demoted while the probe runs gets 404 or 403, not the answer', async () => {
+    const leaving = await createPerson(db);
+    const demoted = await createPerson(db);
+    await addMember(db, a, leaving, 'engineer');
+    await addMember(db, a, demoted, 'engineer');
+    dnsHooks.set('leaving.example.com', async () => {
+      await db.tenant(a.orgId, ({ models, transaction }) => models.Membership.destroy({ where: { userId: leaving.userId }, transaction }));
+    });
+    dnsHooks.set('demoted.example.com', async () => {
+      await db.tenant(a.orgId, ({ models, transaction }) => models.Membership.update({ role: 'viewer' }, { where: { userId: demoted.userId }, transaction }));
+    });
+    const tcp = (host: string) => ({ kind: 'tcp', config: { host, port: 443 }, env_id: a.envId, run_from: 'fra' });
+    const gone = await call('/checks/test', { method: 'POST', user: leaving, body: tcp('leaving.example.com') });
+    expect(gone.status).toBe(404);
+    expect(gone.body.error?.code).toBe('not_found');
+    const lower = await call('/checks/test', { method: 'POST', user: demoted, body: tcp('demoted.example.com') });
+    expect(lower.status).toBe(403);
+    expect(lower.body.error?.code).toBe('forbidden');
+    dnsHooks.clear();
   });
 
   it('the gate: one run per caller, two per process; the rest is refused at once with 429 and Retry-After', async () => {

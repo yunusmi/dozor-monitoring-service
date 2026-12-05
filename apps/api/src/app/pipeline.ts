@@ -12,7 +12,8 @@
 //      and the key, and drops the callbacks.
 // A handler that returns `detached(...)` (probe-steps.ts, T-202) takes a slot of its probe caps last in step 5 (a refusal rolls back);
 // after the COMMIT and the callbacks its probe runs with no transaction, then a second short transaction of the same company settles
-// it: the answer is checked against the contract and the Idempotency-Key completed there. A route without a company scope cannot.
+// it: the rights of the caller are read again first (#recheck), then the answer is checked against the contract and the
+// Idempotency-Key completed there. A route without a company scope cannot.
 // The answer leaves as a web `Response`: Nest sends its status and headers as they are (they win over @HttpCode), so a `Reply` with
 // another status of the descriptor, and the replay of a stored answer, keep their own status.
 import type { IncomingMessage } from 'node:http';
@@ -285,8 +286,14 @@ export class RequestPipeline implements NestInterceptor {
   /** Step 3 of a detached probe: a second short transaction of the company (or none), the answer checked, the key completed. */
   async #settle(route: RouteDefinition, finish: Finish, probe: Detached, carry: Carry): Promise<Outcome> {
     const { endpoint } = route;
-    if (probe.settleIn === 'none') return toOutcome(endpoint, await finish(null));
-    return this.database.tenant(carry.orgId, carry.person !== null ? { userId: carry.person } : {}, async (scope) => {
+    const options = carry.person !== null ? { userId: carry.person } : {};
+    if (probe.settleIn === 'none') {
+      // Nothing is written, but the answer goes only to a caller who still may have it: a short transaction for the check alone.
+      await this.database.tenant(carry.orgId, options, (scope) => this.#recheck(scope, route, carry.principal));
+      return toOutcome(endpoint, await finish(null));
+    }
+    return this.database.tenant(carry.orgId, options, async (scope) => {
+      await this.#recheck(scope, route, carry.principal);
       const audit = new AuditRecorder(endpoint.id, actorOf(carry.principal), scope);
       const outcome = toOutcome(endpoint, await finish({ tenant: scope, audit, now: this.clock() }));
       if (carry.key !== undefined && carry.hash !== null) {
@@ -296,6 +303,30 @@ export class RequestPipeline implements NestInterceptor {
       }
       return outcome;
     });
+  }
+
+  /**
+   * Step 3 of a detached probe begins with the rights of the caller read again, as step 1 read them: a member removed while the probe
+   * ran is `not_found` (the company is gone for them), a member whose role or environments no longer allow the action is refused like
+   * in step 1, a token is read again by its authenticator. The checks of objects (canChange of a check, a domain row) are the
+   * handler's: its settle reads its row again. Nothing is written when this throws.
+   */
+  async #recheck(tenant: TenantScope<ApiModels>, route: RouteDefinition, principal: Principal): Promise<void> {
+    const { endpoint, action } = route;
+    const now = principal.kind === 'token' ? await this.#rereadToken(tenant, principal, endpoint) : principal;
+    const person = personOf(now);
+    let member: Member | null = null;
+    if (person !== null) {
+      const stored = await loadMember(tenant, person, lockOf(endpoint));
+      if (stored === null) throw notFound();
+      member = { userId: stored.userId, role: stored.role, envScope: stored.envScope };
+    }
+    if (action === null) return;
+    if (member !== null) {
+      checkMember(member, action, needsCompanyEnvs(member, action) ? await companyEnvIdsOf(tenant) : undefined);
+    } else if (now.kind === 'token') {
+      if (now.envScope !== null && actionReach(action) === 'company') throw new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
+    } else throw new ApiError('forbidden', 'not allowed');
   }
 
   /**

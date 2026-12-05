@@ -1,6 +1,7 @@
 // T-202 against the real database of a slot: network probes run outside the transaction of their request (app/probe-steps.ts).
 // The API runs on a pool of TWO connections: while probes of two companies hang on a blackhole target, a third company is served;
-// a domain deleted during its look-up gets no outcome; the audit entry of an attempt stays when its probe fails. The checks probe path
+// a domain deleted during its look-up gets no outcome; the audit entry of an attempt stays when its probe fails; a caller demoted during
+// the look-up is refused in step 3 and nothing is written. The checks probe path
 // (checks/probe.ts `testProbe`) runs through a small controller of this test (the checks controller is not changed by T-202): its
 // audit entry is committed before the probe sends anything, and the per-company cap leaves a slot for another company.
 import 'reflect-metadata';
@@ -12,7 +13,7 @@ import { createAppDatabase, parseDatabaseUrl } from '@dozor/database/client';
 import { defineCoreModels } from '@dozor/database/models/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { url } from '../../../test/slots.ts';
-import { appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
+import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import { type ApiDatabase, type AuthRequest, type Authenticator, Ctx, type Principal, type RequestContext, Route } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
@@ -252,6 +253,24 @@ describe('probes outside the transaction (T-202)', () => {
     expect(await auditOf(b, id)).toEqual(['domains.create', 'domains.verify']);
     expect(await rowOf(b, id)).toEqual({ verifiedAt: null, lastCheckedAt: now });
     expect(probes.running(VERIFY_CAPS.name)).toBe(0);
+  });
+
+  it('an admin demoted while the look-up runs: 403 in step 3, the proof found is not written', async () => {
+    const admin = await createPerson(fixtures);
+    await addMember(fixtures, c, admin, 'admin');
+    const id = await create('demoted-admin.example.com', c);
+    let open: () => void = () => undefined;
+    verifier.modes.set('demoted-admin.example.com', { kind: 'wait', until: new Promise((resolve) => (open = resolve)) });
+    later(60);
+    const look = call(`/domains/${id}/verify`, c, { method: 'POST', user: admin });
+    await until(() => verifier.seen.includes('demoted-admin.example.com'));
+    await fixtures.tenant(c.orgId, ({ models, transaction }) => models.Membership.update({ role: 'viewer' }, { where: { userId: admin.userId }, transaction }));
+    open();
+    const answer = await look;
+    expect(answer.status).toBe(403);
+    expect(answer.body.error?.code).toBe('forbidden');
+    expect(await auditOf(c, id)).toEqual(['domains.create', 'domains.verify']);
+    expect((await rowOf(c, id))?.verifiedAt).toBeNull();
   });
 
   it('checks probe path: the checks.test audit entry is committed before the probe sends anything', async () => {

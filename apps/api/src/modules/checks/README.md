@@ -50,9 +50,13 @@ GET    /checks/not-running                   → {items[{id, kind, name, service
 - **Test (`probe.ts`).** From the cloud only (an agent location is 409 `invalid_state`; kafka, k8s, node are not run yet). Public
   addresses only; names resolved once and every answer checked; redirects re-checked by the checker; data checkers connect to the
   address `guardedDial` approved. A refused internal address and a name that does not exist give the same answer (`ENOTFOUND`).
-  The run holds the transaction of its request (until T-202), so `gate.ts` allows one run per caller and two per process and
-  refuses the rest at once (429 `rate_limited`, Retry-After), never queued; `timeout_ms` at most 10 s (Q-87, interim). A run that
-  uses secrets is audited (`checks.test`: kind, normalised target, environment, `references` = secret names; never values).
+  Since T-202 the run is in the steps of `app/probe-steps.ts`: the handler (step 1: rights, secrets read, audit entry) answers
+  `testProbe(...)`; the pipeline commits, runs the probe with no transaction or connection held under `TEST_PROBE_CAPS` (one per
+  caller, two per process, one per company: INTERIM, Q-87; the run's time-out plus 2 s), then reads the rights of the caller again
+  in a short transaction (a member removed meanwhile gets 404, nothing else) and answers. `gate.ts` (`TestRuns`) now bounds only
+  step 1 (one per caller, two per process). A refusal is 429 `rate_limited` with Retry-After at once, never queued; `timeout_ms`
+  at most 10 s (Q-87, interim). A run that uses secrets is audited (`checks.test`: kind, normalised target, environment,
+  `references` = secret names; never values), and that entry is committed before the probe sends anything.
 - **Order of a change.** canChange first (and the own environment list), then everything that reads the secrets it names: a caller
   who may not save the check learns nothing of their names or types.
 - **Not running (Q-62).** `no_environments` (no enabled, live environment of its service in its list), `agent_removed`,

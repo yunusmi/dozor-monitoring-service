@@ -95,7 +95,7 @@ export const TargetSchema = z.discriminatedUnion('type', [
 ]);
 export type Target = z.infer<typeof TargetSchema>;
 
-export const DELIVERY_CHANNELS = ['email', 'webhook'] as const;
+export const DELIVERY_CHANNELS = ['email', 'webhook', 'push'] as const;
 export type DeliveryChannel = (typeof DELIVERY_CHANNELS)[number];
 
 export const DeliverySchema = z.strictObject({

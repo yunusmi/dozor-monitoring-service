@@ -78,7 +78,7 @@ const config = {
   locations: [],
   scheduler: true,
   prefetch: 4,
-  notifier: { email: { mailer: {}, messageIdDomain: 'notify.example' }, webhook: null },
+  notifier: { email: { mailer: {}, messageIdDomain: 'notify.example' }, webhook: null, push: { apns: null, fcm: null } },
 } as unknown as WorkerConfig;
 
 function logger(): Logger & { readonly errors: string[] } {

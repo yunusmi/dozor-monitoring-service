@@ -7342,7 +7342,7 @@
         "apps/api/src/modules/checks/README.md",
         "apps/api/src/modules/checks/checks.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "no pooled connection or row lock is held while a probe runs",
         "a slow target cannot exhaust the pool",
@@ -7350,8 +7350,10 @@
         "the checks.test audit record is committed before the probe sends a secret (T-166 review round 2)",
         "test runs and domain probes get a per-company cap so two callers cannot keep the process cap busy for every company (T-166 review round 2)"
       ],
-      "evidence": [],
-      "review": "reviewer af52f3d38f179efcc: ACCEPT with minors; orchestrator asks to fix before merge: idempotency key stuck 24 h after a failed step 2/3 (regression), token recheck tests, slot check before decrypt, docs/comments, test hygiene",
+      "evidence": [
+        "merge d048b9d; api unit 800/800, tsc only the known services/copy.ts(131) from main, eslint 0, domains + checks integration 50/50 on dozor_t202/t202b (the blackhole pool test made deterministic in 787e9b1, 3 runs in a row green), check-diff OK 21 files"
+      ],
+      "review": "independent review: round 1 CHANGES_REQUESTED (idempotency key stuck for 24 h, probe cap placement), final ACCEPT; the flaky wall-clock bound replaced by an ordering assertion with injected caps",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

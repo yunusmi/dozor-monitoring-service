@@ -74,6 +74,18 @@ export function useIncidentDetail(source: IncidentsSource, id: string, enabled: 
   });
 }
 
+/** Whether the incident has a postmortem. 404 is the answer "none" (false), not an error; a failure leaves the link out (source.ts, item 12). */
+export function useHasPostmortem(source: IncidentsSource, id: string, enabled: boolean): boolean {
+  const scope = useIncidentScope();
+  const result = useQuery({
+    queryKey: queryKey(scope, 'incidents', 'postmortem', id),
+    queryFn: ({ signal }) => source.hasPostmortem(id, signal),
+    enabled,
+    retry: retryOnce,
+  });
+  return result.data === true;
+}
+
 /** The pages of events after the first (source.ts, item 6), kept apart from the polled first page. */
 export function useMoreEvents(source: IncidentsSource, detail: IncidentDetailRecord | undefined) {
   const [more, setMore] = useState<{ id: string; events: IncidentDetailRecord['events']; cursor: string | null } | null>(null);

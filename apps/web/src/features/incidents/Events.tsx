@@ -63,7 +63,10 @@ export function Events({ events, number, userId }: EventsProps) {
         };
       }
       case 'escalated': {
-        const level = num(d, 'level');
+        // the API writes `index`: the 0-based step of the plan that was notified (step 0 is the opening notification), so the level a person
+        // counts is index + 1 (core/incidents/escalation.ts: data { index, trigger, restart? })
+        const index = num(d, 'index');
+        const level = index === null ? null : index + 1;
         return { title: level === null ? t('evEscalated') : t('evEscalatedLevel', { level }), detail: join(str(d, 'recipient')), tone: 'key' };
       }
       case 'note':

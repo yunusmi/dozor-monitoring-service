@@ -147,6 +147,7 @@ async function prepare(query: Query, orgId: string, delivery: Delivery): Promise
       timeZone,
     };
   }
-  const template = delivery.event === 'round_invalid' ? null : await loadTemplate(query, orgId, delivery.event, 'email');
+  // the pages with a built-in text only never read a tenant template
+  const template = delivery.event === 'round_invalid' || delivery.event === 'escalation_invalid' ? null : await loadTemplate(query, orgId, delivery.event, 'email');
   return { status: 'send', to, texts: emailTexts(facts, template) };
 }

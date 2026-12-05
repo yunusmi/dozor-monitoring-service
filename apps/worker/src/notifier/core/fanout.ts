@@ -4,7 +4,7 @@
 // children that are missing, so a parent never makes two copies of one delivery.
 import { lookupStep, OnCallError, onCallAt, type Recipient, resolveTargets, type Schedule, type Target } from '@dozor/core/oncall';
 import type { Logger } from '../../logger.ts';
-import { type NotifierPolicy, type Plan, planAdminPage, planIncident } from './audience.ts';
+import { ADMINS_PAGE_INTERIM_Q103, type AdminsPagePolicy, type NotifierPolicy, type Plan, planAdminPage, planIncident } from './audience.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from './consumer.ts';
 import { loadAdmins, loadChannels, loadIncident, loadPeople, loadRoutes, loadSchedules } from './load.ts';
 import { SCOPE_TIMEOUT_MS } from './params.ts';
@@ -17,11 +17,17 @@ export interface FanoutOptions {
   readonly policy: NotifierPolicy;
   /** Channels with a sender in this deployment; deliveries to other channels are not written (reported). */
   readonly senders: ReadonlySet<DeliveryChannel>;
+  /** INTERIM Q-103 (open): how the admins page of a broken policy copy is sent. Default ADMINS_PAGE_INTERIM_Q103. */
+  readonly adminsPage?: AdminsPagePolicy;
 }
 
-/** The template event of an audience. */
-export function eventOf(audience: Audience, severity: 'warning' | 'critical'): 'warning' | 'critical' | 'escalation' | 'recovery' {
-  if (audience === 'escalation' || audience === 'admins') return 'escalation';
+/** The template event of an audience; `admins` has its own event with a built-in text (escalation_invalid). */
+export function eventOf(
+  audience: Audience,
+  severity: 'warning' | 'critical',
+): 'warning' | 'critical' | 'escalation' | 'recovery' | 'escalation_invalid' {
+  if (audience === 'admins') return 'escalation_invalid';
+  if (audience === 'escalation') return 'escalation';
   if (audience === 'recovery') return 'recovery';
   return severity;
 }
@@ -87,9 +93,27 @@ export class FanoutHandler implements MessageHandler {
         targets = admins.map((userId): Target => ({ type: 'user', userId }));
       }
     }
+    const adminsPage = this.#o.adminsPage ?? ADMINS_PAGE_INTERIM_Q103;
+    // INTERIM Q-103: the admins page is a critical message only when the owner says so; by default the severity of the incident rules.
+    const severity = payload.audience === 'admins' && adminsPage.adminsPageSeverity === 'critical' ? 'critical' : payload.severity;
+    if (payload.audience === 'admins' && adminsPage.adminsPageRules === 'whatever_their_rules') {
+      const people = await loadPeople(query, row.orgId, admins);
+      const page = planAdminPage({
+        orgId: row.orgId,
+        parentId: row.id,
+        subject: { type: 'incident', incidentId: payload.incidentId, envId: payload.envId, severity, reason: payload.reason, audience: payload.audience },
+        event: 'escalation_invalid',
+        admins: admins.flatMap((id) => {
+          const person = people.get(id);
+          return person === undefined ? [] : [person];
+        }),
+        senders: this.#o.senders,
+      });
+      return { deliveries: page.deliveries, problems: [...problems, ...page.problems] };
+    }
     const schedules = await loadSchedules(query, row.orgId, at);
     const recipients: Recipient[] =
-      targets === null ? [] : [...resolveTargets(targets, at, { schedules, severity: payload.severity, onNobody: 'notify_admins', admins }).recipients];
+      targets === null ? [] : [...resolveTargets(targets, at, { schedules, severity, onNobody: 'notify_admins', admins }).recipients];
     const userIds = recipients.flatMap((r) => (r.type === 'user' ? [r.userId] : []));
     const plan = planIncident({
       orgId: row.orgId,
@@ -98,12 +122,12 @@ export class FanoutHandler implements MessageHandler {
         type: 'incident',
         incidentId: payload.incidentId,
         envId: payload.envId,
-        severity: payload.severity,
+        severity,
         reason: payload.reason,
         audience: payload.audience,
       },
-      event: eventOf(payload.audience, payload.severity),
-      severity: payload.severity,
+      event: eventOf(payload.audience, severity),
+      severity,
       atMs: at,
       channels: await loadChannels(query, row.orgId),
       routes: await loadRoutes(query, row.orgId),
@@ -124,6 +148,7 @@ export class FanoutHandler implements MessageHandler {
       orgId: row.orgId,
       parentId: row.id,
       subject: { type: 'round_invalid', checkId: payload.checkId, envId: payload.envId, roundAt: payload.roundAt, field: payload.field },
+      event: 'round_invalid',
       admins: admins.flatMap((id) => {
         const person = people.get(id);
         return person === undefined ? [] : [person];

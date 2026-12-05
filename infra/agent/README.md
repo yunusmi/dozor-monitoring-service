@@ -100,6 +100,22 @@ node --experimental-strip-types apps/agent/build/verify.ts release/dozor-agent-X
 docker build -f infra/agent/Dockerfile --build-arg VERSION=X.Y.Z -t <registry>/agent:X.Y.Z release   # same signed bits
 ```
 
+## Name resolution: two resolvers, one difference
+
+The agent resolves a host name in two different ways (`apps/agent/src/checks/network.ts`, `runners.ts`):
+
+| Checks | Resolver | Hosts file (`/etc/hosts`) | Search domains (`search` / `ndots` in `resolv.conf`) |
+|---|---|---|---|
+| data and infrastructure: `postgres`, `redis`, `rabbitmq`, `kafka`, `k8s`, `node` | `getaddrinfo` of the machine (`dns.lookup`) | **read** | **applied** |
+| `http`, `ssl`, `tcp`, `dns` | c-ares (`dns.Resolver`, a new one per query) | **not read** | **not applied** |
+
+So a short name such as `db` or an entry that exists only in `/etc/hosts` works for a Postgres or Redis check and fails with "name
+not found" for an `http`, `ssl` or `tcp` check on the same host. The c-ares checks still use the DNS servers of the machine
+(`resolv.conf`), but only for full names: write the fully qualified name (`db.corp.example`) or an IP address there. A `dns` check
+without its own resolver asks the machine's DNS servers the same way (no hosts file, no search domains). In both cases the
+address is checked against `DOZOR_ALLOW_CIDRS` / `DOZOR_DENY_CIDRS` after resolution, and the checked address is the one dialled.
+In a container, `/etc/hosts` and `resolv.conf` are those of the container (Docker `--add-host`, Kubernetes `hostAliases`).
+
 ## Not done here (follow-ups)
 
 - **Task T-068**: self-update inside the agent (the API has `update.available {version, url, sha256}`; the agent only logs it),

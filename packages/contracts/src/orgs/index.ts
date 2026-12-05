@@ -87,7 +87,11 @@ export const Invite = z.object({
   expires_at: Timestamp,
   accepted_at: Timestamp.nullable(),
 });
-export const AcceptInviteRequest = z.strictObject({ name: Name, password: NewPassword });
+/**
+ * Without a session: `name` and `password` make the account of the invited address (the address is the invite's, not editable). Signed in
+ * (session cookie or access token) as the invited address: both are left out, the invite joins that account.
+ */
+export const AcceptInviteRequest = z.strictObject({ name: Name.optional(), password: NewPassword.optional() });
 
 export const ApiToken = z.object({
   id: Uuid,
@@ -175,7 +179,37 @@ export const orgsMembersRemove = defineEndpoint({
 /** Invite by email (link valid for 7 days) */
 export const orgsInvitesCreate = defineEndpoint({ ...NONE, id: 'orgs.invites.create', action: 'members.manage', minRole: 'admin', method: 'POST', path: '/api/v1/orgs/{org}/invites', auth: USER, params: OrgParams, body: InviteRequest, response: Invite, summary: 'Invite by email (link valid for 7 days)' });
 
-/** Accept an invite: creates the account */
+/** Pending and expired invites (not accepted, not revoked), newest first */
+export const MAX_INVITES = 1000;
+export const orgsInvitesList = defineEndpoint({ ...NONE, id: 'orgs.invites.list', action: 'members.manage', minRole: 'admin', method: 'GET', path: '/api/v1/orgs/{org}/invites', auth: USER, params: OrgParams, response: list(Invite, MAX_INVITES), summary: 'Pending and expired invites' });
+
+/** Send an invite again: a new 7-day link, the old one stops working; the resender becomes its sender */
+export const orgsInvitesResend = defineEndpoint({
+    ...NONE,
+    id: 'orgs.invites.resend', action: 'members.manage', minRole: 'admin',
+    method: 'POST',
+    path: '/api/v1/orgs/{org}/invites/{id}/resend',
+    auth: USER,
+    params: z.strictObject({ org: OrgRef, id: Uuid }),
+    response: Invite,
+    status: 200,
+    summary: 'Send an invite again with a new link',
+  });
+
+/** Revoke an invite that is not accepted: its link stops working */
+export const orgsInvitesRevoke = defineEndpoint({
+    ...NONE,
+    id: 'orgs.invites.revoke', action: 'members.manage', minRole: 'admin',
+    method: 'DELETE',
+    path: '/api/v1/orgs/{org}/invites/{id}',
+    auth: USER,
+    params: z.strictObject({ org: OrgRef, id: Uuid }),
+    response: NoContent,
+    status: 204,
+    summary: 'Revoke an invite',
+  });
+
+/** Accept an invite: creates the account, or joins the signed-in one */
 export const invitesAccept = defineEndpoint({
     ...NONE,
     id: 'invites.accept', storeResponse: false,
@@ -186,7 +220,7 @@ export const invitesAccept = defineEndpoint({
     body: AcceptInviteRequest,
     response: SessionResponse,
     status: 200,
-    summary: 'Accept an invite: creates the account',
+    summary: 'Accept an invite: creates the account, or joins the signed-in one',
   });
 
 /** API tokens (without values) */
@@ -238,6 +272,6 @@ export const orgsExport = defineEndpoint({
   });
 
 /** Leave the company: any member; "not the last owner" is a rule of core, the API answers with an error */
-export const orgsLeave = defineEndpoint({ ...NONE, id: 'orgs.leave', action: 'view', method: 'POST', path: '/api/v1/orgs/{org}/leave', auth: USER, params: OrgParams, response: NoContent, status: 204, summary: 'Leave the company (Q-39 16: any member)' });
+export const orgsLeave = defineEndpoint({ ...NONE, id: 'orgs.leave', action: 'org.leave', method: 'POST', path: '/api/v1/orgs/{org}/leave', auth: USER, params: OrgParams, response: NoContent, status: 204, summary: 'Leave the company (Q-39 16: any member)' });
 
-export const endpoints = [orgsCreate, orgsGet, orgsUpdate, orgsMembersList, orgsMembersUpdate, orgsMembersRemove, orgsInvitesCreate, invitesAccept, orgsApiTokensList, orgsApiTokensCreate, orgsApiTokensRevoke, orgsAudit, orgsExport, orgsLeave] as const;
+export const endpoints = [orgsCreate, orgsGet, orgsUpdate, orgsMembersList, orgsMembersUpdate, orgsMembersRemove, orgsInvitesCreate, orgsInvitesList, orgsInvitesResend, orgsInvitesRevoke, invitesAccept, orgsApiTokensList, orgsApiTokensCreate, orgsApiTokensRevoke, orgsAudit, orgsExport, orgsLeave] as const;

@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { appDatabase } from '../../../test/support.ts';
 import type { ApiDatabase } from '../../app/index.ts';
+import { decodeState, encodeState } from './oauth.ts';
 import {
   call,
   cookieOf,
@@ -270,8 +271,8 @@ describe('pairing of the mobile app', () => {
   it('a pairing code signs the app in once, within its lifetime', async () => {
     const { cookie } = await signedUp(api);
     const pairing = await post('/api/v1/me/pairing-code', undefined, { cookie });
-    expect(Math.abs(Date.parse(String(pairing.body['expires_at'])) - api.now() - 10 * 60_000)).toBeLessThan(5_000);
     expect(pairing.status).toBe(200);
+    expect(Math.abs(Date.parse(String(pairing.body['expires_at'])) - api.now() - 10 * 60_000)).toBeLessThan(5_000);
     const payload = new URL(String(pairing.body['qr_payload']));
     const code = payload.searchParams.get('code') ?? '';
     expect(code).toMatch(/^dz_pair_/);
@@ -327,6 +328,36 @@ describe('OAuth', () => {
     api.identity = { subject: 'gh-unconfirmed', email: newEmail(), emailVerified: false, name: null };
     const second = await begin();
     expect((await post('/api/v1/auth/oauth/github/callback', { code: 'good', state: second.state }, { cookie: second.cookie })).body.error?.code).toBe('email_not_verified');
+  });
+
+  it('an account with a second factor answers mfa_required, with `next` beside the ticket', async () => {
+    const { email, cookie } = await signedUp(api);
+    const secret = String((await post('/api/v1/me/mfa/setup', undefined, { cookie })).body['secret']);
+    expect((await post('/api/v1/me/mfa/enable', { code: totpAt(secret, api.now()) }, { cookie })).status).toBe(200);
+    const start = await call(api, '/api/v1/auth/oauth/github?next=%2Fincidents', { site: 'none' });
+    const oauthCookie = start.cookies[0]?.split(';')[0] ?? '';
+    const state = new URL(start.headers.get('location') ?? '').searchParams.get('state') ?? '';
+    api.identity = { subject: `gh-mfa-${email}`, email, emailVerified: true, name: null };
+    const answer = await post('/api/v1/auth/oauth/github/callback', { code: 'good', state }, { cookie: oauthCookie });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ mfa_required: true, next: '/incidents' });
+    expect(String(answer.body['mfa_ticket'])).not.toBe('');
+    expect(answer.body['user']).toBeUndefined();
+  });
+
+  it('an unsafe `next` in a forged state cookie is dropped', async () => {
+    const start = await call(api, '/api/v1/auth/oauth/github', { site: 'none' });
+    const raw = (start.cookies[0]?.split(';')[0] ?? '').slice('dozor_oauth='.length);
+    const decoded = decodeState(raw);
+    expect(decoded).not.toBeNull();
+    if (decoded === null) return;
+    const forged = `dozor_oauth=${encodeState({ ...decoded, next: '//evil.example' })}`;
+    const email = newEmail();
+    api.identity = { subject: `gh-forged-${email}`, email, emailVerified: true, name: null };
+    const answer = await post('/api/v1/auth/oauth/github/callback', { code: 'good', state: decoded.state }, { cookie: forged });
+    expect(answer.status).toBe(200);
+    expect(answer.body['user']).toMatchObject({ email });
+    expect(answer.body['next']).toBeUndefined();
   });
 });
 

@@ -9,7 +9,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { isApiError, useActionKey } from '../../app/public';
 import { messages } from './messages';
 import type { AuthSource, AuthUser } from './source';
-import { CODE_LENGTH, isUnknownOutcome, mapAuthError, validateBackupCode, validateSixDigitCode } from './validation';
+import { CODE_LENGTH, attemptsLeftOf, isUnknownOutcome, mapAuthError, validateBackupCode, validateSixDigitCode } from './validation';
 
 export interface MfaChallengeCardProps {
   readonly ticket: string;
@@ -27,6 +27,12 @@ export function MfaChallengeCard({ ticket, source, onAuthenticated, onCancel }: 
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  /** The tries left are shown only when the header is a valid small integer (see attemptsLeftOf). */
+  const withAttemptsLeft = (text: string, error: unknown): string => {
+    const left = attemptsLeftOf(error);
+    return left === null ? text : `${text} ${t('mfaAttemptsLeft', { count: left })}`;
+  };
 
   const codeFieldIdRef = useRef<string>('');
   const backupInputRef = useRef<HTMLInputElement>(null);
@@ -60,10 +66,9 @@ export function MfaChallengeCard({ ticket, source, onAuthenticated, onCancel }: 
       actionKey.settle(error);
       // an unknown outcome keeps the code, so a retry sends the same body under the same Idempotency-Key
       if (!isUnknownOutcome(error)) setCode('');
-      // The number of attempts left is not shown: the contract has no field for it, and the message text is not data to parse.
       const msgKey = mapAuthError(error, 'mfa');
       if (isApiError(error, 'invalid_code') || isApiError(error, 'code_expired')) {
-        setFieldError(t(msgKey));
+        setFieldError(withAttemptsLeft(t(msgKey), error));
       } else {
         setFormError(t(msgKey));
       }
@@ -100,7 +105,7 @@ export function MfaChallengeCard({ ticket, source, onAuthenticated, onCancel }: 
       actionKey.settle(error);
       if (!isUnknownOutcome(error)) setBackupCode('');
       const msgKey = mapAuthError(error, 'mfa');
-      if (isApiError(error, 'invalid_code')) setFieldError(t(msgKey));
+      if (isApiError(error, 'invalid_code')) setFieldError(withAttemptsLeft(t(msgKey), error));
       else setFormError(t(msgKey));
       backupInputRef.current?.focus();
     } finally {

@@ -2271,7 +2271,7 @@
         "apps/worker/src/notifier/telegram/**",
         "apps/api/src/modules/telegram/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ack from a button",
         "webhook secret verified",
@@ -10324,6 +10324,130 @@
         "only step0 and escalation-with-index audiences carry planBase",
         "tests",
         "the reader-first deploy rule of the T-212 DECISIONS row is respected"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-300",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Telegram channel wiring (found during T-053): DELIVERY_CHANNELS gains telegram, audience addChannel routes telegram channels, config NOTIFIER_TELEGRAM (required with WORKER_NOTIFIER=on) and worker.ts builds TelegramSender; migration telegram_chat_problems (RLS, grants) so the X8 banner route works; README and .env.example (PROVISIONAL Q-24)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-053",
+        "T-212",
+        "T-298"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/audience.ts",
+        "apps/worker/src/notifier/core/audience.test.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/README.md",
+        "apps/worker/.env.example",
+        "packages/database/migrations/0003-5*",
+        "packages/database/src/models/ops/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a telegram channel step produces a telegram delivery that TelegramSender sends (integration with a fake Telegram)",
+        "reversible migration with RLS and grants, up/down/up",
+        "ops recorded.ts hash",
+        "banner route answers from the table"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-301",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Telegram contracts and callback MAC in crypto (found during T-053): move apps/api/src/modules/telegram/descriptors.ts to packages/contracts/src/telegram with reviewed endpoint rows; sign/verify of callback data in @dozor/crypto with keyring rotation (label dozor/v1/mac/telegram-callback) replacing TELEGRAM_CALLBACK_KEYS and the duplicated callback.ts",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-053",
+        "T-201"
+      ],
+      "owns": [
+        "packages/contracts/src/telegram/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/all-endpoints.ts",
+        "packages/crypto/src/**",
+        "apps/api/src/modules/telegram/**",
+        "apps/worker/src/notifier/telegram/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one callback codec",
+        "keyring rotation tested",
+        "reviewed rows"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-302",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Link a Telegram account (found during T-053): POST /api/v1/me/telegram/link returns a t.me/<bot>?start=<signed code> link (user id, expiry, MAC); the webhook handles /start <code> and upserts the verified telegram user_contacts row in a user scope",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-053"
+      ],
+      "owns": [
+        "apps/api/src/modules/telegram/**",
+        "apps/api/src/modules/me/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "code single-purpose, expires, bound to the user",
+        "replay and forgery refused",
+        "tests",
+        "contract row (with T-301)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-303",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web X8 Telegram banner on the real API (found during T-053): features/states NoticeBanner kind=channel fed from GET /api/v1/telegram/problems (queued, expires_in_min)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-300"
+      ],
+      "owns": [
+        "apps/web/src/features/states/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "banner shows when items exist",
+        "fake and real sources",
+        "tests"
       ],
       "evidence": [],
       "review": null,

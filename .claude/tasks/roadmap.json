@@ -9207,7 +9207,7 @@
         "apps/api/src/modules/agents/session.test.ts",
         "apps/api/src/modules/agents/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a session joining or leaving during overload re-evaluates the share for all sessions",
         "connection cap per process with a 1013/close answer and a test",

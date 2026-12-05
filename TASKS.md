@@ -217,7 +217,7 @@
 | T-302 | Link a Telegram account (found during T-053): POST /api/v1/me/telegram/link returns a t.me/<bot>?start=<signed code> link (user id, expiry, MAC); the webhook handles /start <code> and upserts the ver… | backend | T-053 | ⬜ TODO |  |  |
 | T-303 | Web X8 Telegram banner on the real API (found during T-053): features/states NoticeBanner kind=channel fed from GET /api/v1/telegram/problems (queued, expires_in_min) | frontend | T-300 | ⬜ TODO |  |  |
 | T-304 | Wire the push channel (found during T-054): push in DELIVERY_CHANNELS, NotifierConfig.push from pushConfigFromEnv, worker senders() builds createPushChannel and closes it, logPushStart, notifierInfo.… | backend | T-054, T-212, T-298 | ⚙️ CONFIGURED |  |  |
-| T-305 | POST /me/devices (found during T-054): the meDevicesRegister contract has no route, so no device can register for push; upsert on (user_id, push_token) in the user scope, account_audit_log row, token… | backend | T-054 | 🔍 IN_REVIEW |  |  |
+| T-305 | POST /me/devices (found during T-054): the meDevicesRegister contract has no route, so no device can register for push; upsert on (user_id, push_token) in the user scope, account_audit_log row, token… | backend | T-054 | ⚙️ CONFIGURED |  |  |
 | T-306 | Worker minors from the T-212 and T-298 reviews: fan-out test for the step0 payload planBase branch; notificationsOf reports a dropped out-of-range at or planBase (unknownReason or a warning); stop() … | backend | T-212, T-298 | ⬜ TODO |  |  |
 | T-307 | Status verify-domain minors (found during the T-291 review): a domain row deleted between ensureDomainRow and the locked re-read answers 409 conflict instead of 500 FoundationError; the lock-wait int… | backend | T-291 | ⚙️ CONFIGURED |  |  |
 | T-308 | Invite page minors (found during the T-204 review): an old ?token= invite link shows an 'expired, ask for a new invitation' text like the reset page legacyQuery (new ru/en keys); remove the unused re… | frontend | T-204 | ⬜ TODO |  |  |
@@ -289,7 +289,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | ⚙️ CONFIGURED | merge f6f2d6a; api unit 778/778, tsc only the known services/copy.ts(131) from main, eslint 0, oncall integration 26/26 on dozor_t060/t060b, check-diff OK 13 files |  |
-| T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052 | 🔍 IN_REVIEW |  |  |
+| T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052 | ⚙️ CONFIGURED |  |  |
 | T-062 | Web on-call R1 and override dialog | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-063 | Web escalation policy R2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 3 ACCEPT (a2a684e1c07fbadab) at 5b42835; merged f0cb817; policies 38/38, lint/typecheck clean; qa-live widths/themes deferred to the final QA pass |  |
 | T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-024 | ⚙️ CONFIGURED | n |  |

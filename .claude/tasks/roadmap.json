@@ -2522,7 +2522,7 @@
       "owns": [
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "threshold validation",
         "per-environment override",
@@ -10573,7 +10573,7 @@
       "owns": [
         "apps/api/src/modules/me/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "register upserts per (user, token) (integration)",
         "another user's token row not touched",

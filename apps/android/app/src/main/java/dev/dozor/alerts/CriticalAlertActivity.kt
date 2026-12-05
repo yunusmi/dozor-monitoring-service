@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,7 +37,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -99,7 +98,7 @@ class CriticalAlertActivity : ComponentActivity() {
             DozorTheme(dark = true) {
                 val current = push
                 if (current != null) {
-                    CriticalAlertRoute(current, graph, onFinish = { finish() }, onOpenApp = { openApp(current.incidentId) })
+                    CriticalAlertRoute(current, graph, onFinish = { finish() }, onOpenApp = { openApp(current.incidentId, current.number) })
                 }
             }
         }
@@ -123,9 +122,9 @@ class CriticalAlertActivity : ComponentActivity() {
     }
 
     /** The incident screen holds more than a lock screen may show: unlock first. */
-    private fun openApp(incidentId: String) {
+    private fun openApp(incidentId: String, number: Long) {
         val start = {
-            startActivity(AlertIntents.openAppIntent(this, incidentId))
+            startActivity(AlertIntents.openAppIntent(this, incidentId, number))
             finish()
         }
         val keyguard = getSystemService(KeyguardManager::class.java)
@@ -225,7 +224,7 @@ fun CriticalAlertScreen(
                     ),
                 )
             }
-            .systemBarsPadding(),
+            .safeDrawingPadding(),
     ) {
         Column(
             Modifier.fillMaxSize().padding(start = 28.dp, end = 28.dp, top = 48.dp, bottom = 40.dp),
@@ -329,7 +328,7 @@ private fun RoundAction(icon: Int, label: String, busy: Boolean, enabled: Boolea
 private fun AckSwipe(label: String, busy: Boolean, enabled: Boolean, onAck: () -> Unit) {
     val c = Dozor.colors
     val threshold = with(LocalDensity.current) { 72.dp.toPx() }
-    var dragY by remember { mutableFloatStateOf(0f) }
+    var dragY by remember { mutableStateOf(0f) }
     val state = rememberDraggableState { delta -> dragY = (dragY + delta).coerceIn(-threshold * 1.5f, 0f) }
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(

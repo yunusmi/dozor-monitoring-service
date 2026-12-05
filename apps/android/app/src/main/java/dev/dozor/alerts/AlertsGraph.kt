@@ -27,10 +27,10 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
- * Everything the alerts need, one per process. Entry points:
- *  - [onPush] / [onNewPushToken]: from the FCM service (the firebase-messaging dependency is not in the project yet, see the report);
+ * Everything the alerts need, one per process (AppContainer.alerts). Entry points:
+ *  - [onPush] / [onNewPushToken]: from the FCM service ([PushEntry]; the firebase-messaging dependency waits for the owner, Q-115);
  *  - [act]: a button of the notification ([AlertActionReceiver]) or of D1 ([CriticalAlertActivity]);
- *  - [sessionObserver]: add to the container's CompositeSessionObserver so a sign-out clears the shade and a sign-in registers the device.
+ *  - [sessionObserver]: in the container's CompositeSessionObserver, so a sign-out clears the shade and a sign-in registers the device.
  * Work runs on [scope], which outlives a receiver and a screen: a press is not lost when the receiver's time is up.
  */
 class AlertsGraph(
@@ -114,6 +114,7 @@ class AlertsGraph(
             notifier.cancelAll()
             spent.clear()
             store.lastSent = null
+            IncidentLinks.clear()
             _closed.tryEmit(ALL)
         }
     }
@@ -122,9 +123,9 @@ class AlertsGraph(
         const val ALL = "*"
 
         /**
-         * Built from the container's public parts, so nothing outside this package has to change for the alerts to work. The token
-         * client and the session client mirror the container's own ApiClient (same origin rules, headers and language); the token
-         * client never touches the session, and its 401 is final.
+         * Built from the container's public parts (AppContainer.alerts). The token client and the session client mirror the
+         * container's own ApiClient (same origin rules, headers and language); the token client never touches the session, and its
+         * 401 is final. Reads the session only inside lambdas: the session's observer list holds [sessionObserver].
          */
         fun from(app: Context, c: AppContainer): AlertsGraph {
             val transport: HttpTransport = OkHttpTransport(OkHttpTransport.defaultClient(allowCleartext = c.localBackendUrl != null))
@@ -165,18 +166,12 @@ class AlertsGraph(
     }
 }
 
-/** The process's [AlertsGraph]. Receivers and the D1 activity can start in a cold process, before any screen. */
+/**
+ * The process's [AlertsGraph] (the container's). Receivers and the D1 activity can start in a cold process, before any screen:
+ * the Application has built the container by then.
+ */
 object AlertsRuntime {
-    @Volatile
-    private var graph: AlertsGraph? = null
-
-    fun graph(context: Context): AlertsGraph =
-        graph ?: synchronized(this) {
-            graph ?: run {
-                val app = context.applicationContext
-                AlertsGraph.from(app, (app as DozorApplication).container).also { graph = it }
-            }
-        }
+    fun graph(context: Context): AlertsGraph = (context.applicationContext as DozorApplication).container.alerts
 }
 
 /**

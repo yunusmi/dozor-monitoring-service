@@ -118,3 +118,29 @@ class AlertSetupTest {
         assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", HashedSpentTokens.hash(""))
     }
 }
+
+/** "Open this incident" from an alert: only a plain id gets through, the number only when it fits the top bar. */
+class IncidentLinksTest {
+    private val id = "11111111-1111-4111-8111-111111111111"
+
+    @Test
+    fun aPlainIdIsAcceptedAndLowerCased() {
+        assertEquals(IncidentLink(id, 147), IncidentLinks.parse(id.uppercase(), 147))
+    }
+
+    @Test
+    fun anythingElseIsRefused() {
+        assertNull(IncidentLinks.parse(null, 1))
+        assertNull(IncidentLinks.parse("", 1))
+        assertNull(IncidentLinks.parse("../me", 1))
+        assertNull(IncidentLinks.parse("$id/ack", 1))
+    }
+
+    @Test
+    fun aNumberThatDoesNotFitIsUnknown() {
+        assertEquals(0, IncidentLinks.parse(id, 0)!!.number)
+        assertEquals(0, IncidentLinks.parse(id, -5)!!.number)
+        assertEquals(0, IncidentLinks.parse(id, 9_999_999_999)!!.number)
+        assertEquals(Int.MAX_VALUE, IncidentLinks.parse(id, Int.MAX_VALUE.toLong())!!.number)
+    }
+}

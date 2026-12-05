@@ -51,7 +51,7 @@ class AlertNotifier(private val context: Context, private val clock: () -> Long 
             .setPublicVersion(publicVersion(plan.channel, kicker))
             .setAutoCancel(!critical)
             .setContentIntent(
-                if (critical) AlertIntents.fullScreenPending(context, push) else AlertIntents.openAppPending(context, push.incidentId),
+                if (critical) AlertIntents.fullScreenPending(context, push) else AlertIntents.openAppPending(context, push.incidentId, push.number),
             )
         if (critical) b.setCategory(NotificationCompat.CATEGORY_ALARM)
         // The system decides: the D1 screen when the phone is locked or idle and the app may use full-screen intents, else a heads-up.
@@ -121,7 +121,7 @@ class AlertNotifier(private val context: Context, private val clock: () -> Long 
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setContentIntent(AlertIntents.openAppPending(context, target.incidentId))
+            .setContentIntent(AlertIntents.openAppPending(context, target.incidentId, target.number))
         if (timeoutMillis != null) b.setTimeoutAfter(timeoutMillis)
         return b.build()
     }

@@ -30,10 +30,9 @@ import dev.dozor.core.design.DozorTextButton
 import kotlinx.coroutines.launch
 
 /**
- * The in-app side of D5: what still keeps a critical page from waking the person, each with the settings page that fixes it, the
- * battery hint of the mockup, and a link to the system channel list. Re-read every time the screen comes back (the person returns
- * from the settings), which also re-submits the channels and refreshes `critical_allowed` on the server.
- * Meant for the profile screen; see the T-112 report for the one-line wiring.
+ * The in-app side of D5: what still keeps a critical page from waking the person, each with the settings page that fixes it, and the
+ * battery hint of the mockup (the system channel list itself is the profile's "notifications" button). Re-read every time the screen
+ * comes back (the person returns from the settings), which also re-submits the channels and refreshes `critical_allowed` on the server.
  */
 @Composable
 fun CriticalAlertsSetupCard(modifier: Modifier = Modifier) {
@@ -82,9 +81,6 @@ fun CriticalAlertsSetupCard(modifier: Modifier = Modifier) {
                 })
             }
         }
-        DozorTextButton(stringResource(R.string.alert_setup_channels), onClick = {
-            AlertSystem.open(context, AlertSystem.appNotificationSettings(context.packageName))
-        })
     }
 }
 

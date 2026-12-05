@@ -128,7 +128,10 @@ extension Incident {
                     copy.escalateAt = nil
                 }
             case .escalate:
-                if copy.status != .resolved { copy.escalated = true }
+                if copy.status != .resolved {
+                    copy.escalated = true
+                    copy.escalationLevel += 1
+                }
             case .resolve:
                 copy.status = .resolved
                 copy.resolvedAt = action.createdAt

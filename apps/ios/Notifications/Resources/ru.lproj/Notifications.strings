@@ -1,0 +1,55 @@
+/* Push, действия уведомлений, онбординг M7–M8 (T-103). Русский: основной язык. Ключи английские; те же ключи в en.lproj. */
+
+/* Действия категории INCIDENT (M9) */
+"push.action.ack" = "Беру";
+"push.action.escalate" = "Эскалировать";
+"push.action.snooze" = "Отложить %ld мин";
+"push.hiddenPreview" = "Инцидент Dozor";
+
+/* Итог действия из уведомления */
+"push.done.ack" = "Вы взяли инцидент. Эскалация остановлена.";
+"push.done.escalate" = "Инцидент передан на следующий уровень.";
+"push.done.snooze" = "Повторные некритичные уведомления отложены на %ld мин. Эскалация не останавливается.";
+"push.failed.title" = "«%1$@» не отправлено · %2$@";
+"push.failed.signIn" = "Ссылка из уведомления больше не действует. Откройте Dozor и войдите.";
+"push.failed.locked" = "Разблокируйте телефон и откройте Dozor, чтобы ответить.";
+"push.failed.retryHint" = "Повторите из этого уведомления.";
+
+/* M7 · разрешения */
+"push.onboarding.progress" = "Шаг %1$ld из %2$ld";
+"push.perm.title" = "Чтобы алерт разбудил даже ночью";
+"push.perm.subtitle" = "Нужны разрешения на уведомления. Без них приложение работает, но может не дозваться.";
+"push.perm.critical.title" = "Критичные алерты";
+"push.perm.critical.sub" = "звук даже в «Не беспокоить» и беззвучном режиме";
+"push.perm.notifications.title" = "Уведомления";
+"push.perm.notifications.sub" = "Warning, восстановление, напоминания о смене";
+"push.perm.state.denied" = "выключено, включается в Настройках";
+"push.perm.state.unavailable" = "недоступно в этой сборке приложения";
+"push.perm.allowCritical" = "Разрешить критичные алерты";
+"push.perm.allowNotifications" = "Разрешить уведомления";
+"push.perm.openSettings" = "Открыть настройки";
+"push.perm.next" = "Дальше";
+"push.perm.later" = "Не сейчас";
+"push.perm.footer" = "Можно изменить позже в Профиле";
+"push.perm.a11y.granted" = "разрешено";
+"push.perm.a11y.notAsked" = "ещё не разрешено";
+"push.perm.a11y.denied" = "выключено";
+"push.perm.a11y.unavailable" = "недоступно";
+
+/* M8 · проверочный алерт */
+"push.test.title" = "Проверим на деле";
+"push.test.subtitle" = "Заблокируйте телефон и включите «Не беспокоить». Через %ld секунд придёт тестовый алерт.";
+"push.test.step.lock" = "Телефон заблокирован";
+"push.test.step.focus" = "«Не беспокоить» включите сами: приложение этого не видит";
+"push.test.step.wait" = "Ждём алерт…";
+"push.test.step.delivered" = "Алерт пришёл";
+"push.test.step.failed" = "Не удалось отправить: уведомления выключены";
+"push.test.skip" = "Пропустить";
+"push.test.again" = "Отправить ещё раз";
+"push.test.done" = "Готово";
+"push.test.alertTitle" = "Dozor · проверка";
+"push.test.alertBody" = "Так придёт критичный алерт. Ничего делать не нужно.";
+"push.test.a11y.secondsLeft" = "Осталось секунд: %ld";
+
+/* Профиль (M5): вход в M7/M8 */
+"push.profile.row" = "Разрешения и проверочный алерт";

@@ -83,7 +83,8 @@ export function CompanyStep({ source, onDone }: { source: OnboardingSource; onDo
     } catch (e) {
       if (keyMayRenew(e)) action.settle(e);
       const outcome = outcomeOf(e);
-      if (outcome === 'maybe') setFrozen(true);
+      // the lock follows the latest answer: an unknown one keeps the same key and the same form, a definite one lets the person fix it
+      setFrozen(outcome === 'maybe');
       setError(outcome === 'maybe' ? t('companyMaybeDone') : outcome === 'conflict' ? t('companyConflict') : outcome === 'forbidden' ? t('companyForbidden') : t('companyFailed'));
     } finally {
       setBusy(false);

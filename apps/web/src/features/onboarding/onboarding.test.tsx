@@ -317,7 +317,7 @@ describe('anti-duplicate paths', () => {
     expect(screen.getByLabelText<HTMLInputElement>('Адрес, строка 1').disabled).toBe(true);
     expect(screen.getByLabelText<HTMLInputElement>('Название сервиса, строка 1').disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Убрать строку 1' }).disabled).toBe(true);
-    click(button('Повторить'));
+    click(button('Повторить для всех ожидающих'));
     await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
     expect(source.calls.filter((c) => c.startsWith('createService'))).toEqual(['createService auth']);
     const checks = source.calls.filter((c) => c.startsWith('createCheck'));
@@ -438,5 +438,76 @@ describe('details', () => {
     click(button('Проверить все'));
     await screen.findByText('проверяем…');
     expect((button('Проверить все') as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+// ---- T-285: follow-ups of review round 2 ----
+
+describe('follow-ups', () => {
+  it('unknown outcome then 409: the name field is editable again', async () => {
+    let n = 0;
+    const source = createFakeOnboardingSource({ fail: (call) => (call === 'createCompany' ? ((n += 1) === 1 ? maybe() : apiError(409, 'conflict')) : null) });
+    await mountWizard(source, WITHOUT_COMPANY);
+    await fillCompany();
+    click(button('Дальше'));
+    await screen.findByText(/компания могла быть создана/);
+    expect(screen.getByLabelText(/Название компании/).matches(':disabled')).toBe(true);
+    click(button('Дальше'));
+    await waitFor(() => { expect(screen.getByLabelText(/Название компании/).matches(':disabled')).toBe(false); });
+  });
+
+  it('unknown agent outcome then a definite refusal: the agent form is editable again', async () => {
+    let n = 0;
+    const source = createFakeOnboardingSource({ fail: (call) => (call.startsWith('createAgent') ? ((n += 1) === 1 ? maybe() : apiError(403, 'forbidden')) : null) });
+    await agentCreated(source);
+    await screen.findByText(/агент мог быть создан/);
+    expect(screen.getByLabelText(/Имя агента/).matches(':disabled')).toBe(true);
+    click(button('Получить команду'));
+    await waitFor(() => { expect(screen.getByLabelText(/Имя агента/).matches(':disabled')).toBe(false); });
+  });
+
+  it('after an unknown createService outcome the row stays locked, so an edit cannot create a second service', async () => {
+    let failOnce = true;
+    const source = await services({ fail: (call) => { if (call.startsWith('createService') && failOnce) { failOnce = false; return maybe(); } return null; } });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    await screen.findByText('отвечает · 40 мс');
+    click(addBtn());
+    await screen.findByText(/Часть сервисов не сохранилась/);
+    expect(screen.getByLabelText<HTMLInputElement>('Адрес, строка 1').disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>('Название сервиса, строка 1').disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Убрать строку 1' }).disabled).toBe(true);
+    click(button('Повторить для всех ожидающих'));
+    await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
+    expect(source.keys[0]).toBe(source.keys[1]);
+    expect(source.calls.filter((c) => c.startsWith('createService'))).toEqual(['createService auth', 'createService auth']);
+  });
+
+  it('skipping with a service that has no check warns first, the second press skips', async () => {
+    const source = await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(403, 'forbidden') : null) });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    await screen.findByText('отвечает · 40 мс');
+    click(addBtn());
+    await screen.findByText(/сервис добавлен, проверка нет/);
+    click(button('Пропустить'));
+    expect(await screen.findByText(/нет проверки или неизвестно/)).toBeTruthy();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Подключите агента' })).toBeNull();
+    click(button('Всё равно пропустить'));
+    await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
+    expect(source.calls.filter((c) => c.startsWith('createService'))).toHaveLength(1);
+  });
+
+  it('the retry button is outside the status region', async () => {
+    await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(403, 'forbidden') : null) });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    await screen.findByText('отвечает · 40 мс');
+    click(addBtn());
+    const note = await screen.findByText(/сервис добавлен, проверка нет/);
+    const region = note.closest('[role="status"]');
+    expect(region).not.toBeNull();
+    expect(within(region as HTMLElement).queryByRole('button')).toBeNull();
+    expect(button('Повторить для всех ожидающих')).toBeTruthy();
   });
 });

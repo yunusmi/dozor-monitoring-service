@@ -147,6 +147,12 @@ struct Incident: Equatable, Identifiable, Sendable {
     var policyID: String?
     /// When the incident goes to the next level if nobody acknowledges it; drives the countdown.
     var escalateAt: Date?
+    /// Policy level the incident has reached (0 before the first escalation). Sent back as `expect_level` by the escalate call.
+    var escalationLevel: Int = 0
+    /// Opened by hand (the `opened` event has `data.manual`), not by a failing check.
+    var manual: Bool = false
+    /// A postmortem exists for the incident.
+    var hasPostmortem: Bool = false
 
     var displayNumber: String { return "INC-" + String(number) }
     var isOpen: Bool { return status != .resolved }
@@ -165,6 +171,9 @@ extension Incident: Decodable {
         case lastNotifiedAt = "last_notified_at"
         case policyID = "policy_id"
         case escalateAt = "escalate_at"
+        case escalationLevel = "escalation_level"
+        case manual
+        case hasPostmortem = "has_postmortem"
     }
 
     init(from decoder: Decoder) throws {
@@ -185,7 +194,11 @@ extension Incident: Decodable {
             escalated: try c.decode(Bool.self, forKey: .escalated),
             lastNotifiedAt: try c.decodeTimestampIfPresent(forKey: .lastNotifiedAt),
             policyID: try c.decodeIfPresent(String.self, forKey: .policyID),
-            escalateAt: try c.decodeTimestampIfPresent(forKey: .escalateAt)
+            escalateAt: try c.decodeTimestampIfPresent(forKey: .escalateAt),
+            // Additive fields: an older server (or a cached payload) may not send them.
+            escalationLevel: try c.decodeIfPresent(Int.self, forKey: .escalationLevel) ?? 0,
+            manual: try c.decodeIfPresent(Bool.self, forKey: .manual) ?? false,
+            hasPostmortem: try c.decodeIfPresent(Bool.self, forKey: .hasPostmortem) ?? false
         )
     }
 }
@@ -309,6 +322,16 @@ struct SnoozeRequest: Encodable {
 
 struct NoteRequest: Encodable {
     let text: String
+}
+
+/// Body of `POST /incidents/{id}/escalate`: `expect_level` is the level the client saw. If the level has moved on the server
+/// answers 200 with the current incident and pages nobody (T-232).
+struct EscalateRequest: Encodable {
+    let expectLevel: Int
+
+    enum CodingKeys: String, CodingKey {
+        case expectLevel = "expect_level"
+    }
 }
 
 enum IncidentLimits {

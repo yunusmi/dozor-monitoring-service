@@ -446,7 +446,7 @@ describe('password reset (A2)', () => {
 describe('invitation (A5)', () => {
   it('shows a loading state, then the company, the role and the form; joins and signs in', async () => {
     const source = createFakeAuthSource({ delayMs: 20 });
-    const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=demo' });
+    const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe#token=demo' });
     expect(await screen.findByRole('status')).toBeTruthy();
     await screen.findByRole('button', { name: 'Присоединиться' });
     expect(screen.getByText('PadelApp')).toBeTruthy();
@@ -464,13 +464,61 @@ describe('invitation (A5)', () => {
     expect(JSON.stringify(source.state.calls)).not.toContain(SECRET_PASSWORD);
   });
 
-  it('the invitation token leaves the address bar once read', async () => {
+  it('sets a no-referrer policy while the page is mounted and removes it after', async () => {
     const source = createFakeAuthSource();
-    const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=demo' });
+    await renderProbe(<InviteAcceptView source={source} />, { path: '/probe#token=demo' });
     await screen.findByRole('button', { name: 'Присоединиться' });
+    expect(document.head.querySelectorAll('meta[name="referrer"][content="no-referrer"]')).toHaveLength(1);
+    cleanup();
+    expect(document.head.querySelector('meta[name="referrer"]')).toBeNull();
+  });
+
+  it('shows the inviter when present and nothing when absent', async () => {
+    await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />, { path: '/probe#token=demo' });
+    expect(await screen.findByText('Пригласил(а): Аня Ковалёва')).toBeTruthy();
+    cleanup();
+    await renderProbe(<InviteAcceptView source={createFakeAuthSource({ invitePreview: { inviterName: null } })} />, { path: '/probe#token=demo' });
+    await screen.findByRole('button', { name: 'Присоединиться' });
+    expect(document.body.textContent).not.toContain('Пригласил');
+  });
+
+  it('env_scope [] has its own text, distinct from all environments (null) and from a list', async () => {
+    await renderProbe(<InviteAcceptView source={createFakeAuthSource({ invitePreview: { envScope: [] } })} />, { path: '/probe#token=demo' });
+    expect(await screen.findByText(/архивным окружениям/)).toBeTruthy();
+    cleanup();
+    await renderProbe(<InviteAcceptView source={createFakeAuthSource({ invitePreview: { envScope: null } })} />, { path: '/probe#token=demo' });
+    await screen.findByRole('button', { name: 'Присоединиться' });
+    expect(document.body.textContent).not.toMatch(/архивным/);
+    cleanup();
+    await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />, { path: '/probe#token=demo' });
+    await screen.findByText('production, staging');
+    expect(document.body.textContent).not.toMatch(/архивным/);
+  });
+
+  it('the invitation token is read from #token=, leaves the address before any request, and is sent only in the path', async () => {
+    window.history.replaceState(null, '', '/invites/accept#token=demo');
+    const source = createFakeAuthSource();
+    const real = source.getInvitePreview.bind(source);
+    const hashAtRequest: string[] = [];
+    source.getInvitePreview = (token, signal) => { hashAtRequest.push(window.location.hash); return real(token, signal); };
+    const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe#token=demo' });
+    await screen.findByRole('button', { name: 'Присоединиться' });
+    expect(window.location.hash).toBe('');
+    expect(window.location.href).not.toContain('token');
     await waitFor(() => { expect(app.app.router.state.location.href).not.toContain('token'); });
+    expect(hashAtRequest).toEqual(['']);
     expect(source.state.calls.filter((c) => c.startsWith('invitePreview:demo'))).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Присоединиться' })).toBeTruthy();
+  });
+
+  it('an old ?token= invitation link is a dead end and is never sent to the server (Q-88)', async () => {
+    const source = createFakeAuthSource();
+    const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=old-secret' });
+    expect(await screen.findByRole('heading', { name: 'Приглашение недействительно' })).toBeTruthy();
+    await waitFor(() => { expect(app.app.router.state.location.href).not.toContain('old-secret'); });
+    expect(source.state.calls.filter((c) => c.startsWith('invite'))).toEqual([]);
+    expect(screen.queryByRole('button', { name: 'Присоединиться' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Ко входу' })).toBeTruthy();
   });
 
   it('a missing token and an unknown invitation each have a screen with a way out', async () => {
@@ -478,7 +526,7 @@ describe('invitation (A5)', () => {
     expect(await screen.findByRole('heading', { name: 'Приглашение недействительно' })).toBeTruthy();
     cleanup();
 
-    await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />, { path: '/probe?token=other' });
+    await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />, { path: '/probe#token=other' });
     expect(await screen.findByRole('heading', { name: 'Приглашение недействительно' })).toBeTruthy();
     expect(screen.getByText(/недействительна или уже использована/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy();
@@ -498,7 +546,7 @@ describe('invitation (A5)', () => {
       let failing = true;
       const real = source.getInvitePreview.bind(source);
       source.getInvitePreview = (token, signal) => (failing ? Promise.reject(error) : real(token, signal));
-      await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=demo' });
+      await renderProbe(<InviteAcceptView source={source} />, { path: '/probe#token=demo' });
       expect(await screen.findByRole('heading', { name: 'Не удалось открыть приглашение' })).toBeTruthy();
       expect(screen.getByText(text)).toBeTruthy();
       expect(document.body.textContent).not.toMatch(/могло уже примениться/);
@@ -871,7 +919,7 @@ describe('round 2 details', () => {
     expect(screen.getAllByLabelText(/Почта/).every((el) => el.getAttribute('autocomplete') === 'username')).toBe(true);
     expect(screen.getByLabelText(/Рабочая почта/).getAttribute('autocomplete')).toBe('username');
     cleanup();
-    await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />, { path: '/probe?token=demo' });
+    await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />, { path: '/probe#token=demo' });
     expect((await screen.findByLabelText(/Почта/)).getAttribute('autocomplete')).toBe('username');
     cleanup();
     await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe#token=demo' });
@@ -921,7 +969,7 @@ describe('unknown outcome of invitation and email code (round 3)', () => {
       if (first) { first = false; return Promise.reject(boom()); }
       return original(token, payload, key, signal);
     };
-    const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=demo', fake: { signedOut: true } });
+    const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe#token=demo', fake: { signedOut: true } });
     await screen.findByRole('button', { name: 'Присоединиться' });
     fireEvent.change(input(/^Имя/), { target: { value: 'Дима' } });
     fireEvent.change(input(/Пароль/), { target: { value: SECRET_PASSWORD } });
@@ -940,7 +988,7 @@ describe('unknown outcome of invitation and email code (round 3)', () => {
   it('invitation: when the session is still absent the user stays and can retry', async () => {
     const source = createFakeAuthSource();
     source.acceptInvite = () => Promise.reject(boom());
-    const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=demo', fake: { signedOut: true } });
+    const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe#token=demo', fake: { signedOut: true } });
     await screen.findByRole('button', { name: 'Присоединиться' });
     fireEvent.change(input(/^Имя/), { target: { value: 'Дима' } });
     fireEvent.change(input(/Пароль/), { target: { value: SECRET_PASSWORD } });

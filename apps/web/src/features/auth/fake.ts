@@ -13,6 +13,8 @@ export interface FakeAuthOptions {
   readonly validBackupCode?: string;
   readonly validResetToken?: string;
   readonly validInviteToken?: string;
+  /** Overrides of the sample invite preview. */
+  readonly invitePreview?: Partial<InvitePreview>;
   readonly failWith?: () => Error | null;
   /** The path the fake OAuth callback answers with (as the server's state would carry it); absent = no `next` in the answer. */
   readonly oauthNext?: string;
@@ -79,6 +81,7 @@ const SAMPLE_INVITE: InvitePreview = {
   email: 'dima@padelapp.club',
   role: 'engineer',
   envScope: ['production', 'staging'],
+  inviterName: 'Аня Ковалёва',
   teams: ['Backend'],
   memberCount: 6,
   serviceCount: 16,
@@ -202,7 +205,7 @@ export function createFakeAuthSource(options: FakeAuthOptions = {}): FakeAuthSou
       if (token !== validInviteToken) {
         throw new ApiError({ code: 'token_invalid', status: 404, message: 'invite not found' });
       }
-      return SAMPLE_INVITE;
+      return { ...SAMPLE_INVITE, ...options.invitePreview };
     },
     async acceptInvite(token, payload, _key, signal) {
       state.calls.push(`acceptInvite:${token}`);

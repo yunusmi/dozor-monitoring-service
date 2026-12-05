@@ -1,0 +1,11 @@
+/* Incident Live Activity (M9, T-103). Same keys as ru.lproj (Russian is the development language). */
+
+"live.kicker" = "DOZOR · INCIDENT";
+"live.kicker.critical" = "DOZOR · CRITICAL";
+"live.escalationIn" = "Escalates in";
+"live.escalating" = "Escalating: paging the next level";
+"live.escalating.short" = "Escalating";
+"live.waiting" = "Waiting for someone to take it";
+"live.waiting.short" = "Waiting";
+"live.taken" = "Taken";
+"live.resolved" = "Resolved";

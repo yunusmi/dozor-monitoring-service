@@ -47,7 +47,15 @@ class HttpIncidentsSource(private val api: ApiClient) : IncidentsSource {
         val key = action.key
         when (action.kind) {
             IncidentAction.ACK -> api.postUnit(path, AckBody(ActionSource.ANDROID.wire), AckBody.serializer(), idempotencyKey = key)
-            IncidentAction.ESCALATE, IncidentAction.RESOLVE -> api.postEmptyUnit(path, idempotencyKey = key)
+            IncidentAction.ESCALATE -> {
+                val level = action.expectLevel
+                if (level == null) {
+                    api.postEmptyUnit(path, idempotencyKey = key)
+                } else {
+                    api.postUnit(path, EscalateBody(level), EscalateBody.serializer(), idempotencyKey = key)
+                }
+            }
+            IncidentAction.RESOLVE -> api.postEmptyUnit(path, idempotencyKey = key)
             IncidentAction.SNOOZE -> {
                 val minutes = action.minutes
                 if (minutes == null || minutes !in 1..MAX_SNOOZE_MINUTES) throw ApiException(ApiErrorCode.VALIDATION_FAILED)

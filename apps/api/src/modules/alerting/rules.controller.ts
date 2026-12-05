@@ -1,0 +1,103 @@
+// Alert rules (G2) and the daily digest (G3). NOT REGISTERED in module.ts until their tables are migrated (settings-store.ts,
+// README.md); the HTTP tests run them against an in-memory store.
+//
+// Alert rules: viewing is `view` (company reach: a limited member is refused by the foundation). A change is `rules.manage`
+// (engineer, reach `environments`, T-144): the handler asks core canChange for every part the PUT changes, over the union of the
+// environments before and after (core takes both sides): the defaults are a rule of EVERY environment (`envIds: null`, "all"), an
+// override is a rule of its one environment (added: `before: 'new'`, removed: `after: 'deleted'`). An unchanged part needs nothing.
+// Digest: `view`, change `org.settings` (admin, Q-54 provisional).
+import { Controller, Inject } from '@nestjs/common';
+import { alertRulesGet, alertRulesPut } from '@dozor/contracts/alerting';
+import { digestGet, digestPut } from '@dozor/contracts/digest';
+import { canChange, type ChangedObject } from '@dozor/core/config';
+import { DIGEST_SECTIONS, normalizeDigestSections, validateDigestSettings } from '@dozor/core/notify';
+import { ApiError, Ctx, type RequestContext, Route } from '../../app/index.ts';
+import { memberOf, tenantOf } from './access.ts';
+import { canonical, checkRules, type RulesDocument, rulesAnswer, rulesChange, storedRules } from './rules.ts';
+import type { SettingsStore, StoredDigest } from './settings-store.ts';
+import type { AlertingStore } from './store.ts';
+import { ALERTING_STORE, SETTINGS_STORE } from './tokens.ts';
+
+const rule = (envIds: readonly string[] | null): ChangedObject => ({ kind: 'rule', envIds });
+
+/** INTERIM: the digest of a company that never saved one (off, 09:00 in the zone of the company, every section of core). */
+export const DIGEST_DEFAULT_TIME = '09:00';
+
+@Controller()
+export class RulesController {
+  constructor(
+    @Inject(SETTINGS_STORE) private readonly settings: SettingsStore,
+    @Inject(ALERTING_STORE) private readonly store: AlertingStore,
+  ) {}
+
+  @Route(alertRulesGet)
+  async getRules(@Ctx() ctx: RequestContext<typeof alertRulesGet>): Promise<unknown> {
+    const t = tenantOf(ctx);
+    const read = await this.settings.readRules(t);
+    return rulesAnswer(storedRules(read.defaults, read.overrides));
+  }
+
+  @Route(alertRulesPut)
+  async putRules(@Ctx() ctx: RequestContext<typeof alertRulesPut>): Promise<unknown> {
+    const t = tenantOf(ctx);
+    const member = memberOf(ctx);
+    const next = JSON.parse(JSON.stringify(ctx.body)) as RulesDocument;
+    await this.store.lockCompany(t);
+    const read = await this.settings.readRules(t);
+    const before = storedRules(read.defaults, read.overrides);
+    const envs = await this.settings.environments(t);
+    const live = envs.filter((e) => !e.archived).map((e) => e.id);
+    const change = rulesChange(before, next);
+    // Rights first: a limited member learns nothing of the validity of a part they may not change.
+    const allowed =
+      (!change.defaultsChanged || canChange(member, 'rules.manage', { before: rule(null), after: rule(null) }, live)) &&
+      change.envs.every((e) => canChange(member, 'rules.manage', { before: e.before ? rule([e.envId]) : 'new', after: e.after ? rule([e.envId]) : 'deleted' }, live));
+    if (!allowed) {
+      if (member.envScope !== null) throw new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
+      const index = next.overrides.findIndex((o) => !live.includes(o.env_id) && change.envs.some((e) => e.envId === o.env_id));
+      throw new ApiError('validation_failed', 'no such environment', { field: index === -1 ? 'body.overrides' : `body.overrides.${String(index)}.env_id` });
+    }
+    checkRules(next, before, new Set(live));
+    const upserts = next.overrides.filter((o) => change.envs.some((e) => e.envId === o.env_id && e.after)).map((o) => ({ envId: o.env_id, rules: o.rules }));
+    const deletes = change.envs.filter((e) => !e.after).map((e) => e.envId);
+    if (change.defaultsChanged || read.defaults === null || upserts.length > 0 || deletes.length > 0) await this.settings.writeRules(t, next.defaults, upserts, deletes);
+    const answer = rulesAnswer(next);
+    await ctx.audit.record({ objectType: 'alert_rules', objectId: null, before: rulesAnswer(before) as unknown as Record<string, unknown>, after: answer as unknown as Record<string, unknown> });
+    return answer;
+  }
+
+  @Route(digestGet)
+  async getDigest(@Ctx() ctx: RequestContext<typeof digestGet>): Promise<unknown> {
+    const t = tenantOf(ctx);
+    return digestAnswer((await this.settings.readDigest(t)) ?? (await this.#defaultDigest(ctx)));
+  }
+
+  @Route(digestPut)
+  async putDigest(@Ctx() ctx: RequestContext<typeof digestPut>): Promise<unknown> {
+    const t = tenantOf(ctx);
+    const body = ctx.body;
+    const [problem] = validateDigestSettings(body.time, body.timezone);
+    if (problem !== undefined) throw new ApiError('validation_failed', 'the time or the time zone cannot be used', { field: problem === 'digest.invalid_time' ? 'body.time' : 'body.timezone' });
+    const { sections, unknown } = normalizeDigestSections(body.sections);
+    if (unknown.length > 0) {
+      const index = body.sections.findIndex((s) => unknown.includes(s));
+      throw new ApiError('validation_failed', `a section is one of ${DIGEST_SECTIONS.join(', ')}`, { field: `body.sections.${String(index)}` });
+    }
+    await this.store.lockCompany(t);
+    const stored = await this.settings.readDigest(t);
+    const before = stored ?? (await this.#defaultDigest(ctx));
+    // Switched on now: the slots before this moment are not sent (core digestDue).
+    const enabledAt = body.enabled ? (stored?.enabled === true ? stored.enabledAt : ctx.now) : null;
+    const next: StoredDigest = { enabled: body.enabled, time: body.time, timezone: body.timezone, sections, enabledAt };
+    if (stored === null || canonical(digestAnswer(stored)) !== canonical(digestAnswer(next))) await this.settings.writeDigest(t, next);
+    const answer = digestAnswer(next);
+    await ctx.audit.record({ objectType: 'digest', objectId: null, before: digestAnswer(before), after: answer });
+    return answer;
+  }
+
+  async #defaultDigest(ctx: RequestContext): Promise<StoredDigest> {
+    return { enabled: false, time: DIGEST_DEFAULT_TIME, timezone: await this.settings.companyTimeZone(tenantOf(ctx)), sections: [...DIGEST_SECTIONS], enabledAt: null };
+  }
+}
+
+export const digestAnswer = (d: StoredDigest): Record<string, unknown> => ({ enabled: d.enabled, time: d.time, timezone: d.timezone, sections: [...d.sections] });

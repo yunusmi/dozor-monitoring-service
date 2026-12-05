@@ -90,9 +90,11 @@ describe('HTTP source', () => {
   it('reads the assumed invite preview defensively', async () => {
     const good = stubApi({ org_name: 'PadelApp', email: 'd@p.club', role: 'engineer', env_scope: ['production', 7], teams: ['Backend'], member_count: 6, service_count: -1, expires_at: '2026-12-09T14:00:00Z' });
     await expect(good.source.getInvitePreview('tok')).resolves.toEqual({
-      orgName: 'PadelApp', email: 'd@p.club', role: 'engineer', envScope: ['production'], teams: ['Backend'], memberCount: 6, serviceCount: null, expiresAt: '2026-12-09T14:00:00Z',
+      orgName: 'PadelApp', email: 'd@p.club', role: 'engineer', envScope: ['production'], inviterName: null, teams: ['Backend'], memberCount: 6, serviceCount: null, expiresAt: '2026-12-09T14:00:00Z',
     });
     expect(good.calls[0]?.path).toBe('/invites/tok');
+    const named = stubApi({ org_name: 'x', email: 'e@e.ru', role: 'viewer', env_scope: [], inviter_name: 'Аня', expires_at: 'z' });
+    await expect(named.source.getInvitePreview('t')).resolves.toMatchObject({ inviterName: 'Аня', envScope: [] });
     await expect(stubApi({ org_name: 'x', email: 'e@e.ru', role: 'god', expires_at: 'z' }).source.getInvitePreview('t')).rejects.toBeDefined();
     await expect(stubApi('nope').source.getInvitePreview('t')).rejects.toBeDefined();
     // a token with path characters cannot escape its segment

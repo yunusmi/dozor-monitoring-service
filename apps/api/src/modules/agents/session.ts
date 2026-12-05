@@ -19,14 +19,22 @@
 // terminate(), so the agent's first burst is never read. Every pause but those that wait
 // for the store is far below the agent's pong timeout (budget.ts AGENT_PONG_TIMEOUT_MS): a paused socket reads no ping.
 // A connection without any frame for lostAfterMs (the agent beats every 15 s) is dropped, paused or not; the agent is then judged
-// offline by its stored last_seen_at (store.markOffline) after the same time. last_seen_at is only ever the time of a real frame.
+// offline by its stored last_seen_at (store.markOffline) after the same time. last_seen_at is the database clock at the write of a real frame
+// (store.connected / seen, T-246), never a time of this process; the session compares it only with what the store returned to it before.
+//
+// Results with a broker (T-215, handoff.ts): a result is read here and published to the worker; its work in the queue ends once the
+// broker has the publish, not the confirm, so the next results are published without waiting (in order, on one channel). The pong of a
+// ping waits until every result received before it is confirmed; a publish that fails (not connected, nacked, returned, timed out)
+// closes the connection with 1011 and no pong. Results waiting for their confirm are bounded per connection (MAX_UNCONFIRMED,
+// MAX_UNCONFIRMED_BYTES): beyond that the queue waits for confirms, and their bytes count in the registry like waiting frames.
 import { CheckRunNow } from '@dozor/contracts/agent-protocol';
 import type { Logger } from '../../app/index.ts';
 import type { AgentParams } from './params.ts';
 import { decodeAgentMessage } from './protocol.ts';
 import type { AgentBudget } from './budget.ts';
 import { AGENT_CLOSE, type AgentRegistry, type LiveConnection, type RunNowOutcome } from './registry.ts';
-import { type AgentPrincipal, type AgentStore, type BuiltSync, MAX_SYNC_BYTES, type SeenOutcome, type WriteOutcome } from './store.ts';
+import { type AgentPrincipal, type AgentStore, type BuiltSync, MAX_SYNC_BYTES, type SeenResult, type WriteOutcome } from './store.ts';
+import { ResultsUnavailableError, type ResultSink } from './handoff.ts';
 
 /** The part of a ws WebSocket the session uses. */
 export interface AgentSocket {
@@ -56,12 +64,14 @@ export const RESUME_BYTES = 4 * 1024 * 1024;
 export const MAX_PENDING_BYTES = 16 * 1024 * 1024;
 /** run_now requests waiting on one connection at most; more are answered `busy` (the caller's endpoint limits its rate itself). */
 export const MAX_RUN_NOW_WAITING = 20;
+/** Results handed to the broker and not confirmed yet, per connection, at most (the agent's window is 500 results). */
+export const MAX_UNCONFIRMED = 500;
+/** Bytes of messages handed to the broker and not confirmed yet, per connection, at most (one message may pass it). */
+export const MAX_UNCONFIRMED_BYTES = 256 * 1024;
 /** Heartbeats are written at most this often (the agent beats every 15 s). */
 const SEEN_EVERY_MS = 10_000;
 /** Dropped results are logged at most once per this interval, as counts. */
 const DROP_LOG_EVERY_MS = 60_000;
-/** A stored last_seen_at this close to the session's last frame is the session's own write (offline judgement, session.ts ended). */
-const OWN_WRITE_TOLERANCE_MS = 5_000;
 
 /** What a session needs of the store. */
 export type SessionStore = Pick<AgentStore, 'connected' | 'seen' | 'configSync' | 'writeResult' | 'markOffline'>;
@@ -74,6 +84,8 @@ export interface SessionDeps {
   readonly now: () => number;
   /** A committed status change (online/offline) for the realtime feed. */
   readonly onStatus?: (agent: AgentPrincipal, status: 'online' | 'offline', at: number) => void;
+  /** Where results go (T-215, handoff.ts): the broker for the worker. Absent: store.writeResult (no broker, no incident engine). */
+  readonly results?: ResultSink;
 }
 
 /** The id of a check of a built config.sync (its items passed the contract AgentCheck). */
@@ -110,11 +122,16 @@ export class AgentSession implements LiveConnection {
   private lastDropLog = 0;
   private lastFrame: number;
   private lastSeenWrite = 0;
+  /** The last last_seen_at this session stored (database clock, as the store returned it); null before the first write. */
+  private stored: number | null = null;
   private silence: NodeJS.Timeout | null = null;
   private resync: NodeJS.Timeout | null = null;
   private lastSync: string | null = null;
+  /** Results handed to the broker, until confirmed (true) or failed (false); each removes itself when settled. */
+  private readonly unconfirmed = new Set<Promise<boolean>>();
+  private unconfirmedBytes = 0;
   /** Outcomes of results, for logs and tests. */
-  readonly counts = new Map<WriteOutcome | 'refused', number>();
+  readonly counts = new Map<WriteOutcome | 'queued' | 'refused', number>();
 
   constructor(
     private readonly socket: AgentSocket,
@@ -146,11 +163,12 @@ export class AgentSession implements LiveConnection {
     this.updatePause();
     this.enqueue(async () => {
       const at = this.deps.now();
-      const state = await this.deps.store.connected(this.agent, this.ip, at);
+      const state = await this.deps.store.connected(this.agent, this.ip);
       if (state === null) {
         this.close(AGENT_CLOSE.removed, 'removed');
         return;
       }
+      this.stored = state.lastSeenAt;
       this.lastSeenWrite = at;
       if (state.wasOffline) this.deps.onStatus?.(this.agent, 'online', at);
       await this.sync();
@@ -226,7 +244,7 @@ export class AgentSession implements LiveConnection {
     return this.chain;
   }
 
-  private count(key: WriteOutcome | 'refused'): void {
+  private count(key: WriteOutcome | 'queued' | 'refused'): void {
     this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
   }
 
@@ -359,7 +377,9 @@ export class AgentSession implements LiveConnection {
     this.dropped.clear();
   }
 
-  private comeBack(outcome: SeenOutcome, at: number): void {
+  private comeBack(result: SeenResult, at: number): void {
+    const { outcome } = result;
+    if (result.lastSeenAt !== null) this.stored = result.lastSeenAt;
     if (outcome === 'gone') this.close(AGENT_CLOSE.removed, 'removed');
     else if (outcome === 'back_online') this.deps.onStatus?.(this.agent, 'online', at);
   }
@@ -381,16 +401,24 @@ export class AgentSession implements LiveConnection {
     switch (message.type) {
       case 'result':
         this.enqueue(async () => {
-          const outcome = await this.deps.store.writeResult(this.agent, message, at, decoded.droppedKeys);
-          this.count(outcome);
-          if (outcome !== 'written' && outcome !== 'duplicate' && outcome !== 'extra_run') this.noteDropped(outcome, at);
+          const sink = this.deps.results;
+          if (sink === undefined) {
+            const outcome = await this.deps.store.writeResult(this.agent, message, at, decoded.droppedKeys);
+            this.count(outcome);
+            if (outcome !== 'written' && outcome !== 'duplicate' && outcome !== 'extra_run') this.noteDropped(outcome, at);
+          } else {
+            const submitted = await sink.submit(this.agent, message, at, decoded.droppedKeys);
+            this.count(submitted.outcome);
+            if (submitted.outcome === 'queued') await this.track(submitted.confirmed, submitted.bytes);
+            else this.noteDropped(submitted.outcome, at);
+          }
           await this.seen(at);
         }, size);
         return;
       case 'hello':
         this.enqueue(async () => {
           this.lastSeenWrite = at;
-          this.comeBack(await this.deps.store.seen(this.agent, at, message.version), at);
+          this.comeBack(await this.deps.store.seen(this.agent, message.version), at);
         }, size);
         return;
       case 'heartbeat':
@@ -406,16 +434,50 @@ export class AgentSession implements LiveConnection {
   private async seen(at: number): Promise<void> {
     if (at - this.lastSeenWrite < SEEN_EVERY_MS) return;
     this.lastSeenWrite = at;
-    this.comeBack(await this.deps.store.seen(this.agent, at), at);
+    this.comeBack(await this.deps.store.seen(this.agent), at);
   }
 
   private pinged(data: Buffer): void {
     if (!this.frame(data.length)) return;
-    // The pong only after everything received before the ping was handled (stored).
-    this.enqueue(() => {
-      if (this.socket.readyState === OPEN) this.socket.pong(data);
-      return Promise.resolve();
+    // The pong only after everything received before the ping was handled (stored, or confirmed by the broker).
+    this.enqueue(async () => {
+      if (this.unconfirmed.size > 0 && !(await Promise.all([...this.unconfirmed])).every(Boolean)) return;
+      if (!this.closed && this.socket.readyState === OPEN) this.socket.pong(data);
     }, data.length);
+  }
+
+  /**
+   * A result handed to the broker: counted until its confirm, and the queue waits while too many wait for theirs. A failed confirm
+   * closes the connection at once (1011): nothing after it is acknowledged, the agent sends its window again.
+   */
+  private async track(confirmed: Promise<void>, bytes: number): Promise<void> {
+    this.unconfirmedBytes += bytes;
+    this.deps.registry.reserve(bytes);
+    const settled: Promise<boolean> = confirmed
+      .then(
+        () => true,
+        (error: unknown) => {
+          // Broker trouble is logged by the handoff as counts; anything else is a defect.
+          if (!(error instanceof ResultsUnavailableError)) this.deps.logger.error('agents.handoff_failed', error);
+          this.close(AGENT_CLOSE.serverError, 'server error');
+          return false;
+        },
+      )
+      .finally(() => {
+        this.unconfirmed.delete(settled);
+        this.unconfirmedBytes -= bytes;
+        this.deps.registry.release(bytes);
+        this.updatePause();
+      });
+    this.unconfirmed.add(settled);
+    while (!this.closed && this.unconfirmed.size > 0 && (this.unconfirmed.size >= MAX_UNCONFIRMED || this.unconfirmedBytes > MAX_UNCONFIRMED_BYTES)) {
+      await Promise.race(this.unconfirmed);
+    }
+  }
+
+  /** Results handed to the broker and not confirmed yet (tests). */
+  get unconfirmedCount(): number {
+    return this.unconfirmed.size;
   }
 
   /** Builds config.sync and sends it when it changed; 'gone' when the agent was removed (closed 4401), 'too_large' when not sent. */
@@ -451,28 +513,27 @@ export class AgentSession implements LiveConnection {
     this.flushDropped(this.deps.now());
     this.deps.registry.remove(this.agent.agentId, this);
     // Judged offline once it has been silent longer than the threshold, by the stored last_seen_at (another connection keeps it fresh).
-    this.judgeLater(this.lastFrame);
+    this.judgeLater(this.lastFrame + this.deps.params.lostAfterMs + 1000 - this.deps.now());
   }
 
   /**
-   * An offline judgement at `seenAt` + the threshold. A skip ("seen too recently") is judged again when the stored time is this
-   * session's own (its connection or its last frames were written after the timer was set); a later time belongs to another
-   * connection, which judges it itself when it ends.
+   * An offline judgement after `wait` ms. A skip ("seen too recently") is judged again when the stored time is this session's own
+   * write (not later than the last one the store returned to it: its connection or its last frames were written after the timer was
+   * set), after the time the database says is left of the threshold; a later time belongs to another connection, which judges it
+   * itself when it ends. No clock of this process is compared with one of the database.
    */
-  private judgeLater(seenAt: number): void {
-    const wait = seenAt + this.deps.params.lostAfterMs + 1000 - this.deps.now();
+  private judgeLater(wait: number): void {
     this.deps.registry.later(wait, async () => {
       try {
         const at = this.deps.now();
-        const report = await this.deps.store.markOffline(this.agent, at);
+        const report = await this.deps.store.markOffline(this.agent);
         if (!report.skipped) {
           this.deps.logger.info('agents.offline', { agentId: this.agent.agentId, opened: report.opened, noData: report.noData });
           this.deps.onStatus?.(this.agent, 'offline', at);
           return;
         }
-        const stored = report.lastSeenAt;
-        if (stored !== null && stored > seenAt && stored <= this.lastFrame + OWN_WRITE_TOLERANCE_MS) {
-          this.judgeLater(stored);
+        if (report.lastSeenAt !== null && report.retryInMs !== null && this.stored !== null && report.lastSeenAt <= this.stored) {
+          this.judgeLater(report.retryInMs + 1000);
         }
       } catch (error) {
         this.deps.logger.error('agents.offline_failed', error);

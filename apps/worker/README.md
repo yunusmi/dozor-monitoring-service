@@ -2,7 +2,8 @@
 
 Scheduler, run consumers and result writer (T-035); the isolated check runner and the heartbeat sweep (T-171,
 [src/runner/README.md](src/runner/README.md)); the incident engine and the round sweep (T-050,
-[src/incidents/README.md](src/incidents/README.md)); their wiring in one process (T-191). The realtime relay is T-172.
+[src/incidents/README.md](src/incidents/README.md)); their wiring in one process (T-191); the notifier (T-052,
+[src/notifier/core/README.md](src/notifier/core/README.md)), started by the worker (T-221). The realtime relay is T-172.
 
 ## Commands
 
@@ -29,7 +30,32 @@ runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_
 - `ENCRYPTION_KEY`: the keyring of the API (same value, `<id>:active:<base64 of 32 bytes>[,<id>:decrypt:...]`). The check runner
   decrypts the secrets a check references just before a run. **Required when `WORKER_LOCATIONS` is set**; when it is set it is checked
   even without locations. A missing or malformed key stops the start with `ConfigError` `ENCRYPTION_KEY: <code>` (the code of the
-  keyring and the entry number, never a part of the key). A scheduler-only worker (no locations) needs no key.
+  keyring and the entry number, never a part of the key). A scheduler-only worker (no locations) needs no key. The webhook sender
+  needs it too (HMAC secrets of webhook channels): **required with `NOTIFIER_WEBHOOK=on`**.
+
+### Notifier (T-221)
+
+| Variable | Value |
+|---|---|
+| `WORKER_NOTIFIER` | `on` / `off`, **required, no default** (a missing value stops the start): this process runs the outbox relay and the delivery consumer. **At least one worker of a deployment must run with `WORKER_NOTIFIER=on`, otherwise nothing is delivered**; several may (claim and take, [src/notifier/core/README.md](src/notifier/core/README.md)). |
+| `NOTIFIER_EMAIL`, `NOTIFIER_WEBHOOK` | `on` / `off`, **both required** with `WORKER_NOTIFIER=on` (no default): the senders of this instance. A delivery of a channel without a sender here waits for an instance that has one (`notifier.no_sender`, bounded by the 60 min expiry). |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_FROM`, `NOTIFIER_MESSAGE_ID_DOMAIN` | required with `NOTIFIER_EMAIL=on`, and only then. `SMTP_TLS`: `tls`, `starttls` (demanded) or `plain-loopback` (a loopback IP only). The Message-ID domain is a host name of at least two labels. The dev stand's Mailpit is SMTP `127.0.0.1:10259` (UI `127.0.0.1:18259`). **Provisional (Q-24, open):** where the operator's SMTP credentials live is not decided; `SMTP_*` from the environment is interim. |
+| `SMTP_USER`, `SMTP_PASSWORD` | together or not at all. Errors name the variable only; the password is a mailer `Secret` (masked in JSON and inspect). |
+| `SMTP_CLIENT_NAME` | EHLO name, default `NOTIFIER_MESSAGE_ID_DOMAIN`. |
+| `NOTIFIER_WEBHOOK_SCHEMES` | `https` (default) or `https,http`: https is always included (a list without it is refused); plain http only where the owner allows it, and then every start logs the warning `notifier.webhook_plain_http`. |
+| `NOTIFIER_WEBHOOK_PORTS` | `any` (default, the ports of the cloud checks' `CLOUD_POLICY`) or a list of ports and ranges, `443,8443,9000-9100`. |
+| `NOTIFIER_WEBHOOK_DENY_CIDRS` | CIDRs added to the deny list of `CLOUD_POLICY` (e.g. the public addresses of Dozor itself). Targets are public addresses only in any case. |
+
+The mail bounds are fixed in `src/config.ts` (`MAIL_TIMEOUTS`: 60 s in total, the notifier's `MAIL_TOTAL_TIMEOUT_MS`; `MAIL_LIMITS`: 16
+sends at once, body `EMAIL_BODY_LIMIT`), the webhook timeout is `WEBHOOK_TIMEOUT_MS` (15 s). Lists are at most 4096 characters and 256
+items. The interim answers of the open notifier questions (Q-21, Q-30, a person without a personal rule, the people of a recovery) are
+`INTERIM_NOTIFIER_POLICY` in `src/notifier/core/params.ts`; `startWorker` takes `notifierPolicy`, `relayTickMs`, `mailer` (a factory, tests pass a fake)
+and `webhookDns`.
+
+**Rolling deploy of T-221:** `WORKER_NOTIFIER`, and with it on `NOTIFIER_EMAIL` and `NOTIFIER_WEBHOOK`, have no default. A new replica
+started from an environment that does not set them exits at start with `ConfigError` (`WORKER_NOTIFIER: not set ...`) and never
+becomes ready, so the old replicas keep running. Add the variables to every worker's environment BEFORE rolling out this version,
+with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new variables.
 
 ## Design
 
@@ -73,9 +99,28 @@ runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_
   host without a cgroup memory limit (bare metal, a VM, a container without `--memory`), the budget is the WHOLE machine
   (`os.totalmem()`), whatever else runs on it: set a memory limit on the container, or a `WORKER_PREFETCH` small enough that
   `prefetch x locations x 64 MB + 512 MB` fits what the worker may really use.
-- **Shutdown**: SIGTERM/SIGINT stop claiming and consuming (scheduler, round sweep, heartbeat sweep, escalation timer, consumers), let runs finish for
-  12 s, then close the check runner (`runner.close()`: its threads and its database), the broker and the databases (hard limit 28 s;
-  the termination grace must be longer); unacknowledged jobs are delivered again.
+- **Shutdown**: SIGTERM/SIGINT stop claiming and consuming, in this order: all producers at once (scheduler, round sweep, heartbeat sweep,
+  agent offline sweep, escalation timer, outbox relay: told to stop together and settled together, so the longest counts, not the sum),
+  then the run consumers and the delivery consumer together (one grace of 12 s for runs and deliveries, not two), then
+  close the check runner (`runner.close()`: its threads and its database), the mailer, the broker and the databases. Every step runs
+  even when an earlier one fails (each failure is logged under its own event, the first is thrown at the end as it is, also an
+  `undefined` rejection). Hard limit 60 s (`src/main.ts`: producers up to 25 s, the grace 12 s, closing up to 18 s: 55 s worst case plus 5 s of slack); the
+  termination grace of the deployment must be longer (for example 75 s). A stop during a multi-batch scheduler tick ends it after the batch in progress.
+  Unacknowledged jobs and claims are delivered again, a row taken and not finished is claimed again when its take lapses. A start
+  that fails stops what was started in the same order (the delivery consumer without grace) and closes the broker, the mailer, the
+  runner and the databases, each in its own catch: one that fails does not skip the rest.
+- **Agent offline sweep** (`src/agents/sweep.ts`, T-216, wired by T-241): starts and stops with the scheduler (`WORKER_SCHEDULER=on`), next
+  to the heartbeat sweep; it judges the agents an API process left `online` when it died (silent longer than 60 s + 35 s grace), with
+  no leader (the agent row lock). `startWorker` takes `agentSweepTickMs` (default 5 s) and `agentOfflineParams` (default
+  `INTERIM_AGENT_OFFLINE_PARAMS`, Q-94 interim). At least one worker should run with `WORKER_SCHEDULER=on`, or a dead API process leaves
+  its agents online. A stop waits for the agent in hand and is one of the producers stopped together in the shutdown above.
+- **Notifier** (T-052, wired by T-221, `WORKER_NOTIFIER=on`): the relay and the delivery consumer are registered before the broker
+  starts (the consumer subscribes on every connect; the relay claims nothing while the broker is down). They use their own system scope
+  (dozor_system, shared with the scheduler when both run) and the app scope. The fan-out children lookup (`payload->>'parent'`) has the
+  partial index `outbox_children_idx` (migration `0003-21-outbox-children`).
+  **Deploy note:** the index is built inside the migration's transaction (plain `CREATE INDEX`), so it blocks writes to the outbox
+  (new notifications, delivery results) while it builds. The outbox keeps its final rows and has no retention yet: on a large
+  production outbox, run this migration in a quiet window.
 
 ## Check runner (T-171)
 

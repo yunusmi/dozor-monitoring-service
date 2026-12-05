@@ -1,0 +1,114 @@
+---
+// The links of the subscription mail (T-090): /<slug>/subscription?confirm=<token> and ?unsubscribe=<token>.
+// GET never calls the API: it only shows a button. Mail scanners and link previews open links with GET, so a GET must neither confirm
+// nor unsubscribe. The button POSTs the token (in the body, not in the URL) and only then the API is asked.
+// The token is personal: no caching, no referrer, not indexed.
+import Base from '../../layouts/Base.astro';
+import Message from '../../components/Message.astro';
+import PageHeader from '../../components/PageHeader.astro';
+import { t, type MessageKey } from '../../i18n';
+import { isSlug, pagePath, sendSubscriptionToken } from '../../lib/api';
+import { pageName } from '../../lib/page-name';
+import { linkOutcome, linkRequestOf, linkRequestOfForm, OUTCOME_STATUS, type LinkOutcome, type LinkRequest } from '../../lib/subscribe';
+import { href, viewStateOf } from '../../lib/view-state';
+
+export const prerender = false;
+
+const view = viewStateOf(Astro.url);
+const { locale } = view;
+const slug = Astro.params.slug;
+
+Astro.response.headers.set('cache-control', 'no-store');
+Astro.response.headers.set('referrer-policy', 'no-referrer');
+Astro.response.headers.set('x-robots-tag', 'noindex, nofollow');
+
+let request: LinkRequest = 'broken';
+let outcome: LinkOutcome | null = null;
+
+if (isSlug(slug)) {
+  if (Astro.request.method === 'POST') {
+    let data: FormData | null = null;
+    try {
+      data = await Astro.request.formData();
+    } catch {
+      data = null;
+    }
+    request = data === null ? 'broken' : linkRequestOfForm(data);
+    if (request !== 'broken') {
+      const result = await sendSubscriptionToken(slug, request.action, request.token, Astro.clientAddress);
+      outcome = linkOutcome(request.action, result.ok ? null : result);
+      Astro.response.status = OUTCOME_STATUS[outcome];
+    }
+  } else {
+    request = linkRequestOf(Astro.url);
+  }
+  if (request === 'broken') Astro.response.status = 400;
+} else {
+  Astro.response.status = 404;
+}
+
+const name = isSlug(slug) ? pageName(slug) : '';
+const path = isSlug(slug) ? pagePath(Astro.locals, slug, '/subscription') : '/';
+const statusLink = isSlug(slug) ? href(pagePath(Astro.locals, slug), view) : '/';
+const subscribeLink = isSlug(slug) ? href(pagePath(Astro.locals, slug, '/subscribe'), view) : '/';
+
+const RESULT: Record<LinkOutcome, { title: MessageKey; text: MessageKey; problem: boolean; again: boolean }> = {
+  confirmed: { title: 'subscription.confirmedTitle', text: 'subscription.confirmedText', problem: false, again: false },
+  unsubscribed: { title: 'subscription.unsubscribedTitle', text: 'subscription.unsubscribedText', problem: false, again: false },
+  invalid: { title: 'subscription.invalidTitle', text: 'subscription.invalidText', problem: true, again: true },
+  expired: { title: 'subscription.expiredTitle', text: 'subscription.expiredText', problem: true, again: true },
+  not_found: { title: 'notFound.title', text: 'notFound.text', problem: true, again: false },
+  rate_limited: { title: 'error.title', text: 'subscription.rateLimitedText', problem: true, again: false },
+  error: { title: 'error.title', text: 'subscription.errorText', problem: true, again: false },
+};
+const result = outcome === null ? null : RESULT[outcome];
+// Keep the token only in the form, never in the language/theme links of a result page.
+const keep: Record<string, string> = outcome === null && request !== 'broken' ? { [request.action]: request.token } : {};
+---
+
+{
+  !isSlug(slug) ? (
+    <Base view={view} title={t(locale, 'meta.notFoundTitle')} path="/" noindex>
+      <Message title={t(locale, 'notFound.title')} text={t(locale, 'notFound.text')} />
+    </Base>
+  ) : (
+    <Base view={view} title={t(locale, 'meta.subscriptionTitle', { name })} path={path} keep={keep} slug={slug} noindex>
+      <PageHeader slot="header" view={view} slug={slug} name={name} subscribe={false} />
+      {result !== null ? (
+        <Message title={t(locale, result.title)} text={t(locale, result.text)} problem={result.problem} live>
+          <div class="dz-dialog-actions sp-actions-start">
+            {result.again && (
+              <a class="dz-btn dz-btn-primary dz-btn-touch" href={subscribeLink}>
+                {t(locale, 'subscription.subscribeAgain')}
+              </a>
+            )}
+            <a class="dz-btn dz-btn-secondary dz-btn-touch" href={statusLink}>
+              {t(locale, 'subscription.openStatus')}
+            </a>
+          </div>
+        </Message>
+      ) : request === 'broken' ? (
+        <Message title={t(locale, 'subscription.brokenTitle')} text={t(locale, 'subscription.brokenText')} problem>
+          <div class="dz-dialog-actions sp-actions-start">
+            <a class="dz-btn dz-btn-primary dz-btn-touch" href={subscribeLink}>
+              {t(locale, 'subscription.subscribeAgain')}
+            </a>
+          </div>
+        </Message>
+      ) : (
+        <Message
+          title={t(locale, request.action === 'confirm' ? 'subscription.confirmTitle' : 'subscription.unsubscribeTitle')}
+          text={t(locale, request.action === 'confirm' ? 'subscription.confirmText' : 'subscription.unsubscribeText', { name })}
+        >
+          <form method="post" action={href(path, view)} class="dz-dialog-actions sp-actions-start" data-form="subscription">
+            <input type="hidden" name="action" value={request.action} />
+            <input type="hidden" name="token" value={request.token} />
+            <button type="submit" class="dz-btn dz-btn-primary dz-btn-touch">
+              {t(locale, request.action === 'confirm' ? 'subscription.confirmButton' : 'subscription.unsubscribeButton')}
+            </button>
+          </form>
+        </Message>
+      )}
+    </Base>
+  )
+}

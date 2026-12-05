@@ -1,0 +1,52 @@
+---
+// C1 "Прошлые инциденты": title (14px) and "18 нояб · 42 мин · решено" (12px neutral-400). The published updates open in a native
+// <details>, so they need no script.
+import { t, type Locale } from '../i18n';
+import type { PastIncidentView } from '../lib/page-model';
+
+interface Props {
+  locale: Locale;
+  incidents: readonly PastIncidentView[] | null;
+}
+
+const { locale, incidents } = Astro.props;
+---
+
+<section class="sp-section" aria-labelledby="history-title">
+  <h2 id="history-title" class="sp-section-title">{t(locale, 'history.title')}</h2>
+  {incidents === null && <p class="sp-note" role="status">{t(locale, 'history.error')}</p>}
+  {incidents !== null && incidents.length === 0 && <p class="sp-note">{t(locale, 'history.empty')}</p>}
+  {
+    incidents !== null && incidents.length > 0 && (
+      <ul class="sp-plain-list">
+        {incidents.map((incident) => (
+          <li class="sp-incident">
+            {incident.updates.length === 0 ? (
+              <div class="sp-incident-summary">
+                <span class="sp-item-title">{incident.title}</span>
+                <span class="sp-item-meta">{incident.meta}</span>
+              </div>
+            ) : (
+              <details>
+                <summary class="sp-incident-summary">
+                  <span class="sp-item-title">{incident.title}</span>
+                  <span class="sp-item-meta">{incident.meta}</span>
+                </summary>
+                <ol class="sp-updates" aria-label={t(locale, 'history.updates')}>
+                  {incident.updates.map((update) => (
+                    <li class="sp-update">
+                      <span class="sp-update-time">
+                        {update.time} · {update.state}
+                      </span>
+                      <span class="sp-update-text">{update.message}</span>
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
+          </li>
+        ))}
+      </ul>
+    )
+  }
+</section>

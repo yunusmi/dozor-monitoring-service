@@ -1,0 +1,48 @@
+// Settings and limits of the public status API. Everything without a product decision is a parameter here (one place, README).
+import type { RateLimit } from '../../app/rate-limit.ts';
+import type { SmtpSettings } from '../auth/settings.ts';
+import { readLinkKeys } from './links.ts';
+
+export interface PublicSettings {
+  /** STATUS_LINK_KEYS (PROVISIONAL name): keys of the mail links; null = email subscriptions answer 503. */
+  readonly linkKeys: readonly Buffer[] | null;
+  /**
+   * STATUS_PUBLIC_URL (PROVISIONAL name): origin of the public status pages (apps/status, T-091). The links of a mail are
+   * `<origin>/<slug>/subscription?confirm=<token>` and `?unsubscribe=<token>`; the page there POSTs the token to the API, so a mail
+   * scanner that opens links never confirms or unsubscribes anybody. null = email subscriptions answer 503.
+   */
+  readonly publicUrl: string | null;
+  /** SMTP_URL / MAIL_FROM of the auth settings; null = email subscriptions answer 503. */
+  readonly smtp: SmtpSettings | null;
+}
+
+export interface SubscribeLimits {
+  /** POSTs (subscribe, confirm, unsubscribe) from one address (IPv6 by /64), before anything is read. */
+  readonly address: RateLimit;
+  /** Subscriptions asked for one email address (any page), counted by a hash of the address. */
+  readonly email: RateLimit;
+}
+
+/** PLACEHOLDER (open, not in the spec): small, a person subscribes once. */
+export const SUBSCRIBE_LIMITS: SubscribeLimits = Object.freeze({
+  address: Object.freeze({ limit: 20, windowMs: 3_600_000 }),
+  email: Object.freeze({ limit: 3, windowMs: 3_600_000 }),
+});
+
+/** PLACEHOLDER (open): a confirmation link is valid this long. */
+export const CONFIRM_TTL_SECONDS = 7 * 86_400;
+
+/** The CORS answer of the public API: any origin may read it (an embedded widget), no credentials (no cookie is ever read). */
+export const CORS = Object.freeze({ allowOrigin: '*', allowMethods: 'GET, POST, OPTIONS', allowHeaders: 'content-type', maxAgeSeconds: 600 });
+
+function origin(value: string | undefined): string | null {
+  if (value === undefined || value.trim() === '') return null;
+  const url = new URL(value.trim());
+  const loopback = url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]';
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) throw new TypeError('STATUS_PUBLIC_URL: https (http only on loopback)');
+  return url.origin;
+}
+
+export function publicSettingsFromEnv(env: Readonly<Record<string, string | undefined>>, smtp: SmtpSettings | null): PublicSettings {
+  return { linkKeys: readLinkKeys(env['STATUS_LINK_KEYS']), publicUrl: origin(env['STATUS_PUBLIC_URL']), smtp };
+}

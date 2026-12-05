@@ -71,7 +71,7 @@ describe('N3: the client schema of a JsonPayload requires a plain object', () =>
   it('the same for a nullable payload and for the status page options', () => {
     const incident = {
       id: ID, number: 1, env_id: ID, root_check_id: null, root_service_id: null, severity: 'critical', status: 'triggered', title: 't',
-      started_at: AT, acked_at: null, acked_by: null, resolved_at: null, escalated: false, last_notified_at: null, policy_id: null, escalate_at: null, ai_summary: null,
+      started_at: AT, acked_at: null, acked_by: null, resolved_at: null, escalated: false, escalation_level: 0, manual: false, has_postmortem: false, last_notified_at: null, policy_id: null, escalate_at: null, ai_summary: null,
     };
     const c = toClient(Incident, { unknownVariants: false });
     expect(c.safeParse({ ...incident, ai_summary: 5 }).success).toBe(false);

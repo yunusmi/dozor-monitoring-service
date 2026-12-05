@@ -3,7 +3,8 @@
 // INTERIM answers of the open questions. One place, so the two cannot drift. Pure data and small pure helpers: no database client here.
 
 // The same literals as incidents Severity, SuppressWhen and AckOnResolve (a core domain does not import another one; the types are
-// structural, and the worker and API tests below the apps assign these values to those types).
+// structural). The literal types are guarded by tsc in the apps, not by tests: the assignments in apps/api/src/modules/agents/params.ts
+// and apps/worker/src/agents/params.ts stop compiling when they drift.
 type Severity = 'warning' | 'critical';
 type SuppressWhen = 'all_services' | 'any_service';
 type AckOnResolve = 'leave_null' | 'set_resolved_at';

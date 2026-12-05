@@ -1,0 +1,98 @@
+---
+// C1: the public status page of one slug, rendered on the server from the public API (no script on the page).
+import { PUBLIC_CACHE_SECONDS } from '@dozor/contracts/public';
+import Base from '../../layouts/Base.astro';
+import ComponentList from '../../components/ComponentList.astro';
+import Maintenance from '../../components/Maintenance.astro';
+import Message from '../../components/Message.astro';
+import PageHeader from '../../components/PageHeader.astro';
+import PastIncidents from '../../components/PastIncidents.astro';
+import StatusBanners from '../../components/StatusBanners.astro';
+import { t } from '../../i18n';
+import { DEGRADED_CACHE_SECONDS, getComponents, getIncidents, getStatus, isSlug, pagePath } from '../../lib/api';
+import { pageName } from '../../lib/page-name';
+import { bannersOf, componentView, pastIncidents, upcomingMaintenance } from '../../lib/page-model';
+import { href, viewStateOf } from '../../lib/view-state';
+
+export const prerender = false;
+
+const view = viewStateOf(Astro.url);
+const { locale } = view;
+const slug = Astro.params.slug;
+
+let state: 'ok' | 'not_found' | 'error' = 'not_found';
+let page: {
+  banners: ReturnType<typeof bannersOf>;
+  components: ReturnType<typeof componentView>[] | null;
+  maintenance: ReturnType<typeof upcomingMaintenance>;
+  history: ReturnType<typeof pastIncidents> | null;
+  /** Some part is the last good answer of a failing API, or could not be read at all. */
+  stale: boolean;
+  partial: boolean;
+} | null = null;
+
+if (isSlug(slug)) {
+  // Status first: a made-up name costs one API read (and one cached 404), not three.
+  const status = await getStatus(slug, Astro.clientAddress);
+  if (status.ok) {
+    const [components, incidents] = await Promise.all([getComponents(slug, Astro.clientAddress), getIncidents(slug, Astro.clientAddress)]);
+    const now = new Date();
+    state = 'ok';
+    page = {
+      banners: bannersOf(status.data, now, locale),
+      components: components.ok ? components.data.map((component) => componentView(component, now, locale)) : null,
+      maintenance: upcomingMaintenance(status.data, now, locale),
+      history: incidents.ok ? pastIncidents(incidents.data, locale) : null,
+      stale: [status, components, incidents].some((result) => result.ok && result.stale === true),
+      partial: !components.ok || !incidents.ok,
+    };
+  } else {
+    state = status.status === 404 ? 'not_found' : 'error';
+  }
+}
+
+// Whole and fresh: the contract's 30 s. Stale or partial: 5 s, so the CDN does not keep a degraded page. Unknown page: 404, cacheable
+// like the API's own answer (a flood of random slugs stops at the CDN). API failure: 503, not cached.
+if (state === 'ok' && page !== null) {
+  Astro.response.headers.set('cache-control', page.stale || page.partial ? `public, max-age=${DEGRADED_CACHE_SECONDS}` : `public, max-age=${PUBLIC_CACHE_SECONDS}`);
+} else if (state === 'not_found') {
+  Astro.response.status = 404;
+  Astro.response.headers.set('cache-control', `public, max-age=${PUBLIC_CACHE_SECONDS}`);
+} else {
+  Astro.response.status = 503;
+  Astro.response.headers.set('cache-control', 'no-store');
+}
+const name = isSlug(slug) ? pageName(slug) : '';
+const path = isSlug(slug) ? pagePath(Astro.locals, slug) : '/';
+---
+
+{
+  state === 'ok' && page !== null && isSlug(slug) ? (
+    <Base view={view} title={t(locale, 'meta.title', { name })} description={t(locale, 'meta.description', { name })} path={path} slug={slug}>
+      <PageHeader slot="header" view={view} slug={slug} name={name} />
+      <h1 class="dz-sr-only">{t(locale, 'meta.title', { name })}</h1>
+      {page.stale && (
+        <p class="sp-stale" role="status" data-stale>
+          {t(locale, 'notice.stale')}
+        </p>
+      )}
+      <StatusBanners banners={page.banners} />
+      <ComponentList locale={locale} components={page.components} />
+      <Maintenance locale={locale} items={page.maintenance} />
+      <PastIncidents locale={locale} incidents={page.history} />
+    </Base>
+  ) : state === 'error' && isSlug(slug) ? (
+    <Base view={view} title={t(locale, 'meta.errorTitle')} path={path} slug={slug} noindex>
+      <PageHeader slot="header" view={view} slug={slug} name={name} subscribe={false} />
+      <Message title={t(locale, 'error.title')} text={t(locale, 'error.text')} problem>
+        <a class="dz-btn dz-btn-secondary dz-btn-touch" href={href(path, view)}>
+          {t(locale, 'error.retry')}
+        </a>
+      </Message>
+    </Base>
+  ) : (
+    <Base view={view} title={t(locale, 'meta.notFoundTitle')} path={path} noindex>
+      <Message title={t(locale, 'notFound.title')} text={t(locale, 'notFound.text')} />
+    </Base>
+  )
+}

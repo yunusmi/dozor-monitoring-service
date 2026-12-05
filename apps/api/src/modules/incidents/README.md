@@ -10,7 +10,7 @@ GET  /incidents?status=&env=&service=&assignee=&from=&cursor=&limit= → Page<In
 GET  /incidents/{id}?events_cursor=&events_limit=  → IncidentDetail (events, alerts, ai_summary)  incidents.view (objects)
 POST /incidents {env_id, service_id|null, severity, title} → 201 Incident                     incidents.create (engineer; token incidents:write)
 POST /incidents/{id}/ack {source}                  → 200 Incident                              incidents.ack (engineer; token incidents:write; action token)
-POST /incidents/{id}/escalate                      → 200 Incident                              incidents.escalate (same)
+POST /incidents/{id}/escalate {expect_level?}      → 200 Incident                              incidents.escalate (same)
 POST /incidents/{id}/resolve                       → 200 Incident                              incidents.resolve (engineer; token)
 POST /incidents/{id}/notes {text}                  → 201 IncidentEvent                         incidents.note
 GET  /incidents/{id}/postmortem                    → Postmortem (404 while none)               incidents.view (objects)
@@ -66,6 +66,13 @@ Not built here: `/snooze`, `/status-page`, `/postmortem/draft` (see "Not done").
 - **Escalate.** `escalate.ts` is the worker's `Escalator.manual` rebuilt with the same rules, interim parameters and statements
   (`escalate.test.ts` repeats the worker's cases as shared vectors). escalated / unchanged -> 200 with the incident, not_found -> 404,
   refused -> 409 `invalid_state`, invalid (broken row or policy copy) -> 500, logged without values.
+- **Escalate body (T-232).** `{expect_level?}` is the `escalation_level` the client saw (every Incident carries it). Another level by now
+  is `unchanged: already_applied`: 200 with the current incident, nothing sent, nothing written (the audit entry has an empty diff);
+  so one press pages at most one level over HTTP (T-051). No body or `{}` = the old behaviour. The body is optional in the contract, so
+  the endpoint table fingerprints only the response (`contract.test.ts` pins the body by parsing).
+- **Incident view (T-232).** `escalation_level`; `manual` = the incident has an `opened` event with `data.manual = true` (what
+  `open.ts` writes; the row has no manual kind); `has_postmortem` = a postmortems row exists. Both are EXISTS subqueries of
+  VIEW_COLUMNS, so the list costs no extra query.
 - **Timeline.** Oldest first by (at, id) at millisecond precision, keyset `events_cursor`. incident_events is append only: of the
   `possible_deploy` notes of an incident (T-154) only the newest by (at, id) is shown.
 - **Idempotency.** Every POST takes `Idempotency-Key` (pipeline); a repeat without one changes nothing (core no-change).
@@ -84,4 +91,3 @@ Not built here: `/snooze`, `/status-page`, `/postmortem/draft` (see "Not done").
 ## Not done
 
 - `/snooze` (no table for a per-person mute yet), `/status-page` (which page of the company), `/postmortem/draft` (AI, T-0xx).
-- `expectLevel` of a manual escalation: the contract has no body and `Incident` has no `escalation_level` (TODO-contracts).

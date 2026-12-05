@@ -122,7 +122,7 @@ export function AgentStep({ source, envs, onFinish, pollMs = POLL_MS, maxWaitMs 
     } catch (e) {
       if (keyMayRenew(e)) action.settle(e);
       const outcome = outcomeOf(e);
-      if (outcome === 'maybe') setFrozen(true);
+      setFrozen(outcome === 'maybe');
       setError(outcome === 'maybe' ? t('agentMaybeDone') : outcome === 'forbidden' ? t('agentForbidden') : t('agentCreateFailed'));
     } finally {
       setBusy(false);

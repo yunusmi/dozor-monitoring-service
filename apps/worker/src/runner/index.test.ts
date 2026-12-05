@@ -11,6 +11,7 @@ const ENV = {
   AMQP_URL: 'amqp://u:p@127.0.0.1:5672/v',
   REDIS_URL: 'redis://127.0.0.1:6379',
   ENCRYPTION_KEY: `k1:active:${randomBytes(32).toString('base64')}`,
+  WORKER_NOTIFIER: 'off',
 };
 const ENTRY = fileURLToPath(new URL('./child.ts', import.meta.url));
 

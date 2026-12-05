@@ -118,6 +118,8 @@ struct ProfileView: View {
                         .foregroundColor(DZColor.accent300)
                 }
             }
+            // The phone's own permissions and the test alert (M7/M8, T-103): local, so shown even when the rules did not load.
+            PushSettingsRow()
         }
     }
 

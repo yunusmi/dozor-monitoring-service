@@ -27,11 +27,17 @@ Invites:
 - The audit snapshot of an invite has no address (PII; Q-62 4): id, role, scope, sender, expiry.
 - Mail: `invite-delivery.ts`, after the COMMIT, through `@dozor/mailer` (kind `invite`) with the SMTP settings of the sign-in module;
   without SMTP the invite id is logged. No outbox kind for mail exists, so a failed letter is not retried (resend).
-- Letter limits (`invite-limits.ts`, INTERIM until Q-104): create and resend send at most one letter per address per minute (keyed
-  by a hash of the normalised address; in the memory of ONE process, like the other limits: N processes allow N letters a minute)
-  and at most 100 letters per company within 24 hours (counted from the audit log, so across processes). 429 with Retry-After.
+- Letter limits (`invite-limits.ts`, INTERIM until Q-104; numbers in `DEFAULT_INVITE_MAIL_LIMITS`): create and resend send at most
+  one letter per address per minute PER COMPANY (keyed by a hash of company id and normalised address, so company A neither blocks
+  nor reveals its invite to company B), letters to one address from at most 10 DISTINCT companies per 24 hours (each company counts once, so one company cannot
+  block the others; its 429 says only that the address got many letters and Retry-After is the whole 24 hours, no timing), and at most 100 letters per company within 24 hours (counted
+  from the audit log, so across processes). The two address limits live in the memory of ONE process, like the other limits: N
+  processes allow N times as much. They are reserved in one synchronous step at the check (two parallel creates for one address are
+  limited) and given back when the handler fails and the request rolls back (409, failed insert or delivery), so a failed request
+  burns nothing. Anything that fails after the handler returned (the COMMIT, an answer failing the contract check, the audit check) rolls back without a refund: the cooldown of one minute stays. 429 with
+  Retry-After. Q-104 (the owner confirms the numbers): cooldown 60 s per company and address, 10 distinct companies per address per day, 100 letters per company.
 - Acceptance: the locked invite must still carry the hash of the presented token (a resend keeps the id, changes the hash).
-  Refused tries are keyed by `addressKey(request.ip)`: TRUSTED_PROXIES followed, IPv6 by its /64.
+  Refused tries are keyed by `addressKey(request.ip)` (of `app/`; the limiter of letters has `inviteAddressKey`): TRUSTED_PROXIES followed, IPv6 by its /64.
 - Preview (`GET /invites/{token}`): the same hash lookup, then `inviteOfToken` and `usableScope` of `accept.ts` without locks, so it
   shows a link exactly when acceptance would take it now; token_invalid alike for unknown, malformed, expired, used, revoked, replaced
   and resent-old links; invalid_state (409) like the acceptance for a sender without the right to invite and a scope with no
@@ -43,6 +49,13 @@ Invites:
   then answers already_member (409). No ids, token, hash or sender address in the answer; archived
   environments are not named. The address is shown in full or masked (`previewEmail` of the module options, no default; shipped
   `full`, INTERIM: an open product point of T-250). Not shown: teams (no column yet), member and service counts (data minimisation).
+- Accepted limits of the refused-try counter (T-158): a script without browser headers behind the same NAT or the same IPv6 /64 as
+  a person can use up that key's preview/accept budget (5 refused tries) for 15 minutes. Browsers without `Sec-Fetch-Site` (Safari
+  before 16.4) are judged by `Origin`, which a GET such as an image load does not carry, so a cross-site image load still reaches
+  the counter there and its refused tries are counted.
+- For T-024 / Q-10: the cross-site check (`originOf` of auth/http.ts) lets only `Sec-Fetch-Site: same-origin` (or an `Origin` equal to
+  the `Host`) through, so a web app and the API on DIFFERENT origins (also sibling subdomains: `same-site` is refused) would get 403
+  on every preview and accept. Serve the web app and the API from one origin, or change the check first.
 - Not yet: teams on an invite (Q-62 9) need an `invites.teams` column (database task).
 
 Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and, with two slots,

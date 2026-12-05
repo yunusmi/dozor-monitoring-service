@@ -7,13 +7,15 @@ import { createRequire } from 'node:module';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { CreatedAgent } from '@dozor/contracts/agents';
 import { parseKeyring } from '@dozor/crypto/keyring';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
+import { AGENT_COMMANDS, type AgentCommands } from './commands.ts';
 import { defineAgentsModule } from './module.ts';
 import { INTERIM_AGENT_PARAMS } from './params.ts';
+import { roundOf } from './results.ts';
 import { AgentStore, type ResultEngine } from './store.ts';
 
 // The WebSocket client of the agent (apps/agent depends on ws; the API does not need it outside this test).
@@ -302,5 +304,120 @@ describe('agent unavailable', () => {
     expect(await store.seen(agent, t0 + 63_000)).toBe('seen');
     await call(`/api/v1/agents/${created.agent.id}`, { method: 'DELETE', user: owner.userId, org: a.orgId });
     expect(await store.seen(agent, t0 + 64_000)).toBe('gone');
+  });
+
+  it('removing an agent closes its open offline incidents through core (resolved, reason orphaned, by the person), with no recovery message', async () => {
+    const created = await register(a, [a.envId, secondEnv], 'removed-offline');
+    const keeper = await register(a, [a.envId], 'keeper');
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
+    const t0 = Date.now() - 120_000;
+    for (const id of [created.agent.id, keeper.agent.id]) {
+      const agent = { agentId: id, orgId: a.orgId };
+      await store.connected(agent, null, t0);
+      await store.markOffline(agent, t0 + 61_000);
+    }
+    const open = await db.tenant(a.orgId, ({ query }) => query("SELECT id FROM incidents WHERE agent_id = $1 AND status <> 'resolved'", [created.agent.id]));
+    expect(open).toHaveLength(2);
+    // one of them acknowledged by a person: it closes too
+    await db.tenant(a.orgId, ({ query }) => query("UPDATE incidents SET status = 'acknowledged', acked_at = now(), acked_by = $2 WHERE id = $1", [open[0]?.['id'], owner.userId]));
+    expect((await call(`/api/v1/agents/${created.agent.id}`, { method: 'DELETE', user: owner.userId, org: a.orgId })).status).toBe(204);
+    const ids = open.map((row) => String(row['id']));
+    const rows = await db.tenant(a.orgId, ({ query }) => query('SELECT status, resolved_at, escalate_at FROM incidents WHERE id = ANY ($1::uuid[])', [ids]));
+    expect(rows.map((r) => [r['status'], r['resolved_at'] instanceof Date, r['escalate_at']])).toEqual([
+      ['resolved', true, null],
+      ['resolved', true, null],
+    ]);
+    const events = await db.tenant(a.orgId, ({ query }) =>
+      query("SELECT incident_id, actor_id, data FROM incident_events WHERE incident_id = ANY ($1::uuid[]) AND type = 'resolved'", [ids]),
+    );
+    expect(events).toHaveLength(2);
+    for (const event of events) expect(event).toMatchObject({ actor_id: owner.userId, data: { reason: 'orphaned' } });
+    const recovery = await db.tenant(a.orgId, ({ query }) => query("SELECT 1 FROM outbox WHERE kind = 'notify' AND payload->>'reason' = 'recovery' AND payload->>'incidentId' = ANY ($1::text[])", [ids]));
+    expect(recovery).toHaveLength(0);
+    // the incident of another agent stays open
+    const others = await db.tenant(a.orgId, ({ query }) => query("SELECT status FROM incidents WHERE agent_id = $1", [keeper.agent.id]));
+    expect(others.map((r) => r['status'])).toEqual(['triggered']);
+  });
+});
+
+describe('T-218 follow-ups over a real WebSocket', () => {
+  it('DELETE closes the live socket of the agent with 4401 after the commit', async () => {
+    const created = await register(a, [a.envId], 'live-removed');
+    const client = await connect(created.token);
+    await waitFor(() => client.messages.length > 0);
+    expect((await call(`/api/v1/agents/${created.agent.id}`, { method: 'DELETE', user: owner.userId, org: a.orgId })).status).toBe(204);
+    expect(await client.closed).toBe(4401);
+  });
+
+  it("the adapter of Nest never JSON.parses an agent frame: the frame reaches only the bounded parser", async () => {
+    const created = await register(a, [a.envId], 'no-json-parse');
+    const client = await connect(created.token);
+    await waitFor(() => client.messages.length > 0);
+    const marker = `marker-${randomUUID()}`;
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      const pongs: number[] = [];
+      client.socket.on('pong', () => pongs.push(1));
+      // a frame valid for JSON.parse, refused by the bounded parser (a digits-only key): the connection ends with 1008
+      client.socket.send(`{"type":"heartbeat","${marker}":1,"1":2}`);
+      expect(await client.closed).toBe(1008);
+      expect(parse.mock.calls.some((args) => typeof args[0] === 'string' && args[0].includes(marker))).toBe(false);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('the same results sent over two connections at once (two processes) are stored once; another run of the round is kept outside it', async () => {
+    const created = await register(a, [a.envId], 'two-connections');
+    const checkId = await agentCheck(a, [created.agent.id], a.envId, `two-${randomUUID().slice(0, 6)}`);
+    const first = new AgentStore(db, INTERIM_AGENT_PARAMS, engine);
+    const second = new AgentStore(db, INTERIM_AGENT_PARAMS, engine);
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    const now = Date.now();
+    // a run, and a second run of the same round of the check's grid
+    const atMs = now - 120_000;
+    const round = roundOf(checkId, 30, atMs);
+    const at = new Date(atMs).toISOString();
+    const later = new Date(atMs === round ? round + 1 : round).toISOString();
+    const message = (when: string) => ({ type: 'result' as const, check_id: checkId, env_id: a.envId, ok: false, latency_ms: 5, error: 'refused', payload: { v: 1, at: when, outcome: 'fail', judges_target: true } });
+    const outcomes = await Promise.all([
+      first.writeResult(agent, message(at), now, 0),
+      second.writeResult(agent, message(at), now, 0),
+      first.writeResult(agent, message(at), now, 0),
+      second.writeResult(agent, message(at), now, 0),
+    ]);
+    expect(outcomes.filter((o) => o === 'written')).toHaveLength(1);
+    expect(outcomes.filter((o) => o === 'duplicate')).toHaveLength(3);
+    const extra = await Promise.all([first.writeResult(agent, message(later), now, 0), second.writeResult(agent, message(later), now, 0)]);
+    expect(extra.sort()).toEqual(['duplicate', 'extra_run']);
+    const stored = await results(a, checkId);
+    expect(stored).toHaveLength(2);
+    expect(stored.filter((r) => r['round_at'] === null)).toHaveLength(1);
+    expect(engine.calls.filter((c) => c.checkId === checkId)).toHaveLength(1);
+  });
+
+  it('check.run_now reaches only the agent the check belongs to, after a sync that contains it', async () => {
+    const mine = await register(a, [a.envId], 'run-now');
+    const other = await register(a, [a.envId], 'run-now-other');
+    const client = await connect(mine.token);
+    await waitFor(() => client.messages.length > 0);
+    const own = await agentCheck(a, [mine.agent.id], a.envId, `rn-${randomUUID().slice(0, 6)}`);
+    const othersOnly = await agentCheck(a, [other.agent.id], a.envId, `rno-${randomUUID().slice(0, 6)}`);
+    // (a check of another company cannot even name this agent: checks_agent_refs refuses it)
+    const foreignAgent = await register(b, [b.envId], 'run-now-foreign');
+    const foreign = await agentCheck(b, [foreignAgent.agent.id], b.envId, `rnf-${randomUUID().slice(0, 6)}`);
+    const commands = app.get<AgentCommands>(AGENT_COMMANDS);
+    expect(await commands.runNow(a.orgId, mine.agent.id, othersOnly)).toBe('not_assigned');
+    expect(await commands.runNow(a.orgId, mine.agent.id, foreign)).toBe('not_assigned');
+    expect(await commands.runNow(b.orgId, mine.agent.id, own)).toBe('not_connected');
+    expect(await commands.runNow(a.orgId, mine.agent.id, own)).toBe('sent');
+    await waitFor(() => client.messages.some((m) => (m as { type: string }).type === 'check.run_now'));
+    const types = client.messages.map((m) => (m as { type: string }).type);
+    // the new check came in a config.sync before the request to run it
+    const syncWithOwn = client.messages.findIndex((m) => (m as { type: string; checks?: { id: string }[] }).checks?.some((c) => c.id === own) === true);
+    expect(syncWithOwn).toBeGreaterThan(-1);
+    expect(syncWithOwn).toBeLessThan(types.indexOf('check.run_now'));
+    expect(client.messages.filter((m) => (m as { type: string }).type === 'check.run_now')).toEqual([{ type: 'check.run_now', check_id: own }]);
+    client.socket.close();
   });
 });

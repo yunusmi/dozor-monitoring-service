@@ -1,19 +1,30 @@
 // The consumer of agent results (T-215): dozor.agent.results -> AgentResultWriter (results/agent-writer.ts) -> ack.
 //
 // The queue has a single active consumer (jobs/agent-result.ts): every worker subscribes, the broker delivers to one of them and moves
-// to the next when its channel closes. Within the active consumer, results of one check are written one after another in the order of
-// the queue, which is the order the API received them in; results of different checks are written side by side, up to the prefetch.
-// So the incident engine sees the rounds of a check in order (it never creates a round older than one it decided).
+// to the next when its channel closes. Within the active consumer, results of one check are written one after another in the order the
+// broker delivered them; results of different checks are written side by side, up to the prefetch. The order holds while a message is
+// delivered once: a message that goes back to the queue (requeued after a failure or at stop, or with a lost channel) can come back
+// after later results of its check. The incident engine then ignores its round when a later round of the check was already decided, so
+// it never creates a round older than one it decided; the result itself is still stored.
 //
 // A delivery is decided in this order:
 //  1. not a valid message (size, JSON, schema)        -> dead-letter queue (nack, no requeue), never retried
 //  2. written / duplicate / extra run / not assigned  -> ack (a redelivered message changes nothing: the writer de-duplicates)
-//  3. the write throws (database down, a conflict that did not settle, an engine error) -> tried again in this process with backoff, the
-//     check's later results waiting behind it; after `attempts` tries the message goes back to the queue (nack, requeue). The queue's
-//     delivery limit (20) moves a message that keeps failing to the dead-letter queue: it is kept there 7 days, never dropped silently.
+//  3. the database cannot be reached (a connection error, no connection from the pool in time) -> the consumer pauses: it cancels its
+//     subscription, so no new delivery comes, and keeps the messages it holds, unacknowledged, trying them again with backoff for as
+//     long as it takes (these tries do not count: every return to the queue, a requeue or a closed channel, counts toward the queue's
+//     delivery limit, and a message past the limit is dead-lettered although its agent already got the pong). The first write that
+//     succeeds resumes the subscription. The broker's consumer timeout (30 minutes by default) closes a channel that holds a message
+//     longer; its messages then return to the queue, which counts once per 30 minutes.
+//  4. any other failure of the write (a conflict that did not settle, an engine error) -> back to the queue at once (nack, requeue)
+//     when later results of its check wait behind it, so one check never holds the prefetch; otherwise tried again in this process with
+//     backoff (a result of the same check arriving meanwhile cuts the wait short and sends it back) and after `attempts` tries back to
+//     the queue. The delivery limit (20) moves a message that keeps failing to the dead-letter queue: it is kept there 7 days, never
+//     dropped silently.
 // Nothing is acknowledged before its transaction committed. A crash, a stop past the grace or a lost channel leaves the message
 // unacknowledged: the broker delivers it again, and the writer de-duplicates it.
 import type { Channel, ChannelModel, ConsumeMessage } from 'amqplib';
+import { DbError } from '@dozor/database/client';
 import { backoffDelay, type BackoffOptions, RETRY_BACKOFF } from '../backoff.ts';
 import { type Broker, reason } from '../amqp/broker.ts';
 import type { Logger } from '../logger.ts';
@@ -29,23 +40,52 @@ export interface AgentResultConsumerOptions {
   /** Tries of one delivery in this process before it goes back to the queue. Default 6 (about a minute with RETRY_BACKOFF). */
   readonly attempts?: number;
   readonly backoff?: BackoffOptions;
+  /** Waits between tries while the database cannot be reached. Default DB_DOWN_BACKOFF. */
+  readonly downBackoff?: BackoffOptions;
   readonly random?: () => number;
   readonly now?: () => number;
 }
 
 export const DEFAULT_AGENT_PREFETCH = 32;
 export const DEFAULT_AGENT_ATTEMPTS = 6;
+export const DB_DOWN_BACKOFF: BackoffOptions = { initialMs: 1_000, maxMs: 30_000, factor: 2 };
+/** Outcomes counted by the consumer (tests and diagnostics). */
+export type AgentConsumerCount = AgentWriteOutcome | 'invalid' | 'requeued' | 'failed' | 'unreachable' | 'paused' | 'resumed';
 /** Outcome counts are logged at most this often. */
 const COUNT_LOG_EVERY_MS = 60_000;
 const RESUBSCRIBE_ATTEMPTS = 3;
 const RESUBSCRIBE_DELAY_MS = 250;
 
-interface Subscription {
-  readonly channel: Channel;
-  readonly tag: string;
+/**
+ * The database could not be reached: a connection that failed or was lost (sockets, SQLSTATE classes 08, 53, 28, 57) or no connection
+ * from the pool in time (a timeout without SQLSTATE). A statement or lock timeout of the server is not: the database answered.
+ */
+export function isDatabaseUnreachable(error: unknown): boolean {
+  if (!(error instanceof DbError)) return false;
+  return error.code === 'connection' || (error.code === 'timeout' && error.sqlState === null);
 }
 
-type Settle = 'ack' | 'dead' | 'requeue' | 'leave';
+interface Subscription {
+  readonly channel: Channel;
+  readonly listener: (message: ConsumeMessage | null) => void;
+  /** null while paused. */
+  tag: string | null;
+}
+
+/**
+ * One delivery taken: `waiting` behind the earlier results of its check, `writing`, `retrying` (between tries after a failure),
+ * `holding` (between tries while the database cannot be reached) or `settled`.
+ */
+interface Delivery {
+  readonly channel: Channel;
+  readonly message: ConsumeMessage;
+  readonly key: string;
+  state: 'waiting' | 'writing' | 'retrying' | 'holding' | 'settled';
+  /** Ends the current wait between tries. */
+  wake: (() => void) | null;
+}
+
+type Settle = 'ack' | 'dead' | 'requeue';
 
 export class AgentResultConsumer {
   readonly #o: AgentResultConsumerOptions;
@@ -54,13 +94,19 @@ export class AgentResultConsumer {
   /** The last write of each check (org/check), so that its next result waits for it. */
   readonly #chains = new Map<string, Promise<void>>();
   readonly #inFlight = new Set<Promise<void>>();
-  /** Ends the backoff waits at stop (the message is left unacknowledged and delivered again). */
+  /** Deliveries taken and not settled yet. */
+  readonly #pending = new Set<Delivery>();
+  /** Ends the waits between tries at stop. */
   readonly #abort = new AbortController();
   #subscription: Subscription | null = null;
   /** Channels that closed: a delivery of one of them cannot be acknowledged any more. */
   readonly #closedChannels = new WeakSet<Channel>();
   #model: ChannelModel | null = null;
   #stopping = false;
+  /** The database could not be reached: the subscription is cancelled until a write succeeds. */
+  #paused = false;
+  /** Cancels and resumes of the subscription, one after another. */
+  #flow: Promise<void> = Promise.resolve();
   readonly #counts = new Map<string, number>();
   #lastCountLog = 0;
 
@@ -86,22 +132,33 @@ export class AgentResultConsumer {
     return this.#subscription !== null;
   }
 
+  /** True while the database cannot be reached and no delivery is taken. */
+  get paused(): boolean {
+    return this.#paused;
+  }
+
   /** Outcomes since start (tests and diagnostics). */
-  count(key: AgentWriteOutcome | 'invalid' | 'requeued' | 'failed'): number {
+  count(key: AgentConsumerCount): number {
     return this.#counts.get(key) ?? 0;
   }
 
   /**
-   * Stops taking deliveries and starting writes; writes in progress finish within `graceMs` (each is bounded by the writer's scope
-   * timeout). Waits between tries end at once; a message not acknowledged stays with the broker and is delivered again (to this worker
-   * after a restart, or to another one).
+   * Stops taking deliveries and starting writes. Deliveries not being written (waiting behind their check, or between tries) go back to
+   * the queue at once; writes in progress finish within `graceMs` (each is bounded by the writer's scope timeout). A message not
+   * acknowledged by then stays with the broker and is delivered again (to this worker after a restart, or to another one).
    */
   async stop(graceMs: number): Promise<void> {
     this.#stopping = true;
-    this.#abort.abort();
     const subscription = this.#subscription;
     this.#subscription = null;
-    if (subscription !== null) await subscription.channel.cancel(subscription.tag).catch(() => undefined);
+    if (subscription !== null && subscription.tag !== null) {
+      await subscription.channel.cancel(subscription.tag).catch(() => undefined);
+    }
+    for (const delivery of this.#pending) {
+      if (delivery.state === 'writing') continue;
+      this.#settle(delivery, 'requeue');
+    }
+    this.#abort.abort();
     const settled = Promise.allSettled([...this.#inFlight]);
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([settled, new Promise((resolve) => (timer = setTimeout(resolve, graceMs)))]);
@@ -116,6 +173,8 @@ export class AgentResultConsumer {
       if (this.#model === model) this.#model = null;
     });
     this.#subscription = null;
+    // A new channel holds nothing: its first delivery tries the database again.
+    this.#paused = false;
     const channel = await model.createChannel();
     channel.on('error', (error: Error) => {
       this.#o.logger.warn('amqp.consumer_channel_error', { queue: AGENT_RESULTS_QUEUE, reason: reason(error) });
@@ -126,29 +185,24 @@ export class AgentResultConsumer {
       this.#subscription = null;
       this.#resubscribe(model);
     });
+    const listener = (message: ConsumeMessage | null): void => {
+      if (message === null) {
+        this.#o.logger.warn('amqp.consumer_cancelled', { queue: AGENT_RESULTS_QUEUE });
+        void channel.close().catch(() => undefined);
+        return;
+      }
+      this.#accept(channel, message);
+    };
     try {
       await assertAgentResultTopology(channel);
       await channel.prefetch(this.#prefetch);
-      const { consumerTag } = await channel.consume(
-        AGENT_RESULTS_QUEUE,
-        (message) => {
-          if (message === null) {
-            this.#o.logger.warn('amqp.consumer_cancelled', { queue: AGENT_RESULTS_QUEUE });
-            void channel.close().catch(() => undefined);
-            return;
-          }
-          // After stop() took its in-flight snapshot nothing may start: the broker delivers it again when the channel closes.
-          if (this.#stopping) return;
-          this.#accept(channel, message);
-        },
-        { noAck: false },
-      );
+      const { consumerTag } = await channel.consume(AGENT_RESULTS_QUEUE, listener, { noAck: false });
       if (this.#stopping) {
         await channel.cancel(consumerTag).catch(() => undefined);
         await channel.close().catch(() => undefined);
         return;
       }
-      this.#subscription = { channel, tag: consumerTag };
+      this.#subscription = { channel, listener, tag: consumerTag };
     } catch (error) {
       await channel.close().catch(() => undefined);
       throw error;
@@ -175,78 +229,180 @@ export class AgentResultConsumer {
     if (result === null) {
       this.#note('invalid');
       this.#o.logger.warn('agent_result.dead_lettered', { reason: 'invalid' });
-      this.#settle(channel, message, 'dead');
+      this.#nack(channel, message, false);
       return;
     }
-    const key = `${result.org_id}/${result.check_id}`;
-    const before = this.#chains.get(key) ?? Promise.resolve();
-    const work = before.then(() => this.#handle(channel, message, result));
-    this.#chains.set(key, work);
+    const delivery: Delivery = { channel, message, key: `${result.org_id}/${result.check_id}`, state: 'waiting', wake: null };
+    // After stop() began nothing may start: the message goes back to the queue (it was in the prefetch before the cancel took effect).
+    if (this.#stopping) {
+      this.#nack(channel, message, true);
+      return;
+    }
+    // A result of its check waiting between tries after a failure goes back to the queue now and makes room for this one.
+    for (const earlier of this.#pending) if (earlier.key === delivery.key && earlier.state === 'retrying') earlier.wake?.();
+    this.#pending.add(delivery);
+    const before = this.#chains.get(delivery.key) ?? Promise.resolve();
+    const work = before.then(() => this.#handle(delivery, result));
+    this.#chains.set(delivery.key, work);
     this.#inFlight.add(work);
     void work.finally(() => {
       this.#inFlight.delete(work);
-      if (this.#chains.get(key) === work) this.#chains.delete(key);
+      this.#pending.delete(delivery);
+      if (this.#chains.get(delivery.key) === work) this.#chains.delete(delivery.key);
     });
   }
 
   /** Never rejects. */
-  async #handle(channel: Channel, message: ConsumeMessage, result: AgentResult): Promise<void> {
+  async #handle(delivery: Delivery, result: AgentResult): Promise<void> {
     const attempts = this.#o.attempts ?? DEFAULT_AGENT_ATTEMPTS;
-    for (let attempt = 1; ; attempt += 1) {
-      // A channel that closed meanwhile cannot acknowledge any more: its messages are with the broker again. After stop() no write
-      // starts (neither a next try nor a delivery waiting behind its check): what is not acknowledged is delivered again.
-      if (this.#stopping || this.#closed(channel)) {
-        this.#settle(channel, message, 'leave');
+    let failures = 0;
+    let unreachable = 0;
+    for (;;) {
+      // Settled meanwhile (at stop). A channel that closed cannot acknowledge any more: its messages are with the broker again.
+      if (delivery.state === 'settled') return;
+      if (this.#closed(delivery.channel)) {
+        delivery.state = 'settled';
         return;
       }
+      if (this.#stopping) {
+        this.#settle(delivery, 'requeue');
+        return;
+      }
+      if (failures > 0 && this.#waitingBehind(delivery)) {
+        this.#requeue(delivery);
+        return;
+      }
+      delivery.state = 'writing';
       try {
         const outcome = await this.#o.writer.write(result);
         this.#note(outcome);
-        this.#settle(channel, message, 'ack');
+        this.#settle(delivery, 'ack');
+        this.#resume();
         return;
       } catch (error) {
+        if (isDatabaseUnreachable(error)) {
+          unreachable += 1;
+          this.#note('unreachable');
+          if (unreachable === 1) {
+            this.#o.logger.warn('agent_result.database_unreachable', { checkId: result.check_id, reason: reason(error) });
+          }
+          this.#pause();
+          delivery.state = 'holding';
+          await this.#wait(delivery, backoffDelay(Math.min(unreachable, 32), this.#o.downBackoff ?? DB_DOWN_BACKOFF, this.#o.random));
+          continue;
+        }
+        failures += 1;
         this.#note('failed');
-        this.#o.logger.error('agent_result.write_failed', error, { checkId: result.check_id, envId: result.env_id, attempt });
-        if (attempt >= attempts) {
-          this.#note('requeued');
-          this.#settle(channel, message, 'requeue');
+        this.#o.logger.error('agent_result.write_failed', error, { checkId: result.check_id, envId: result.env_id, attempt: failures });
+        if (failures >= attempts) {
+          this.#requeue(delivery);
           return;
         }
-        await this.#wait(backoffDelay(attempt, this.#o.backoff ?? RETRY_BACKOFF, this.#o.random));
+        if (this.#waitingBehind(delivery)) continue;
+        delivery.state = 'retrying';
+        await this.#wait(delivery, backoffDelay(failures, this.#o.backoff ?? RETRY_BACKOFF, this.#o.random));
       }
     }
+  }
+
+  /** Later results of the same check were taken and wait behind this one. */
+  #waitingBehind(delivery: Delivery): boolean {
+    for (const other of this.#pending) if (other !== delivery && other.key === delivery.key) return true;
+    return false;
+  }
+
+  #requeue(delivery: Delivery): void {
+    this.#note('requeued');
+    this.#settle(delivery, 'requeue');
+  }
+
+  /** Cancels the subscription: the messages held stay unacknowledged and are tried again; nothing new is delivered. */
+  #pause(): void {
+    if (this.#paused || this.#stopping) return;
+    this.#paused = true;
+    this.#note('paused');
+    this.#o.logger.warn('agent_result.paused', { queue: AGENT_RESULTS_QUEUE });
+    this.#applyFlow();
+  }
+
+  /** A write succeeded: the database answers, the subscription is resumed. */
+  #resume(): void {
+    if (!this.#paused) return;
+    this.#paused = false;
+    this.#note('resumed');
+    this.#o.logger.info('agent_result.resumed', { queue: AGENT_RESULTS_QUEUE });
+    this.#applyFlow();
+  }
+
+  /** Brings the subscription to the state wanted (#paused), after the earlier changes. */
+  #applyFlow(): void {
+    this.#flow = this.#flow.then(async () => {
+      const subscription = this.#subscription;
+      if (subscription === null || this.#stopping || this.#closed(subscription.channel)) return;
+      try {
+        if (this.#paused && subscription.tag !== null) {
+          const tag = subscription.tag;
+          subscription.tag = null;
+          await subscription.channel.cancel(tag);
+        } else if (!this.#paused && subscription.tag === null) {
+          const { consumerTag } = await subscription.channel.consume(AGENT_RESULTS_QUEUE, subscription.listener, { noAck: false });
+          subscription.tag = consumerTag;
+          if (this.#stopping || this.#subscription !== subscription) await subscription.channel.cancel(consumerTag);
+        }
+      } catch (error) {
+        // The channel failed: its close resubscribes, with a new channel that consumes from the start.
+        this.#o.logger.warn('agent_result.flow_failed', { paused: this.#paused, reason: reason(error) });
+      }
+    });
   }
 
   #closed(channel: Channel): boolean {
     return this.#closedChannels.has(channel);
   }
 
-  #wait(ms: number): Promise<void> {
+  #wait(delivery: Delivery, ms: number): Promise<void> {
     const signal = this.#abort.signal;
     if (signal.aborted) return Promise.resolve();
     return new Promise((resolve) => {
       const timer = setTimeout(done, ms);
+      delivery.wake = done;
       function done(): void {
         clearTimeout(timer);
         signal.removeEventListener('abort', done);
+        delivery.wake = null;
         resolve();
       }
       signal.addEventListener('abort', done, { once: true });
     });
   }
 
-  #settle(channel: Channel, message: ConsumeMessage, how: Settle): void {
-    if (how === 'leave') return;
+  #settle(delivery: Delivery, how: Settle): void {
+    if (delivery.state === 'settled') return;
+    delivery.state = 'settled';
+    delivery.wake?.();
+    if (this.#closed(delivery.channel)) return;
+    if (how === 'ack') this.#ack(delivery.channel, delivery.message);
+    else this.#nack(delivery.channel, delivery.message, how === 'requeue');
+  }
+
+  #ack(channel: Channel, message: ConsumeMessage): void {
     try {
-      if (how === 'ack') channel.ack(message);
-      else channel.nack(message, false, how === 'requeue');
+      channel.ack(message);
     } catch (error) {
       // The channel is closed: the broker has every unacknowledged message of it back and delivers it again.
-      this.#o.logger.warn('agent_result.settle_failed', { settle: how, reason: reason(error) });
+      this.#o.logger.warn('agent_result.settle_failed', { settle: 'ack', reason: reason(error) });
     }
   }
 
-  #note(key: string): void {
+  #nack(channel: Channel, message: ConsumeMessage, requeue: boolean): void {
+    try {
+      channel.nack(message, false, requeue);
+    } catch (error) {
+      this.#o.logger.warn('agent_result.settle_failed', { settle: requeue ? 'requeue' : 'dead', reason: reason(error) });
+    }
+  }
+
+  #note(key: AgentConsumerCount): void {
     this.#counts.set(key, (this.#counts.get(key) ?? 0) + 1);
     this.#logCounts(false);
   }

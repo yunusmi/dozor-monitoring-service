@@ -4,7 +4,8 @@ import type { ChannelModel, ConsumeMessage } from 'amqplib';
 import { describe, expect, it } from 'vitest';
 import { silentLogger } from '../logger.ts';
 import type { AgentWriteOutcome } from '../results/agent-writer.ts';
-import { AgentResultConsumer } from './agent-consumer.ts';
+import { DbError } from '@dozor/database/client';
+import { AgentResultConsumer, isDatabaseUnreachable } from './agent-consumer.ts';
 import { AGENT_RESULTS_DEAD_QUEUE, AGENT_RESULTS_QUEUE, type AgentResult, encodeAgentResult } from './agent-result.ts';
 
 const ORG = '0190a1b2-c3d4-7e5f-8a9b-000000000001';
@@ -45,15 +46,23 @@ class FakeChannel extends EventEmitter {
     this.prefetched.push(count);
     return Promise.resolve({});
   };
+  readonly consumed: string[] = [];
   consume = (queue: string, onMessage: (message: ConsumeMessage | null) => void) => {
     this.consumedFrom = queue;
     this.onMessage = onMessage;
-    return Promise.resolve({ consumerTag: 'tag' });
+    const tag = `tag${this.consumed.length + 1}`;
+    this.consumed.push(tag);
+    return Promise.resolve({ consumerTag: tag });
   };
   cancel = (tag: string) => {
     this.cancelled.push(tag);
     return Promise.resolve({});
   };
+  /** Consuming now: consumed and not cancelled since. */
+  get active(): boolean {
+    const last = this.consumed.at(-1);
+    return last !== undefined && !this.cancelled.includes(last);
+  }
   ack = (message: unknown) => {
     if (this.closed) throw new Error('IllegalOperationError');
     this.acked.push(message);
@@ -112,7 +121,7 @@ class GatedWriter {
   }
 }
 
-async function setup(writer: { write: (message: AgentResult) => Promise<AgentWriteOutcome> }, attempts = 3) {
+async function setup(writer: { write: (message: AgentResult) => Promise<AgentWriteOutcome> }, attempts = 3, downMs = 1, retryMs = 1) {
   const setups: ((model: ChannelModel) => Promise<void>)[] = [];
   const consumer = new AgentResultConsumer({
     broker: { onConnect: (setup) => setups.push(setup) },
@@ -120,7 +129,8 @@ async function setup(writer: { write: (message: AgentResult) => Promise<AgentWri
     logger: silentLogger,
     prefetch: 8,
     attempts,
-    backoff: { initialMs: 1, maxMs: 2, factor: 1 },
+    backoff: { initialMs: retryMs, maxMs: retryMs * 2, factor: 1 },
+    downBackoff: { initialMs: downMs, maxMs: downMs, factor: 1 },
     random: () => 0,
   });
   const model = new FakeModel();
@@ -177,24 +187,121 @@ describe('agent result consumer', () => {
     expect(channel.acked).toEqual([b1, a1, a2]);
   });
 
-  it('a failed write is tried again in the process, the later results of its check waiting; after the tries it goes back to the queue', async () => {
+  it('a failed write without later results of its check is tried again in the process; after the tries it goes back to the queue', async () => {
     const writer = new GatedWriter();
     const { consumer, channel } = await setup(writer, 2);
     const first = deliver(channel, encodeAgentResult(result(CHECK_A, 1)));
-    const second = deliver(channel, encodeAgentResult(result(CHECK_A, 2)));
     await until(() => writer.started.length === 1);
-    writer.release('A1', new Error('database down'));
+    writer.release('A1', new Error('engine failed'));
     await until(() => writer.started.length === 2);
-    // the same result again, the next of the check still waits
     expect(writer.started).toEqual(['A1', 'A1']);
-    writer.release('A1', new Error('database down'));
+    writer.release('A1', new Error('engine failed'));
     await until(() => channel.nacked.length === 1);
     expect(channel.nacked).toEqual([{ message: first, requeue: true }]);
     expect(consumer.count('requeued')).toBe(1);
+    expect(consumer.count('failed')).toBe(2);
+    expect(consumer.paused).toBe(false);
+  });
+
+  it('a failed write with later results of its check waiting goes back to the queue at once: one check never holds the prefetch', async () => {
+    const writer = new GatedWriter();
+    const { consumer, channel } = await setup(writer, 100);
+    const a1 = deliver(channel, encodeAgentResult(result(CHECK_A, 1)));
+    const a2 = deliver(channel, encodeAgentResult(result(CHECK_A, 2)));
+    const b1 = deliver(channel, encodeAgentResult(result(CHECK_B, 1)));
+    await until(() => writer.started.length === 2);
+    writer.release('A1', new Error('engine failed'));
+    await until(() => channel.nacked.length === 1);
+    expect(channel.nacked).toEqual([{ message: a1, requeue: true }]);
     await until(() => writer.started.length === 3);
+    expect(writer.started).toEqual(['A1', 'B1', 'A2']);
+    writer.release('A2');
+    writer.release('B1');
+    await until(() => channel.acked.length === 2);
+    expect(channel.acked).toEqual([a2, b1]);
+    expect(consumer.count('requeued')).toBe(1);
+    expect(consumer.count('failed')).toBe(1);
+  });
+
+  it('a result of the same check arriving while a failed write waits between tries cuts the wait short and sends it back', async () => {
+    const writer = new GatedWriter();
+    const setups: ((model: ChannelModel) => Promise<void>)[] = [];
+    const consumer = new AgentResultConsumer({
+      broker: { onConnect: (s) => setups.push(s) },
+      writer,
+      logger: silentLogger,
+      attempts: 100,
+      backoff: { initialMs: 60_000, maxMs: 60_000, factor: 1 },
+      random: () => 0,
+    });
+    const model = new FakeModel();
+    for (const run of setups) await run(model as unknown as ChannelModel);
+    const channel = model.channels[0];
+    if (channel === undefined) throw new Error('no channel');
+    const a1 = deliver(channel, encodeAgentResult(result(CHECK_A, 1)));
+    await until(() => writer.started.length === 1);
+    writer.release('A1', new Error('engine failed'));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(channel.nacked).toEqual([]);
+    const a2 = deliver(channel, encodeAgentResult(result(CHECK_A, 2)));
+    await until(() => channel.nacked.length === 1);
+    expect(channel.nacked).toEqual([{ message: a1, requeue: true }]);
+    await until(() => writer.started.length === 2);
     writer.release('A2');
     await until(() => channel.acked.length === 1);
-    expect(channel.acked).toEqual([second]);
+    expect(channel.acked).toEqual([a2]);
+    expect(writer.started).toEqual(['A1', 'A2']);
+    await consumer.stop(0);
+  });
+
+  it('the database unreachable: the consumer pauses, holds its messages unacknowledged without counting tries, and resumes after a write succeeds', async () => {
+    const writer = new GatedWriter();
+    const { consumer, channel } = await setup(writer, 2);
+    const a1 = deliver(channel, encodeAgentResult(result(CHECK_A, 1)));
+    const b1 = deliver(channel, encodeAgentResult(result(CHECK_B, 1)));
+    await until(() => writer.started.length === 2);
+    writer.release('A1', new DbError('connection'));
+    await until(() => consumer.paused && !channel.active);
+    expect(channel.cancelled).toEqual(['tag1']);
+    // far more tries than `attempts` (2), all of them while unreachable (connection lost, no connection from the pool in time)
+    for (let i = 0; i < 5; i += 1) {
+      await until(() => writer.started.filter((key) => key === 'A1').length === i + 2);
+      writer.release('A1', i % 2 === 0 ? new DbError('timeout') : new DbError('connection', { sqlState: '57P01' }));
+    }
+    await until(() => writer.started.filter((key) => key === 'A1').length === 7);
+    expect(channel.nacked).toEqual([]);
+    expect(channel.acked).toEqual([]);
+    expect(consumer.count('requeued')).toBe(0);
+    expect(consumer.count('failed')).toBe(0);
+    expect(consumer.count('unreachable')).toBe(6);
+    expect(consumer.paused).toBe(true);
+    // the database answers: the first write that succeeds resumes the subscription
+    writer.release('B1');
+    await until(() => !consumer.paused && channel.active);
+    expect(channel.consumed).toEqual(['tag1', 'tag2']);
+    writer.release('A1');
+    await until(() => channel.acked.length === 2);
+    expect(channel.acked).toEqual([b1, a1]);
+    expect(consumer.count('paused')).toBe(1);
+    expect(consumer.count('resumed')).toBe(1);
+    // a new delivery is written as usual
+    const a2 = deliver(channel, encodeAgentResult(result(CHECK_A, 2)));
+    await until(() => writer.started.at(-1) === 'A2');
+    writer.release('A2');
+    await until(() => channel.acked.length === 3);
+    expect(channel.acked[2]).toBe(a2);
+  });
+
+  it('tells an unreachable database from other errors', () => {
+    expect(isDatabaseUnreachable(new DbError('connection'))).toBe(true);
+    expect(isDatabaseUnreachable(new DbError('connection', { sqlState: '08006' }))).toBe(true);
+    // no connection from the pool in time
+    expect(isDatabaseUnreachable(new DbError('timeout'))).toBe(true);
+    // the server answered: a statement or lock timeout, a conflict, an engine error
+    expect(isDatabaseUnreachable(new DbError('timeout', { sqlState: '57014' }))).toBe(false);
+    expect(isDatabaseUnreachable(new DbError('timeout', { sqlState: '55P03' }))).toBe(false);
+    expect(isDatabaseUnreachable(new DbError('serialization_failure', { sqlState: '40001' }))).toBe(false);
+    expect(isDatabaseUnreachable(new Error('connection'))).toBe(false);
   });
 
   it('a write that succeeds on its second try is acknowledged once', async () => {
@@ -211,24 +318,60 @@ describe('agent result consumer', () => {
     expect(channel.nacked).toEqual([]);
   });
 
-  it('stop: no new delivery is taken, a write in progress finishes within the grace, waits between tries end and leave the message unacknowledged', async () => {
+  it('stop: no new delivery is taken, a write in progress finishes within the grace, a message between tries goes back to the queue at once', async () => {
     const writer = new GatedWriter();
-    const { consumer, channel } = await setup(writer, 100);
-    deliver(channel, encodeAgentResult(result(CHECK_A, 1)));
+    const { consumer, channel } = await setup(writer, 100, 1, 60_000);
+    const a = deliver(channel, encodeAgentResult(result(CHECK_A, 1)));
     const b = deliver(channel, encodeAgentResult(result(CHECK_B, 1)));
     await until(() => writer.started.length === 2);
-    writer.release('A1', new Error('database down'));
-    await until(() => writer.started.length === 3);
+    writer.release('A1', new Error('engine failed'));
+    await new Promise((resolve) => setTimeout(resolve, 5));
     const stopped = consumer.stop(5_000);
     await until(() => channel.cancelled.length === 1);
-    // after the stop began, a delivery is not handled
-    deliver(channel, encodeAgentResult(result(CHECK_B, 2)));
+    // after the stop began, a delivery is not handled: it goes back to the queue
+    const late = deliver(channel, encodeAgentResult(result(CHECK_B, 2)));
     writer.release('B1');
-    writer.release('A1', new Error('database down'));
     await stopped;
     expect(channel.acked).toEqual([b]);
-    expect(channel.nacked).toEqual([]);
-    expect(writer.started).toEqual(['A1', 'B1', 'A1']);
+    expect(channel.nacked).toHaveLength(2);
+    expect(channel.nacked).toContainEqual({ message: a, requeue: true });
+    expect(channel.nacked).toContainEqual({ message: late, requeue: true });
+    expect(writer.started).toEqual(['A1', 'B1']);
+    expect(consumer.inFlight).toBe(0);
+  });
+
+  it('stop: deliveries waiting behind a write of their check go back to the queue at once, the write in progress is acknowledged', async () => {
+    const writer = new GatedWriter();
+    const { consumer, channel } = await setup(writer, 100);
+    const a1 = deliver(channel, encodeAgentResult(result(CHECK_A, 1)));
+    const a2 = deliver(channel, encodeAgentResult(result(CHECK_A, 2)));
+    const a3 = deliver(channel, encodeAgentResult(result(CHECK_A, 3)));
+    await until(() => writer.started.length === 1);
+    const stopped = consumer.stop(5_000);
+    await until(() => channel.nacked.length === 2);
+    // returned before the write in progress ended
+    expect(channel.nacked).toEqual([
+      { message: a2, requeue: true },
+      { message: a3, requeue: true },
+    ]);
+    expect(channel.acked).toEqual([]);
+    writer.release('A1');
+    await stopped;
+    expect(channel.acked).toEqual([a1]);
+    expect(writer.started).toEqual(['A1']);
+    expect(consumer.inFlight).toBe(0);
+  });
+
+  it('stop while the database is unreachable: the held messages go back to the queue at once', async () => {
+    const writer = new GatedWriter();
+    const { consumer, channel } = await setup(writer, 2, 60_000);
+    const a1 = deliver(channel, encodeAgentResult(result(CHECK_A, 1)));
+    await until(() => writer.started.length === 1);
+    writer.release('A1', new DbError('connection'));
+    await until(() => consumer.paused);
+    await consumer.stop(5_000);
+    expect(channel.nacked).toEqual([{ message: a1, requeue: true }]);
+    expect(writer.started).toEqual(['A1']);
     expect(consumer.inFlight).toBe(0);
   });
 

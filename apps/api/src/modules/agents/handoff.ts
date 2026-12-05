@@ -9,6 +9,10 @@
 // - Not connected, nacked, returned, a channel lost before the confirm, or no confirm within CONFIRM_TIMEOUT_MS: the publish fails, the
 //   session closes the connection with 1011 and sends no pong; the agent sends its unacknowledged results again after reconnecting.
 //   A result the broker took but whose confirm was lost is then sent twice; the worker de-duplicates on (check, env, agent, at).
+// - Memory is bounded while the broker is slow: during a connection.blocked (a memory or disk alarm of RabbitMQ) and while the
+//   channel has not drained after a publish that filled the socket buffer, a publish fails at once (`blocked`) without writing; and
+//   the bytes written and not yet confirmed, of the whole process, are capped (MAX_IN_FLIGHT_BYTES, `overloaded`). They count until
+//   the broker confirms or nacks them or the channel closes, not until the confirm timeout of their session.
 // - Results of one connection are published in the order they were received, on one channel (the queue keeps that order).
 // - The message names the company and the agent as authenticated at the upgrade; the worker checks them against the agent row.
 // - Nothing of a result is logged; failures are logged as counts by reason, once per minute.
@@ -25,6 +29,8 @@ export const AGENT_RESULTS_QUEUE = 'dozor.agent.results';
 export const MAX_AGENT_RESULT_BYTES = 64 * 1024;
 /** A publish without a confirm this long fails: a blocked broker (memory or disk alarm) never holds a pong. */
 export const CONFIRM_TIMEOUT_MS = 5_000;
+/** Bytes of messages written to the broker and not confirmed yet, of the whole process, at most (a blocked broker never grows the heap). */
+export const MAX_IN_FLIGHT_BYTES = 16 * 1024 * 1024;
 /** Header with the number of a publish on its channel: a returned message is matched to its publish by it. */
 export const PUBLISH_SEQ_HEADER = 'x-dozor-seq';
 
@@ -34,7 +40,7 @@ const LOG_EVERY_MS = 60_000;
 
 export class ResultsUnavailableError extends Error {
   override readonly name = 'ResultsUnavailableError';
-  constructor(readonly code: 'not_connected' | 'nacked' | 'returned' | 'channel_closed' | 'timeout' | 'stopped') {
+  constructor(readonly code: 'not_connected' | 'blocked' | 'overloaded' | 'nacked' | 'returned' | 'channel_closed' | 'timeout' | 'stopped') {
     super(`agent result not confirmed: ${code}`);
   }
 }
@@ -92,6 +98,8 @@ export interface HandoffOptions {
   readonly random?: () => number;
   readonly connect?: (url: string, socketOptions: object) => Promise<ChannelModel>;
   readonly confirmTimeoutMs?: number;
+  /** Default MAX_IN_FLIGHT_BYTES. */
+  readonly maxInFlightBytes?: number;
   readonly now?: () => number;
 }
 
@@ -101,6 +109,10 @@ interface Outlet {
   /** Numbers of publishes the broker returned (no queue); their confirm follows the return and fails them. */
   readonly returned: Set<number>;
   seq: number;
+  /** The broker blocked the connection (connection.blocked: a resource alarm); it reads nothing we write until unblocked. */
+  blocked: boolean;
+  /** A publish found the socket buffer full (publish returned false): nothing more is written until the channel drains. */
+  draining: boolean;
 }
 
 /** The class and code of an error, never its text (a URL or a credential could be in it). */
@@ -121,6 +133,8 @@ export class ResultHandoff {
   #closed = false;
   readonly #failures = new Map<string, number>();
   #lastLog = 0;
+  /** Bytes written to the broker and not confirmed, nacked or failed by a closed channel yet. */
+  #inFlightBytes = 0;
 
   constructor(options: HandoffOptions) {
     this.#o = options;
@@ -128,6 +142,11 @@ export class ResultHandoff {
 
   get connected(): boolean {
     return this.#outlet !== null;
+  }
+
+  /** Bytes written to the broker and not settled yet (tests, metrics). */
+  get inFlightBytes(): number {
+    return this.#inFlightBytes;
   }
 
   /** Connects in the background (never blocks the start of the API) and reconnects with backoff until `stop`. */
@@ -163,6 +182,8 @@ export class ResultHandoff {
   publish(body: Buffer, messageId: string): Promise<void> {
     const outlet = this.#outlet;
     if (this.#closed || outlet === null) return Promise.reject(this.#failed(this.#closed ? 'stopped' : 'not_connected'));
+    if (outlet.blocked || outlet.draining) return Promise.reject(this.#failed('blocked'));
+    if (this.#inFlightBytes + body.length > (this.#o.maxInFlightBytes ?? MAX_IN_FLIGHT_BYTES)) return Promise.reject(this.#failed('overloaded'));
     outlet.seq += 1;
     const seq = outlet.seq;
     return new Promise<void>((resolve, reject) => {
@@ -177,8 +198,16 @@ export class ResultHandoff {
       };
       const timer = setTimeout(() => finish('timeout'), this.#o.confirmTimeoutMs ?? CONFIRM_TIMEOUT_MS);
       timer.unref();
+      // Counted from the write until amqplib settles it (confirm, nack, or the channel closing), whatever the session's timeout did.
+      let counted = true;
+      this.#inFlightBytes += body.length;
+      const release = (): void => {
+        if (!counted) return;
+        counted = false;
+        this.#inFlightBytes -= body.length;
+      };
       try {
-        outlet.channel.publish(
+        const written = outlet.channel.publish(
           '',
           AGENT_RESULTS_QUEUE,
           body,
@@ -191,13 +220,17 @@ export class ResultHandoff {
             headers: { [PUBLISH_SEQ_HEADER]: seq },
           },
           (error: unknown) => {
+            release();
             // amqplib: 'message nacked' for a nack, 'channel closed' for a channel lost before the confirm.
             if (error !== null && error !== undefined) finish(error instanceof Error && error.message === 'message nacked' ? 'nacked' : 'channel_closed');
             else finish(outlet.returned.has(seq) ? 'returned' : null);
           },
         );
+        // The socket buffer is full: this message is buffered, the next ones wait for the channel's drain.
+        if (!written) outlet.draining = true;
       } catch (error) {
         // amqplib throws IllegalOperationError on a closed or closing channel: the reconnect follows.
+        release();
         finish('channel_closed');
         this.#lost(outlet, error);
       }
@@ -262,6 +295,18 @@ export class ResultHandoff {
       clientProperties: { connection_name: 'dozor-api-agent-results' },
     });
     let outlet: Outlet | null = null;
+    let blocked = false;
+    // A resource alarm of the broker (memory, disk): it stops reading this connection; publishes fail at once until it is lifted.
+    model.on('blocked', () => {
+      blocked = true;
+      if (outlet !== null) outlet.blocked = true;
+      this.#o.logger.warn('agents.results_blocked', {});
+    });
+    model.on('unblocked', () => {
+      blocked = false;
+      if (outlet !== null) outlet.blocked = false;
+      this.#o.logger.info('agents.results_unblocked', {});
+    });
     model.on('error', (error: Error) => {
       this.#o.logger.warn('agents.results_connection_error', { reason: reason(error) });
     });
@@ -287,8 +332,11 @@ export class ResultHandoff {
         const seq: unknown = message.properties.headers?.[PUBLISH_SEQ_HEADER];
         if (typeof seq === 'number') returned.add(seq);
       });
+      channel.on('drain', () => {
+        if (outlet !== null) outlet.draining = false;
+      });
       if (this.#closed) throw new ResultsUnavailableError('stopped');
-      outlet = { model, channel, returned, seq: 0 };
+      outlet = { model, channel, returned, seq: 0, blocked, draining: false };
       this.#outlet = outlet;
       this.#o.logger.info('agents.results_connected', {});
     } catch (error) {

@@ -20,7 +20,7 @@ import {
 } from './session.ts';
 import type { BuiltSync, WriteOutcome } from './store.ts';
 import { ResultsUnavailableError, type ResultSink, type Submitted } from './handoff.ts';
-import { MAX_UNCONFIRMED } from './session.ts';
+import { MAX_UNCONFIRMED, MAX_UNCONFIRMED_BYTES } from './session.ts';
 
 const AGENT = { agentId: '0190a5b0-0000-7000-8000-0000000000a1', orgId: '0190a5b0-0000-7000-8000-0000000000b1' };
 const CHECK = '0190a5b0-0000-7000-8000-000000000001';
@@ -870,6 +870,7 @@ class HeldSink implements ResultSink {
   readonly published: number[] = [];
   readonly confirms: { resolve: () => void; reject: (error: Error) => void }[] = [];
   refuse: WriteOutcome | null = null;
+  bytes = 100;
   submit(_agent: unknown, message: { payload: Record<string, unknown> | null }): Promise<Submitted> {
     if (this.refuse !== null) return Promise.resolve({ outcome: this.refuse });
     const n = message.payload?.['n'];
@@ -880,7 +881,7 @@ class HeldSink implements ResultSink {
     });
     confirmed.catch(() => undefined);
     this.confirms.push(settle);
-    return Promise.resolve({ outcome: 'queued', confirmed, bytes: 100 });
+    return Promise.resolve({ outcome: 'queued', confirmed, bytes: this.bytes });
   }
 }
 
@@ -973,6 +974,27 @@ describe('results handed to the worker through the broker (T-215)', () => {
     await flush();
     expect(sink.published).toHaveLength(MAX_UNCONFIRMED + 1);
     expect(sink.published.at(-1)).toBe(MAX_UNCONFIRMED);
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it(`at most ${MAX_UNCONFIRMED_BYTES} bytes wait for a confirm per connection (one message may pass it): the next waits for a confirm (review M6)`, async () => {
+    const sink = new HeldSink();
+    sink.bytes = 100 * 1024;
+    const registry = new AgentRegistry();
+    const { socket, session } = startWithSink(sink, registry);
+    for (let n = 0; n < 5; n += 1) socket.emit('message', resultFrame(n), false);
+    await flush();
+    // 100 + 100 + 100 KiB passes 256 KiB with the third: the fourth is not handed over
+    expect(sink.published).toEqual([0, 1, 2]);
+    expect(registry.backlogBytes).toBeGreaterThanOrEqual(3 * 100 * 1024);
+    sink.confirms[0]?.resolve();
+    await flush();
+    expect(sink.published).toEqual([0, 1, 2, 3]);
+    sink.confirms[1]?.resolve();
+    sink.confirms[2]?.resolve();
+    await flush();
+    expect(sink.published).toEqual([0, 1, 2, 3, 4]);
+    expect(session.unconfirmedCount).toBe(2);
     expect(socket.closedWith).toBeNull();
   });
 });

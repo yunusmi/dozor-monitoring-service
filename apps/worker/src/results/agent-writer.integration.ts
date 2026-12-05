@@ -143,4 +143,28 @@ describe('agent results in the worker', () => {
     const dueAt = (due?.['due_at'] as Date).getTime();
     expect(gridAtOrBefore(checkId, INTERVAL_MS / 1000, dueAt)).toBe(dueAt);
   });
+
+  it('the same run is a duplicate also when the interval of the check changed between the copies (another round) (review M1)', async () => {
+    const { c, agentId, checkId } = await agentCompany();
+    // a time that falls into different rounds on the 30 s and the 60 s grid of the check
+    let at = roundStart(checkId, 1) + 100;
+    if (gridAtOrBefore(checkId, 60, at) === gridAtOrBefore(checkId, 30, at)) at = roundStart(checkId, 2) + 100;
+    expect(gridAtOrBefore(checkId, 60, at)).not.toBe(gridAtOrBefore(checkId, 30, at));
+    expect(await writer().write(message(c, agentId, checkId, at))).toBe('written');
+    await q(c, 'UPDATE checks SET interval_s = 60 WHERE org_id = $1 AND id = $2', [c.orgId, checkId]);
+    expect(await writer().write(message(c, agentId, checkId, at))).toBe('duplicate');
+    expect(await stored(c, checkId)).toHaveLength(1);
+  });
+
+  it('an environment of the agent whose service is disabled there, or which is archived, stores nothing (review M6)', async () => {
+    const { c, agentId, checkId } = await agentCompany();
+    // the agent serves both environments; the service is disabled in the second (createCompany)
+    await q(c, 'UPDATE agents SET env_ids = $2 WHERE org_id = $1', [c.orgId, [c.envId, c.disabledEnvId]]);
+    const at = roundStart(checkId, 0) + 100;
+    expect(await writer().write({ ...message(c, agentId, checkId, at), env_id: c.disabledEnvId })).toBe('not_assigned');
+    await q(c, 'UPDATE environments SET archived_at = now() WHERE org_id = $1 AND id = $2', [c.orgId, c.envId]);
+    expect(await writer().write(message(c, agentId, checkId, at))).toBe('not_assigned');
+    expect(await stored(c, checkId)).toHaveLength(0);
+    expect(await q(c, 'SELECT 1 FROM check_due')).toHaveLength(0);
+  });
 });

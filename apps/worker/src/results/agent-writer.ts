@@ -8,11 +8,13 @@
 //     dropped as not_assigned: a message cannot write into a company its agent does not belong to.
 //  2. The check's due row is locked (lockForResult, FOR NO KEY UPDATE, then the company row FOR KEY SHARE): writers of one check (cloud
 //     locations, agents, the round sweep) wait for each other. A check the scheduler has not seeded yet gets its first due time.
-//  3. The round of the result is the point of the check's grid at or before `at` (the cloud scheduler's grid), so agent and cloud
+//  3. The same run (check, environment, agent location, time = at) stored already is a duplicate: a redelivered message, or a result the
+//     agent sent again after a lost pong. It is looked up by its time, whatever its round: the interval of the check may have changed
+//     between the two copies, so the round of the copy may differ (review M1).
+//  4. The round of the result is the point of the check's grid at or before `at` (the cloud scheduler's grid), so agent and cloud
 //     results of a check meet in one round. storeResultOnce inserts it unless a result of the same environment, location and round is
-//     there; when one is, the same `at` is a duplicate (a redelivered message, or a result the agent sent again after a lost pong), and
-//     another `at` is a second run of the round (check.run_now): stored with round_at NULL, never given to the engine.
-//  4. The engine runs on it (roundPlan before the insert, afterStored after it). A conflict rolls everything back and runs the whole
+//     there; when one is, this is a second run of the round (check.run_now): stored with round_at NULL, never given to the engine.
+//  5. The engine runs on it (roundPlan before the insert, afterStored after it). A conflict rolls everything back and runs the whole
 //     transaction again; anything else is thrown to the consumer, which retries and finally dead-letters the message.
 //
 // De-duplication needs no unique index: every writer of a check holds its due row while it looks and inserts, so two copies of the
@@ -105,6 +107,8 @@ export class AgentResultWriter {
     }
     const check = lock.check;
     if (!lock.due || !lock.company || check === null) return 'not_assigned';
+    // After the lock: a copy committed by a writer this one waited for is seen.
+    if ((await query(SAME_RUN_SQL, [result.check_id, result.env_id, location, new Date(result.at)])).length > 0) return 'duplicate';
     const roundAt = gridAtOrBefore(result.check_id, check.intervalS, result.at);
     const scope = { query, orgId };
     engine.failed = false;
@@ -123,17 +127,13 @@ export class AgentResultWriter {
       engine.failed = plan !== null;
       throw error;
     }
-    if (!stored.inserted) return this.#notInRound(query, orgId, row);
+    if (!stored.inserted) {
+      // Another run of this round is stored (the same run was ruled out above): kept outside the round.
+      await insertResults(query, orgId, [{ ...row, roundAt: null }]);
+      return 'extra_run';
+    }
     await this.#afterStored(scope, lock, stored, plan !== null, { checkId: result.check_id, envId: result.env_id, roundAt }, now, engine);
     return 'written';
-  }
-
-  /** The round has a result of this agent already: the same run is a duplicate, another run is stored outside the round. */
-  async #notInRound(query: Query, orgId: string, row: NewResult): Promise<AgentWriteOutcome> {
-    const same = await query(SAME_RUN_SQL, [row.checkId, row.envId, row.location, row.time]);
-    if (same.length > 0) return 'duplicate';
-    await insertResults(query, orgId, [{ ...row, roundAt: null }]);
-    return 'extra_run';
   }
 
   async #afterStored(

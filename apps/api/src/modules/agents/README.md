@@ -29,6 +29,14 @@ of at most 64 KiB), heap/25.6). The message (snake_case, v 1, at most 64 KiB) na
 runs the incident engine in the same transaction. Broker trouble is logged as counts once a minute (`agents.results_not_confirmed`),
 never the content. `handoff.integration.ts` runs the gateway, the broker and the worker's consumer together.
 
+While RabbitMQ blocks the connection (a memory or disk alarm) or the channel has not drained after a full socket buffer, a publish
+fails at once (`blocked`) without writing; the bytes written and not yet confirmed are capped at 16 MiB per process (`overloaded`)
+and count until the broker settles them or the channel closes. Both end the connection with 1011, so the agent keeps its results.
+
+**Deploy order:** the worker declares `dozor.agent.results`, the API only publishes to it. On rollout the worker goes first; an API
+that runs before the queue exists gets every result returned (mandatory publish), so its agents get 1011 and keep their results
+(buffered up to 24 h) until the queue exists. Production refuses to start without AMQP_URL (`handoffSettings`, module.ts).
+
 **Without a broker** (no AMQP_URL outside production; logged at start as `agents.results_engine_off`; with NODE_ENV=production the
 API refuses to start without AMQP_URL, so agent results can never skip the engine there): the store writes the result itself, one
 transaction per result: assignment checked (the check runs from `agent:<id>`, the environment is the agent's and the check's,

@@ -30,6 +30,8 @@ type Confirm = 'ack' | 'nack' | 'never' | 'return';
 class FakeChannel extends EventEmitter {
   readonly published: { exchange: string; key: string; body: Buffer; options: Record<string, unknown> }[] = [];
   confirm: Confirm = 'ack';
+  /** publish() answers false: the socket buffer is full (amqplib still buffers the message). */
+  full = false;
   closed = false;
   /** Callbacks without a confirm: amqplib fails them with 'channel closed' when the channel closes. */
   readonly waiting: ((error: Error | null) => void)[] = [];
@@ -49,7 +51,7 @@ class FakeChannel extends EventEmitter {
       if (mode === 'return') this.emit('return', { content: body, fields: {}, properties: { headers: options['headers'] } });
       callback(mode === 'nack' ? new Error('message nacked') : null);
     });
-    return true;
+    return !this.full;
   }
 }
 
@@ -75,7 +77,7 @@ async function until(condition: () => boolean, ms = 2_000): Promise<void> {
   }
 }
 
-function handoff(options: { failConnects?: number; confirmTimeoutMs?: number; logged?: string[] } = {}) {
+function handoff(options: { failConnects?: number; confirmTimeoutMs?: number; logged?: string[]; maxInFlightBytes?: number } = {}) {
   const models: FakeModel[] = [];
   let failures = options.failConnects ?? 0;
   const urls: string[] = [];
@@ -85,6 +87,7 @@ function handoff(options: { failConnects?: number; confirmTimeoutMs?: number; lo
     backoff: { initialMs: 1, maxMs: 2, factor: 1 },
     random: () => 0,
     confirmTimeoutMs: options.confirmTimeoutMs ?? 1_000,
+    ...(options.maxInFlightBytes === undefined ? {} : { maxInFlightBytes: options.maxInFlightBytes }),
     connect: (url) => {
       urls.push(url);
       if (failures > 0) {
@@ -226,6 +229,67 @@ describe('the handoff', () => {
     await expect(instance.publish(Buffer.from('{}'), 'id')).rejects.toMatchObject({ code: 'channel_closed' });
     expect(first.closed).toBe(true);
     await until(() => models.length === 2 && instance.connected);
+    await instance.stop();
+  });
+
+  it('a blocked connection (resource alarm) fails a publish at once without writing; unblocked, it publishes again (review I1)', async () => {
+    const { instance, models } = handoff();
+    instance.start();
+    await until(() => instance.connected);
+    const model = models[0];
+    if (model === undefined) throw new Error('no model');
+    model.emit('blocked', 'low on memory');
+    await expect(instance.publish(Buffer.from('{}'), 'id')).rejects.toMatchObject({ code: 'blocked' });
+    expect(model.channel.published).toHaveLength(0);
+    expect(instance.inFlightBytes).toBe(0);
+    model.emit('unblocked');
+    await expect(instance.publish(Buffer.from('{}'), 'id')).resolves.toBeUndefined();
+    expect(model.channel.published).toHaveLength(1);
+    await instance.stop();
+  });
+
+  it('after a publish that filled the socket buffer nothing more is written until the channel drains (review I1)', async () => {
+    const { instance, models } = handoff();
+    instance.start();
+    await until(() => instance.connected);
+    const channel = models[0]?.channel;
+    if (channel === undefined) throw new Error('no channel');
+    channel.full = true;
+    // this one is written (amqplib buffers it) and confirmed later
+    const first = instance.publish(Buffer.from('{}'), 'id-1');
+    channel.full = false;
+    await expect(instance.publish(Buffer.from('{}'), 'id-2')).rejects.toMatchObject({ code: 'blocked' });
+    expect(channel.published).toHaveLength(1);
+    await first;
+    channel.emit('drain');
+    await expect(instance.publish(Buffer.from('{}'), 'id-3')).resolves.toBeUndefined();
+    expect(channel.published.map((p) => p.options['messageId'])).toEqual(['id-1', 'id-3']);
+    await instance.stop();
+  });
+
+  it('bytes written and not confirmed are capped for the process; they count past the confirm timeout until the channel settles them (review I1)', async () => {
+    const { instance, models } = handoff({ confirmTimeoutMs: 20, maxInFlightBytes: 250 });
+    instance.start();
+    await until(() => instance.connected);
+    const model = models[0];
+    if (model === undefined) throw new Error('no model');
+    model.channel.confirm = 'never';
+    const body = Buffer.alloc(100, 0x20);
+    const a = instance.publish(body, 'a');
+    const b = instance.publish(body, 'b');
+    await expect(instance.publish(body, 'c')).rejects.toMatchObject({ code: 'overloaded' });
+    expect(model.channel.published).toHaveLength(2);
+    // the sessions' confirm timeouts pass: the bytes are still in the socket, still counted
+    await expect(a).rejects.toMatchObject({ code: 'timeout' });
+    await expect(b).rejects.toMatchObject({ code: 'timeout' });
+    expect(instance.inFlightBytes).toBe(200);
+    await expect(instance.publish(body, 'd')).rejects.toMatchObject({ code: 'overloaded' });
+    // the channel closes: amqplib fails the waiting callbacks, the bytes are released; the reconnect publishes again
+    await model.close();
+    expect(instance.inFlightBytes).toBe(0);
+    await until(() => models.length === 2 && instance.connected);
+    await expect(instance.publish(body, 'e')).resolves.toBeUndefined();
+    expect(instance.inFlightBytes).toBe(0);
     await instance.stop();
   });
 });

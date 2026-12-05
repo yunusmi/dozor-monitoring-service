@@ -9555,6 +9555,33 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-279",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker engine opening races an environment archive (found during the T-233 review): the engine checks envPlace (engine.ts:275) before insertIncident takes the company lock, so an opening can land in an environment archived meanwhile; re-check the place under the company lock",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-222"
+      ],
+      "owns": [
+        "apps/worker/src/incidents/engine.ts",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/integration/incidents.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an opening that waited for an archive's company lock opens nothing in the archived environment",
+        "integration test with a side transaction"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -191,6 +191,7 @@
 | T-276 | Shared leave guard (found during the T-090 review): useLeaveGuard moves from apps/web/src/features/alerting to apps/web/src/app/public (T-064 has merged); the alerting pages import it from there | frontend |  | ⬜ TODO |  |  |
 | T-277 | Periodic re-verification of confirmed domains (found during the T-090 review): a company that lost a domain keeps the unique verified claim forever and the new owner gets 409; re-probe verified domai… | backend | T-090, T-202 | ⬜ TODO |  |  |
 | T-278 | Worker integration test isolation (found during T-222): escalation.integration.ts leaves a triggered, due incident with an invalid policy in the slot, and the worker's escalation timer in worker.inte… | backend |  | ⬜ TODO |  |  |
+| T-279 | Worker engine opening races an environment archive (found during the T-233 review): the engine checks envPlace (engine.ts:275) before insertIncident takes the company lock, so an opening can land in … | backend | T-222 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

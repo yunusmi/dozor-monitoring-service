@@ -1,5 +1,5 @@
 // The built server against a stub public API: rendered states, no-JS forms, the subscription page that never acts on GET.
-// The app is built with an inline config (server output, @astrojs/node standalone) into node_modules (so its bare imports resolve),
+// The app is built with its own astro.config.mjs (server output, @astrojs/node standalone) into node_modules (so its bare imports resolve),
 // started as a child process, and driven with plain HTTP like a browser without JavaScript.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -98,9 +98,8 @@ beforeAll(async () => {
   const apiUrl = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
 
   const { build } = await import('astro');
-  const { default: node } = await import('@astrojs/node');
   outDir = mkdtempSync(join(root, 'node_modules', '.status-test-'));
-  await build({ root, outDir, output: 'server', adapter: node({ mode: 'standalone' }), logLevel: 'error' });
+  await build({ root, outDir, logLevel: 'error' });
 
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;

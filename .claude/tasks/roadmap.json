@@ -2308,7 +2308,7 @@
         "apps/worker/src/notifier/push/**",
         "apps/api/src/modules/push/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "one-time token bound to incident and user",
         "no real sends in tests"

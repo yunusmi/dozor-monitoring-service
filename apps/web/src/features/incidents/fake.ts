@@ -2,12 +2,13 @@ import { ApiError } from '../../app/public';
 import type { CreateBody, IncidentDetailRecord, IncidentEventRecord, IncidentRecord, StatusPageState } from './contract';
 import type { DetailRequest, IncidentPage, IncidentsSource, ListRequest } from './source';
 
-export type FakeCall = 'list' | 'get' | 'ack' | 'escalate' | 'resolve' | 'note' | 'statusPage' | 'create';
+export type FakeCall = 'list' | 'get' | 'ack' | 'escalate' | 'resolve' | 'note' | 'statusPage' | 'create' | 'postmortem';
 
 export interface FakeIncidents extends IncidentsSource {
   readonly calls: {
     readonly lists: ListRequest[];
     readonly gets: DetailRequest[];
+    readonly postmortems: string[];
     readonly writes: { call: FakeCall; id: string; key: string; body?: unknown }[];
   };
   /** The incidents as they are now. */
@@ -23,6 +24,8 @@ export interface FakeOptions {
   eventsPerPage?: number;
   /** Id of the member who acts (the session user). */
   actorId?: string;
+  /** Ids of the incidents that have a postmortem (default: the sample's resolved INC-145); GET of any other answers 404. */
+  postmortems?: readonly string[];
 }
 
 export const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -96,7 +99,8 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
   const perPage = options.eventsPerPage ?? 200;
   let rows: IncidentDetailRecord[] = [...(initial ?? sampleIncidents(clock()))];
   let next = 100;
-  const calls: FakeIncidents['calls'] = { lists: [], gets: [], writes: [] };
+  const withPostmortem = new Set(options.postmortems ?? [uuid(3)]);
+  const calls: FakeIncidents['calls'] = { lists: [], gets: [], postmortems: [], writes: [] };
 
   const gate = (call: FakeCall, id: string): void => {
     const failure = options.fail?.(call, id) ?? null;
@@ -137,7 +141,8 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
       await pause(0, request.signal);
       const open = (r: IncidentDetailRecord): boolean => r.status !== 'resolved';
       let list = rows.filter((r) => (request.view === 'open' ? open(r) : request.view === 'resolved' ? !open(r) : true));
-      if (request.assignee !== null) list = list.filter((r) => r.acked_by === request.assignee);
+      // Q-101 (open): the API's interim matches the assignee, lower-cased, against acked_by (who acknowledged), so a triggered one never matches
+      if (request.assignee !== null) list = list.filter((r) => r.acked_by?.toLowerCase() === request.assignee?.toLowerCase());
       if (request.from !== null && request.view !== 'open') list = list.filter((r) => Date.parse(r.started_at) >= Date.parse(request.from ?? ''));
       list = [...list].sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at));
       return { items: list.map(strip), nextCursor: null, partial: false };
@@ -150,6 +155,13 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
       const start = request.eventsCursor === null ? 0 : Number(request.eventsCursor);
       const page = row.events.slice(start, start + perPage);
       return { ...row, events: page, events_next_cursor: start + perPage < row.events.length ? String(start + perPage) : null };
+    },
+    async hasPostmortem(id, signal) {
+      calls.postmortems.push(id);
+      gate('postmortem', id);
+      await pause(0, signal);
+      find(id);
+      return withPostmortem.has(id);
     },
     async ack(id, key) {
       record('ack', id, key);
@@ -166,7 +178,7 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
       await pause(0);
       const row = find(id);
       if (row.status !== 'triggered') throw illegal();
-      return strip(change(id, { escalated: true, escalate_at: new Date(clock() + 5 * MINUTE).toISOString() }, eventOf('escalated', { level: 2 })));
+      return strip(change(id, { escalated: true, escalate_at: new Date(clock() + 5 * MINUTE).toISOString() }, eventOf('escalated', { index: 1, trigger: 'manual' })));
     },
     async resolve(id, key) {
       record('resolve', id, key);

@@ -60,6 +60,8 @@ const NEXT_PAGE = `${DUE} AND (escalate_at, id) > ($4::timestamptz, $5::uuid) OR
  * companies) the forgotten ones come back on the next tick and are decided again; that is reported (`escalation.held_overflow`, once
  * per pass) and such a re-decision of an idle incident does not spend the budget of the pass (see tick), so healthy timers are not
  * starved. A forgotten key never loses a timer.
+ * The bound of that idle work: one pass reads at most maxPages x pageSize rows (defaults 20 x 100), so at most 2,000 forgotten
+ * incidents are decided again per pass; whatever is more waits for the next pass.
  */
 const MAX_HELD = 10_000;
 

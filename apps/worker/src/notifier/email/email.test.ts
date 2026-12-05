@@ -66,7 +66,7 @@ function setup(options: { addresses: readonly string[]; status?: string; title?:
   return { sender, sent, statements, logger };
 }
 
-const row = (address: string, cancelOnAck = false): TakenRow => ({
+const row = (address: string, cancelOnAck = false, event: 'critical' | 'escalation_invalid' = 'critical'): TakenRow => ({
   orgId: ORG,
   id: '77',
   kind: 'notify',
@@ -83,7 +83,7 @@ const row = (address: string, cancelOnAck = false): TakenRow => ({
       parent: '70',
       key: `email:${address}`,
       channel: 'email',
-      event: 'critical',
+      event,
       subject: { type: 'incident', incidentId: INCIDENT, envId: ENV, severity: 'critical', reason: 'opened', audience: 'step0' },
       target: { type: 'channel', channelId: CHANNEL, address },
       cancelOnAck,
@@ -102,6 +102,17 @@ describe('EmailSender', () => {
     expect(t.sent[0]?.messageId).toBe('<dozor-77@notify.dozor.example>');
     expect(checkSubject(t.sent[0]?.subject ?? '')).toBeNull();
     expect(t.sent[0]?.subject).toContain('#12');
+  });
+
+  it('a broken policy copy page has its built-in text and never reads a tenant template', async () => {
+    const t = setup({ addresses: ['a@example.test'] });
+    expect(await t.sender.handle(row('a@example.test', false, 'escalation_invalid'), signal)).toEqual({ kind: 'sent' });
+    expect(t.sent[0]?.subject).toContain('Копия политики эскалации инцидента #12 повреждена');
+    expect(t.statements.some((s) => s.sql.includes('message_templates'))).toBe(false);
+    // the control: an ordinary event does read the template
+    const control = setup({ addresses: ['a@example.test'] });
+    await control.sender.handle(row('a@example.test'), signal);
+    expect(control.statements.some((s) => s.sql.includes('message_templates'))).toBe(true);
   });
 
   it('an address removed from the channel meanwhile gets nothing', async () => {

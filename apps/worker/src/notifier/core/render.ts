@@ -29,6 +29,13 @@ const HEAD: Readonly<Record<MessageEvent, string>> = {
   escalation: 'Эскалация',
   recovery: 'Восстановлено',
   round_invalid: 'Проверка не работает: неверные данные раунда',
+  // the number follows the head (" #N"), so the sentence reads: "Копия политики эскалации инцидента #N повреждена: ..."
+  escalation_invalid: 'Копия политики эскалации инцидента',
+};
+
+/** The words after the number and before the title, for events whose head is a sentence. */
+const TAIL: Readonly<Partial<Record<MessageEvent, string>>> = {
+  escalation_invalid: ' повреждена, таймер эскалации остановлен, займитесь инцидентом вручную',
 };
 
 /** The title of a message whose own title is empty once made safe (blank, only control characters). */
@@ -38,7 +45,7 @@ export const FALLBACK_TITLE = 'без названия';
 export function subjectOf(facts: MessageFacts): string {
   const number = facts.incidentNumber === null ? '' : ` #${facts.incidentNumber}`;
   const title = safeSubject(facts.title, MAX_SUBJECT_LENGTH) === '' ? FALLBACK_TITLE : facts.title;
-  return safeSubject(`${HEAD[facts.event]}${number}: ${title}`, MAX_SUBJECT_LENGTH);
+  return safeSubject(`${HEAD[facts.event]}${number}${TAIL[facts.event] ?? ''}: ${title}`, MAX_SUBJECT_LENGTH);
 }
 
 /** The context of a template: only the variables of the product list, from the facts. */

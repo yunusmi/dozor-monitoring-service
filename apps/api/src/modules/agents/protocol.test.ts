@@ -1,7 +1,8 @@
 // The parser, the protocol and the meaning of results of the agent gateway (pure parts).
 import { describe, expect, it } from 'vitest';
 import { parseConfigSync } from '@dozor/contracts/agent-protocol';
-import { hasOnlyIdentifierKeys, parseBoundedJson } from './bounded-json.ts';
+import { detached, hasOnlyIdentifierKeys, isOneByte, parseBoundedJson } from './bounded-json.ts';
+import { shieldFromAdapter } from './gateway.ts';
 import { installCommands, installSettingsFrom, PLACEHOLDER_INSTALL } from './install.ts';
 import { AGENT_JSON_BOUNDS, decodeAgentMessage, MAX_AGENT_MESSAGE_BYTES } from './protocol.ts';
 import { outcomeOf, readResult, type ResultMessage, roundOf } from './results.ts';
@@ -209,5 +210,39 @@ describe('install commands', () => {
     expect(installSettingsFrom({ DOZOR_AGENT_IMAGE: 'r.example/agent:1.2.3' }).image).toBe('r.example/agent:1.2.3');
     expect(installSettingsFrom({ DOZOR_AGENT_IMAGE: 'bad image' }).image).toBe(PLACEHOLDER_INSTALL.image);
     expect(installCommands('eu', 'x', { image: 'r.example/agent:1.2.3', download: 'u' }).helm).toContain('image.repository=r.example/agent --set image.tag=1.2.3');
+  });
+});
+
+describe('kept strings (T-070 review 2 m4)', () => {
+  it('a string of code units below 256 is copied through latin1, any other through UTF-16; both exactly', () => {
+    expect(isOneByte('plain ascii text')).toBe(true);
+    expect(isOneByte('café ÿ\u0000')).toBe(true);
+    expect(isOneByte('Ā')).toBe(false);
+    expect(isOneByte('Жел')).toBe(false);
+    const values = ['plain ascii text, long enough', 'café naïve ÿ\u0080 long', 'Ж'.repeat(20), `x${'😀'.repeat(8)}`, `lone ${'\ud800'} surrogate kept`];
+    for (const value of values) {
+      const copy = detached(value);
+      expect(copy).toBe(value);
+      expect(copy.length).toBe(value.length);
+    }
+    // through the parser: an escaped one-byte character, an escaped two-byte one
+    const parsed = parseBoundedJson(`{"a":"caf\\u00e9 and more than thirteen","b":"${'\\u0416'.repeat(14)}"}`, AGENT_JSON_BOUNDS);
+    expect(parsed).toMatchObject({ ok: true, value: { a: 'café and more than thirteen', b: 'Ж'.repeat(14) } });
+  });
+});
+
+describe('the adapter of Nest never reads agent frames (JSON.parse bypass)', () => {
+  it("the adapter's 'message' registration is refused on the client; other events pass", () => {
+    const registered: string[] = [];
+    const client = {
+      addEventListener: (type: string): void => {
+        registered.push(type);
+      },
+    };
+    shieldFromAdapter(client);
+    client.addEventListener('message');
+    client.addEventListener('close');
+    client.addEventListener('error');
+    expect(registered).toEqual(['close', 'error']);
   });
 });

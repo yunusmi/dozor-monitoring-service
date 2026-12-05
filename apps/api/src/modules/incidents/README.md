@@ -1,4 +1,4 @@
-# Incidents module (T-055)
+# Incidents module (T-055, T-233)
 
 Incidents of a company: list, one incident with its timeline and alerts, ack, resolve, manual escalation, notes, postmortem. Incidents
 are opened by the worker (T-050); escalation timers run in the worker (T-051). This module writes a person's actions the same way.
@@ -8,6 +8,7 @@ are opened by the worker (T-050); escalation timers run in the worker (T-051). T
 ```
 GET  /incidents?status=&env=&service=&assignee=&from=&cursor=&limit= → Page<Incident>         incidents.view (objects)
 GET  /incidents/{id}?events_cursor=&events_limit=  → IncidentDetail (events, alerts, ai_summary)  incidents.view (objects)
+POST /incidents {env_id, service_id|null, severity, title} → 201 Incident                     incidents.create (engineer; token incidents:write)
 POST /incidents/{id}/ack {source}                  → 200 Incident                              incidents.ack (engineer; token incidents:write; action token)
 POST /incidents/{id}/escalate                      → 200 Incident                              incidents.escalate (same)
 POST /incidents/{id}/resolve                       → 200 Incident                              incidents.resolve (engineer; token)
@@ -16,7 +17,7 @@ GET  /incidents/{id}/postmortem                    → Postmortem (404 while non
 PUT  /incidents/{id}/postmortem {status, body, tasks} → 200 Postmortem                        postmortems.manage
 ```
 
-Not built here: `POST /incidents` (manual creation), `/snooze`, `/status-page`, `/postmortem/draft` (see "Not done").
+Not built here: `/snooze`, `/status-page`, `/postmortem/draft` (see "Not done").
 
 ## Rules
 
@@ -34,6 +35,34 @@ Not built here: `POST /incidents` (manual creation), `/snooze`, `/status-page`, 
   (`incidents.integration.ts`, the worker's SQL shape). A repeat is a no-change (200, nothing written); a resolved incident is 409.
 - **Resolve.** core `resolve` (reason `manual`, closed_round_at = round_cursors.last_round_at of its check, ackOnResolve
   `leave_null` = the engine's interim). No recovery message (core: a manual closing sends none). A repeat is a no-change.
+- **Resolving a root (`release.ts`).** Grouped ALERTS (incident_alerts of the root, BUSINESS_LOGIC 4 opening 3) are part of the root
+  and end with it. An incident of its own absorbed into the root (`grouped_into`, only under Q-31 `group_first_absorb_own`) is
+  RELEASED, not resolved: core says it speaks again when its root stops carrying the alarm, closing included, and its own check still
+  decides when it closes. Core's release: grouped_into and escalation_waits cleared with a `released` note; one never told gets its
+  step 0 (`first_notice`, step-0 audience) and its timer from its own copy; a muted one (label or window) stays absorbed for the timer.
+  Only absorbed incidents in the environment of the root are touched (the engine absorbs within one environment; a row that says
+  otherwise is left alone, so a caller limited to the root's environment never releases one elsewhere).
+  Lock order: company KEY SHARE, the root FOR NO KEY UPDATE, then the absorbed incidents FOR NO KEY UPDATE in id order (at most 1000
+  per resolve, warned; the rest stay absorbed: a triggered one with a timer is released by the escalation timer within 60 s, an
+  acknowledged one or a labelled one with escalate_at null only by a repeat or a failing round of its check). Each released incident
+  is audited and published (`incident.updated`).
+  Dormant deadlock: under Q-31 `group_first_absorb_own` the API locks the root, then its children, while the engine applies the child
+  and the root of a group in id order. Postgres aborts one side; for the API that is a 409 and a retry with the same Idempotency-Key
+  runs again. It cannot happen under today's `own_first`, which never absorbs.
+- **Manual creation (`open.ts`).** An opening of the engine with the same rows (`open.test.ts` pins them against core decideRound
+  and the worker's statements): number max + 1 under the company row FOR NO KEY UPDATE; the bound policy copied (Q-56) or the
+  admins copy (`policy.ts`, the worker's policy.ts rebuilt, `policy.test.ts` repeats its cases); events `opened` (actor: the person
+  or the token, `manual: true`) and `notified`; one outbox row of the step-0 audience built through a copy of the notifier's
+  IncidentNotifySchema; escalate_at = now + the wait after step 0. Kind `check` without root_check_id and opened_round_at (the
+  table has no manual kind), no alert row, so no round closes it and it is never grouped into a dependency incident. It HAS a
+  root_service_id, so it becomes a grouping root for alerts of the services that depend on its service, and it never closes on its
+  own: only a person's resolve ends it (listed under Q-107). The company row FOR NO KEY UPDATE is taken FIRST, before every check: an
+  environment is archived under the same row (archived_at is a non-key update that KEY SHARE does not stop), so a check made before
+  the lock could open a paging incident in an environment archived meanwhile, which nobody could ack or resolve (integration test
+  "an environment archived while the opening waits"). The price: a refused caller also waits for the openings. Refusals in the
+  order of POST /deploys: a service not seen 404, an environment outside a limited scope env_scope_denied, a missing environment
+  validation_failed, an archived one invalid_state, an environment not of the service validation_failed, then core canChange /
+  tokenCanChange (`incidents.create`, flow `create`). The title is audited by its length only.
 - **Escalate.** `escalate.ts` is the worker's `Escalator.manual` rebuilt with the same rules, interim parameters and statements
   (`escalate.test.ts` repeats the worker's cases as shared vectors). escalated / unchanged -> 200 with the incident, not_found -> 404,
   refused -> 409 `invalid_state`, invalid (broken row or policy copy) -> 500, logged without values.
@@ -46,9 +75,13 @@ Not built here: `POST /incidents` (manual creation), `/snooze`, `/status-page`, 
 - `assignee` of the list = `acked_by` (the contract does not define it).
 - API token actor (orchestrator interim until Q-100): acked_by = the creator of the token (refused `forbidden` when the creator left); incident_events.actor_id = the token id.
 - Escalation parameters: `INTERIM_MANUAL_PARAMS` (Q-29, Q-85 (4), Q-89), equal to the worker's; change both places together.
+- Manual opening, `INTERIM_MANUAL_OPEN_PARAMS` (open, reported with T-233): `whileMuted: 'notify'` (a person opening an incident of a
+  service in a suppressing window pages step 0 at once, as Q-89 `allow`; `label` would follow the engine, but no round ever lifts the
+  label of an incident without a check); `checkKind: null` (a binding that names a check kind never binds a manual incident).
+- Action tokens: no authenticator exists yet (T-239). The integration test uses a test authenticator that produces the pipeline's
+  `action_token` principal; ack and escalate accept it, the other routes answer 401.
 
 ## Not done
 
-- `POST /incidents` (needs the opening of the engine: number under the company NO KEY UPDATE lock, policy copy Q-56, step 0 message).
 - `/snooze` (no table for a per-person mute yet), `/status-page` (which page of the company), `/postmortem/draft` (AI, T-0xx).
 - `expectLevel` of a manual escalation: the contract has no body and `Incident` has no `escalation_level` (TODO-contracts).

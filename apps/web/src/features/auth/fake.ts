@@ -13,6 +13,8 @@ export interface FakeAuthOptions {
   readonly validBackupCode?: string;
   readonly validResetToken?: string;
   readonly validInviteToken?: string;
+  /** Overrides of the sample invite preview. */
+  readonly invitePreview?: Partial<InvitePreview>;
   readonly failWith?: () => Error | null;
   /** The path the fake OAuth callback answers with (as the server's state would carry it); absent = no `next` in the answer. */
   readonly oauthNext?: string;
@@ -79,6 +81,7 @@ const SAMPLE_INVITE: InvitePreview = {
   email: 'dima@padelapp.club',
   role: 'engineer',
   envScope: ['production', 'staging'],
+  inviterName: 'Аня Ковалёва',
   teams: ['Backend'],
   memberCount: 6,
   serviceCount: 16,
@@ -87,10 +90,8 @@ const SAMPLE_INVITE: InvitePreview = {
 
 /** A wrong second factor as the real client reports it: the ApiError with the response headers (`x-dozor-attempts-left`). */
 export class FakeMfaRejected extends ApiError {
-  readonly headers: Headers;
   constructor(init: ConstructorParameters<typeof ApiError>[0], attemptsLeft: number | string) {
-    super(init);
-    this.headers = new Headers({ [ATTEMPTS_LEFT_HEADER]: String(attemptsLeft) });
+    super({ ...init, headers: new Headers({ [ATTEMPTS_LEFT_HEADER]: String(attemptsLeft) }) });
   }
 }
 
@@ -204,7 +205,7 @@ export function createFakeAuthSource(options: FakeAuthOptions = {}): FakeAuthSou
       if (token !== validInviteToken) {
         throw new ApiError({ code: 'token_invalid', status: 404, message: 'invite not found' });
       }
-      return SAMPLE_INVITE;
+      return { ...SAMPLE_INVITE, ...options.invitePreview };
     },
     async acceptInvite(token, payload, _key, signal) {
       state.calls.push(`acceptInvite:${token}`);
@@ -212,7 +213,7 @@ export function createFakeAuthSource(options: FakeAuthOptions = {}): FakeAuthSou
       if (token !== validInviteToken) {
         throw new ApiError({ code: 'token_invalid', status: 404, message: 'invite not found' });
       }
-      return { ...DEFAULT_USER, email: SAMPLE_INVITE.email, name: payload.name };
+      return { ...DEFAULT_USER, email: SAMPLE_INVITE.email, name: payload.name ?? null };
     },
     async getMe(signal): Promise<MeProfile> {
       state.calls.push('getMe');

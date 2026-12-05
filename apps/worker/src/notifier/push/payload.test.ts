@@ -149,3 +149,16 @@ describe('clip', () => {
     expect(clip('😀😀', 3)).toBe('😀');
   });
 });
+
+describe('against the contracts of the mobile apps (T-304: action_token, category and dozor optional, thread-id, FCM event and alert text)', () => {
+  it('a recovery (no token, no category) and a round_invalid page (no dozor) validate for APNs; a recovery validates for FCM', () => {
+    const recovery = content({ event: 'recovery', actionToken: null });
+    const apns = apnsMessage(recovery, true).payload;
+    expect(ApnsPayload.safeParse(apns).success).toBe(true);
+    expect(apns).not.toHaveProperty('aps.category');
+    expect(FcmDataMessage.safeParse({ data: fcmMessage(recovery).data }).success).toBe(true);
+    const invalid = apnsMessage(content({ event: 'round_invalid', incident: null, actionToken: null }), true).payload;
+    expect(ApnsPayload.safeParse(invalid).success).toBe(true);
+    expect(invalid).not.toHaveProperty('dozor');
+  });
+});

@@ -19,11 +19,12 @@ import { RoundSweeper } from './incidents/sweep.ts';
 import { redisClaims } from './jobs/claims.ts';
 import { prefetchWithin, RunConsumer } from './jobs/consumer.ts';
 import type { Logger } from './logger.ts';
-import type { MessageHandler } from './notifier/core/consumer.ts';
+import type { DeliveryOutcome, MessageHandler } from './notifier/core/consumer.ts';
 import { type NotifierPolicy, type RunningNotifier, startNotifier } from './notifier/core/index.ts';
 import { INTERIM_NOTIFIER_POLICY, WEBHOOK_TIMEOUT_MS } from './notifier/core/params.ts';
 import type { DeliveryChannel } from './notifier/core/payload.ts';
 import { EmailSender } from './notifier/email/email.ts';
+import { createPushChannel, logPushStart, type PushChannel, type PushDeps, pushEnabled } from './notifier/push/index.ts';
 import { WebhookSender } from './notifier/webhook/webhook.ts';
 import { ResultWriter } from './results/writer.ts';
 import { closeStateRedis } from './runner/state-store.ts';
@@ -67,6 +68,8 @@ export interface WorkerDeps {
   readonly mailer?: (config: MailerConfig) => WorkerMailer;
   /** Resolver of webhook target names (default the c-ares transport of the checkers: no hosts file, no search domains). */
   readonly webhookDns?: DnsTransport;
+  /** Transports of the push providers (default: HTTP/2 to APNs, the global fetch for FCM). Tests pass fakes. Closed by the worker. */
+  readonly push?: Pick<PushDeps, 'fetch' | 'apnsTransport'>;
 }
 
 export interface RunningWorker {
@@ -92,10 +95,24 @@ export interface RunningWorker {
 const noModels = (): Record<string, never> => ({});
 
 /**
- * The senders this instance has. The mailer is handed to `keep` as soon as it exists, so the worker closes it also when a later step of
- * the start fails.
+ * The handler of push deliveries in a deployment without a push provider (T-304). Without it the delivery would find no sender, wait a
+ * minute at a time and log notifier.no_sender until it expires (60 min). The interim rule is that all instances of one deployment share
+ * the provider configuration (T-054, Q-17/Q-24), so no instance would ever take it: it ends at once, no attempt counted, and the consumer
+ * logs notifier.cancelled with this reason (the worker logged notifier.push_off at start).
  */
-function senders(config: NotifierConfig, deps: WorkerDeps, app: () => AppDatabase<unknown>, keep: (mailer: WorkerMailer) => void): Partial<Record<DeliveryChannel, MessageHandler>> {
+export const PUSH_OFF_REASON = 'push_off';
+const pushOff: MessageHandler = {
+  handle: (): Promise<DeliveryOutcome> => Promise.resolve({ kind: 'cancelled', reason: PUSH_OFF_REASON }),
+};
+
+/** What the worker must close at shutdown: handed over as soon as it exists, so a failing later step of the start closes it too. */
+interface Keep {
+  mailer(mailer: WorkerMailer): void;
+  push(channel: PushChannel): void;
+}
+
+/** The senders this instance has. */
+function senders(config: NotifierConfig, deps: WorkerDeps, app: () => AppDatabase<unknown>, keep: Keep): Partial<Record<DeliveryChannel, MessageHandler>> {
   const handlers: Partial<Record<DeliveryChannel, MessageHandler>> = {};
   if (config.webhook !== null) {
     handlers.webhook = new WebhookSender({
@@ -113,8 +130,15 @@ function senders(config: NotifierConfig, deps: WorkerDeps, app: () => AppDatabas
   }
   if (config.email !== null) {
     const mailer = (deps.mailer ?? createMailer)(config.email.mailer);
-    keep(mailer);
+    keep.mailer(mailer);
     handlers.email = new EmailSender({ app: app(), logger: deps.logger, mailer, messageIdDomain: config.email.messageIdDomain });
+  }
+  const push = createPushChannel(config.push, { app: app(), logger: deps.logger, ...deps.push });
+  if (push === null) {
+    handlers.push = pushOff;
+  } else {
+    keep.push(push);
+    handlers.push = push.sender;
   }
   return handlers;
 }
@@ -152,6 +176,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   let consumer: RunConsumer | null = null;
   let notifier: RunningNotifier | null = null;
   let mailer: WorkerMailer | null = null;
+  let pushChannel: PushChannel | null = null;
   const engine = new IncidentEngine({ logger });
   let appDb: AppDatabase<unknown> | null = null;
   const app = (): AppDatabase<unknown> => {
@@ -175,6 +200,11 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   const closeMailer = async (): Promise<void> => {
     await mailer?.close();
   };
+  // Next to the mailer: after the delivery consumer (its sends finished or aborted), before the databases. Closing is local (the HTTP/2
+  // session of APNs is destroyed), so it adds nothing noticeable to the stop budget (main.ts).
+  const closePush = async (): Promise<void> => {
+    await pushChannel?.close();
+  };
   try {
     if (config.locations.length > 0 && deps.runner !== null) {
       const redis = new Redis(config.redisUrl, { lazyConnect: true, maxRetriesPerRequest: 2, enableOfflineQueue: true });
@@ -197,8 +227,13 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
       });
     }
     if (config.notifier !== null) {
-      const handlers = senders(config.notifier, deps, app, (made) => {
-        mailer = made;
+      const handlers = senders(config.notifier, deps, app, {
+        mailer: (made) => {
+          mailer = made;
+        },
+        push: (made) => {
+          pushChannel = made;
+        },
       });
       // Before broker.start(): the delivery consumer subscribes on every connect. The relay claims nothing while the broker is down.
       notifier = startNotifier({
@@ -269,14 +304,22 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     await notifier?.stop(0).catch(() => undefined);
     await broker.close().catch((closeError: unknown) => logger.error('worker.broker_close_failed', closeError));
     await closeMailer().catch((closeError: unknown) => logger.error('worker.mailer_close_failed', closeError));
+    await closePush().catch((closeError: unknown) => logger.error('worker.push_close_failed', closeError));
     await closeRunner().catch((closeError: unknown) => logger.error('worker.runner_close_failed', closeError));
     for (const close of closers.reverse()) await close().catch(() => undefined);
     throw error;
   }
   const notifierInfo =
-    config.notifier === null ? null : { email: config.notifier.email !== null, webhook: config.notifier.webhook !== null };
+    config.notifier === null
+      ? null
+      : {
+          email: config.notifier.email !== null,
+          webhook: config.notifier.webhook !== null,
+          push: pushEnabled(config.notifier.push),
+        };
   // Plain http for webhooks is an explicit choice of the deployment (the owner's, open question); it is said once at every start.
   if (config.notifier?.webhook?.schemes.includes('http:') === true) logger.warn('notifier.webhook_plain_http', {});
+  if (config.notifier !== null) logPushStart(config.notifier.push, logger);
   logger.info('worker.started', { locations: config.locations, scheduler: config.scheduler, prefetch, notifier: notifierInfo });
   const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, consumer, notifier };
   let closing: Promise<void> | null = null;
@@ -313,6 +356,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         // after the consumers: no run or send is started any more; a run still in a thread past the grace is ended with it
         await step('worker.runner_close_failed', closeRunner);
         await step('worker.mailer_close_failed', closeMailer);
+        await step('worker.push_close_failed', closePush);
         await step('worker.broker_close_failed', () => broker.close());
         for (const close of closers.reverse()) await step('worker.close_failed', close);
         logger.info('worker.stopped', { failures: failures.length });

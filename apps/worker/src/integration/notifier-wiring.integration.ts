@@ -3,7 +3,7 @@
 // relay, then the delivery consumer, then closes the mailer and the broker, and a failing step does not skip the rest; a start that
 // fails closes the mailer, and when the relay was already ticking it is stopped before the broker closes. An opt-in block at the end
 // sends through the real mailer to the dev stand's Mailpit.
-import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { uuidv7 } from '@dozor/database/client';
 import type { MailMessage } from '@dozor/mailer/mailer';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
@@ -15,6 +15,7 @@ import type { RunJob } from '../jobs/job.ts';
 import { silentLogger } from '../logger.ts';
 import { DeliveryConsumer } from '../notifier/core/consumer.ts';
 import { memoryLogger } from '../notifier/core/fakes.test-support.ts';
+import type { ApnsTransport } from '../notifier/push/apns.ts';
 import { OutboxRelay } from '../notifier/core/relay.ts';
 import { ResultWriter } from '../results/writer.ts';
 import type { RunResult } from '../runner/runner.ts';
@@ -175,7 +176,7 @@ describe('notifier wiring (T-221)', () => {
     const ticks = vi.spyOn(OutboxRelay.prototype, 'tick');
     const config = loadConfig(env());
     // a Message-ID domain the EmailSender refuses (loadConfig never gives one): the start fails after the mailer exists
-    const broken = { ...config, notifier: { email: { ...config.notifier!.email!, messageIdDomain: 'not a domain' }, webhook: null } };
+    const broken = { ...config, notifier: { email: { ...config.notifier!.email!, messageIdDomain: 'not a domain' }, webhook: null, push: config.notifier!.push } };
     await expect(startWorker(broken, { logger: silentLogger, runner: null, relayTickMs: 20, mailer: () => mailer })).rejects.toBeInstanceOf(RangeError);
     expect(mailer.close).toHaveBeenCalledTimes(1);
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -286,6 +287,86 @@ async function mailpit(path: string, init?: RequestInit): Promise<unknown> {
   const text = await response.text();
   return text === '' || !(response.headers.get('content-type') ?? '').includes('json') ? undefined : (JSON.parse(text) as unknown);
 }
+
+// ---- the push channel (T-304) ----
+
+const IOS_TOKEN = 'ab'.repeat(32);
+const EC_PEM = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ format: 'pem', type: 'pkcs8' }).toString();
+const APNS_ENV = { APNS_KEY_ID: 'KEY1234567', APNS_TEAM_ID: 'TEAM123456', APNS_BUNDLE_ID: 'dev.dozor.app', APNS_PRIVATE_KEY: EC_PEM };
+
+/** A member with a verified push contact and an iOS device, an open incident and one push delivery row of the notifier (kind notify). */
+async function pushDelivery(): Promise<Company> {
+  const c = await createCompany(app, 0);
+  const userId = uuidv7();
+  const contactId = uuidv7();
+  const incidentId = uuidv7();
+  await app.tenant(c.orgId, { userId }, async ({ query }) => {
+    await query("INSERT INTO users (id, email, locale, timezone) VALUES ($1, $2, 'ru', 'Europe/Moscow')", [userId, `${userId}@example.invalid`]);
+    await query("INSERT INTO memberships (org_id, user_id, role, scope_kind, env_scope) VALUES ($1, $2, 'engineer', 'all', '{}')", [c.orgId, userId]);
+    await query("INSERT INTO user_contacts (user_id, id, type, value, verified_at) VALUES ($1, $2, 'push', 'devices', now())", [userId, contactId]);
+    await query("INSERT INTO devices (user_id, id, platform, push_token, critical_allowed) VALUES ($1, $2, 'ios', $3, true)", [userId, uuidv7(), IOS_TOKEN]);
+  });
+  await app.tenant(c.orgId, async ({ query }) => {
+    await query(
+      `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, status, title, started_at,
+         escalate_at, escalation_level, escalation_policy_snapshot, opened_round_at)
+       VALUES ($1, $2, 1, 'check', $3, $4, $5, 'critical', 'triggered', 'gateway down', now(), now() + interval '5 minutes', 0, '{}'::jsonb, now())`,
+      [c.orgId, incidentId, c.envId, uuidv7(), c.serviceId],
+    );
+    const payload = {
+      v: 1,
+      source: 'delivery',
+      parent: '1',
+      key: `push-${incidentId}`,
+      channel: 'push',
+      event: 'critical',
+      subject: { type: 'incident', incidentId, envId: c.envId, severity: 'critical', reason: 'opened', audience: 'step0' },
+      target: { type: 'contact', userId, contactId },
+      cancelOnAck: false,
+    };
+    await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", [c.orgId, JSON.stringify(payload)]);
+  });
+  return c;
+}
+
+describe('push wiring (T-304)', () => {
+  it('a worker with credentials: the push delivery reaches PushSender and the (fake) APNs; the channel closes with the worker', async () => {
+    const c = await pushDelivery();
+    const post = vi.fn<ApnsTransport['post']>(() => Promise.resolve({ status: 200, headers: {}, body: '' }));
+    const close = vi.fn(() => Promise.resolve());
+    const logger = memoryLogger();
+    const worker = await startWorker(loadConfig(env({ NOTIFIER_EMAIL: 'off', ...APNS_ENV })), { logger, runner: null, relayTickMs: 50, push: { apnsTransport: { post, close } } });
+    try {
+      await waitFor(async () => (await rowsOf(c)).every((row) => row['status'] === 'sent'), 20_000, 'the push delivery to be sent').catch((error: unknown) => {
+        throw new Error(`${error instanceof Error ? error.message : 'timeout'}: ${JSON.stringify(logger.lines)}`);
+      });
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post.mock.calls[0]?.[0]).toContain(IOS_TOKEN);
+      expect(logger.events()).toContain('notifier.push');
+      expect(logger.events()).not.toContain('notifier.push_off');
+    } finally {
+      await worker.close(1_000);
+    }
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('a worker without credentials: push_off at start, the delivery is cancelled at once, no notifier.no_sender and no retry', async () => {
+    const c = await pushDelivery();
+    const logger = memoryLogger();
+    const worker = await startWorker(loadConfig(env({ NOTIFIER_EMAIL: 'off' })), { logger, runner: null, relayTickMs: 50 });
+    try {
+      await waitFor(async () => (await rowsOf(c)).every((row) => row['status'] === 'expired'), 20_000, 'the push delivery to be cancelled').catch((error: unknown) => {
+        throw new Error(`${error instanceof Error ? error.message : 'timeout'}: ${JSON.stringify(logger.lines)}`);
+      });
+      expect(logger.events()).toContain('notifier.push_off');
+      expect(logger.lines.find((line) => line.event === 'notifier.cancelled')?.fields).toMatchObject({ reason: 'push_off' });
+      expect(logger.events()).not.toContain('notifier.no_sender');
+      expect(logger.events()).not.toContain('notifier.deferred');
+    } finally {
+      await worker.close(1_000);
+    }
+  });
+});
 
 if (process.env['DOZOR_MAILPIT'] === '1') {
   describe('notifier wiring through Mailpit (opt-in, DOZOR_MAILPIT=1)', () => {

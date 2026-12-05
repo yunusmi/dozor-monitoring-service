@@ -9845,9 +9845,10 @@
       "owns": [
         "apps/web/src/features/policies/PolicyEditor.tsx",
         "apps/web/src/features/status/StatusPage.tsx",
-        "apps/web/src/features/auth/SecurityPage.tsx"
+        "apps/web/src/features/auth/SecurityPage.tsx",
+        "apps/web/src/features/status/status.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no inline useBlocker left in features",
         "leave dialogs behave as before (existing tests green), a test for StatusPage leaving right after a save",

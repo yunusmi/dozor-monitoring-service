@@ -593,7 +593,7 @@
     {
       "id": "Q-108",
       "status": "open",
-      "text": "Public status page parameters chosen by T-090 (each one constant in apps/api/src/modules/public): only production environments count; public incident titles are the affected component names, not the internal title; day thresholds below 99.9 % degraded, below 99 % partial outage, below 95 % major outage; maintenance shown 14 days ahead; warning = partial outage, critical = major outage (Q-33); subscribe limits 20 POSTs/hour per address and 3 subscriptions/hour per email; confirm link valid 7 days; only email and RSS subscriptions for now; badge text in English. New env variables STATUS_LINK_KEYS and STATUS_PUBLIC_URL (operator, Q-24). Confirm or change."
+      "text": "Public status page parameters chosen by T-090 (each one constant in apps/api/src/modules/public): only production environments count; public incident titles are the affected component names, not the internal title; day thresholds below 99.9 % degraded, below 99 % partial outage, below 95 % major outage; maintenance shown 14 days ahead; warning = partial outage, critical = major outage (Q-33); subscribe limits 20 POSTs/hour per address and 3 subscriptions/hour per email; confirm link valid 7 days; only email and RSS subscriptions for now; badge text in English. New env variables STATUS_LINK_KEYS and STATUS_PUBLIC_URL (operator, Q-24). Confirm or change. Review of T-090: (a) maintenance windows have no environment, so any window touching a page service is published with its internal title and message and turns the component to maintenance even for a staging-only job; publish verbatim, or hide text like incident titles? (b) subscribe POSTs are CORS * so a site can spread them over its visitors; the remaining bound is 3 confirmation mails/hour per email per process (about 72/day/victim/process) and the per-IP 20/hour is shared with confirm/unsubscribe. Acceptable for now?"
     },
     {
       "id": "Q-109",
@@ -3222,7 +3222,7 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/public/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "cache 30 s",
         "double opt-in",
@@ -3237,9 +3237,9 @@
         "CORS policy for the public status API so a status widget can be embedded in a customer app (T-093 review m6)"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer a38ca357f421a1c97: CHANGES_REQUESTED - (1) RSS edge skips the per-address in-flight cap and the snapshot cache does not merge parallel misses (pool exhaustion); (2) no integration test of the production-only filter and leak paths with real rows; (3) useLeaveGuard move filed as T-276; minors: surrogate-pair slicing 500, slug rename (T-270), maintenance text and mail bombing (Q-108), stale domain claim (T-277), test hygiene",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T23:36:23.606Z"
     },
@@ -9328,7 +9328,8 @@
       "acceptance": [
         "reversible migration",
         "old unsubscribe links survive key rotation",
-        "tests"
+        "tests",
+        "from the T-090 review: confirm/unsubscribe links survive a slug rename (sign the org id, look the page up by org and page id)"
       ],
       "evidence": [],
       "review": null,
@@ -9470,6 +9471,59 @@
         "worker policy copy test with a concurrent PATCH",
         "one adminsInstead",
         "api and worker tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-276",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Shared leave guard (found during the T-090 review): useLeaveGuard moves from apps/web/src/features/alerting to apps/web/src/app/public (T-064 has merged); the alerting pages import it from there",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/alerting/**",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/app/public/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one useLeaveGuard in app/public used by alerting",
+        "no behaviour change",
+        "alerting tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-277",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Periodic re-verification of confirmed domains (found during the T-090 review): a company that lost a domain keeps the unique verified claim forever and the new owner gets 409; re-probe verified domains periodically and release a claim whose TXT proof is gone",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-202"
+      ],
+      "owns": [
+        "apps/worker/src/domains/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a verified domain whose proof disappeared for a grace period is released",
+        "the new owner can verify",
+        "integration test"
       ],
       "evidence": [],
       "review": null,

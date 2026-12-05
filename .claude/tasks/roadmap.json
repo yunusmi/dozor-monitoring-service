@@ -3236,7 +3236,7 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/public/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "cache 30 s",
         "double opt-in",
@@ -3250,8 +3250,10 @@
         "public API prefix per Q-68 (the landing shows it, apps/site/src/lib/content.ts)",
         "CORS policy for the public status API so a status widget can be embedded in a customer app (T-093 review m6)"
       ],
-      "evidence": [],
-      "review": "reviewer a38ca357f421a1c97: CHANGES_REQUESTED - (1) RSS edge skips the per-address in-flight cap and the snapshot cache does not merge parallel misses (pool exhaustion); (2) no integration test of the production-only filter and leak paths with real rows; (3) useLeaveGuard move filed as T-276; minors: surrogate-pair slicing 500, slug rename (T-270), maintenance text and mail bombing (Q-108), stale domain claim (T-277), test hygiene",
+      "evidence": [
+        "merged fc60696; api unit 827/828 (modules.test 43 s load timeout, passes alone 3/3), tsc only the known copy.ts(131), eslint 0, status+public integration 12 passed, check-diff OK 21 files"
+      ],
+      "review": "independent reviewer ACCEPT",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -9990,6 +9992,38 @@
         "an optional body is fingerprinted by its inner schema",
         "the escalate row updated",
         "a test that changing an optional body changes the row"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-291",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status page verify-domain looks up DNS outside the request transaction (found during the T-090 merge): status.controller.ts verifyDomain holds the page row and connection during verifier.verify; follow the T-202 pattern of the domains module (read, probe outside, write in a short transaction with a re-check)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-202"
+      ],
+      "owns": [
+        "apps/api/src/modules/status/status.controller.ts",
+        "apps/api/src/modules/status/status.integration.ts",
+        "apps/api/src/modules/status/README.md",
+        "apps/api/src/modules/status/domain.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no DNS look-up while a transaction or row lock is held",
+        "cooldown and gate semantics unchanged",
+        "a page or domain changed during the probe is re-checked before the write",
+        "integration test with a slow verifier shows no lock held",
+        "README known gap removed"
       ],
       "evidence": [],
       "review": null,

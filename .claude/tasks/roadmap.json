@@ -9447,7 +9447,8 @@
       "model": "sonnet",
       "deps": [
         "T-090",
-        "T-233"
+        "T-233",
+        "T-271"
       ],
       "owns": [
         "apps/api/src/modules/incidents/**"
@@ -9458,7 +9459,8 @@
         "status_updates row and incident event in one transaction",
         "tenant and env scope",
         "integration test",
-        "the public feed shows the update"
+        "the public feed shows the update",
+        "found during T-271: the route publishes through apps/api/src/modules/status/updates.ts publishStatusUpdate (status_updates row and its status_email outbox row in one transaction), so subscribers get the mail"
       ],
       "evidence": [],
       "review": null,

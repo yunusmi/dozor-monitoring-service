@@ -9953,7 +9953,7 @@
         "apps/web/src/features/postmortem/fake.ts",
         "apps/web/src/features/postmortem/*.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one press pages at most one level (stale level answers 200, the page shows the current level)",
         "no postmortem GET on the incident page",
@@ -10210,6 +10210,33 @@
         "archived environments grant nothing in maintenance and deploys",
         "one RESTORE_MS in core",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-297",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web demo: a saved postmortem sets has_postmortem (found during T-288): postmortem useSource passes the incidents demo singleton to the postmortem fake; the postmortem sample incident (INC-143) exists in the incidents sample",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-288"
+      ],
+      "owns": [
+        "apps/web/src/features/postmortem/useSource.ts",
+        "apps/web/src/features/incidents/useSource.ts",
+        "apps/web/src/features/incidents/fake.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "in demo mode saving a postmortem shows the postmortem link on the incident page",
+        "test"
       ],
       "evidence": [],
       "review": null,

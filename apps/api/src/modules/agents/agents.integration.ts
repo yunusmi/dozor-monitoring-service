@@ -140,7 +140,7 @@ beforeAll(async () => {
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
     modules: [
-      { name: 'agents', module: defineAgentsModule({ engine }) },
+      { name: 'agents', module: defineAgentsModule({ engine, results: null }) },
       { name: 'test-auth', module: TestAuthModule, authenticators: [HeaderAuthenticator] },
     ],
   });

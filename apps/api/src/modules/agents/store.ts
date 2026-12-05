@@ -300,7 +300,8 @@ function storedTime(row: Readonly<Record<string, unknown>> | undefined): number 
   return at.getTime();
 }
 
-function payloadOf(payload: ResultMessage['payload'], droppedKeys: number, atFromAgent: boolean): JsonObject | null {
+/** The payload of the stored row: what the server changed is added; above MAX_PAYLOAD_BYTES only the outcome is kept. */
+export function payloadOf(payload: ResultMessage['payload'], droppedKeys: number, atFromAgent: boolean): JsonObject | null {
   if (payload === null && droppedKeys === 0 && atFromAgent) return null;
   // What the server changed, in the payload of the row: keys it could not keep, and a time it supplied itself.
   const out: JsonObject = {

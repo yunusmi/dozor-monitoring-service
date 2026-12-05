@@ -56,6 +56,8 @@ let base = '';
 let owner: Person;
 let viewer: Person;
 let limited: Person;
+let admin: Person;
+let engineer: Person;
 let a: Company;
 let b: Company;
 let bOwner: Person;
@@ -87,11 +89,13 @@ beforeAll(async () => {
   telegram = new HttpTelegramBots({ master: MASTER, publicOrigin: PUBLIC, apiOrigin: `http://127.0.0.1:${String(address.port)}` });
   db = appDatabase();
   owner = await createPerson(db);
-  [viewer, limited, bOwner] = await Promise.all([createPerson(db), createPerson(db), createPerson(db)]);
+  [viewer, limited, bOwner, admin, engineer] = await Promise.all([createPerson(db), createPerson(db), createPerson(db), createPerson(db), createPerson(db)]);
   a = await createCompany(db, owner);
   b = await createCompany(db, bOwner);
   await addMember(db, a, viewer, 'viewer');
   await addMember(db, a, limited, 'admin', [a.envId]);
+  await addMember(db, a, admin, 'admin');
+  await addMember(db, a, engineer, 'engineer');
   app = await createApi({
     database: db,
     keyring: parseKeyring(KEY),
@@ -161,6 +165,50 @@ describe('channels', () => {
     expect(byViewer.status).toBe(403);
     const byLimited = await call('/api/v1/channels', limited);
     expect(errorOf(byLimited)['code']).toBe('env_scope_denied');
+  });
+
+  it('a webhook URL is a bearer credential: owner and admin read it whole, an engineer and a viewer read scheme and host only', async () => {
+    const urlOf = (list: { body: Record<string, unknown> }): unknown => {
+      const row = (list.body as unknown as { id: string; config: { url?: string } }[]).find((c) => c.id === hookId);
+      return row?.config.url;
+    };
+    expect(urlOf(await call('/api/v1/channels', owner))).toBe('https://hooks.example.com/x');
+    expect(urlOf(await call('/api/v1/channels', admin))).toBe('https://hooks.example.com/x');
+    for (const person of [engineer, viewer]) {
+      const list = await call('/api/v1/channels', person);
+      expect(list.status).toBe(200);
+      expect(urlOf(list)).toBe('https://hooks.example.com/…');
+      expect(JSON.stringify(list.body)).not.toContain('/x"');
+    }
+    // the answer of a change goes by the same rule: an admin gets it whole, and the secret reference is still a name
+    const patched = await call(`/api/v1/channels/${hookId}`, admin, { method: 'PATCH', body: { type: 'webhook', config: { url: 'https://hooks.example.com/y', hmac_secret: { secret: 'hook-key' } } } });
+    expect(patched.status).toBe(200);
+    expect(patched.body).toMatchObject({ config: { url: 'https://hooks.example.com/y' } });
+    expect(urlOf(await call('/api/v1/channels', viewer))).toBe('https://hooks.example.com/…');
+    const byEngineer = await call(`/api/v1/channels/${hookId}`, engineer, { method: 'PATCH', body: { type: 'webhook', name: 'x' } });
+    expect(byEngineer.status).toBe(403);
+    expect(JSON.stringify(byEngineer.body)).not.toContain('hooks.example.com/y');
+    // the audit log never holds the URL, whoever changed
+    const rows = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findAll({ where: { objectId: hookId }, transaction }));
+    expect(JSON.stringify(rows.map((r) => r.diff))).not.toContain('hooks.example.com');
+    await call(`/api/v1/channels/${hookId}`, owner, { method: 'PATCH', body: { type: 'webhook', config: { url: 'https://hooks.example.com/x', hmac_secret: { secret: 'hook-key' } } } });
+  });
+
+  it('a bot token that is not of the BotFather form is refused on create and on change, with the field; nothing is saved', async () => {
+    await secret('bad-bot', 'token', 'not-a-bot-token');
+    const before = await db.tenant(a.orgId, (s) => s.query('SELECT id FROM notification_channels'));
+    const created = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Bad bot', config: { chat_id: '-100400', bot_token: { secret: 'bad-bot' } } } });
+    expect(created.status).toBe(400);
+    expect(errorOf(created)).toMatchObject({ code: 'validation_failed', field: 'body.config.bot_token.secret' });
+    expect(JSON.stringify(created.body)).not.toContain('not-a-bot-token');
+    expect(await db.tenant(a.orgId, (s) => s.query('SELECT id FROM notification_channels'))).toHaveLength(before.length);
+    const good = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Good bot', config: { chat_id: '-100401', bot_token: { secret: 'bot' } } } });
+    expect(good.status).toBe(201);
+    const patched = await call(`/api/v1/channels/${good.body['id'] as string}`, owner, { method: 'PATCH', body: { type: 'telegram', config: { chat_id: '-100401', bot_token: { secret: 'bad-bot' } } } });
+    expect(patched.status).toBe(400);
+    expect(errorOf(patched)).toMatchObject({ code: 'validation_failed', field: 'body.config.bot_token.secret' });
+    const kept = await call('/api/v1/channels', owner);
+    expect((kept.body as unknown as { id: string; config: { bot_token: { secret: string } } }[]).find((c) => c.id === good.body['id'])?.config.bot_token).toEqual({ secret: 'bot' });
   });
 
   it('a test sends with the stored secret outside the transaction and answers {ok}; an unknown channel is 404', async () => {

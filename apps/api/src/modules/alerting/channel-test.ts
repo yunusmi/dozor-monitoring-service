@@ -24,6 +24,7 @@ import {
   systemClock,
 } from '@dozor/checkers/cloud';
 import type { ProbeCaps } from '../../app/index.ts';
+import { DENY_CIDRS } from '../checks/probe.ts';
 
 export type TestRequest =
   | { readonly type: 'webhook'; readonly url: string; readonly secret: Hidden<string> | null }
@@ -93,7 +94,7 @@ export function testHeaders(secret: Hidden<string> | null, nowMs: number, delive
 export class ProductionChannelTester implements ChannelTester {
   readonly #env: ProbeEnv;
 
-  constructor(denyCidrs: readonly string[] = []) {
+  constructor(denyCidrs: readonly string[] = DENY_CIDRS) {
     this.#env = Object.freeze<ProbeEnv>({
       clock: systemClock,
       dns: nodeDnsTransport,

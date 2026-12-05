@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('./amqp/broker.ts', () => ({
   Broker: class {
+    onConnect(): void {}
     start(): Promise<void> {
       return Promise.resolve();
     }

@@ -8,6 +8,7 @@
 | `session.ts` | one connection: messages in order, the pong only after everything before the ping was stored (acknowledgement = storage), 1011 on a failed write (no pong, the agent resends), 1008 on a refused message, paused when its budget is spent, 1013 at the hard caps, silence 60 s drops it, `check.run_now` |
 | `commands.ts` | `AGENT_COMMANDS` (exported): `runNow(orgId, agentId, checkId)` for other modules |
 | `bounded-json.ts`, `protocol.ts` | the only reader of agent frames: bounded parser (no digits-only or long keys as properties, strings < 16,384, nodes/depth/keys/items bounded), then the strict contract `AgentToServer` |
+| `handoff.ts` | results to the worker (T-215): the message, the confirm channel of the process (`ResultHandoff`), the sink of the session |
 | `results.ts` | `payload.outcome` / `payload.judges_target` / `payload.at` -> outcome and time; round = the check's grid point (same grid as the cloud scheduler) |
 | `store.ts` | every statement, in ONE tenant scope per call, always naming the agent: authentication (hash lookup + constant-time compare), config.sync (only this agent's checks and secret names), result writing |
 | `incidents.ts` | "agent unavailable": core `decideAgentOffline` / `decideAgentOnline`, company-row lock for the number, admins' policy copy, outbox `notify`, no_data results |
@@ -16,14 +17,33 @@
 
 ## Results
 
-One transaction per result: assignment checked (the check runs from `agent:<id>`, the environment is the agent's and the check's,
-enabled, not archived), the check's `check_due` row locked (seeded on the scheduler's grid if missing), a duplicate refused on
-(check_id, env_id, location, `at`), the row inserted, then the incident engine. A second run in the same round is stored with
-`round_at` NULL and does not reach the engine. `ok:false` with `judges_target: false` or `outcome: no_data` is `no_data` and never pages.
+**With a broker (T-215, `handoff.ts`; AMQP_URL or `defineAgentsModule({ results: { url } })`):** the session reads a result
+(`results.ts`: outcome, time; a result too old or too far ahead is refused here) and publishes it to the durable quorum queue
+`dozor.agent.results` (default exchange, `persistent`, `mandatory`, publisher confirm, message-id = agent/check/env/at). The pong of a
+ping waits until every result before it is confirmed; not connected, nacked (full queue: reject-publish), returned (no queue),
+channel lost or no confirm within 5 s closes the connection with 1011 and no pong, so the agent sends its window again. Results are
+published without waiting for each confirm (in order, on one channel); at most 500 results / 256 KiB per connection wait for their
+confirm, and their bytes count in the registry like waiting frames (the bound below grows by maxConnections x (256 KiB + one message
+of at most 64 KiB), heap/25.6). The message (snake_case, v 1, at most 64 KiB) names the company and agent of the token; the worker
+(apps/worker/src/jobs/agent-consumer.ts, results/agent-writer.ts) re-checks them against the agent row, stores the result once and
+runs the incident engine in the same transaction. Broker trouble is logged as counts once a minute (`agents.results_not_confirmed`),
+never the content. `handoff.integration.ts` runs the gateway, the broker and the worker's consumer together.
 
-**Design question (open):** the incident engine (`IncidentEngine.afterResult`) lives in `apps/worker/src/incidents`, which the API
-cannot import. `ResultEngine` is the port; the module runs with `engine: null` until the engine moves to a package (or agent results
-are handed to the worker's writer through RabbitMQ). Until then agent results are stored but open no incident.
+While RabbitMQ blocks the connection (a memory or disk alarm), a publish fails at once (`blocked`) without writing; the bytes written
+and not yet confirmed (also those amqplib still buffers) are capped at 16 MiB per process (`overloaded`) and count until the broker
+settles them or the channel closes. Both end the connection with 1011, so the agent keeps its results.
+
+**Deploy order:** the worker declares `dozor.agent.results`, the API only publishes to it. On rollout the worker goes first; an API
+that runs before the queue exists gets every result returned (mandatory publish), so its agents get 1011 and keep their results
+(buffered up to 24 h) until the queue exists. Production refuses to start without AMQP_URL (`handoffSettings`, module.ts).
+
+**Without a broker** (no AMQP_URL outside production; logged at start as `agents.results_engine_off`; with NODE_ENV=production the
+API refuses to start without AMQP_URL, so agent results can never skip the engine there): the store writes the result itself, one
+transaction per result: assignment checked (the check runs from `agent:<id>`, the environment is the agent's and the check's,
+enabled, not archived), the check's `check_due` row locked (seeded on the scheduler's grid if missing), a duplicate refused on
+(check_id, env_id, location, `at`), the row inserted, then the `engine` option (none in production: such results open no incident).
+A second run in the same round is stored with `round_at` NULL and does not reach the engine. `ok:false` with `judges_target: false`
+or `outcome: no_data` is `no_data` and never pages.
 
 ## Offline
 

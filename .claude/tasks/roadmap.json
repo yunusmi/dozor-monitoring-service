@@ -7803,7 +7803,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "each item tested",
         "deleting an agent resolves its offline incidents with a recovery or cancel event per core",
@@ -7812,8 +7812,10 @@
         "m3: a process-wide pending-bytes budget in AgentRegistry pauses all sessions above a global high-water mark",
         "m4: detached() uses a latin1 path for one-byte strings or documents the doubled memory"
       ],
-      "evidence": [],
-      "review": "round 2 (a5141da81c6237db8): fixes 1,3-6 correct; global fair pause with timer+grace no longer bounds process memory under sustained overload (N x 4-8 MiB); nit: min pause ~250 ms",
+      "evidence": [
+        "merge 7d0361d; api unit 715/715, eslint 0, tsc only known copy.ts(131), agents integration 13/13 (t218/t218b), check-diff OK 14 files"
+      ],
+      "review": "reviewer a5141da81c6237db8: round 1 CHANGES_REQUESTED (7), round 2 CHANGES_REQUESTED (global memory bound), round 3 ACCEPT (fix verification); follow-up T-266",
       "blockers": [],
       "retries": 2,
       "claimedBy": "backend",
@@ -8998,14 +9000,16 @@
         "apps/web/src/features/team/**",
         "apps/web/src/features/auth/fake.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "create/resend/re-invite of the same address within 60 s shows a localized rate-limit message with the wait time (ru + en keys) instead of a generic error",
         "component test with a 429 + Retry-After answer",
         "red on main after the T-158 merge: web tsc fails at features/auth/fake.ts(207), acceptInvite returns name undefined where the contract says string|null; fixed so web tsc is clean"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge e4fc230; web vitest features/team+auth 233/233, web tsc 0 (fixes main red at auth/fake.ts(207)), eslint 0, check-diff OK 6 files"
+      ],
+      "review": "reviewer a57d15359fd95ac78: ACCEPT; minors accepted as known: the shared actionErrorText says 'too many invites' for any 429 of the team dialogs (only invites answer 429 today); '+60' and ru plural 21/11 not pinned by tests",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

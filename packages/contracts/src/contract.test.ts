@@ -73,6 +73,25 @@ describe('endpoint table (method, path, auth, scopes, statuses, flags, schemas o
   });
 });
 
+describe('POST /incidents/{id}/escalate body (T-232)', () => {
+  const escalate = ALL.find((e) => e.id === 'incidents.escalate');
+  it('accepts no body, {} and expect_level (an old client keeps working), nothing else', () => {
+    expect(escalate).toBeDefined();
+    const body = escalate?.body ?? z.never();
+    expect(z.safeParse(body, undefined).success).toBe(true);
+    expect(z.safeParse(body, {}).success).toBe(true);
+    expect(z.safeParse(body, { expect_level: 0 }).success).toBe(true);
+    expect(z.safeParse(body, { expect_level: 3 }).success).toBe(true);
+    for (const bad of [{ expect_level: -1 }, { expect_level: 1.5 }, { expect_level: '1' }, { expect_level: null }, { expect_level: 1_000_000 }, { level: 1 }, null]) {
+      expect(z.safeParse(body, bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+  it('Incident carries escalation_level, manual and has_postmortem', () => {
+    const shape = Object.keys(rec(nodeOf(ALL.find((e) => e.id === 'incidents.get')?.responses[0]?.schema ?? z.never())?.def['shape']) ?? {});
+    expect(shape).toEqual(expect.arrayContaining(['escalation_level', 'manual', 'has_postmortem']));
+  });
+});
+
 describe('endpoint descriptors', () => {
   it('declare exactly the path placeholders as strict params', () => {
     for (const e of ALL) {

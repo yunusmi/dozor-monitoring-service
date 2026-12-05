@@ -285,6 +285,13 @@ describe('rows', () => {
     expect(view).toMatchObject({ id: INCIDENT, number: 7, started_at: new Date(T0).toISOString(), escalate_at: new Date(T0 + 5 * MIN).toISOString(), acked_at: null });
     expect(Object.keys(view)).not.toContain('escalation_policy_snapshot');
   });
+
+  it('incidentView answers escalation_level, manual and has_postmortem (T-232); a row without the computed flags is false', () => {
+    const base = { ...incidentRow(), number: 7, title: 'gateway', policy_id: null, ai_summary: null };
+    expect(incidentView({ ...base, escalation_level: 2, manual: true, has_postmortem: true })).toMatchObject({ escalation_level: 2, manual: true, has_postmortem: true });
+    expect(incidentView({ ...base, manual: false, has_postmortem: false })).toMatchObject({ manual: false, has_postmortem: false });
+    expect(incidentView(base)).toMatchObject({ manual: false, has_postmortem: false });
+  });
 });
 
 describe('review round 1', () => {

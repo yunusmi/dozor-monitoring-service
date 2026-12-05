@@ -18,6 +18,8 @@ import {
   userOrToken,
 } from '../common/index.ts';
 
+/** A policy has at most this many steps; the level never gets near it (it only bounds the number). */
+export const MAX_ESCALATION_LEVEL = 10_000;
 export const Incident = z.object({
   id: Uuid,
   /** `147` for INC-147; unique per company. */
@@ -33,6 +35,12 @@ export const Incident = z.object({
   acked_by: Uuid.nullable(),
   resolved_at: Timestamp.nullable(),
   escalated: z.boolean(),
+  /** Level the incident has reached (0: step 0). A client sends it back as `expect_level` of POST /escalate, so one press pages at most one level. */
+  escalation_level: z.int().min(0).max(MAX_ESCALATION_LEVEL),
+  /** Opened by a person (POST /incidents), not by a check round or an agent. */
+  manual: z.boolean(),
+  /** A postmortem row exists (GET /incidents/{id}/postmortem is not a 404). */
+  has_postmortem: z.boolean(),
   last_notified_at: Timestamp.nullable(),
   policy_id: Uuid.nullable(),
   escalate_at: Timestamp.nullable(),
@@ -69,6 +77,8 @@ export const ListIncidentsQuery = z.strictObject({
 });
 
 export const AckRequest = z.strictObject({ source: ActionSource });
+/** Optional body: the level the person saw. If the incident moved on by now the answer is 200 with the incident and nothing is sent. */
+export const EscalateRequest = z.strictObject({ expect_level: z.int().min(0).max(MAX_ESCALATION_LEVEL).optional() });
 export const MAX_SNOOZE_MINUTES = 1440;
 export const SnoozeRequest = z.strictObject({ minutes: z.int().min(1).max(MAX_SNOOZE_MINUTES) });
 export const NoteRequest = z.strictObject({ text: text(4000, 1) });
@@ -127,7 +137,7 @@ export const incidentsGet = defineEndpoint({ ...NONE, id: 'incidents.get', actio
 export const incidentsAck = defineEndpoint({ ...NONE, id: 'incidents.ack', action: 'incidents.ack', minRole: 'engineer', method: 'POST', path: '/api/v1/incidents/{id}/ack', auth: WRITE_OR_ACTION, params: IdParams, body: AckRequest, response: Incident, status: 200, summary: 'Acknowledge' });
 
 /** Escalate to the next level now */
-export const incidentsEscalate = defineEndpoint({ ...NONE, id: 'incidents.escalate', action: 'incidents.escalate', minRole: 'engineer', method: 'POST', path: '/api/v1/incidents/{id}/escalate', auth: WRITE_OR_ACTION, params: IdParams, response: Incident, status: 200, summary: 'Escalate to the next level now' });
+export const incidentsEscalate = defineEndpoint({ ...NONE, id: 'incidents.escalate', action: 'incidents.escalate', minRole: 'engineer', method: 'POST', path: '/api/v1/incidents/{id}/escalate', auth: WRITE_OR_ACTION, params: IdParams, body: EscalateRequest.optional(), response: Incident, status: 200, summary: 'Escalate to the next level now' });
 
 /** Mute repeats to the caller for N minutes */
 export const incidentsSnooze = defineEndpoint({ ...NONE, id: 'incidents.snooze', action: 'incidents.ack', minRole: 'engineer', method: 'POST', path: '/api/v1/incidents/{id}/snooze', auth: WRITE_OR_ACTION, params: IdParams, body: SnoozeRequest, response: Incident, status: 200, summary: 'Mute repeats to the caller for N minutes' });

@@ -9661,15 +9661,17 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the A5 page sets a no-referrer policy (meta or host header documented)",
         "inviter shown when present",
         "[] env_scope has its own text",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge 26cacfa; web auth tests 135/135, web tsc 0, eslint 0, check-diff OK 6 files"
+      ],
+      "review": "reviewer a5bc79e4b595934f6: ACCEPT; minors: the dynamic no-referrer meta duplicates index.html and the API header (defence in depth), inviter_name not stripped of control/bidi characters (escaped by React)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -9812,7 +9814,7 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "unknown outcome then 409 test: the name field is editable again",
         "unknown createService then edit does not create a second service (test)",
@@ -9820,8 +9822,10 @@
         "a11y: the status region holds no button",
         "web unit, tsc, eslint green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge c0a29a9; web onboarding tests 51/51, web tsc 0, eslint 0, check-diff OK 6 files"
+      ],
+      "review": "reviewer a5bc79e4b595934f6: ACCEPT; minors: skipAsked never resets, banner announcement on first skip press to verify with a screen reader in qa-live, no status text for an unsure row while saving",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

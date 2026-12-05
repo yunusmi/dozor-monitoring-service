@@ -10285,7 +10285,9 @@
         "apps/worker/src/schedule/scheduler.ts",
         "apps/worker/src/worker.ts",
         "apps/worker/src/main.ts",
-        "apps/worker/README.md"
+        "apps/worker/README.md",
+        "apps/worker/src/schedule/scheduler.stop.test.ts",
+        "apps/worker/src/worker.redis.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

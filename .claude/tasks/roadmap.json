@@ -634,6 +634,11 @@
       "id": "Q-116",
       "status": "open",
       "text": "Android critical alerts policy (T-112): (1) Android 14+ grants USE_FULL_SCREEN_INTENT by default only to calling/alarm apps; Play needs a declaration and may refuse an on-call pager, so D1 may fall back to a heads-up until the user allows it - accept? (2) the critical channel sounds on the alarm stream (rings on a phone set to vibrate) - keep or use the notification stream? (3) Ack/Escalate/Snooze work from the lock screen without unlocking (as the D1 mockup shows) - keep? (4) after sign-out the device stays registered and still receives pages (no unregister endpoint) - keep for on-call reliability, or unregister on sign-out? (5) D2 mockup third button is Note, the contract has Snooze - which? (6, from T-103 iOS) the same applies on iOS: actions run from the lock screen without unlocking, and pages keep arriving after sign-out until a DELETE /me/devices (or session-bound devices) exists. (7) The APNs environment (sandbox or production) of a device token is not in the registration request; the server cannot tell debug tokens from production ones - add a field or keep it per deployment? Known risk until T-314/T-317 ship: after A signs out and B signs in on the same phone, new pages for A still arrive; B can act on them (with A`s token, or as B through the session fallback), and on another server A`s action token would be sent there. T-314 moves the token to the newest user and adds a recipient to the push; T-317 makes the apps refuse pages for another account."
+    },
+    {
+      "id": "Q-117",
+      "status": "open",
+      "text": "Alerting channels (T-315): viewers and engineers of a company see the Telegram chat_id and the email addresses of notification channels in GET /channels. Webhook URLs are masked for them now (they are credentials). Should chat ids and addresses also be masked for callers without integrations.manage, or stay visible so the team knows where alerts go?"
     }
   ],
   "tasks": [
@@ -10876,7 +10881,7 @@
       "owns": [
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "GET /channels and GET /channels/{id} return a webhook config.url reduced to scheme+host+'/…' for callers without the integrations manage action (viewer, limited roles), full URL for managers",
         "the response shape stays the contract shape",

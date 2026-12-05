@@ -619,6 +619,11 @@
       "id": "Q-113",
       "status": "open",
       "text": "Secrets list and archived environments (T-177): interim ARCHIVED_VALUE_PLACES = hidden, so the secrets list does not show that a value exists in an archived environment. Should it show those places (read only) so a restore is predictable?"
+    },
+    {
+      "id": "Q-114",
+      "status": "open",
+      "text": "Telegram shared bot and chat ownership (T-053 review I4): nothing proves a chat_id belongs to the company, so once channels can be saved, company A could point the shared Dozor bot at company B group or at any person who started the bot and post its own template text (links). Proposal: before a shared-bot channel is saved, the bot must be in the chat and a one-time code is confirmed from inside it (like T-302 for people). Agree, or another rule?"
     }
   ],
   "tasks": [
@@ -2271,17 +2276,18 @@
         "apps/worker/src/notifier/telegram/**",
         "apps/api/src/modules/telegram/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "ack from a button",
         "webhook secret verified",
         "\"bot removed\" becomes a banner",
-        "the screens of T-066 (built against a fake) work against the real endpoints"
+        "the screens of T-066 (built against a fake) work against the real endpoints",
+        "review round 1 split (orchestrator): T-053 delivers the sender, webhook and button ack at API level; the bot-removed banner works once T-300 adds the table and registers TelegramProblemsController; delivery wiring is T-300 and T-303; linking a person is T-302; T-066 has no Telegram endpoint, so that criterion moves to T-302"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T04:05:23.447Z"
     },
@@ -2518,7 +2524,8 @@
         "saving a channel hmac_secret reference calls webhookSecretProblem; the secrets module usage.ts webhookUses reads the channels table (T-033)",
         "alert rules PUT (rules.manage, environments reach): canChange over the union of env_ids before and after, all for a rule without env_ids (T-144 review)",
         "templates are saved through normaliseTemplate (apps/worker notifier core, T-052): CRLF/CR become LF on save",
-        "from T-053: creating or testing a company-bot Telegram channel calls setWebhook with secret_token = webhookSecretFor(master, channelId) and the URL /api/v1/telegram/webhook/<channelId>"
+        "from T-053: creating or testing a company-bot Telegram channel calls setWebhook with secret_token = webhookSecretFor(master, channelId) and the URL /api/v1/telegram/webhook/<channelId>",
+        "from the T-053 review (M3): setWebhook sends allowed_updates [callback_query, message]"
       ],
       "evidence": [],
       "review": null,
@@ -6582,7 +6589,7 @@
         "apps/api/src/modules/ws/access.test.ts",
         "packages/database/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "tokens.controller, ws/access, slo, analytics and secrets ignore archived environments (a token cannot name only an archived environment)",
         "the accessChanged recheck after an archive drops subscriptions of the archived environment",
@@ -9691,7 +9698,7 @@
       "acceptance": [
         "an opening that waited for an archive's company lock opens nothing in the archived environment",
         "integration test with a side transaction",
-        "from T-212: engine.ts about() passes stamp {planBase: incident.planBase} to notificationsOf (lines ~359 and ~442) so engine notify rows carry at and planBase; pure.test.ts expectations updated; decide whether recoveryOf is stamped"
+        "from T-212 (contract after the T-212 review): engine.ts about() passes stamp {planBase: incident.planBase} to notificationsOf (lines ~359 and ~442), which stamps the plan base only; pass at: true only if the engine event time is proven to be on the database clock (as the agent sweep does with statement_timestamp()); pure.test.ts expectations updated; decide whether recoveryOf is stamped"
       ],
       "evidence": [],
       "review": null,
@@ -10357,14 +10364,17 @@
         "apps/worker/README.md",
         "apps/worker/.env.example",
         "packages/database/migrations/0003-5*",
-        "packages/database/src/models/ops/**"
+        "packages/database/src/models/ops/**",
+        "apps/api/src/modules/telegram/module.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "a telegram channel step produces a telegram delivery that TelegramSender sends (integration with a fake Telegram)",
         "reversible migration with RLS and grants, up/down/up",
         "ops recorded.ts hash",
-        "banner route answers from the table"
+        "banner route answers from the table",
+        "from the T-053 review: register TelegramProblemsController in apps/api/src/modules/telegram/module.ts (T-053 ships it unregistered so the route does not answer 500 before the table exists)",
+        "from the T-053 review (I4): the sender is not wired for shared-bot channels until Q-114 (proof that a chat belongs to the company) is answered and implemented, or the owner decides otherwise"
       ],
       "evidence": [],
       "review": null,
@@ -10396,7 +10406,9 @@
       "acceptance": [
         "one callback codec",
         "keyring rotation tested",
-        "reviewed rows"
+        "reviewed rows",
+        "from the T-053 review (I3): company-bot webhook secrets derive from a key of their own (keyring label dozor/v1/mac/telegram-webhook), not from TELEGRAM_WEBHOOK_SECRET, which is sent as a header on every shared-bot update",
+        "from the T-053 review (I3): on a /webhook/<channelId> path the handler requires a telegram channel with that id in the callback's company (decoded.orgId); a mismatch is refused"
       ],
       "evidence": [],
       "review": null,
@@ -10512,6 +10524,38 @@
         "audit row written",
         "the token never in the response or logs",
         "api tsc, lint, unit and integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-306",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker minors from the T-212 and T-298 reviews: fan-out test for the step0 payload planBase branch; notificationsOf reports a dropped out-of-range at or planBase (unknownReason or a warning); stop() on a never-started scheduler does not leave stopRequested set for a later direct tick(); a stop-then-start cycle test",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-212",
+        "T-298"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/fanout.decision.test.ts",
+        "apps/worker/src/incidents/notifications.ts",
+        "apps/worker/src/incidents/notifications.decision.test.ts",
+        "apps/worker/src/schedule/scheduler.ts",
+        "apps/worker/src/schedule/scheduler.stop.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "step0 test fails if step0 is removed from the fromPayload check",
+        "a dropped value is reported",
+        "scheduler stop/start tests",
+        "worker unit, tsc, lint green"
       ],
       "evidence": [],
       "review": null,

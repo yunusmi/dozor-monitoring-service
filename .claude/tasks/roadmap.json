@@ -7331,7 +7331,7 @@
         "packages/contracts/src/contract.test.ts",
         "packages/contracts/src/actions.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reviewed endpoint table rows",
         "api uses the contract schemas",
@@ -10079,7 +10079,7 @@
         "apps/api/src/modules/status/domain.ts",
         "apps/api/src/modules/status/module.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no DNS look-up while a transaction or row lock is held",
         "cooldown and gate semantics unchanged",

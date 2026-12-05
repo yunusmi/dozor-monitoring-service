@@ -16,6 +16,7 @@ import {
   type RoundVerdict,
 } from '@dozor/core/incidents';
 import { EngineConflict } from './conflict.ts';
+import type { RoundInvalid } from '../notifier/core/payload.ts';
 import type { NotifyPayload } from './notifications.ts';
 import type { BindingRow, OpeningPolicy, PolicyRows } from './policy.ts';
 import { changeStatement, eventsStatement, INCIDENT_COLUMNS, ms, toIncident, toRound } from './rows.ts';
@@ -754,5 +755,9 @@ export class IncidentStore {
       ]);
     }
   }
-}
 
+  /** The page of the company admins about a round with invalid input (notifier source round_invalid); one row per call. */
+  async notifyRoundInvalid(payload: RoundInvalid): Promise<void> {
+    await this.#query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", [this.#orgId, JSON.stringify(payload)]);
+  }
+}

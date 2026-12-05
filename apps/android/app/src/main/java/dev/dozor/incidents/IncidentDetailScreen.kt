@@ -153,7 +153,7 @@ private fun DetailBody(
                     outline = false,
                 )
             }
-            if (incident.manual) Tag(stringResource(R.string.tag_manual), outline = true)
+            if (incident.manual) Tag(stringResource(R.string.tag_manual), outline = false)
         }
         Text(
             incident.title.ifEmpty { stringResource(R.string.incident_number, incident.number) },

@@ -97,6 +97,18 @@ class IncidentMappingTest {
         assertNull(d.timeline[0].noteText)
         assertEquals(3, d.alertCount)
         assertEquals(147, d.incident.number)
+        assertEquals(2, d.incident.escalationLevel)
+        assertTrue(d.incident.manual)
+        assertTrue(d.incident.hasPostmortem)
+    }
+
+    @Test
+    fun anOldQueuedActionWithoutExpectLevelStillDecodes() {
+        val old = """{"key":"k","incidentId":"i","kind":"ESCALATE","createdAtMillis":5}"""
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val a = json.decodeFromString(dev.dozor.incidents.queue.QueuedAction.serializer(), old)
+        assertNull(a.expectLevel)
+        assertEquals(0, a.attempts)
     }
 
     @Test

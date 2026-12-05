@@ -283,11 +283,14 @@ final class IncidentsStore: ObservableObject {
     }
 
     /// Runs one logical action. No connection or a retryable failure puts it in the offline queue with the SAME key it was tried with.
-    /// For an escalation, `expectLevel` is the level the screen shows; without it the level of the incident in the list is used.
+    /// For an escalation, `expectLevel` is a server-confirmed level the caller knows (the loaded detail); the level sent and queued is
+    /// always a confirmed one, the larger of that and the list's, never the optimistic one raised by queued actions. So two escalations
+    /// taken offline carry the same level and the second one is stale on replay (200, nobody is paged twice).
     func perform(_ kind: QueuedActionKind, incidentID: String, note: String? = nil, expectLevel: Int? = nil) async -> ActionResult {
         var level: Int? = nil
         if kind == .escalate {
-            level = expectLevel ?? incidents.first(where: { (item: Incident) -> Bool in item.id == incidentID }).map { (item: Incident) -> Int in displayed(item).escalationLevel }
+            let listed: Int? = incidents.first(where: { (item: Incident) -> Bool in item.id == incidentID })?.escalationLevel
+            level = [expectLevel, listed].compactMap { (value: Int?) -> Int? in value }.max()
         }
         let trimmed: String? = note?.trimmingCharacters(in: .whitespacesAndNewlines)
         if kind == .note {
@@ -315,7 +318,8 @@ final class IncidentsStore: ObservableObject {
                 return .failed("error.generic")
             }
         }
-        let logical: String = kind.rawValue + "|" + incidentID + "|" + (trimmed ?? "")
+        // The server hashes the body: the same key with another expect_level would be an idempotency conflict, so the level is part of the key.
+        let logical: String = kind.rawValue + "|" + incidentID + "|" + (trimmed ?? "") + (level.map { (value: Int) -> String in "|L" + String(value) } ?? "")
         let key: String = keys[logical] ?? makeKey()
         keys[logical] = key
         do {

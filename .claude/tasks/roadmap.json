@@ -8513,7 +8513,11 @@
         "apps/api/src/modules/agents/incidents.ts",
         "apps/worker/src/agents/params.ts",
         "apps/worker/src/agents/offline.ts",
-        "apps/agent/src/connection/timings.test.ts"
+        "apps/agent/src/connection/timings.test.ts",
+        "apps/worker/src/agents/offline.test.ts",
+        "apps/worker/src/agents/sweep.ts",
+        "apps/api/src/modules/agents/params.ts",
+        "apps/api/src/modules/agents/results.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

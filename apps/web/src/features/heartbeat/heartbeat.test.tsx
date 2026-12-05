@@ -40,7 +40,7 @@ describe('source', () => {
   });
   it('skips other kinds and aggregated points', () => {
     expect(parseChecks([{ ...row(), kind: 'http' }, { kind: 'novel', id: 'x' }])).toEqual([]);
-    const point = { time: '2026-01-01T00:00:00Z', env_id: UUID, location: 'x', ok: false, latency_ms: null, status: null, error: 'boom' };
+    const point = { time: '2026-01-01T00:00:00Z', env_id: UUID, location: 'x', ok: false, outcome: 'fail', latency_ms: null, status: null, error: 'boom' };
     expect(parseRuns({ step: null, next_cursor: null, points: [point, { time: point.time, total: 1, failed: 0, avg_latency_ms: null, p95_latency_ms: null }] })).toEqual([{ time: point.time, ok: false, durationMs: null, error: 'boom' }]);
   });
   it('the masked URL has no part of the token', () => {

@@ -21,7 +21,7 @@ import { createApi } from '../../app/bootstrap.ts';
 import { type ApiDatabase, type AuthRequest, type Authenticator, Ctx, detached, type Principal, type RequestContext, Route } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { ProbeSlots } from '../../app/probe-steps.ts';
-import { checksTestWithService } from '../checks/descriptors.ts';
+import { checksTest as checksTestWithService } from '@dozor/contracts/checks';
 import { type ProbeTools, TEST_PROBE_CAPS, testProbe } from '../checks/probe.ts';
 import { apiModule as tokens } from '../tokens/module.ts';
 import { OUTCOME_ACTION } from './domains.controller.ts';

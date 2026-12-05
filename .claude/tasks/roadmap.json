@@ -8680,16 +8680,16 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "API clock skew cannot judge a live agent offline",
         "(moved to T-287) the panel learns about a sweep judgement without reload",
         "tests"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer afaf46ccafc4093b3 round 1 CHANGES_REQUESTED: M1 incidents open on the DB clock but close on the process clock (stuck open after reconnect with the API clock behind); M2 re-judge heuristic compares DB and process time; m1 clock read before the lock; m2 seen/connected asymmetry on a future value; m3 stale comments; m4 tests",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T01:59:51.940Z"
     },
@@ -9741,14 +9741,16 @@
         "packages/core/src/agents/offline.test.ts",
         "apps/worker/src/agents/offline.ts",
         "apps/worker/src/agents/offline.test.ts",
-        "apps/worker/src/agents/sweep.ts"
+        "apps/worker/src/agents/sweep.ts",
+        "apps/worker/src/agents/params.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "API integration asserts error and payload of the no_data row",
         "exact SQL equality test",
         "comments and README match the code",
-        "unit, tsc, eslint and agents integration green"
+        "unit, tsc, eslint and agents integration green",
+        "from the T-246 review: the worker params graceMs doc says the stored last_seen_at is the database time of the write (it may lead or lag the last frame)"
       ],
       "evidence": [],
       "review": null,

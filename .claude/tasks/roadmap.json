@@ -593,7 +593,7 @@
     {
       "id": "Q-108",
       "status": "open",
-      "text": "Public status page parameters chosen by T-090 (each one constant in apps/api/src/modules/public): only production environments count; public incident titles are the affected component names, not the internal title; day thresholds below 99.9 % degraded, below 99 % partial outage, below 95 % major outage; maintenance shown 14 days ahead; warning = partial outage, critical = major outage (Q-33); subscribe limits 20 POSTs/hour per address and 3 subscriptions/hour per email; confirm link valid 7 days; only email and RSS subscriptions for now; badge text in English. New env variables STATUS_LINK_KEYS and STATUS_PUBLIC_URL (operator, Q-24). Confirm or change. Review of T-090: (a) maintenance windows have no environment, so any window touching a page service is published with its internal title and message and turns the component to maintenance even for a staging-only job; publish verbatim, or hide text like incident titles? (b) subscribe POSTs are CORS * so a site can spread them over its visitors; the remaining bound is 3 confirmation mails/hour per email per process (about 72/day/victim/process) and the per-IP 20/hour is shared with confirm/unsubscribe. Acceptable for now?"
+      "text": "Public status page parameters chosen by T-090 (each one constant in apps/api/src/modules/public): only production environments count; public incident titles are the affected component names, not the internal title; day thresholds below 99.9 % degraded, below 99 % partial outage, below 95 % major outage; maintenance shown 14 days ahead; warning = partial outage, critical = major outage (Q-33); subscribe limits 20 POSTs/hour per address and 3 subscriptions/hour per email; confirm link valid 7 days; only email and RSS subscriptions for now; badge text in English. New env variables STATUS_LINK_KEYS and STATUS_PUBLIC_URL (operator, Q-24). Confirm or change. Review of T-090: (a) maintenance windows have no environment, so any window touching a page service is published with its internal title and message and turns the component to maintenance even for a staging-only job; publish verbatim, or hide text like incident titles? (b) subscribe POSTs are CORS * so a site can spread them over its visitors; the remaining bound is 3 confirmation mails/hour per email per process (about 72/day/victim/process) and the per-IP 20/hour is shared with confirm/unsubscribe. Acceptable for now? T-091 interim (status app): language and theme in the URL (?lang=en, ?theme=light; RU and dark default), times in UTC, at most 20 past incidents, only Email and RSS subscriptions offered, uptime cut (not rounded) to 2 decimals, the page cannot be framed. Open for production: the status server reaches the API from one address, so the API per-address subscribe limit (20 per hour) is shared by all visitors unless the API trusts the status server (TRUSTED_PROXIES, Q-24)."
     },
     {
       "id": "Q-109",
@@ -3272,7 +3272,10 @@
         "T-020"
       ],
       "owns": [
-        "apps/status/src/**"
+        "apps/status/src/**",
+        "apps/status/astro.config.mjs",
+        "apps/status/.env.example",
+        "apps/status/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -10101,6 +10104,67 @@
         "broker.close failure in start cleanup still closes mailer, runner and databases",
         "undefined rejection rethrown",
         "worker unit, tsc, eslint and notifier-wiring integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-294",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status page custom-domain routing (found during T-091): a public lookup from a verified custom domain to its page slug (for example GET /public/v1/domains/{host} -> {page}, only domain_verified_at set, cacheable) and apps/status middleware rewriting / and /subscribe on that Host to the slug routes",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-091"
+      ],
+      "owns": [
+        "apps/api/src/modules/public/**",
+        "apps/status/src/middleware.ts",
+        "apps/status/src/lib/api.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "unverified or unknown host 404",
+        "lookup answers only verified domains",
+        "status app serves the page on its custom Host",
+        "tests on both sides"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-295",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Public status answer carries the page name and display options (found during T-091): the /status answer of the public API gains the page name (later logo and options); apps/status shows it instead of the slug",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-091"
+      ],
+      "owns": [
+        "packages/contracts/src/public/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/modules/public/**",
+        "apps/status/src/lib/page-name.ts",
+        "apps/status/src/components/PageHeader.astro"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "additive contract field with a reviewed table row",
+        "status page header shows the name",
+        "tests"
       ],
       "evidence": [],
       "review": null,

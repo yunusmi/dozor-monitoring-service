@@ -190,6 +190,7 @@
 | T-275 | On-call storage follow-ups (found during the T-060 review): schedule_overrides.created_at defaults to clock_timestamp() so a later override under the schedule lock is strictly newer (migration); the … | backend | T-060 | ⬜ TODO |  |  |
 | T-276 | Shared leave guard (found during the T-090 review): useLeaveGuard moves from apps/web/src/features/alerting to apps/web/src/app/public (T-064 has merged); the alerting pages import it from there | frontend |  | ⬜ TODO |  |  |
 | T-277 | Periodic re-verification of confirmed domains (found during the T-090 review): a company that lost a domain keeps the unique verified claim forever and the new owner gets 409; re-probe verified domai… | backend | T-090, T-202 | ⬜ TODO |  |  |
+| T-278 | Worker integration test isolation (found during T-222): escalation.integration.ts leaves a triggered, due incident with an invalid policy in the slot, and the worker's escalation timer in worker.inte… | backend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

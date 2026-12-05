@@ -9531,6 +9531,30 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-278",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker integration test isolation (found during T-222): escalation.integration.ts leaves a triggered, due incident with an invalid policy in the slot, and the worker's escalation timer in worker.integration.ts (T-210) then reports escalation.invalid for it when both files run in one slot",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/worker/src/escalation/escalation.integration.ts",
+        "apps/worker/src/integration/worker.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the full worker integration suite passes in one slot in any file order",
+        "each file cleans up or scopes to its own company"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

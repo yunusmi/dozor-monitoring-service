@@ -25,6 +25,11 @@ data class ApiIncident(
     val escalated: Boolean = false,
     @SerialName("last_notified_at") val lastNotifiedAt: String? = null,
     @SerialName("escalate_at") val escalateAt: String? = null,
+    /** Policy level reached (0 before the first escalation); sent back as `expect_level`. Defaults keep an older server readable. */
+    @SerialName("escalation_level") val escalationLevel: Int = 0,
+    /** Opened by hand, not by a failing check. */
+    val manual: Boolean = false,
+    @SerialName("has_postmortem") val hasPostmortem: Boolean = false,
 )
 
 @Serializable
@@ -60,12 +65,16 @@ data class ApiIncidentDetail(
     val escalated: Boolean = false,
     @SerialName("last_notified_at") val lastNotifiedAt: String? = null,
     @SerialName("escalate_at") val escalateAt: String? = null,
+    @SerialName("escalation_level") val escalationLevel: Int = 0,
+    val manual: Boolean = false,
+    @SerialName("has_postmortem") val hasPostmortem: Boolean = false,
     val events: List<ApiIncidentEvent> = emptyList(),
     @SerialName("events_next_cursor") val eventsNextCursor: String? = null,
     val alerts: List<ApiIncidentAlert> = emptyList(),
 ) {
     fun toIncident() = ApiIncident(
         id, number, envId, severity, status, title, startedAt, ackedAt, ackedBy, resolvedAt, escalated, lastNotifiedAt, escalateAt,
+        escalationLevel, manual, hasPostmortem,
     )
 }
 
@@ -83,6 +92,10 @@ data class AckBody(val source: String)
 
 @Serializable
 data class SnoozeBody(val minutes: Int)
+
+/** Body of `POST /incidents/{id}/escalate`: the level the app saw. A stale level answers 200 with the current incident and pages nobody. */
+@Serializable
+data class EscalateBody(@SerialName("expect_level") val expectLevel: Int)
 
 @Serializable
 data class NoteBody(val text: String) {

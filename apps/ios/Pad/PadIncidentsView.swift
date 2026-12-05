@@ -330,6 +330,9 @@ struct PadIncidentDetailView: View {
             if incident.escalated {
                 DZTag(text: L10n.string("incident.tag.escalated"))
             }
+            if incident.manual {
+                DZTag(text: L10n.string("incident.tag.manual"))
+            }
             if incident.status == .resolved {
                 DZTag(text: L10n.string("incident.status.resolved"))
             }

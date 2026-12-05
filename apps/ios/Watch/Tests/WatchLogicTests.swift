@@ -120,6 +120,17 @@ final class WatchLogicTests: XCTestCase {
         let decoded: WatchIncident? = try? decoder.decode(WatchIncident.self, from: Data(incidentJSON.utf8))
         XCTAssertEqual(decoded?.state, .triggered)
         XCTAssertNil(decoded?.escalateAt)
+        XCTAssertNil(decoded?.escalationLevel, "an older phone does not send the T-232 fields")
+        XCTAssertNil(decoded?.manual)
+        XCTAssertNil(decoded?.hasPostmortem)
+
+        let withLevel: String = """
+        {"id":"x","number":7,"title":"t","critical":true,"state":"triggered","ownedByMe":false,"escalated":true,"queued":false,"startedAt":1800000000,"escalationLevel":2,"manual":true,"hasPostmortem":false}
+        """
+        let newer: WatchIncident? = try? decoder.decode(WatchIncident.self, from: Data(withLevel.utf8))
+        XCTAssertEqual(newer?.escalationLevel, 2)
+        XCTAssertEqual(newer?.manual, true)
+        XCTAssertEqual(newer?.hasPostmortem, false)
     }
     // MARK: screens and account switch
 

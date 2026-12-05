@@ -589,6 +589,11 @@
       "id": "Q-107",
       "status": "open",
       "text": "Manual incident during a maintenance window that suppresses alerts (T-233): interim INTERIM_MANUAL_OPEN_PARAMS.whileMuted = notify (step 0 pages at once, later steps wait for the window to end). Alternative label follows the engine and BUSINESS_LOGIC 4.5, but nothing ever lifts the label of an incident without a check, so it stays silent until escalated by hand. Also confirm: a manual incident is stored as kind check without root_check_id/opened_round_at (no new kind, no migration), and bindings naming a check kind never bind it. Review of T-233: a manual incident has a root_service_id, so under the current grouping a failing check of a service that depends on it (same environment) adds an alert to the manual incident instead of opening its own; the manual incident has no check, so it stays open until a person resolves it. Confirm this effect, or exclude manual incidents from being grouping roots."
+    },
+    {
+      "id": "Q-108",
+      "status": "open",
+      "text": "Public status page parameters chosen by T-090 (each one constant in apps/api/src/modules/public): only production environments count; public incident titles are the affected component names, not the internal title; day thresholds below 99.9 % degraded, below 99 % partial outage, below 95 % major outage; maintenance shown 14 days ahead; warning = partial outage, critical = major outage (Q-33); subscribe limits 20 POSTs/hour per address and 3 subscriptions/hour per email; confirm link valid 7 days; only email and RSS subscriptions for now; badge text in English. New env variables STATUS_LINK_KEYS and STATUS_PUBLIC_URL (operator, Q-24). Confirm or change."
     }
   ],
   "tasks": [
@@ -3212,7 +3217,7 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/public/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "cache 30 s",
         "double opt-in",
@@ -3252,7 +3257,8 @@
       "acceptance": [
         "server-rendered",
         "works without JS",
-        "both languages and themes"
+        "both languages and themes",
+        "from T-090: a <slug>/subscription?confirm=|unsubscribe= page that POSTs the token to the API (mail scanners must not confirm or unsubscribe), and custom-domain routing by Host"
       ],
       "evidence": [],
       "review": null,
@@ -9226,6 +9232,204 @@
       "acceptance": [
         "a unit test or module assert fails on a comma expression in INCIDENT_COLUMNS",
         "writer unit test pins engine_gave_up on this path"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-268",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incident status-page update POST /incidents/{id}/status-page (found during T-090): writes status_updates and an incident event so the T-057 button works and public incidents get updates",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-233"
+      ],
+      "owns": [
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "contract incidentsStatusPage served",
+        "status_updates row and incident event in one transaction",
+        "tenant and env scope",
+        "integration test",
+        "the public feed shows the update"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-269",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status pages and public API contracts (found during T-090): move the six local TODO-contracts (StatusPage.domain_challenge, preview, ComponentInput.id, confirm/unsubscribe, application/rss+xml, opaque public ids) into packages/contracts and drop the local descriptors",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090"
+      ],
+      "owns": [
+        "packages/contracts/src/status-pages/**",
+        "packages/contracts/src/public/**",
+        "packages/contracts/src/common/endpoint.ts",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/modules/status/**",
+        "apps/api/src/modules/public/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "all additive",
+        "reviewed endpoint-table rows",
+        "contracts and api tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-270",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Durable status subscriber link tokens (found during T-090): token-hash columns on subscribers (migration) or a crypto keyring label for the link MAC, replacing STATUS_LINK_KEYS whose rotation breaks old unsubscribe links",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090"
+      ],
+      "owns": [
+        "packages/database/migrations/**",
+        "packages/database/src/models/ops/**",
+        "apps/api/src/modules/public/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration",
+        "old unsubscribe links survive key rotation",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-271",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status page subscriber delivery (found during T-090): the worker notifier delivers status updates and maintenance mails (24 h ahead) to confirmed subscribers via the status_email outbox kind; manage-subscription mail to an already subscribed address; telegram and webhook subscriptions",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-245"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/status/**",
+        "apps/api/src/modules/public/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "confirmed subscribers get updates",
+        "unconfirmed never",
+        "unsubscribe link in every mail",
+        "no enumeration",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-272",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status verify-domain probe outside the request transaction (found during T-090): use the T-202 probe steps and share one probe gate with the domains module",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-202"
+      ],
+      "owns": [
+        "apps/api/src/modules/status/**",
+        "apps/api/src/modules/domains/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no pooled connection held during the DNS look-up",
+        "one shared per-company/per-process cap",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-273",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web status editor reads domain_challenge from the page answer (found during T-090)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-269"
+      ],
+      "owns": [
+        "apps/web/src/features/status/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the domain panel shows the TXT challenge from StatusPage.domain_challenge",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-274",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status feed: days in the page time zone from check_results_1h and a cap on subscribers per page (found during T-090)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090"
+      ],
+      "owns": [
+        "apps/api/src/modules/public/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "day boundaries follow the page time zone",
+        "subscriber cap with a refusal",
+        "tests"
       ],
       "evidence": [],
       "review": null,

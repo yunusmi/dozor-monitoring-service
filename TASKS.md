@@ -114,8 +114,8 @@
 | T-197 | Admin data model (found during T-086): operator registry or Q-24 answer, operator_audit_log, aggregate-only cross-company read functions (no BYPASSRLS in the API), orgs.created_from_ip, abuse_flags t… | backend | T-086 | ⛔ BLOCKED |  | Q-98 and Q-24: needs a new DB role (dozor_operator), a definer role for FORCE-RLS tables, and catalog/area/infra changes outside its owns before any migration; no code written (implementer report 202… |
 | T-198 | Operator auth way and admin routes (found during T-086): operator principal kind in the API foundation and contracts AuthMethod, separate request target, routes for the Q5 list/KPIs, sign-up flags an… | backend | T-086, T-197 | ⬜ TODO |  |  |
 | T-199 | Unverified domain limits wired into checks (found during T-086): checks create/update call enforceUnverifiedDomainLimits and count the other unverified checks; decide agent checks exemption | backend | T-086, T-166 | ⚙️ CONFIGURED | after merging main: api 626/626, lint clean, checks integration 24/24 on dozor_t199, check-diff OK 6 files; api typecheck error only in services/copy.ts inherited from main (T-227, fixed in T-200) |  |
-| T-200 | Services module creates the auto SSL checks on address changes (found during T-166): POST /services and PUT /services/{id}/envs call plannedSslChecks from checks/ssl.ts | backend | T-166 | 🔍 IN_REVIEW |  |  |
-| T-201 | Checks contract gaps (found during T-166): move the local TODO-contracts descriptors of checks into packages/contracts: POST /checks/test service_id and timeout_ms, GET /checks/{id}, GET /checks/not-… | backend | T-166 | 🔍 IN_REVIEW |  |  |
+| T-200 | Services module creates the auto SSL checks on address changes (found during T-166): POST /services and PUT /services/{id}/envs call plannedSslChecks from checks/ssl.ts | backend | T-166 | 🟡 IN_PROGRESS |  | review rounds done (accepted); new integration failure with T-084 imports on main: imports Q-06 test answers 503 after ServicesController gained the scan limit; orchestrator escalation 2026-12-05: on… |
+| T-201 | Checks contract gaps (found during T-166): move the local TODO-contracts descriptors of checks into packages/contracts: POST /checks/test service_id and timeout_ms, GET /checks/{id}, GET /checks/not-… | backend | T-166 | ⚙️ CONFIGURED |  |  |
 | T-202 | Network probes outside the request transaction (found during the T-086 review): foundation helper runs step 1 (stamp, commit), the probe, then step 2 (write outcome if the row still exists); used by … | backend | T-086, T-166 | ⚙️ CONFIGURED | merge d048b9d; api unit 800/800, tsc only the known services/copy.ts(131) from main, eslint 0, domains + checks integration 50/50 on dozor_t202/t202b (the blackhole pool test made deterministic in 78… |  |
 | T-203 | Check test runs resolve through a public resolver; DENY_CIDRS filled before production (found during the T-166 review) | backend | T-166 | ⬜ TODO |  |  |
 | T-204 | Invite links carry the token in the URL fragment (found during T-164): invite mail builds /invite#token=..., InviteAcceptPage reads #token and strips it from history | backend | T-158, T-164 | ⚙️ CONFIGURED |  |  |
@@ -176,7 +176,7 @@
 | T-261 | On-call contracts gaps (found during T-060): move the TODO descriptors of apps/api/src/modules/oncall/descriptors.ts into packages/contracts (timeline warnings, overrides list, vacations, layers.upda… | backend | T-060, T-158 | ⬜ TODO |  |  |
 | T-262 | Swap request expiry sweeper (found during T-060): pending swap requests whose shift has started are marked expired by a worker sweep and the core expiry notification goes out | backend | T-060, T-260 | ⬜ TODO |  |  |
 | T-263 | Vacation calendar for on-call (found during T-060; blocked by Q-106): vacations as dated entries per member that the timeline, resolver and simulate skip | backend | T-060 | ⬜ TODO |  |  |
-| T-264 | Notifier text per recipient language (found during T-245): render.ts has one Russian-only HEAD/TAIL table and MessageFacts carries no locale; pick ru/en per recipient from users.locale (company defau… | backend | T-245 | 🟡 IN_PROGRESS |  |  |
+| T-264 | Notifier text per recipient language (found during T-245): render.ts has one Russian-only HEAD/TAIL table and MessageFacts carries no locale; pick ru/en per recipient from users.locale (company defau… | backend | T-245 | 🔍 IN_REVIEW |  |  |
 | T-265 | Core function for releasing an absorbed incident (found during T-233): export from packages/core/src/incidents the rule the API rebuilt in apps/api/src/modules/incidents/release.ts (decideRelease), a… | backend | T-233 | ⬜ TODO |  |  |
 | T-266 | Agent gateway memory bound follow-ups (found during the T-218 review round 3): re-evaluate every session's global pause in registry add/remove while overloaded, cap connections per process (tied to t… | backend | T-218 | ⚙️ CONFIGURED | merge 1cce1f4; api unit 721/721, tsc only the known services/copy.ts(131) from main, eslint 0, agents integration 13/13, check-diff OK 5 files |  |
 | T-267 | Incident engine minors (found during the T-222 review round 2): guard INCIDENT_COLUMNS against expressions with commas (or build the NULL row without counting columns), and a writer test that a store… | backend | T-222 | ⬜ TODO |  |  |
@@ -223,7 +223,7 @@
 | T-308 | Invite page minors (found during the T-204 review): an old ?token= invite link shows an 'expired, ask for a new invitation' text like the reset page legacyQuery (new ru/en keys); remove the unused re… | frontend | T-204 | ⬜ TODO |  |  |
 | T-309 | Status domain cache eviction (found during the T-294 review): the status controller's afterCommit calls DomainCache.evict for the old and new custom_domain when a page's domain is changed, verified o… | backend | T-294 | ⬜ TODO |  |  |
 | T-310 | Alert rules and digest storage (found during T-061): migration alert_rules, alert_rule_overrides (FK environments, cascade) and digest_settings with RLS and grants (snippet in apps/api/src/modules/al… | backend | T-061, T-256, T-177 | ⬜ TODO |  |  |
-| T-311 | Alerting screens against the real API (found during T-061): contracts and endpoints the web screens use but the API lacks - GET/PUT /integrations (G4), GET /me/shift (T-066); personal notification ru… | backend | T-061, T-315, T-201 | ⛔ BLOCKED |  | waits for T-315 (apps/api/src/modules/alerting/**) and T-201 (endpoint-table.ts); claimed by mistake before they finish |
+| T-311 | Alerting screens against the real API (found during T-061): contracts and endpoints the web screens use but the API lacks - GET/PUT /integrations (G4), GET /me/shift (T-066); personal notification ru… | backend | T-061, T-315, T-201 | 🟡 IN_PROGRESS |  | waits for T-315 (apps/api/src/modules/alerting/**) and T-201 (endpoint-table.ts); claimed by mistake before they finish |
 | T-312 | Push carries the escalation level (found during T-112): the APNs dozor block and the FCM data gain escalation_level (string in FCM), additive in contracts push; the mobile apps send it as expect_leve… | backend | T-304 | ⬜ TODO |  |  |
 | T-313 | Live Activity with the app closed (found during T-103): APNs liveactivity pushes (push-to-start on iOS 17.2+ via pushToStartTokenUpdates, update and end) from the worker push sender; the app register… | backend | T-103, T-304 | ⬜ TODO |  |  |
 | T-314 | Push token ownership: a token registered by a new user leaves the previous owner (found during T-103 review); DELETE /me/devices/{id} if Q-116(4) says unregister on sign-out | backend | T-305 | 🟡 IN_PROGRESS |  |  |
@@ -236,6 +236,9 @@
 | T-321 | Web imports minors (found during T-085 review) | frontend | T-085 | ⬜ TODO |  |  |
 | T-322 | Services SSL/limits test minors (found during T-200 review) | backend | T-200 | ⬜ TODO |  |  |
 | T-323 | p95 ignores null latencies everywhere: services overview reader + results correction tests (found during T-201 review, data correctness) | backend | T-201, T-200 | ⬜ TODO |  |  |
+| T-324 | Terraform provider in Go (split from T-094; blocked by Q-119): resources from the OpenAPI x-dozor-terraform map, managed_by enforced by the API, GET /api/v1/openapi.json served | backend | T-094 | ⬜ TODO |  |  |
+| T-325 | OpenAPI minors (found during T-094 review): schema-fidelity test covers parameters and all responses, z.record body not dropped as empty, recursive-schema guard, regression test that subtrees differi… | backend | T-094 | ⬜ TODO |  |  |
+| T-326 | Notifier locale minors (found during T-264 review): Telegram buttons in the contact's language, English escalation_invalid wording, locale read folded into the push membership query and after cancelO… | backend | T-264 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -325,7 +328,7 @@
 | T-082 | AI summary and postmortem draft | backend | T-055 | ⬜ TODO |  |  |
 | T-083 | Web postmortem N3 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a8ffac48ffba16992) at ebfb8c1; merged 29a12a6; postmortem 50/50, build OK, dist grep 0 hits; web lint/typecheck on main OK; full web suite on main has pre-existing failures tra… |  |
 | T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⚙️ CONFIGURED |  |  |
-| T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | 🔍 IN_REVIEW |  |  |
+| T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | ⚙️ CONFIGURED |  |  |
 | T-086 | Anti-abuse, domain ownership, super-admin API and health Q4, Q5 | backend | T-031, T-032 | ⚙️ CONFIGURED | merged; api unit 554/554 after merging main (with T-030), typecheck 0, lint 0; domains+admin integration on t086 12/12; check-diff OK 21 files |  |
 | T-087 | Operator panel Q4, Q5 | frontend | T-086, T-026 | ⚙️ CONFIGURED | merged; admin tests 49/49, typecheck 0, lint 0; check-diff OK 18 files (worktree .claude/worktrees/T-087-panel) |  |
 
@@ -337,7 +340,7 @@
 | T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026, T-020 | ⚙️ CONFIGURED | merged; status tests 77, astro check 0 errors, lint 0, build passes, check-diff OK 37 files |  |
 | T-092 | Web status page editor P1 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT; merged ea35815; main web: 906/906 tests, tsc 0, lint and build ok |  |
 | T-093 | Landing L1 and docs Q2 | frontend | T-026, T-020 | ⚙️ CONFIGURED | review R1-R3 fixed in 707d34c; merged c976e2a; check-diff OK 20 files; site tests 9/9 on main |  |
-| T-094 | Terraform provider and OpenAPI | implementer | T-032, T-055, T-060, T-061, T-080, T-090 | 🟡 IN_PROGRESS |  |  |
+| T-094 | Terraform provider and OpenAPI | implementer | T-032, T-055, T-060, T-061, T-080, T-090 | 🔍 IN_REVIEW |  |  |
 
 ## Phase 8 — iOS
 

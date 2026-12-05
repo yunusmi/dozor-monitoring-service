@@ -3194,7 +3194,7 @@
       "owns": [
         "apps/web/src/features/imports/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "found, mapped, skipped shown before applying"
       ],
@@ -3414,19 +3414,19 @@
         "T-090"
       ],
       "owns": [
-        "packages/openapi/src/**",
-        "terraform/**"
+        "packages/openapi/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "resources of Q2",
         "managed_by mark",
-        "split by the orchestrator 2026-12-05: this run delivers the OpenAPI document generated from the zod contracts and the endpoint table (no new dependencies) plus the managed_by mark; the Go provider waits for Q-119"
+        "split by the orchestrator 2026-12-05: this run delivers the OpenAPI document generated from the zod contracts and the endpoint table (no new dependencies) plus the managed_by mark; the Go provider waits for Q-119",
+        "amended by the orchestrator 2026-12-05 (review m7): no committed OpenAPI fingerprint list; contract changes are pinned by the contracts endpoint-table fingerprints, the document by determinism tests"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T11:12:13.222Z"
     },
@@ -7345,9 +7345,10 @@
         "T-166"
       ],
       "owns": [
-        "apps/api/src/modules/services/**"
+        "apps/api/src/modules/services/**",
+        "apps/api/src/modules/imports/module.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a new https base_url on an environment creates one SSL check per host:port the service does not have, audited checks.sslAuto",
         "integration test",
@@ -7355,7 +7356,9 @@
       ],
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - M1 stale agent: location in the HTTP template makes the SSL insert fail checks_agent_refs -> address PUT 409 (regression); m2 limit checked before authorization; m3 rollback test cannot fail, mislabelled tests; m4 no shareCompany before insert; m5 duplicated SSL creation vs checks module (-> T-213); m6 re-created deleted auto SSL check (-> Q-97). Authorization, transaction, bounds sound.",
-      "blockers": [],
+      "blockers": [
+        "review rounds done (accepted); new integration failure with T-084 imports on main: imports Q-06 test answers 503 after ServicesController gained the scan limit; orchestrator escalation 2026-12-05: one integration fix attempt by the implementer, then orchestrator decides"
+      ],
       "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T20:38:17.380Z"
@@ -7379,7 +7382,7 @@
         "packages/contracts/src/actions.test.ts",
         "apps/web/src/features/heartbeat/heartbeat.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reviewed endpoint table rows",
         "api uses the contract schemas",
@@ -9310,14 +9313,23 @@
         "apps/worker/src/notifier/core/render.test.ts",
         "apps/worker/src/notifier/core/load.ts",
         "apps/worker/src/notifier/core/fanout.ts",
-        "apps/worker/src/notifier/core/fanout.test.ts"
+        "apps/worker/src/notifier/core/fanout.test.ts",
+        "apps/worker/src/notifier/email/email.ts",
+        "apps/worker/src/notifier/email/email.test.ts",
+        "apps/worker/src/notifier/push/sender.ts",
+        "apps/worker/src/notifier/push/sender.test.ts",
+        "apps/worker/src/notifier/telegram/sender.ts",
+        "apps/worker/src/notifier/telegram/sender.test.ts",
+        "apps/worker/src/notifier/telegram/format.ts",
+        "apps/worker/src/notifier/telegram/format.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every built-in event has ru and en subject and text",
         "a recipient with users.locale=en gets English, others Russian",
         "tenant templates unchanged",
-        "unit tests"
+        "unit tests",
+        "owns widened by the orchestrator 2026-12-05: email, push and telegram senders pass the contact locale into MessageFacts (channel recipients stay Russian); the company default fallback of the title does not exist in DATA_MODEL (orgs has no locale), so the fallback is Russian"
       ],
       "evidence": [],
       "review": null,
@@ -10791,12 +10803,15 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/alerting/**",
         "packages/contracts/src/endpoint-table.ts",
-        "packages/contracts/src/all-endpoints.ts"
+        "packages/contracts/src/all-endpoints.ts",
+        "apps/api/src/modules/oncall/**",
+        "packages/contracts/src/oncall/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each gap closed or recorded as an owner question",
-        "web T-064/T-066 screens work against the real API (qa-live later)"
+        "web T-064/T-066 screens work against the real API (qa-live later)",
+        "owns widened 2026-12-05: GET /me/shift lives in the oncall module (apps/api/src/modules/me is T-314s); telegram test sends follow Q-114 (record, do not decide)"
       ],
       "evidence": [],
       "review": null,
@@ -11155,6 +11170,92 @@
         "a mixed bucket test (19 null fail + 1 ok at 5000 ms in one hour -> p95 about 5000) fails without the correction",
         "latency_count is read in the same statement as the histogram so newest-bucket races cannot inflate the excess",
         "or alternatively filter nulls in the continuous aggregates via a migration if chosen (decision recorded)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-324",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Terraform provider in Go (split from T-094; blocked by Q-119): resources from the OpenAPI x-dozor-terraform map, managed_by enforced by the API, GET /api/v1/openapi.json served",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-094"
+      ],
+      "owns": [
+        "terraform/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "blocked by Q-119 (Go toolchain and terraform-plugin-framework are new dependencies) until answered",
+        "resources service, check, environment, alert_route, channel, status_page, maintenance per Q2 (names dozor_check vs dozor_http_check decided)",
+        "environments/routes/channels/status pages/maintenance become token-callable or the provider documents the gap",
+        "the API serves the generated document (auth of the full variant decided)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-325",
+      "phase": 1,
+      "priority": "P2",
+      "title": "OpenAPI minors (found during T-094 review): schema-fidelity test covers parameters and all responses, z.record body not dropped as empty, recursive-schema guard, regression test that subtrees differing only in description/format stay apart, key-order-stable share key, stable shared names from contract export names",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-094"
+      ],
+      "owns": [
+        "packages/openapi/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each listed gap has a test that fails without the fix",
+        "shared component names stay stable across unrelated contract changes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-326",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Notifier locale minors (found during T-264 review): Telegram buttons in the contact's language, English escalation_invalid wording, locale read folded into the push membership query and after cancelOnAck in email, round-branch English tests per sender, loadUserLocale integration case (en and another company), core README text",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-264"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/telegram/format.ts",
+        "apps/worker/src/notifier/telegram/format.test.ts",
+        "apps/worker/src/notifier/core/render.ts",
+        "apps/worker/src/notifier/core/render.test.ts",
+        "apps/worker/src/notifier/core/README.md",
+        "apps/worker/src/notifier/push/sender.ts",
+        "apps/worker/src/notifier/push/sender.test.ts",
+        "apps/worker/src/notifier/email/email.ts",
+        "apps/worker/src/notifier/email/email.test.ts",
+        "apps/worker/src/notifier/telegram/sender.test.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each listed minor fixed with a test that fails without it"
       ],
       "evidence": [],
       "review": null,

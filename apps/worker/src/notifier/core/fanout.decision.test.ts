@@ -13,6 +13,7 @@ const INCIDENT = '0190a1b2-c3d4-7e5f-8a9b-000000000003';
 const SCHEDULE = '0190a1b2-c3d4-7e5f-8a9b-0000000000d1';
 const BEFORE = '0190a1b2-c3d4-7e5f-8a9b-0000000000a1'; // on call until the handoff
 const AFTER = '0190a1b2-c3d4-7e5f-8a9b-0000000000a2'; // on call after it
+const ADMIN = '0190a1b2-c3d4-7e5f-8a9b-0000000000a9'; // an admin who is on no schedule: the admins fallback cannot page BEFORE or AFTER
 const CONTACT = (id: string): string => id.replace(/a(\d)$/, 'c$1');
 const DECISION = Date.UTC(2026, 0, 5, 12);
 const HANDOFF = DECISION + 60_000;
@@ -57,7 +58,7 @@ const answer: Answer = (sql, values) => {
     const o = { id: '0190a1b2-c3d4-7e5f-8a9b-0000000000e1', schedule_id: SCHEDULE, kind: 'manual', user_id: AFTER, starts_at: new Date(HANDOFF), ends_at: new Date(HANDOFF + 3_600_000), created_by: null, created_at: new Date(DECISION - 3_600_000) };
     return o.starts_at.getTime() <= when && when < o.ends_at.getTime() ? [o] : [];
   }
-  if (sql.includes('FROM memberships')) return [{ user_id: BEFORE }];
+  if (sql.includes('FROM memberships')) return [{ user_id: ADMIN }];
   if (sql.includes('FROM users u')) return [BEFORE, AFTER].filter((id) => asked(values[1]).includes(id)).map((id) => ({ id, timezone: 'UTC' }));
   if (sql.includes('FROM user_contacts')) {
     return [BEFORE, AFTER]
@@ -95,8 +96,51 @@ describe('T-212 decision instant', () => {
     expect(await paged(incidentNotifyPayload(base))).toEqual([BEFORE]);
   });
 
-  it('planBase of the payload decides the step of step0, the stored one is the fallback', () => {
-    const p = incidentNotifyPayload({ ...base, planBase: 3 });
-    expect(stepIndexOf({ ...p, planBase: 3 }, { planBase: 3, escalationLevel: 5 }, policy)).toBe(3);
+  it('the stepIndexOf of step0 is the plan base it is given', () => {
+    expect(stepIndexOf(incidentNotifyPayload(base), { planBase: 3, escalationLevel: 5 }, policy)).toBe(3);
+  });
+});
+
+/** A two-level plan of direct users: level 0 pages BEFORE, level 1 pages AFTER. The stored state of the incident is a parameter. */
+function planned(stored: { planBase: number; level: number }): Answer {
+  const two = {
+    ...snapshot,
+    levels: [
+      { delayMin: 5, targets: [{ type: 'user', userId: BEFORE }] },
+      { delayMin: 0, targets: [{ type: 'user', userId: AFTER }] },
+    ],
+  };
+  return (sql, values) => {
+    if (sql.includes('FROM incidents i')) {
+      const [incident] = answer(sql, values) ?? [];
+      return [{ ...incident, escalation_policy_snapshot: two, escalation_plan_base: stored.planBase, escalation_level: stored.level }];
+    }
+    return answer(sql, values);
+  };
+}
+
+async function pagedWith(stored: Answer, payload: IncidentNotify): Promise<string[]> {
+  const { query, statements } = fakeQuery(() => RELAY, stored);
+  const handler = new FanoutHandler({ app: fakeTenant(query), logger: memoryLogger(), policy, senders: new Set(['email']) });
+  await handler.handle(row(payload));
+  return statements
+    .filter((s) => s.sql.startsWith('INSERT INTO outbox'))
+    .map((s) => (JSON.parse(String(s.values[2])) as { target: { userId: string } }).target.userId);
+}
+
+describe('T-212 plan base', () => {
+  const escalation = { ...base, reason: 'escalation', audience: 'escalation' } as const;
+
+  it('an escalation with its index uses the plan base of the payload, not the one stored after a restart that followed the decision', async () => {
+    // stored base 3: the stored base would make index 1 the first level of a newer plan (BEFORE); the decision's base 0 makes it level 1
+    expect(await pagedWith(planned({ planBase: 3, level: 4 }), incidentNotifyPayload({ ...escalation, index: 1, planBase: 0, at: DECISION }))).toEqual([AFTER]);
+    // an old payload without planBase reads the stored one
+    expect(await pagedWith(planned({ planBase: 3, level: 4 }), incidentNotifyPayload({ ...escalation, index: 1 }))).toEqual([BEFORE]);
+  });
+
+  it('an audience whose index is the stored level (incident) reads the stored plan base, not the payload one', async () => {
+    const incident = { ...base, reason: 'severity_raised', audience: 'incident' } as const;
+    // level 1 of a plan based at 1 is its first level (BEFORE); the payload base 0 would have given level 1 (AFTER)
+    expect(await pagedWith(planned({ planBase: 1, level: 1 }), incidentNotifyPayload({ ...incident, planBase: 0, at: DECISION }))).toEqual([BEFORE]);
   });
 });

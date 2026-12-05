@@ -2,7 +2,7 @@
 // contract item 3), and one recovery row per closure that wants one. A group outcome has two changes (the root and the own incident):
 // each sends by its own events, so the `notify` flag of the outcome is never what decides who gets a message.
 import type { Closure, IncidentEventDraft, Severity } from '@dozor/core/incidents';
-import type { IncidentNotify } from '../notifier/core/payload.ts';
+import { type IncidentNotify, isDecisionAt, isPlanBase } from '../notifier/core/payload.ts';
 
 /**
  * Who a message goes to; the notifier (T-052) resolves the people and channels.
@@ -40,11 +40,13 @@ export interface Notified {
   readonly severity: Severity;
   readonly events: readonly IncidentEventDraft[];
   /**
-   * T-212: a writer that gives the plan base of the incident at the decision (core Incident.planBase) has its messages stamped with the
-   * decision instant (`at`, the instant of the "notified" event) and `planBase`. A writer that gives none (incidents/engine.ts until it
-   * is moved over) writes the payload as before and the fan-out falls back to the row's created_at and the stored plan base.
+   * T-212: a writer that gives the plan base of the incident at the decision (core Incident.planBase) has its messages stamped with
+   * `planBase`; with `at` also with the decision instant (the instant of the "notified" event), which only a writer whose event times
+   * are on the database clock may ask for. Without `at` the fan-out falls back to the row's created_at (written in the decision
+   * transaction). A writer that gives no stamp (incidents/engine.ts until T-279) writes the payload as before and the fan-out falls
+   * back to created_at and the stored plan base. A value outside the schema's bounds is left out, so a stamped row is always readable.
    */
-  readonly stamp?: { readonly planBase: number };
+  readonly stamp?: { readonly planBase: number; readonly at?: true };
 }
 
 /** The messages of one change. A reason this code does not know is sent to the current audience of the incident and reported. */
@@ -66,7 +68,8 @@ export function notificationsOf(change: Notified, unknownReason: (reason: string
       audience: known ?? 'incident',
       ...(known === 'escalation' && typeof index === 'number' ? { index } : {}),
       // A recovery message is not stamped (recoveryOf): it follows the routes, and the fan-out falls back to the row's created_at.
-      ...(change.stamp !== undefined && Number.isSafeInteger(event.at) && event.at >= 0 ? { at: event.at, planBase: change.stamp.planBase } : {}),
+      ...(change.stamp !== undefined && isPlanBase(change.stamp.planBase) ? { planBase: change.stamp.planBase } : {}),
+      ...(change.stamp?.at === true && isDecisionAt(event.at) ? { at: event.at } : {}),
     });
   }
   return out;

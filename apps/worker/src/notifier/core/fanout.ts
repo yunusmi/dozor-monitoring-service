@@ -77,7 +77,10 @@ export class FanoutHandler implements MessageHandler {
     // T-212: who is on call is judged at the decision instant, not when the relay got to the row. A row written before T-212 has no
     // `at`: it falls back to the row's created_at (the instant the decision was written), never to the time of sending.
     const at = payload.at ?? row.createdAtMs;
-    const planBase = payload.planBase ?? incident.planBase;
+    // The plan base of the payload belongs to the index of the payload: it is used only where the index comes from the payload (step0, an
+    // escalation with its index). Every other audience follows the current level of the incident, so it reads the stored base too.
+    const fromPayload = payload.audience === 'step0' || (payload.audience === 'escalation' && payload.index !== undefined);
+    const planBase = fromPayload ? (payload.planBase ?? incident.planBase) : incident.planBase;
     const index = stepIndexOf(payload, { ...incident, planBase }, this.#o.policy);
     const admins = await loadAdmins(query, row.orgId, incident.envId);
     const problems: string[] = [];

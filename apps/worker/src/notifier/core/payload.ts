@@ -19,6 +19,13 @@ const outboxId = z.string().regex(/^[1-9][0-9]{0,18}$/);
 export const AUDIENCES = ['step0', 'repeat', 'escalation', 'incident', 'recovery', 'admins'] as const;
 export type Audience = (typeof AUDIENCES)[number];
 
+/** T-212: the plausible range of a decision instant (epoch ms), 2020-01-01 .. 2100-01-01; the writer uses the same bound (isDecisionAt). */
+export const DECISION_AT_MIN = Date.UTC(2020, 0, 1);
+export const DECISION_AT_MAX = Date.UTC(2100, 0, 1);
+export const isDecisionAt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= DECISION_AT_MIN && v <= DECISION_AT_MAX;
+export const PLAN_BASE_MAX = 1_000_000;
+export const isPlanBase = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= PLAN_BASE_MAX;
+
 /** The payload of incidents/notifications.ts (NotifyPayload). */
 export const IncidentNotifySchema = z.strictObject({
   v: z.literal(1),
@@ -32,11 +39,11 @@ export const IncidentNotifySchema = z.strictObject({
   /**
    * T-212: the decision instant (epoch ms) that wrote the message: who is on call is resolved at it, not when the relay sends. Optional:
    * a row written before T-212 has none and falls back to the outbox row's created_at. An old consumer rejects a payload that has it
-   * (strict schema), so readers are deployed first or all replicas together (escalation/README.md).
+   * (strict schema); see the deploy note in escalation/README.md.
    */
-  at: epochMs.optional(),
+  at: z.number().int().min(DECISION_AT_MIN).max(DECISION_AT_MAX).optional(),
   /** T-212: the plan base of the incident at the decision (core Incident.planBase, T-051); absent: the stored one is read. */
-  planBase: z.number().int().min(0).max(1_000_000).optional(),
+  planBase: z.number().int().min(0).max(PLAN_BASE_MAX).optional(),
 });
 export type IncidentNotify = z.infer<typeof IncidentNotifySchema>;
 

@@ -10760,14 +10760,16 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/all-endpoints.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "BLOCKED",
       "acceptance": [
         "each gap closed or recorded as an owner question",
         "web T-064/T-066 screens work against the real API (qa-live later)"
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "waits for T-315 (apps/api/src/modules/alerting/**) and T-201 (endpoint-table.ts); claimed by mistake before they finish"
+      ],
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T07:44:46.836Z"

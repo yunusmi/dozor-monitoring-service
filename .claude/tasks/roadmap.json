@@ -9535,7 +9535,7 @@
         "apps/web/src/app/public.ts",
         "apps/web/src/app/public/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one useLeaveGuard in app/public used by alerting",
         "no behaviour change",
@@ -9798,6 +9798,34 @@
         "unknown createService then edit does not create a second service (test)",
         "skip with a check-less service warns",
         "a11y: the status region holds no button",
+        "web unit, tsc, eslint green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-286",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web pages use the shared useLeaveGuard (found during T-276): policies/PolicyEditor.tsx, status/StatusPage.tsx (reads dirty directly, not through a ref, so a stale value may block or let go) and auth/SecurityPage.tsx call useBlocker inline; switch them to useLeaveGuard from app/public",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-276"
+      ],
+      "owns": [
+        "apps/web/src/features/policies/PolicyEditor.tsx",
+        "apps/web/src/features/status/StatusPage.tsx",
+        "apps/web/src/features/auth/SecurityPage.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no inline useBlocker left in features",
+        "leave dialogs behave as before (existing tests green), a test for StatusPage leaving right after a save",
         "web unit, tsc, eslint green"
       ],
       "evidence": [],

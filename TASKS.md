@@ -188,7 +188,7 @@
 | T-273 | Web status editor reads domain_challenge from the page answer (found during T-090) | frontend | T-090, T-269 | ⬜ TODO |  |  |
 | T-274 | Status feed: days in the page time zone from check_results_1h and a cap on subscribers per page (found during T-090) | backend | T-090 | ⬜ TODO |  |  |
 | T-275 | On-call storage follow-ups (found during the T-060 review): schedule_overrides.created_at defaults to clock_timestamp() so a later override under the schedule lock is strictly newer (migration); the … | backend | T-060 | ⬜ TODO |  |  |
-| T-276 | Shared leave guard (found during the T-090 review): useLeaveGuard moves from apps/web/src/features/alerting to apps/web/src/app/public (T-064 has merged); the alerting pages import it from there | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-276 | Shared leave guard (found during the T-090 review): useLeaveGuard moves from apps/web/src/features/alerting to apps/web/src/app/public (T-064 has merged); the alerting pages import it from there | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-277 | Periodic re-verification of confirmed domains (found during the T-090 review): a company that lost a domain keeps the unique verified claim forever and the new owner gets 409; re-probe verified domai… | backend | T-090, T-202 | ⬜ TODO |  |  |
 | T-278 | Worker integration test isolation (found during T-222): escalation.integration.ts leaves a triggered, due incident with an invalid policy in the slot, and the worker's escalation timer in worker.inte… | backend |  | ⬜ TODO |  |  |
 | T-279 | Worker engine opening races an environment archive (found during the T-233 review): the engine checks envPlace (engine.ts:275) before insertIncident takes the company lock, so an opening can land in … | backend | T-222 | ⬜ TODO |  |  |
@@ -198,6 +198,7 @@
 | T-283 | T-242 review minors (found during T-242): API agents integration asserts the no_data row's error 'agent_offline' and payload; core offline.test pins the checks SQL with an exact equal instead of rege… | backend | T-242, T-266 | ⬜ TODO |  |  |
 | T-284 | API on-call follow-ups (found during the T-060 review): an override/swap write whose range loaded a cut window (more than 2000 overrides) is refused with 409 instead of judging on the newest 2000; GE… | backend | T-060 | ⬜ TODO |  |  |
 | T-285 | Web onboarding follow-ups (found during the T-037 review round 2): the O2/O4 form unlocks when a later answer settles the outcome (setFrozen(outcome === 'maybe')), so an unknown outcome then 409 lets… | frontend | T-037 | ⬜ TODO |  |  |
+| T-286 | Web pages use the shared useLeaveGuard (found during T-276): policies/PolicyEditor.tsx, status/StatusPage.tsx (reads dirty directly, not through a ref, so a stale value may block or let go) and auth/… | frontend | T-276 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

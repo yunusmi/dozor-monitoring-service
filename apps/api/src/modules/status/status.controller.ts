@@ -198,7 +198,8 @@ export class StatusPagesController {
       if (ensured.created) await ctx.audit.record({ objectType: 'domain', objectId: ensured.row.id, after: domainAudit(ensured.row) });
       // Locked (company, page, then the row: the order of step 3), so the cooldown is read after any stamp another request committed.
       const row = await loadDomain(tenant, ensured.row.id, 'check');
-      if (row === null) throw new FoundationError('a domain row of this transaction is missing');
+      // The unlocked read of ensureDomainRow can lose to a DELETE of the domains screen committed before the lock is granted.
+      if (row === null) throw new ApiError('conflict', 'the domain was removed meanwhile, see the domains screen');
       if (coveredByConfirmed(await domainsByName(tenant), domain)) return this.#movePage(tenant, ctx.audit, before, row, true, 'covered', ctx.now);
       const wait = cooldownLeft(row, ctx.now, VERIFY_POLICY);
       if (wait > 0) throw new ApiError('rate_limited', `the domain was looked at a moment ago, try again in ${String(wait)} seconds`, { headers: { 'retry-after': String(wait) } });

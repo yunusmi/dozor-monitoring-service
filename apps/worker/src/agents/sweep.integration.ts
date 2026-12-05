@@ -89,7 +89,12 @@ describe('AgentOfflineSweep', () => {
   it('judges an agent left online by a crashed API process: offline, one incident per environment, no_data per check', async () => {
     const { c, agentId } = await companyWithAgent(100);
     const s = sweep();
+    // the database clock around the tick: the stamped decision instant `at` (T-212) is the database time of the sweep, inside this window
+    const clock = async (): Promise<number> =>
+      app.tenant(c.orgId, async ({ query }) => ((await query('SELECT clock_timestamp() AS t'))[0]?.['t'] as Date).getTime());
+    const dbBefore = await clock();
     expect(await s.tick()).toEqual({ selected: 1, offline: 1, opened: 2, skipped: 0, failed: 0 });
+    const dbAfter = await clock();
 
     expect(await agentStatus(c, agentId)).toBe('offline');
     const incidents = await incidentsOf(c);
@@ -101,12 +106,19 @@ describe('AgentOfflineSweep', () => {
     // opened + notified per incident, one step-0 message per incident
     expect(await countOf(c, 'SELECT count(*)::int AS n FROM incident_events WHERE org_id = $1')).toBe(4);
     const outbox = await app.tenant(c.orgId, async ({ query }) => query("SELECT payload FROM outbox WHERE org_id = $1 AND kind = 'notify'", [c.orgId]));
-    expect(outbox.map((row) => row['payload'])).toEqual(
+    const payloads = outbox.map((row) => row['payload'] as Record<string, unknown>);
+    expect(payloads).toEqual(
       expect.arrayContaining(
-        incidents.map((i) => ({ v: 1, source: 'incident', incidentId: i['id'], envId: i['env_id'], severity: 'warning', reason: 'opened', audience: 'step0' })),
+        incidents.map((i) => ({ v: 1, source: 'incident', incidentId: i['id'], envId: i['env_id'], severity: 'warning', reason: 'opened', audience: 'step0', planBase: 0, at: expect.any(Number) as unknown })),
       ),
     );
     expect(outbox).toHaveLength(2);
+    for (const payload of payloads) {
+      const at = payload['at'];
+      expect(Number.isInteger(at)).toBe(true);
+      expect(at as number).toBeGreaterThanOrEqual(dbBefore);
+      expect(at as number).toBeLessThanOrEqual(dbAfter);
+    }
     // only the enabled environment has the checks of the agent
     expect(await noDataOf(c)).toEqual(
       [...c.checkIds].sort().map((checkId) => ({ check_id: checkId, env_id: c.envId, location: agentLocation(agentId), round_at: null, error: 'agent_offline' })),

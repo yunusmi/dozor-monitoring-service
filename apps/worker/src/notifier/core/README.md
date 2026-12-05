@@ -33,6 +33,7 @@ INSERT INTO outbox (org_id, kind, payload [, max_attempts, due_at]) VALUES ($1, 
     - `field` is a path that core named. It is never a value.
   - **`source: 'delivery'`** — children written by the fan-out only: one row per recipient, with `parent` set to the id of the parent row and a dedup `key`.
 - `due_at` postpones the first attempt by at most `MAX_WAIT_MS` (60 min). The expiry of 60 min counts from `created_at`, or from the due time when there is one.
+- The decision instant of an `incident` message is `payload.at`, or the row's `created_at` when the payload has none (T-212; never the time of processing). On-call, the shift check, quiet hours and the delays of personal rules all count from that instant, not from when the relay or the consumer got to the row. `payload.planBase` replaces the stored plan base only for the audiences whose step index also comes from the payload (`step0`, `escalation` with `index`).
 - Payloads carry ids and codes only. Addresses, titles and texts are read at send time, so a recipient removed in the meantime gets nothing.
 
 ## 2. Claim and take: delivery state machine

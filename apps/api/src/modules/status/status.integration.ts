@@ -2,10 +2,12 @@
 // (no network), the mailer a recorder.
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { PublicComponent, PublicStatus } from '@dozor/contracts/public';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DATABASE_PACKAGE, url } from '../../../test/slots.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import { type ApiDatabase, type AuthRequest, type Authenticator, type Principal } from '../../app/index.ts';
@@ -51,6 +53,12 @@ class Recorder implements SubscriptionMailer {
   send(mail: SubscriptionMail): void {
     this.sent.push(mail);
   }
+}
+
+interface PgClient {
+  connect: () => Promise<void>;
+  query: (sql: string) => Promise<{ rows: { n?: number }[] }>;
+  end: () => Promise<void>;
 }
 
 interface Answer {
@@ -370,6 +378,24 @@ describe('verify-domain outside the transaction (T-291)', () => {
     expect(condition()).toBe(true);
   };
 
+  /** Polls (own connection: the tenant client refuses this statement) until a backend waits for a lock, bounded. */
+  const lockWaiting = async (): Promise<void> => {
+    const { Client } = createRequire(`${DATABASE_PACKAGE}package.json`)('pg') as { Client: new (options: { connectionString: string }) => PgClient };
+    const client = new Client({ connectionString: url('dozor_app') });
+    await client.connect();
+    try {
+      const until = Date.now() + 15_000;
+      for (;;) {
+        const { rows } = await client.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock'");
+        if ((rows[0]?.n ?? 0) > 0) return;
+        if (Date.now() > until) throw new Error('the request never waited for a lock');
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    } finally {
+      await client.end();
+    }
+  };
+
   async function pageWith(domain: string): Promise<{ id: string; rowId: string }> {
     const created = await call('/api/v1/status-pages', { method: 'POST', body: { name: 'Slow DNS', slug: `slow-${randomUUID().slice(0, 8)}`, custom_domain: domain, components: [] } });
     expect(created.status, created.text).toBe(201);
@@ -496,13 +522,34 @@ describe('verify-domain outside the transaction (T-291)', () => {
       await query('SELECT id FROM domain_verifications WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE NOWAIT', [orgId, rowId]);
       look = call(`/api/v1/status-pages/${id}/verify-domain`, { method: 'POST' });
       // The request reads the page, then waits for the row held here.
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await lockWaiting();
       await query('UPDATE domain_verifications SET last_checked_at = $3 WHERE org_id = $1 AND id = $2', [orgId, rowId, now]);
     });
     const answer = await look;
     expect(answer.status, answer.text).toBe(429);
     expect(answer.body.error?.code).toBe('rate_limited');
     expect(verifier.seen.length).toBe(seenBefore);
+    expect(probes.running(VERIFY_CAPS.name)).toBe(0);
+  });
+
+  it('the domain row is deleted between the unlocked read and the lock: 409, not 500, nothing written', async () => {
+    const domain = 'slow-raced.acme-test.com';
+    const { id, rowId } = await pageWith(domain);
+    now = new Date(now.getTime() + 60_000);
+    const seenBefore = verifier.seen.length;
+    let look: Promise<Answer> = Promise.resolve({ status: 0, headers: new Headers(), text: '', body: {} });
+    await db.tenant(a.orgId, async ({ query, orgId }) => {
+      await query('SELECT id FROM domain_verifications WHERE org_id = $1 AND id = $2 FOR UPDATE NOWAIT', [orgId, rowId]);
+      look = call(`/api/v1/status-pages/${id}/verify-domain`, { method: 'POST' });
+      // The request has found the row without a lock and now waits for the lock held here; the row goes before it is granted.
+      await lockWaiting();
+      await query('DELETE FROM domain_verifications WHERE org_id = $1 AND id = $2', [orgId, rowId]);
+    });
+    const answer = await look;
+    expect(answer.status, answer.text).toBe(409);
+    expect(answer.body.error?.code).toBe('conflict');
+    expect(verifier.seen.length).toBe(seenBefore);
+    expect(await actions('status_page', id)).toEqual(['statusPages.create']);
     expect(probes.running(VERIFY_CAPS.name)).toBe(0);
   });
 });

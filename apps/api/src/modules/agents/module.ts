@@ -26,11 +26,20 @@ export interface AgentsModuleOptions {
   readonly results?: Pick<HandoffOptions, 'url' | 'confirmTimeoutMs' | 'backoff'> | null;
 }
 
-/** The handoff settings: `results` as given, or AMQP_URL of the environment, or none. */
-function handoffSettings(results: AgentsModuleOptions['results']): Pick<HandoffOptions, 'url' | 'confirmTimeoutMs' | 'backoff'> | null {
+/**
+ * The handoff settings: `results` as given, or AMQP_URL of the environment, or none. In production (NODE_ENV=production) AMQP_URL is
+ * required: without it agent results would be stored without the incident engine, so a failing agent check would never page anyone.
+ */
+export function handoffSettings(
+  results: AgentsModuleOptions['results'],
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Pick<HandoffOptions, 'url' | 'confirmTimeoutMs' | 'backoff'> | null {
   if (results !== undefined) return results;
-  const url = process.env['AMQP_URL'];
-  if (url === undefined || url === '') return null;
+  const url = env['AMQP_URL'];
+  if (url === undefined || url === '') {
+    if (env['NODE_ENV'] === 'production') throw new FoundationError('AMQP_URL is required in production: agent results reach the incident engine only through the broker');
+    return null;
+  }
   if (!/^amqps?:\/\//.test(url)) throw new FoundationError('AMQP_URL must be an amqp:// or amqps:// URL');
   return { url };
 }

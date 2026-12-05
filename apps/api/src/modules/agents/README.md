@@ -29,7 +29,8 @@ of at most 64 KiB), heap/25.6). The message (snake_case, v 1, at most 64 KiB) na
 runs the incident engine in the same transaction. Broker trouble is logged as counts once a minute (`agents.results_not_confirmed`),
 never the content. `handoff.integration.ts` runs the gateway, the broker and the worker's consumer together.
 
-**Without a broker** (no AMQP_URL; logged at start as `agents.results_engine_off`): the store writes the result itself, one
+**Without a broker** (no AMQP_URL outside production; logged at start as `agents.results_engine_off`; with NODE_ENV=production the
+API refuses to start without AMQP_URL, so agent results can never skip the engine there): the store writes the result itself, one
 transaction per result: assignment checked (the check runs from `agent:<id>`, the environment is the agent's and the check's,
 enabled, not archived), the check's `check_due` row locked (seeded on the scheduler's grid if missing), a duplicate refused on
 (check_id, env_id, location, `at`), the row inserted, then the `engine` option (none in production: such results open no incident).

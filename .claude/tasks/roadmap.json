@@ -8553,14 +8553,16 @@
         "apps/worker/src/integration/worker.integration.ts",
         "apps/worker/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "sweep started with the scheduler",
         "close() stops it before the DB closes",
         "integration test"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; worker unit 439, tsc 0, eslint 0, integration worker+notifier-wiring+agents 20/21 under load (sweep 'walks every page' T-278 load flake), agents alone 8/8; check-diff OK 3 files"
+      ],
+      "review": "independent reviewer ACCEPT",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

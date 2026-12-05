@@ -11019,7 +11019,8 @@
         "the idempotency request_hash of imports routes excludes the token (or the README states it is hashed)",
         "a slow PagerDuty account gets a timed-out message, not target_blocked",
         "calls.ts passes the member re-read in step 3 or the comment is corrected",
-        "README lists the schedule.changed realtime gap"
+        "README lists the schedule.changed realtime gap",
+        "from the T-084 round-2 review: README states the import slot is per process (several replicas: two imports of one company may deadlock and one is rolled back whole); consider releasing the slot after commit or a DB-level per-company guard; wrapCreators marked internal or replaced by a provider override in the test; tls.test-support.ts moved to a shared test-support place when one exists"
       ],
       "evidence": [],
       "review": null,

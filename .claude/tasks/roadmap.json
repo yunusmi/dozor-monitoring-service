@@ -2459,7 +2459,7 @@
       "owns": [
         "apps/api/src/modules/oncall/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "API.md section",
         "both sides notified of a swap",
@@ -2471,8 +2471,10 @@
         "GET /schedules/{id}/vacations (or vacations in the timeline answer) and GET /schedules/{id}/overrides, so the web R1 can show vacation covers and count overrides (T-062 review)",
         "policies bump version on every update; the server simulate response carries recipients with the fallback marker if the web shows it (T-124)"
       ],
-      "evidence": [],
-      "review": "reviewer a25f64d4cf22f13a1: CHANGES_REQUESTED - (1) newer-override-wins can break under concurrency because created_at = transaction start; (2) instants near 9999/1970 give 500; minors: swap override id vs worker, silent override truncation, test gaps; follow-ups T-275, Q-109",
+      "evidence": [
+        "merge f6f2d6a; api unit 778/778, tsc only the known services/copy.ts(131) from main, eslint 0, oncall integration 26/26 on dozor_t060/t060b, check-diff OK 13 files"
+      ],
+      "review": "reviewer a25f64d4cf22f13a1: round 1 CHANGES_REQUESTED (newer-override-wins under concurrency, instants near 9999/1970, ids and order differ from the worker, truncation, missing tests), round 2 ACCEPT; minors in T-284, carried-over items in T-275, T-261 and Q-109",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

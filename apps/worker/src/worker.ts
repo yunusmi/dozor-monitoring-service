@@ -256,6 +256,8 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   }
   const notifierInfo =
     config.notifier === null ? null : { email: config.notifier.email !== null, webhook: config.notifier.webhook !== null };
+  // Plain http for webhooks is an explicit choice of the deployment (the owner's, open question); it is said once at every start.
+  if (config.notifier?.webhook?.schemes.includes('http:') === true) logger.warn('notifier.webhook_plain_http', {});
   logger.info('worker.started', { locations: config.locations, scheduler: config.scheduler, prefetch, notifier: notifierInfo });
   const started = { scheduler, sweeper, heartbeat, escalation, consumer, notifier };
   let closing: Promise<void> | null = null;
@@ -264,22 +266,34 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     broker,
     close(graceMs = 12_000) {
       closing ??= (async () => {
-        await started.scheduler?.stop();
-        await started.sweeper?.stop();
-        await started.heartbeat?.stop();
+        // Every step runs whatever the earlier ones did: a failure is logged and kept, the first one is thrown at the end, so a stop
+        // that fails never leaves the runner, the mailer, the broker or a database open.
+        const failures: unknown[] = [];
+        const step = async (event: string, work: () => Promise<unknown> | undefined): Promise<void> => {
+          try {
+            await work();
+          } catch (error) {
+            failures.push(error);
+            logger.error(event, error);
+          }
+        };
+        await step('worker.scheduler_stop_failed', () => started.scheduler?.stop());
+        await step('worker.sweeper_stop_failed', () => started.sweeper?.stop());
+        await step('worker.heartbeat_stop_failed', () => started.heartbeat?.stop());
         // waits for a pass in flight; before the consumers, the runner and the databases (closers) go
-        await started.escalation?.stop();
+        await step('worker.escalation_stop_failed', () => started.escalation?.stop());
         // The relay claims nothing more (a row it claimed and published is taken by a consumer, here or elsewhere, or claimed again when
         // its claim lapses); then both consumers stop at once, so the grace is spent once, not twice.
-        await started.notifier?.relay?.stop();
-        await settleAll([started.consumer?.stop(graceMs), started.notifier?.consumer.stop(graceMs)]);
+        await step('worker.relay_stop_failed', () => started.notifier?.relay?.stop());
+        await step('worker.consumers_stop_failed', () => settleAll([started.consumer?.stop(graceMs), started.notifier?.consumer.stop(graceMs)]));
         // after the consumers: no run or send is started any more; a run still in a thread past the grace is ended with it
-        await closeRunner().catch((error: unknown) => logger.error('worker.runner_close_failed', error));
-        await closeMailer().catch((error: unknown) => logger.error('worker.mailer_close_failed', error));
-        await broker.close();
-        for (const close of closers.reverse())
-          await close().catch((error: unknown) => logger.error('worker.close_failed', error));
-        logger.info('worker.stopped', {});
+        await step('worker.runner_close_failed', closeRunner);
+        await step('worker.mailer_close_failed', closeMailer);
+        await step('worker.broker_close_failed', () => broker.close());
+        for (const close of closers.reverse()) await step('worker.close_failed', close);
+        logger.info('worker.stopped', { failures: failures.length });
+        const [first] = failures;
+        if (first !== undefined) throw first instanceof Error ? first : new Error('worker stop failed');
       })();
       return closing;
     },

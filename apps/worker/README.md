@@ -39,10 +39,10 @@ runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_
 |---|---|
 | `WORKER_NOTIFIER` | `on` / `off`, **required, no default** (a missing value stops the start): this process runs the outbox relay and the delivery consumer. **At least one worker of a deployment must run with `WORKER_NOTIFIER=on`, otherwise nothing is delivered**; several may (claim and take, [src/notifier/core/README.md](src/notifier/core/README.md)). |
 | `NOTIFIER_EMAIL`, `NOTIFIER_WEBHOOK` | `on` / `off`, **both required** with `WORKER_NOTIFIER=on` (no default): the senders of this instance. A delivery of a channel without a sender here waits for an instance that has one (`notifier.no_sender`, bounded by the 60 min expiry). |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_FROM`, `NOTIFIER_MESSAGE_ID_DOMAIN` | required with `NOTIFIER_EMAIL=on`, and only then. `SMTP_TLS`: `tls`, `starttls` (demanded) or `plain-loopback` (a loopback IP only). The Message-ID domain is a host name of at least two labels. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_FROM`, `NOTIFIER_MESSAGE_ID_DOMAIN` | required with `NOTIFIER_EMAIL=on`, and only then. `SMTP_TLS`: `tls`, `starttls` (demanded) or `plain-loopback` (a loopback IP only). The Message-ID domain is a host name of at least two labels. The dev stand's Mailpit is SMTP `127.0.0.1:10259` (UI `127.0.0.1:18259`). **Provisional (Q-24, open):** where the operator's SMTP credentials live is not decided; `SMTP_*` from the environment is interim. |
 | `SMTP_USER`, `SMTP_PASSWORD` | together or not at all. Errors name the variable only; the password is a mailer `Secret` (masked in JSON and inspect). |
 | `SMTP_CLIENT_NAME` | EHLO name, default `NOTIFIER_MESSAGE_ID_DOMAIN`. |
-| `NOTIFIER_WEBHOOK_SCHEMES` | `https` (default) or `https,http`: plain http only where the owner allows it. |
+| `NOTIFIER_WEBHOOK_SCHEMES` | `https` (default) or `https,http`: https is always included (a list without it is refused); plain http only where the owner allows it, and then every start logs the warning `notifier.webhook_plain_http`. |
 | `NOTIFIER_WEBHOOK_PORTS` | `any` (default, the ports of the cloud checks' `CLOUD_POLICY`) or a list of ports and ranges, `443,8443,9000-9100`. |
 | `NOTIFIER_WEBHOOK_DENY_CIDRS` | CIDRs added to the deny list of `CLOUD_POLICY` (e.g. the public addresses of Dozor itself). Targets are public addresses only in any case. |
 
@@ -51,6 +51,11 @@ sends at once, body `EMAIL_BODY_LIMIT`), the webhook timeout is `WEBHOOK_TIMEOUT
 items. The interim answers of the open notifier questions (Q-21, Q-30, a person without a personal rule, the people of a recovery) are
 `INTERIM_NOTIFIER_POLICY` in `src/notifier/core/params.ts`; `startWorker` takes `notifierPolicy`, `relayTickMs`, `mailer` (a factory, tests pass a fake)
 and `webhookDns`.
+
+**Rolling deploy of T-221:** `WORKER_NOTIFIER`, and with it on `NOTIFIER_EMAIL` and `NOTIFIER_WEBHOOK`, have no default. A new replica
+started from an environment that does not set them exits at start with `ConfigError` (`WORKER_NOTIFIER: not set ...`) and never
+becomes ready, so the old replicas keep running. Add the variables to every worker's environment BEFORE rolling out this version,
+with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new variables.
 
 ## Design
 
@@ -96,10 +101,12 @@ and `webhookDns`.
   `prefetch x locations x 64 MB + 512 MB` fits what the worker may really use.
 - **Shutdown**: SIGTERM/SIGINT stop claiming and consuming, in this order: scheduler, round sweep, heartbeat sweep, escalation timer,
   outbox relay, then the run consumers and the delivery consumer together (one grace of 12 s for runs and deliveries, not two), then
-  close the check runner (`runner.close()`: its threads and its database), the mailer, the broker and the databases (hard limit 28 s;
-  the termination grace must be longer); unacknowledged jobs and claims are delivered again, a row taken and not finished is claimed
-  again when its take lapses. A start that fails stops what was started in the same order (the delivery consumer without grace) and
-  closes the mailer, the runner and the databases.
+  close the check runner (`runner.close()`: its threads and its database), the mailer, the broker and the databases. Every step runs
+  even when an earlier one fails (the failures are logged, the first is thrown at the end). Hard limit 45 s (`src/main.ts`: passes in
+  flight up to 25 s, the grace 12 s, closing up to 8 s); the termination grace of the deployment must be longer (for example 60 s).
+  Unacknowledged jobs and claims are delivered again, a row taken and not finished is claimed again when its take lapses. A start
+  that fails stops what was started in the same order (the delivery consumer without grace) and closes the mailer, the runner and
+  the databases.
 - **Notifier** (T-052, wired by T-221, `WORKER_NOTIFIER=on`): the relay and the delivery consumer are registered before the broker
   starts (the consumer subscribes on every connect; the relay claims nothing while the broker is down). They use their own system scope
   (dozor_system, shared with the scheduler when both run) and the app scope. The fan-out children lookup (`payload->>'parent'`) has the

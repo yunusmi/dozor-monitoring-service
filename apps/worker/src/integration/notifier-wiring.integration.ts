@@ -1,12 +1,15 @@
 // The notifier started by startWorker (T-221) against the dev stand: a built worker relays the notify row the incident engine wrote and
 // delivers its mails through the mailer the worker made from the SMTP config (a fake transport: no SMTP, no network); close() stops the
-// relay, then the delivery consumer, then closes the mailer and the broker; a start that fails after the mailer was made closes it and
-// leaves no relay running.
+// relay, then the delivery consumer, then closes the mailer and the broker, and a failing step does not skip the rest; a start that
+// fails closes the mailer, and when the relay was already ticking it is stopped before the broker closes. An opt-in block at the end
+// sends through the real mailer to the dev stand's Mailpit.
+import { randomBytes } from 'node:crypto';
 import { uuidv7 } from '@dozor/database/client';
 import type { MailMessage } from '@dozor/mailer/mailer';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { Broker } from '../amqp/broker.ts';
 import { loadConfig } from '../config.ts';
+import { EscalationTimer } from '../escalation/timer.ts';
 import { IncidentEngine } from '../incidents/engine.ts';
 import type { RunJob } from '../jobs/job.ts';
 import { silentLogger } from '../logger.ts';
@@ -18,6 +21,8 @@ import type { RunResult } from '../runner/runner.ts';
 import { runKey } from '../schedule/slots.ts';
 import { startWorker, type WorkerMailer } from '../worker.ts';
 import { AMQP_URL, type App, appDatabase, type Company, createCompany, DATABASE, REDIS_URL, removeAllChecks, type System, systemDatabase, waitFor } from './support.ts';
+
+const KEY = `k1:active:${randomBytes(32).toString('base64')}`;
 
 let app: App;
 let system: System;
@@ -45,7 +50,7 @@ const env = (over: Record<string, string> = {}) => ({
   NOTIFIER_EMAIL: 'on',
   NOTIFIER_WEBHOOK: 'off',
   SMTP_HOST: '127.0.0.1',
-  SMTP_PORT: '1025',
+  SMTP_PORT: '10259',
   SMTP_TLS: 'plain-loopback',
   SMTP_FROM: 'alerts@notify.dozor.example',
   NOTIFIER_MESSAGE_ID_DOMAIN: 'notify.dozor.example',
@@ -73,7 +78,7 @@ function jobOf(c: Company, checkId: string, location: 'fra' | 'hel', slotAt: num
 }
 
 /** A company whose check opens an incident routed to an email channel of two addresses: the engine writes one notify row. */
-async function openedIncident(): Promise<{ c: Company; parent: string }> {
+async function openedIncident(addresses: readonly string[] = ['ops@example.test', 'cto@example.test']): Promise<{ c: Company; parent: string }> {
   const c = await createCompany(app, 1);
   const check = c.checkIds[0]!;
   const channelId = uuidv7();
@@ -82,7 +87,7 @@ async function openedIncident(): Promise<{ c: Company; parent: string }> {
     await query("INSERT INTO notification_channels (org_id, id, type, name, config) VALUES ($1, $2, 'email', 'Ops', $3::jsonb)", [
       c.orgId,
       channelId,
-      JSON.stringify({ addresses: ['ops@example.test', 'cto@example.test'] }),
+      JSON.stringify({ addresses }),
     ]);
     await query("INSERT INTO routes (org_id, event, channel_id) VALUES ($1, 'critical', $2)", [c.orgId, channelId]);
   });
@@ -165,7 +170,7 @@ describe('notifier wiring (T-221)', () => {
     }
   });
 
-  it('a start that fails after the mailer was made closes it and leaves no relay running', async () => {
+  it('a start that fails after the mailer was made (before the relay starts) closes the mailer', async () => {
     const mailer = fakeMailer();
     const ticks = vi.spyOn(OutboxRelay.prototype, 'tick');
     const config = loadConfig(env());
@@ -194,4 +199,128 @@ describe('notifier wiring (T-221)', () => {
     expect(ticks).not.toHaveBeenCalled();
     ticks.mockRestore();
   });
+
+  it('a step that fails after the relay is ticking stops the relay and the delivery consumer before the broker closes', async () => {
+    const ticks = vi.spyOn(OutboxRelay.prototype, 'tick');
+    const relayStop = vi.spyOn(OutboxRelay.prototype, 'stop');
+    const consumerStop = vi.spyOn(DeliveryConsumer.prototype, 'stop');
+    const brokerClose = vi.spyOn(Broker.prototype, 'close');
+    let ticksAtFailure = 0;
+    // the last step of the start (after broker.start() and the scheduler) fails
+    const escalationStart = vi.spyOn(EscalationTimer.prototype, 'start').mockImplementation(() => {
+      ticksAtFailure = ticks.mock.calls.length;
+      throw new Error('escalation start failed');
+    });
+    const mailer = fakeMailer();
+    try {
+      await expect(
+        startWorker(loadConfig(env({ WORKER_SCHEDULER: 'on' })), { logger: silentLogger, runner: null, relayTickMs: 20, mailer: () => mailer }),
+      ).rejects.toThrow('escalation start failed');
+      // the relay was running when the start failed (its first pass is due at once, broker.start() waits for the network)
+      expect(ticksAtFailure).toBeGreaterThan(0);
+      expect(relayStop).toHaveBeenCalledTimes(1);
+      expect(consumerStop).toHaveBeenCalledWith(0);
+      expect(relayStop.mock.invocationCallOrder[0]).toBeLessThan(brokerClose.mock.invocationCallOrder[0] ?? 0);
+      expect(mailer.close).toHaveBeenCalledTimes(1);
+      // stopped: no pass starts any more (ten tick periods)
+      const after = ticks.mock.calls.length;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(ticks.mock.calls.length).toBe(after);
+    } finally {
+      for (const spy of [ticks, relayStop, consumerStop, brokerClose, escalationStart]) spy.mockRestore();
+    }
+  });
+
+  it('a step of close() that fails does not skip the rest: mailer, broker and databases still close, the failure is thrown', async () => {
+    const mailer = fakeMailer();
+    const logger = memoryLogger();
+    const brokerClose = vi.spyOn(Broker.prototype, 'close');
+    const consumerStop = vi.spyOn(DeliveryConsumer.prototype, 'stop').mockRejectedValueOnce(new Error('consumer stop failed'));
+    const worker = await startWorker(loadConfig(env()), { logger, runner: null, relayTickMs: 50, mailer: () => mailer });
+    try {
+      await expect(worker.close(1_000)).rejects.toThrow('consumer stop failed');
+      expect(mailer.close).toHaveBeenCalledTimes(1);
+      expect(brokerClose).toHaveBeenCalledTimes(1);
+      expect(logger.events()).toEqual(expect.arrayContaining(['worker.consumers_stop_failed', 'worker.stopped']));
+      expect(logger.events()).not.toContain('worker.close_failed');
+      expect(logger.lines.find((line) => line.event === 'worker.stopped')?.fields).toEqual({ failures: 1 });
+    } finally {
+      consumerStop.mockRestore();
+      brokerClose.mockRestore();
+      // the consumer was not stopped by the failing call: stop its subscription for the next tests
+      await worker.notifier?.consumer.stop(0);
+    }
+  });
+
+  it('webhooks over plain http are allowed only next to https, and every start warns', async () => {
+    const webhookEnv = env({ NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'on', ENCRYPTION_KEY: KEY });
+    for (const [schemes, warned] of [
+      ['https', false],
+      ['https,http', true],
+    ] as const) {
+      const logger = memoryLogger();
+      const worker = await startWorker(loadConfig({ ...webhookEnv, NOTIFIER_WEBHOOK_SCHEMES: schemes }), { logger, runner: null });
+      try {
+        expect(logger.events().includes('notifier.webhook_plain_http')).toBe(warned);
+      } finally {
+        await worker.close(1_000);
+      }
+    }
+  });
 });
+
+// ---- opt-in: the real mailer the worker makes from loadConfig, against the Mailpit of the dev stand ----
+// DOZOR_MAILPIT=1 DOZOR_IT_SLOT=<slot> pnpm exec vitest run --config vitest.integration.config.ts src/integration/notifier-wiring.integration.ts
+// SMTP 127.0.0.1:10259, the UI API on 127.0.0.1:18259; recipients only under example.test, one address per run; only the messages of
+// the run are deleted. Without DOZOR_MAILPIT=1 the block is not defined at all (the integration run counts skipped tests as red).
+
+const MAILPIT_API = 'http://127.0.0.1:18259/api/v1';
+
+function field(value: unknown, key: string): unknown {
+  return typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined;
+}
+
+async function mailpit(path: string, init?: RequestInit): Promise<unknown> {
+  const response = await fetch(`${MAILPIT_API}${path}`, init);
+  if (!response.ok) throw new Error(`Mailpit API ${init?.method ?? 'GET'} ${path.split('?')[0]} answered ${response.status}`);
+  const text = await response.text();
+  return text === '' || !(response.headers.get('content-type') ?? '').includes('json') ? undefined : (JSON.parse(text) as unknown);
+}
+
+if (process.env['DOZOR_MAILPIT'] === '1') {
+  describe('notifier wiring through Mailpit (opt-in, DOZOR_MAILPIT=1)', () => {
+    it('the worker sends the mails of a notify row through the mailer built from SMTP_* (createMailer, plain-loopback to Mailpit)', async () => {
+      const run = uuidv7();
+      const addresses = [`t221-${run}-a@example.test`, `t221-${run}-b@example.test`];
+      const { c } = await openedIncident(addresses);
+      const logger = memoryLogger();
+      // no `mailer` dependency: the worker makes the real one with createMailer(config.notifier.email.mailer)
+      const worker = await startWorker(loadConfig(env()), { logger, runner: null, relayTickMs: 50 });
+      const ids: string[] = [];
+      try {
+        await waitFor(async () => {
+          const all = await rowsOf(c);
+          return all.length === 3 && all.every((row) => row['status'] === 'sent');
+        }, 30_000, 'the mails to reach Mailpit').catch((error: unknown) => {
+          throw new Error(`${error instanceof Error ? error.message : 'timeout'}: ${JSON.stringify(logger.events())}`);
+        });
+        const outboxIds = new Set((await rowsOf(c)).slice(1).map((row) => String(row['id'])));
+        for (const address of addresses) {
+          const found = field(await mailpit(`/search?query=${encodeURIComponent(`to:${address}`)}&limit=10`), 'messages');
+          expect(Array.isArray(found) && found.length === 1).toBe(true);
+          const message: unknown = Array.isArray(found) ? found[0] : undefined;
+          ids.push(String(field(message, 'ID')));
+          expect(field(message, 'Subject')).toEqual(expect.stringContaining('#1'));
+          expect(field(field(message, 'From'), 'Address')).toBe('alerts@notify.dozor.example');
+          const messageId = String(field(message, 'MessageID'));
+          const match = /^dozor-(\d+)@notify\.dozor\.example$/.exec(messageId);
+          expect(match).not.toBeNull();
+          expect(outboxIds.has(match?.[1] ?? '')).toBe(true);
+        }
+      } finally {
+        await worker.close(1_000);
+        if (ids.length > 0) await mailpit('/messages', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ IDs: ids }) });
+      }
+    });
+  });
+}

@@ -201,7 +201,7 @@ describe('SMTP (NOTIFIER_EMAIL=on)', () => {
   });
 
   it('plain-loopback is for a loopback IP only; a remote host needs tls or starttls', () => {
-    expect(loadConfig({ ...emailOnly, SMTP_TLS: 'plain-loopback', SMTP_HOST: '127.0.0.1', SMTP_PORT: '1025' }).notifier?.email?.mailer.tlsMode).toBe('plain-loopback');
+    expect(loadConfig({ ...emailOnly, SMTP_TLS: 'plain-loopback', SMTP_HOST: '127.0.0.1', SMTP_PORT: '10259' }).notifier?.email?.mailer.tlsMode).toBe('plain-loopback');
     expect(failure({ ...emailOnly, SMTP_TLS: 'plain-loopback' })).toBe('SMTP_TLS: invalid');
     expect(failure({ ...emailOnly, SMTP_TLS: 'none' })).toBe('SMTP_TLS: must be one of tls, starttls, plain-loopback');
     expect(loadConfig({ ...emailOnly, SMTP_TLS: 'tls', SMTP_PORT: '465' }).notifier?.email?.mailer.tlsMode).toBe('tls');
@@ -269,7 +269,8 @@ describe('webhooks (NOTIFIER_WEBHOOK=on)', () => {
 
   it('plain http only when listed; any is accepted for the ports', () => {
     expect(loadConfig({ ...webhookOnly, NOTIFIER_WEBHOOK_SCHEMES: 'https,http,https' }).notifier?.webhook?.schemes).toEqual(['https:', 'http:']);
-    expect(loadConfig({ ...webhookOnly, NOTIFIER_WEBHOOK_SCHEMES: 'http' }).notifier?.webhook?.schemes).toEqual(['http:']);
+    expect(failure({ ...webhookOnly, NOTIFIER_WEBHOOK_SCHEMES: 'http' })).toBe('NOTIFIER_WEBHOOK_SCHEMES: must include https');
+    expect(failure({ ...webhookOnly, NOTIFIER_WEBHOOK_SCHEMES: 'http,http' })).toBe('NOTIFIER_WEBHOOK_SCHEMES: must include https');
     expect(loadConfig({ ...webhookOnly, NOTIFIER_WEBHOOK_PORTS: 'any' }).notifier?.webhook?.policy.ports).toBe('any');
   });
 

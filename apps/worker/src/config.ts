@@ -25,7 +25,8 @@
 //   SMTP_FROM            the sender address, one plain mailbox
 //   NOTIFIER_MESSAGE_ID_DOMAIN  the domain of the Message-IDs (`<dozor-<outbox id>@domain>`), a host name with at least two labels
 //   SMTP_CLIENT_NAME     the EHLO name (default NOTIFIER_MESSAGE_ID_DOMAIN)
-//   NOTIFIER_WEBHOOK_SCHEMES    allowed URL schemes of webhook targets: 'https' (default) or 'https,http' (http only where the owner allows it)
+//   NOTIFIER_WEBHOOK_SCHEMES    allowed URL schemes of webhook targets: 'https' (default) or 'https,http'; https is always included, http
+//                               only where the owner allows it (the worker logs notifier.webhook_plain_http at start)
 //   NOTIFIER_WEBHOOK_PORTS      'any' (default, as the cloud checks) or a list of ports and ranges: '443,8443,9000-9100'
 //   NOTIFIER_WEBHOOK_DENY_CIDRS networks never reached, comma separated, added to the deny list of the cloud checks (CLOUD_POLICY);
 //                               the addresses are public ones only in any case (the SSRF policy of the checks)
@@ -251,6 +252,8 @@ function schemes(value: string | undefined): readonly ('https:' | 'http:')[] {
     if (item !== 'https' && item !== 'http') throw new ConfigError('NOTIFIER_WEBHOOK_SCHEMES: allowed are https and http');
     if (!result.includes(`${item}:`)) result.push(`${item}:`);
   }
+  // http may be added where the owner allows it (the worker warns at every start), never instead of https
+  if (!result.includes('https:')) throw new ConfigError('NOTIFIER_WEBHOOK_SCHEMES: must include https');
   return result;
 }
 
@@ -285,10 +288,17 @@ function webhook(env: Readonly<Record<string, string | undefined>>, keyring: Key
     denyCidrs: denyCidrs(env['NOTIFIER_WEBHOOK_DENY_CIDRS']),
     ports: ports(env['NOTIFIER_WEBHOOK_PORTS']),
   };
-  try {
-    createNetworkPolicy(policy);
-  } catch {
-    throw new ConfigError('NOTIFIER_WEBHOOK_PORTS: the network policy refuses these settings');
+  // A second line behind the checks above: the policy of the checkers parses each part again. Each part on its own, so the error
+  // names the variable it comes from.
+  for (const [name, spec] of [
+    ['NOTIFIER_WEBHOOK_DENY_CIDRS', { ...policy, ports: 'any' }],
+    ['NOTIFIER_WEBHOOK_PORTS', { ...policy, denyCidrs: [] }],
+  ] as const) {
+    try {
+      createNetworkPolicy(spec);
+    } catch {
+      throw new ConfigError(`${name}: the network policy refuses this value`);
+    }
   }
   return { schemes: schemes(env['NOTIFIER_WEBHOOK_SCHEMES']), policy, keyring };
 }

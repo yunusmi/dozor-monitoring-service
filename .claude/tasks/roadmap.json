@@ -8220,7 +8220,7 @@
       "owns": [
         "apps/api/src/modules/auth/security.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "root cause stated with evidence (logs or a reproduction under a small pool)",
         "if a real race, a task for the fix",
@@ -9645,6 +9645,36 @@
       "acceptance": [
         "RSS and pipeline requests of one anonymous address share one cap",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-282",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Refresh race loser needs a second connection (found during T-231): POST /auth/refresh is a public route whose scopes.user stays open until the end of the request, and the reused-token branch calls attempts.endSession on a second connection; losers stall to the 30 s scope timeout and answer 503/500 instead of 401",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-231"
+      ],
+      "owns": [
+        "apps/api/src/modules/auth/auth.controller.ts",
+        "apps/api/src/modules/auth/attempts.ts",
+        "apps/api/src/modules/auth/sessions.ts",
+        "apps/api/src/modules/auth/security.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the loser ends the session through the connection the request already holds (no second acquire while one is held)",
+        "the 2-racer 30 s stall traced with pg_locks/pg_stat_activity and explained",
+        "a test with more racers than the pool (e.g. 12 on pool 8, and the pool-1 loser) gives exactly one 200 and all others 401 token_invalid",
+        "optional: Retry-After on 503 unavailable and lock timeouts mapped to 503 consistently"
       ],
       "evidence": [],
       "review": null,

@@ -145,7 +145,7 @@
 | T-228 | Web API client keeps response headers on ApiError (found during T-224): app/api errors.ts and client.ts attach headers so features can read x-dozor-attempts-left from a real server | frontend | T-224 | ⚙️ CONFIGURED | merge 6756035; web vitest src/app/api+src/features/auth 267/267, tsc 0, eslint 0, check-diff OK 4 files |  |
 | T-229 | Notifier follow-ups (found during the T-052 review round 2): take-time expiry runs decideSend (includes restartCost) or the README states the difference; README notes the no-sender misconfiguration (… | backend | T-052 | ⬜ TODO |  |  |
 | T-230 | Mobile apps use the T-162 auth contract (found during T-224): iOS and Android read x-dozor-attempts-left after a wrong second factor, use the pairing expires_at for the QR life, read next from the OA… | mobile | T-162 | ⬜ TODO |  |  |
-| T-231 | Flaky under load: auth security.integration concurrent refresh answered 503 instead of 401 once (found during T-225); find whether it is pool exhaustion (acquire timeout mapped to 503) or a real race… | backend | T-162 | 🟡 IN_PROGRESS |  |  |
+| T-231 | Flaky under load: auth security.integration concurrent refresh answered 503 instead of 401 once (found during T-225); find whether it is pool exhaustion (acquire timeout mapped to 503) or a real race… | backend | T-162 | 🔍 IN_REVIEW |  |  |
 | T-232 | Incidents contract: escalate body {expect_level?} and Incident.escalation_level (found during T-055): lets a client send the level it saw so one press pages at most one level (T-051 guarantee over HT… | backend | T-055, T-158 | ⬜ TODO |  |  |
 | T-233 | API incidents remaining (found during T-055): POST /incidents manual creation (number under the company lock, policy copy Q-56, step 0 message, same rules as the engine), resolving a root incident an… | backend | T-055 | 🟡 IN_PROGRESS |  |  |
 | T-234 | Per-person incident snooze (found during T-055): table for a person's mute of one incident (migration), POST /incidents/{id}/snooze, notifier skips snoozed people | backend | T-055, T-052 | ⬜ TODO |  |  |
@@ -194,6 +194,7 @@
 | T-279 | Worker engine opening races an environment archive (found during the T-233 review): the engine checks envPlace (engine.ts:275) before insertIncident takes the company lock, so an opening can land in … | backend | T-222 | ⬜ TODO |  |  |
 | T-280 | Web A5 invite screen follow-ups (found during the T-250 review): Referrer-Policy no-referrer on the A5 page so the token in its address never leaks as a referrer; show inviter_name; handle env_scope … | frontend | T-250 | ⬜ TODO |  |  |
 | T-281 | One in-flight limiter per process for RSS and pipeline routes (found during T-090): the foundation's InFlightLimiter instance is created in createRootModule and not exposed, so the public RSS edge us… | backend | T-090 | ⬜ TODO |  |  |
+| T-282 | Refresh race loser needs a second connection (found during T-231): POST /auth/refresh is a public route whose scopes.user stays open until the end of the request, and the reused-token branch calls at… | backend | T-231 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

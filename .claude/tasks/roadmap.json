@@ -634,6 +634,11 @@
       "id": "Q-116",
       "status": "open",
       "text": "Android critical alerts policy (T-112): (1) Android 14+ grants USE_FULL_SCREEN_INTENT by default only to calling/alarm apps; Play needs a declaration and may refuse an on-call pager, so D1 may fall back to a heads-up until the user allows it - accept? (2) the critical channel sounds on the alarm stream (rings on a phone set to vibrate) - keep or use the notification stream? (3) Ack/Escalate/Snooze work from the lock screen without unlocking (as the D1 mockup shows) - keep? (4) after sign-out the device stays registered and still receives pages (no unregister endpoint) - keep for on-call reliability, or unregister on sign-out? (5) D2 mockup third button is Note, the contract has Snooze - which? (6, from T-103 iOS) the same applies on iOS: actions run from the lock screen without unlocking, and pages keep arriving after sign-out until a DELETE /me/devices (or session-bound devices) exists. (7) The APNs environment (sandbox or production) of a device token is not in the registration request; the server cannot tell debug tokens from production ones - add a field or keep it per deployment? Known risk until T-314/T-317 ship: after A signs out and B signs in on the same phone, new pages for A still arrive; B can act on them (with A`s token, or as B through the session fallback), and on another server A`s action token would be sent there. T-314 moves the token to the newest user and adds a recipient to the push; T-317 makes the apps refuse pages for another account."
+    },
+    {
+      "id": "Q-117",
+      "status": "open",
+      "text": "Alerting channels (T-315): viewers and engineers of a company see the Telegram chat_id and the email addresses of notification channels in GET /channels. Webhook URLs are masked for them now (they are credentials). Should chat ids and addresses also be masked for callers without integrations.manage, or stay visible so the team knows where alerts go?"
     }
   ],
   "tasks": [
@@ -7818,7 +7823,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T05:25:00.275Z"
     },
@@ -10749,20 +10754,27 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-061"
+        "T-061",
+        "T-315",
+        "T-201"
       ],
       "owns": [
         "packages/contracts/src/alerting/**",
-        "packages/contracts/src/me/**"
+        "packages/contracts/src/me/**",
+        "apps/api/src/modules/alerting/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/all-endpoints.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "BLOCKED",
       "acceptance": [
         "each gap closed or recorded as an owner question",
         "web T-064/T-066 screens work against the real API (qa-live later)"
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "waits for T-315 (apps/api/src/modules/alerting/**) and T-201 (endpoint-table.ts); claimed by mistake before they finish"
+      ],
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T07:44:46.836Z"
@@ -10869,7 +10881,7 @@
       "owns": [
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "GET /channels and GET /channels/{id} return a webhook config.url reduced to scheme+host+'/…' for callers without the integrations manage action (viewer, limited roles), full URL for managers",
         "the response shape stays the contract shape",
@@ -10901,7 +10913,8 @@
       "acceptance": [
         "a Telegram refusal in the channel test says the bot token was refused/unreachable, not 'not available yet'",
         "the telegram registration integration test really creates a channel with a refusing registrar (201, row, one alerting.telegram_webhook_not_registered log line) and covers a PATCH config change and that registration happens after COMMIT",
-        "README sentence on locks fixed for PATCH /channels/{id}"
+        "README sentence on locks fixed for PATCH /channels/{id}",
+        "from the T-315 review: maskedUrl shows a host only for http:/https: (anything else becomes …) with a test like ftp://tok@host/; a comment that only config.url is masked; unit cases for IPv6 and very long input; an integration case for a token caller; confirm the idempotency replay runs after the role check (or a test that a downgraded admin replay does not return the full URL)"
       ],
       "evidence": [],
       "review": null,
@@ -10937,6 +10950,36 @@
         "retry key taken only from local notices (trigger is not UNPushNotificationTrigger)",
         "clear delivered notices and Live Activities when the stored PushDeviceOwner differs from the new owner at sign-in",
         "tapping a page of another account does not open it in the new session"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-318",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent results queue follow-ups (found during T-215 review): shared wire schema and queue constants in contracts, API waits for the first broker connect, bound docs, worker README deploy order and dead-letter replay",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-215"
+      ],
+      "owns": [
+        "packages/contracts/src/agents/**",
+        "apps/api/src/modules/agents/**",
+        "apps/worker/src/jobs/agent-result.ts",
+        "apps/worker/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "AgentResult wire zod schema, queue name/arguments and size bound live in packages/contracts and both API and worker import them (handoff.integration stops importing worker sources)",
+        "after an API restart results wait (bounded) for the first broker connect instead of 1011",
+        "registry.ts and session.ts header bounds include unconfirmed bytes and updateGlobal counts them for fair share",
+        "worker README topology: worker first on rollout, and a dead-letter replay runbook for dozor.agent.results.dead"
       ],
       "evidence": [],
       "review": null,

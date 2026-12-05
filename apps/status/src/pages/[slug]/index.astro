@@ -1,0 +1,80 @@
+---
+// C1: the public status page of one slug, rendered on the server from the public API (no script on the page).
+import { PUBLIC_CACHE_SECONDS } from '@dozor/contracts/public';
+import Base from '../../layouts/Base.astro';
+import ComponentList from '../../components/ComponentList.astro';
+import Maintenance from '../../components/Maintenance.astro';
+import Message from '../../components/Message.astro';
+import PageHeader from '../../components/PageHeader.astro';
+import PastIncidents from '../../components/PastIncidents.astro';
+import StatusBanners from '../../components/StatusBanners.astro';
+import { t } from '../../i18n';
+import { getComponents, getIncidents, getStatus, isSlug } from '../../lib/api';
+import { pageName } from '../../lib/page-name';
+import { bannersOf, componentView, pastIncidents, upcomingMaintenance } from '../../lib/page-model';
+import { href, viewStateOf } from '../../lib/view-state';
+
+export const prerender = false;
+
+const view = viewStateOf(Astro.url);
+const { locale } = view;
+const slug = Astro.params.slug;
+
+let state: 'ok' | 'not_found' | 'error' = 'not_found';
+let page: {
+  banners: ReturnType<typeof bannersOf>;
+  components: ReturnType<typeof componentView>[] | null;
+  maintenance: ReturnType<typeof upcomingMaintenance>;
+  history: ReturnType<typeof pastIncidents> | null;
+} | null = null;
+
+if (isSlug(slug)) {
+  const [status, components, incidents] = await Promise.all([getStatus(slug), getComponents(slug), getIncidents(slug)]);
+  const now = new Date();
+  if (status.ok) {
+    state = 'ok';
+    page = {
+      banners: bannersOf(status.data, now, locale),
+      components: components.ok ? components.data.map((component) => componentView(component, now, locale)) : null,
+      maintenance: upcomingMaintenance(status.data, now, locale),
+      history: incidents.ok ? pastIncidents(incidents.data, locale) : null,
+    };
+  } else {
+    state = status.status === 404 ? 'not_found' : 'error';
+  }
+}
+
+if (state === 'ok') Astro.response.headers.set('cache-control', `public, max-age=${PUBLIC_CACHE_SECONDS}`);
+else {
+  Astro.response.status = state === 'not_found' ? 404 : 503;
+  Astro.response.headers.set('cache-control', 'no-store');
+}
+const name = isSlug(slug) ? pageName(slug) : '';
+const path = isSlug(slug) ? `/${slug}` : '/';
+---
+
+{
+  state === 'ok' && page !== null && isSlug(slug) ? (
+    <Base view={view} title={t(locale, 'meta.title', { name })} description={t(locale, 'meta.description', { name })} path={path} slug={slug}>
+      <PageHeader slot="header" view={view} slug={slug} name={name} />
+      <h1 class="dz-sr-only">{t(locale, 'meta.title', { name })}</h1>
+      <StatusBanners banners={page.banners} />
+      <ComponentList locale={locale} components={page.components} />
+      <Maintenance locale={locale} items={page.maintenance} />
+      <PastIncidents locale={locale} incidents={page.history} />
+    </Base>
+  ) : state === 'error' && isSlug(slug) ? (
+    <Base view={view} title={t(locale, 'meta.errorTitle')} path={path} slug={slug} noindex>
+      <PageHeader slot="header" view={view} slug={slug} name={name} subscribe={false} />
+      <Message title={t(locale, 'error.title')} text={t(locale, 'error.text')} problem>
+        <a class="dz-btn dz-btn-secondary dz-btn-touch" href={href(path, view)}>
+          {t(locale, 'error.retry')}
+        </a>
+      </Message>
+    </Base>
+  ) : (
+    <Base view={view} title={t(locale, 'meta.notFoundTitle')} path={path} noindex>
+      <Message title={t(locale, 'notFound.title')} text={t(locale, 'notFound.text')} />
+    </Base>
+  )
+}

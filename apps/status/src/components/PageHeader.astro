@@ -1,0 +1,32 @@
+---
+// C1 header: the page's mark (first letter on neutral-800, 32px), its name, and "Подписаться" (secondary button with a bell).
+import { t } from '../i18n';
+import { href, type ViewState } from '../lib/view-state';
+import Icon from './Icon.astro';
+
+interface Props {
+  view: ViewState;
+  slug: string;
+  name: string;
+  /** Show the subscribe button (not on the subscribe page itself). */
+  subscribe?: boolean;
+}
+
+const { view, slug, name, subscribe = true } = Astro.props;
+const letter = name.trim().charAt(0).toUpperCase();
+---
+
+<header class="sp-header">
+  <a class="sp-brand" href={href(`/${slug}`, view)}>
+    <span class="sp-mark" aria-hidden="true">{letter}</span>
+    <span class="sp-name">{name}</span>
+  </a>
+  {
+    subscribe && (
+      <a class="dz-btn dz-btn-secondary dz-btn-touch sp-subscribe" href={href(`/${slug}/subscribe`, view)}>
+        <Icon name="bell" size={16} />
+        {t(view.locale, 'header.subscribe')}
+      </a>
+    )
+  }
+</header>

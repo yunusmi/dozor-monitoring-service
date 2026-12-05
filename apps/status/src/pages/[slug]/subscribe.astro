@@ -1,0 +1,195 @@
+---
+// Q1 "Узнавать о сбоях первым" as a page: the mockup shows it as a dialog over the status page; without script it is its own URL.
+// Channels: Email (double opt-in through the API) and RSS (the feed needs no subscription). Telegram and Webhook are not offered:
+// the API answers 422 `unsupported` for them (T-090).
+import { PUBLIC_CACHE_SECONDS } from '@dozor/contracts/public';
+import Base from '../../layouts/Base.astro';
+import Icon from '../../components/Icon.astro';
+import Message from '../../components/Message.astro';
+import PageHeader from '../../components/PageHeader.astro';
+import { t, type MessageKey } from '../../i18n';
+import { getComponents, isSlug, subscribeEmail } from '../../lib/api';
+import { publicOrigin } from '../../lib/config';
+import { pageName } from '../../lib/page-name';
+import { readSubscribeForm, subscribeFailure } from '../../lib/subscribe';
+import { href, viewStateOf } from '../../lib/view-state';
+
+export const prerender = false;
+
+const view = viewStateOf(Astro.url);
+const { locale } = view;
+const slug = Astro.params.slug;
+const via = Astro.url.searchParams.get('via') === 'rss' ? 'rss' : 'email';
+const sent = Astro.url.searchParams.get('sent') === '1';
+
+let notFound = !isSlug(slug);
+let components: { id: string; name: string }[] | null = null;
+let email = '';
+let chosen: ReadonlySet<string> | null = null;
+let error: MessageKey | null = null;
+
+if (isSlug(slug)) {
+  const list = await getComponents(slug);
+  if (list.ok) components = list.data.map((component) => ({ id: component.id, name: component.name }));
+  else if (list.status === 404) notFound = true;
+
+  if (!notFound && Astro.request.method === 'POST') {
+    Astro.response.headers.set('cache-control', 'no-store');
+    let data: FormData | null = null;
+    try {
+      data = await Astro.request.formData();
+    } catch {
+      data = null;
+    }
+    if (data === null) {
+      error = 'subscribe.error.generic';
+      Astro.response.status = 400;
+    } else {
+      const known = components === null ? null : components.map((component) => component.id);
+      const checked = readSubscribeForm(data, known);
+      email = checked.form.email;
+      chosen = new Set(checked.form.componentIds);
+      error = checked.error;
+      if (error !== null) Astro.response.status = 400;
+      else {
+        const result = await subscribeEmail(slug, checked.form.email, checked.form.componentIds, Astro.clientAddress);
+        if (result.ok) return Astro.redirect(href(`/${slug}/subscribe`, view, { sent: '1' }), 303);
+        const failure = subscribeFailure(result);
+        if (failure === 'not_found') notFound = true;
+        else {
+          error = failure.key;
+          Astro.response.status = failure.status;
+        }
+      }
+    }
+  }
+}
+
+if (notFound) {
+  Astro.response.status = 404;
+  Astro.response.headers.set('cache-control', 'no-store');
+} else if (Astro.request.method !== 'POST') {
+  Astro.response.headers.set('cache-control', sent ? 'no-store' : `public, max-age=${PUBLIC_CACHE_SECONDS}`);
+}
+
+const name = isSlug(slug) ? pageName(slug) : '';
+const path = isSlug(slug) ? `/${slug}/subscribe` : '/';
+const emailError = error === 'subscribe.error.emailRequired' || error === 'subscribe.error.emailInvalid' ? error : null;
+const componentsError = error === 'subscribe.error.componentsRequired' || error === 'subscribe.error.componentsChanged' ? error : null;
+const formError = error !== null && emailError === null && componentsError === null ? error : null;
+const isChecked = (id: string): boolean => chosen === null || chosen.has(id);
+const feedPath = isSlug(slug) ? `/${slug}/feed.rss` : '';
+const feedUrl = `${publicOrigin(Astro.url.origin)}${feedPath}`;
+---
+
+{
+  notFound || !isSlug(slug) ? (
+    <Base view={view} title={t(locale, 'meta.notFoundTitle')} path="/" noindex>
+      <Message title={t(locale, 'notFound.title')} text={t(locale, 'notFound.text')} />
+    </Base>
+  ) : sent ? (
+    <Base view={view} title={t(locale, 'meta.subscribeTitle', { name })} path={path} keep={{ sent: '1' }} slug={slug} noindex>
+      <PageHeader slot="header" view={view} slug={slug} name={name} subscribe={false} />
+      <Message title={t(locale, 'subscribe.sentTitle')} text={t(locale, 'subscribe.sentText')} live>
+        <a class="dz-btn dz-btn-secondary dz-btn-touch sp-back" href={href(`/${slug}`, view)}>
+          <Icon name="arrowLeft" size={16} />
+          {t(locale, 'footer.back')}
+        </a>
+      </Message>
+    </Base>
+  ) : (
+    <Base view={view} title={t(locale, 'meta.subscribeTitle', { name })} path={path} keep={via === 'rss' ? { via: 'rss' } : {}} slug={slug}>
+      <PageHeader slot="header" view={view} slug={slug} name={name} subscribe={false} />
+      <div class="dz-dialog sp-card">
+        <h1 class="dz-dialog-title">{t(locale, 'subscribe.title')}</h1>
+        <nav class="dz-seg sp-seg" aria-label={t(locale, 'subscribe.channels')}>
+          <a class="dz-seg-opt" href={href(path, view)} aria-current={via === 'email' ? 'page' : undefined}>
+            <Icon name="envelope" size={16} />
+            {t(locale, 'subscribe.email')}
+          </a>
+          <a class="dz-seg-opt" href={href(path, view, { via: 'rss' })} aria-current={via === 'rss' ? 'page' : undefined}>
+            <Icon name="rss" size={16} />
+            {t(locale, 'subscribe.rss')}
+          </a>
+        </nav>
+        {via === 'rss' ? (
+          <div class="dz-dialog-body">
+            <p class="sp-card-text">{t(locale, 'subscribe.rssText')}</p>
+            <div class="dz-field">
+              <label for="feed-url">{t(locale, 'subscribe.rssLabel')}</label>
+              <input class="dz-input dz-input-touch" id="feed-url" type="url" readonly value={feedUrl} />
+            </div>
+            <div class="dz-dialog-actions">
+              <a class="dz-btn dz-btn-primary dz-btn-touch" href={feedPath}>
+                {t(locale, 'subscribe.rssOpen')}
+              </a>
+            </div>
+          </div>
+        ) : (
+          <form class="dz-dialog-body" method="post" action={href(path, view)} data-form="subscribe">
+            <div class="dz-field">
+              <label for="email">{t(locale, 'subscribe.emailLabel')}</label>
+              <input
+                class="dz-input dz-input-touch"
+                id="email"
+                name="email"
+                type="email"
+                inputmode="email"
+                autocomplete="email"
+                maxlength="254"
+                required
+                placeholder={t(locale, 'subscribe.emailPlaceholder')}
+                value={email}
+                aria-invalid={emailError !== null ? 'true' : undefined}
+                aria-describedby={emailError !== null ? 'email-error' : undefined}
+                autofocus={emailError !== null}
+              />
+              {emailError !== null && (
+                <p class="dz-field-error" id="email-error">
+                  <Icon name="warning" size={14} />
+                  {t(locale, emailError)}
+                </p>
+              )}
+            </div>
+            {components === null ? (
+              <p class="sp-fine">{t(locale, 'subscribe.componentsUnavailable')}</p>
+            ) : (
+              components.length > 0 && (
+                <fieldset class="sp-fieldset" aria-describedby={componentsError !== null ? 'components-error' : undefined}>
+                  <legend>{t(locale, 'subscribe.components')}</legend>
+                  {components.map((component) => (
+                    <label class="dz-check dz-check-touch">
+                      <input type="checkbox" name="component" value={component.id} checked={isChecked(component.id)} />
+                      <span class="dz-check-box" aria-hidden="true">
+                        <Icon name="check" size={12} class="dz-check-on" />
+                      </span>
+                      <span>{component.name}</span>
+                    </label>
+                  ))}
+                  {componentsError !== null && (
+                    <p class="dz-field-error" id="components-error">
+                      <Icon name="warning" size={14} />
+                      {t(locale, componentsError)}
+                    </p>
+                  )}
+                </fieldset>
+              )
+            )}
+            {formError !== null && (
+              <p class="sp-form-error" id="form-error">
+                <Icon name="warning" size={16} />
+                {t(locale, formError)}
+              </p>
+            )}
+            <div class="dz-dialog-actions">
+              <button type="submit" class="dz-btn dz-btn-primary dz-btn-touch" aria-describedby={formError !== null ? 'form-error' : undefined}>
+                {t(locale, 'subscribe.submit')}
+              </button>
+            </div>
+            <p class="sp-fine">{t(locale, 'subscribe.note')}</p>
+          </form>
+        )}
+      </div>
+    </Base>
+  )
+}

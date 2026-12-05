@@ -5,7 +5,7 @@
 //
 // The notifier (T-052) asks it for every message whose audience follows the policy (step0, escalation, incident) and picks the
 // channels of each person (routes, personal rules); `repeat` and `recovery` follow the route matrix, not the policy.
-// `at` should be the instant of the decision that wrote the message (the outbox row's created_at): who is on call then, not when the
+// `at` is the instant of the decision that wrote the message (payload.at, T-212; a row without it: the outbox row's created_at): who is on call then, not when the
 // message happens to be sent.
 import type { Severity } from '@dozor/core/incidents';
 import {

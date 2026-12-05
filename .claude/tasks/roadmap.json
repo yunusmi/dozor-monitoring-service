@@ -10973,15 +10973,19 @@
         "packages/contracts/src/agents/**",
         "apps/api/src/modules/agents/**",
         "apps/worker/src/jobs/agent-result.ts",
-        "apps/worker/README.md"
+        "apps/worker/README.md",
+        "apps/worker/src/jobs/agent-consumer.ts",
+        "apps/worker/src/jobs/agent-consumer.test.ts"
       ],
       "status": "TODO",
       "acceptance": [
+        "FIRST (data correctness, from the T-215 narrow review m1): a delivery of a closed channel must not pause the new subscription - in #handle skip #pause() when delivery.channel is not the subscribed channel or is closed, and call #resumeWhenEmpty() in the closed-channel branch; test: broker reconnect while an old-channel write fails with a lost connection leaves the new subscription consuming",
         "AgentResult wire zod schema, queue name/arguments and size bound live in packages/contracts and both API and worker import them (handoff.integration stops importing worker sources)",
         "after an API restart results wait (bounded) for the first broker connect instead of 1011",
         "registry.ts and session.ts header bounds include unconfirmed bytes and updateGlobal counts them for fair share",
         "worker README topology: worker first on rollout, and a dead-letter replay runbook for dozor.agent.results.dead",
-        "from the T-215 review round 2: N4 - a paused (cancelled) consumer hands the queue to another worker while holding unacked messages; document the cross-worker reordering in the agent-consumer header and the README"
+        "from the T-215 review round 2: N4 - a paused (cancelled) consumer hands the queue to another worker while holding unacked messages; document the cross-worker reordering in the agent-consumer header and the README",
+        "from the T-215 narrow review m2: worker README states that with the 10-minute hold cap and delivery limit 20 a DB outage of about 3.5-4 h dead-letters ponged results; the dead-letter replay runbook covers it"
       ],
       "evidence": [],
       "review": null,

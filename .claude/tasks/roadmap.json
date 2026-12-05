@@ -9763,7 +9763,7 @@
         "apps/api/src/modules/agents/store.ts",
         "apps/api/src/modules/agents/incidents.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "API integration asserts error and payload of the no_data row",
         "exact SQL equality test",
@@ -9776,8 +9776,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T03:05:41.256Z"
     },
     {
       "id": "T-284",

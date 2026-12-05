@@ -10815,6 +10815,33 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-314",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Push token ownership: a token registered by a new user leaves the previous owner (found during T-103 review); DELETE /me/devices/{id} if Q-116(4) says unregister on sign-out",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-305"
+      ],
+      "owns": [
+        "apps/api/src/modules/me/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "POST /me/devices with a token already held by another user moves it to the caller (old row removed server-side, audited without the token)",
+        "after A signs out and B signs in on the same phone pages for A no longer reach that phone",
+        "integration test across two users",
+        "contract change only if Q-116(4) asks for DELETE"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

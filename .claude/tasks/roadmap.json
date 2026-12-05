@@ -10191,7 +10191,7 @@
         "apps/status/README.md",
         "apps/status/.env.example"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "unverified or unknown host 404",
         "lookup answers only verified domains",

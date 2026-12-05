@@ -99,7 +99,7 @@ with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new varia
   host without a cgroup memory limit (bare metal, a VM, a container without `--memory`), the budget is the WHOLE machine
   (`os.totalmem()`), whatever else runs on it: set a memory limit on the container, or a `WORKER_PREFETCH` small enough that
   `prefetch x locations x 64 MB + 512 MB` fits what the worker may really use.
-- **Shutdown**: SIGTERM/SIGINT stop claiming and consuming, in this order: scheduler, round sweep, heartbeat sweep, escalation timer,
+- **Shutdown**: SIGTERM/SIGINT stop claiming and consuming, in this order: scheduler, round sweep, heartbeat sweep, agent offline sweep, escalation timer,
   outbox relay, then the run consumers and the delivery consumer together (one grace of 12 s for runs and deliveries, not two), then
   close the check runner (`runner.close()`: its threads and its database), the mailer, the broker and the databases. Every step runs
   even when an earlier one fails (the failures are logged, the first is thrown at the end). Hard limit 45 s (`src/main.ts`: passes in
@@ -107,6 +107,12 @@ with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new varia
   Unacknowledged jobs and claims are delivered again, a row taken and not finished is claimed again when its take lapses. A start
   that fails stops what was started in the same order (the delivery consumer without grace) and closes the mailer, the runner and
   the databases.
+- **Agent offline sweep** (`src/agents/sweep.ts`, T-216, wired by T-241): starts and stops with the scheduler (`WORKER_SCHEDULER=on`), next
+  to the heartbeat sweep; it judges the agents an API process left `online` when it died (silent longer than 60 s + 35 s grace), with
+  no leader (the agent row lock). `startWorker` takes `agentSweepTickMs` (default 5 s) and `agentOfflineParams` (default
+  `INTERIM_AGENT_OFFLINE_PARAMS`, Q-94 interim). At least one worker should run with `WORKER_SCHEDULER=on`, or a dead API process leaves
+  its agents online. A stop waits for the agent in hand and takes the place of the sweep in the shutdown order above (the step budget is
+  unchanged here; T-293 revises it).
 - **Notifier** (T-052, wired by T-221, `WORKER_NOTIFIER=on`): the relay and the delivery consumer are registered before the broker
   starts (the consumer subscribes on every connect; the relay claims nothing while the broker is down). They use their own system scope
   (dozor_system, shared with the scheduler when both run) and the app scope. The fan-out children lookup (`payload->>'parent'`) has the

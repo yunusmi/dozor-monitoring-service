@@ -2271,7 +2271,7 @@
         "apps/worker/src/notifier/telegram/**",
         "apps/api/src/modules/telegram/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ack from a button",
         "webhook secret verified",
@@ -2302,7 +2302,7 @@
         "apps/worker/src/notifier/push/**",
         "apps/api/src/modules/push/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one-time token bound to incident and user",
         "no real sends in tests"
@@ -2517,7 +2517,8 @@
         "the screens of T-066 (built against a fake) work against the real endpoints",
         "saving a channel hmac_secret reference calls webhookSecretProblem; the secrets module usage.ts webhookUses reads the channels table (T-033)",
         "alert rules PUT (rules.manage, environments reach): canChange over the union of env_ids before and after, all for a rule without env_ids (T-144 review)",
-        "templates are saved through normaliseTemplate (apps/worker notifier core, T-052): CRLF/CR become LF on save"
+        "templates are saved through normaliseTemplate (apps/worker notifier core, T-052): CRLF/CR become LF on save",
+        "from T-053: creating or testing a company-bot Telegram channel calls setWebhook with secret_token = webhookSecretFor(master, channelId) and the URL /api/v1/telegram/webhook/<channelId>"
       ],
       "evidence": [],
       "review": null,
@@ -5680,7 +5681,8 @@
         "the orgsUsage descriptor moves from apps/api/src/modules/audit/usage.ts into packages/contracts/src/orgs and the endpoint list, so OpenAPI includes it",
         "lint, typecheck, unit and integration suites green",
         "after T-023: ApiModels (apps/api/src/app/tokens.ts) and createAppDatabase (bootstrap.ts) include the ops models, so modules use tenant.models directly; the models.ts accessors of deploys and maintenance (T-080) are removed in a follow-up of those modules",
-        "PRIORITY: deploys and maintenance (T-080) answer 500 until ApiModels = CoreModels & OpsModels and bootstrap defines both (app/tokens.ts, bootstrap.ts:181); integration test through createApi"
+        "PRIORITY: deploys and maintenance (T-080) answer 500 until ApiModels = CoreModels & OpsModels and bootstrap defines both (app/tokens.ts, bootstrap.ts:181); integration test through createApi",
+        "from T-053: the Telegram webhook ack (apps/api/src/modules/telegram/ack.ts) records the audit row with the person as actor and source telegram instead of the interim system/api"
       ],
       "evidence": [],
       "review": null,
@@ -7675,7 +7677,8 @@
         "apps/worker/src/agents/sweep.ts",
         "apps/worker/src/escalation/README.md",
         "apps/worker/src/escalation/escalator.test.ts",
-        "apps/worker/src/escalation/escalation.integration.ts"
+        "apps/worker/src/escalation/escalation.integration.ts",
+        "apps/worker/src/notifier/core/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -7686,7 +7689,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T04:05:25.010Z"
     },
@@ -8495,7 +8498,8 @@
       "acceptance": [
         "principal carries incident id",
         "mismatch answers 404",
-        "test per route"
+        "test per route",
+        "T-054 follow-up: the push authenticator (apps/api/src/modules/push/authenticator.ts) stops resolving the incident from the path once the principal carries it; consider using the token up inside the request transaction so a refused action (403/409) does not burn it"
       ],
       "evidence": [],
       "review": null,
@@ -10285,9 +10289,11 @@
         "apps/worker/src/schedule/scheduler.ts",
         "apps/worker/src/worker.ts",
         "apps/worker/src/main.ts",
-        "apps/worker/README.md"
+        "apps/worker/README.md",
+        "apps/worker/src/schedule/scheduler.stop.test.ts",
+        "apps/worker/src/worker.redis.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "stop during a multi-batch tick ends after the current batch (test)",
         "redis quit bounded (test)",
@@ -10299,6 +10305,220 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T04:43:54.935Z"
+    },
+    {
+      "id": "T-299",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API incident writers stamp the decision instant (found during the T-212 review): apps/api/src/modules/incidents/escalate.ts and open.ts (its own notificationsOf) write at (database time of the decision) and planBase where the index comes from the payload, as the worker writers do after T-212",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-212"
+      ],
+      "owns": [
+        "apps/api/src/modules/incidents/escalate.ts",
+        "apps/api/src/modules/incidents/open.ts",
+        "apps/api/src/modules/incidents/incidents.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "stamps use the database clock",
+        "only step0 and escalation-with-index audiences carry planBase",
+        "tests",
+        "the reader-first deploy rule of the T-212 DECISIONS row is respected"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-300",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Telegram channel wiring (found during T-053): DELIVERY_CHANNELS gains telegram, audience addChannel routes telegram channels, config NOTIFIER_TELEGRAM (required with WORKER_NOTIFIER=on) and worker.ts builds TelegramSender; migration telegram_chat_problems (RLS, grants) so the X8 banner route works; README and .env.example (PROVISIONAL Q-24)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-053",
+        "T-212",
+        "T-298"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/audience.ts",
+        "apps/worker/src/notifier/core/audience.test.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/README.md",
+        "apps/worker/.env.example",
+        "packages/database/migrations/0003-5*",
+        "packages/database/src/models/ops/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a telegram channel step produces a telegram delivery that TelegramSender sends (integration with a fake Telegram)",
+        "reversible migration with RLS and grants, up/down/up",
+        "ops recorded.ts hash",
+        "banner route answers from the table"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-301",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Telegram contracts and callback MAC in crypto (found during T-053): move apps/api/src/modules/telegram/descriptors.ts to packages/contracts/src/telegram with reviewed endpoint rows; sign/verify of callback data in @dozor/crypto with keyring rotation (label dozor/v1/mac/telegram-callback) replacing TELEGRAM_CALLBACK_KEYS and the duplicated callback.ts",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-053",
+        "T-201"
+      ],
+      "owns": [
+        "packages/contracts/src/telegram/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/all-endpoints.ts",
+        "packages/crypto/src/**",
+        "apps/api/src/modules/telegram/**",
+        "apps/worker/src/notifier/telegram/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one callback codec",
+        "keyring rotation tested",
+        "reviewed rows"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-302",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Link a Telegram account (found during T-053): POST /api/v1/me/telegram/link returns a t.me/<bot>?start=<signed code> link (user id, expiry, MAC); the webhook handles /start <code> and upserts the verified telegram user_contacts row in a user scope",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-053"
+      ],
+      "owns": [
+        "apps/api/src/modules/telegram/**",
+        "apps/api/src/modules/me/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "code single-purpose, expires, bound to the user",
+        "replay and forgery refused",
+        "tests",
+        "contract row (with T-301)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-303",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web X8 Telegram banner on the real API (found during T-053): features/states NoticeBanner kind=channel fed from GET /api/v1/telegram/problems (queued, expires_in_min)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-300"
+      ],
+      "owns": [
+        "apps/web/src/features/states/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "banner shows when items exist",
+        "fake and real sources",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-304",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Wire the push channel (found during T-054): push in DELIVERY_CHANNELS, NotifierConfig.push from pushConfigFromEnv, worker senders() builds createPushChannel and closes it, logPushStart, notifierInfo.push, APNS_*/FCM_* in .env.example (PROVISIONAL Q-17/Q-24), additive contracts push fields (action_token optional, category/dozor optional, thread-id, FCM event/alert_title/alert_body); the fan-out skips push when no instance has push credentials instead of retrying for 60 minutes",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-054",
+        "T-212",
+        "T-298"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/.env.example",
+        "packages/contracts/src/push/index.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a push delivery reaches PushSender in a worker with credentials (test)",
+        "no credentials: push_off logged and no 60-minute retry loop (test)",
+        "contracts additive, mobile readers unaffected",
+        "worker tsc, lint, unit green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-305",
+      "phase": 1,
+      "priority": "P2",
+      "title": "POST /me/devices (found during T-054): the meDevicesRegister contract has no route, so no device can register for push; upsert on (user_id, push_token) in the user scope, account_audit_log row, token never echoed or logged; DELETE on sign-out if the contract has it",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-054"
+      ],
+      "owns": [
+        "apps/api/src/modules/me/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "register upserts per (user, token) (integration)",
+        "another user's token row not touched",
+        "audit row written",
+        "the token never in the response or logs",
+        "api tsc, lint, unit and integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

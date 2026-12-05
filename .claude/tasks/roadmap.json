@@ -7675,9 +7675,10 @@
         "apps/worker/src/agents/sweep.ts",
         "apps/worker/src/escalation/README.md",
         "apps/worker/src/escalation/escalator.test.ts",
-        "apps/worker/src/escalation/escalation.integration.ts"
+        "apps/worker/src/escalation/escalation.integration.ts",
+        "apps/worker/src/notifier/core/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "near an on-call handoff the person paged is the one on call at the decision instant",
         "payload carries at and planBase",
@@ -7686,7 +7687,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T04:05:25.010Z"
     },
@@ -10301,6 +10302,35 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T04:43:54.935Z"
+    },
+    {
+      "id": "T-299",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API incident writers stamp the decision instant (found during the T-212 review): apps/api/src/modules/incidents/escalate.ts and open.ts (its own notificationsOf) write at (database time of the decision) and planBase where the index comes from the payload, as the worker writers do after T-212",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-212"
+      ],
+      "owns": [
+        "apps/api/src/modules/incidents/escalate.ts",
+        "apps/api/src/modules/incidents/open.ts",
+        "apps/api/src/modules/incidents/incidents.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "stamps use the database clock",
+        "only step0 and escalation-with-index audiences carry planBase",
+        "tests",
+        "the reader-first deploy rule of the T-212 DECISIONS row is respected"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

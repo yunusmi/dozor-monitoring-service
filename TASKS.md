@@ -126,7 +126,7 @@
 | T-209 | Audited reveal of the heartbeat URL (X5, Q-42; found during T-074): GET /checks/{id}/heartbeat-url decrypts the stored copy, engineer and up, never API tokens, audited; the check read stops returning… | backend | T-074, T-201 | ⬜ TODO |  |  |
 | T-210 | Escalation timer started by the worker (found during T-051): worker.ts creates EscalationTimer with Escalator next to RoundSweeper, starts it with the scheduler and stops it on close | backend | T-051, T-191 | ⚙️ CONFIGURED | merged main a18bdd5: worker 380/380, tsc 0, lint 0; integration worker + escalation 20/20 on t210; check-diff OK 4 files |  |
 | T-211 | Per-endpoint body limits (found during the T-074 review): routes without a body refuse any body before buffering (no 1 MiB read), heartbeat pings accept form-urlencoded or no content type so curl -d … | backend | T-074 | ⬜ TODO |  |  |
-| T-212 | Notification payload carries the decision instant and plan base (found during the T-051 review): the resolver resolves on-call at the decision at, not at the outbox created_at | backend | T-051, T-052 | 🔍 IN_REVIEW |  |  |
+| T-212 | Notification payload carries the decision instant and plan base (found during the T-051 review): the resolver resolves on-call at the decision at, not at the outbox created_at | backend | T-051, T-052 | 🟡 IN_PROGRESS |  |  |
 | T-213 | Unverified domain limits on services changes and domain removal (found during T-199): a base_url moved to an unconfirmed host, an environment enabled or a check scope widened, or a confirmed domain d… | backend | T-199, T-200 | ⬜ TODO |  |  |
 | T-214 | Web contracts boundary red on main (found while checking T-162): features/analytics/source.ts and features/slo/SloDialog.tsx import @dozor/contracts directly since T-153; route them through features/… | frontend | T-153 | ⚙️ CONFIGURED | after merging main: web typecheck and lint clean; contracts-boundary test, slo and analytics 55/55 (implementer) and boundary 8/8 (reviewer); the full web run printed no summary (investigated separat… |  |
 | T-215 | Agent results reach the incident engine (found during T-070): the API hands each agent result to the worker over a durable RabbitMQ queue with publisher confirms (pong after confirm); the worker writ… | backend | T-070, T-191 | ⬜ TODO |  |  |
@@ -211,6 +211,7 @@
 | T-296 | Maintenance and deploys readers skip archived environments (found during the T-177 review): apps/api/src/modules/maintenance/module.ts:28 and deploys/module.ts:51,127 treat an archived environment as… | backend | T-177 | ⬜ TODO |  |  |
 | T-297 | Web demo: a saved postmortem sets has_postmortem (found during T-288): postmortem useSource passes the incidents demo singleton to the postmortem fake; the postmortem sample incident (INC-143) exists… | frontend | T-288 | ⬜ TODO |  |  |
 | T-298 | Worker stop bounds (found during the T-293 review): the scheduler tick checks its stopped flag between claim batches (a backlog pass can exceed 25 s), redis.quit() in the worker closer gets a timeout… | backend | T-293 | 🟡 IN_PROGRESS |  |  |
+| T-299 | API incident writers stamp the decision instant (found during the T-212 review): apps/api/src/modules/incidents/escalate.ts and open.ts (its own notificationsOf) write at (database time of the decisi… | backend | T-212 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

@@ -223,11 +223,11 @@
 | T-308 | Invite page minors (found during the T-204 review): an old ?token= invite link shows an 'expired, ask for a new invitation' text like the reset page legacyQuery (new ru/en keys); remove the unused re… | frontend | T-204 | ⬜ TODO |  |  |
 | T-309 | Status domain cache eviction (found during the T-294 review): the status controller's afterCommit calls DomainCache.evict for the old and new custom_domain when a page's domain is changed, verified o… | backend | T-294 | ⬜ TODO |  |  |
 | T-310 | Alert rules and digest storage (found during T-061): migration alert_rules, alert_rule_overrides (FK environments, cascade) and digest_settings with RLS and grants (snippet in apps/api/src/modules/al… | backend | T-061, T-256, T-177 | ⬜ TODO |  |  |
-| T-311 | Alerting screens against the real API (found during T-061): contracts and endpoints the web screens use but the API lacks - GET/PUT /integrations (G4), GET /me/shift (T-066); personal notification ru… | backend | T-061 | ⬜ TODO |  |  |
+| T-311 | Alerting screens against the real API (found during T-061): contracts and endpoints the web screens use but the API lacks - GET/PUT /integrations (G4), GET /me/shift (T-066); personal notification ru… | backend | T-061 | 🟡 IN_PROGRESS |  |  |
 | T-312 | Push carries the escalation level (found during T-112): the APNs dozor block and the FCM data gain escalation_level (string in FCM), additive in contracts push; the mobile apps send it as expect_leve… | backend | T-304 | ⬜ TODO |  |  |
 | T-313 | Live Activity with the app closed (found during T-103): APNs liveactivity pushes (push-to-start on iOS 17.2+ via pushToStartTokenUpdates, update and end) from the worker push sender; the app register… | backend | T-103, T-304 | ⬜ TODO |  |  |
-| T-314 | Push token ownership: a token registered by a new user leaves the previous owner (found during T-103 review); DELETE /me/devices/{id} if Q-116(4) says unregister on sign-out | backend | T-305 | ⬜ TODO |  |  |
-| T-315 | Alerting channel secrets hygiene (found during T-061 review): webhook URLs masked for callers without channel manage rights, channel test reuses DENY_CIDRS, bot_token format checked on save | backend | T-061 | ⬜ TODO |  |  |
+| T-314 | Push token ownership: a token registered by a new user leaves the previous owner (found during T-103 review); DELETE /me/devices/{id} if Q-116(4) says unregister on sign-out | backend | T-305 | 🟡 IN_PROGRESS |  |  |
+| T-315 | Alerting channel secrets hygiene (found during T-061 review): webhook URLs masked for callers without channel manage rights, channel test reuses DENY_CIDRS, bot_token format checked on save | backend | T-061 | 🟡 IN_PROGRESS |  |  |
 | T-316 | Alerting minors (found during T-061 review) | backend | T-315 | ⬜ TODO |  |  |
 | T-317 | Apps refuse pages addressed to another account (found during T-103 round-2 review): check PushData recipient against the session owner on iOS and Android; iOS push minors | mobile | T-314, T-103, T-112 | ⬜ TODO |  |  |
 
@@ -318,7 +318,7 @@
 | T-081 | Web SLO N1, analytics I2, deploys K5, metrics K3, maintenance X4 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a854324773696ea62, da60bd2); merged ecf1e22; deploys tests red on main after the merge with T-115 (stale fixtures or session change), fixed in T-138; minors in T-135 |  |
 | T-082 | AI summary and postmortem draft | backend | T-055 | ⬜ TODO |  |  |
 | T-083 | Web postmortem N3 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a8ffac48ffba16992) at ebfb8c1; merged 29a12a6; postmortem 50/50, build OK, dist grep 0 hits; web lint/typecheck on main OK; full web suite on main has pre-existing failures tra… |  |
-| T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⬜ TODO |  |  |
+| T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | 🟡 IN_PROGRESS |  |  |
 | T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | ⬜ TODO |  |  |
 | T-086 | Anti-abuse, domain ownership, super-admin API and health Q4, Q5 | backend | T-031, T-032 | ⚙️ CONFIGURED | merged; api unit 554/554 after merging main (with T-030), typecheck 0, lint 0; domains+admin integration on t086 12/12; check-diff OK 21 files |  |
 | T-087 | Operator panel Q4, Q5 | frontend | T-086, T-026 | ⚙️ CONFIGURED | merged; admin tests 49/49, typecheck 0, lint 0; check-diff OK 18 files (worktree .claude/worktrees/T-087-panel) |  |

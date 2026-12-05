@@ -593,7 +593,7 @@
     {
       "id": "Q-108",
       "status": "open",
-      "text": "Public status page parameters chosen by T-090 (each one constant in apps/api/src/modules/public): only production environments count; public incident titles are the affected component names, not the internal title; day thresholds below 99.9 % degraded, below 99 % partial outage, below 95 % major outage; maintenance shown 14 days ahead; warning = partial outage, critical = major outage (Q-33); subscribe limits 20 POSTs/hour per address and 3 subscriptions/hour per email; confirm link valid 7 days; only email and RSS subscriptions for now; badge text in English. New env variables STATUS_LINK_KEYS and STATUS_PUBLIC_URL (operator, Q-24). Confirm or change. Review of T-090: (a) maintenance windows have no environment, so any window touching a page service is published with its internal title and message and turns the component to maintenance even for a staging-only job; publish verbatim, or hide text like incident titles? (b) subscribe POSTs are CORS * so a site can spread them over its visitors; the remaining bound is 3 confirmation mails/hour per email per process (about 72/day/victim/process) and the per-IP 20/hour is shared with confirm/unsubscribe. Acceptable for now?"
+      "text": "Public status page parameters chosen by T-090 (each one constant in apps/api/src/modules/public): only production environments count; public incident titles are the affected component names, not the internal title; day thresholds below 99.9 % degraded, below 99 % partial outage, below 95 % major outage; maintenance shown 14 days ahead; warning = partial outage, critical = major outage (Q-33); subscribe limits 20 POSTs/hour per address and 3 subscriptions/hour per email; confirm link valid 7 days; only email and RSS subscriptions for now; badge text in English. New env variables STATUS_LINK_KEYS and STATUS_PUBLIC_URL (operator, Q-24). Confirm or change. Review of T-090: (a) maintenance windows have no environment, so any window touching a page service is published with its internal title and message and turns the component to maintenance even for a staging-only job; publish verbatim, or hide text like incident titles? (b) subscribe POSTs are CORS * so a site can spread them over its visitors; the remaining bound is 3 confirmation mails/hour per email per process (about 72/day/victim/process) and the per-IP 20/hour is shared with confirm/unsubscribe. Acceptable for now? T-091 interim (status app): language and theme in the URL (?lang=en, ?theme=light; RU and dark default), times in UTC, at most 20 past incidents, only Email and RSS subscriptions offered, uptime cut (not rounded) to 2 decimals, the page cannot be framed. Open for production: the status server reaches the API from one address, so the API per-address subscribe limit (20 per hour) is shared by all visitors unless the API trusts the status server (TRUSTED_PROXIES, Q-24)."
     },
     {
       "id": "Q-109",
@@ -609,6 +609,16 @@
       "id": "Q-111",
       "status": "open",
       "text": "Agent connections per API process (T-266): to keep agent traffic under about a quarter of the heap, a process accepts at most heap / 8 MiB agent connections (256 for a 2 GiB heap, 512 for 4 GiB); agents above the cap are refused with HTTP 503 and retry with backoff, and an agent refused by every process is eventually judged offline (an agent-offline incident for the tenant). Size the fleet: how many agents per process and how many API processes, and should refusals page operators?"
+    },
+    {
+      "id": "Q-112",
+      "status": "open",
+      "text": "Audit source of worker writes (T-177): the scope janitor in the worker writes audit rows with source api and actor_type system, because audit_log.source has no value for the worker. Add a worker or system source (migration), or keep api?"
+    },
+    {
+      "id": "Q-113",
+      "status": "open",
+      "text": "Secrets list and archived environments (T-177): interim ARCHIVED_VALUE_PLACES = hidden, so the secrets list does not show that a value exists in an archived environment. Should it show those places (read only) so a restore is predictable?"
     }
   ],
   "tasks": [
@@ -2261,7 +2271,7 @@
         "apps/worker/src/notifier/telegram/**",
         "apps/api/src/modules/telegram/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "ack from a button",
         "webhook secret verified",
@@ -2272,8 +2282,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:05:23.447Z"
     },
     {
       "id": "T-054",
@@ -2292,7 +2302,7 @@
         "apps/worker/src/notifier/push/**",
         "apps/api/src/modules/push/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "one-time token bound to incident and user",
         "no real sends in tests"
@@ -2301,8 +2311,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:05:24.283Z"
     },
     {
       "id": "T-055",
@@ -3272,9 +3282,12 @@
         "T-020"
       ],
       "owns": [
-        "apps/status/src/**"
+        "apps/status/src/**",
+        "apps/status/astro.config.mjs",
+        "apps/status/.env.example",
+        "apps/status/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "server-rendered",
         "works without JS",
@@ -6562,9 +6575,10 @@
         "packages/database/src/models/core/access.ts",
         "packages/database/src/client/integration/constraints.integration.ts",
         "packages/database/src/models/core/access-loaders.ts",
-        "apps/api/src/modules/ws/access.test.ts"
+        "apps/api/src/modules/ws/access.test.ts",
+        "packages/database/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "tokens.controller, ws/access, slo, analytics and secrets ignore archived environments (a token cannot name only an archived environment)",
         "the accessChanged recheck after an archive drops subscriptions of the archived environment",
@@ -6576,7 +6590,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:27:18.521Z"
     },
@@ -7645,9 +7659,11 @@
       ],
       "owns": [
         "apps/worker/src/incidents/notifications.ts",
-        "apps/worker/src/escalation/resolver.ts"
+        "apps/worker/src/escalation/resolver.ts",
+        "apps/worker/src/incidents/notifications.decision.test.ts",
+        "apps/worker/src/escalation/resolver.decision.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "near an on-call handoff the person paged is the one on call at the decision instant",
         "payload carries at and planBase",
@@ -7657,8 +7673,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:05:25.010Z"
     },
     {
       "id": "T-213",
@@ -8530,7 +8546,7 @@
         "apps/worker/src/integration/worker.integration.ts",
         "apps/worker/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "sweep started with the scheduler",
         "close() stops it before the DB closes",
@@ -9933,7 +9949,9 @@
         "T-232"
       ],
       "owns": [
-        "apps/web/src/features/incidents/**"
+        "apps/web/src/features/incidents/**",
+        "apps/web/src/features/postmortem/fake.ts",
+        "apps/web/src/features/postmortem/*.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -10036,7 +10054,7 @@
         "apps/api/src/modules/status/README.md",
         "apps/api/src/modules/status/domain.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no DNS look-up while a transaction or row lock is held",
         "cooldown and gate semantics unchanged",
@@ -10101,6 +10119,97 @@
         "broker.close failure in start cleanup still closes mailer, runner and databases",
         "undefined rejection rethrown",
         "worker unit, tsc, eslint and notifier-wiring integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-294",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status page custom-domain routing (found during T-091): a public lookup from a verified custom domain to its page slug (for example GET /public/v1/domains/{host} -> {page}, only domain_verified_at set, cacheable) and apps/status middleware rewriting / and /subscribe on that Host to the slug routes",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-091"
+      ],
+      "owns": [
+        "apps/api/src/modules/public/**",
+        "apps/status/src/middleware.ts",
+        "apps/status/src/lib/api.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "unverified or unknown host 404",
+        "lookup answers only verified domains",
+        "status app serves the page on its custom Host",
+        "tests on both sides"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-295",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Public status answer carries the page name and display options (found during T-091): the /status answer of the public API gains the page name (later logo and options); apps/status shows it instead of the slug",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-091"
+      ],
+      "owns": [
+        "packages/contracts/src/public/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/modules/public/**",
+        "apps/status/src/lib/page-name.ts",
+        "apps/status/src/components/PageHeader.astro"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "additive contract field with a reviewed table row",
+        "status page header shows the name",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-296",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Maintenance and deploys readers skip archived environments (found during the T-177 review): apps/api/src/modules/maintenance/module.ts:28 and deploys/module.ts:51,127 treat an archived environment as live; RESTORE_MS moves to core so the API archive and the worker janitor share one constant",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-177"
+      ],
+      "owns": [
+        "apps/api/src/modules/maintenance/**",
+        "apps/api/src/modules/deploys/module.ts",
+        "apps/api/src/modules/services/archive.ts",
+        "apps/worker/src/janitor/scopes.ts",
+        "packages/core/src/environments/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "archived environments grant nothing in maintenance and deploys",
+        "one RESTORE_MS in core",
+        "tests"
       ],
       "evidence": [],
       "review": null,

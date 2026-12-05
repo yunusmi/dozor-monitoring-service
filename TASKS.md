@@ -205,7 +205,7 @@
 | T-290 | Endpoint-table fingerprint of optional bodies (found during the T-232 review): table-row.ts treats an optional request body as empty (escalate reads b-), so a later change to EscalateRequest is invis… | backend | T-232 | ⚙️ CONFIGURED | merged; contracts 277 tests, typecheck 0, lint 0, check-diff OK 3 files; rows changed: incidents.escalate b- -> b?40a22c6d, auth.logout b- -> b?1b5cfd9a |  |
 | T-291 | Status page verify-domain looks up DNS outside the request transaction (found during the T-090 merge): status.controller.ts verifyDomain holds the page row and connection during verifier.verify; foll… | backend | T-090, T-202 | 🟡 IN_PROGRESS |  |  |
 | T-292 | Invite limits release unit test (found during the T-258 review): releasing a failed repeat letter from a company already counted for an address keeps that company's earlier cap slot | backend | T-258 | ⚙️ CONFIGURED | merged; api orgs unit 54, eslint 0, check-diff OK 1 file |  |
-| T-293 | Worker stop order follow-ups (found during the T-221 review): close() tells all producers to stop at once (settled together) so the 45 s STOP_HARD_LIMIT_MS budget holds, or the main.ts comment states… | backend | T-221 | 🔍 IN_REVIEW |  |  |
+| T-293 | Worker stop order follow-ups (found during the T-221 review): close() tells all producers to stop at once (settled together) so the 45 s STOP_HARD_LIMIT_MS budget holds, or the main.ts comment states… | backend | T-221 | ⚙️ CONFIGURED | merged; worker unit 443, tsc 0, eslint 0, integration worker+notifier-wiring 13, check-diff OK 4 files |  |
 | T-294 | Status page custom-domain routing (found during T-091): a public lookup from a verified custom domain to its page slug (for example GET /public/v1/domains/{host} -> {page}, only domain_verified_at se… | backend | T-090, T-091 | ⬜ TODO |  |  |
 | T-295 | Public status answer carries the page name and display options (found during T-091): the /status answer of the public API gains the page name (later logo and options); apps/status shows it instead of… | backend | T-090, T-091 | ⬜ TODO |  |  |
 | T-296 | Maintenance and deploys readers skip archived environments (found during the T-177 review): apps/api/src/modules/maintenance/module.ts:28 and deploys/module.ts:51,127 treat an archived environment as… | backend | T-177 | ⬜ TODO |  |  |
@@ -309,7 +309,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-090 | Status pages API, public API, badge, subscriptions, domain verification | backend | T-025, T-055, T-015, T-052 | ⚙️ CONFIGURED | merged fc60696; api unit 827/828 (modules.test 43 s load timeout, passes alone 3/3), tsc only the known copy.ts(131), eslint 0, status+public integration 12 passed, check-diff OK 21 files |  |
-| T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026, T-020 | 🔍 IN_REVIEW |  |  |
+| T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026, T-020 | ⚙️ CONFIGURED | merged; status tests 77, astro check 0 errors, lint 0, build passes, check-diff OK 37 files |  |
 | T-092 | Web status page editor P1 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT; merged ea35815; main web: 906/906 tests, tsc 0, lint and build ok |  |
 | T-093 | Landing L1 and docs Q2 | frontend | T-026, T-020 | ⚙️ CONFIGURED | review R1-R3 fixed in 707d34c; merged c976e2a; check-diff OK 20 files; site tests 9/9 on main |  |
 | T-094 | Terraform provider and OpenAPI | implementer | T-032, T-055, T-060, T-061, T-080, T-090 | ⬜ TODO |  |  |

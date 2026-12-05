@@ -3287,15 +3287,17 @@
         "apps/status/.env.example",
         "apps/status/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "server-rendered",
         "works without JS",
         "both languages and themes",
         "from T-090: a <slug>/subscription?confirm=|unsubscribe= page that POSTs the token to the API (mail scanners must not confirm or unsubscribe), and custom-domain routing by Host"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; status tests 77, astro check 0 errors, lint 0, build passes, check-diff OK 37 files"
+      ],
+      "review": "independent reviewer rounds 1-2 (Opus); round-2 blocker (404 cache evicting good entries) fixed in 2728ba1 and verified by the orchestrator (separate bounded 404 map, status read first, unit test)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "frontend",
@@ -10132,7 +10134,7 @@
         "apps/worker/README.md",
         "apps/worker/src/worker.stop.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "producers stopped concurrently or the budget comment is a correct sum",
         "test of a stalled producer not delaying the others' stop",
@@ -10140,8 +10142,10 @@
         "undefined rejection rethrown",
         "worker unit, tsc, eslint and notifier-wiring integration green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; worker unit 443, tsc 0, eslint 0, integration worker+notifier-wiring 13, check-diff OK 4 files"
+      ],
+      "review": "independent reviewer ACCEPT; minors in T-298",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

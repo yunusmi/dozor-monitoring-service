@@ -68,11 +68,28 @@ export class InvitesController {
     @Inject(INVITE_COOLDOWN) private readonly cooldown: InviteCooldown,
   ) {}
 
-  /** The letter budget (invite-limits.ts): the company's 24 hours first (read only), then the address cooldown, which counts this letter. */
-  async #mayMail(scope: TenantScope<ApiModels>, email: string, now: Date): Promise<void> {
+  /**
+   * The letter budget (invite-limits.ts): the company's 24 hours first (read only), then the address limits, which reserve this letter.
+   * The caller gives the reservation back (`release`) when the request fails: a refused or rolled back request burns nothing.
+   */
+  async #mayMail(scope: TenantScope<ApiModels>, orgId: string, email: string, now: Date): Promise<() => void> {
     await assertCompanyLetterBudget(scope, this.limits, now);
-    const wait = this.cooldown.take(email, now.getTime());
-    if (wait > 0) throw rateLimited(wait, 'an invite was just sent to this address, try again in a minute');
+    const taken = this.cooldown.take(orgId, email, now.getTime());
+    if (taken.ok) return taken.release;
+    throw rateLimited(
+      taken.wait,
+      taken.why === 'cooldown' ? 'an invite was just sent to this address, try again in a minute' : 'this address got too many invites today, try again later',
+    );
+  }
+
+  /** Runs `work` after the letter was reserved; if it throws (409, a failed insert: the transaction rolls back) the reservation is returned. */
+  async #reserved<T>(release: () => void, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      release();
+      throw error;
+    }
   }
 
   /** Not accepted (pending and expired), newest first. Revoked and replaced invites are deleted, so they are not listed. */
@@ -102,8 +119,12 @@ export class InvitesController {
     // would be narrower, but the statement filter of @dozor/database refuses advisory locks.
     const org = await loadOrg(scope, 'change');
     await checkInvite(scope, actor, email, role, envScope);
-    await this.#mayMail(scope, email, ctx.now);
+    const release = await this.#mayMail(scope, scope.orgId, email, ctx.now);
+    return this.#reserved(release, () => this.#create(ctx, org.name, actor, email, role, envScope));
+  }
 
+  async #create(ctx: RequestContext<typeof orgsInvitesCreate>, orgName: string, actor: Member, email: string, role: 'admin' | 'engineer' | 'viewer', envScope: readonly string[] | null): Promise<unknown> {
+    const scope = tenantOf(ctx);
     const { models, transaction, orgId } = scope;
     // A new invite to the same address replaces the ones not accepted (the link that was lost is useless, the new one counts): they
     // are deleted, so the list shows one invite per address and the old link answers like an unknown one.
@@ -120,7 +141,7 @@ export class InvitesController {
     );
     await ctx.audit.record({ objectType: 'invite', objectId: row.id, after: inviteSnapshot(row) });
     const locale = await senderLocale(scope, actor.userId);
-    this.delivery.deliver(ctx, { inviteId: row.id, email: row.email, expiresAt: row.expiresAt, invitedBy: actor.userId, orgName: org.name, locale, token: issued.token });
+    this.delivery.deliver(ctx, { inviteId: row.id, email: row.email, expiresAt: row.expiresAt, invitedBy: actor.userId, orgName, locale, token: issued.token });
     return inviteResponse(row);
   }
 
@@ -138,8 +159,12 @@ export class InvitesController {
     const old = await openInvite(scope, ctx.params.id);
     const stored = toEnvScope(old);
     await checkInvite(scope, actor, old.email, old.role, stored);
-    await this.#mayMail(scope, old.email, ctx.now);
+    const release = await this.#mayMail(scope, scope.orgId, old.email, ctx.now);
+    return this.#reserved(release, () => this.#resend(ctx, org.name, actor, old, stored));
+  }
 
+  async #resend(ctx: RequestContext<typeof orgsInvitesResend>, orgName: string, actor: Member, old: InviteRow, stored: ReturnType<typeof toEnvScope>): Promise<unknown> {
+    const scope = tenantOf(ctx);
     const { models, transaction, orgId } = scope;
     const before = inviteSnapshot(old);
     const issued = issueToken('invite');
@@ -150,7 +175,7 @@ export class InvitesController {
     );
     await ctx.audit.record({ objectType: 'invite', objectId: row.id, before, after: inviteSnapshot(row) });
     const locale = await senderLocale(scope, actor.userId);
-    this.delivery.deliver(ctx, { inviteId: row.id, email: row.email, expiresAt: row.expiresAt, invitedBy: actor.userId, orgName: org.name, locale, token: issued.token });
+    this.delivery.deliver(ctx, { inviteId: row.id, email: row.email, expiresAt: row.expiresAt, invitedBy: actor.userId, orgName, locale, token: issued.token });
     return inviteResponse(row);
   }
 

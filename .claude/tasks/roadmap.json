@@ -573,7 +573,7 @@
     {
       "id": "Q-104",
       "status": "open",
-      "text": "Invite mail limits (T-158 review): invites now send real mail. Interim limits: a per-address cooldown on create/resend equal to the auth MailCooldown, and at most 100 invite mails per company per day. The company name is inserted into the mail body (phishing risk with free sign-up). Confirm the numbers, and whether the company name should be shown in the mail at all. Review round 2 of T-158: the per-company cap does not stop one person with many companies (sign-up and company creation are free and uncapped), so N companies give N x 100 letters a day. Options: a per-account letter cap, or a cap on companies per account. Also needed: the number for a looser per-address cap across companies (T-258 uses an interim value)."
+      "text": "Invite mail limits (T-158 review): invites now send real mail. Interim limits: a per-address cooldown on create/resend equal to the auth MailCooldown, and at most 100 invite mails per company per day. The company name is inserted into the mail body (phishing risk with free sign-up). Confirm the numbers, and whether the company name should be shown in the mail at all. Review round 2 of T-158: the per-company cap does not stop one person with many companies (sign-up and company creation are free and uncapped), so N companies give N x 100 letters a day. Options: a per-account letter cap, or a cap on companies per account. Also needed: the number for a looser per-address cap across companies (T-258 uses an interim value). T-258 interim: 60 s per company and address, 10 distinct companies per address per day, 100 letters per company per day; a company already counted for an address is limited only by its own cooldown and daily budget, so one company can still send up to 100 letters a day to one address. Decide whether a per-company daily count per address (for example 3 a day) is wanted on top."
     },
     {
       "id": "Q-105",
@@ -3236,7 +3236,7 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/public/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "cache 30 s",
         "double opt-in",
@@ -3250,8 +3250,10 @@
         "public API prefix per Q-68 (the landing shows it, apps/site/src/lib/content.ts)",
         "CORS policy for the public status API so a status widget can be embedded in a customer app (T-093 review m6)"
       ],
-      "evidence": [],
-      "review": "reviewer a38ca357f421a1c97: CHANGES_REQUESTED - (1) RSS edge skips the per-address in-flight cap and the snapshot cache does not merge parallel misses (pool exhaustion); (2) no integration test of the production-only filter and leak paths with real rows; (3) useLeaveGuard move filed as T-276; minors: surrogate-pair slicing 500, slug rename (T-270), maintenance text and mail bombing (Q-108), stale domain claim (T-277), test hygiene",
+      "evidence": [
+        "merged fc60696; api unit 827/828 (modules.test 43 s load timeout, passes alone 3/3), tsc only the known copy.ts(131), eslint 0, status+public integration 12 passed, check-diff OK 21 files"
+      ],
+      "review": "independent reviewer ACCEPT",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -3272,7 +3274,7 @@
       "owns": [
         "apps/status/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "server-rendered",
         "works without JS",
@@ -3283,8 +3285,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T03:18:57.586Z"
     },
     {
       "id": "T-092",
@@ -7941,7 +7943,7 @@
         ".env.example",
         "apps/worker/src/main.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a built worker relays and delivers a notify row end to end on the dev stand",
         "config refuses a missing SMTP host only when email channels exist",
@@ -8279,7 +8281,7 @@
         "apps/web/src/features/postmortem/postmortem.test.tsx",
         "apps/web/src/features/postmortem/present.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "additive contract change with reviewed endpoint-table rows",
         "the API passes expect_level to manualEscalate",
@@ -8289,8 +8291,10 @@
         "from T-237: Incident carries has_postmortem so the web needs no extra GET per incident page",
         "old Incident fixtures in contracts tests and the web fakes carry the new fields so contracts tests and web tsc stay green (web behaviour changes are T-288, mobile T-289)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 788ffd2; contracts 275, api unit 801, api tsc only the known copy.ts(131), eslint 0, incidents integration 29 passed, web tsc 0, web incidents+postmortem 119, check-diff OK 13 files"
+      ],
+      "review": "independent reviewer ACCEPT (MAX_ESCALATION_LEVEL removed after review)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -9031,7 +9035,7 @@
       "owns": [
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "company A's invite does not 429 company B's invite to the same address within the cooldown, and the 429 does not reveal another company's invite",
         "a looser per-address cap across companies (interim number, recorded under Q-104)",
@@ -9040,8 +9044,10 @@
         "unit + orgs integration tests",
         "from the T-250 review: orgs README says a header-less script behind the same NAT or IPv6 /64 can use up that key's preview/accept budget for 15 minutes (accepted limit as in T-158), and that browsers without Sec-Fetch-Site (Safari before 16.4) still get cross-site image loads counted; note for T-024/Q-10 that a web app and API on different origins would 403 every preview and accept"
       ],
-      "evidence": [],
-      "review": "reviewer acc46a607e884227e round 1 CHANGES_REQUESTED: one company can fill the cross-company per-address cap alone (blocks every other company for 24 h and reveals letters; Retry-After exact); misindented line; vacuous org-id assertion; constructor default perAddress Infinity; README refund wording",
+      "evidence": [
+        "merged; api unit 831, tsc only the known copy.ts(131), eslint 0, orgs integration 52, check-diff OK 6 files"
+      ],
+      "review": "independent reviewer round 2 ACCEPT; minors in T-292 and Q-104",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -9763,7 +9769,7 @@
         "apps/api/src/modules/agents/store.ts",
         "apps/api/src/modules/agents/incidents.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API integration asserts error and payload of the no_data row",
         "exact SQL equality test",
@@ -9924,7 +9930,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "one press pages at most one level (stale level answers 200, the page shows the current level)",
         "no postmortem GET on the incident page",
@@ -9936,8 +9942,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T03:18:55.111Z"
     },
     {
       "id": "T-289",
@@ -9955,9 +9961,17 @@
         "apps/ios/**/WatchModels.swift",
         "apps/ios/**/AppExtrasBridge.swift",
         "apps/ios/**/Tests/**",
-        "apps/android/**/incidents/**"
+        "apps/android/**/incidents/**",
+        "apps/ios/Core/Source/DozorSource.swift",
+        "apps/ios/Core/Offline/OfflineActionQueue.swift",
+        "apps/ios/Core/Logic/IncidentLogic.swift",
+        "apps/ios/Features/Incidents/**",
+        "apps/ios/Pad/PadIncidentsView.swift",
+        "apps/ios/Core/Resources/*.lproj/Localizable.strings",
+        "apps/android/app/src/main/res/values/strings.xml",
+        "apps/android/app/src/main/res/values-en/strings.xml"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "models decode the new fields",
         "escalate sends expect_level",
@@ -9967,8 +9981,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-05T03:18:55.938Z"
     },
     {
       "id": "T-290",
@@ -9985,11 +9999,99 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an optional body is fingerprinted by its inner schema",
         "the escalate row updated",
         "a test that changing an optional body changes the row"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T03:18:56.776Z"
+    },
+    {
+      "id": "T-291",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status page verify-domain looks up DNS outside the request transaction (found during the T-090 merge): status.controller.ts verifyDomain holds the page row and connection during verifier.verify; follow the T-202 pattern of the domains module (read, probe outside, write in a short transaction with a re-check)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-202"
+      ],
+      "owns": [
+        "apps/api/src/modules/status/status.controller.ts",
+        "apps/api/src/modules/status/status.integration.ts",
+        "apps/api/src/modules/status/README.md",
+        "apps/api/src/modules/status/domain.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "no DNS look-up while a transaction or row lock is held",
+        "cooldown and gate semantics unchanged",
+        "a page or domain changed during the probe is re-checked before the write",
+        "integration test with a slow verifier shows no lock held",
+        "README known gap removed"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T03:18:58.401Z"
+    },
+    {
+      "id": "T-292",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invite limits release unit test (found during the T-258 review): releasing a failed repeat letter from a company already counted for an address keeps that company's earlier cap slot",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-258"
+      ],
+      "owns": [
+        "apps/api/src/modules/orgs/orgs.test.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "unit test in orgs.test.ts pins that release of a repeat reservation keeps the earlier slot",
+        "orgs unit green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T03:29:43.072Z"
+    },
+    {
+      "id": "T-293",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker stop order follow-ups (found during the T-221 review): close() tells all producers to stop at once (settled together) so the 45 s STOP_HARD_LIMIT_MS budget holds, or the main.ts comment states the sum; runner.close() counted in the closing budget; broker.close() in the start-failure path gets its own catch; close() rethrows when failures.length > 0 (an undefined rejection value is not lost)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-221"
+      ],
+      "owns": [
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/main.ts",
+        "apps/worker/src/integration/notifier-wiring.integration.ts",
+        "apps/worker/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "producers stopped concurrently or the budget comment is a correct sum",
+        "test of a stalled producer not delaying the others' stop",
+        "broker.close failure in start cleanup still closes mailer, runner and databases",
+        "undefined rejection rethrown",
+        "worker unit, tsc, eslint and notifier-wiring integration green"
       ],
       "evidence": [],
       "review": null,

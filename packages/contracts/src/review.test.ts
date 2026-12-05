@@ -57,7 +57,7 @@ describe('several responses per descriptor, binary export', () => {
 describe('client-parse schemas are open, server-emit schemas are closed', () => {
   const incident = {
     id: ID, number: 147, env_id: ID, root_check_id: null, root_service_id: null, severity: 'critical', status: 'triggered', title: 'API down',
-    started_at: AT, acked_at: null, acked_by: null, resolved_at: null, escalated: false, last_notified_at: null, policy_id: null, escalate_at: null, ai_summary: null,
+    started_at: AT, acked_at: null, acked_by: null, resolved_at: null, escalated: false, escalation_level: 0, manual: false, has_postmortem: false, last_notified_at: null, policy_id: null, escalate_at: null, ai_summary: null,
   };
   const client = toClient(Incident);
   it('an enum value the client does not know is kept, not failing the page', () => {

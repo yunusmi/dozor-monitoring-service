@@ -35,7 +35,7 @@ export function orgsProviders(options: OrgsModuleOptions): Provider[] {
     { provide: ACCEPT_THROTTLE, useFactory: () => new LoginThrottle() },
     { provide: PREVIEW_EMAIL, useValue: options.previewEmail },
     { provide: INVITE_LIMITS, useValue: limits },
-    { provide: INVITE_COOLDOWN, useFactory: () => new InviteCooldown(limits.cooldownMs) },
+    { provide: INVITE_COOLDOWN, useFactory: () => new InviteCooldown(limits.cooldownMs, limits.dailyPerAddress, limits.windowMs) },
   ];
 }
 

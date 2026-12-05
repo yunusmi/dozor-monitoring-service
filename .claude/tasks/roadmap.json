@@ -2451,7 +2451,8 @@
         "retention and deletion: expired sessions and tokens, companies after 7 days, accounts; the grants for them (Q-62)",
         "janitor: environments archived more than 30 days ago lose their check results, aggregates, per-environment secret values, deploys and maintenance windows (Q-65); audit entries stay",
         "check_rounds retention: rounds older than the results retention (or beyond max flap_m non-blind rounds per check/env) are deleted by the janitor (T-050 review I5)",
-        "heartbeat_runs retention: old runs pruned (dozor_app has DELETE), window per the spec or a parameter (found during T-074)"
+        "heartbeat_runs retention: old runs pruned (dozor_app has DELETE), window per the spec or a parameter (found during T-074)",
+        "from the T-177 review: deleting an archived environment row also strips its id from scopes (or runs only after the janitor cleaned them), so a row the janitor skipped under SKIP LOCKED leaves no dangling id"
       ],
       "evidence": [],
       "review": null,
@@ -8485,7 +8486,8 @@
         "the worker neither schedules checks nor opens incidents in an archived environment",
         "the T-177 janitor runs from worker.ts on the scheduler instance",
         "agent offline incidents (API markOffline and the worker sweep of T-216) are not opened in archived environments (found during T-216)",
-        "the agents API maps or prevents 23503 (agents_env_refs) when an update adds an archived environment (found during T-177)"
+        "the agents API maps or prevents 23503 (agents_env_refs) when an update adds an archived environment (found during T-177)",
+        "from the T-177 review: a member PATCH or invite create naming an archived environment answers 400 validation_failed on body.env_scope instead of the interim 409"
       ]
     },
     {
@@ -10245,7 +10247,8 @@
       "acceptance": [
         "archived environments grant nothing in maintenance and deploys",
         "one RESTORE_MS in core",
-        "tests"
+        "tests",
+        "from the T-177 review: archive and restore write and compare archived_at on the database clock (now() in SQL), not ctx.now, so API/DB skew cannot strip scopes early"
       ],
       "evidence": [],
       "review": null,

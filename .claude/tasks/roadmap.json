@@ -10262,6 +10262,35 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-298",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker stop bounds (found during the T-293 review): the scheduler tick checks its stopped flag between claim batches (a backlog pass can exceed 25 s), redis.quit() in the worker closer gets a timeout like closeStateRedis, and STOP_HARD_LIMIT_MS gets a few seconds of slack over the 55 s worst-case sum",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-293"
+      ],
+      "owns": [
+        "apps/worker/src/schedule/scheduler.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/main.ts",
+        "apps/worker/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "stop during a multi-batch tick ends after the current batch (test)",
+        "redis quit bounded (test)",
+        "budget comment and README updated"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

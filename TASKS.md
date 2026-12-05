@@ -210,6 +210,7 @@
 | T-295 | Public status answer carries the page name and display options (found during T-091): the /status answer of the public API gains the page name (later logo and options); apps/status shows it instead of… | backend | T-090, T-091 | ⬜ TODO |  |  |
 | T-296 | Maintenance and deploys readers skip archived environments (found during the T-177 review): apps/api/src/modules/maintenance/module.ts:28 and deploys/module.ts:51,127 treat an archived environment as… | backend | T-177 | ⬜ TODO |  |  |
 | T-297 | Web demo: a saved postmortem sets has_postmortem (found during T-288): postmortem useSource passes the incidents demo singleton to the postmortem fake; the postmortem sample incident (INC-143) exists… | frontend | T-288 | ⬜ TODO |  |  |
+| T-298 | Worker stop bounds (found during the T-293 review): the scheduler tick checks its stopped flag between claim batches (a backlog pass can exceed 25 s), redis.quit() in the worker closer gets a timeout… | backend | T-293 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

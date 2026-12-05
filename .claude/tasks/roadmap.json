@@ -7379,7 +7379,7 @@
         "packages/contracts/src/actions.test.ts",
         "apps/web/src/features/heartbeat/heartbeat.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reviewed endpoint table rows",
         "api uses the contract schemas",

@@ -3287,7 +3287,7 @@
         "apps/status/.env.example",
         "apps/status/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "server-rendered",
         "works without JS",

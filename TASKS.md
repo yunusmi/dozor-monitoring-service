@@ -197,7 +197,7 @@
 | T-282 | Refresh race loser needs a second connection (found during T-231): POST /auth/refresh is a public route whose scopes.user stays open until the end of the request, and the reused-token branch calls at… | backend | T-231 | ⬜ TODO |  |  |
 | T-283 | T-242 review minors (found during T-242): API agents integration asserts the no_data row's error 'agent_offline' and payload; core offline.test pins the checks SQL with an exact equal instead of rege… | backend | T-242, T-266 | ⬜ TODO |  |  |
 | T-284 | API on-call follow-ups (found during the T-060 review): an override/swap write whose range loaded a cut window (more than 2000 overrides) is refused with 409 instead of judging on the newest 2000; GE… | backend | T-060 | ⬜ TODO |  |  |
-| T-285 | Web onboarding follow-ups (found during the T-037 review round 2): the O2/O4 form unlocks when a later answer settles the outcome (setFrozen(outcome === 'maybe')), so an unknown outcome then 409 lets… | frontend | T-037 | 🟡 IN_PROGRESS |  |  |
+| T-285 | Web onboarding follow-ups (found during the T-037 review round 2): the O2/O4 form unlocks when a later answer settles the outcome (setFrozen(outcome === 'maybe')), so an unknown outcome then 409 lets… | frontend | T-037 | 🔍 IN_REVIEW |  |  |
 | T-286 | Web pages use the shared useLeaveGuard (found during T-276): policies/PolicyEditor.tsx, status/StatusPage.tsx (reads dirty directly, not through a ref, so a stale value may block or let go) and auth/… | frontend | T-276 | ⬜ TODO |  |  |
 | T-287 | Worker realtime events through the outbox (found during T-246): outbox kind 'realtime' (migration on outbox_kind_check), the worker outbox relay publishes it to the dozor.realtime exchange (routing k… | backend | T-246, T-221 | ⬜ TODO |  |  |
 

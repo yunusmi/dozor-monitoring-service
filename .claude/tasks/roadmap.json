@@ -9802,7 +9802,7 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "unknown outcome then 409 test: the name field is editable again",
         "unknown createService then edit does not create a second service (test)",

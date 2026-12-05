@@ -8282,14 +8282,16 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "manual creation behaves like an engine opening (shared vectors with the worker)",
         "grouped incidents follow the spec on root resolve",
         "token and action-token tests"
       ],
-      "evidence": [],
-      "review": "fix verification a2d3e500480d8c1bf: optional lock move lets a manual incident open in an environment archived meanwhile; revert to lock-first plus regression test; worker race filed as T-279",
+      "evidence": [
+        "merge c239ea4; api unit 747/747, tsc only the known services/copy.ts(131) from main, eslint 0, incidents integration 26/26 on its slots, check-diff OK 12 files"
+      ],
+      "review": "review ACCEPT; fix verification found the optional lock move let a manual incident open in an environment archived meanwhile, reverted to lock-first with a regression test (ab2c799); worker race filed as T-279; Q-107 open",
       "blockers": [],
       "retries": 2,
       "claimedBy": "backend",

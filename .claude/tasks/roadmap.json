@@ -7807,7 +7807,7 @@
         "apps/worker/src/worker.push.test.ts",
         "apps/worker/src/worker.redis.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an agent result that fails opens an incident like a cloud result",
         "a pong still means durable (confirmed) storage",
@@ -7818,7 +7818,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T05:25:00.275Z"
     },
@@ -10944,6 +10944,36 @@
         "retry key taken only from local notices (trigger is not UNPushNotificationTrigger)",
         "clear delivered notices and Live Activities when the stored PushDeviceOwner differs from the new owner at sign-in",
         "tapping a page of another account does not open it in the new session"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-318",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent results queue follow-ups (found during T-215 review): shared wire schema and queue constants in contracts, API waits for the first broker connect, bound docs, worker README deploy order and dead-letter replay",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-215"
+      ],
+      "owns": [
+        "packages/contracts/src/agents/**",
+        "apps/api/src/modules/agents/**",
+        "apps/worker/src/jobs/agent-result.ts",
+        "apps/worker/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "AgentResult wire zod schema, queue name/arguments and size bound live in packages/contracts and both API and worker import them (handoff.integration stops importing worker sources)",
+        "after an API restart results wait (bounded) for the first broker connect instead of 1011",
+        "registry.ts and session.ts header bounds include unconfirmed bytes and updateGlobal counts them for fair share",
+        "worker README topology: worker first on rollout, and a dead-letter replay runbook for dozor.agent.results.dead"
       ],
       "evidence": [],
       "review": null,

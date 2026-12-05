@@ -32,13 +32,16 @@ A customer points its own name at this server (CNAME, Q-67) and proves it in the
 its `Host` header (`routeOfHost` in `src/lib/api.ts`):
 
 - **Own host** (`STATUS_OWN_HOSTS`, an IP address, `localhost`, no Host): the routes above, unchanged.
-- **Another well-formed name**: looked up with `GET /public/v1/domains/{host}` (verified domains only; cached like the page reads,
-  404s included). On the host of page `acme`, `/`, `/subscribe`, `/subscription` and `/feed.rss` show `/acme`, `/acme/subscribe`,
-  `/acme/subscription` and `/acme/feed.rss` (an Astro rewrite; `?lang=`/`?theme=` kept). The page's own `/acme/...` paths are served
-  there too; any other path or another page's slug is the 404 page. Links on that host carry no slug (`pagePath`), and the RSS address
-  stays relative to the visitor's host.
+- **Another well-formed name**: looked up with `GET /public/v1/domains/{host}` (verified domains only). Answers and 404s are kept
+  for 30 s, but **never served stale**: a domain can change hands (one company unverifies it, another verifies it), so an old answer
+  of a failing API could show one company's page on another's domain. On the host of page `acme`, `/`, `/subscribe`, `/subscription`
+  and `/feed.rss` show `/acme`, `/acme/subscribe`, `/acme/subscription` and `/acme/feed.rss` (an Astro rewrite; `?lang=`/`?theme=`
+  kept; the rewritten pass is marked in `Astro.locals` and not routed again, so a page named `subscribe` still shows at `/`). The
+  page's own `/acme/...` paths are served there too; any other path or another page's slug is the 404 page. Links on that host carry
+  no slug (`pagePath`). The RSS address on the subscribe page is `https://<verified domain>/feed.rss` (`pageUrl`, built from the name
+  the API confirmed): it assumes custom domains are served over TLS (Q-67).
 - **Unknown or unverified name, or a malformed Host**: the 404 page (`public, max-age=30`); a malformed Host never reaches the API.
-  If the API cannot answer and there is no earlier answer: 503 `no-store`.
+- **The API fails** and there is no answer younger than 30 s: 503 `no-store`.
 
 Only the `Host` header is read. `X-Forwarded-Host` never is, and `security.allowedDomains` stays unset, so no request header can
 change `Astro.url`, the origin check or the trust of `X-Forwarded-For` (see "Forms, origins and proxies"). **The proxy or CDN in front
@@ -91,6 +94,7 @@ The read cache (`ReadCache` in `src/lib/api.ts`, per process):
 - Parallel misses of one path share one API request.
 - When a refresh fails (network, 5xx or 429), the last good answer is served for up to 10 minutes (`STALE_MS`), with the notice
   "Данные могут запаздывать". The next attempt waits another 30 s. A 400 or 404 is never covered by stale data.
+  Custom-domain look-ups are the exception: they are never served stale (see "Custom domains").
 - A page built from stale data, or with a part that failed (components or history), is `public, max-age=5`. A whole, fresh page is
   `max-age=30`. An API failure with no snapshot gives 503 `no-store`.
 - Feeds have their own cache of 50 entries. A feed is cut off while it streams once it passes 2 MB.
@@ -123,7 +127,7 @@ The read cache (`ReadCache` in `src/lib/api.ts`, per process):
 
 - **Custom domains**: a proxy that does not pass the visitor's Host through breaks them (above); the CNAME itself is not checked and
   certificates are not issued here (Q-67); a domain changed in the editor can be served for up to 30 s more (the caches of the API and
-  of this app), or up to 10 min while the API fails (stale answers).
+  of this app); the `https://` of the RSS address assumes TLS on custom domains (Q-67).
 - **Page name (T-295)**: the public API publishes no page name, so the page shows its slug where C1 shows "Acme Status"
   (`src/lib/page-name.ts`).
 - **Rate limits**: until this server is in the API's `TRUSTED_PROXIES` (Q-24), all visitors share one API bucket (see above).

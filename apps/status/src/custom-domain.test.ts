@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { customHostPath, hostName, markCustomHost, ownHosts, pagePath, routeOfHost } from './lib/api';
+import { customHostPath, hostName, markCustomHost, markRewritten, ownHosts, pagePath, pageUrl, routeOfHost, wasRewritten } from './lib/api';
 import { components, status } from './test/fixtures';
 
 describe('custom domain routing helpers', () => {
@@ -58,17 +58,48 @@ describe('custom domain routing helpers', () => {
     expect(pagePath(plain, 'acme')).toBe('/acme');
     expect(pagePath(plain, 'acme', '/subscribe')).toBe('/acme/subscribe');
     const custom = {};
-    markCustomHost(custom, 'acme');
+    markCustomHost(custom, 'acme', 'status.acme.com');
     expect(pagePath(custom, 'acme')).toBe('/');
     expect(pagePath(custom, 'acme', '/feed.rss')).toBe('/feed.rss');
     expect(pagePath(custom, 'other', '/subscribe')).toBe('/other/subscribe');
+  });
+
+  it('absolute addresses: the verified host over https on a custom host, else this app origin (or relative)', () => {
+    expect(pageUrl({}, 'acme', '/feed.rss', 'https://status.dozor.dev')).toBe('https://status.dozor.dev/acme/feed.rss');
+    expect(pageUrl({}, 'acme', '/feed.rss', null)).toBe('/acme/feed.rss');
+    const custom = {};
+    markCustomHost(custom, 'acme', 'status.acme.com');
+    expect(pageUrl(custom, 'acme', '/feed.rss', 'https://status.dozor.dev')).toBe('https://status.acme.com/feed.rss');
+    expect(pageUrl(custom, 'other', '/feed.rss', 'https://status.dozor.dev')).toBe('https://status.dozor.dev/other/feed.rss');
+  });
+
+  it('a rewritten request is marked once routed', () => {
+    const locals = {};
+    expect(wasRewritten(locals)).toBe(false);
+    markRewritten(locals);
+    expect(wasRewritten(locals)).toBe(false);
+    markCustomHost(locals, 'subscribe', 'status.acme.com');
+    expect(wasRewritten(locals)).toBe(false);
+    markRewritten(locals);
+    expect(wasRewritten(locals)).toBe(true);
   });
 });
 
 const root = join(import.meta.dirname, '..');
 const OWN = 'status.dozor.test';
-const CUSTOM = 'status.acme-corp.com';
-const PAGES = new Set(['acme', 'all-good']);
+/** Every name under this domain is a verified domain of page `acme` (each test takes names of its own: the server caches them). */
+const ACME_DOMAIN = 'acme-corp.com';
+/** Names whose page is named like a route on a custom host. */
+const ROUTE_NAMED: Readonly<Record<string, string>> = { 'subscribe.pages-corp.com': 'subscribe', 'subscription.pages-corp.com': 'subscription' };
+const PAGES = new Set(['acme', 'all-good', 'subscribe', 'subscription']);
+/** The server's read cache time in this suite (DOZOR_TEST_READ_TTL_MS), so a test can wait past it. */
+const TTL_MS = 2_000;
+let names = 0;
+/** A name of page `acme` that no other test has used (the server's caches are per name). */
+const acmeHost = (): string => `n${String((names += 1))}-${String(Date.now())}.${ACME_DOMAIN}`;
+/** A name nobody verified, unused so far. */
+const unknownHost = (): string => `nobody-${String((names += 1))}-${String(Date.now())}.example.org`;
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 let outDir = '';
 let api: Server;
 let app: ChildProcess | null = null;
@@ -90,7 +121,9 @@ function stubApi(): Server {
       const host = decodeURIComponent(domain[1]!);
       lookups.push(host);
       if (lookupDown) return json(res, 503, { error: { code: 'unavailable', message: 'down' } });
-      if (host === CUSTOM) return json(res, 200, { page: 'acme' });
+      if (host.endsWith(`.${ACME_DOMAIN}`)) return json(res, 200, { page: 'acme' });
+      const named = ROUTE_NAMED[host];
+      if (named !== undefined) return json(res, 200, { page: named });
       return json(res, 404, { error: { code: 'not_found', message: 'no such status page' } });
     }
     const match = /^\/public\/v1\/([^/]+)\/(.+)$/.exec(url);
@@ -161,7 +194,7 @@ describe('the built server on custom hosts', () => {
     await build({ root, outDir, logLevel: 'error' });
     port = await freePort();
     app = spawn(process.execPath, [join(outDir, 'server', 'entry.mjs')], {
-      env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), STATUS_API_URL: apiUrl, STATUS_OWN_HOSTS: OWN, STATUS_PUBLIC_URL: `https://${OWN}` },
+      env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), STATUS_API_URL: apiUrl, STATUS_OWN_HOSTS: OWN, STATUS_PUBLIC_URL: `https://${OWN}`, DOZOR_TEST_READ_TTL_MS: String(TTL_MS) },
       stdio: 'ignore',
     });
     await waitFor();
@@ -173,7 +206,7 @@ describe('the built server on custom hosts', () => {
     if (outDir !== '') rmSync(outDir, { recursive: true, force: true });
   });
 
-  // The server keeps answers for the normal 30 s here: each test names what it reads for the first time.
+  // Each test uses host names of its own (acmeHost, unknownHost), so it passes alone and in any order.
   beforeEach(() => {
     lookups.length = 0;
     posts.length = 0;
@@ -194,6 +227,7 @@ describe('the built server on custom hosts', () => {
   });
 
   it('a verified custom host shows its page at /, /subscribe, /subscription and /feed.rss', async () => {
+    const CUSTOM = acmeHost();
     const page = await call(CUSTOM, '/');
     expect(page.status, page.text).toBe(200);
     expect(page.headers['cache-control']).toBe('public, max-age=30');
@@ -208,11 +242,33 @@ describe('the built server on custom hosts', () => {
     expect(feed.headers['content-type']).toContain('application/rss+xml');
     // the page's own slug routes keep working there (links that still carry the slug)
     expect((await call(CUSTOM, '/acme')).status).toBe(200);
-    // one look-up per cache time, not one per request
+    expect(lookups[0]).toBe(CUSTOM);
+  });
+
+  it('one look-up per cache time, not one per request', async () => {
+    const CUSTOM = acmeHost();
+    expect((await call(CUSTOM, '/feed.rss')).status).toBe(200);
+    expect((await call(CUSTOM, '/feed.rss')).status).toBe(200);
     expect(lookups).toEqual([CUSTOM]);
   });
 
+  it('a page named like a route (subscribe, subscription) shows the page at / and the form at its route', async () => {
+    for (const [host, route, form] of [
+      ['subscribe.pages-corp.com', '/subscribe', 'data-form="subscribe"'],
+      ['subscription.pages-corp.com', '/subscription?confirm=abc', 'data-form="subscription"'],
+    ] as const) {
+      const page = await call(host, '/');
+      expect(page.status, host).toBe(200);
+      expect(page.text, host).not.toContain('<form');
+      expect(page.text, host).toContain('href="/subscribe"');
+      const routed = await call(host, route);
+      expect(routed.status, `${host}${route}`).toBe(200);
+      expect(routed.text, `${host}${route}`).toContain(form);
+    }
+  });
+
   it('a page on its custom host links without the slug: header, subscribe, RSS, language and theme, back links', async () => {
+    const CUSTOM = acmeHost();
     const hrefs = (html: string): string[] => [...html.matchAll(/(?:href|action)="([^"]*)"/g)].map((m) => m[1]!).filter((h) => h.startsWith('/'));
     const page = await call(CUSTOM, '/?lang=en');
     expect(page.status).toBe(200);
@@ -222,8 +278,8 @@ describe('the built server on custom hosts', () => {
     expect(subscribe.status).toBe(200);
     const subscribeLinks = hrefs(subscribe.text);
     expect(subscribeLinks).toEqual(expect.arrayContaining(['/', '/subscribe', '/feed.rss']));
-    // the feed address stays on the visitor's host (STATUS_PUBLIC_URL is this app's own host, where /feed.rss is no page)
-    expect(subscribe.text).toContain('value="/feed.rss"');
+    // the feed address is on the verified domain (https, Q-67), not on this app's own host where /feed.rss is no page
+    expect(subscribe.text).toContain(`value="https://${CUSTOM}/feed.rss"`);
     const subscription = await call(CUSTOM, '/subscription?confirm=abc');
     const subscriptionLinks = hrefs(subscription.text);
     expect(subscriptionLinks).toEqual(expect.arrayContaining(['/subscription']));
@@ -233,12 +289,15 @@ describe('the built server on custom hosts', () => {
     }
   });
 
-  it('the Host as browsers send it: upper case, a port, a final dot (the cached answer of the normalised name)', async () => {
-    expect((await call('STATUS.Acme-Corp.com.:443', '/')).status).toBe(200);
-    expect(lookups).toEqual([]);
+  it('the Host as browsers send it: upper case, a port, a final dot (the answer of the normalised name)', async () => {
+    const CUSTOM = acmeHost();
+    expect((await call(`${CUSTOM.toUpperCase()}.:443`, '/')).status).toBe(200);
+    expect((await call(`${CUSTOM}:8443`, '/')).status).toBe(200);
+    expect(lookups).toEqual([CUSTOM]);
   });
 
   it('on a custom host, other pages and other paths are 404', async () => {
+    const CUSTOM = acmeHost();
     for (const path of ['/all-good', '/all-good/subscribe', '/acme/other', '/admin', '/404']) {
       const answer = await call(CUSTOM, path);
       expect(answer.status, path).toBe(404);
@@ -246,6 +305,7 @@ describe('the built server on custom hosts', () => {
   });
 
   it('a form POST on the custom host reaches the page', async () => {
+    const CUSTOM = acmeHost();
     const answer = await call(CUSTOM, '/subscribe', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', origin: `https://${CUSTOM}`, 'sec-fetch-site': 'same-origin' },
@@ -257,26 +317,38 @@ describe('the built server on custom hosts', () => {
   });
 
   it('unknown and unverified hosts are 404; a malformed Host never reaches the API', async () => {
-    const unknown = await call('nobody.example.org', '/');
+    const nobody = unknownHost();
+    const unknown = await call(nobody, '/');
     expect(unknown.status).toBe(404);
     expect(unknown.headers['cache-control']).toBe('public, max-age=30');
-    expect((await call('nobody.example.org', '/subscribe')).status).toBe(404);
-    expect(lookups).toEqual(['nobody.example.org']);
+    expect((await call(nobody, '/subscribe')).status).toBe(404);
+    expect(lookups).toEqual([nobody]);
     expect((await call('bad_host.example.org', '/')).status).toBe(404);
     expect((await call('acme', '/acme')).status).toBe(404);
-    expect(lookups).toEqual(['nobody.example.org']);
+    expect(lookups).toEqual([nobody]);
   });
 
   it('X-Forwarded-Host is not read: the own host with a forged header stays the own host', async () => {
-    expect((await call(OWN, '/', { headers: { 'x-forwarded-host': CUSTOM } })).status).toBe(404);
+    expect((await call(OWN, '/', { headers: { 'x-forwarded-host': acmeHost() } })).status).toBe(404);
     expect((await call(OWN, '/acme', { headers: { 'x-forwarded-host': 'nobody.example.org' } })).status).toBe(200);
     expect(lookups).toEqual([]);
   });
 
   it('the API cannot say which page a new host shows: 503, not cached', async () => {
     lookupDown = true;
-    const answer = await call('other.example.org', '/');
+    const answer = await call(acmeHost(), '/');
     expect(answer.status).toBe(503);
     expect(answer.headers['cache-control']).toBe('no-store');
+  });
+
+  it('no stale host answers: once the cache time is over, a failing API is 503, never the last page (a domain can change hands)', async () => {
+    const CUSTOM = acmeHost();
+    expect((await call(CUSTOM, '/')).status).toBe(200);
+    lookupDown = true;
+    await sleep(TTL_MS + 200);
+    const answer = await call(CUSTOM, '/');
+    expect(answer.status).toBe(503);
+    expect(answer.headers['cache-control']).toBe('no-store');
+    expect(lookups).toEqual([CUSTOM, CUSTOM]);
   });
 });

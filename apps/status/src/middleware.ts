@@ -7,7 +7,7 @@
 // never read and `security.allowedDomains` stays unset, so no request header can choose the origin Astro builds URLs from (README).
 import { defineMiddleware } from 'astro:middleware';
 import { t } from './i18n';
-import { apiBase, customHostPath, getDomainPage, markCustomHost, ownHosts, routeOfHost } from './lib/api';
+import { apiBase, customHostPath, getDomainPage, markCustomHost, markRewritten, ownHosts, routeOfHost, wasRewritten } from './lib/api';
 import { viewStateOf } from './lib/view-state';
 
 // Check STATUS_API_URL when the server loads its middleware: a broken value is logged once here instead of hiding behind 503 pages.
@@ -63,6 +63,8 @@ function unavailable(url: URL): Response {
 }
 
 async function route(context: RouteContext, next: Next): Promise<Response> {
+  // The second pass of a rewrite below (Astro 7 runs the middleware again): already routed, its path is the slug route.
+  if (wasRewritten(context.locals)) return next();
   const host = routeOfHost(context.request.headers.get('host'), OWN_HOSTS);
   if (host.kind === 'own') return next();
   // Built assets, should the adapter ever pass them on (the standalone server answers them before any middleware).
@@ -72,11 +74,12 @@ async function route(context: RouteContext, next: Next): Promise<Response> {
   if (!found.ok) return found.status === 404 ? next('/404') : unavailable(context.url);
   const target = customHostPath(context.url.pathname, found.data.page);
   if (target === null) return next('/404');
-  markCustomHost(context.locals, found.data.page);
+  markCustomHost(context.locals, found.data.page, host.host);
   if (target === context.url.pathname) return next();
   // A full rewrite, not `next(target)`: an endpoint (feed.rss.ts) reached through `next(target)` gets the params of the path that was
-  // requested (Astro 7), so `/feed.rss` would arrive as the page `feed.rss`. The rewritten request passes this middleware again, finds
-  // the cached answer and goes on with `next()` above.
+  // requested (Astro 7), so `/feed.rss` would arrive as the page `feed.rss`. The rewritten request passes this middleware again with
+  // the same locals and goes on with `next()` at the top (routing it again would send `/` of a page named `subscribe` to its form).
+  markRewritten(context.locals);
   return context.rewrite(`${target}${context.url.search}`);
 }
 

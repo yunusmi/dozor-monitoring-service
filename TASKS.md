@@ -200,6 +200,8 @@
 | T-285 | Web onboarding follow-ups (found during the T-037 review round 2): the O2/O4 form unlocks when a later answer settles the outcome (setFrozen(outcome === 'maybe')), so an unknown outcome then 409 lets… | frontend | T-037 | 🔍 IN_REVIEW |  |  |
 | T-286 | Web pages use the shared useLeaveGuard (found during T-276): policies/PolicyEditor.tsx, status/StatusPage.tsx (reads dirty directly, not through a ref, so a stale value may block or let go) and auth/… | frontend | T-276 | ⬜ TODO |  |  |
 | T-287 | Worker realtime events through the outbox (found during T-246): outbox kind 'realtime' (migration on outbox_kind_check), the worker outbox relay publishes it to the dozor.realtime exchange (routing k… | backend | T-246, T-221 | ⬜ TODO |  |  |
+| T-288 | Web uses the T-232 incident fields (found during T-232): escalate sends {expect_level: incident.escalation_level}; the incident page uses has_postmortem instead of GET /postmortem per view (T-237's u… | frontend | T-232 | ⬜ TODO |  |  |
+| T-289 | Mobile apps use the T-232 incident fields (found during T-232): iOS Core/Models/Incidents.swift, FakeDozorSource, Watch models, widgets bridge and Android IncidentModels/IncidentDomain decode escalat… | mobile | T-232 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

@@ -9959,7 +9959,15 @@
         "apps/ios/**/WatchModels.swift",
         "apps/ios/**/AppExtrasBridge.swift",
         "apps/ios/**/Tests/**",
-        "apps/android/**/incidents/**"
+        "apps/android/**/incidents/**",
+        "apps/ios/Core/Source/DozorSource.swift",
+        "apps/ios/Core/Offline/OfflineActionQueue.swift",
+        "apps/ios/Core/Logic/IncidentLogic.swift",
+        "apps/ios/Features/Incidents/**",
+        "apps/ios/Pad/PadIncidentsView.swift",
+        "apps/ios/Core/Resources/*.lproj/Localizable.strings",
+        "apps/android/app/src/main/res/values/strings.xml",
+        "apps/android/app/src/main/res/values-en/strings.xml"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -588,7 +588,7 @@
     {
       "id": "Q-107",
       "status": "open",
-      "text": "Manual incident during a maintenance window that suppresses alerts (T-233): interim INTERIM_MANUAL_OPEN_PARAMS.whileMuted = notify (step 0 pages at once, later steps wait for the window to end). Alternative label follows the engine and BUSINESS_LOGIC 4.5, but nothing ever lifts the label of an incident without a check, so it stays silent until escalated by hand. Also confirm: a manual incident is stored as kind check without root_check_id/opened_round_at (no new kind, no migration), and bindings naming a check kind never bind it."
+      "text": "Manual incident during a maintenance window that suppresses alerts (T-233): interim INTERIM_MANUAL_OPEN_PARAMS.whileMuted = notify (step 0 pages at once, later steps wait for the window to end). Alternative label follows the engine and BUSINESS_LOGIC 4.5, but nothing ever lifts the label of an incident without a check, so it stays silent until escalated by hand. Also confirm: a manual incident is stored as kind check without root_check_id/opened_round_at (no new kind, no migration), and bindings naming a check kind never bind it. Review of T-233: a manual incident has a root_service_id, so under the current grouping a failing check of a service that depends on it (same environment) adds an alert to the manual incident instead of opening its own; the manual incident has no check, so it stays open until a person resolves it. Confirm this effect, or exclude manual incidents from being grouping roots."
     }
   ],
   "tasks": [
@@ -8255,16 +8255,16 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "manual creation behaves like an engine opening (shared vectors with the worker)",
         "grouped incidents follow the spec on root resolve",
         "token and action-token tests"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer a2d3e500480d8c1bf: ACCEPT with minors; orchestrator asks before merge: env filter on the release SELECT, comments (rows.test claim, timer 60 s), README notes for the dormant Q-31 deadlock and the manual-root effect, optional lock after authorization, isolation and muted-child tests; drift checks moved to T-240; manual-root effect added to Q-107",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T23:36:18.194Z"
     },
@@ -8414,18 +8414,28 @@
       "id": "T-240",
       "phase": 1,
       "priority": "P2",
-      "title": "Shared incident SQL statements (found during the T-055 review): move changeStatement, eventsStatement, toIncident, notificationsOf, lockIncident, checkState and the outbox insert into one package imported by apps/api and apps/worker, so drift is impossible",
+      "title": "Shared incident SQL statements (found during the T-055 review): move changeStatement, eventsStatement, toIncident, notificationsOf, lockIncident, checkState and the outbox insert into one package imported by apps/api and apps/worker, so drift is impossible; also (T-233 review) IncidentNotifySchema, the insertIncident statement, the policy-of-a-new-incident rules (apps/api/src/modules/incidents/policy.ts vs apps/worker/src/incidents/policy.ts) and the round-param copies in open.test.ts/release.test.ts",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
         "T-055",
         "T-222",
-        "T-219"
+        "T-219",
+        "T-233",
+        "T-245"
       ],
       "owns": [
         "packages/core/src/incidents/sql/**",
         "apps/api/src/modules/incidents/rows.ts",
-        "apps/worker/src/incidents/rows.ts"
+        "apps/worker/src/incidents/rows.ts",
+        "apps/api/src/modules/incidents/policy.ts",
+        "apps/api/src/modules/incidents/policy.test.ts",
+        "apps/api/src/modules/incidents/open.ts",
+        "apps/api/src/modules/incidents/open.test.ts",
+        "apps/api/src/modules/incidents/release.test.ts",
+        "apps/worker/src/incidents/policy.ts",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/notifier/core/payload.ts"
       ],
       "status": "TODO",
       "acceptance": [

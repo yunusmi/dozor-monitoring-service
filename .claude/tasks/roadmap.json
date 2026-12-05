@@ -3189,7 +3189,7 @@
       "owns": [
         "apps/web/src/features/imports/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "found, mapped, skipped shown before applying"
       ],

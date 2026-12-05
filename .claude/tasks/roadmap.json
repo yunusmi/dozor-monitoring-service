@@ -593,12 +593,22 @@
     {
       "id": "Q-108",
       "status": "open",
-      "text": "Public status page parameters chosen by T-090 (each one constant in apps/api/src/modules/public): only production environments count; public incident titles are the affected component names, not the internal title; day thresholds below 99.9 % degraded, below 99 % partial outage, below 95 % major outage; maintenance shown 14 days ahead; warning = partial outage, critical = major outage (Q-33); subscribe limits 20 POSTs/hour per address and 3 subscriptions/hour per email; confirm link valid 7 days; only email and RSS subscriptions for now; badge text in English. New env variables STATUS_LINK_KEYS and STATUS_PUBLIC_URL (operator, Q-24). Confirm or change."
+      "text": "Public status page parameters chosen by T-090 (each one constant in apps/api/src/modules/public): only production environments count; public incident titles are the affected component names, not the internal title; day thresholds below 99.9 % degraded, below 99 % partial outage, below 95 % major outage; maintenance shown 14 days ahead; warning = partial outage, critical = major outage (Q-33); subscribe limits 20 POSTs/hour per address and 3 subscriptions/hour per email; confirm link valid 7 days; only email and RSS subscriptions for now; badge text in English. New env variables STATUS_LINK_KEYS and STATUS_PUBLIC_URL (operator, Q-24). Confirm or change. Review of T-090: (a) maintenance windows have no environment, so any window touching a page service is published with its internal title and message and turns the component to maintenance even for a staging-only job; publish verbatim, or hide text like incident titles? (b) subscribe POSTs are CORS * so a site can spread them over its visitors; the remaining bound is 3 confirmation mails/hour per email per process (about 72/day/victim/process) and the per-IP 20/hour is shared with confirm/unsubscribe. Acceptable for now?"
     },
     {
       "id": "Q-109",
       "status": "open",
       "text": "Shift swaps (T-060 review): creating and accepting a swap needs schedules.manage (engineer of every environment). A viewer, or an engineer limited to some environments, can be in a rotation and be asked for a swap, but can never accept it, and cannot ask for one although the mobile M6 screen offers \"обмен сменой\". Should every person in a rotation be allowed to ask for and accept swaps of their own shifts, or should create refuse when the recipient cannot accept?"
+    },
+    {
+      "id": "Q-110",
+      "status": "open",
+      "text": "Invite preview (T-250, GET /invites/{token}, screen A5): (a) show the invited email in full or masked (a***@example.com)? Interim full, because A5 puts it into the read-only username field and checks the password against it, and whoever holds the link can accept anyway. (b) The A5 mockup shows \"16 сервисов · 6 участников\"; the preview leaves member and service counts out to keep the data minimal (the web hides the line). Show them to an anonymous link holder or not?"
+    },
+    {
+      "id": "Q-111",
+      "status": "open",
+      "text": "Agent connections per API process (T-266): to keep agent traffic under about a quarter of the heap, a process accepts at most heap / 8 MiB agent connections (256 for a 2 GiB heap, 512 for 4 GiB); agents above the cap are refused with HTTP 503 and retry with backoff, and an agent refused by every process is eventually judged offline (an agent-offline incident for the tenant). Size the fleet: how many agents per process and how many API processes, and should refusals page operators?"
     }
   ],
   "tasks": [
@@ -3237,9 +3247,9 @@
         "CORS policy for the public status API so a status widget can be embedded in a customer app (T-093 review m6)"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer a38ca357f421a1c97: CHANGES_REQUESTED - (1) RSS edge skips the per-address in-flight cap and the snapshot cache does not merge parallel misses (pool exhaustion); (2) no integration test of the production-only filter and leak paths with real rows; (3) useLeaveGuard move filed as T-276; minors: surrogate-pair slicing 500, slug rename (T-270), maintenance text and mail bombing (Q-108), stale domain claim (T-277), test hygiene",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T23:36:23.606Z"
     },
@@ -7328,7 +7338,7 @@
         "apps/api/src/modules/checks/README.md",
         "apps/api/src/modules/checks/checks.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no pooled connection or row lock is held while a probe runs",
         "a slow target cannot exhaust the pool",
@@ -7946,15 +7956,17 @@
         "apps/worker/src/incidents/store.ts",
         "apps/worker/src/incidents/rounds.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "profile statements per result (count round trips, EXPLAIN the hot ones)",
         "reduce them (batch the round reads, combine lock+exists+insert, prepared statements) without weakening one transaction per result or the lock order",
         "the T-194 load test meets the 10 s bound for 500 checks on the dev stand or the report explains the remaining gap with numbers",
         "no change to verdicts (all engine integration tests green)"
       ],
-      "evidence": [],
-      "review": "round 1: decision context repeats ctx per open incident (O(open x ctx) JSON per round; use a part discriminator); dead store methods; check row age comment; storeResultOnce failure not marked engine.failed; fedOf non-empty test; evidence of full worker integration",
+      "evidence": [
+        "merge 53a8a8b; worker unit 406/406, tsc 0, eslint 0, check-diff OK 4 files; full worker integration on a fresh slot t222c 86/88 with scheduler and notifier two-instance tests failing under load and passing alone (9/9); sweep 8/8 and writer.statements green; load test 500 openings 68.6 s vs 96 s on main (Q-105 open)"
+      ],
+      "review": "reviewer a11cd06b6c5c92142: round 1 CHANGES_REQUESTED (context rows repeated, dead code, comments, engine.failed, test gaps), round 2 ACCEPT; minors in T-267; after the merge of main the removed admins/insertIncident were restored for sweep.ts (T-216)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -8210,14 +8222,16 @@
       "owns": [
         "apps/api/src/modules/auth/security.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "root cause stated with evidence (logs or a reproduction under a small pool)",
         "if a real race, a task for the fix",
         "if load, the test asserts the documented behaviour (401 or 503 with Retry-After) deterministically"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge 0643c88; api unit green, tsc only the known services/copy.ts(131) from main, eslint 0, auth security.integration 17/17 on dozor_t9231/t9232, check-diff OK 1 file"
+      ],
+      "review": "independent review: ACCEPT; test minors (retry-after null pin, tight pool close on startAuthApi throw) moved to T-282",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -8275,9 +8289,9 @@
         "token and action-token tests"
       ],
       "evidence": [],
-      "review": "reviewer a2d3e500480d8c1bf: ACCEPT with minors; orchestrator asks before merge: env filter on the release SELECT, comments (rows.test claim, timer 60 s), README notes for the dormant Q-31 deadlock and the manual-root effect, optional lock after authorization, isolation and muted-child tests; drift checks moved to T-240; manual-root effect added to Q-107",
+      "review": "fix verification a2d3e500480d8c1bf: optional lock move lets a manual incident open in an environment archived meanwhile; revert to lock-first plus regression test; worker race filed as T-279",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T23:36:18.194Z"
     },
@@ -8508,9 +8522,13 @@
         "apps/api/src/modules/agents/incidents.ts",
         "apps/worker/src/agents/params.ts",
         "apps/worker/src/agents/offline.ts",
-        "apps/agent/src/connection/timings.test.ts"
+        "apps/agent/src/connection/timings.test.ts",
+        "apps/worker/src/agents/offline.test.ts",
+        "apps/worker/src/agents/sweep.ts",
+        "apps/api/src/modules/agents/params.ts",
+        "apps/api/src/modules/agents/results.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one definition imported by both",
         "no behaviour change",
@@ -8749,7 +8767,8 @@
       "owns": [
         "packages/contracts/src/orgs/**",
         "packages/contracts/src/endpoint-table.ts",
-        "apps/api/src/modules/orgs/**"
+        "apps/api/src/modules/orgs/**",
+        "packages/contracts/src/contract.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -8759,9 +8778,9 @@
         "web A5 works against it"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer a14da4f4c01c0c507: CHANGES_REQUESTED - (1) GET preview lets any web page lock a visitor's address out of invites via cross-site requests counted as refused tries; minors: Referrer-Policy on the JSON answer does nothing (web part to T-280), archived-only env scope shows [] (T-280), preview transaction not read-only, already-member note",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T00:10:02.865Z"
     },
@@ -9205,19 +9224,20 @@
         "apps/api/src/modules/agents/registry.ts",
         "apps/api/src/modules/agents/session.ts",
         "apps/api/src/modules/agents/session.test.ts",
-        "apps/api/src/modules/agents/README.md"
+        "apps/api/src/modules/agents/README.md",
+        "apps/api/src/modules/agents/gateway.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
-        "a session joining or leaving during overload re-evaluates the share for all sessions",
+        "the share is fixed by the connection cap (share = max(64 KiB, resumeBytes / maxConnections)), so joins and leaves cannot raise the bound (replaces: re-evaluate on join/leave)",
         "connection cap per process with a 1013/close answer and a test",
         "comments and README state the real bound",
         "test of joins during overload"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer ae31d772bd50bdf23: CHANGES_REQUESTED - bound with share from the live count is about 1.4-1.7 GiB counted on a 2 GiB heap; adopt fixed share resumeBytes/cap with cap = heap/8 MiB (bound heap/4); refuse above the cap in verifyClient (503) before reading frames; aggregate refusal logs; document closed-session bytes; tests; capacity to Q-111",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T00:37:50.221Z"
     },
@@ -9328,7 +9348,8 @@
       "acceptance": [
         "reversible migration",
         "old unsubscribe links survive key rotation",
-        "tests"
+        "tests",
+        "from the T-090 review: confirm/unsubscribe links survive a slug rename (sign the org id, look the page up by org and page id)"
       ],
       "evidence": [],
       "review": null,
@@ -9470,6 +9491,198 @@
         "worker policy copy test with a concurrent PATCH",
         "one adminsInstead",
         "api and worker tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-276",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Shared leave guard (found during the T-090 review): useLeaveGuard moves from apps/web/src/features/alerting to apps/web/src/app/public (T-064 has merged); the alerting pages import it from there",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/alerting/**",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/app/public/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one useLeaveGuard in app/public used by alerting",
+        "no behaviour change",
+        "alerting tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-277",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Periodic re-verification of confirmed domains (found during the T-090 review): a company that lost a domain keeps the unique verified claim forever and the new owner gets 409; re-probe verified domains periodically and release a claim whose TXT proof is gone",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-202"
+      ],
+      "owns": [
+        "apps/worker/src/domains/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a verified domain whose proof disappeared for a grace period is released",
+        "the new owner can verify",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-278",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker integration test isolation (found during T-222): escalation.integration.ts leaves a triggered, due incident with an invalid policy in the slot, and the worker's escalation timer in worker.integration.ts (T-210) then reports escalation.invalid for it when both files run in one slot; also under machine load: scheduler.integration \"two instances claiming at the same time publish every slot exactly once\", notifier.integration \"two instances and every message published twice\" and sweep.integration \"walks every page in one tick\" failed once in a full run and passed alone",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/worker/src/escalation/escalation.integration.ts",
+        "apps/worker/src/integration/worker.integration.ts",
+        "apps/worker/src/integration/scheduler.integration.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts",
+        "apps/worker/src/agents/sweep.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the full worker integration suite passes in one slot in any file order",
+        "each file cleans up or scopes to its own company"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-279",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker engine opening races an environment archive (found during the T-233 review): the engine checks envPlace (engine.ts:275) before insertIncident takes the company lock, so an opening can land in an environment archived meanwhile; re-check the place under the company lock",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-222"
+      ],
+      "owns": [
+        "apps/worker/src/incidents/engine.ts",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/integration/incidents.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an opening that waited for an archive's company lock opens nothing in the archived environment",
+        "integration test with a side transaction"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-280",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web A5 invite screen follow-ups (found during the T-250 review): Referrer-Policy no-referrer on the A5 page so the token in its address never leaks as a referrer; show inviter_name; handle env_scope [] (an invite limited to archived environments) instead of reading it as no access",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-250"
+      ],
+      "owns": [
+        "apps/web/src/features/auth/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the A5 page sets a no-referrer policy (meta or host header documented)",
+        "inviter shown when present",
+        "[] env_scope has its own text",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-281",
+      "phase": 1,
+      "priority": "P2",
+      "title": "One in-flight limiter per process for RSS and pipeline routes (found during T-090): the foundation's InFlightLimiter instance is created in createRootModule and not exposed, so the public RSS edge uses its own instance and an address gets 16 RSS plus 16 pipeline requests in flight; expose the instance to modules and use it in the RSS edge",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090"
+      ],
+      "owns": [
+        "apps/api/src/app/**",
+        "apps/api/src/modules/public/edge.ts",
+        "apps/api/src/modules/public/module.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "RSS and pipeline requests of one anonymous address share one cap",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-282",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Refresh race loser needs a second connection (found during T-231): POST /auth/refresh is a public route whose scopes.user stays open until the end of the request, and the reused-token branch calls attempts.endSession on a second connection; losers stall to the 30 s scope timeout and answer 503/500 instead of 401",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-231"
+      ],
+      "owns": [
+        "apps/api/src/modules/auth/auth.controller.ts",
+        "apps/api/src/modules/auth/attempts.ts",
+        "apps/api/src/modules/auth/sessions.ts",
+        "apps/api/src/modules/auth/security.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the loser ends the session through the connection the request already holds (no second acquire while one is held)",
+        "the 2-racer 30 s stall traced with pg_locks/pg_stat_activity and explained",
+        "a test with more racers than the pool (e.g. 12 on pool 8, and the pool-1 loser) gives exactly one 200 and all others 401 token_invalid",
+        "optional: Retry-After on 503 unavailable and lock timeouts mapped to 503 consistently",
+        "from the T-231 review: the pool-1 test drops (or marks as a pin) its retry-after null assertion, and closes the tight pool even when startAuthApi throws"
       ],
       "evidence": [],
       "review": null,

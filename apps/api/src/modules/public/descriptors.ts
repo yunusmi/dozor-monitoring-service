@@ -3,9 +3,10 @@
 // served with the same handlers (the contract's ids for `/public/v1`, ids with the suffix `.api` for the other one).
 // TODO-contracts (move to packages/contracts/src/public):
 //  - confirm and unsubscribe of an email subscription (double opt-in), below;
-//  - RSS: ResponseContentType has no `application/rss+xml`, so the feed is served by a middleware (rss.ts), not by a descriptor.
+//  - RSS: ResponseContentType has no `application/rss+xml`, so the feed is served by a middleware (rss.ts), not by a descriptor;
+//  - the page of a custom domain (T-294), below.
 import { z } from 'zod';
-import { type Endpoint, NONE, PUBLIC, defineEndpoint, text } from '@dozor/contracts/common';
+import { type Endpoint, NONE, PUBLIC, Slug, defineEndpoint, text } from '@dozor/contracts/common';
 import { PageParams, publicBadge, publicComponents, publicIncidents, publicStatus, publicSubscribe } from '@dozor/contracts/public';
 
 /** Q-68 (open): the prefixes the public API answers under. */
@@ -47,7 +48,28 @@ const publicUnsubscribe = defineEndpoint({
   summary: 'Stop an email subscription (the link of every mail)',
 });
 
-const BASE = { status: publicStatus, components: publicComponents, incidents: publicIncidents, badge: publicBadge, subscribe: publicSubscribe, confirm: publicConfirm, unsubscribe: publicUnsubscribe };
+/** `{host}` of the domain look-up: a Host value as a browser sent it (a name of 253 letters, a final dot, a port); domains.ts reads it. */
+export const DomainParams = z.strictObject({ host: text(260, 1) });
+export const DomainAnswer = z.object({ page: Slug });
+
+/**
+ * The page a verified custom domain shows (apps/status routes a request by its Host). Unknown, unverified and malformed names are the
+ * same 404. The path shares `/{page}/...` with the page routes: a host always has a dot, so of the page routes only `badge.svg` and
+ * `feed.rss` of a page named `domains` could look alike; those stay the page's (the RSS edge answers first, and the controller binds
+ * this route after the page routes).
+ */
+const publicDomain = defineEndpoint({
+  ...NONE,
+  id: 'public.domain',
+  method: 'GET',
+  path: '/public/v1/domains/{host}',
+  auth: PUBLIC,
+  params: DomainParams,
+  response: DomainAnswer,
+  summary: 'The page of a verified custom domain',
+});
+
+const BASE = { status: publicStatus, components: publicComponents, incidents: publicIncidents, badge: publicBadge, subscribe: publicSubscribe, confirm: publicConfirm, unsubscribe: publicUnsubscribe, domain: publicDomain };
 type Base = typeof BASE;
 
 /** The same endpoint under another prefix (its id gets a suffix, so both can be bound). */
@@ -67,5 +89,6 @@ export function publicSet(prefix: PublicPrefix): PublicSet {
     subscribe: under(BASE.subscribe, prefix),
     confirm: under(BASE.confirm, prefix),
     unsubscribe: under(BASE.unsubscribe, prefix),
+    domain: under(BASE.domain, prefix),
   };
 }

@@ -8977,7 +8977,7 @@
         "apps/web/src/features/team/**",
         "apps/web/src/features/auth/fake.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "create/resend/re-invite of the same address within 60 s shows a localized rate-limit message with the wait time (ru + en keys) instead of a generic error",
         "component test with a 429 + Retry-After answer",

@@ -10063,9 +10063,10 @@
         "apps/api/src/modules/status/status.controller.ts",
         "apps/api/src/modules/status/status.integration.ts",
         "apps/api/src/modules/status/README.md",
-        "apps/api/src/modules/status/domain.ts"
+        "apps/api/src/modules/status/domain.ts",
+        "apps/api/src/modules/status/module.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no DNS look-up while a transaction or row lock is held",
         "cooldown and gate semantics unchanged",
@@ -10076,7 +10077,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T03:18:58.401Z"
     },

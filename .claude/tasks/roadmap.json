@@ -8544,7 +8544,7 @@
         "apps/worker/src/integration/worker.integration.ts",
         "apps/worker/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "sweep started with the scheduler",
         "close() stops it before the DB closes",

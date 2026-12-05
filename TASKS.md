@@ -170,7 +170,7 @@
 | T-255 | Tenant scope costs fewer round trips (found during T-222): the database scope sends BEGIN+context in one round trip, verify with COMMIT, DISCARD ALL without waiting; about 3 of 8-11 round trips per e… | backend | T-222 | ⬜ TODO |  |  |
 | T-256 | Index for resolved check incidents (found during T-222): CREATE INDEX incidents_check_resolved_idx ON incidents (org_id, root_check_id, env_id, closed_round_at) WHERE kind = 'check' AND status = 'res… | backend | T-222 | 🟡 IN_PROGRESS |  |  |
 | T-257 | Catalog dump covers enum labels, sequences, function attributes, comments, domains and Timescale policies (found during the T-223 review): dumpCatalog in packages/database misses them, so a migration… | backend | T-223 | ⬜ TODO |  |  |
-| T-258 | Invite mail limits follow-ups (found during T-158 review): cooldown keyed by company+address so one company cannot block or reveal another's invites, plus a cross-company per-address cap; do not burn… | backend | T-158, T-250 | 🔍 IN_REVIEW |  |  |
+| T-258 | Invite mail limits follow-ups (found during T-158 review): cooldown keyed by company+address so one company cannot block or reveal another's invites, plus a cross-company per-address cap; do not burn… | backend | T-158, T-250 | 🟡 IN_PROGRESS |  |  |
 | T-259 | Web team screen: show the invite 429 rate_limited answer with Retry-After (found during T-158 review) | frontend | T-158 | ⚙️ CONFIGURED | merge e4fc230; web vitest features/team+auth 233/233, web tsc 0 (fixes main red at auth/fake.ts(207)), eslint 0, check-diff OK 6 files |  |
 | T-260 | Notifier oncall_swap source (found during T-060): the worker notifier reads outbox rows {v:1, source:'oncall_swap', event:'oncall.swap.requested'\|'oncall.swap.accepted', userId, requestId, scheduleI… | backend | T-060, T-245 | ⬜ TODO |  |  |
 | T-261 | On-call contracts gaps (found during T-060): move the TODO descriptors of apps/api/src/modules/oncall/descriptors.ts into packages/contracts (timeline warnings, overrides list, vacations, layers.upda… | backend | T-060, T-158 | ⬜ TODO |  |  |
@@ -202,6 +202,7 @@
 | T-287 | Worker realtime events through the outbox (found during T-246): outbox kind 'realtime' (migration on outbox_kind_check), the worker outbox relay publishes it to the dozor.realtime exchange (routing k… | backend | T-246, T-221 | ⬜ TODO |  |  |
 | T-288 | Web uses the T-232 incident fields (found during T-232): escalate sends {expect_level: incident.escalation_level}; the incident page uses has_postmortem instead of GET /postmortem per view (T-237's u… | frontend | T-232 | ⬜ TODO |  |  |
 | T-289 | Mobile apps use the T-232 incident fields (found during T-232): iOS Core/Models/Incidents.swift, FakeDozorSource, Watch models, widgets bridge and Android IncidentModels/IncidentDomain decode escalat… | mobile | T-232 | ⬜ TODO |  |  |
+| T-290 | Endpoint-table fingerprint of optional bodies (found during the T-232 review): table-row.ts treats an optional request body as empty (escalate reads b-), so a later change to EscalateRequest is invis… | backend | T-232 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

@@ -9027,7 +9027,7 @@
       "owns": [
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "company A's invite does not 429 company B's invite to the same address within the cooldown, and the 429 does not reveal another company's invite",
         "a looser per-address cap across companies (interim number, recorded under Q-104)",
@@ -9037,9 +9037,9 @@
         "from the T-250 review: orgs README says a header-less script behind the same NAT or IPv6 /64 can use up that key's preview/accept budget for 15 minutes (accepted limit as in T-158), and that browsers without Sec-Fetch-Site (Safari before 16.4) still get cross-site image loads counted; note for T-024/Q-10 that a web app and API on different origins would 403 every preview and accept"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer acc46a607e884227e round 1 CHANGES_REQUESTED: one company can fill the cross-company per-address cap alone (blocks every other company for 24 h and reveals letters; Retry-After exact); misindented line; vacuous org-id assertion; constructor default perAddress Infinity; README refund wording",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T02:17:46.467Z"
     },
@@ -9923,7 +9923,8 @@
         "one press pages at most one level (stale level answers 200, the page shows the current level)",
         "no postmortem GET on the incident page",
         "manual incidents labelled (RU/EN keys)",
-        "tests"
+        "tests",
+        "from the T-232 review: the fake escalate raises escalation_level, the escalated sample incident has a level above 0, the fake postmortem save sets has_postmortem"
       ],
       "evidence": [],
       "review": null,
@@ -9955,6 +9956,34 @@
         "models decode the new fields",
         "escalate sends expect_level",
         "fakes and tests updated (compile check on a Mac is the owner's manual step)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-290",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Endpoint-table fingerprint of optional bodies (found during the T-232 review): table-row.ts treats an optional request body as empty (escalate reads b-), so a later change to EscalateRequest is invisible to the reviewed table; unwrap optional and fingerprint the inner schema",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-232"
+      ],
+      "owns": [
+        "packages/contracts/src/table-row.ts",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an optional body is fingerprinted by its inner schema",
+        "the escalate row updated",
+        "a test that changing an optional body changes the row"
       ],
       "evidence": [],
       "review": null,

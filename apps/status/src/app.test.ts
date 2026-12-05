@@ -1,0 +1,421 @@
+// The built server against a stub public API: rendered states, no-JS forms, the subscription page that never acts on GET.
+// The app is built with its own astro.config.mjs (server output, @astrojs/node standalone) into node_modules (so its bare imports resolve),
+// started as a child process, and driven with plain HTTP like a browser without JavaScript.
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { components, ID, PAST_INCIDENT, status } from './test/fixtures';
+
+const root = join(import.meta.dirname, '..');
+/** The server's read cache time in this suite (DOZOR_TEST_READ_TTL_MS), so tests can wait past it. */
+const TTL_MS = 1_000;
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+let outDir = '';
+let api: Server;
+let app: ChildProcess | null = null;
+let base = '';
+const posts: { url: string; body: unknown; forwarded: string | undefined }[] = [];
+const gets: { url: string; forwarded: string | undefined }[] = [];
+let answer: { status: number; body: unknown } = { status: 202, body: { accepted: true } };
+/** The "flaky" page answers 503 while this is set (after one good read). */
+let flakyDown = false;
+
+type Kind = 'operational' | 'outage' | 'maintenance' | 'error' | 'hostile' | 'flaky' | 'nocomp';
+const PAGES: Record<string, Kind> = {
+  'all-good': 'operational',
+  acme: 'outage',
+  works: 'maintenance',
+  broken: 'error',
+  hostile: 'hostile',
+  flaky: 'flaky',
+  nocomp: 'nocomp',
+};
+
+/** Customer text is data: it must come out escaped. */
+const EVIL = '<script>alert(1)</script> & "Co"';
+
+function json(res: ServerResponse, statusCode: number, body: unknown): void {
+  res.writeHead(statusCode, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+async function readBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  return JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null');
+}
+
+function stubApi(): Server {
+  return createServer((req, res) => {
+    void (async () => {
+      const match = /^\/public\/v1\/([^/]+)\/(.+)$/.exec(req.url ?? '');
+      const kind = match === null ? undefined : PAGES[match[1]!];
+      const forwarded = req.headers['x-forwarded-for'] as string | undefined;
+      if (req.method === 'POST') {
+        posts.push({ url: req.url ?? '', body: await readBody(req), forwarded });
+        if (kind === undefined) return json(res, 404, { error: { code: 'not_found', message: 'no such status page' } });
+        return json(res, answer.status, answer.body);
+      }
+      gets.push({ url: req.url ?? '', forwarded });
+      if (match === null || kind === undefined) return json(res, 404, { error: { code: 'not_found', message: 'no such status page' } });
+      if (kind === 'error' || (kind === 'flaky' && flakyDown)) return json(res, 503, { error: { code: 'unavailable', message: 'boom' } });
+      const now = new Date();
+      const what = match[2];
+      if (kind === 'hostile') {
+        const incident = { ...status('outage', now).incidents[0]!, title: EVIL, updates: [{ state: 'identified', message: EVIL, at: now.toISOString() }] };
+        if (what === 'status') return json(res, 200, { state: 'major_outage', incidents: [incident], maintenance: [] });
+        if (what === 'components') return json(res, 200, components(now, false).map((c) => ({ ...c, name: EVIL })));
+        if (what === 'incidents') return json(res, 200, [{ ...PAST_INCIDENT, title: EVIL }]);
+      }
+      if (kind === 'nocomp' && what === 'components') return json(res, 500, { error: { code: 'internal', message: 'boom' } });
+      const shown = kind === 'outage' || kind === 'maintenance' ? kind : 'operational';
+      if (what === 'status') return json(res, 200, status(shown, now));
+      if (what === 'components') return json(res, 200, components(now, kind === 'outage'));
+      if (what === 'incidents') return json(res, 200, kind === 'outage' ? [PAST_INCIDENT, status('outage', now).incidents[0]] : []);
+      if (what === 'feed.rss') {
+        res.writeHead(200, { 'content-type': 'application/rss+xml; charset=utf-8' });
+        return res.end('<?xml version="1.0"?><rss version="2.0"><channel><title>acme</title></channel></rss>');
+      }
+      return json(res, 404, { error: { code: 'not_found', message: 'no route' } });
+    })();
+  });
+}
+
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
+
+async function waitFor(url: string): Promise<void> {
+  const until = Date.now() + 30_000;
+  for (;;) {
+    try {
+      await fetch(url);
+      return;
+    } catch (error) {
+      if (Date.now() > until) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
+}
+
+const get = (path: string): Promise<Response> => fetch(`${base}${path}`, { redirect: 'manual' });
+const post = (path: string, fields: [string, string][]): Promise<Response> =>
+  fetch(`${base}${path}`, {
+    method: 'POST',
+    redirect: 'manual',
+    // what a browser sends with a same-origin form (Astro refuses cross-site form posts)
+    headers: { 'content-type': 'application/x-www-form-urlencoded', origin: base, 'sec-fetch-site': 'same-origin' },
+    body: new URLSearchParams(fields).toString(),
+  });
+
+beforeAll(async () => {
+  api = stubApi();
+  await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve));
+  const apiUrl = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+
+  const { build } = await import('astro');
+  outDir = mkdtempSync(join(root, 'node_modules', '.status-test-'));
+  await build({ root, outDir, logLevel: 'error' });
+
+  const port = await freePort();
+  base = `http://127.0.0.1:${port}`;
+  app = spawn(process.execPath, [join(outDir, 'server', 'entry.mjs')], {
+    env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), STATUS_API_URL: apiUrl, STATUS_PUBLIC_URL: 'https://status.example.com', DOZOR_TEST_READ_TTL_MS: String(TTL_MS) },
+    stdio: 'ignore',
+  });
+  await waitFor(`${base}/`);
+}, 240_000);
+
+afterAll(async () => {
+  app?.kill();
+  await new Promise<void>((resolve) => (api ? api.close(() => resolve()) : resolve()));
+  if (outDir !== '') rmSync(outDir, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  posts.length = 0;
+  gets.length = 0;
+  flakyDown = false;
+  answer = { status: 202, body: { accepted: true } };
+});
+
+describe('C1 status page', () => {
+  it('operational: quiet line, components with 90 bars, empty history, footer, no script', async () => {
+    const res = await get('/all-good');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('public, max-age=30');
+    expect(res.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const html = await res.text();
+    expect(html).toContain('<html lang="ru"');
+    expect(html).not.toContain('data-theme="light"');
+    expect(html).toContain('data-state="operational"');
+    expect(html).toContain('Все системы работают');
+    expect(html).not.toContain('sp-banner-incident');
+    expect(html.match(/data-kind="/g)).toHaveLength(3 * 90);
+    expect(html).toContain('Прошлых инцидентов нет.');
+    expect(html).toContain('Работает на Dozor');
+    expect(html).toContain('href="/all-good/subscribe"');
+    expect(html).not.toMatch(/<script/i);
+  });
+
+  it('outage: accent banner with the latest update, problem states, past incidents with updates', async () => {
+    const html = await (await get('/acme')).text();
+    expect(html).toContain('data-state="incident"');
+    expect(html).toContain('Частичный сбой: Оплата картой');
+    expect(html).toContain('03:14 — Мы нашли причину: недоступна основная база платежей.');
+    expect(html).toContain('data-component-state="partial_outage"');
+    expect(html).toMatch(/sp-tone-problem[^>]*>Частичный сбой</);
+    expect(html).toContain('data-kind="down"');
+    expect(html).toContain('99,71%');
+    expect(html).toContain('Прошлые инциденты');
+    expect(html).toContain('18 нояб · 42 мин · решено');
+    expect(html).toContain('<details>');
+  });
+
+  it('maintenance: a quiet banner, and upcoming work listed', async () => {
+    const html = await (await get('/works')).text();
+    expect(html).toContain('data-state="maintenance"');
+    expect(html).toContain('Плановые работы: Обновление API-шлюза');
+    expect(html).not.toContain('sp-banner-incident');
+    expect(html).toContain('Запланированные работы');
+    expect(html).toContain('Перенос базы');
+  });
+
+  it('English (EN5 tone) and the light theme come from the URL and survive in links', async () => {
+    const html = await (await get('/acme?lang=en&theme=light')).text();
+    expect(html).toContain('<html lang="en" data-theme="light"');
+    expect(html).toContain('Partial outage: Оплата картой');
+    expect(html).toContain('Powered by Dozor');
+    expect(html).toContain('Past incidents');
+    expect(html).toContain('href="/acme/subscribe?lang=en&amp;theme=light"');
+    expect(html).toContain('href="/acme?theme=light"'); // to Russian
+    expect(html).toContain('href="/acme?lang=en"'); // to dark
+  });
+
+  it('unknown page is 404, an API failure is 503 with a retry link, a bad slug never reaches the API', async () => {
+    const missing = await get('/nobody-here');
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get('cache-control')).toBe('public, max-age=30');
+    expect(await missing.text()).toContain('Такой статус-страницы нет');
+    const broken = await get('/broken');
+    expect(broken.status).toBe(503);
+    expect(broken.headers.get('cache-control')).toBe('no-store');
+    expect(await broken.text()).toContain('Статус временно недоступен');
+    gets.length = 0;
+    expect((await get('/A_B')).status).toBe(404);
+    expect((await get('/..%2Fadmin')).status).toBe(404);
+    expect((await get('/')).status).toBe(404);
+    expect(gets).toEqual([]);
+  });
+
+  it('an unknown slug costs one API read: status first, then the cached 404', async () => {
+    await sleep(TTL_MS + 100);
+    gets.length = 0;
+    for (let i = 0; i < 5; i++) expect((await get('/random-slug-1')).status).toBe(404);
+    // status first: a made-up name costs one API read in all, components and incidents are never asked
+    expect(gets.map((g) => g.url)).toEqual(['/public/v1/random-slug-1/status']);
+  });
+
+  it('reads pass the visitor address as X-Forwarded-For', async () => {
+    await sleep(TTL_MS + 100);
+    gets.length = 0;
+    await get('/all-good');
+    expect(gets.length).toBeGreaterThan(0);
+    for (const g of gets) expect(g.forwarded).toMatch(/127\.0\.0\.1$/);
+  });
+
+  it('when the API fails after a good read, the last snapshot is served with "data may be delayed" and a short cache', async () => {
+    expect((await get('/flaky')).status).toBe(200);
+    flakyDown = true;
+    await sleep(TTL_MS + 100);
+    const res = await get('/flaky');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('public, max-age=5');
+    const html = await res.text();
+    expect(html).toContain('data-stale');
+    expect(html).toContain('Данные могут запаздывать');
+    expect(html).toContain('Все системы работают');
+    expect((await get('/all-good')).headers.get('cache-control')).toBe('public, max-age=30');
+    expect(await (await get('/all-good')).text()).not.toContain('data-stale');
+  });
+
+  it('a partial page (components failed) says so and is cached for 5 s only', async () => {
+    const res = await get('/nocomp');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('public, max-age=5');
+    expect(await res.text()).toContain('Не удалось загрузить компоненты');
+  });
+
+  it('customer text from the API is escaped, never markup', async () => {
+    const html = await (await get('/hostile')).text();
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;Co&quot;');
+    expect(html).toMatch(/Серьёзный сбой: &lt;script&gt;/);
+    expect(html).not.toMatch(/<script/i);
+  });
+
+  it('sends the security headers', async () => {
+    const res = await get('/all-good');
+    const csp = res.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("form-action 'self'");
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  it('serves the RSS feed from its own origin', async () => {
+    const res = await get('/acme/feed.rss');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('application/rss+xml');
+    expect(await res.text()).toContain('<rss version="2.0">');
+  });
+});
+
+describe('Q1 subscribe without JavaScript', () => {
+  it('GET shows a plain POST form with the email field and every component checked', async () => {
+    const html = await (await get('/acme/subscribe')).text();
+    expect(html).toMatch(/<form[^>]*method="post"[^>]*action="\/acme\/subscribe"/);
+    expect(html).toMatch(/<input[^>]*name="email"[^>]*type="email"/);
+    expect(html.match(/name="component"[^>]*checked/g)).toHaveLength(3);
+    expect(html).toContain('Узнавать о сбоях первым');
+    expect(html).toContain('Отписаться можно по ссылке в любом письме');
+    expect(posts).toEqual([]);
+  });
+
+  it('a valid POST asks the API for the opt-in mail and redirects (303) to the "check your inbox" page', async () => {
+    const res = await post('/acme/subscribe?lang=en', [['email', 'ops@club-arena.ru'], ['component', ID.payments], ['component', ID.api]]);
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('/acme/subscribe?sent=1&lang=en');
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.url).toBe('/public/v1/acme/subscribe');
+    expect(posts[0]?.body).toEqual({ type: 'email', value: 'ops@club-arena.ru', component_ids: [ID.payments, ID.api] });
+    expect(posts[0]?.forwarded).toBeTruthy();
+    const sent = await (await get('/acme/subscribe?sent=1&lang=en')).text();
+    expect(sent).toContain('Check your inbox');
+  });
+
+  it('an invalid form is shown again with the error and the typed value, without calling the API', async () => {
+    const res = await post('/acme/subscribe', [['email', 'ops@'], ['component', ID.api]]);
+    expect(res.status).toBe(400);
+    const html = await res.text();
+    expect(html).toContain('aria-invalid="true"');
+    expect(html).toContain('value="ops@"');
+    expect(html).toContain('Проверьте адрес');
+    expect(html.match(/name="component"[^>]*checked/g)).toHaveLength(1);
+    expect(posts).toEqual([]);
+  });
+
+  it('an API refusal is explained (rate limit)', async () => {
+    answer = { status: 429, body: { error: { code: 'rate_limited', message: 'slow down' } } };
+    const res = await post('/acme/subscribe', [['email', 'ops@club-arena.ru'], ['component', ID.api]]);
+    expect(res.status).toBe(429);
+    expect(await res.text()).toContain('Слишком много попыток');
+  });
+
+  it('when the component list cannot be read, the posted ids go to the API as they are; none posted is a 503, never []', async () => {
+    const form = await get('/nocomp/subscribe');
+    expect(form.headers.get('cache-control')).toBe('no-store');
+    expect(await form.text()).toContain('Список компонентов сейчас недоступен');
+    const res = await post('/nocomp/subscribe', [['email', 'ops@club-arena.ru'], ['component', ID.api], ['component', 'not-a-uuid']]);
+    expect(res.status).toBe(303);
+    expect(posts.map((p) => p.body)).toEqual([{ type: 'email', value: 'ops@club-arena.ru', component_ids: [ID.api] }]);
+    posts.length = 0;
+    const none = await post('/nocomp/subscribe', [['email', 'ops@club-arena.ru']]);
+    expect(none.status).toBe(503);
+    expect(await none.text()).toContain('Список компонентов сейчас недоступен');
+    expect(posts).toEqual([]);
+  });
+
+  it('a cross-site form POST is refused (403) and never reaches the API', async () => {
+    const res = await fetch(`${base}/acme/subscribe`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' },
+      body: new URLSearchParams([['email', 'ops@club-arena.ru'], ['component', ID.api]]).toString(),
+    });
+    expect(res.status).toBe(403);
+    expect(posts).toEqual([]);
+  });
+
+  it('a POST to ?sent=1 shows the form result, not "check your inbox"', async () => {
+    const res = await post('/acme/subscribe?sent=1', [['email', 'ops@']]);
+    expect(res.status).toBe(400);
+    const html = await res.text();
+    expect(html).toContain('Проверьте адрес');
+    expect(html).not.toContain('Проверьте почту');
+  });
+
+  it('the RSS tab is a link, not a form', async () => {
+    const html = await (await get('/acme/subscribe?via=rss')).text();
+    expect(html).toContain('value="https://status.example.com/acme/feed.rss"');
+    expect(html).not.toContain('data-form="subscribe"');
+  });
+});
+
+describe('mail links: /<slug>/subscription', () => {
+  it('GET ?confirm= shows a button and does NOT call the API (mail scanners)', async () => {
+    const res = await get('/acme/subscription?confirm=v1.payload.mac');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    const html = await res.text();
+    expect(html).toMatch(/<form[^>]*method="post"[^>]*action="\/acme\/subscription"/);
+    expect(html).toContain('name="token" value="v1.payload.mac"');
+    expect(html).toContain('Подтвердить подписку');
+    expect(posts).toEqual([]);
+  });
+
+  it('GET ?unsubscribe= shows a button and does NOT call the API', async () => {
+    const html = await (await get('/acme/subscription?unsubscribe=v1.payload.mac&lang=en')).text();
+    expect(html).toContain('Unsubscribe from updates?');
+    expect(html).toContain('name="action" value="unsubscribe"');
+    expect(posts).toEqual([]);
+  });
+
+  it('POST of the button confirms / unsubscribes through the API', async () => {
+    answer = { status: 200, body: { confirmed: true } };
+    const confirmed = await post('/acme/subscription', [['action', 'confirm'], ['token', 'v1.payload.mac']]);
+    expect(confirmed.status).toBe(200);
+    expect(await confirmed.text()).toContain('Подписка подтверждена');
+    answer = { status: 200, body: { unsubscribed: true } };
+    const stopped = await post('/acme/subscription?lang=en', [['action', 'unsubscribe'], ['token', 'v1.payload.mac']]);
+    expect(await stopped.text()).toContain('You are unsubscribed');
+    expect(posts.map((p) => [p.url, p.body])).toEqual([
+      ['/public/v1/acme/subscriptions/confirm', { token: 'v1.payload.mac' }],
+      ['/public/v1/acme/subscriptions/unsubscribe', { token: 'v1.payload.mac' }],
+    ]);
+  });
+
+  it('a POST with the token only in the URL is ignored (the token must come from the button form)', async () => {
+    const res = await post('/acme/subscription?confirm=v1.payload.mac', []);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('Ссылка неполная');
+    expect(posts).toEqual([]);
+  });
+
+  it('the mail-link page is not indexed, not cached, not framed and leaks no referrer', async () => {
+    const res = await get('/acme/subscription?unsubscribe=v1.payload.mac');
+    expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+  });
+
+  it('an expired or broken link is explained; a broken one never reaches the API', async () => {
+    answer = { status: 400, body: { error: { code: 'token_expired', message: 'expired' } } };
+    const expired = await post('/acme/subscription', [['action', 'confirm'], ['token', 'v1.old.mac']]);
+    expect(expired.status).toBe(410);
+    expect(await expired.text()).toContain('Срок действия ссылки истёк');
+    posts.length = 0;
+    const broken = await get('/acme/subscription');
+    expect(broken.status).toBe(400);
+    expect(await broken.text()).toContain('Ссылка неполная');
+    expect(posts).toEqual([]);
+  });
+});

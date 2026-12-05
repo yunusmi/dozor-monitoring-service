@@ -1,0 +1,151 @@
+import { checkSubject, type MailMessage, MailerError } from '@dozor/mailer/mailer';
+import { describe, expect, it } from 'vitest';
+import type { TakenRow } from '../core/consumer.ts';
+import { fakeQuery, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
+import { EmailSender, mailOutcome, messageIdOf } from './email.ts';
+
+const ORG = '01890000-0000-7000-8000-000000000001';
+const INCIDENT = '01890000-0000-7000-8000-000000000002';
+const ENV = '01890000-0000-7000-8000-000000000003';
+const CHANNEL = '01890000-0000-7000-8000-0000000000a1';
+const NOW = Date.UTC(2026, 11, 5, 12, 0);
+
+describe('mailOutcome', () => {
+  it('temporary is retried, permanent fails, unknown is never retried, anything else is a retried bug', () => {
+    expect(mailOutcome(new MailerError('timeout', { outcome: 'temporary', stage: 'connect' }))).toEqual({ kind: 'retry', reason: 'mail.timeout' });
+    expect(mailOutcome(new MailerError('rejected', { outcome: 'permanent', stage: 'envelope' }))).toEqual({ kind: 'failed', reason: 'mail.rejected' });
+    expect(mailOutcome(new MailerError('timeout', { outcome: 'unknown', stage: 'data' }))).toEqual({ kind: 'unknown', reason: 'mail.timeout' });
+    expect(mailOutcome(new Error('x'))).toEqual({ kind: 'retry', reason: 'mail_error' });
+  });
+
+  it('the Message-ID of a row is the same for every attempt', () => {
+    expect(messageIdOf('42', 'notify.dozor.example')).toBe('<dozor-42@notify.dozor.example>');
+  });
+});
+
+function setup(options: { addresses: readonly string[]; status?: string; title?: string; fail?: MailerError }) {
+  const { query, statements } = fakeQuery(
+    () => NOW,
+    (sql) => {
+      if (sql.includes('FROM notification_channels')) return [{ id: CHANNEL, type: 'email', enabled: true, config: { addresses: options.addresses } }];
+      if (sql.includes('SELECT timezone FROM orgs')) return [{ timezone: 'Europe/Moscow' }];
+      if (sql.includes('FROM incidents i'))
+        return [
+          {
+            id: INCIDENT,
+            number: 12,
+            title: options.title ?? 'API down',
+            status: options.status ?? 'triggered',
+            severity: 'critical',
+            env_id: ENV,
+            env_name: 'Prod',
+            service_name: 'API',
+            started_at: new Date(NOW),
+            escalation_policy_snapshot: {},
+            escalation_plan_base: 0,
+            escalation_level: 0,
+          },
+        ];
+      return undefined;
+    },
+  );
+  const sent: MailMessage[] = [];
+  const logger = memoryLogger();
+  const sender = new EmailSender({
+    app: fakeTenant(query),
+    logger,
+    messageIdDomain: 'notify.dozor.example',
+    mailer: {
+      send: (message) => {
+        if (options.fail !== undefined) return Promise.reject(options.fail);
+        sent.push(message);
+        return Promise.resolve({ status: 'sent', messageId: message.messageId ?? '', kind: 'notification' });
+      },
+    },
+  });
+  return { sender, sent, statements, logger };
+}
+
+const row = (address: string, cancelOnAck = false, event: 'critical' | 'escalation_invalid' = 'critical'): TakenRow => ({
+  orgId: ORG,
+  id: '77',
+  kind: 'notify',
+  attempts: 0,
+  maxAttempts: 5,
+  createdAtMs: NOW,
+  dueAtMs: null,
+  nowMs: NOW,
+  message: {
+    kind: 'delivery',
+    payload: {
+      v: 1,
+      source: 'delivery',
+      parent: '70',
+      key: `email:${address}`,
+      channel: 'email',
+      event,
+      subject: { type: 'incident', incidentId: INCIDENT, envId: ENV, severity: 'critical', reason: 'opened', audience: 'step0' },
+      target: { type: 'channel', channelId: CHANNEL, address },
+      cancelOnAck,
+    },
+  },
+});
+
+const signal = new AbortController().signal;
+
+describe('EmailSender', () => {
+  it('sends one mail to the one address of the row, with a valid subject and the Message-ID of the row', async () => {
+    const t = setup({ addresses: ['a@example.test', 'b@example.test'] });
+    expect(await t.sender.handle(row('b@example.test'), signal)).toEqual({ kind: 'sent' });
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]?.to).toBe('b@example.test');
+    expect(t.sent[0]?.messageId).toBe('<dozor-77@notify.dozor.example>');
+    expect(checkSubject(t.sent[0]?.subject ?? '')).toBeNull();
+    expect(t.sent[0]?.subject).toContain('#12');
+  });
+
+  it('a broken policy copy page has its built-in text and never reads a tenant template', async () => {
+    const t = setup({ addresses: ['a@example.test'] });
+    expect(await t.sender.handle(row('a@example.test', false, 'escalation_invalid'), signal)).toEqual({ kind: 'sent' });
+    expect(t.sent[0]?.subject).toContain('Копия политики эскалации инцидента #12 повреждена');
+    expect(t.statements.some((s) => s.sql.includes('message_templates'))).toBe(false);
+    // the control: an ordinary event does read the template
+    const control = setup({ addresses: ['a@example.test'] });
+    await control.sender.handle(row('a@example.test'), signal);
+    expect(control.statements.some((s) => s.sql.includes('message_templates'))).toBe(true);
+  });
+
+  it('an address removed from the channel meanwhile gets nothing', async () => {
+    const t = setup({ addresses: ['a@example.test'] });
+    expect(await t.sender.handle(row('b@example.test'), signal)).toEqual({ kind: 'cancelled', reason: 'recipient_gone' });
+    expect(t.sent).toEqual([]);
+  });
+
+  it('a delivery that stops on acknowledgement is cancelled once the incident is acknowledged', async () => {
+    const t = setup({ addresses: ['a@example.test'], status: 'acknowledged' });
+    expect(await t.sender.handle(row('a@example.test', true), signal)).toEqual({ kind: 'cancelled', reason: 'incident_acknowledged' });
+    expect(t.sent).toEqual([]);
+  });
+
+  it('an empty title still gives a valid subject', async () => {
+    const t = setup({ addresses: ['a@example.test'], title: '\u0000\r\n  ' });
+    await t.sender.handle(row('a@example.test'), signal);
+    expect(checkSubject(t.sent[0]?.subject ?? '')).toBeNull();
+  });
+
+  it('a mail result unknown is shown on the incident as a note and is not retried', async () => {
+    const t = setup({ addresses: ['a@example.test'], fail: new MailerError('timeout', { outcome: 'unknown', stage: 'data' }) });
+    expect(await t.sender.handle(row('a@example.test'), signal)).toEqual({ kind: 'unknown', reason: 'mail.timeout' });
+    const note = t.statements.find((s) => s.sql.includes('INSERT INTO incident_events'));
+    expect(note?.values[2]).toBe(INCIDENT);
+    expect(JSON.parse(String(note?.values[3]))).toEqual({ kind: 'delivery_unknown', channel: 'email', outboxId: '77' });
+    // the note carries keys only, never the address
+    expect(JSON.stringify(note?.values)).not.toContain('a@example.test');
+  });
+
+  it('a refused recipient fails only its own row', async () => {
+    const t = setup({ addresses: ['a@example.test'], fail: new MailerError('rejected', { outcome: 'permanent', stage: 'envelope' }) });
+    expect(await t.sender.handle(row('a@example.test'), signal)).toEqual({ kind: 'failed', reason: 'mail.rejected' });
+    expect(t.statements.some((s) => s.sql.includes('incident_events'))).toBe(false);
+  });
+});

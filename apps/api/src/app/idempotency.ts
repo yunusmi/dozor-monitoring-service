@@ -146,6 +146,17 @@ export class IdempotentCall {
     throw notRepeatable();
   }
 
+  /**
+   * Forgets a key that was never completed, as the rollback of a failed request does: a detached probe (probe-steps.ts) commits its
+   * key in step 1, and when step 2 or 3 fails the same key must run again. A completed key (another answer) is left alone.
+   */
+  async abandon(): Promise<void> {
+    const { models, transaction } = this.#owner.scope;
+    const options = { where: { ...this.#where(), completedAt: null, endpoint: this.#endpointId, requestHash: this.#requestHash }, transaction };
+    if (this.#owner.table === 'company') await models.IdempotencyKey.destroy(options);
+    else await models.AccountIdempotencyKey.destroy(options);
+  }
+
   /** Marks the key done; the answer is kept only when `store` and it fits. */
   async complete(status: number, body: unknown, store: boolean): Promise<void> {
     let kept: Json = null;

@@ -426,6 +426,16 @@ describe('P1 lost update and leaving', () => {
     await screen.findByText('Другая страница');
   });
 
+  it('does not ask when leaving right after a save (the dirty flag is already cleared)', async () => {
+    const { app } = await open();
+    type(await nameInput(), 'Новое имя');
+    click(screen.getByRole('button', { name: 'Опубликовать' }));
+    await screen.findByText('Статус-страница опубликована.');
+    void app.app.router.navigate({ to: '/other' });
+    await screen.findByText('Другая страница');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
   it('does not ask when nothing changed', async () => {
     const { app } = await open();
     await nameInput();

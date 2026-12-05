@@ -31,6 +31,8 @@ export { useOpenPalette } from './shell/Shell';
 export { createBrowserDesktopApi, DEFAULT_PREFS, parseShift, readPrefs, shouldNotify, SNOOZE_CHOICES_MIN, writePrefs } from './shell/desktop';
 export type { AlertSeverity, DesktopApi, DesktopDecisionInput, DesktopPermission, DesktopPrefs, DesktopShowOptions, ShiftState } from './shell/desktop';
 export { safeNextPath } from './router/guards';
+// Unsaved-changes guard for editors: one copy for every feature with a save bar.
+export { useLeaveGuard } from './public/leave-guard';
 export { useTheme } from './theme/ThemeProvider';
 // The states of X7/X8 for any screen: an empty list, the offline banner, notices about agents, channels, secrets and updates.
 // (features/states imports the app foundation by internal paths, so this re-export makes no import cycle.)

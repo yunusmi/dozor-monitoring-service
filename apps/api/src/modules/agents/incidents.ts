@@ -7,6 +7,8 @@
 // The policy copy: an agent incident is bound to no service or check kind, so it gets the copy of the admins (Q-40, as the engine
 // when no policy is bound). OPEN: whether an agent incident should follow a bound policy instead.
 //
+// The SQL, the title and the no_data result are shared with the worker offline sweep (packages/core/src/agents).
+//
 // The incident rows are read into core Incident with checks of every column (a broken column makes core refuse, never a guess). The
 // same mapping exists in apps/worker/src/incidents/rows.ts: the API cannot import the worker (one place once the engine is a package).
 import {
@@ -19,11 +21,21 @@ import {
   type IncidentChange,
   type IncidentEventDraft,
   type MaintenanceWindow,
+  resolve,
 } from '@dozor/core/incidents';
+import {
+  AGENT_CHECKS_SQL,
+  AGENT_LOCK_SQL,
+  AGENT_MARK_OFFLINE_SQL,
+  AGENT_NO_DATA_ERROR,
+  AGENT_OFFLINE_TITLE,
+  agentLocation,
+  agentNoDataPayload,
+  agentOpenIncidentsSql,
+} from '@dozor/core/agents';
 import { DEFAULT_REPEAT_PAUSE_MIN, lookupStep, MAX_TARGETS_PER_LEVEL, OnCallError, snapshotPolicy, type Target } from '@dozor/core/oncall';
 import { uuidv7 } from '@dozor/database/client';
 import type { AgentParams } from './params.ts';
-import { agentLocation } from './results.ts';
 
 export type Query = (sql: string, values?: readonly unknown[]) => Promise<readonly Readonly<Record<string, unknown>>[]>;
 type Row = Readonly<Record<string, unknown>>;
@@ -140,11 +152,9 @@ async function notify(query: Query, orgId: string, payload: Readonly<Record<stri
   await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", [orgId, JSON.stringify({ v: 1, source: 'incident', ...payload })]);
 }
 
-async function openAgentIncidents(query: Query, orgId: string, agentId: string): Promise<Incident[]> {
-  const rows = await query(
-    `SELECT ${INCIDENT_COLUMNS} FROM incidents WHERE org_id = $1 AND agent_id = $2 AND kind = 'agent_offline' AND status <> 'resolved' ORDER BY id`,
-    [orgId, agentId],
-  );
+/** `lock`: the rows are locked (FOR NO KEY UPDATE, in id order) so no other change of them can make the conditional UPDATE miss. */
+async function openAgentIncidents(query: Query, orgId: string, agentId: string, lock = false): Promise<Incident[]> {
+  const rows = await query(agentOpenIncidentsSql(INCIDENT_COLUMNS, lock), [orgId, agentId]);
   return rows.map(toIncident);
 }
 
@@ -176,31 +186,35 @@ export interface OfflineReport {
   readonly skipped: boolean;
   /**
    * The stored last_seen_at as read (epoch ms), null when the agent is gone, offline already or never seen. A skip with a value means
-   * "not silent long enough yet": the caller judges again at lastSeenAt + the threshold when that time is its own (session.ts).
+   * "not silent long enough yet": the caller does not re-judge at lastSeenAt + threshold (that time is by the database clock, not its
+   * own) but after retryInMs, which the database computed.
    */
   readonly lastSeenAt: number | null;
+  /** On a skip with a lastSeenAt: ms until the threshold passes, by the clock of the database (when to judge again); else null. */
+  readonly retryInMs: number | null;
 }
 
 /**
  * Called when an agent may have been silent for longer than the threshold. In the caller's transaction: the agent row locked, judged by
- * its stored last_seen_at (another API instance that holds its connection keeps it fresh), then marked offline, one incident per
+ * its stored last_seen_at (against the database clock) (another API instance that holds its connection keeps it fresh), then marked offline, one incident per
  * environment that has none open, and one no_data result per check and environment of the agent.
  */
-export async function markOffline(query: Query, orgId: string, agentId: string, now: number, params: AgentParams): Promise<OfflineReport> {
-  const [agent] = await query("SELECT env_ids, last_seen_at, status FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE", [orgId, agentId]);
-  if (agent === undefined || agent['status'] !== 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt: null };
+export async function markOffline(query: Query, orgId: string, agentId: string, params: AgentParams): Promise<OfflineReport> {
+  const [agent] = await query(AGENT_LOCK_SQL, [orgId, agentId]);
+  if (agent === undefined || agent['status'] !== 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null };
   const lastSeenAt = ms(agent['last_seen_at']);
-  if (lastSeenAt === null || !Number.isFinite(lastSeenAt)) return { opened: 0, noData: 0, skipped: true, lastSeenAt: null };
-  if (now - lastSeenAt <= params.lostAfterMs) return { opened: 0, noData: 0, skipped: true, lastSeenAt };
+  if (lastSeenAt === null || !Number.isFinite(lastSeenAt)) return { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null };
+  // The time of the judgement is the clock of the database that wrote last_seen_at, read after the lock (as the worker sweep does): a
+  // write that was waiting for the lock is older than this and counts.
+  const [clock] = await query("SELECT date_trunc('milliseconds', statement_timestamp()) AS now_at");
+  const now = ms(clock?.['now_at']);
+  if (now === null || !Number.isFinite(now)) throw new RangeError('the database returned no clock');
+  if (now - lastSeenAt <= params.lostAfterMs) return { opened: 0, noData: 0, skipped: true, lastSeenAt, retryInMs: Math.max(0, params.lostAfterMs - (now - lastSeenAt)) };
   const envIds = (Array.isArray(agent['env_ids']) ? agent['env_ids'] : []).map(str);
   const location = agentLocation(agentId);
   // Checks of this agent with the environments they cover here (env_ids NULL: every environment of the service).
   const checks = await query(
-    `SELECT c.id, c.service_id, se.env_id FROM checks c
-       JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.enabled
-       JOIN environments e ON e.org_id = se.org_id AND e.id = se.env_id AND e.archived_at IS NULL
-      WHERE c.org_id = $1 AND $2 = ANY (c.run_from) AND se.env_id = ANY ($3::uuid[]) AND (c.env_ids IS NULL OR se.env_id = ANY (c.env_ids))
-      ORDER BY c.id, se.env_id`,
+    AGENT_CHECKS_SQL,
     [orgId, location, envIds],
   );
   const environments: AgentEnv[] = envIds.map((envId) => ({
@@ -232,8 +246,8 @@ export async function markOffline(query: Query, orgId: string, agentId: string, 
     params: { severity: params.offlineSeverity, suppressWhen: params.suppressWhen },
   });
   if (decision.status === 'invalid') throw new RangeError(`agent offline input refused by core: ${decision.field}`);
-  if (decision.status === 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt };
-  await query("UPDATE agents SET status = 'offline' WHERE org_id = $1 AND id = $2", [orgId, agentId]);
+  if (decision.status === 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt, retryInMs: null };
+  await query(AGENT_MARK_OFFLINE_SQL, [orgId, agentId]);
   let opened = 0;
   for (const env of decision.envs) {
     if (env.action !== 'open') continue;
@@ -251,8 +265,7 @@ export async function markOffline(query: Query, orgId: string, agentId: string, 
         agentId,
         i.severity,
         i.status,
-        // A stored title (the screens translate by kind); the agent name is not repeated here (it may change).
-        'Agent unavailable',
+        AGENT_OFFLINE_TITLE,
         new Date(i.startedAt),
         i.lastNotifiedAt === null ? null : new Date(i.lastNotifiedAt),
         i.lastStepAt === null ? null : new Date(i.lastStepAt),
@@ -272,12 +285,12 @@ export async function markOffline(query: Query, orgId: string, agentId: string, 
   for (const row of checks) {
     await query(
       `INSERT INTO check_results_of_org (time, org_id, check_id, env_id, location, round_at, outcome, latency_ms, status, error, payload)
-       VALUES ($1, $2, $3, $4, $5, NULL, 'no_data', NULL, NULL, 'agent_offline', $6::jsonb)`,
-      [new Date(now), orgId, str(row['id']), str(row['env_id']), location, JSON.stringify({ v: 1, outcome: 'no_data', judges_target: false, subject: 'agent', code: 'agent_offline' })],
+       VALUES ($1, $2, $3, $4, $5, NULL, 'no_data', NULL, NULL, $6, $7::jsonb)`,
+      [new Date(now), orgId, str(row['id']), str(row['env_id']), location, AGENT_NO_DATA_ERROR, JSON.stringify(agentNoDataPayload())],
     );
     noData += 1;
   }
-  return { opened, noData, skipped: false, lastSeenAt };
+  return { opened, noData, skipped: false, lastSeenAt, retryInMs: null };
 }
 
 /** The agent is back (a connection was accepted at `seenAt`): its open offline incidents close, with recovery messages per core. */
@@ -299,4 +312,38 @@ export async function closeOnline(query: Query, orgId: string, agentId: string, 
     }
   }
   return decision.closed.length;
+}
+
+export interface RemovedReport {
+  /** Open offline incidents of the agent closed by its removal. */
+  readonly closed: number;
+  /** Rows core refused to read (a broken column): they stay open, as core keeps them (closing.ts closeIncident "corrupt"). */
+  readonly corrupt: number;
+}
+
+/**
+ * The agent is removed (DELETE, in the caller's transaction, after its row was locked): its open offline incidents close through core
+ * `resolve` with reason `orphaned`, exactly as core closes the records of a removed check (decideOrphanClosures): a `resolved` event,
+ * every timer cancelled, and NO recovery message, because the agent did not come back. `actorId` is the person who removed it.
+ */
+export async function closeRemoved(query: Query, orgId: string, agentId: string, actorId: string | null, params: AgentParams): Promise<RemovedReport> {
+  // The incidents opened on the clock of the database: they close on it too, never on the clock of this process (T-246).
+  const [clock] = await query("SELECT date_trunc('milliseconds', statement_timestamp()) AS now_at");
+  const now = ms(clock?.['now_at']);
+  if (now === null || !Number.isFinite(now)) throw new RangeError('the database returned no clock');
+  // After the agent row (locked by the caller): agent row, then its incidents, the order of markOffline and closeOnline.
+  const open = await openAgentIncidents(query, orgId, agentId, true);
+  let closed = 0;
+  let corrupt = 0;
+  for (const incident of open) {
+    const change = resolve(incident, { at: now, actorId, reason: 'orphaned', ackOnResolve: params.ackOnResolve, roundAt: null });
+    if (change.kind === 'no_change') continue;
+    if (change.kind === 'error') {
+      corrupt += 1;
+      continue;
+    }
+    await applyChange(query, orgId, change);
+    closed += 1;
+  }
+  return { closed, corrupt };
 }

@@ -29,6 +29,8 @@ export interface TimerOptions {
    * out, so any number of held incidents never takes the place of a healthy timer.
    */
   readonly retryAfterMs?: number;
+  /** How many incidents are held at most (default 10,000, see MAX_HELD); over it the oldest is forgotten and a warning is logged. */
+  readonly maxHeld?: number;
   readonly scopeTimeoutMs?: number;
 }
 
@@ -50,7 +52,17 @@ const DUE = `SELECT org_id, id, escalate_at::text AS cursor_at FROM incidents WH
 const FIRST_PAGE = `${DUE} ORDER BY escalate_at, id LIMIT $2`;
 const NEXT_PAGE = `${DUE} AND (escalate_at, id) > ($4::timestamptz, $5::uuid) ORDER BY escalate_at, id LIMIT $2`;
 
-/** At most this many incidents are remembered as left alone; the oldest is forgotten first. */
+/**
+ * At most this many incidents are remembered as left alone (default of `maxHeld`); the oldest is forgotten first. Held incidents are
+ * those whose timer cannot be decided (invalid), acknowledged ones whose column was left set, and failed ones. They stay due with an
+ * old escalate_at, so they lead every page. Every held key (about 73 characters, "org_id/id") goes into the parameter of every page
+ * query: 10,000 keys are about 730 KB, 10 times the default maxPerTick. Above this many held incidents at once (across all
+ * companies) the forgotten ones come back on the next tick and are decided again; that is reported (`escalation.held_overflow`, once
+ * per pass) and such a re-decision of an idle incident does not spend the budget of the pass (see tick), so healthy timers are not
+ * starved. A forgotten key never loses a timer.
+ * The bound of that idle work: one pass reads at most maxPages x pageSize rows (defaults 20 x 100), so at most 2,000 forgotten
+ * incidents are decided again per pass; whatever is more waits for the next pass.
+ */
 const MAX_HELD = 10_000;
 
 export class EscalationTimer {
@@ -64,6 +76,8 @@ export class EscalationTimer {
   #active = false;
   /** Set by stop(): a pass in progress ends after the incident it is deciding. */
   #halted = false;
+  /** Held keys forgotten in the pass in progress (over maxHeld). */
+  #evicted = 0;
 
   constructor(options: TimerOptions) {
     this.#o = options;
@@ -97,8 +111,12 @@ export class EscalationTimer {
     for (const [key, until] of this.#held) if (until <= now) this.#held.delete(key);
     const held = [...this.#held.keys()];
     const report = { fired: 0, sent: 0, skipped: 0, failed: 0 };
+    this.#evicted = 0;
+    // The budget of the pass: decisions that did something or failed. An idle one (invalid, an acknowledged column left set) writes
+    // nothing and only comes back because its key was forgotten: it is bounded by maxPages, never by this budget.
+    let spent = 0;
     let cursor: { at: string; id: string } | null = null;
-    for (let pages = 0; !this.#halted && pages < maxPages && report.fired + report.failed < max; pages += 1) {
+    for (let pages = 0; !this.#halted && pages < maxPages && spent < max; pages += 1) {
       const after: { at: string; id: string } | null = cursor;
       const page = await this.#o.system.system(
         async ({ query }): Promise<Row[]> =>
@@ -108,7 +126,7 @@ export class EscalationTimer {
         { timeoutMs },
       );
       for (const row of page) {
-        if (this.#halted || report.fired + report.failed >= max) break;
+        if (this.#halted || spent >= max) break;
         const orgId = String(row['org_id']);
         const incidentId = String(row['id']);
         cursor = { at: String(row['cursor_at']), id: incidentId };
@@ -123,23 +141,31 @@ export class EscalationTimer {
           if (outcome.kind === 'sent') report.sent += 1;
           if (outcome.kind === 'skipped') report.skipped += 1;
           // Still due and nothing written (a broken row or copy, reported by the escalator; an acknowledged incident whose column was
-          // left set): decided again only after the pause.
+          // left set): decided again only after the pause, and it does not spend the budget of the pass.
           if (outcome.kind === 'invalid' || (outcome.kind === 'unchanged' && outcome.reason === 'acknowledged')) this.#hold(key, now);
+          else spent += 1;
         } catch (error) {
           report.failed += 1;
+          spent += 1;
           this.#hold(key, now);
           this.#o.logger.error('escalation.gave_up', error, { orgId, incidentId });
         }
       }
       if (page.length < pageSize) break;
     }
+    if (this.#evicted > 0) {
+      this.#o.logger.warn('escalation.held_overflow', { held: this.#held.size, maxHeld: this.#o.maxHeld ?? MAX_HELD, forgotten: this.#evicted });
+    }
     return report;
   }
 
   #hold(key: string, now: number): void {
-    if (this.#held.size >= MAX_HELD) {
+    if (this.#held.size >= (this.#o.maxHeld ?? MAX_HELD) && !this.#held.has(key)) {
       const oldest = this.#held.keys().next();
-      if (oldest.done !== true) this.#held.delete(oldest.value);
+      if (oldest.done !== true) {
+        this.#held.delete(oldest.value);
+        this.#evicted += 1;
+      }
     }
     this.#held.set(key, now + (this.#o.retryAfterMs ?? 60_000));
   }

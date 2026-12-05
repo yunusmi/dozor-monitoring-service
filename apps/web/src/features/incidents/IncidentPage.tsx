@@ -74,8 +74,6 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
   const lastStatusPage = [...more.events].reverse().find((e) => e.type === 'status_page');
   const checks = new Set(detail.alerts.map((a) => a.check_id)).size;
   const times = detail.alerts.reduce((sum, a) => sum + a.count, 0);
-  // API assumption (source.ts, item 12): the incident has no "has a postmortem" flag, so the link is offered once it is resolved, to every role.
-  const showPostmortem = detail.status === 'resolved';
   const anyAction = allowed.ack || allowed.resolve || allowed.statusPage;
 
   const finish = (kind: ActionKind, outcome: Awaited<ReturnType<typeof actions.run>>): void => {
@@ -91,7 +89,7 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
     if (dialog?.kind === 'escalate' || dialog?.kind === 'resolve') setConfirmProblem(outcome.problem);
     else setFeedback({ kind: 'fail', problem: outcome.problem });
   };
-  const run = (kind: ActionKind): void => { void actions.run(kind).then((outcome) => { finish(kind, outcome); }); };
+  const run = (kind: ActionKind): void => { void actions.run(kind, kind === 'escalate' ? detail.escalation_level : undefined).then((outcome) => { finish(kind, outcome); }); };
   const closeDialog = (): void => { setDialog(null); setConfirmProblem(null); };
   const written = (key: 'doneNote' | 'doneStatus'): void => { setDialog(null); setFeedback({ kind: 'ok', text: t(key) }); void actions.refresh(); };
 
@@ -129,6 +127,7 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
             <Tag variant="outline">{words.severity(detail.severity)}</Tag>
             <Tag variant={status.kind}>{status.text}</Tag>
             {lasted !== null && <Tag variant="neutral">{lasted}</Tag>}
+            {detail.manual && <Tag variant="neutral">{t('tagManual')}</Tag>}
             {mine && detail.status !== 'acknowledged' && <Tag variant="accent">{t('tagYouLead')}</Tag>}
           </div>
           <h1 ref={heading} tabIndex={-1} className="inc-title">{detail.title}</h1>
@@ -165,7 +164,7 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
               </div>
             )}
           </Card>
-          {showPostmortem && (
+          {detail.has_postmortem && (
             <Card kicker={t('pmTitle')} className="inc-card">
               {/* the path of the postmortem feature (features/postmortem/feature.ts); not exported from app/public.ts, so built here from the id */}
               <Link to={`/incidents/${encodeURIComponent(detail.id)}/postmortem`} className="inc-back">{t('pmOpen')}</Link>

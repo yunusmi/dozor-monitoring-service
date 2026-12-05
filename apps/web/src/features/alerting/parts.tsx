@@ -2,21 +2,11 @@ import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { Dialog, DialogText } from '@dozor/ui/dialog';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
-import { useBlocker } from '@tanstack/react-router';
 import { useRef, type ReactNode } from 'react';
+import type { useLeaveGuard } from '../../app/public';
 import { messages } from './messages';
 import type { SaveProblem } from './problems';
 import './alerting.css';
-
-/**
- * Dirty state: leaving the screen (a link, back, a reload or closing the tab) with unsaved changes asks first. The reload and the tab are
- * the browser's own question (`beforeunload`); in-app navigation is the dialog below. `dirty` is read at the moment of leaving.
- */
-export function useLeaveGuard(dirty: boolean) {
-  const now = useRef(dirty);
-  now.current = dirty;
-  return useBlocker({ shouldBlockFn: () => now.current, enableBeforeUnload: () => now.current, withResolver: true });
-}
 
 export function LeaveDialog({ blocker }: { blocker: ReturnType<typeof useLeaveGuard> }) {
   const t = messages.useT();

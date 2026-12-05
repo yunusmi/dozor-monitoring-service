@@ -110,6 +110,7 @@
 
 "incident.tag.youOwn" = "You are on it";
 "incident.tag.escalated" = "Escalated";
+"incident.tag.manual" = "Manual";
 "incident.tag.queued" = "Queued";
 
 "incident.stat.duration" = "Duration";

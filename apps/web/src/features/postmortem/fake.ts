@@ -50,6 +50,8 @@ export interface FakeOptions {
   readonly context?: IncidentContext;
   readonly people?: readonly Person[];
   readonly delayMs?: number;
+  /** The incidents fake: a save sets `has_postmortem` of the incident there, as the server does (T-232), so the link shows up. */
+  readonly incidents?: { savePostmortem(id: string): void };
   /** An error for the named call ("context", "get", "save", "draft", "people"); null = work. */
   readonly fail?: (action: string) => Error | null;
 }
@@ -90,6 +92,7 @@ export function createFakePostmortemSource(options: FakeOptions = {}): FakePostm
       await enter('save');
       saves.push(input);
       record = { id: record?.id ?? SAMPLE_POSTMORTEM.id, incidentId, status: input.status, sections: input.sections, tasks: input.tasks, updatedAt: new Date().toISOString() };
+      options.incidents?.savePostmortem(incidentId);
       return record;
     },
     async draft(incidentId, key) {

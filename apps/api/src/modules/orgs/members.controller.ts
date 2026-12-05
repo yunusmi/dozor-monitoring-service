@@ -6,7 +6,7 @@ import { orgsMembersList, orgsMembersRemove, orgsMembersUpdate } from '@dozor/co
 import { fromEnvScope, toEnvScope } from '@dozor/database/models/core';
 import { ApiError, Ctx, Route, type RequestContext } from '../../app/index.ts';
 import { ACCESS_CHANGES, type AccessChanges, announceAccessChange } from './access-changes.ts';
-import { companyEnvIds, findMembership, memberOf, memberResponses, memberSnapshot, ownerCount, tenantOf } from './data.ts';
+import { companyEnvIds, findMembership, loadOrg, memberOf, memberResponses, memberSnapshot, ownerCount, tenantOf } from './data.ts';
 import { refuse } from './errors.ts';
 
 /** The contract answers at most this many members. */
@@ -23,8 +23,8 @@ export function uniqueTeams(teams: readonly string[]): string[] {
 export class MembersController {
   constructor(@Inject(ACCESS_CHANGES) private readonly access: AccessChanges) {}
 
-  /** Q-57 is open: who may see the members. Until then it is the company-level `view`, so a limited member is refused. */
-  @Route(orgsMembersList, { action: 'view' })
+  /** Q-57 is open: who may see the members. Until then it is the company-level `view` of the descriptor, so a limited member is refused. */
+  @Route(orgsMembersList)
   async list(@Ctx() ctx: RequestContext<typeof orgsMembersList>): Promise<unknown> {
     const scope = tenantOf(ctx);
     const rows = await scope.models.Membership.findAll({
@@ -38,7 +38,7 @@ export class MembersController {
     return memberResponses(scope, rows);
   }
 
-  @Route(orgsMembersUpdate, { action: 'roles.manage' })
+  @Route(orgsMembersUpdate)
   async update(@Ctx() ctx: RequestContext<typeof orgsMembersUpdate>): Promise<unknown> {
     const scope = tenantOf(ctx);
     const actor = memberOf(ctx);
@@ -68,10 +68,12 @@ export class MembersController {
     return answer;
   }
 
-  @Route(orgsMembersRemove, { action: 'members.manage' })
+  @Route(orgsMembersRemove)
   async remove(@Ctx() ctx: RequestContext<typeof orgsMembersRemove>): Promise<undefined> {
     const scope = tenantOf(ctx);
     const actor = memberOf(ctx);
+    // The company row first, like leaving (see orgs.controller.ts): the deletion touches the invites the member sent (SET NULL).
+    await loadOrg(scope, 'change');
     const target = await findMembership(scope, ctx.params.user, 'delete');
     if (target === null) throw noSuchMember();
     const stored = { role: target.role, envScope: toEnvScope(target) };

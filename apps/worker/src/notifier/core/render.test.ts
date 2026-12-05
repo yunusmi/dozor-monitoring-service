@@ -1,0 +1,118 @@
+import { safeSubject } from '@dozor/core/notify';
+import { checkSubject } from '@dozor/mailer/mailer';
+import { describe, expect, it } from 'vitest';
+import { builtInText, emailTexts, FALLBACK_TITLE, type MessageFacts, normaliseTemplate, subjectOf, templateContext } from './render.ts';
+
+const facts = (over: Partial<MessageFacts> = {}): MessageFacts => ({
+  event: 'critical',
+  incidentNumber: 12,
+  title: 'API down',
+  severity: 'critical',
+  envName: 'Production',
+  serviceName: 'gateway',
+  startedAtMs: Date.UTC(2026, 11, 5, 10, 0),
+  timeZone: 'Europe/Berlin',
+  ...over,
+});
+
+// Titles a tenant may write: controls, header injection, bidi, lone surrogates, encoded words, very long text, blanks only.
+const NASTY = [
+  '',
+  ' ',
+  '\r\n\t',
+  'api\r\nBcc: attacker@example.test',
+  'api\u0000\u0007\u001b[31m',
+  'a\u0085b c d',
+  'bidi‮evil⁦x⁩‎؜',
+  'lone \ud800 high',
+  'lone \udc00 low',
+  '=?utf-8?q?hello=0D=0ABcc:_a=40example.test?=',
+  '﻿bom first',
+  '  nbsp　',
+  '​',
+  'x'.repeat(5000),
+  '🔥'.repeat(300),
+  ' '.repeat(199) + 'y'.repeat(10),
+  'é'.repeat(400),
+];
+
+function randomTitle(seed: number): string {
+  let state = seed;
+  const next = (): number => {
+    state = (state * 1103515245 + 12345) % 2 ** 31;
+    return state;
+  };
+  const length = next() % 300;
+  let out = '';
+  for (let i = 0; i < length; i++) out += String.fromCharCode(next() % 0x10000);
+  return out;
+}
+
+describe('subjects', () => {
+  it('checkSubject(safeSubject(title)) is null for every title, also in a built subject', () => {
+    const titles = [...NASTY, ...Array.from({ length: 2000 }, (_, i) => randomTitle(i + 1))];
+    for (const title of titles) {
+      expect(checkSubject(safeSubject(title))).toBeNull();
+      for (const event of ['warning', 'critical', 'escalation', 'recovery', 'round_invalid', 'escalation_invalid'] as const) {
+        expect(checkSubject(subjectOf(facts({ title, event })))).toBeNull();
+        expect(subjectOf(facts({ title, event, incidentNumber: null }))).not.toBe('');
+      }
+    }
+  });
+
+  it('a subject never injects a header line', () => {
+    const subject = subjectOf(facts({ title: 'api\r\nBcc: attacker@example.test' }));
+    expect(subject).not.toMatch(/[\r\n]/);
+    expect(subject).toBe('Критический инцидент #12: api Bcc: attacker@example.test');
+  });
+
+  it('a broken policy copy reads as such, not as an ordinary escalation', () => {
+    const subject = subjectOf(facts({ event: 'escalation_invalid', incidentNumber: 7, title: 'gateway' }));
+    expect(subject).toBe('Копия политики эскалации инцидента #7 повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: gateway');
+    expect(subject).not.toMatch(/^Эскалация/);
+    expect(builtInText(facts({ event: 'escalation_invalid', incidentNumber: 7 }))).toContain('таймер эскалации остановлен');
+  });
+
+  it('an empty title gets the fallback title', () => {
+    for (const title of ['', ' ', '\u0000\r\n', '‮⁦', '\ud800']) {
+      expect(subjectOf(facts({ title }))).toBe(`Критический инцидент #12: ${FALLBACK_TITLE}`);
+    }
+    expect(subjectOf(facts({ title: 'x', event: 'recovery', incidentNumber: null }))).toBe('Восстановлено: x');
+  });
+});
+
+describe('templates', () => {
+  it('line ends are normalised to LF', () => {
+    expect(normaliseTemplate('a\r\nb\rc\nd\r\n')).toBe('a\nb\nc\nd\n');
+    expect(normaliseTemplate('')).toBe('');
+  });
+
+  it('renders the product variables and normalises CRLF of a stored template', () => {
+    const texts = emailTexts(facts(), '<b>{{service.name}}</b> in {{env.name}}\r\nsince {{incident.started_at | time}}');
+    expect(texts.html).toBe('<b>gateway</b> in Production\nsince 11:00');
+    expect(texts.problems).toEqual([]);
+  });
+
+  it('an unrenderable template sends the built-in text and reports it', () => {
+    for (const template of ['{{tenant.secret_variable}}', '<script>x</script>', '{{#service.name}}open', '   ']) {
+      const texts = emailTexts(facts(), template);
+      expect(texts.html).toBeUndefined();
+      expect(texts.text).toBe(builtInText(facts()));
+      expect(texts.problems).toContain('notifier.template_unrenderable');
+    }
+  });
+
+  it('values are escaped in the html part', () => {
+    const texts = emailTexts(facts({ serviceName: '<img src=x onerror=alert(1)>' }), '{{service.name}}');
+    expect(texts.html).toBe('&lt;img src=x onerror=alert(1)&gt;');
+  });
+
+  it('the context holds only the fixed list of variables', () => {
+    expect(Object.keys(templateContext(facts())).sort()).toEqual(['check.title', 'env.name', 'incident.id', 'incident.started_at', 'service.name']);
+  });
+
+  it('the built-in text has no control characters of the title', () => {
+    expect(builtInText(facts({ serviceName: 'a\u0000b‮c' }))).not.toMatch(/[\u0000‮]/);
+    expect(builtInText(facts())).toContain('Сервис: gateway');
+  });
+});

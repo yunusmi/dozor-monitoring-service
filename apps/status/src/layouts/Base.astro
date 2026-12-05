@@ -1,0 +1,87 @@
+---
+// One public page: tokens and kit CSS of packages/ui (Nocturne, dark default, light by <html data-theme="light">), no script.
+import '../../../../packages/ui/src/tokens/tokens.css';
+import '../../../../packages/ui/src/tokens/base.css';
+import '../../../../packages/ui/src/button/button.css';
+import '../../../../packages/ui/src/field/field.css';
+import '../../../../packages/ui/src/input/input.css';
+import '../../../../packages/ui/src/checkbox/checkbox.css';
+import '../../../../packages/ui/src/segmented/segmented.css';
+import '../../../../packages/ui/src/dialog/dialog.css';
+import '../../../../packages/ui/src/uptime-bars/uptime-bars.css';
+import '../styles/status.css';
+import { otherLocale, t } from '../i18n';
+import { pagePath } from '../lib/api';
+import { DOZOR_SITE_URL } from '../lib/config';
+import { href, type ViewState } from '../lib/view-state';
+import Icon from '../components/Icon.astro';
+
+interface Props {
+  view: ViewState;
+  title: string;
+  description?: string;
+  /** Path of this page ("/acme", "/" on its custom domain): the language and theme links point at it. */
+  path: string;
+  /** Query parameters the language and theme links keep (besides lang and theme). */
+  keep?: Record<string, string>;
+  /** Slug of the status page, for the RSS link and "back to status". */
+  slug?: string;
+  /** Pages with a personal link or a form result are not indexed. */
+  noindex?: boolean;
+}
+
+const { view, title, description, path, keep = {}, slug, noindex = false } = Astro.props;
+const { locale, theme } = view;
+const other = otherLocale(locale);
+const otherTheme = theme === 'dark' ? 'light' : 'dark';
+---
+
+<!doctype html>
+<html lang={locale} data-theme={theme === 'light' ? 'light' : undefined}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content={theme} />
+    <title>{title}</title>
+    {description !== undefined && <meta name="description" content={description} />}
+    {noindex && <meta name="robots" content="noindex, nofollow" />}
+    {slug !== undefined && <link rel="alternate" type="application/rss+xml" title={title} href={pagePath(Astro.locals, slug, '/feed.rss')} />}
+  </head>
+  <body>
+    <a class="skip-link" href="#main">{t(locale, 'a11y.skip')}</a>
+    <div class="sp-page">
+      <slot name="header" />
+      <main id="main" tabindex="-1" class="sp-main">
+        <slot />
+      </main>
+      <footer class="sp-footer">
+        <a class="sp-powered" href={DOZOR_SITE_URL}>{t(locale, 'footer.poweredBy')}</a>
+        <nav aria-label={t(locale, 'a11y.footerNav')}>
+          <ul class="sp-footer-links">
+            {
+              slug !== undefined && (
+                <li>
+                  <a href={pagePath(Astro.locals, slug, '/feed.rss')}>
+                    <Icon name="rss" size={14} />
+                    {t(locale, 'footer.rss')}
+                  </a>
+                </li>
+              )
+            }
+            <li>
+              <a href={href(path, { locale: other, theme }, keep)} hreflang={other} lang={other} aria-label={t(locale, 'lang.switchLabel')}>
+                {t(locale, 'lang.switch')}
+              </a>
+            </li>
+            <li>
+              <a href={href(path, { locale, theme: otherTheme }, keep)}>
+                <Icon name={otherTheme === 'light' ? 'sun' : 'moon'} size={14} />
+                {t(locale, otherTheme === 'light' ? 'theme.toLight' : 'theme.toDark')}
+              </a>
+            </li>
+          </ul>
+        </nav>
+      </footer>
+    </div>
+  </body>
+</html>

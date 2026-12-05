@@ -12,10 +12,13 @@ export class ApiError extends Error {
   readonly rawCode: string | undefined;
   /** An unsafe request whose outcome is unknown (a 2xx answer that did not parse): retry it with the SAME Idempotency-Key. */
   readonly mayHaveBeenApplied: boolean;
+  /** Headers of the failed response (e.g. x-dozor-attempts-left); an empty Headers when the error did not come from a response. */
+  readonly headers: Headers;
 
-  constructor(init: { code: ApiErrorCode; status: number; message: string; field?: string | undefined; rawCode?: string | undefined; mayHaveBeenApplied?: boolean; cause?: unknown }) {
+  constructor(init: { code: ApiErrorCode; status: number; message: string; field?: string | undefined; rawCode?: string | undefined; mayHaveBeenApplied?: boolean; headers?: Headers | undefined; cause?: unknown }) {
     super(init.message, init.cause === undefined ? undefined : { cause: init.cause });
     this.mayHaveBeenApplied = init.mayHaveBeenApplied ?? false;
+    this.headers = init.headers ?? new Headers();
     this.name = 'ApiError';
     this.code = init.code;
     this.status = init.status;
@@ -72,10 +75,10 @@ function isKnownCode(raw: string): raw is KnownErrorCode {
 }
 
 /** Builds an ApiError from the status and the parsed body `{error:{code,message,field?}}`; a malformed body still gives a typed error. */
-export function apiErrorFrom(status: number, body: unknown): ApiError {
+export function apiErrorFrom(status: number, body: unknown, headers?: Headers): ApiError {
   const err = isRecord(body) ? body['error'] : undefined;
   if (!isRecord(err) || typeof err['code'] !== 'string') {
-    return new ApiError({ code: status === 401 ? 'unauthenticated' : 'invalid_response', status, message: `HTTP ${status}` });
+    return new ApiError({ code: status === 401 ? 'unauthenticated' : 'invalid_response', status, message: `HTTP ${status}`, headers });
   }
   const raw = err['code'];
   const message = typeof err['message'] === 'string' ? err['message'].slice(0, 1000) : `HTTP ${status}`;
@@ -86,6 +89,7 @@ export function apiErrorFrom(status: number, body: unknown): ApiError {
     status,
     message,
     field,
+    headers,
     rawCode: known ? undefined : raw.slice(0, 64),
   });
 }

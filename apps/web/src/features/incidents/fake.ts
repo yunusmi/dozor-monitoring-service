@@ -12,6 +12,8 @@ export interface FakeIncidents extends IncidentsSource {
   };
   /** The incidents as they are now. */
   rows(): readonly IncidentDetailRecord[];
+  /** The postmortem of the incident was saved: the server sets `has_postmortem` of the incident (T-232). */
+  savePostmortem(id: string): void;
 }
 
 export interface FakeOptions {
@@ -23,6 +25,8 @@ export interface FakeOptions {
   eventsPerPage?: number;
   /** Id of the member who acts (the session user). */
   actorId?: string;
+  /** Ids of the incidents that start with a postmortem (default: the sample's resolved INC-145); the others have `has_postmortem` false. */
+  postmortems?: readonly string[];
 }
 
 export const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -36,7 +40,7 @@ const MINUTE = 60_000;
 export function sampleIncidents(now: number): IncidentDetailRecord[] {
   const at = (msAgo: number): string => new Date(now - msAgo).toISOString();
   const event = (n: number, msAgo: number, type: string, data: Record<string, string | number | boolean | null | string[]>, actor: string | null = null): IncidentEventRecord => ({ id: uuid(2000 + n), at: at(msAgo), type, actor_id: actor, data });
-  const base = { env_id: ENV, root_check_id: CHECK_A, root_service_id: null, last_notified_at: null, policy_id: null, ai_summary: null };
+  const base = { escalation_level: 0, manual: false, has_postmortem: false, env_id: ENV, root_check_id: CHECK_A, root_service_id: null, last_notified_at: null, policy_id: null, ai_summary: null };
   return [
     {
       ...base, id: uuid(1), number: 147, severity: 'critical', status: 'triggered', title: 'gateway: /push-api/health отвечает 503',
@@ -75,7 +79,7 @@ export function sampleIncidents(now: number): IncidentDetailRecord[] {
     },
     {
       ...base, id: uuid(4), number: 144, severity: 'critical', status: 'resolved', title: 'Диск / на main: 91%',
-      started_at: at(72 * 60 * MINUTE), acked_at: at(71 * 60 * MINUTE), acked_by: ACTOR, resolved_at: at(71 * 60 * MINUTE - 20 * MINUTE), escalated: true, escalate_at: null,
+      started_at: at(72 * 60 * MINUTE), acked_at: at(71 * 60 * MINUTE), acked_by: ACTOR, resolved_at: at(71 * 60 * MINUTE - 20 * MINUTE), escalated: true, escalation_level: 1, escalate_at: null,
       events: [event(31, 72 * 60 * MINUTE, 'opened', {}), event(32, 71 * 60 * MINUTE, 'acked', { source: 'web' }, ACTOR), event(33, 70 * 60 * MINUTE, 'resolved', { reason: 'manual' }, ACTOR)],
       events_next_cursor: null,
       alerts: [],
@@ -96,6 +100,8 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
   const perPage = options.eventsPerPage ?? 200;
   let rows: IncidentDetailRecord[] = [...(initial ?? sampleIncidents(clock()))];
   let next = 100;
+  const withPostmortem = new Set(options.postmortems ?? [uuid(3)]);
+  rows = rows.map((r) => (withPostmortem.has(r.id) ? { ...r, has_postmortem: true } : r));
   const calls: FakeIncidents['calls'] = { lists: [], gets: [], writes: [] };
 
   const gate = (call: FakeCall, id: string): void => {
@@ -110,7 +116,7 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
   const strip = (row: IncidentDetailRecord): IncidentRecord => {
     const incident: IncidentRecord = {
       id: row.id, number: row.number, env_id: row.env_id, root_check_id: row.root_check_id, root_service_id: row.root_service_id, severity: row.severity, status: row.status,
-      title: row.title, started_at: row.started_at, acked_at: row.acked_at, acked_by: row.acked_by, resolved_at: row.resolved_at, escalated: row.escalated,
+      title: row.title, started_at: row.started_at, acked_at: row.acked_at, acked_by: row.acked_by, resolved_at: row.resolved_at, escalated: row.escalated, escalation_level: row.escalation_level, manual: row.manual, has_postmortem: row.has_postmortem,
       last_notified_at: row.last_notified_at, policy_id: row.policy_id, escalate_at: row.escalate_at, ai_summary: row.ai_summary,
     };
     return incident;
@@ -137,7 +143,8 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
       await pause(0, request.signal);
       const open = (r: IncidentDetailRecord): boolean => r.status !== 'resolved';
       let list = rows.filter((r) => (request.view === 'open' ? open(r) : request.view === 'resolved' ? !open(r) : true));
-      if (request.assignee !== null) list = list.filter((r) => r.acked_by === request.assignee);
+      // Q-101 (open): the API's interim matches the assignee, lower-cased, against acked_by (who acknowledged), so a triggered one never matches
+      if (request.assignee !== null) list = list.filter((r) => r.acked_by?.toLowerCase() === request.assignee?.toLowerCase());
       if (request.from !== null && request.view !== 'open') list = list.filter((r) => Date.parse(r.started_at) >= Date.parse(request.from ?? ''));
       list = [...list].sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at));
       return { items: list.map(strip), nextCursor: null, partial: false };
@@ -151,6 +158,9 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
       const page = row.events.slice(start, start + perPage);
       return { ...row, events: page, events_next_cursor: start + perPage < row.events.length ? String(start + perPage) : null };
     },
+    savePostmortem(id) {
+      change(id, { has_postmortem: true }, null);
+    },
     async ack(id, key) {
       record('ack', id, key);
       gate('ack', id);
@@ -160,13 +170,15 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
       if (row.status === 'acknowledged') return strip(row);
       return strip(change(id, { status: 'acknowledged', acked_by: actor, acked_at: new Date(clock()).toISOString(), escalate_at: null }, eventOf('acked', { source: 'web', mtta_ms: clock() - Date.parse(row.started_at) })));
     },
-    async escalate(id, key) {
-      record('escalate', id, key);
+    async escalate(id, key, expectLevel) {
+      record('escalate', id, key, expectLevel === undefined ? undefined : { expect_level: expectLevel });
       gate('escalate', id);
       await pause(0);
       const row = find(id);
       if (row.status !== 'triggered') throw illegal();
-      return strip(change(id, { escalated: true, escalate_at: new Date(clock() + 5 * MINUTE).toISOString() }, eventOf('escalated', { level: 2 })));
+      // another level by now: the answer is the incident as it is, nothing is paged (unchanged: already_applied)
+      if (expectLevel !== undefined && expectLevel !== row.escalation_level) return strip(row);
+      return strip(change(id, { escalated: true, escalation_level: row.escalation_level + 1, escalate_at: new Date(clock() + 5 * MINUTE).toISOString() }, eventOf('escalated', { index: 1, trigger: 'manual' })));
     },
     async resolve(id, key) {
       record('resolve', id, key);
@@ -200,7 +212,7 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
       next += 1;
       const created: IncidentDetailRecord = {
         id: uuid(4000 + next), number: 150 + next, env_id: body.env_id, root_check_id: null, root_service_id: body.service_id, severity: body.severity, status: 'triggered',
-        title: body.title, started_at: new Date(clock()).toISOString(), acked_at: null, acked_by: null, resolved_at: null, escalated: false, last_notified_at: null,
+        title: body.title, started_at: new Date(clock()).toISOString(), acked_at: null, acked_by: null, resolved_at: null, escalated: false, escalation_level: 0, manual: true, has_postmortem: false, last_notified_at: null,
         policy_id: null, escalate_at: null, ai_summary: null, events: [{ id: uuid(5000 + next), at: new Date(clock()).toISOString(), type: 'opened', actor_id: actor, data: {} }], events_next_cursor: null, alerts: [],
       };
       rows = [created, ...rows];

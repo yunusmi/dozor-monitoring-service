@@ -56,12 +56,45 @@ describe('HTTP source', () => {
     expect(calls[0]).toMatchObject({ method: 'POST', path: '/auth/oauth/github/callback' });
   });
 
+  it('sign-in sends remember in the body of /auth/login', async () => {
+    const s = stubApi({ user: USER });
+    await s.source.login({ email: 'a@b.ru', password: 'pw', remember: true }, 'key-00011');
+    expect(s.calls[0]).toMatchObject({ path: '/auth/login', body: { email: 'a@b.ru', password: 'pw', remember: true } });
+  });
+
+  it('OAuth callback: next of a session answer and of an MFA answer is kept; no next stays absent', async () => {
+    const session = stubApi({ user: USER, next: '/incidents?tab=open' });
+    await expect(session.source.oauthCallback('github', { code: 'c', state: 's' }, 'key-00012')).resolves.toEqual({ kind: 'session', user: USER, next: '/incidents?tab=open' });
+    const mfa = stubApi({ mfa_required: true, mfa_ticket: 'tkt', next: '/services' });
+    await expect(mfa.source.oauthCallback('github', { code: 'c', state: 's' }, 'key-00013')).resolves.toEqual({ kind: 'mfa', mfaTicket: 'tkt', next: '/services' });
+    const none = stubApi({ user: USER });
+    const outcome = await none.source.oauthCallback('github', { code: 'c', state: 's' }, 'key-00014');
+    expect(outcome).toEqual({ kind: 'session', user: USER });
+    expect('next' in outcome).toBe(false);
+  });
+
+  it('OAuth callback: a next longer than the contract allows is dropped, the sign-in still succeeds; other fields are still checked', async () => {
+    const long = `/${'a'.repeat(2048)}`;
+    const session = stubApi({ user: USER, next: long });
+    const outcome = await session.source.oauthCallback('github', { code: 'c', state: 's' }, 'key-00015');
+    expect(outcome).toEqual({ kind: 'session', user: USER });
+    expect('next' in outcome).toBe(false);
+    const mfa = stubApi({ mfa_required: true, mfa_ticket: 'tkt', next: long });
+    await expect(mfa.source.oauthCallback('github', { code: 'c', state: 's' }, 'key-00016')).resolves.toEqual({ kind: 'mfa', mfaTicket: 'tkt' });
+    await expect(stubApi({ hello: 'x', next: '/a' }).source.oauthCallback('github', { code: 'c', state: 's' }, 'key-00017')).rejects.toBeDefined();
+    // exactly at the limit is kept
+    const edge = `/${'a'.repeat(2047)}`;
+    await expect(stubApi({ user: USER, next: edge }).source.oauthCallback('github', { code: 'c', state: 's' }, 'key-00018')).resolves.toMatchObject({ next: edge });
+  });
+
   it('reads the assumed invite preview defensively', async () => {
     const good = stubApi({ org_name: 'PadelApp', email: 'd@p.club', role: 'engineer', env_scope: ['production', 7], teams: ['Backend'], member_count: 6, service_count: -1, expires_at: '2026-12-09T14:00:00Z' });
     await expect(good.source.getInvitePreview('tok')).resolves.toEqual({
-      orgName: 'PadelApp', email: 'd@p.club', role: 'engineer', envScope: ['production'], teams: ['Backend'], memberCount: 6, serviceCount: null, expiresAt: '2026-12-09T14:00:00Z',
+      orgName: 'PadelApp', email: 'd@p.club', role: 'engineer', envScope: ['production'], inviterName: null, teams: ['Backend'], memberCount: 6, serviceCount: null, expiresAt: '2026-12-09T14:00:00Z',
     });
     expect(good.calls[0]?.path).toBe('/invites/tok');
+    const named = stubApi({ org_name: 'x', email: 'e@e.ru', role: 'viewer', env_scope: [], inviter_name: 'Аня', expires_at: 'z' });
+    await expect(named.source.getInvitePreview('t')).resolves.toMatchObject({ inviterName: 'Аня', envScope: [] });
     await expect(stubApi({ org_name: 'x', email: 'e@e.ru', role: 'god', expires_at: 'z' }).source.getInvitePreview('t')).rejects.toBeDefined();
     await expect(stubApi('nope').source.getInvitePreview('t')).rejects.toBeDefined();
     // a token with path characters cannot escape its segment

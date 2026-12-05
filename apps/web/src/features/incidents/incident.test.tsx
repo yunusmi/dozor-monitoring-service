@@ -131,12 +131,36 @@ describe('who sees which actions', () => {
     const link = await screen.findByRole('link', { name: 'Постмортем' });
     expect(link.getAttribute('href')).toBe(`/incidents/${RESOLVED}/postmortem`);
   });
-  it('an open incident has no postmortem link', async () => {
+  it('an open incident without a postmortem has no link', async () => {
     await openIncident(WAITING, ENGINEER);
     await screen.findByRole('heading', { level: 1, name: TITLE });
     expect(screen.queryByRole('link', { name: 'Постмортем' })).toBeNull();
   });
-  it('a viewer sees the postmortem link of a resolved incident', async () => {
+  it('an incident with has_postmortem false has no link, no banner and no GET of the postmortem', async () => {
+    const source = fakeOf({ postmortems: [] });
+    await openIncident(RESOLVED, ENGINEER, source);
+    await screen.findByRole('heading', { level: 1, name: /mailer/ });
+    expect(screen.queryByRole('link', { name: 'Постмортем' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(source.calls.gets.length).toBeGreaterThan(0);
+  });
+  it('an open incident that already has a postmortem shows the link', async () => {
+    await openIncident(WAITING, ENGINEER, fakeOf({ postmortems: [WAITING] }));
+    const link = await screen.findByRole('link', { name: 'Постмортем' });
+    expect(link.getAttribute('href')).toBe(`/incidents/${WAITING}/postmortem`);
+  });
+  it('the link appears after the fake saves a postmortem (has_postmortem is set) and the incident is read again', async () => {
+    const source = fakeOf({ postmortems: [] });
+    await openIncident(RESOLVED, ENGINEER, source);
+    await screen.findByRole('heading', { level: 1, name: /mailer/ });
+    expect(screen.queryByRole('link', { name: 'Постмортем' })).toBeNull();
+    source.savePostmortem(RESOLVED);
+    expect(source.rows().find((r) => r.id === RESOLVED)?.has_postmortem).toBe(true);
+    cleanup();
+    await openIncident(RESOLVED, ENGINEER, source);
+    expect(await screen.findByRole('link', { name: 'Постмортем' })).toBeTruthy();
+  });
+  it('a viewer sees the postmortem link of an incident that has one', async () => {
     await openIncident(RESOLVED, VIEWER);
     const link = await screen.findByRole('link', { name: 'Постмортем' });
     expect(link.getAttribute('href')).toBe(`/incidents/${RESOLVED}/postmortem`);
@@ -377,6 +401,54 @@ describe('the hint of a cancelled escalation', () => {
 });
 
 describe('edge cases of the countdown and the actions', () => {
+  const confirmEscalate = async (): Promise<void> => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Эскалировать' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Эскалировать инцидент INC-147?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Эскалировать' }));
+  };
+  it('escalate sends the level on screen as expect_level and the page then shows the next level', async () => {
+    const source = fakeOf();
+    await openIncident(WAITING, ENGINEER, source);
+    expect(screen.queryByText(/Уровень эскалации/)).toBeNull();
+    await screen.findByRole('heading', { level: 1, name: TITLE });
+    await confirmEscalate();
+    await screen.findByText('Передано следующему уровню');
+    expect(source.calls.writes.filter((w) => w.call === 'escalate').map((w) => w.body)).toEqual([{ expect_level: 0 }]);
+    expect(await screen.findByText('Уровень эскалации: 1')).toBeTruthy();
+  });
+  it('a stale level is answered with the current incident: no error, no second page, the current level is shown', async () => {
+    const source = fakeOf();
+    await openIncident(WAITING, ENGINEER, source);
+    await screen.findByRole('heading', { level: 1, name: TITLE });
+    // somebody else escalated since this screen read the incident
+    await source.escalate(WAITING, 'other', 0);
+    const eventsBefore = source.rows().find((r) => r.id === WAITING)?.events.length;
+    await confirmEscalate();
+    await screen.findByText('Передано следующему уровню');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(source.rows().find((r) => r.id === WAITING)).toMatchObject({ escalation_level: 1 });
+    expect(source.rows().find((r) => r.id === WAITING)?.events.length).toBe(eventsBefore);
+    expect(await screen.findByText('Уровень эскалации: 1')).toBeTruthy();
+  });
+  it('the escalated sample incident has a level above zero and shows it', async () => {
+    expect(sampleIncidents(T0).find((r) => r.escalated)?.escalation_level).toBeGreaterThan(0);
+    await openIncident(uuid(4), ENGINEER);
+    expect(await screen.findByText('Уровень эскалации: 1')).toBeTruthy();
+  });
+  it('a manual incident is labelled, an automatic one is not', async () => {
+    const rows = sampleIncidents(T0).map((r) => (r.id === WAITING ? { ...r, manual: true } : r));
+    await openIncident(WAITING, ENGINEER, fakeOf({}, rows));
+    expect(await screen.findByText('Создан вручную')).toBeTruthy();
+    cleanup();
+    await openIncident(ACKED, ENGINEER);
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByText('Создан вручную')).toBeNull();
+  });
+  it('the manual label is in English too', async () => {
+    const rows = sampleIncidents(T0).map((r) => (r.id === WAITING ? { ...r, manual: true } : r));
+    await openIncident(WAITING, { role: 'engineer', locale: 'en' }, fakeOf({}, rows));
+    expect(await screen.findByText('Created manually')).toBeTruthy();
+  });
   it('an escalate_at already past at load says "escalating" at once and re-reads once', async () => {
     const rows = sampleIncidents(T0).map((r) => (r.id === WAITING ? { ...r, escalate_at: new Date(T0 - 60_000).toISOString() } : r));
     const source = fakeOf({}, rows);

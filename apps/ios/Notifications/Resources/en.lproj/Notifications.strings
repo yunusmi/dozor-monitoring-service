@@ -1,0 +1,55 @@
+/* Push, notification actions, onboarding M7–M8 (T-103). Same keys as ru.lproj (Russian is the development language). */
+
+/* Actions of the INCIDENT category (M9) */
+"push.action.ack" = "Take it";
+"push.action.escalate" = "Escalate";
+"push.action.snooze" = "Snooze %ld min";
+"push.hiddenPreview" = "Dozor incident";
+
+/* Outcome of a notification action */
+"push.done.ack" = "You took the incident. Escalation stopped.";
+"push.done.escalate" = "The incident went to the next level.";
+"push.done.snooze" = "Repeated non-critical notifications are snoozed for %ld min. Escalation does not stop.";
+"push.failed.title" = "“%1$@” not sent · %2$@";
+"push.failed.signIn" = "The notification link no longer works. Open Dozor and sign in.";
+"push.failed.locked" = "Unlock the phone and open Dozor to respond.";
+"push.failed.retryHint" = "Retry from this notification.";
+
+/* M7 · permissions */
+"push.onboarding.progress" = "Step %1$ld of %2$ld";
+"push.perm.title" = "So an alert wakes you even at night";
+"push.perm.subtitle" = "Notifications need your permission. Without it the app works, but may not reach you.";
+"push.perm.critical.title" = "Critical alerts";
+"push.perm.critical.sub" = "sound even in Do Not Disturb and silent mode";
+"push.perm.notifications.title" = "Notifications";
+"push.perm.notifications.sub" = "Warnings, recoveries, shift reminders";
+"push.perm.state.denied" = "off, can be turned on in Settings";
+"push.perm.state.unavailable" = "not available in this build of the app";
+"push.perm.allowCritical" = "Allow critical alerts";
+"push.perm.allowNotifications" = "Allow notifications";
+"push.perm.openSettings" = "Open Settings";
+"push.perm.next" = "Next";
+"push.perm.later" = "Not now";
+"push.perm.footer" = "You can change this later in Profile";
+"push.perm.a11y.granted" = "allowed";
+"push.perm.a11y.notAsked" = "not allowed yet";
+"push.perm.a11y.denied" = "off";
+"push.perm.a11y.unavailable" = "not available";
+
+/* M8 · test alert */
+"push.test.title" = "Let’s test it";
+"push.test.subtitle" = "Lock the phone and turn on Do Not Disturb. A test alert arrives in %ld seconds.";
+"push.test.step.lock" = "Phone locked";
+"push.test.step.focus" = "Turn on Do Not Disturb yourself: the app cannot see it";
+"push.test.step.wait" = "Waiting for the alert…";
+"push.test.step.delivered" = "The alert arrived";
+"push.test.step.failed" = "Could not send: notifications are off";
+"push.test.skip" = "Skip";
+"push.test.again" = "Send again";
+"push.test.done" = "Done";
+"push.test.alertTitle" = "Dozor · test";
+"push.test.alertBody" = "This is how a critical alert arrives. Nothing to do.";
+"push.test.a11y.secondsLeft" = "Seconds left: %ld";
+
+/* Profile (M5): entry to M7/M8 */
+"push.profile.row" = "Permissions and test alert";

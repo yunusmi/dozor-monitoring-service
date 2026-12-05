@@ -11,6 +11,7 @@ import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../a
 import { createLogger } from '../../app/logger.ts';
 import { Domain, VerifyDomainAnswer } from './descriptors.ts';
 import { UNVERIFIED_DOMAIN_LIMITS, enforceUnverifiedDomainLimits, loadVerifiedDomains } from './limits.ts';
+import { OUTCOME_ACTION } from './domains.controller.ts';
 import { domainsModule } from './module.ts';
 import type { DomainVerifier, VerifyOutcome, VerifyRequest } from './verifier.ts';
 
@@ -188,7 +189,10 @@ describe('domains', () => {
     const found = await call(`/domains/${id}/verify`, { method: 'POST' });
     expect(found.body).toMatchObject({ outcome: 'verified', domain: { verified: true, verified_at: now.toISOString() } });
     const audit = await auditOf(a, id);
-    expect(audit.map((e) => e.action)).toEqual(['domains.create', 'domains.verify', 'domains.verify']);
+    // T-202: each look is audited twice, its stamp in the request (before the look-up) and its outcome in the short step after it.
+    expect(audit.map((e) => e.action)).toEqual(['domains.create', 'domains.verify', OUTCOME_ACTION, 'domains.verify', OUTCOME_ACTION]);
+    expect(audit[4]?.diff).toMatchObject({ after: { verified_at: now.toISOString(), outcome: 'verified' } });
+    expect(JSON.stringify(audit[3]?.diff)).not.toContain('verified_at');
   });
 
   it('a proof that is gone revokes the confirmation; an unreachable name changes nothing', async () => {

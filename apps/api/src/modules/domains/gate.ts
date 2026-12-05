@@ -1,7 +1,8 @@
-// Look-ups of domains are bounded per process before the row is locked: each one holds the connection of its request and a row lock
-// for up to the probe time-out, so a burst of them must not take the pool from every other company (the pipeline has opened the
-// transaction already; running the probe outside it is a foundation task). Like the heavy reads of the audit module (audit/gate.ts):
-// a refusal is 429 rate_limited with Retry-After at once, never a queue (a queue would hold the connection meanwhile).
+// Look-ups of domains are bounded per process before the row is locked. Since T-202 the look-up itself runs outside the transaction of
+// its request (app/probe-steps.ts) under VERIFY_CAPS (policy.ts): processes and company at once, a slot held while the target answers.
+// This gate bounds the step before it (the stamp of the look) with the same numbers, and adds what the caps do not know: the rate per
+// company and the cooldown of a name. Like the heavy reads of the audit module (audit/gate.ts): a refusal is 429 rate_limited with
+// Retry-After at once, never a queue (a queue would hold the connection of the request meanwhile).
 // Limits: probes at once in the process, probes at once per company, probes per minute per company, and a cooldown per (company,
 // domain name) that survives deleting and creating the domain again (the cooldown of the row does not). All in VERIFY_POLICY.
 import { ApiError, FoundationError } from '../../app/index.ts';

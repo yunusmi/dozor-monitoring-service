@@ -3683,14 +3683,14 @@
         "apps/android/app/src/main/java/dev/dozor/profile/ProfileScreen.kt",
         "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "full-screen intent, DND bypass, notification actions"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "mobile",
       "claimedAt": "2026-12-05T06:10:53.149Z"
     },
@@ -10606,7 +10606,9 @@
         "step0 test fails if step0 is removed from the fromPayload check",
         "a dropped value is reported",
         "scheduler stop/start tests",
-        "worker unit, tsc, lint green"
+        "worker unit, tsc, lint green",
+        "from the T-304 review: a test where the start fails after createPushChannel and the APNs transport is closed exactly once",
+        "from the T-304 review: push_off cancellations are visible - a counter metric or a periodic warn, not only an info line per delivery"
       ],
       "evidence": [],
       "review": null,
@@ -10827,14 +10829,17 @@
         "T-305"
       ],
       "owns": [
-        "apps/api/src/modules/me/**"
+        "apps/api/src/modules/me/**",
+        "packages/contracts/src/push/**",
+        "apps/worker/src/notifier/push/payload.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "POST /me/devices with a token already held by another user moves it to the caller (old row removed server-side, audited without the token)",
         "after A signs out and B signs in on the same phone pages for A no longer reach that phone",
         "integration test across two users",
-        "contract change only if Q-116(4) asks for DELETE"
+        "contract change only if Q-116(4) asks for DELETE",
+        "from the T-103/T-112 reviews: PushData carries the recipient user_id (additive, contracts + worker payload) so the apps can refuse the session fallback for a page addressed to another user"
       ],
       "evidence": [],
       "review": null,

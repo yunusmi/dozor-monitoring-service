@@ -346,7 +346,7 @@
 |---|---|---|---|---|---|---|
 | T-110 | Android foundation: Gradle, tokens, API client, auth | mobile | T-024 | ⚙️ CONFIGURED | merged; never compiled (no JDK here): Gradle sync, unit tests and assembleLiveRelease are PENDING the owner's Mac build |  |
 | T-111 | Android incidents D3, D4, offline queue | mobile | T-110 | ⚙️ CONFIGURED | d |  |
-| T-112 | Android critical alert D1, D2, channels D5 | mobile | T-110, T-054 | 🔍 IN_REVIEW |  |  |
+| T-112 | Android critical alert D1, D2, channels D5 | mobile | T-110, T-054 | 🟡 IN_PROGRESS |  |  |
 | T-113 | Android services, on-call, profile, widgets D6 | mobile | T-110, T-111, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a1e4a6c0a11c8d799, fb1b40f); merged cd68681; build on the owner's Mac pending (manualCheck) |  |
 
 ## Phase 10 — Launch

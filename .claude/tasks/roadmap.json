@@ -9063,7 +9063,7 @@
         "packages/database/migrations/0003-7*",
         "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reversible migration with catalog",
         "EXPLAIN shows the index used by the engine read"

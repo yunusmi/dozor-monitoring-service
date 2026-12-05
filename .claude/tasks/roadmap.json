@@ -9755,7 +9755,9 @@
         "apps/worker/src/agents/offline.ts",
         "apps/worker/src/agents/offline.test.ts",
         "apps/worker/src/agents/sweep.ts",
-        "apps/worker/src/agents/params.ts"
+        "apps/worker/src/agents/params.ts",
+        "apps/api/src/modules/agents/store.ts",
+        "apps/api/src/modules/agents/incidents.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -9763,7 +9765,8 @@
         "exact SQL equality test",
         "comments and README match the code",
         "unit, tsc, eslint and agents integration green",
-        "from the T-246 review: the worker params graceMs doc says the stored last_seen_at is the database time of the write (it may lead or lag the last frame)"
+        "from the T-246 review: the worker params graceMs doc says the stored last_seen_at is the database time of the write (it may lead or lag the last frame)",
+        "from the T-246 review round 2: store.ts says last_seen_at/closing time depend on the separate FOR NO KEY UPDATE statement before the UPDATE; the comment on monotonic DB time names a database clock step back (retryInMs then about 60 s plus the step); incidents.ts:189 doc names retryInMs; the m5 lock-wait test uses a latch after the holder SELECT instead of a 100 ms assumption"
       ],
       "evidence": [],
       "review": null,
@@ -9883,7 +9886,8 @@
         "apps/worker/src/agents/sweep.ts",
         "apps/worker/src/agents/sweep.integration.ts",
         "infra/dev/dev.compose.yml",
-        "infra/dev/db.sh"
+        "infra/dev/db.sh",
+        "apps/api/src/modules/agents/session.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -9891,7 +9895,8 @@
         "the panel receives it through the existing API ws relay (integration test across worker and API relay or a broker-level assertion)",
         "migration up/down/up",
         "broker permission documented for production",
-        "notify relay behaviour unchanged"
+        "notify relay behaviour unchanged",
+        "from the T-246 review: the agent.status event at (session onStatus) uses the database time too, so the panel event time matches the stored times"
       ],
       "evidence": [],
       "review": null,

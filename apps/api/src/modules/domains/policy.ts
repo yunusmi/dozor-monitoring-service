@@ -38,6 +38,9 @@ const CAPS_GRACE_MS = 1_000;
  * The caps of a look-up outside the transaction of its request (app/probe-steps.ts, T-202). The numbers are those of VERIFY_POLICY
  * (T-086, PLACEHOLDER); one look-up per caller at once is INTERIM like the per-company cap of test runs (Q-87, open).
  */
+/** Injection token of the caps of the look-ups (module.ts: VERIFY_CAPS in the running API; tests pass their own time-out). */
+export const VERIFY_CAPS_OF = Symbol('dozor.domains.verify-caps');
+
 export const VERIFY_CAPS: ProbeCaps = Object.freeze({
   name: 'domains.verify',
   perProcess: VERIFY_POLICY.probesAtOnce,

@@ -3,12 +3,12 @@
 // environments is refused centrally (both are company-wide). Every change is audited in the transaction of the request; the outcome of a
 // look in the short transaction that writes it (step 3 of app/probe-steps.ts).
 import { Controller, Inject } from '@nestjs/common';
-import { ApiError, callerOf, Ctx, detached, FoundationError, PROBE_SLOTS, type ProbeEnd, type ProbeSlots, type RequestContext, Route, type SettleStep } from '../../app/index.ts';
+import { ApiError, callerOf, Ctx, detached, FoundationError, PROBE_SLOTS, type ProbeCaps, type ProbeEnd, type ProbeSlots, type RequestContext, Route, type SettleStep } from '../../app/index.ts';
 import { newChallenge, TXT_PREFIX } from './challenge.ts';
 import { domainsCreate, domainsDelete, domainsList, domainsVerify, MAX_DOMAINS } from './descriptors.ts';
 import { PROBE_GATE, type ProbeGate } from './gate.ts';
 import { DOMAIN_RULES, MAX_DOMAIN_LENGTH, parseDomain } from './name.ts';
-import { afterLook, cooldownLeft, VERIFY_CAPS, VERIFY_POLICY } from './policy.ts';
+import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from './policy.ts';
 import { loadDomain, loadDomains, serialiseCompany, shareCompany, type StoredDomain, type Tenant } from './store.ts';
 import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from './verifier.ts';
 import { domainAudit, domainView } from './view.ts';
@@ -61,6 +61,7 @@ export class DomainsController {
     @Inject(DOMAIN_VERIFIER) private readonly verifier: DomainVerifier,
     @Inject(PROBE_GATE) private readonly gate: ProbeGate,
     @Inject(PROBE_SLOTS) private readonly slots: ProbeSlots,
+    @Inject(VERIFY_CAPS_OF) private readonly caps: ProbeCaps,
   ) {}
 
   @Route(domainsList)
@@ -94,7 +95,7 @@ export class DomainsController {
   /**
    * In three steps (app/probe-steps.ts, T-202): (1) in the transaction of the request the look is stamped on the row (`last_checked_at`,
    * which starts its cooldown for every other request at once) and audited, then committed; (2) the look-up runs with no transaction or
-   * connection held, under VERIFY_CAPS; (3) a second short transaction writes the outcome only when the row is still there with the
+   * connection held, under VERIFY_CAPS (`caps`, module.ts); (3) a second short transaction writes the outcome only when the row is still there with the
    * stamp of this look (settleLook).
    */
   @Route(domainsVerify)
@@ -110,7 +111,7 @@ export class DomainsController {
       if (wait > 0) throw new ApiError('rate_limited', `the domain was looked at a moment ago, try again in ${String(wait)} seconds`, { headers: { 'retry-after': String(wait) } });
       // A look the caps would refuse at the end of this step is refused before the cooldown of its name is counted (in memory, not
       // undone by the rollback of the refusal).
-      this.slots.check(VERIFY_CAPS, tenant.orgId, callerOf(ctx.principal));
+      this.slots.check(this.caps, tenant.orgId, callerOf(ctx.principal));
       // The cooldown of the name: a domain deleted and created again is the same name for the target.
       slot.claim(stored.domain);
       const stamp = ctx.now;
@@ -120,7 +121,7 @@ export class DomainsController {
       await ctx.audit.record({ objectType: 'domain', objectId: stored.id, before: domainAudit(stored), after: domainAudit(stamped) });
       const request = { domain: stored.domain, method: stored.method, challenge: stored.challenge };
       return detached<VerifyOutcome>({
-        caps: VERIFY_CAPS,
+        caps: this.caps,
         probe: (signal) => this.verifier.verify(request, signal),
         settle: { kind: 'transaction', run: (end, step) => settleLook(stored.id, stamp, end, step) },
       });

@@ -26,10 +26,17 @@ import { type ProbeTools, TEST_PROBE_CAPS, testProbe } from '../checks/probe.ts'
 import { apiModule as tokens } from '../tokens/module.ts';
 import { OUTCOME_ACTION } from './domains.controller.ts';
 import { domainsModule } from './module.ts';
-import { VERIFY_CAPS } from './policy.ts';
+import { PROBE_SETTINGS, VERIFY_CAPS, VERIFY_POLICY } from './policy.ts';
+import { ProbeGate } from './gate.ts';
 import type { DomainVerifier, VerifyOutcome, VerifyRequest } from './verifier.ts';
 
 const USER_HEADER = 'x-test-user';
+/**
+ * The caps of the look-ups here: those of the API with a time-out of 20 s instead of 6 s. A blackhole look-up then surely still hangs
+ * while the test does its requests on a loaded machine (6 s did not: the probes ended and freed their slots before the refusal was
+ * asked); the pool waits at most 10 s, less than that, so a request queued behind a probe holding a connection would fail.
+ */
+const CAPS = { ...VERIFY_CAPS, timeoutMs: 20_000 };
 
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
@@ -210,7 +217,7 @@ const tcpDraft = (company: Company, host: string): Record<string, unknown> => ({
 beforeAll(async () => {
   fixtures = appDatabase();
   small = createAppDatabase(
-    { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 2, acquireTimeoutMs: 3_000, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: 'dozor-api-it-t202' },
+    { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 2, acquireTimeoutMs: 10_000, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: 'dozor-api-it-t202' },
     defineCoreModels,
   );
   owner = await createPerson(fixtures);
@@ -227,7 +234,7 @@ beforeAll(async () => {
     clock: () => now,
     probes,
     modules: [
-      { name: 'domains', module: domainsModule(verifier) },
+      { name: 'domains', module: domainsModule(verifier, new ProbeGate(VERIFY_POLICY, PROBE_SETTINGS.timeoutMs), CAPS) },
       { name: 'probepath', module: ProbePathModule },
       tokens,
       { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] },
@@ -252,27 +259,28 @@ describe('probes outside the transaction (T-202)', () => {
     verifier.modes.set('blackhole-b.example.com', { kind: 'blackhole' });
     later(60);
     const stuck = [call(`/domains/${one}/verify`, a, { method: 'POST' }), call(`/domains/${two}/verify`, b, { method: 'POST' })];
-    await until(() => probes.running(VERIFY_CAPS.name) === 2);
-    // Both probes hang. Before T-202 each held a connection of the pool of two: every request below waited for the pool.
+    await until(() => probes.running(CAPS.name) === 2);
+    // Both probes hang. Before T-202 each held a connection of the pool of two: every request below would wait for the pool (at most
+    // 10 s, then fail) until the caps end the probes (20 s).
     const served = await Promise.all(Array.from({ length: 10 }, () => call('/domains', c)));
-    for (const answer of served) {
-      expect(answer.status).toBe(200);
-      // Shorter than the probes (6 s): a request that waited for one of them would be caught; the pool waits at most 3 s anyway.
-      expect(answer.ms).toBeLessThan(5_000);
-    }
+    for (const answer of served) expect(answer.status).toBe(200);
     expect((await call('/domains', c, { method: 'POST', body: { domain: 'served-c2.example.com', method: 'dns' } })).status).toBe(201);
+    // In order, not by the clock: all of that was answered while both probes still hung.
+    expect(verifier.aborted).toEqual([]);
+    expect(probes.running(CAPS.name)).toBe(2);
     // The slots of the process are taken: a third look-up is refused at once, it does not wait.
     const refused = await call(`/domains/${mine}/verify`, c, { method: 'POST' });
     expect(refused.status).toBe(429);
     expect(refused.body.error?.message).toContain('too many');
-    expect(refused.headers.get('retry-after')).toBe(String(Math.ceil(VERIFY_CAPS.timeoutMs / 1000)));
+    expect(refused.headers.get('retry-after')).toBe(String(Math.ceil(CAPS.timeoutMs / 1000)));
+    expect(verifier.aborted).toEqual([]);
     // The stamp of both looks is committed while they run.
     expect((await rowOf(a, one))?.lastCheckedAt?.getTime()).toBe(now.getTime());
     // The caps end the blackhole: aborted, answered as unreachable, the confirmation unchanged.
     const answers = await Promise.all(stuck);
     for (const answer of answers) expect(answer.body).toMatchObject({ outcome: 'unreachable', domain: { verified: false } });
     expect(verifier.aborted.sort()).toEqual(['blackhole-a.example.com', 'blackhole-b.example.com']);
-    expect(probes.running(VERIFY_CAPS.name)).toBe(0);
+    expect(probes.running(CAPS.name)).toBe(0);
     expect(await auditOf(a, one)).toEqual(['domains.create', 'domains.verify', OUTCOME_ACTION]);
   });
 
@@ -284,14 +292,14 @@ describe('probes outside the transaction (T-202)', () => {
     const look = call(`/domains/${id}/verify`, a, { method: 'POST' });
     await until(() => verifier.seen.includes('deleted-meanwhile.example.com'));
     const removed = await call(`/domains/${id}`, a, { method: 'DELETE' });
+    // Answered before open() below: had the look-up kept its row lock, this deletion would wait for it and never come back.
     expect(removed.status).toBe(204);
-    expect(removed.ms).toBeLessThan(5_000);
     open();
     const answer = await look;
     expect(answer.status).toBe(404);
     expect(answer.body.error?.code).toBe('not_found');
     expect(await auditOf(a, id)).toEqual(['domains.create', 'domains.verify', 'domains.delete']);
-    expect(probes.running(VERIFY_CAPS.name)).toBe(0);
+    expect(probes.running(CAPS.name)).toBe(0);
   });
 
   it('a look-up that fails: the audit entry and the stamp of the attempt stay, no outcome is written', async () => {
@@ -303,7 +311,7 @@ describe('probes outside the transaction (T-202)', () => {
     expect(JSON.stringify(answer.body)).not.toContain('broke');
     expect(await auditOf(b, id)).toEqual(['domains.create', 'domains.verify']);
     expect(await rowOf(b, id)).toEqual({ verifiedAt: null, lastCheckedAt: now });
-    expect(probes.running(VERIFY_CAPS.name)).toBe(0);
+    expect(probes.running(CAPS.name)).toBe(0);
   });
 
   it('an admin demoted while the look-up runs: 403 in step 3, the proof found is not written', async () => {

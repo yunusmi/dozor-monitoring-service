@@ -7432,7 +7432,7 @@
         "apps/web/src/features/auth/InviteAcceptPage.tsx",
         "apps/web/src/features/auth/auth.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the invite token never appears in a query string, Referer or server log",
         "old ?token invite links handled like reset links (Q-88)",

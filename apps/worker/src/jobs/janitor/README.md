@@ -1,0 +1,54 @@
+# Janitor (T-058)
+
+Closes orphaned incidents and deletes what the retention rules say is over. No leader: dozor_system finds companies and archived
+environments, dozor_app changes rows in the scope of one company, every statement bounded and `SKIP LOCKED` (see `statements.ts`),
+except `heartbeat_runs`: dozor_app has no UPDATE right there, which a row lock needs, so its DELETE locks rows itself and a second worker
+waits for one bounded statement and then deletes nothing twice. Granting `UPDATE (event)` would allow SKIP LOCKED there too.
+
+| File | What |
+|---|---|
+| `params.ts` | answered values with their source; the open heartbeat window has no value (required, checked) |
+| `statements.ts` | every statement, one per step; strict `<` against a cutoff, so a row exactly at it stays |
+| `tasks.ts` | one bounded step per function, in the caller's tenant transaction |
+| `janitor.ts` | the timer, the company and environment cursors, counting after commit, errors per step |
+
+## Rules
+
+| What | Rule | Kept anyway |
+|---|---|---|
+| Orphaned incident | open check incident whose check is deleted, switched off in the environment or no longer runs there, last sign at least 7 days old: core `decideOrphanClosures` (resolved, reason `orphaned`, timers off, no outbox) | |
+| `check_rounds` | decided, behind the cursor, older than 30 days (Q-62 raw results) | the newest 60 decided rounds per check and environment (engine window); undecided rounds |
+| `heartbeat_runs` | older than the window (OPEN, no value) | the newest signal of each event per check; starts no ping, finish or fail follows |
+| `ack_tokens` | expired or used more than 90 days ago (Q-62) | |
+| `invites` | expired or accepted more than 90 days ago (Q-62) | |
+| archived environment | archived more than 30 days ago (Q-65): its per-environment secret values | the environment row (see below) |
+
+The "last sign" of an orphan is the newest of: incident start, last failing round, round cursor of the check in the environment, newest
+audit entry on the check or its service. The deletion time itself is not stored; an `orphaned_at` would make it exact.
+
+## Wiring (not here: owns are `jobs/**`)
+
+```ts
+const janitor = new Janitor({
+  db: janitorDatabases(app, system, 30_000),
+  logger,
+  params: { ...ANSWERED_JANITOR_PARAMS, heartbeatRunsRetentionMs: /* open */ },
+});
+janitor.start(); // ... await janitor.stop() on shutdown
+```
+
+## Not done (needs grants, a migration or a decision)
+
+- Sessions, refresh tokens, password reset tokens, pairing codes, email codes: no DELETE grant, and their RLS is per account (`self`),
+  so dozor_app cannot reach them without the user id. Needs DELETE (plus SELECT of `id, expires_at, revoked_at, used_at, consumed_at`)
+  for dozor_system, or a policy for a janitor role.
+- Company deletion 7 days after `deletion_requested_at` and account deletion (Q-62): dozor_system can read only `orgs.id`; it needs
+  SELECT `deletion_requested_at` and DELETE on `orgs` (every tenant table cascades from it? to be checked table by table), and for accounts
+  DELETE on `users` plus the pseudonym rewrite of audit entries, which today nobody may UPDATE.
+- Archived environments: `deploys` (dozor_app has no DELETE), the 1h and daily aggregates of the results (owner only; raw results are
+  dropped by the Timescale retention within 30 days anyway), maintenance windows (they have no environment column).
+- The environment row itself: deleting it cascades to `incidents` (and their events), which Q-65 does not list, and needs T-177's scope
+  strip first. Not deleted.
+- Outbox: nobody has DELETE on it.
+- Digest and shift reminders: no digest settings table (T-310), no message kind in the notifier, and no table to remember a sent reminder.
+- `audit_log.source` has no `system` value (Q-62 item 5): the janitor writes no audit rows.

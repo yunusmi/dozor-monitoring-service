@@ -28,13 +28,21 @@ node:crypto, APNs goes over node:http2, FCM over the global fetch.
   every device.
 - **Outcome of a row.** Sent when one device took it; retry when one may later (Retry-After honoured); otherwise failed. No device:
   cancelled. A member who left, a contact gone or unverified: cancelled. This instance has no provider for any device of the member
-  (APNs only, FCM only): retry, bounded by the attempts and the expiry, since another instance may have the provider.
+  (APNs only, FCM only): retry, bounded by the attempts and the expiry, since another instance may have the provider (interim rule: all instances of one deployment share the provider config, Q-17/Q-24).
 - **Logs.** Ids, platforms and reason codes only; never a device token, an action token, a key or a text.
 
-## Wiring (outside the owns of T-054; to be applied by the owner of worker.ts / payload.ts)
+## What a client receives for round_invalid
 
-1. `core/payload.ts`: `export const DELIVERY_CHANNELS = ['email', 'webhook', 'push'] as const;`
-2. `config.ts`: `readonly push: PushConfig` in `NotifierConfig`, filled with `pushConfigFromEnv(env)` (a `PushConfigError` becomes a
-   `ConfigError` with the same message) whenever WORKER_NOTIFIER=on.
-3. `worker.ts` `senders()`: `const push = createPushChannel(config.push, { app: app(), logger: deps.logger }); if (push !== null) handlers.push = push.sender;`
-   keep `push` for shutdown (`await push.close()` with the mailer), and call `logPushStart(config.push, logger)` at start.
+A page without an incident (a round core could not judge). APNs: `aps` (alert, interruption-level, sound) and no `category`, no
+`thread-id`, no `dozor`. FCM: a data message with `severity`, `event` (`round_invalid`), `alert_title` and `alert_body` only: no
+`incident_id`, `number`, `title`, `env_id`, `action_token` (these are optional in `FcmDataMessage`). Nothing to act on: the app shows the alert text.
+
+## Wiring (done by T-304)
+
+1. `core/payload.ts`: `DELIVERY_CHANNELS` lists `push`.
+2. `config.ts`: `NotifierConfig.push`, filled with `pushConfigFromEnv(env)` whenever WORKER_NOTIFIER=on (a `PushConfigError` becomes a
+   `ConfigError` with the same message).
+3. `worker.ts` `senders()`: `createPushChannel` registers `handlers.push`; the channel closes with the mailer; `logPushStart` runs at start.
+4. INTERIM (Q-17/Q-24): all instances of one deployment share the provider configuration. With no provider, worker.ts registers a handler
+   that cancels a push delivery at once (reason `push_off`) instead of letting it wait for 60 minutes; an instance with only one provider
+   still retries a member whose devices all belong to the other (above).

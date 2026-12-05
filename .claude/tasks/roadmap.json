@@ -659,6 +659,11 @@
       "id": "Q-121",
       "status": "open",
       "text": "Deletion rules not covered by Q-62/Q-65 (found during T-058): (1) company erase 7 days after deletion request - audit entries must stay, but some child tables cascade from orgs and others do not: keep audit rows with the org id, or move them to an archive? (2) account deletion - audit entries should carry a pseudonym, which needs an UPDATE path on audit_log: allowed? (3) archived environment after 30 days: the 1h/1d aggregates can only be cleared by the owner role - a maintenance job, or leave them? (4) maintenance windows have no environment column - nothing to clear, or change the schema? (5) deleting the archived environment row would cascade-delete its incident history (incidents_env_fkey ON DELETE CASCADE) - keep the row forever, or keep incidents another way? Interim: the janitor never deletes environment rows, companies or accounts."
+    },
+    {
+      "id": "Q-122",
+      "status": "open",
+      "text": "Integrations screen G4 (found during T-311): the mockup shows switches for Prometheus, Grafana, OpenTelemetry and GitHub and an alert history days field. None of these integrations exists in the product yet. What does each switch do (Grafana also needs a URL and a key in the mockup)? Is alert_history_days the same as the Q-62 retention or a separate setting? Interim: the contract GET/PUT /integrations exists, the server answers 404, the web screen stays on its fake source."
     }
   ],
   "tasks": [
@@ -10820,11 +10825,12 @@
         "apps/api/src/modules/oncall/**",
         "packages/contracts/src/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each gap closed or recorded as an owner question",
         "web T-064/T-066 screens work against the real API (qa-live later)",
-        "owns widened 2026-12-05: GET /me/shift lives in the oncall module (apps/api/src/modules/me is T-314s); telegram test sends follow Q-114 (record, do not decide)"
+        "owns widened 2026-12-05: GET /me/shift lives in the oncall module (apps/api/src/modules/me is T-314s); telegram test sends follow Q-114 (record, do not decide)",
+        "split by the orchestrator 2026-12-05: this run delivers GET /me/shift, personal rules for env-limited members (interim action org.leave, T-332), the shared-bot test refused under Q-114, and the /integrations contract only (server after Q-122); test sends are T-333, built-in templates T-334, the only_on_shift mismatch T-335"
       ],
       "evidence": [],
       "review": null,
@@ -11412,6 +11418,123 @@
       "acceptance": [
         "one rule across sweep, escalation and janitor",
         "a test fails if the sweep and the janitor disagree"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-332",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Dedicated core action for personal settings with reach self (found during T-311): GET/PUT /me/notification-rules stop naming org.leave",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-311"
+      ],
+      "owns": [
+        "packages/core/src/access/**",
+        "packages/contracts/src/me/**",
+        "packages/contracts/src/endpoint-table.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a personal-settings action with reach self in core",
+        "both descriptors use it",
+        "endpoint-table rows and fingerprints updated",
+        "a limited member can use it, nobody reaches another person's rules"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-333",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Channel test sends (split from T-311): company Telegram bot sends a fixed text to the saved chat; email only to addresses equal to a current member's verified sign-in email, with a per-channel cooldown; push through an outbox channel_test source sent by the worker",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-311",
+        "T-271"
+      ],
+      "owns": [
+        "apps/api/src/modules/alerting/channel-test.ts",
+        "apps/api/src/modules/alerting/telegram.ts",
+        "apps/api/src/modules/alerting/alerting.integration.ts",
+        "apps/worker/src/notifier/channel-test/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no test reaches a target the caller could not save",
+        "shared bot stays refused until Q-114",
+        "cooldown tested",
+        "no secret or address logged"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-334",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Built-in notification templates shared by worker and API (split from T-311): default templates per event, channel and locale in packages/core/notify; the worker renders its built-in text from them; GET of a never-saved template returns the default in the caller's locale",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-311"
+      ],
+      "owns": [
+        "packages/core/src/notify/**",
+        "apps/worker/src/notifier/core/render.ts",
+        "apps/worker/src/notifier/core/render.test.ts",
+        "apps/api/src/modules/alerting/templates.ts",
+        "apps/api/src/modules/alerting/templates.controller.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one source of the built-in texts",
+        "worker output unchanged for ru and en (snapshot tests)",
+        "the API returns the default with updated_at null"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-335",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alerting only_on_shift and /me/shift agree on members who left (found during T-311): the notifier's onShiftNow does not treat a departed member as on vacation like the timeline, escalation and /me/shift do, so the person covering is on shift on screen but not for only_on_shift rules",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-311"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/audience.ts",
+        "apps/worker/src/notifier/core/audience.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one definition of on shift across notifier, escalation and /me/shift",
+        "a test with a departed member and a cover person",
+        "data correctness: nobody covering misses only_on_shift pages"
       ],
       "evidence": [],
       "review": null,

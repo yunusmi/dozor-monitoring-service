@@ -7,9 +7,10 @@ import { createHash } from 'node:crypto';
 import type { PublicComponent, PublicIncident, PublicMaintenance, PublicState, PublicStatus } from '@dozor/contracts/public';
 import { isProductionEnvironment } from '@dozor/core/config';
 import type { TenantScope } from '@dozor/database/client';
-import { Op } from 'sequelize';
 import type { z } from 'zod';
-import type { ApiModels } from '../../app/index.ts';
+import { type ApiModels, FoundationError } from '../../app/index.ts';
+import { StatusUpdateState } from '@dozor/contracts/common';
+import { bool, date, ids, str, strOrNull } from './rows.ts';
 
 type Tenant = TenantScope<ApiModels>;
 type State = z.infer<typeof PublicState>;
@@ -257,41 +258,35 @@ const num = (value: unknown): number => {
 
 /** Every row the feed needs, in the tenant scope of the page's company. Bounded: see FeedParams. */
 export async function readFeedRows(tenant: Tenant, page: FeedPage, now: Date, params: FeedParams): Promise<FeedRows> {
-  const { models, transaction } = tenant;
+  const { orgId } = tenant;
   const serviceIds = [...new Set(page.components.flatMap((c) => c.serviceIds))];
-  const envs = await models.Environment.findAll({ where: { archivedAt: null }, attributes: ['id', 'name', 'key'], transaction });
-  const envIds = envs.filter((env) => isProductionEnvironment({ name: env.name, key: env.key })).map((env) => env.id);
+  const envs = await tenant.query('SELECT id, name, key FROM environments WHERE org_id = $1 AND archived_at IS NULL', [orgId]);
+  const envIds = envs.filter((env) => isProductionEnvironment({ name: str(env, 'name'), key: str(env, 'key') })).map((env) => str(env, 'id'));
   const since = new Date(Math.floor(now.getTime() / DAY_MS) * DAY_MS - (params.historyDays - 1) * DAY_MS);
 
-  const updates = await models.StatusUpdate.findAll({
-    where: { pageId: page.id, at: { [Op.gte]: since } },
-    attributes: ['id', 'incidentId', 'state', 'message', 'at'],
-    order: [['at', 'DESC'], ['id', 'DESC']],
-    limit: params.maxUpdates,
-    transaction,
-  });
-  const incidentIds = [...new Set(updates.map((u) => u.incidentId).filter((id): id is string => id !== null))];
-  const named = incidentIds.length === 0 ? [] : await models.Incident.findAll({ where: { id: { [Op.in]: incidentIds } }, attributes: ['id', 'title', 'startedAt', 'rootServiceId'], transaction });
+  const updates = await tenant.query(
+    `SELECT id, incident_id, state, message, at FROM status_updates WHERE org_id = $1 AND page_id = $2 AND at >= $3 ORDER BY at DESC, id DESC LIMIT $4`,
+    [orgId, page.id, since, params.maxUpdates],
+  );
+  const incidentIds = [...new Set(updates.map((u) => strOrNull(u, 'incident_id')).filter((id): id is string => id !== null))];
+  const named = incidentIds.length === 0 ? [] : await tenant.query('SELECT id, title, started_at, root_service_id FROM incidents WHERE org_id = $1 AND id = ANY ($2::uuid[])', [orgId, incidentIds]);
 
   const none = serviceIds.length === 0 || envIds.length === 0;
   const open = none
     ? []
-    : await models.Incident.findAll({
-        where: { status: { [Op.ne]: 'resolved' }, envId: { [Op.in]: envIds }, rootServiceId: { [Op.in]: serviceIds } },
-        attributes: ['rootServiceId', 'severity', 'maintenance'],
-        limit: 10_000,
-        transaction,
-      });
+    : await tenant.query(
+        `SELECT root_service_id, severity, maintenance FROM incidents
+          WHERE org_id = $1 AND status <> 'resolved' AND env_id = ANY ($2::uuid[]) AND root_service_id = ANY ($3::uuid[]) LIMIT 10000`,
+        [orgId, envIds, serviceIds],
+      );
   const maintenance =
     serviceIds.length === 0
       ? []
-      : await models.MaintenanceWindow.findAll({
-          where: { endsAt: { [Op.gt]: now }, startsAt: { [Op.lt]: new Date(now.getTime() + params.maintenanceAheadDays * DAY_MS) }, serviceIds: { [Op.overlap]: serviceIds } },
-          attributes: ['id', 'title', 'message', 'startsAt', 'endsAt', 'serviceIds'],
-          order: [['startsAt', 'ASC'], ['id', 'ASC']],
-          limit: 100,
-          transaction,
-        });
+      : await tenant.query(
+          `SELECT id, title, message, starts_at, ends_at, service_ids FROM maintenance_windows
+            WHERE org_id = $1 AND ends_at > $2 AND starts_at < $3 AND service_ids && $4::uuid[] ORDER BY starts_at, id LIMIT 100`,
+          [orgId, now, new Date(now.getTime() + params.maintenanceAheadDays * DAY_MS), serviceIds],
+        );
 
   const days = new Map<string, DayCount[]>();
   if (!none) {
@@ -299,27 +294,38 @@ export async function readFeedRows(tenant: Tenant, page: FeedPage, now: Date, pa
       `SELECT c.service_id AS service, r.bucket AS day, sum(r.total - r.no_data)::bigint AS valid, sum(r.failed)::bigint AS failed,
               coalesce(sum(r.latency_sum), 0)::float8 AS latency_sum, coalesce(sum(r.latency_count), 0)::bigint AS latency_count
          FROM uptime_daily_of_org AS r JOIN checks AS c ON c.org_id = r.org_id AND c.id = r.check_id
-        WHERE c.service_id = ANY ($1::uuid[]) AND r.env_id = ANY ($2::uuid[]) AND r.bucket >= $3
+        WHERE c.org_id = $1 AND c.service_id = ANY ($2::uuid[]) AND r.env_id = ANY ($3::uuid[]) AND r.bucket >= $4
         GROUP BY c.service_id, r.bucket`,
-      [serviceIds, envIds, since],
+      [orgId, serviceIds, envIds, since],
     );
     for (const row of rows) {
-      const service = row['service'];
-      const day = row['day'];
-      if (typeof service !== 'string' || !(day instanceof Date)) continue;
+      const service = str(row, 'service');
       const list = days.get(service) ?? [];
-      list.push({ day: day.getTime(), valid: num(row['valid']), failed: num(row['failed']), latencySum: num(row['latency_sum']), latencyCount: num(row['latency_count']) });
+      list.push({ day: date(row, 'day').getTime(), valid: num(row['valid']), failed: num(row['failed']), latencySum: num(row['latency_sum']), latencyCount: num(row['latency_count']) });
       days.set(service, list);
     }
   }
 
   return {
-    openIncidents: open.filter((i) => i.rootServiceId !== null).map((i) => ({ rootServiceId: i.rootServiceId ?? '', severity: i.severity, maintenance: i.maintenance })),
-    maintenance: maintenance.map((m) => ({ id: m.id, title: m.title, message: m.message, startsAt: m.startsAt, endsAt: m.endsAt, serviceIds: [...m.serviceIds] })),
-    updates: [...updates].reverse().map((u) => ({ id: u.id, incidentId: u.incidentId, state: u.state, message: u.message, at: u.at })),
-    incidents: new Map(named.map((i) => [i.id, { title: i.title, startedAt: i.startedAt, rootServiceId: i.rootServiceId }])),
+    openIncidents: open
+      .filter((i) => i['root_service_id'] !== null)
+      .map((i) => ({ rootServiceId: str(i, 'root_service_id'), severity: severityOf(str(i, 'severity')), maintenance: bool(i, 'maintenance') })),
+    maintenance: maintenance.map((m) => ({ id: str(m, 'id'), title: str(m, 'title'), message: str(m, 'message'), startsAt: date(m, 'starts_at'), endsAt: date(m, 'ends_at'), serviceIds: ids(m, 'service_ids') })),
+    updates: [...updates].reverse().map((u) => ({ id: str(u, 'id'), incidentId: strOrNull(u, 'incident_id'), state: updateState(str(u, 'state')), message: str(u, 'message'), at: date(u, 'at') })),
+    incidents: new Map(named.map((i) => [str(i, 'id'), { title: str(i, 'title'), startedAt: date(i, 'started_at'), rootServiceId: strOrNull(i, 'root_service_id') }])),
     days,
   };
+}
+
+function severityOf(value: string): 'warning' | 'critical' {
+  if (value === 'warning' || value === 'critical') return value;
+  throw new FoundationError('unknown incident severity');
+}
+
+function updateState(value: string): FeedRows['updates'][number]['state'] {
+  const parsed = StatusUpdateState.safeParse(value);
+  if (!parsed.success) throw new FoundationError('unknown status update state');
+  return parsed.data;
 }
 
 /** Injection token of the feed (the preview of the status module and the public routes). */

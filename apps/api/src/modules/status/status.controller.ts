@@ -18,6 +18,9 @@ import { challengeOf, coveredByConfirmed, domainsByName, ensureDomainRow, readCu
 import {
   assertServicesExist,
   type ComponentWrite,
+  insertPage,
+  type PageWrite,
+  updatePage,
   listPages,
   loadPage,
   pageAudit,
@@ -102,7 +105,6 @@ export class StatusPagesController {
   @Route(statusPagesCreateAnswer)
   async create(@Ctx() ctx: RequestContext<typeof statusPagesCreateAnswer>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const { models, transaction, orgId } = tenant;
     const customDomain = readCustomDomain(ctx.body.custom_domain ?? null);
     const options = readOptions(ctx.body.options ?? {});
     const components = componentsOf(ctx.body.components);
@@ -110,11 +112,9 @@ export class StatusPagesController {
     await assertServicesExist(tenant, components);
     const domain = customDomain === null ? null : await this.claimDomain(ctx, tenant, customDomain);
     const verifiedAt = domain !== null && coveredByConfirmed(await domainsByName(tenant), domain) ? ctx.now : null;
-    const row = await guarded(tenant, () =>
-      models.StatusPage.create({ orgId, name: ctx.body.name, slug: ctx.body.slug, customDomain: domain, domainVerifiedAt: verifiedAt, options }, { transaction }),
-    );
-    await writeComponents(tenant, row.id, [], components);
-    const created = await reloadPage(tenant, row.id);
+    const id = await guarded(tenant, () => insertPage(tenant, { name: ctx.body.name, slug: ctx.body.slug, customDomain: domain, domainVerifiedAt: verifiedAt, options }));
+    await writeComponents(tenant, id, [], components);
+    const created = await reloadPage(tenant, id);
     await ctx.audit.record({ objectType: 'status_page', objectId: created.id, after: pageAudit(created) });
     return pageView(created, await domainsByName(tenant));
   }
@@ -122,7 +122,6 @@ export class StatusPagesController {
   @Route(statusPagesUpdateAnswer)
   async update(@Ctx() ctx: RequestContext<typeof statusPagesUpdateAnswer>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const { models, transaction } = tenant;
     const body = ctx.body;
     const customDomain = body.custom_domain === undefined ? undefined : readCustomDomain(body.custom_domain);
     const options = body.options === undefined ? undefined : readOptions(body.options);
@@ -131,19 +130,17 @@ export class StatusPagesController {
     const before = await loadPage(tenant, ctx.params.id, 'change');
     if (before === null) throw pageNotFound();
     if (components !== undefined) await assertServicesExist(tenant, components);
-    const patch: Record<string, unknown> = {};
-    if (body.name !== undefined) patch['name'] = body.name;
-    if (body.slug !== undefined) patch['slug'] = body.slug;
-    if (options !== undefined) patch['options'] = options;
+    const patch: { -readonly [K in keyof PageWrite]?: PageWrite[K] } = {};
+    if (body.name !== undefined) patch.name = body.name;
+    if (body.slug !== undefined) patch.slug = body.slug;
+    if (options !== undefined) patch.options = options;
     if (customDomain !== undefined && customDomain !== before.customDomain) {
-      patch['customDomain'] = customDomain;
+      patch.customDomain = customDomain;
       // A new name is unconfirmed (the trigger status_pages_domain resets it) unless a confirmed domain of the company covers it.
       const claimed = customDomain === null ? null : await this.claimDomain(ctx, tenant, customDomain);
-      patch['domainVerifiedAt'] = claimed !== null && coveredByConfirmed(await domainsByName(tenant), claimed) ? ctx.now : null;
+      patch.domainVerifiedAt = claimed !== null && coveredByConfirmed(await domainsByName(tenant), claimed) ? ctx.now : null;
     }
-    if (Object.keys(patch).length > 0) {
-      await guarded(tenant, () => models.StatusPage.update(patch, { where: { id: before.id }, transaction }));
-    }
+    await guarded(tenant, () => updatePage(tenant, before.id, patch));
     if (components !== undefined) await writeComponents(tenant, before.id, before.components, components);
     const after = await reloadPage(tenant, before.id);
     await ctx.audit.record({ objectType: 'status_page', objectId: after.id, before: pageAudit(before), after: pageAudit(after) });
@@ -185,7 +182,7 @@ export class StatusPagesController {
       // `unreachable` keeps what the page had; a proof found or gone moves the page with its domain row.
       const pageVerifiedAt = outcome === 'unreachable' ? before.domainVerifiedAt : verified ? (before.domainVerifiedAt ?? ctx.now) : null;
       if (pageVerifiedAt !== before.domainVerifiedAt) {
-        await guarded(tenant, () => models.StatusPage.update({ domainVerifiedAt: pageVerifiedAt }, { where: { id: before.id }, transaction }));
+        await guarded(tenant, () => updatePage(tenant, before.id, { domainVerifiedAt: pageVerifiedAt }));
       }
       const after = await reloadPage(tenant, before.id);
       await ctx.audit.record({ objectType: 'status_page', objectId: after.id, before: pageAudit(before), after: { ...pageAudit(after), outcome } });

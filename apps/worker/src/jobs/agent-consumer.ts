@@ -18,6 +18,8 @@
 //     SELECT 1 within PROBE_TIMEOUT_MS; a slow write against a live database is an ordinary failure (4). One message is held at most
 //     `maxHoldMs` (10 minutes) in total, then its failures are ordinary ones. The first write that succeeds resumes the subscription, and
 //     so does the last delivery of the channel leaving it in any other way (it was requeued): a pause never outlives what it holds.
+//     Only a delivery of the subscribed channel pauses it: one of a channel that closed (the broker reconnected before its write
+//     failed) is with the broker again and is left, never held, so it cannot pause the new subscription, which holds nothing (T-318).
 //  4. any other failure of the write (a conflict that did not settle, an engine error) -> back to the queue at once (nack, requeue)
 //     when later results of its check wait behind it, so one check never holds the prefetch; otherwise tried again in this process with
 //     backoff (a result of the same check arriving meanwhile cuts the wait short and sends it back) and after `attempts` tries back to
@@ -278,6 +280,8 @@ export class AgentResultConsumer {
       if (delivery.state === 'settled') return;
       if (this.#closed(delivery.channel)) {
         delivery.state = 'settled';
+        // Not through #settle (nothing to acknowledge), but a pause must not outlive what it holds all the same.
+        this.#resumeWhenEmpty();
         return;
       }
       if (this.#stopping) {
@@ -304,7 +308,10 @@ export class AgentResultConsumer {
           if (unreachable === 1) {
             this.#o.logger.warn('agent_result.database_unreachable', { checkId: result.check_id, reason: reason(error) });
           }
-          this.#pause();
+          // A delivery of a channel that closed (the broker reconnected first, T-318) is with the broker again: it leaves at the top
+          // of the loop, and it must not pause the subscription of the new channel, which holds nothing that could resume it.
+          if (this.#closed(delivery.channel)) continue;
+          if (delivery.channel === this.#subscription?.channel) this.#pause();
           delivery.state = 'holding';
           await this.#wait(delivery, backoffDelay(Math.min(unreachable, 32), this.#o.downBackoff ?? DB_DOWN_BACKOFF, this.#o.random));
           continue;

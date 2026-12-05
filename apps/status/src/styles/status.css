@@ -1,0 +1,87 @@
+/* Public status page (handoff C1, Q1, EN5). Tokens come from packages/ui; healthy is grey and quiet, only problems get the accent. */
+.skip-link { position: absolute; left: -9999px; top: 8px; padding: 8px 12px; background: var(--color-surface); border-radius: var(--radius-md); z-index: 10; }
+.skip-link:focus { left: 8px; }
+
+/* C1: 1100px card, padding 48x64 56, parts 36px apart */
+.sp-page { max-width: 1100px; margin: 0 auto; padding: 48px 64px 56px; display: flex; flex-direction: column; gap: 36px; min-height: 100vh; }
+.sp-main { display: flex; flex-direction: column; gap: 36px; outline: none; }
+@media (max-width: 720px) { .sp-page, .sp-main { gap: 28px; } .sp-page { padding: 24px 16px 32px; } }
+
+.sp-header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.sp-brand { display: inline-flex; align-items: center; gap: 12px; color: var(--color-text); text-decoration: none; min-height: 44px; }
+.sp-mark { width: 32px; height: 32px; border-radius: var(--radius-md); background: var(--color-neutral-800); display: grid; place-items: center; font-weight: 500; }
+.sp-name { font-size: 18px; font-weight: 500; overflow-wrap: anywhere; }
+.sp-subscribe { margin-left: auto; }
+
+/* Banners: an incident is outlined in accent with a glow; maintenance and "all operational" stay quiet. */
+.sp-banners { display: flex; flex-direction: column; gap: 16px; }
+.sp-banner { display: flex; flex-direction: column; gap: 10px; padding: 20px 22px; border-radius: var(--radius-md); border: 1px solid var(--color-divider); }
+.sp-banner-incident, .sp-banner-problem.sp-tone-problem {
+  border-color: var(--color-accent); box-shadow: 0 0 30px color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+.sp-banner-problem.sp-tone-degraded { border-color: var(--color-accent-600); }
+.sp-banner-operational { flex-direction: row; align-items: center; gap: 12px; }
+.sp-banner-title { margin: 0; font-size: 22px; font-weight: 500; letter-spacing: normal; line-height: 1.3; }
+.sp-banner-operational .sp-banner-title { font-size: 18px; }
+.sp-banner-body { margin: 0; font-size: 14px; color: var(--color-neutral-300); line-height: 1.5; white-space: pre-line; }
+.sp-banner-meta { margin: 0; font-size: 12px; color: var(--color-neutral-400); }
+.sp-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--color-neutral-500); }
+
+/* Components: rows separated by the fading rule of Nocturne */
+.sp-component-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.sp-component {
+  display: flex; flex-direction: column; gap: 10px; padding: 16px 0;
+  background: linear-gradient(to right, transparent, var(--color-divider) 48px, var(--color-divider) calc(100% - 48px), transparent) no-repeat bottom / 100% 1px;
+}
+.sp-component-head { display: flex; align-items: center; gap: 10px; }
+.sp-component-name { margin: 0; font-size: 15px; font-weight: 400; letter-spacing: normal; line-height: 1.4; }
+.sp-component-state { margin-left: auto; font-size: 13px; color: var(--color-neutral-300); text-align: right; }
+.sp-component-state.sp-tone-degraded { color: var(--color-accent-300); }
+.sp-component-state.sp-tone-problem { color: var(--color-accent-200); }
+.sp-bars { height: 28px; }
+.sp-bar-maintenance { background: var(--color-neutral-500); }
+.sp-bars-legend { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--color-neutral-500); }
+@media (max-width: 560px) { .sp-bars { gap: 1px; } }
+
+.sp-section { display: flex; flex-direction: column; gap: 14px; }
+.sp-section-title { margin: 0; font-size: 16px; font-weight: 500; letter-spacing: normal; }
+.sp-plain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.sp-maintenance, .sp-incident-summary { display: flex; flex-direction: column; gap: 4px; }
+.sp-item-title { font-size: 14px; }
+.sp-item-meta { font-size: 12px; color: var(--color-neutral-400); }
+.sp-item-text { margin: 0; font-size: 13px; color: var(--color-neutral-300); line-height: 1.5; white-space: pre-line; }
+.sp-incident summary { cursor: pointer; list-style: none; min-height: 24px; }
+.sp-incident summary::-webkit-details-marker { display: none; }
+.sp-incident summary .sp-item-title::after { content: ' ›'; color: var(--color-neutral-500); }
+.sp-incident details[open] summary .sp-item-title::after { content: ' ⌄'; }
+.sp-updates { list-style: none; margin: 10px 0 0; padding: 0 0 0 12px; display: flex; flex-direction: column; gap: 10px; border-left: 1px solid var(--color-divider); }
+.sp-update { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.sp-update-time { color: var(--color-neutral-400); font-size: 12px; }
+.sp-update-text { color: var(--color-neutral-300); line-height: 1.5; white-space: pre-line; }
+.sp-note { margin: 0; font-size: 14px; color: var(--color-neutral-400); }
+
+/* Q1 dialog as a card on the page */
+.sp-card { align-self: center; width: min(440px, 100%); gap: 14px; }
+.sp-card-problem { box-shadow: 0 0 0 1px var(--color-accent), var(--glow-problem); }
+.sp-card-text { margin: 0; font-size: 14px; color: var(--color-neutral-300); line-height: 1.5; }
+.sp-seg { align-self: flex-start; }
+.sp-seg .dz-seg-opt { color: var(--color-text); text-decoration: none; min-height: 44px; }
+.sp-seg .dz-seg-opt[aria-current="page"] { color: var(--color-accent-text); box-shadow: inset 0 0 0 1px var(--color-accent); }
+.sp-seg .dz-seg-opt:not([aria-current="page"]):hover { background: color-mix(in srgb, var(--color-text) 7%, transparent); }
+.sp-fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.sp-fieldset legend { padding: 0; margin-bottom: 6px; font-size: 12px; color: var(--color-neutral-300); }
+.sp-form-error { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 13px; color: var(--color-accent-200); }
+.sp-form-error svg { flex: none; margin-top: 2px; color: var(--color-accent); }
+.sp-fine { margin: 0; font-size: 11px; color: var(--color-neutral-500); }
+.sp-actions-start { justify-content: flex-start; flex-wrap: wrap; }
+.sp-back { align-self: flex-start; }
+
+.sp-footer { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; font-size: 12px; color: var(--color-neutral-500); }
+.sp-footer a { color: var(--color-neutral-500); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; min-height: 24px; }
+.sp-footer a:hover { color: var(--color-text); text-decoration: underline; }
+.sp-footer-links { list-style: none; margin: 0 0 0 auto; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 20px; }
+
+@media (forced-colors: active) {
+  .sp-banner-incident, .sp-card-problem { border: 2px solid Highlight; }
+  .sp-seg .dz-seg-opt[aria-current="page"] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+}

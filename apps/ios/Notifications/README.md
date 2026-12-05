@@ -35,6 +35,33 @@
 - **M7/M8** (`PushOnboardingView`): shown once after sign-in through `.pushOnboarding()`, and again from the profile (`PushSettingsRow`).
   The M8 test alert is a local notification 10 s later: critical when allowed, otherwise time-sensitive.
 
+## Interim choices (the owner decides in Q-116)
+
+- **No unlock for actions**: "Беру", "Эскалировать" and "Отложить" run from the lock screen without Face ID or a passcode. That is one
+  tap at night, but anyone holding the locked phone can use them. The one-time 30-minute token limits the damage.
+  To change it, add `.authenticationRequired` in `PushCategories.incidentCategory()` and the test in `PushActionTests`.
+- **Pages after sign-out**: there is no `DELETE /me/devices`, so after a sign-out the server keeps the device and the previous person's
+  pushes still arrive. The app shows them but never acts on them (`signInNeeded`). Device unregistration and the APNs environment
+  (sandbox or production; `RegisterDeviceRequest` has no field for it) are part of Q-116.
+- **No calendar card on M7**: the mockup's third permission ("Календарь") is not built, because the app has no calendar feature yet
+  and asking for an unused permission risks App Review.
+
+Filed follow-ups: `escalation_level` in the push payload (T-312), so Escalate can send `expect_level`; Live Activity push-to-start
+and remote updates (T-313).
+
+## Entitlements
+
+`Core/Resources/Dozor.entitlements` has `aps-environment` (development; Xcode switches it to production on App Store export) and
+`com.apple.developer.usernotifications.time-sensitive`. **`com.apple.developer.usernotifications.critical-alerts` is NOT there
+yet.** It needs Apple's approval (request at developer.apple.com, "Critical Alerts entitlement"). With the key missing, device signing
+works, iOS reports critical alerts as `notSupported`, M7 shows "недоступно в этой сборке", and the server sends time-sensitive
+pushes (`critical_allowed: false`). After approval, add the key to the App ID, the profiles and the file:
+
+```xml
+<key>com.apple.developer.usernotifications.critical-alerts</key>
+<true/>
+```
+
 ## Try it on the simulator
 
 1. Build the scheme `Dozor` (debug, local backend `127.0.0.1:3000`). Allow notifications on M7.
@@ -54,4 +81,4 @@
    tap "Беру". The incident should be acknowledged on the server and the app should not come to the foreground.
 4. Open the app with the same push in the foreground: a Live Activity with the countdown should appear on the lock screen.
 
-Tests: `xcodebuild test -project Dozor.xcodeproj -scheme DozorNotifications -destination 'platform=iOS Simulator,name=iPhone 15'`.
+Tests (also part of the `Dozor` scheme): `xcodebuild test -project Dozor.xcodeproj -scheme DozorNotifications -destination 'platform=iOS Simulator,name=iPhone 15'`.

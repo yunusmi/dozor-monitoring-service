@@ -83,6 +83,7 @@ export async function callTelegram(
   timeoutMs: number = TELEGRAM_TIMEOUT_MS,
 ): Promise<TelegramResult> {
   if (!BOT_TOKEN.test(token)) return { kind: 'network', reason: 'bad_token' };
+  if (signal.aborted) return { kind: 'network', reason: 'aborted' };
   const timeout = AbortSignal.timeout(timeoutMs);
   const both = AbortSignal.any([signal, timeout]);
   let response: Awaited<ReturnType<TelegramFetch>>;

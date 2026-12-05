@@ -35,7 +35,10 @@ describe('telegram texts', () => {
 
   it('never longer than Telegram takes', () => {
     const long = builtInHtml({ ...FACTS, serviceName: 'x'.repeat(10_000) });
-    expect(long.length).toBeLessThanOrEqual(TELEGRAM_MAX_LENGTH + 20);
+    // Telegram counts the visible characters (tags not counted, an entity is one character)
+    const visible = long.replace(/<[^>]+>/g, '').replace(/&(?:lt|gt|amp|quot|#39);/g, '_');
+    expect(visible.length).toBeLessThanOrEqual(TELEGRAM_MAX_LENGTH);
+    expect(long.endsWith('</b>') || !long.includes('<b>') || long.includes('</b>')).toBe(true);
   });
 });
 

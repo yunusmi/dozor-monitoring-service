@@ -1,0 +1,213 @@
+import { randomBytes } from 'node:crypto';
+import { encrypt } from '@dozor/crypto/envelope';
+import { parseKeyring } from '@dozor/crypto/keyring';
+import { Secret } from '@dozor/crypto/redact';
+import { describe, expect, it } from 'vitest';
+import type { TakenRow } from '../core/consumer.ts';
+import { fakeQuery, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
+import type { Delivery } from '../core/payload.ts';
+import type { TelegramFetch } from './api.ts';
+import { decodeCallback, verifyCallback } from './callback.ts';
+import { CHAT_REFUSED_RETRY_MS, TelegramSender } from './sender.ts';
+import type { ChatProblemStore } from './state.ts';
+
+const ORG = '01890000-0000-7000-8000-000000000001';
+const INCIDENT = '01890000-0000-7000-8000-000000000002';
+const ENV = '01890000-0000-7000-8000-000000000003';
+const CHANNEL = '01890000-0000-7000-8000-0000000000a1';
+const USER = '01890000-0000-7000-8000-0000000000b1';
+const CONTACT = '01890000-0000-7000-8000-0000000000c1';
+const SECRET_ID = '01890000-0000-7000-8000-0000000000d1';
+const NOW = Date.UTC(2026, 11, 5, 12, 0);
+const SHARED = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ';
+const COMPANY = '987654321:BBHdqTcvCH1vGWJxfSeofSAs0K5PALDsawZ';
+const KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => i + 11));
+const KEYRING = `k1:active:${randomBytes(32).toString('base64')}`;
+const CHAT = '-1001234567890';
+const PERSON_CHAT = '555000111';
+
+interface Setup {
+  readonly config?: Record<string, unknown>;
+  readonly status?: string;
+  readonly contactVerified?: boolean;
+  readonly answer?: { status: number; body: unknown };
+  readonly sharedBot?: string | null;
+}
+
+function setup(options: Setup = {}) {
+  const keyring = parseKeyring(KEYRING);
+  const envelope = encrypt(keyring, { purpose: 'secret-value', orgId: ORG, secretId: SECRET_ID, environmentId: null }, new Secret(COMPANY));
+  const { query, statements } = fakeQuery(
+    () => NOW,
+    (sql) => {
+      if (sql.includes('FROM notification_channels')) return [{ id: CHANNEL, type: 'telegram', enabled: true, config: options.config ?? { chat_id: CHAT, topic_id: 42 } }];
+      if (sql.includes('FROM user_contacts')) return [{ id: CONTACT, type: 'telegram', value: PERSON_CHAT, verified_at: options.contactVerified === false ? null : new Date(NOW) }];
+      if (sql.includes('FROM secrets')) return [{ secret_id: SECRET_ID, env_id: null, value_enc: envelope }];
+      if (sql.includes('SELECT timezone FROM orgs')) return [{ timezone: 'Europe/Moscow' }];
+      if (sql.includes('FROM incidents i'))
+        return [
+          {
+            id: INCIDENT,
+            number: 12,
+            title: 'API down',
+            status: options.status ?? 'triggered',
+            severity: 'critical',
+            env_id: ENV,
+            env_name: 'Prod',
+            service_name: 'API',
+            started_at: new Date(NOW),
+            escalation_policy_snapshot: {},
+            escalation_plan_base: 0,
+            escalation_level: 0,
+          },
+        ];
+      return undefined;
+    },
+  );
+  const calls: { url: string; body: Record<string, unknown> }[] = [];
+  const answer = options.answer ?? { status: 200, body: { ok: true, result: { message_id: 1 } } };
+  const fetch: TelegramFetch = (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body) as Record<string, unknown> });
+    return Promise.resolve({ status: answer.status, headers: { get: () => null }, text: () => Promise.resolve(JSON.stringify(answer.body)) });
+  };
+  const marks: { kind: 'mark' | 'clear'; channelId: string; problem?: string }[] = [];
+  const store: ChatProblemStore = {
+    mark: (_q, _org, channelId, problem) => {
+      marks.push({ kind: 'mark', channelId, problem });
+      return Promise.resolve();
+    },
+    clear: (_q, _org, channelId) => {
+      marks.push({ kind: 'clear', channelId });
+      return Promise.resolve();
+    },
+  };
+  const logger = memoryLogger();
+  const sender = new TelegramSender({
+    app: fakeTenant(query),
+    logger,
+    keyring,
+    fetch,
+    chatProblems: store,
+    settings: { sharedBotToken: options.sharedBot === undefined ? SHARED : options.sharedBot, callbackKeys: [KEY], openUrlBase: 'https://app.dozor.example' },
+  });
+  return { sender, calls, marks, logger, statements };
+}
+
+function row(target: Delivery['target'], options: { cancelOnAck?: boolean; event?: Delivery['event'] } = {}): TakenRow {
+  const payload = {
+    v: 1,
+    source: 'delivery',
+    parent: '70',
+    key: 'k',
+    channel: 'telegram',
+    event: options.event ?? 'critical',
+    subject: { type: 'incident', incidentId: INCIDENT, envId: ENV, severity: 'critical', reason: 'opened', audience: 'step0' },
+    target,
+    cancelOnAck: options.cancelOnAck ?? false,
+  };
+  return {
+    orgId: ORG,
+    id: '77',
+    kind: 'notify',
+    attempts: 0,
+    maxAttempts: 5,
+    createdAtMs: NOW,
+    dueAtMs: null,
+    nowMs: NOW,
+    // core/payload.ts lists telegram with the follow-up of T-053; the sender reads the channel at run time
+    message: { kind: 'delivery', payload: payload as unknown as Delivery },
+  };
+}
+
+const toChannel = { type: 'channel', channelId: CHANNEL } as const;
+const toContact = { type: 'contact', userId: USER, contactId: CONTACT } as const;
+const signal = new AbortController().signal;
+
+describe('TelegramSender', () => {
+  it('sends to the chat and topic of the channel with «Беру» (a signed chat button) and «Открыть», with the shared bot', async () => {
+    const t = setup();
+    expect(await t.sender.handle(row(toChannel), signal)).toEqual({ kind: 'sent' });
+    expect(t.calls).toHaveLength(1);
+    expect(t.calls[0]?.url).toBe(`https://api.telegram.org/bot${SHARED}/sendMessage`);
+    const body = t.calls[0]?.body ?? {};
+    expect(body).toMatchObject({ chat_id: CHAT, message_thread_id: 42, parse_mode: 'HTML' });
+    expect(String(body['text'])).toContain('#12');
+    const [ack, open] = (body['reply_markup'] as { inline_keyboard: { text: string; callback_data?: string; url?: string }[][] }).inline_keyboard[0] ?? [];
+    expect(ack?.text).toBe('Беру');
+    expect(open).toEqual({ text: 'Открыть', url: `https://app.dozor.example/incidents/${INCIDENT}` });
+    const claim = decodeCallback(ack?.callback_data);
+    expect(claim).toMatchObject({ kind: 'chat', orgId: ORG, incidentId: INCIDENT });
+    expect(claim !== null && verifyCallback([KEY], claim, null)).toBe(true);
+    expect(t.marks).toEqual([{ kind: 'clear', channelId: CHANNEL }]);
+  });
+
+  it('a personal contact gets a button bound to its person, in its private chat', async () => {
+    const t = setup();
+    expect(await t.sender.handle(row(toContact), signal)).toEqual({ kind: 'sent' });
+    expect(t.calls[0]?.body['chat_id']).toBe(PERSON_CHAT);
+    const markup = t.calls[0]?.body['reply_markup'] as { inline_keyboard: { callback_data?: string }[][] };
+    const claim = decodeCallback(markup.inline_keyboard[0]?.[0]?.callback_data);
+    expect(claim?.kind).toBe('personal');
+    expect(claim !== null && verifyCallback([KEY], claim, USER)).toBe(true);
+    expect(claim !== null && verifyCallback([KEY], claim, '01890000-0000-7000-8000-0000000000b2')).toBe(false);
+  });
+
+  it('INTERIM Q-11: a channel naming a bot secret sends with that company bot', async () => {
+    const t = setup({ config: { chat_id: CHAT, bot_token: { secret: 'telegram-bot-token' } } });
+    expect(await t.sender.handle(row(toChannel), signal)).toEqual({ kind: 'sent' });
+    expect(t.calls[0]?.url).toBe(`https://api.telegram.org/bot${COMPANY}/sendMessage`);
+  });
+
+  it('an acknowledged incident gets no «Беру»; a later personal step is cancelled', async () => {
+    const t = setup({ status: 'acknowledged' });
+    await t.sender.handle(row(toChannel, { event: 'escalation' }), signal);
+    const markup = t.calls[0]?.body['reply_markup'] as { inline_keyboard: { text: string }[][] };
+    expect(markup.inline_keyboard[0]?.map((b) => b.text)).toEqual(['Открыть']);
+    expect(await t.sender.handle(row(toContact, { cancelOnAck: true }), signal)).toEqual({ kind: 'cancelled', reason: 'incident_acknowledged' });
+  });
+
+  it('429 maps retry_after into the retry of the notifier', async () => {
+    const t = setup({ answer: { status: 429, body: { ok: false, error_code: 429, description: 'Too Many Requests: retry after 31', parameters: { retry_after: 31 } } } });
+    expect(await t.sender.handle(row(toChannel), signal)).toEqual({ kind: 'retry', reason: 'telegram.rate_limited', retryAfterMs: 31_000 });
+  });
+
+  it('bot removed from a chat of the company: the X8 banner is marked and the message waits in the queue', async () => {
+    const t = setup({ answer: { status: 403, body: { ok: false, error_code: 403, description: 'Forbidden: bot was kicked from the supergroup chat' } } });
+    expect(await t.sender.handle(row(toChannel), signal)).toEqual({ kind: 'retry', reason: 'telegram.bot_removed', retryAfterMs: CHAT_REFUSED_RETRY_MS });
+    expect(t.marks).toEqual([{ kind: 'mark', channelId: CHANNEL, problem: 'bot_removed' }]);
+  });
+
+  it('a person who blocked the bot: failed, no banner', async () => {
+    const t = setup({ answer: { status: 403, body: { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' } } });
+    expect(await t.sender.handle(row(toContact), signal)).toEqual({ kind: 'failed', reason: 'telegram.bot_removed' });
+    expect(t.marks).toEqual([]);
+  });
+
+  it('5xx retries, another 4xx fails', async () => {
+    expect(await setup({ answer: { status: 502, body: {} } }).sender.handle(row(toChannel), signal)).toEqual({ kind: 'retry', reason: 'telegram.status_502' });
+    expect(await setup({ answer: { status: 400, body: { ok: false, description: "Bad Request: can't parse entities" } } }).sender.handle(row(toChannel), signal)).toEqual({
+      kind: 'failed',
+      reason: 'telegram.status_400',
+    });
+  });
+
+  it('an unverified contact gets nothing; no shared bot fails; a malformed chat id fails before any request', async () => {
+    const unverified = setup({ contactVerified: false });
+    expect(await unverified.sender.handle(row(toContact), signal)).toEqual({ kind: 'cancelled', reason: 'recipient_gone' });
+    expect(unverified.calls).toEqual([]);
+    const noBot = setup({ sharedBot: null });
+    expect(await noBot.sender.handle(row(toContact), signal)).toEqual({ kind: 'failed', reason: 'telegram.no_shared_bot' });
+    const malformed = setup({ config: { chat_id: '-100/../x' } });
+    expect(await malformed.sender.handle(row(toChannel), signal)).toEqual({ kind: 'failed', reason: 'telegram.config_malformed' });
+    expect(malformed.calls).toEqual([]);
+  });
+
+  it('logs hold keys and codes only: no token, no chat id, no text', async () => {
+    const t = setup({ answer: { status: 403, body: { ok: false, error_code: 403, description: 'Forbidden: bot was kicked from the group chat "Ops Ivan Petrov"' } } });
+    await t.sender.handle(row(toChannel), signal);
+    await t.sender.handle(row(toContact), signal);
+    const logged = JSON.stringify(t.logger.lines);
+    for (const secret of [SHARED, CHAT, PERSON_CHAT, 'Ivan', 'API down']) expect(logged).not.toContain(secret);
+    expect(t.logger.events()).toContain('notifier.telegram_chat_refused');
+  });
+});

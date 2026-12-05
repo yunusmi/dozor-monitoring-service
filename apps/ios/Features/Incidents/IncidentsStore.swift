@@ -283,7 +283,12 @@ final class IncidentsStore: ObservableObject {
     }
 
     /// Runs one logical action. No connection or a retryable failure puts it in the offline queue with the SAME key it was tried with.
-    func perform(_ kind: QueuedActionKind, incidentID: String, note: String? = nil) async -> ActionResult {
+    /// For an escalation, `expectLevel` is the level the screen shows; without it the level of the incident in the list is used.
+    func perform(_ kind: QueuedActionKind, incidentID: String, note: String? = nil, expectLevel: Int? = nil) async -> ActionResult {
+        var level: Int? = nil
+        if kind == .escalate {
+            level = expectLevel ?? incidents.first(where: { (item: Incident) -> Bool in item.id == incidentID }).map { (item: Incident) -> Int in displayed(item).escalationLevel }
+        }
         let trimmed: String? = note?.trimmingCharacters(in: .whitespacesAndNewlines)
         if kind == .note {
             guard let text: String = trimmed, !text.isEmpty else { return .failed("incident.note.empty") }
@@ -293,7 +298,7 @@ final class IncidentsStore: ObservableObject {
         await reloadPending()
         if hasQueuedActions(for: incidentID) {
             do {
-                let queued: QueuedAction = try await queue.enqueue(kind: kind, incidentID: incidentID, noteText: trimmed, key: makeKey(), now: clock.now())
+                let queued: QueuedAction = try await queue.enqueue(kind: kind, incidentID: incidentID, noteText: trimmed, key: makeKey(), expectLevel: level, now: clock.now())
                 await reloadPending()
                 updateAlert()
                 let flushed: QueueFlushResult = await flushQueue()
@@ -318,7 +323,7 @@ final class IncidentsStore: ObservableObject {
             case .ack:
                 merge(try await source.ackIncident(id: incidentID, source: .ios, idempotencyKey: key))
             case .escalate:
-                merge(try await source.escalateIncident(id: incidentID, idempotencyKey: key))
+                merge(try await source.escalateIncident(id: incidentID, expectLevel: level, idempotencyKey: key))
             case .resolve:
                 merge(try await source.resolveIncident(id: incidentID, idempotencyKey: key))
             case .note:
@@ -329,7 +334,7 @@ final class IncidentsStore: ObservableObject {
         } catch let error as APIError {
             if error.isRetryable {
                 do {
-                    _ = try await queue.enqueue(kind: kind, incidentID: incidentID, noteText: trimmed, key: key, now: clock.now())
+                    _ = try await queue.enqueue(kind: kind, incidentID: incidentID, noteText: trimmed, key: key, expectLevel: level, now: clock.now())
                     keys[logical] = nil
                     await reloadPending()
                     updateAlert()

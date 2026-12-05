@@ -110,6 +110,7 @@
     <string name="age_minutes">%1$d min</string>
     <string name="age_hours">%1$d h</string>
     <string name="age_days">%1$d d</string>
+    <string name="tag_manual">Manual</string>
     <string name="tag_you_lead">You are on it</string>
     <string name="countdown_label">Escalates in %1$s</string>
     <string name="countdown_due">Escalating now…</string>

@@ -67,6 +67,28 @@ final class IncidentMappingTests: XCTestCase {
         XCTAssertFalse(incident.hasPostmortem)
     }
 
+    func testQueuedActionKeepsTheLevelAndOldQueueFilesStillLoad() throws {
+        let old: String = "{\"id\":\"k\",\"kind\":\"escalate\",\"incidentID\":\"i\",\"createdAt\":0}"
+        let decoded: QueuedAction = try JSONDecoder().decode(QueuedAction.self, from: data(old))
+        XCTAssertNil(decoded.expectLevel)
+        XCTAssertEqual(decoded.attempts, 0)
+        let with: QueuedAction = QueuedAction(id: "k", kind: .escalate, incidentID: "i", noteText: nil, createdAt: Date(timeIntervalSince1970: 0), expectLevel: 2)
+        let round: QueuedAction = try JSONDecoder().decode(QueuedAction.self, from: JSONEncoder().encode(with))
+        XCTAssertEqual(round.expectLevel, 2)
+    }
+
+    func testHTTPEscalateSendsExpectLevelOnlyWhenGiven() async throws {
+        let stub: StubTransport = StubTransport()
+        stub.body = data(incidentJSON)
+        let source: HTTPDozorSource = HTTPDozorSource(client: client(stub))
+        _ = try await source.escalateIncident(id: "i1", expectLevel: 4, idempotencyKey: "k-a")
+        let sent: [String: Int]? = try stub.requests[0].httpBody.flatMap { try JSONDecoder().decode([String: Int].self, from: $0) }
+        XCTAssertEqual(sent, ["expect_level": 4])
+        try await source.performQueued(QueuedAction(id: "k-b", kind: .escalate, incidentID: "i1", noteText: nil, createdAt: Date(), expectLevel: 5))
+        let queuedBody: [String: Int]? = try stub.requests[1].httpBody.flatMap { try JSONDecoder().decode([String: Int].self, from: $0) }
+        XCTAssertEqual(queuedBody, ["expect_level": 5])
+    }
+
     func testEscalateRequestEncodesExpectLevelInSnakeCase() throws {
         let body: Data = try JSONEncoder().encode(EscalateRequest(expectLevel: 3))
         let sent: [String: Int]? = try JSONDecoder().decode([String: Int].self, from: body)

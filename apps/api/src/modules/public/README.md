@@ -15,7 +15,11 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   page's services. Incidents and maintenance get opaque ids (`publicId`); titles are the names of the touched components
   (`FEED_PARAMS.incidentTitle`); no check, service, member or company id, no check detail. There is no database role limited to
   published data: the page is found through the `lookup_public` RLS policy, the rest is read in a tenant scope and projected here.
-- Cache: one snapshot per page for 30 s per process (pages.ts), `Cache-Control: public, max-age=30` for the CDN. CORS: any origin,
+- Cache: one snapshot per page for 30 s per process (pages.ts), `Cache-Control: public, max-age=30` for the CDN. Parallel misses
+  of one slug share one read; a failed read is not kept; the editor's PATCH drops the page's snapshot in its own process.
+- RSS is answered before Nest routing, so the foundation's in-flight gate never sees it: the edge applies an InFlightLimiter of the
+  same class, key (`anon:<address>`) and cap (CALLER_MAX_IN_FLIGHT). The foundation does not export its own instance to modules.
+- Text fields are cut by characters to the contract's UTF-16 bounds (`fit`, rows.ts): Postgres bounds text by code points. CORS: any origin,
   no credentials, preflight answered (edge.ts). `Cross-Origin-Resource-Policy: cross-origin` on these paths only.
 - Subscriptions: the mail goes after the COMMIT (`ctx.afterCommit`). Links are signed, not stored (links.ts; the subscribers table
   has no token column). A confirmed subscriber asking again gets the same 202 and no mail. A stop voids older confirm links.

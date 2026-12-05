@@ -2,12 +2,16 @@ import { randomBytes } from 'node:crypto';
 import { PublicComponent, PublicIncident, PublicStatus } from '@dozor/contracts/public';
 import { describe, expect, it } from 'vitest';
 import { publicSet } from './descriptors.ts';
-import { publicRest } from './edge.ts';
+import { EventEmitter } from 'node:events';
+import { InFlightLimiter, RateLimiter } from '../../app/rate-limit.ts';
+import { createLogger } from '../../app/logger.ts';
+import { edgeMiddleware, publicRest } from './edge.ts';
 import { buildComponents, buildIncidents, buildPreview, buildStatus, componentState, dayState, FEED_PARAMS, type FeedPage, type FeedRows, publicId, uptimeOf, worst } from './feed.ts';
 import { readLink, readLinkKeys, signLink } from './links.ts';
 import { renderSubscriptionMail } from './mail.ts';
 import { type PageReader, SnapshotCache } from './pages.ts';
 import { escapeXml, renderBadge, renderRss } from './render.ts';
+import { fit } from './rows.ts';
 
 const PAGE = '018f0000-0000-7000-8000-000000000001';
 const SUB = '018f0000-0000-7000-8000-000000000002';
@@ -235,5 +239,194 @@ describe('snapshot cache', () => {
     expect(cache.size).toBe(2);
     await cache.get(r, 'aaa', NOW);
     expect(r.reads).toBe(4);
+  });
+});
+
+const EMOJI = '\u{1F525}'; // two UTF-16 units
+
+describe('review round 1: texts cut by characters, never half a surrogate pair', () => {
+  it('fit: an emoji across the boundary is left out whole', () => {
+    expect(fit(`${'a'.repeat(39)}${EMOJI}`, 40)).toBe('a'.repeat(39));
+    expect(fit(`${'a'.repeat(38)}${EMOJI}`, 40)).toBe(`${'a'.repeat(38)}${EMOJI}`);
+    expect(fit('short', 40)).toBe('short');
+    expect(fit(EMOJI.repeat(3), 1)).toBe('');
+  });
+
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+  it('badge label at 40, incident title at 300, maintenance title at 200 and message at 4000, update message at 4000', () => {
+    expect(renderBadge(`${'a'.repeat(39)}${EMOJI}tail`, 'operational')).not.toMatch(lone);
+    const longName = `${'n'.repeat(299)}${EMOJI}`;
+    const named: FeedPage = { ...page, components: [{ id: '018f0000-0000-7000-8000-0000000000b1', name: longName, serviceIds: [S1] }] };
+    const rows: FeedRows = {
+      ...empty,
+      updates: [{ id: '018f0000-0000-7000-8000-0000000000d1', incidentId: INC, state: 'investigating', message: `${'m'.repeat(3999)}${EMOJI}`, at: NOW }],
+      incidents: new Map([[INC, { title: 'x', startedAt: NOW, rootServiceId: S1 }]]),
+      maintenance: [{ id: 'm', title: `${'t'.repeat(199)}${EMOJI}`, message: `${'w'.repeat(3999)}${EMOJI}`, startsAt: NOW, endsAt: new Date(NOW.getTime() + 1000), serviceIds: [S1] }],
+    };
+    const status = buildStatus(named, rows, NOW, FEED_PARAMS);
+    expect(PublicStatus.safeParse(status).success).toBe(true);
+    expect(status.maintenance[0]?.title).toHaveLength(199);
+    expect(status.maintenance[0]?.message).toHaveLength(3999);
+    const incidents = buildIncidents(named, rows, FEED_PARAMS);
+    expect(PublicIncident.array().safeParse(incidents).success).toBe(true);
+    expect(incidents[0]?.title).toHaveLength(299);
+    expect(incidents[0]?.updates[0]?.message).toHaveLength(3999);
+    expect(JSON.stringify([status, incidents])).not.toMatch(lone);
+    const components = buildComponents({ ...page, components: [{ id: '018f0000-0000-7000-8000-0000000000b1', name: `${'c'.repeat(119)}${EMOJI}`, serviceIds: [S1] }] }, rows, NOW, FEED_PARAMS);
+    expect(PublicComponent.array().safeParse(components).success).toBe(true);
+  });
+});
+
+describe('review round 1: the cache merges parallel misses', () => {
+  function slowReader(): PageReader & { reads: number; fail: boolean; release: () => void } {
+    let open: () => void = () => undefined;
+    let gate = new Promise<void>((resolve) => (open = resolve));
+    const state = {
+      reads: 0,
+      fail: false,
+      release: () => {
+        open();
+        gate = new Promise<void>((resolve) => (open = resolve));
+      },
+      lookup: async <T,>(_slug: string, fn: (scope: never) => Promise<T>): Promise<T> => {
+        state.reads += 1;
+        await gate;
+        if (state.fail) throw new Error('database down');
+        return fn({ query: () => Promise.resolve([{ org_id: SUB, id: PAGE }]) } as never);
+      },
+      tenant: async <T,>(_org: string, fn: (scope: never) => Promise<T>): Promise<T> => fn({ orgId: SUB, query: (sql: string) => Promise.resolve(sql.includes('FROM status_pages') ? [{ id: PAGE, name: 'Acme', slug: 'acme', options: {} }] : []) } as never),
+    };
+    return state;
+  }
+
+  it('N parallel gets of a cold slug read once', async () => {
+    const r = slowReader();
+    const cache = new SnapshotCache(FEED_PARAMS);
+    const all = Promise.all(Array.from({ length: 50 }, () => cache.get(r, 'acme', NOW)));
+    expect(cache.reading).toBe(1);
+    r.release();
+    const snaps = await all;
+    expect(r.reads).toBe(1);
+    expect(new Set(snaps).size).toBe(1);
+    expect(cache.reading).toBe(0);
+  });
+
+  it('a rejected read is not cached: the next get reads again', async () => {
+    const r = slowReader();
+    r.fail = true;
+    const cache = new SnapshotCache(FEED_PARAMS);
+    const first = Promise.all([cache.get(r, 'acme', NOW), cache.get(r, 'acme', NOW)]);
+    r.release();
+    await expect(first).rejects.toThrow('database down');
+    expect(r.reads).toBe(1);
+    expect(cache.reading).toBe(0);
+    expect(cache.size).toBe(0);
+    r.fail = false;
+    const again = cache.get(r, 'acme', NOW);
+    r.release();
+    await again;
+    expect(r.reads).toBe(2);
+  });
+});
+
+describe('review round 1: edge limits', () => {
+  interface FakeResponse {
+    statusCode: number;
+    headers: Record<string, string>;
+    body: string;
+    ended: Promise<void>;
+    setHeader(name: string, value: string): void;
+    end(chunk?: string): void;
+    getHeader(name: string): string | undefined;
+  }
+  function response(): FakeResponse {
+    let done: () => void = () => undefined;
+    const r: FakeResponse = {
+      statusCode: 200,
+      headers: {},
+      body: '',
+      ended: new Promise<void>((resolve) => (done = resolve)),
+      setHeader(name, value) {
+        r.headers[name.toLowerCase()] = String(value);
+      },
+      getHeader(name) {
+        return r.headers[name.toLowerCase()];
+      },
+      end(chunk) {
+        r.body = chunk ?? '';
+        done();
+      },
+    };
+    return r;
+  }
+  const request = (method: string, url: string) => Object.assign(new EventEmitter(), { method, url, headers: {}, socket: { remoteAddress: '203.0.113.7' } });
+
+  function edge(database: unknown, address = new RateLimiter({ limit: 2, windowMs: 60_000 }), inFlight = new InFlightLimiter(2)) {
+    return edgeMiddleware({
+      prefixes: ['/public/v1'],
+      addressLimiter: address,
+      inFlight,
+      snapshots: new SnapshotCache(FEED_PARAMS),
+      params: FEED_PARAMS,
+      database: database as never,
+      now: () => NOW,
+      logger: createLogger(() => undefined),
+      publicUrl: null,
+    });
+  }
+
+  it('POSTs above the address window are refused with 429 before the handler; GETs are not counted', () => {
+    const mw = edge({});
+    let passed = 0;
+    for (let i = 0; i < 4; i += 1) mw(request('GET', '/public/v1/acme/status') as never, response() as never, () => (passed += 1));
+    for (let i = 0; i < 3; i += 1) {
+      const res = response();
+      mw(request('POST', '/public/v1/acme/subscribe') as never, res as never, () => (passed += 1));
+      if (i === 2) {
+        expect(res.statusCode).toBe(429);
+        expect(res.headers['retry-after']).toBeDefined();
+      }
+    }
+    expect(passed).toBe(6);
+  });
+
+  it('RSS reads above the in-flight cap of one address are refused; the slots come back when the reads end', async () => {
+    let finish: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    let lookups = 0;
+    const database = {
+      lookup: async () => {
+        lookups += 1;
+        await held;
+        throw new Error('stop');
+      },
+    };
+    const mw = edge(database);
+    const answers = ['aaa', 'bbb', 'ccc'].map((slug) => {
+      const res = response();
+      mw(request('GET', `/public/v1/${slug}/feed.rss`) as never, res as never, () => undefined);
+      return res;
+    });
+    expect(answers[2]?.statusCode).toBe(429);
+    expect(lookups).toBe(2);
+    finish();
+    await Promise.all(answers.slice(0, 2).map((r) => r.ended));
+    const after = response();
+    mw(request('GET', '/public/v1/ddd/feed.rss') as never, after as never, () => undefined);
+    expect(after.statusCode).not.toBe(429);
+  });
+
+  it('a preflight is answered with 204 and the CORS headers; other paths pass untouched', () => {
+    const mw = edge({});
+    const res = response();
+    mw(request('OPTIONS', '/public/v1/acme/subscribe') as never, res as never, () => undefined);
+    expect(res.statusCode).toBe(204);
+    expect(res.headers['access-control-allow-origin']).toBe('*');
+    const other = response();
+    let passed = false;
+    mw(request('GET', '/api/v1/status-pages') as never, other as never, () => (passed = true));
+    expect(passed).toBe(true);
+    expect(other.headers['access-control-allow-origin']).toBeUndefined();
   });
 });

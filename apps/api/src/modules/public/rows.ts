@@ -50,3 +50,18 @@ export function object(row: Row, key: string): Readonly<Record<string, unknown>>
   const value = row[key];
   return typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof Date) ? Object.fromEntries(Object.entries(value)) : {};
 }
+
+/**
+ * `value` cut to at most `maxUnits` UTF-16 units (what the contracts count) without splitting a character: Postgres bounds text by
+ * code points, so a stored text within its bound can still be longer than the contract allows, and a plain `slice` can leave half of
+ * a surrogate pair, which the answer check refuses (a 500).
+ */
+export function fit(value: string, maxUnits: number): string {
+  if (value.length <= maxUnits) return value;
+  let out = '';
+  for (const char of value) {
+    if (out.length + char.length > maxUnits) break;
+    out += char;
+  }
+  return out;
+}

@@ -1,6 +1,7 @@
 // The badge (SVG) and the RSS feed of a page, as text. Every customer text is escaped for XML; nothing but the published data goes in.
 import type { PublicIncident, PublicState } from '@dozor/contracts/public';
 import type { z } from 'zod';
+import { fit } from './rows.ts';
 
 type State = z.infer<typeof PublicState>;
 
@@ -22,9 +23,10 @@ const width = (text: string): number => 10 + Math.ceil(text.length * 6.5);
 
 export function renderBadge(label: string, state: State): string {
   const look = BADGE_LOOK[state];
-  const left = escapeXml(label.slice(0, 40));
+  const shown = fit(label, 40);
+  const left = escapeXml(shown);
   const right = escapeXml(look.text);
-  const a = width(label.slice(0, 40));
+  const a = width(shown);
   const b = width(look.text);
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${String(a + b)}" height="20" role="img" aria-label="${left}: ${right}">` +

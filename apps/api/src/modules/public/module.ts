@@ -1,7 +1,7 @@
 // The public status API (T-090): state, components, incidents, badge, RSS, subscriptions with double opt-in. See README.md here.
 import { Inject, type MiddlewareConsumer, Module, type NestModule, RequestMethod, type Type } from '@nestjs/common';
 import { type ApiDatabase, type ApiModuleDefinition, CLOCK, type Clock, DATABASE, LOGGER, type Logger } from '../../app/index.ts';
-import { RateLimiter } from '../../app/rate-limit.ts';
+import { CALLER_MAX_IN_FLIGHT, InFlightLimiter, RateLimiter } from '../../app/rate-limit.ts';
 import { authSettingsFromEnv } from '../auth/settings.ts';
 import { PUBLIC_API_PREFIXES, type PublicPrefix, publicSet } from './descriptors.ts';
 import { edgeMiddleware } from './edge.ts';
@@ -18,6 +18,8 @@ export interface PublicModuleOptions {
   readonly limits?: SubscribeLimits;
   readonly prefixes?: readonly PublicPrefix[];
   readonly feed?: PublicFeed;
+  /** RSS reads of one anonymous address at once (default: the foundation's CALLER_MAX_IN_FLIGHT). */
+  readonly rssInFlight?: number;
 }
 
 const ADDRESS_LIMITER = Symbol('dozor.public.address-limiter');
@@ -34,6 +36,7 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
   const limits = options.limits ?? SUBSCRIBE_LIMITS;
   const feed = options.feed ?? new PublicFeed(FEED_PARAMS);
   const snapshots = new SnapshotCache(feed.params);
+  const inFlight = new InFlightLimiter(options.rssInFlight ?? CALLER_MAX_IN_FLIGHT);
   const smtp = options.settings.smtp;
 
   class PublicModule implements NestModule {
@@ -48,6 +51,7 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
       const edge = edgeMiddleware({
         prefixes,
         addressLimiter: this.addressLimiter,
+        inFlight,
         snapshots,
         params: feed.params,
         database: this.database,

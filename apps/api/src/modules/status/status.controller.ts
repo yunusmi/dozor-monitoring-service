@@ -13,6 +13,7 @@ import { PROBE_GATE, type ProbeGate } from '../domains/gate.ts';
 import { domainAudit } from '../domains/view.ts';
 import { companyEnvIds } from '../services/store.ts';
 import { PUBLIC_FEED, type PublicFeed } from '../public/feed.ts';
+import { evictSnapshots } from '../public/pages.ts';
 import { type StatusPageAnswer, statusPagesCreateAnswer, statusPagesListAnswer, statusPagesPreview, statusPagesUpdateAnswer } from './descriptors.ts';
 import { challengeOf, coveredByConfirmed, domainsByName, ensureDomainRow, readCustomDomain } from './domain.ts';
 import {
@@ -144,6 +145,8 @@ export class StatusPagesController {
     if (components !== undefined) await writeComponents(tenant, before.id, before.components, components);
     const after = await reloadPage(tenant, before.id);
     await ctx.audit.record({ objectType: 'status_page', objectId: after.id, before: pageAudit(before), after: pageAudit(after) });
+    // The public snapshot of this process shows the change at once (other processes within their 30 s).
+    ctx.afterCommit(() => evictSnapshots([before.slug, after.slug]));
     return pageView(after, await domainsByName(tenant));
   }
 

@@ -10,7 +10,7 @@ import type { TenantScope } from '@dozor/database/client';
 import type { z } from 'zod';
 import { type ApiModels, FoundationError } from '../../app/index.ts';
 import { StatusUpdateState } from '@dozor/contracts/common';
-import { bool, date, ids, str, strOrNull } from './rows.ts';
+import { bool, date, fit, ids, str, strOrNull } from './rows.ts';
 
 type Tenant = TenantScope<ApiModels>;
 type State = z.infer<typeof PublicState>;
@@ -189,7 +189,7 @@ export function publishedIncidents(page: FeedPage, rows: FeedRows, params: FeedP
     const title = params.incidentTitle === 'incident' && incident !== undefined ? incident.title : touched.length > 0 ? touched.join(', ') : page.name;
     out.push({
       id: publicId(page.id, 'incident', key),
-      title: title.slice(0, 300),
+      title: fit(title, 300),
       state: last.state,
       startedAt: incident?.startedAt ?? first.at,
       resolvedAt: last.state === 'resolved' ? last.at : null,
@@ -205,7 +205,7 @@ const toPublicIncident = (i: Published): z.input<typeof PublicIncident> => ({
   state: i.state,
   started_at: i.startedAt.toISOString(),
   resolved_at: i.resolvedAt?.toISOString() ?? null,
-  updates: i.updates.slice(0, 200).map((u) => ({ state: u.state, message: u.message, at: u.at.toISOString() })),
+  updates: i.updates.slice(0, 200).map((u) => ({ state: u.state, message: fit(u.message, 4000), at: u.at.toISOString() })),
 });
 
 const publicState = (state: PreviewState): State => (state === 'unknown' ? 'operational' : state);
@@ -214,7 +214,7 @@ export function buildComponents(page: FeedPage, rows: FeedRows, now: Date, param
   return page.components.map((component) => {
     const c = componentDays(component.serviceIds, rows, now, params);
     // The contract has no "unknown" day: a day without results is shown operational with uptime null (the client tells them apart).
-    return { id: component.id, name: component.name, state: c.state, uptime_90d: c.uptime, days: c.days.map((d) => ({ date: d.date, uptime: d.uptime, state: publicState(d.state) })) };
+    return { id: component.id, name: fit(component.name, 120), state: c.state, uptime_90d: c.uptime, days: c.days.map((d) => ({ date: d.date, uptime: d.uptime, state: publicState(d.state) })) };
   });
 }
 
@@ -223,10 +223,10 @@ export function buildStatus(page: FeedPage, rows: FeedRows, now: Date, params: F
   const open = publishedIncidents(page, rows, params).filter((i) => i.state !== 'resolved');
   const maintenance: z.input<typeof PublicMaintenance>[] = rows.maintenance.map((m) => ({
     id: publicId(page.id, 'maintenance', m.id),
-    title: m.title.slice(0, 200),
+    title: fit(m.title, 200),
     starts_at: m.startsAt.toISOString(),
     ends_at: m.endsAt.toISOString(),
-    message: m.message.slice(0, 4000),
+    message: fit(m.message, 4000),
   }));
   return { state: worst(states), incidents: open.map(toPublicIncident), maintenance: maintenance.slice(0, 100) };
 }
@@ -244,8 +244,8 @@ export function buildPreview(page: FeedPage, rows: FeedRows, now: Date, params: 
   }
   const published = publishedIncidents(page, rows, params);
   const open = published.find((i) => i.state !== 'resolved');
-  const notice = open === undefined ? null : { title: open.title, body: open.updates[0]?.message ?? '' };
-  const incidents = published.map((i) => ({ id: i.id, title: i.title, updates: i.updates.slice(0, 200).map((u) => ({ id: u.id, at: u.at.toISOString(), body: u.message })) }));
+  const notice = open === undefined ? null : { title: open.title, body: fit(open.updates[0]?.message ?? '', 4000) };
+  const incidents = published.map((i) => ({ id: i.id, title: i.title, updates: i.updates.slice(0, 200).map((u) => ({ id: u.id, at: u.at.toISOString(), body: fit(u.message, 4000) })) }));
   return { notice, components, incidents };
 }
 
@@ -310,9 +310,9 @@ export async function readFeedRows(tenant: Tenant, page: FeedPage, now: Date, pa
     openIncidents: open
       .filter((i) => i['root_service_id'] !== null)
       .map((i) => ({ rootServiceId: str(i, 'root_service_id'), severity: severityOf(str(i, 'severity')), maintenance: bool(i, 'maintenance') })),
-    maintenance: maintenance.map((m) => ({ id: str(m, 'id'), title: str(m, 'title'), message: str(m, 'message'), startsAt: date(m, 'starts_at'), endsAt: date(m, 'ends_at'), serviceIds: ids(m, 'service_ids') })),
-    updates: [...updates].reverse().map((u) => ({ id: str(u, 'id'), incidentId: strOrNull(u, 'incident_id'), state: updateState(str(u, 'state')), message: str(u, 'message'), at: date(u, 'at') })),
-    incidents: new Map(named.map((i) => [str(i, 'id'), { title: str(i, 'title'), startedAt: date(i, 'started_at'), rootServiceId: strOrNull(i, 'root_service_id') }])),
+    maintenance: maintenance.map((m) => ({ id: str(m, 'id'), title: fit(str(m, 'title'), 200), message: fit(str(m, 'message'), 4000), startsAt: date(m, 'starts_at'), endsAt: date(m, 'ends_at'), serviceIds: ids(m, 'service_ids') })),
+    updates: [...updates].reverse().map((u) => ({ id: str(u, 'id'), incidentId: strOrNull(u, 'incident_id'), state: updateState(str(u, 'state')), message: fit(str(u, 'message'), 4000), at: date(u, 'at') })),
+    incidents: new Map(named.map((i) => [str(i, 'id'), { title: fit(str(i, 'title'), 300), startedAt: date(i, 'started_at'), rootServiceId: strOrNull(i, 'root_service_id') }])),
     days,
   };
 }

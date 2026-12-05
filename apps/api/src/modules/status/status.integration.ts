@@ -10,6 +10,7 @@ import { addMember, appDatabase, type Company, createCompany, createPerson, KEY,
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
+import { uuidv7 } from '@dozor/database/client';
 import type { DomainVerifier, VerifyOutcome, VerifyRequest } from '../domains/verifier.ts';
 import type { SubscriptionMail, SubscriptionMailer } from '../public/mail.ts';
 import { publicModule } from '../public/module.ts';
@@ -250,7 +251,7 @@ describe('public status API', () => {
     expect((await call(`/public/v1/${slug}/subscriptions/unsubscribe`, { method: 'POST', user: null, body: { token: stopToken } })).body).toEqual({ unsubscribed: true });
     expect((await row())?.['unsubscribed_at']).toBeInstanceOf(Date);
     expect((await call(`/public/v1/${slug}/subscriptions/confirm`, { method: 'POST', user: null, body: { token: confirmToken } })).body.error?.code).toBe('token_invalid');
-    // the rate limit per address: the third request within the hour is refused
+    // the limit per email address (SUBSCRIBE_LIMITS.email, 2 per hour here): the third subscription of this address is refused
     const limited = await call(`/public/v1/${slug}/subscribe`, { method: 'POST', user: null, body: { type: 'email', value: email, component_ids: [] } });
     expect(limited.status).toBe(429);
     expect(limited.headers.get('retry-after')).not.toBeNull();
@@ -264,5 +265,93 @@ describe('public status API', () => {
     const token = new URL(mailer.sent.at(-1)?.confirmUrl ?? 'https://x').searchParams.get('confirm') ?? '';
     now = new Date(now.getTime() + 7 * 86_400_000);
     expect((await call(`/public/v1/${slug}/subscriptions/confirm`, { method: 'POST', user: null, body: { token } })).body.error?.code).toBe('token_expired');
+  });
+});
+
+describe('review round 1: leak paths with real rows', () => {
+  it('staging incidents and results never reach a page (production results do); no internal id or text in any public answer', async () => {
+    const stagingId = uuidv7();
+    const svc = uuidv7();
+    const checkId = uuidv7();
+    const prodIncident = uuidv7();
+    const stagingIncident = uuidv7();
+    const updateId = uuidv7();
+    const internalTitle = 'GET https://db-internal.acme.local/health 502';
+    const leakSlug = `leak-${randomUUID().slice(0, 6)}`;
+    const snapshot = JSON.stringify({ policyId: 'p', version: 1, repeatTimes: 0, levels: [] });
+    await db.tenant(a.orgId, async ({ models, transaction, orgId, query }) => {
+      await models.Environment.create({ orgId, id: stagingId, name: 'Staging', key: 'staging', oncallEnabled: false }, { transaction });
+      await models.Service.create({ orgId, id: svc, name: 'Leaky svc', type: 'http' }, { transaction });
+      await models.Check.create({ orgId, id: checkId, serviceId: svc, kind: 'http', config: { url: 'https://db-internal.acme.local/health' }, runFrom: ['fra'] }, { transaction });
+      const incident = `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, status, title, started_at, resolved_at, escalation_policy_snapshot)
+         VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'check', $3, $4, $5, 'critical', $6, $7, $8, $9, $10::jsonb)`;
+      // staging: open and critical; production: resolved, with an update published for it
+      await query(incident, [orgId, stagingIncident, stagingId, checkId, svc, 'triggered', internalTitle, new Date(now.getTime() - 3_600_000), null, snapshot]);
+      await query(incident, [orgId, prodIncident, a.envId, checkId, svc, 'resolved', internalTitle, new Date(now.getTime() - 7_200_000), new Date(now.getTime() - 3_600_000), snapshot]);
+      const times = Array.from({ length: 20 }, (_, i) => new Date(now.getTime() - 2 * 3_600_000 + i * 1000));
+      await query(
+        `INSERT INTO check_results_of_org (time, org_id, check_id, env_id, location, outcome, latency_ms) SELECT t, $1, $2, $3, 'fra', 'fail', 100 FROM unnest($4::timestamptz[]) AS t`,
+        [orgId, checkId, stagingId, times],
+      );
+      await query(
+        `INSERT INTO check_results_of_org (time, org_id, check_id, env_id, location, outcome, latency_ms) SELECT t, $1, $2, $3, 'fra', 'ok', 100 FROM unnest($4::timestamptz[]) AS t`,
+        [orgId, checkId, a.envId, times],
+      );
+    });
+    const created = await call('/api/v1/status-pages', { method: 'POST', body: { name: 'Leak test', slug: leakSlug, components: [{ name: 'Edge', service_ids: [svc] }] } });
+    expect(created.status, created.text).toBe(201);
+    const leakPage = String(created.body['id']);
+    await db.tenant(a.orgId, ({ query, orgId }) =>
+      query(`INSERT INTO status_updates (org_id, id, page_id, incident_id, state, message) VALUES ($1, $2, $3, $4, 'resolved', 'All good again')`, [orgId, updateId, leakPage, prodIncident]),
+    );
+    const status = await call(`/public/v1/${leakSlug}/status`, { user: null });
+    expect(status.body['state']).toBe('operational');
+    const components = await call(`/public/v1/${leakSlug}/components`, { user: null });
+    const edge = (components.body as unknown as { state: string; uptime_90d: number | null }[])[0];
+    // the staging incident is open and critical, the staging results all failed: neither belongs to the page (production: all ok)
+    expect(edge?.state).toBe('operational');
+    expect(edge?.uptime_90d).toBe(100);
+    const incidents = await call(`/public/v1/${leakSlug}/incidents`, { user: null });
+    expect((incidents.body as unknown as { title: string }[])[0]?.title).toBe('Edge');
+    const rss = await call(`/public/v1/${leakSlug}/feed.rss`, { user: null });
+    expect(rss.text).toContain('All good again');
+    const badge = await call(`/public/v1/${leakSlug}/badge.svg`, { user: null });
+    for (const answer of [status, components, incidents, rss, badge]) {
+      expect(answer.status).toBe(200);
+      for (const secret of [prodIncident, stagingIncident, updateId, internalTitle, 'db-internal', a.orgId, leakPage, svc, checkId, stagingId, a.envId]) {
+        expect(answer.text, secret).not.toContain(secret);
+      }
+    }
+  });
+
+  it('the API itself keeps its CORS rules: no allow-origin, same-origin resource policy', async () => {
+    const list = await call('/api/v1/status-pages', { headers: { origin: 'https://widget.example' } });
+    expect(list.status).toBe(200);
+    expect(list.headers.get('access-control-allow-origin')).toBeNull();
+    expect(list.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+    expect(list.headers.get('cache-control')).not.toBe('public, max-age=30');
+  });
+
+  it('the edge address window refuses POSTs above it (a small window of its own)', async () => {
+    const tiny = await createApi({
+      database: db,
+      keyring: parseKeyring(KEY),
+      logger: createLogger(() => undefined),
+      clock: () => now,
+      modules: [{ name: 'public', module: publicModule({ settings: { linkKeys: null, publicUrl: null, smtp: null }, mailer, limits: { address: { limit: 2, windowMs: 60_000 }, email: { limit: 100, windowMs: 60_000 } } }) }],
+    });
+    await tiny.listen(0, '127.0.0.1');
+    const url = (await tiny.getUrl()).replace('[::1]', '127.0.0.1');
+    try {
+      const post = () => fetch(`${url}/public/v1/${slug}/subscriptions/unsubscribe`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: 'x' }) });
+      // the first two pass the edge (what the route answers then is not the point here)
+      expect((await post()).status).not.toBe(429);
+      expect((await post()).status).not.toBe(429);
+      const third = await post();
+      expect(third.status).toBe(429);
+      expect(third.headers.get('retry-after')).not.toBeNull();
+    } finally {
+      await tiny.close();
+    }
   });
 });

@@ -9,7 +9,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { PageParams } from '@dozor/contracts/public';
 import { ApiError, type ApiDatabase, type Logger, mapError, sendError } from '../../app/index.ts';
-import { addressKey, type RateLimiter } from '../../app/rate-limit.ts';
+import { addressKey, type InFlightLimiter, type RateLimiter } from '../../app/rate-limit.ts';
 import { buildIncidents, type FeedParams } from './feed.ts';
 import type { PublicPrefix } from './descriptors.ts';
 import type { PageReader, SnapshotCache } from './pages.ts';
@@ -24,6 +24,12 @@ interface EdgeRequest extends IncomingMessage {
 export interface EdgeDeps {
   readonly prefixes: readonly PublicPrefix[];
   readonly addressLimiter: RateLimiter;
+  /**
+   * The cap on RSS reads of one anonymous address at once (the key `anon:<address>` of the foundation's InFlightGate). The RSS route
+   * is answered before Nest routing, so the gate of the pipeline never sees it. The foundation does not export its instance to modules
+   * (app/ is not this task's): this is an InFlightLimiter of the same class and cap, for these requests only.
+   */
+  readonly inFlight: InFlightLimiter;
   readonly snapshots: SnapshotCache;
   readonly params: FeedParams;
   readonly database: ApiDatabase;
@@ -84,8 +90,15 @@ export function edgeMiddleware(deps: EdgeDeps): (request: EdgeRequest, response:
       sendError(response, mapError(new ApiError('not_found', 'no such status page')));
       return;
     }
+    let release: () => void;
+    try {
+      release = deps.inFlight.acquire(`anon:${addressKey(request.ip ?? request.socket.remoteAddress)}`);
+    } catch (error) {
+      sendError(response, mapError(error));
+      return;
+    }
     const now = deps.now();
-    deps.snapshots.get(reader, params.data.page, now).then(
+    deps.snapshots.get(reader, params.data.page, now).finally(release).then(
       (snap) => {
         const link = deps.publicUrl === null ? null : `${deps.publicUrl}/${snap.page.slug}`;
         const body = renderRss({ title: snap.page.name, link, incidents: buildIncidents(snap.page, snap.rows, deps.params) }, now);

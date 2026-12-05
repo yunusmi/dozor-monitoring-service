@@ -34,32 +34,71 @@ export const pageNotFound = (): ApiError => new ApiError('not_found', 'no such s
 
 export const CACHE_ENTRIES = 500;
 
+/** Every cache of this process, so the editor can drop a page it changed (weak: a closed test application leaves nothing behind). */
+const CACHES = new Set<WeakRef<SnapshotCache>>();
+
+/** Drops the snapshots of these slugs in every cache of this process (the editor changed the page; other processes wait out 30 s). */
+export function evictSnapshots(slugs: readonly string[]): void {
+  for (const ref of CACHES) {
+    const cache = ref.deref();
+    if (cache === undefined) CACHES.delete(ref);
+    else for (const slug of slugs) cache.evict(slug);
+  }
+}
+
 export class SnapshotCache {
   readonly #entries = new Map<string, Snapshot>();
+  /** Reads running now: parallel misses of one slug wait for the same read (one connection, not one per request). */
+  readonly #pending = new Map<string, Promise<Snapshot>>();
 
   constructor(
     private readonly params: FeedParams,
     private readonly ttlMs: number = PUBLIC_CACHE_SECONDS * 1000,
     private readonly maxEntries: number = CACHE_ENTRIES,
-  ) {}
+  ) {
+    CACHES.add(new WeakRef(this));
+  }
 
-  async get(reader: PageReader, slug: string, now: Date): Promise<Snapshot> {
+  get(reader: PageReader, slug: string, now: Date): Promise<Snapshot> {
     const hit = this.#entries.get(slug);
     const age = hit === undefined ? Number.POSITIVE_INFINITY : now.getTime() - hit.at.getTime();
     // A snapshot from the future (a clock that went back) is not believed.
-    if (hit !== undefined && age >= 0 && age < this.ttlMs) return hit;
-    const fresh = await readSnapshot(reader, slug, now, this.params);
+    if (hit !== undefined && age >= 0 && age < this.ttlMs) return Promise.resolve(hit);
+    const running = this.#pending.get(slug);
+    if (running !== undefined) return running;
+    const read = readSnapshot(reader, slug, now, this.params).then(
+      (fresh) => {
+        if (this.#pending.get(slug) === read) this.#pending.delete(slug);
+        this.#entries.delete(slug);
+        if (this.#entries.size >= this.maxEntries) {
+          const oldest = this.#entries.keys().next();
+          if (oldest.done !== true) this.#entries.delete(oldest.value);
+        }
+        this.#entries.set(slug, fresh);
+        return fresh;
+      },
+      (error: unknown) => {
+        // A failed read is not kept: the next request reads again.
+        if (this.#pending.get(slug) === read) this.#pending.delete(slug);
+        throw error;
+      },
+    );
+    this.#pending.set(slug, read);
+    return read;
+  }
+
+  evict(slug: string): void {
     this.#entries.delete(slug);
-    if (this.#entries.size >= this.maxEntries) {
-      const oldest = this.#entries.keys().next();
-      if (oldest.done !== true) this.#entries.delete(oldest.value);
-    }
-    this.#entries.set(slug, fresh);
-    return fresh;
+    this.#pending.delete(slug);
   }
 
   get size(): number {
     return this.#entries.size;
+  }
+
+  /** Reads running now (for tests). */
+  get reading(): number {
+    return this.#pending.size;
   }
 }
 

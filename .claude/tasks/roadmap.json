@@ -9322,7 +9322,7 @@
         "apps/worker/src/notifier/telegram/format.ts",
         "apps/worker/src/notifier/telegram/format.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every built-in event has ru and en subject and text",
         "a recipient with users.locale=en gets English, others Russian",

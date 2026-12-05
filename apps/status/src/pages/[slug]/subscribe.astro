@@ -8,7 +8,7 @@ import Icon from '../../components/Icon.astro';
 import Message from '../../components/Message.astro';
 import PageHeader from '../../components/PageHeader.astro';
 import { t, type MessageKey } from '../../i18n';
-import { getComponents, isSlug, subscribeEmail } from '../../lib/api';
+import { getComponents, isSlug, pagePath, subscribeEmail } from '../../lib/api';
 import { publicOrigin } from '../../lib/config';
 import { pageName } from '../../lib/page-name';
 import { readSubscribeForm, subscribeFailure } from '../../lib/subscribe';
@@ -53,7 +53,7 @@ if (isSlug(slug)) {
       if (error !== null) Astro.response.status = checked.status;
       else {
         const result = await subscribeEmail(slug, checked.form.email, checked.form.componentIds, Astro.clientAddress);
-        if (result.ok) return Astro.redirect(href(`/${slug}/subscribe`, view, { sent: '1' }), 303);
+        if (result.ok) return Astro.redirect(href(pagePath(Astro.locals, slug, '/subscribe'), view, { sent: '1' }), 303);
         const failure = subscribeFailure(result);
         if (failure === 'not_found') notFound = true;
         else {
@@ -77,15 +77,16 @@ if (notFound) {
 }
 
 const name = isSlug(slug) ? pageName(slug) : '';
-const path = isSlug(slug) ? `/${slug}/subscribe` : '/';
+const path = isSlug(slug) ? pagePath(Astro.locals, slug, '/subscribe') : '/';
 const emailError = error === 'subscribe.error.emailRequired' || error === 'subscribe.error.emailInvalid' ? error : null;
 const componentsError = error === 'subscribe.error.componentsRequired' || error === 'subscribe.error.componentsChanged' ? error : null;
 // subscribe.error.componentsUnavailable is shown as the form error (there are no checkboxes to point at).
 const formError = error !== null && emailError === null && componentsError === null ? error : null;
 const isChecked = (id: string): boolean => chosen === null || chosen.has(id);
-const feedPath = isSlug(slug) ? `/${slug}/feed.rss` : '';
-// Absolute only with STATUS_PUBLIC_URL; the request origin can be the server's own (localhost) behind a proxy.
-const feedUrl = `${publicOrigin() ?? ''}${feedPath}`;
+const feedPath = isSlug(slug) ? pagePath(Astro.locals, slug, '/feed.rss') : '';
+// Absolute only with STATUS_PUBLIC_URL; the request origin can be the server's own (localhost) behind a proxy. On a custom domain the
+// path has no slug and STATUS_PUBLIC_URL is another host, so the address stays relative to the visitor's host.
+const feedUrl = isSlug(slug) && feedPath.startsWith(`/${slug}/`) ? `${publicOrigin() ?? ''}${feedPath}` : feedPath;
 ---
 
 {
@@ -97,7 +98,7 @@ const feedUrl = `${publicOrigin() ?? ''}${feedPath}`;
     <Base view={view} title={t(locale, 'meta.subscribeTitle', { name })} path={path} keep={{ sent: '1' }} slug={slug} noindex>
       <PageHeader slot="header" view={view} slug={slug} name={name} subscribe={false} />
       <Message title={t(locale, 'subscribe.sentTitle')} text={t(locale, 'subscribe.sentText')} live>
-        <a class="dz-btn dz-btn-secondary dz-btn-touch sp-back" href={href(`/${slug}`, view)}>
+        <a class="dz-btn dz-btn-secondary dz-btn-touch sp-back" href={href(pagePath(Astro.locals, slug), view)}>
           <Icon name="arrowLeft" size={16} />
           {t(locale, 'footer.back')}
         </a>

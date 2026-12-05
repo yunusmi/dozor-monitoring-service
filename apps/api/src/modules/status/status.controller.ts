@@ -15,6 +15,7 @@ import {
   detached,
   FoundationError,
   PROBE_SLOTS,
+  type ProbeCaps,
   type ProbeEnd,
   type ProbeSlots,
   type RequestContext,
@@ -24,7 +25,7 @@ import {
   tokenViewScope,
   viewScope,
 } from '../../app/index.ts';
-import { afterLook, cooldownLeft, VERIFY_CAPS, VERIFY_POLICY } from '../domains/policy.ts';
+import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from '../domains/policy.ts';
 import { loadDomain, type StoredDomain } from '../domains/store.ts';
 import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from '../domains/verifier.ts';
 import { PROBE_GATE, type ProbeGate } from '../domains/gate.ts';
@@ -113,6 +114,7 @@ export class StatusPagesController {
     @Inject(PROBE_GATE) private readonly gate: ProbeGate,
     @Inject(PUBLIC_FEED) private readonly feed: PublicFeed,
     @Inject(PROBE_SLOTS) private readonly slots: ProbeSlots,
+    @Inject(VERIFY_CAPS_OF) private readonly caps: ProbeCaps,
   ) {}
 
   @Route(statusPagesListAnswer)
@@ -176,7 +178,7 @@ export class StatusPagesController {
    * In three steps (app/probe-steps.ts, T-202, like the domains module): (1) in the transaction of the request the page and its domain
    * row are read, the row is made (audited) when missing, a domain a confirmed one covers is answered at once, otherwise the look is
    * stamped on the row (`last_checked_at`: the cooldown for every other request) and audited, then committed; (2) the DNS look-up runs
-   * with no transaction, connection or row lock held, under VERIFY_CAPS (shared with the domains module); (3) a second short
+   * with no transaction, connection or row lock held, under the caps of the look-ups (VERIFY_CAPS_OF, shared with the domains module); (3) a second short
    * transaction writes the outcome only when the page still names the same domain and the row is still there with the stamp of this
    * look (settleLook): page or row gone is 404, the page's domain changed or the row looked at again meanwhile is 409, nothing written.
    */
@@ -192,13 +194,16 @@ export class StatusPagesController {
       const domain = before.customDomain;
       if (domain === null) throw new ApiError('invalid_state', 'the page has no custom domain');
       // A page saved before its domain row existed (or whose row was deleted in the domains screen) gets one now.
-      const { row, created } = await ensureDomainRow(tenant, domain);
-      if (created) await ctx.audit.record({ objectType: 'domain', objectId: row.id, after: domainAudit(row) });
+      const ensured = await ensureDomainRow(tenant, domain);
+      if (ensured.created) await ctx.audit.record({ objectType: 'domain', objectId: ensured.row.id, after: domainAudit(ensured.row) });
+      // Locked (company, page, then the row: the order of step 3), so the cooldown is read after any stamp another request committed.
+      const row = await loadDomain(tenant, ensured.row.id, 'check');
+      if (row === null) throw new FoundationError('a domain row of this transaction is missing');
       if (coveredByConfirmed(await domainsByName(tenant), domain)) return this.#movePage(tenant, ctx.audit, before, row, true, 'covered', ctx.now);
       const wait = cooldownLeft(row, ctx.now, VERIFY_POLICY);
       if (wait > 0) throw new ApiError('rate_limited', `the domain was looked at a moment ago, try again in ${String(wait)} seconds`, { headers: { 'retry-after': String(wait) } });
       // A look the caps would refuse at the end of this step is refused before the cooldown of its name is counted.
-      this.slots.check(VERIFY_CAPS, tenant.orgId, callerOf(ctx.principal));
+      this.slots.check(this.caps, tenant.orgId, callerOf(ctx.principal));
       slot.claim(row.domain);
       const stamp = ctx.now;
       await models.DomainVerification.update({ lastCheckedAt: stamp }, { where: { id: row.id }, transaction });
@@ -207,7 +212,7 @@ export class StatusPagesController {
       await ctx.audit.record({ objectType: 'domain', objectId: row.id, before: domainAudit(row), after: domainAudit(stamped) });
       const request = { domain: row.domain, method: 'dns' as const, challenge: row.challenge };
       return detached<VerifyOutcome>({
-        caps: VERIFY_CAPS,
+        caps: this.caps,
         probe: (signal) => this.verifier.verify(request, signal),
         settle: { kind: 'transaction', run: (end, step) => this.#settleLook(ctx.params.id, domain, row.id, stamp, end, step) },
       });

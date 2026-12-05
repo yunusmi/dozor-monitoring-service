@@ -8,9 +8,11 @@ import { PublicComponent, PublicStatus } from '@dozor/contracts/public';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
-import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
+import { type ApiDatabase, type AuthRequest, type Authenticator, type Principal } from '../../app/index.ts';
+import { ProbeSlots } from '../../app/probe-steps.ts';
 import { createLogger } from '../../app/logger.ts';
 import { uuidv7 } from '@dozor/database/client';
+import { VERIFY_CAPS } from '../domains/policy.ts';
 import type { DomainVerifier, VerifyOutcome, VerifyRequest } from '../domains/verifier.ts';
 import type { SubscriptionMail, SubscriptionMailer } from '../public/mail.ts';
 import { publicModule } from '../public/module.ts';
@@ -60,6 +62,7 @@ interface Answer {
 
 let db: ApiDatabase;
 let app: INestApplication;
+const probes = new ProbeSlots();
 let base: string;
 let now = new Date(Date.UTC(2026, 11, 5, 12, 0, 0));
 const verifier = new StandInVerifier();
@@ -108,6 +111,7 @@ beforeAll(async () => {
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
     clock: () => now,
+    probes,
     modules: [
       { name: 'status', module: statusModule(verifier) },
       { name: 'public', module: publicModule({ settings, mailer, limits: { address: { limit: 1000, windowMs: 60_000 }, email: { limit: 2, windowMs: 3_600_000 } } }) },
@@ -407,7 +411,7 @@ describe('verify-domain outside the transaction (T-291)', () => {
     expect(answer.body).toMatchObject({ verified: true, domain_verified_at: now.toISOString() });
     expect(await actions('domain', rowId)).toEqual(['statusPages.create', 'statusPages.verifyDomain', 'statusPages.verifyDomain.outcome']);
     expect(await actions('status_page', id)).toEqual(['statusPages.create', 'statusPages.verifyDomain']);
-    expect(verifier.latches.size).toBe(0);
+    expect(probes.running(VERIFY_CAPS.name)).toBe(0);
   });
 
   it('the page names another domain meanwhile: 409, nothing written, the cooldown stamp stays', async () => {
@@ -447,6 +451,7 @@ describe('verify-domain outside the transaction (T-291)', () => {
     const first = await lookGone;
     expect(first.status).toBe(404);
     expect(first.text).toContain('status page');
+    expect(await db.tenant(a.orgId, async ({ models, transaction }) => (await models.DomainVerification.findOne({ where: { id: gone.rowId }, transaction }))?.verifiedAt)).toBeNull();
     now = new Date(now.getTime() + 60_000);
     const openRow = latch('slow-norow.acme-test.com');
     const lookRow = call(`/api/v1/status-pages/${noRow.id}/verify-domain`, { method: 'POST' });
@@ -460,5 +465,44 @@ describe('verify-domain outside the transaction (T-291)', () => {
     expect(second.status).toBe(404);
     expect(second.text).toContain('domain');
     expect(await actions('status_page', noRow.id)).toEqual(['statusPages.create']);
+  });
+
+  it('the row is stamped again during the look-up: 409, nothing written', async () => {
+    const domain = 'slow-restamped.acme-test.com';
+    const { id, rowId } = await pageWith(domain);
+    now = new Date(now.getTime() + 60_000);
+    verifier.next = 'verified';
+    const open = latch(domain);
+    const look = call(`/api/v1/status-pages/${id}/verify-domain`, { method: 'POST' });
+    await until(() => verifier.seen.some((request) => request.domain === domain));
+    await db.tenant(a.orgId, ({ query, orgId }) => query('UPDATE domain_verifications SET last_checked_at = $3 WHERE org_id = $1 AND id = $2', [orgId, rowId, new Date(now.getTime() + 1000)]));
+    open();
+    const answer = await look;
+    expect(answer.status).toBe(409);
+    expect(answer.body.error?.code).toBe('conflict');
+    expect(await actions('domain', rowId)).toEqual(['statusPages.create', 'statusPages.verifyDomain']);
+    const row = await db.tenant(a.orgId, async ({ models, transaction }) => models.DomainVerification.findOne({ where: { id: rowId }, transaction }));
+    expect(row?.verifiedAt).toBeNull();
+    expect(probes.running(VERIFY_CAPS.name)).toBe(0);
+  });
+
+  it('a stamp committed while the request waits for the row lock is seen: 429 for the cooldown, no look-up', async () => {
+    const domain = 'slow-locked.acme-test.com';
+    const { id, rowId } = await pageWith(domain);
+    now = new Date(now.getTime() + 60_000);
+    const seenBefore = verifier.seen.length;
+    let look: Promise<Answer> = Promise.resolve({ status: 0, headers: new Headers(), text: '', body: {} });
+    await db.tenant(a.orgId, async ({ query, orgId }) => {
+      await query('SELECT id FROM domain_verifications WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE NOWAIT', [orgId, rowId]);
+      look = call(`/api/v1/status-pages/${id}/verify-domain`, { method: 'POST' });
+      // The request reads the page, then waits for the row held here.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await query('UPDATE domain_verifications SET last_checked_at = $3 WHERE org_id = $1 AND id = $2', [orgId, rowId, now]);
+    });
+    const answer = await look;
+    expect(answer.status, answer.text).toBe(429);
+    expect(answer.body.error?.code).toBe('rate_limited');
+    expect(verifier.seen.length).toBe(seenBefore);
+    expect(probes.running(VERIFY_CAPS.name)).toBe(0);
   });
 });

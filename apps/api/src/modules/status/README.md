@@ -22,7 +22,7 @@ the API: reads and writes are raw SQL with `org_id` (store.ts).
 - Verify-domain runs in three steps (T-291, the pattern of T-202 in app/probe-steps.ts): (1) the request transaction reads the page and
   its domain row, makes the row when missing (audited), answers at once when a confirmed domain covers the name, else checks the
   cooldown and the caps, stamps `last_checked_at` on the row and audits it (`statusPages.verifyDomain`), then commits; (2) the DNS
-  look-up runs with no transaction, connection or row lock held, under the caps `domains.verify` (shared with the domains module);
+  look-up runs with no transaction, connection or row lock held, under the caps `domains.verify` (VERIFY_CAPS_OF, shared with the domains module); the domain row is locked in step 1 (company, page, row) so the cooldown is read after any stamp committed meanwhile;
   (3) a second short transaction re-reads the page and the row and writes the outcome (`statusPages.verifyDomain.outcome` on the
   domain, the page entry with `outcome`). Page deleted or domain row deleted meanwhile: 404, nothing written. The page names another
   domain, or the row was looked at again (another stamp): 409 `conflict`, nothing written; the stamp of step 1 stays, so the

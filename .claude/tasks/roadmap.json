@@ -604,6 +604,11 @@
       "id": "Q-110",
       "status": "open",
       "text": "Invite preview (T-250, GET /invites/{token}, screen A5): (a) show the invited email in full or masked (a***@example.com)? Interim full, because A5 puts it into the read-only username field and checks the password against it, and whoever holds the link can accept anyway. (b) The A5 mockup shows \"16 сервисов · 6 участников\"; the preview leaves member and service counts out to keep the data minimal (the web hides the line). Show them to an anonymous link holder or not?"
+    },
+    {
+      "id": "Q-111",
+      "status": "open",
+      "text": "Agent connections per API process (T-266): to keep agent traffic under about a quarter of the heap, a process accepts at most heap / 8 MiB agent connections (256 for a 2 GiB heap, 512 for 4 GiB); agents above the cap are refused with HTTP 503 and retry with backoff, and an agent refused by every process is eventually judged offline (an agent-offline incident for the tenant). Size the fleet: how many agents per process and how many API processes, and should refusals page operators?"
     }
   ],
   "tasks": [
@@ -9215,19 +9220,20 @@
         "apps/api/src/modules/agents/registry.ts",
         "apps/api/src/modules/agents/session.ts",
         "apps/api/src/modules/agents/session.test.ts",
-        "apps/api/src/modules/agents/README.md"
+        "apps/api/src/modules/agents/README.md",
+        "apps/api/src/modules/agents/gateway.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "a session joining or leaving during overload re-evaluates the share for all sessions",
+        "the share is fixed by the connection cap (share = max(64 KiB, resumeBytes / maxConnections)), so joins and leaves cannot raise the bound (replaces: re-evaluate on join/leave)",
         "connection cap per process with a 1013/close answer and a test",
         "comments and README state the real bound",
         "test of joins during overload"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer ae31d772bd50bdf23: CHANGES_REQUESTED - bound with share from the live count is about 1.4-1.7 GiB counted on a 2 GiB heap; adopt fixed share resumeBytes/cap with cap = heap/8 MiB (bound heap/4); refuse above the cap in verifyClient (503) before reading frames; aggregate refusal logs; document closed-session bytes; tests; capacity to Q-111",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T00:37:50.221Z"
     },

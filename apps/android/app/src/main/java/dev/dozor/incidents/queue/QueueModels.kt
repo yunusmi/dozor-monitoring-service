@@ -28,6 +28,8 @@ data class QueuedAction(
     val createdAtMillis: Long,
     /** Failed sends that count against the cap (the server answered with a transient error). */
     val attempts: Int = 0,
+    /** For ESCALATE: the level the user saw, sent as `expect_level` so a retry cannot page a second level. Null: no guard. */
+    val expectLevel: Int? = null,
 ) {
     override fun toString(): String = "QueuedAction($kind, attempts=$attempts)"
 }

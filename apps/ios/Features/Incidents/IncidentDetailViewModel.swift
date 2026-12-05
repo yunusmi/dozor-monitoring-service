@@ -43,7 +43,7 @@ final class IncidentDetailViewModel: ObservableObject {
         guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
-        let result: IncidentsStore.ActionResult = await store.perform(kind, incidentID: incidentID, note: note)
+        let result: IncidentsStore.ActionResult = await store.perform(kind, incidentID: incidentID, note: note, expectLevel: kind == .escalate ? detail?.incident.escalationLevel : nil)
         switch result {
         case .done:
             if kind == .note { noteText = "" }

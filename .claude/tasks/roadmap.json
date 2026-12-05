@@ -3194,7 +3194,7 @@
       "owns": [
         "apps/web/src/features/imports/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "found, mapped, skipped shown before applying"
       ],

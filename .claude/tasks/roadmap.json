@@ -8634,7 +8634,7 @@
         "apps/worker/src/notifier/core/README.md",
         "apps/worker/src/escalation/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "admins read a clear text",
         "no company channel gets an escalation for it",
@@ -8642,8 +8642,10 @@
         "Q-103 parameters honoured",
         "escalation.invalid is logged once per incident, not on every idle re-decision; timer comment states the 2000 forgotten-incident bound; notifications.test REASONS derived from the AUDIENCE map (T-219 review round 2)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge ea8f53f; worker unit 415/415, tsc 0, eslint 0, notifier and escalation integration 21/21 on t245, check-diff OK 18 files"
+      ],
+      "review": "reviewer a086e2440fd3b5545: ACCEPT; minors: no inactive user state exists to skip (documented), once-per-process logging documented, built-in text Russian only like round_invalid",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

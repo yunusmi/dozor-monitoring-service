@@ -1,4 +1,5 @@
-// Incidents (T-055): list, one incident with its timeline and alerts, ack, resolve, manual escalation, notes, postmortem. See README.md.
+// Incidents (T-055, T-233): list, one incident with its timeline and alerts, manual creation, ack, resolve (with the release of the
+// incidents absorbed into it), manual escalation, notes, postmortem. See README.md.
 // Reading (`incidents.view`, reach `objects`): viewScope with the environments of the company read in the request; the list filters by
 // it, one incident goes through objectView and is a 404 when not visible. Changing: company KEY SHARE, incident FOR NO KEY UPDATE, a
 // 404 when not visible, canChange / tokenCanChange, then core decides and ONE conditional UPDATE writes it; audited in the same
@@ -6,6 +7,7 @@
 import { Controller, Inject } from '@nestjs/common';
 import {
   incidentsAck,
+  incidentsCreate,
   incidentsEscalate,
   incidentsGet,
   incidentsList,
@@ -22,10 +24,12 @@ import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContex
 import { tenantOf } from '../services/access.ts';
 import { companyEnvIds } from '../services/store.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
-import { type Actor, assertMayChange, assertScopeAlive, type IncidentAction, incidentNotFound, incidentView as seeIncident, listScope, placeOf, userOf } from './access.ts';
+import { type Actor, assertMayChange, assertMayCreate, assertScopeAlive, type IncidentAction, incidentNotFound, incidentView as seeIncident, listScope, placeOf, userOf } from './access.ts';
 import { applyAck, applyResolve, type ActionOutcome } from './actions.ts';
 import { INTERIM_MANUAL_PARAMS, lockIncident, type ManualOutcome, manualEscalate, type Query, shareCompany } from './escalate.ts';
+import { INTERIM_MANUAL_OPEN_PARAMS, openManual, readNewPlace, serialiseOpenings } from './open.ts';
 import { listIncidents, readAlerts, readEvents, readIncident } from './reads.ts';
+import { releaseAbsorbed } from './release.ts';
 import { eventView, incidentAudit, incidentView, type Row } from './rows.ts';
 
 type Tenant = ReturnType<typeof tenantOf>;
@@ -87,9 +91,56 @@ export class IncidentsController {
     return this.transition(ctx, 'incidents.ack', (q, orgId, incident, actor, now) => applyAck(q, orgId, incident, userOf(actor), now, uuidv7, actor.eventActorId));
   }
 
+  /**
+   * A manual resolve. When it resolves the incident now, the incidents absorbed into it (Q-31 absorb_own) are released in the same
+   * transaction (release.ts says why they are not resolved with it): locked after the root, in id order, each audited and published.
+   */
   @Route(incidentsResolve)
   async resolve(@Ctx() ctx: RequestContext<typeof incidentsResolve>): Promise<unknown> {
-    return this.transition(ctx, 'incidents.resolve', (q, orgId, incident, actor, now) => applyResolve(q, orgId, incident, actor.eventActorId, now, uuidv7));
+    const tenant = tenantOf(ctx);
+    return this.transition(ctx, 'incidents.resolve', async (q, orgId, incident, actor, now) => {
+      const outcome = await applyResolve(q, orgId, incident, actor.eventActorId, now, uuidv7);
+      if (outcome.kind === 'changed') await this.releaseChildren(ctx, tenant, incident.id, now);
+      return outcome;
+    });
+  }
+
+  @Route(incidentsCreate)
+  async create(@Ctx() ctx: RequestContext<typeof incidentsCreate>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const { orgId, query } = tenant;
+    // The company row first, FOR NO KEY UPDATE: the number is max + 1 under it, as the engine takes it (DECISIONS 2026-12-05).
+    if (!(await serialiseOpenings(query, orgId))) throw new ApiError('not_found', 'no such company');
+    const envIds = await companyEnvIds(tenant);
+    assertScopeAlive(ctx, envIds);
+    const envId = ctx.body.env_id.toLowerCase();
+    const serviceId = ctx.body.service_id === null ? null : ctx.body.service_id.toLowerCase();
+    const place = await readNewPlace(query, orgId, envId, serviceId);
+    const actorId = await assertMayCreate(ctx, place, envIds);
+    const id = uuidv7();
+    const opened = await openManual({
+      query,
+      orgId,
+      id,
+      now: ctx.now.getTime(),
+      envId,
+      serviceId,
+      severity: ctx.body.severity,
+      title: ctx.body.title,
+      actorId,
+      newId: uuidv7,
+      params: INTERIM_MANUAL_OPEN_PARAMS,
+    });
+    // Keys and the name of the problem only (the engine's incident.policy_unusable), never a value of the policy.
+    if (opened.policy.problem !== null) this.logger.warn('incident.policy_unusable', { orgId, incidentId: id, problem: opened.policy.problem });
+    if (opened.problem !== null) this.logger.warn('incident.open_warnings', { orgId, incidentId: id, warnings: [opened.problem] });
+    const row = await readIncident(query, orgId, id);
+    if (row === null) throw new FoundationError('an inserted incident is there');
+    // The title is the member's text: the audit keeps its length, not the text (as notes).
+    await ctx.audit.record({ objectType: 'incident', objectId: id, envId, before: null, after: { ...incidentAudit(row), manual: true, policy_id: row['policy_id'] ?? null, title_length: ctx.body.title.length, messages: opened.messages } });
+    const data = { incident_id: id, number: Number(row['number']), status: IncidentStatus.parse(row['status']), severity: Severity.parse(row['severity']) };
+    this.realtime.publish(ctx, tenant, { type: 'incident.opened', org_id: orgId, env_id: envId, at: ctx.now.toISOString(), data });
+    return incidentView(row);
   }
 
   @Route(incidentsEscalate)
@@ -182,6 +233,18 @@ export class IncidentsController {
   }
 
   // ---- helpers ------------------------------------------------------------------------------------------------------------
+
+  /** Releases the incidents absorbed into a root this request resolved; each one is audited and published after COMMIT. */
+  private async releaseChildren(ctx: RequestContext<typeof incidentsResolve>, tenant: Tenant, rootId: string, now: number): Promise<void> {
+    const released = await releaseAbsorbed(tenant.query, tenant.orgId, rootId, now, uuidv7, (event, fields) => this.logger.warn(event, fields));
+    for (const child of released) {
+      const row = await readIncident(tenant.query, tenant.orgId, child.incidentId);
+      if (row === null) throw new FoundationError('a locked incident is still there');
+      await ctx.audit.record({ objectType: 'incident', objectId: child.incidentId, envId: child.envId, before: { grouped_into: rootId }, after: { ...incidentAudit(row), grouped_into: null, released_by: rootId, messages: child.messages } });
+      const data = { incident_id: child.incidentId, number: Number(row['number']), status: IncidentStatus.parse(row['status']), severity: Severity.parse(row['severity']) };
+      this.realtime.publish(ctx, tenant, { type: 'incident.updated', org_id: tenant.orgId, env_id: child.envId, at: ctx.now.toISOString(), data });
+    }
+  }
 
   /** A stored incident the caller sees, else a 404 (as if it did not exist); `shown`: objectView().envIds. */
   private async seen(ctx: RequestContext, tenant: Tenant, id: string, envIds: readonly string[]): Promise<{ row: Row; shown: readonly string[] }> {

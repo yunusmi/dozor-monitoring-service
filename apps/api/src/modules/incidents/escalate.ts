@@ -21,7 +21,7 @@ import {
 } from '@dozor/core/incidents';
 import { lookupStep, OnCallError } from '@dozor/core/oncall';
 import { isUuid } from '@dozor/database/client';
-import { changeStatement, eventsStatement, INCIDENT_COLUMNS, ms, notificationsOf, type Row, toIncident } from './rows.ts';
+import { changeStatement, eventsStatement, INCIDENT_COLUMNS, ms, notificationsOf, outboxStatement, type Row, toIncident } from './rows.ts';
 
 export type Query = (sql: string, values?: readonly unknown[]) => Promise<Row[]>;
 
@@ -123,7 +123,8 @@ export async function lockIncident(query: Query, orgId: string, incidentId: stri
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : []);
 
-async function windows(query: Query, orgId: string, at: number): Promise<MaintenanceWindow[]> {
+/** Windows that suppress alerts and have not ended (the worker's IncidentStore.windows). */
+export async function windows(query: Query, orgId: string, at: number): Promise<MaintenanceWindow[]> {
   const rows = await query(
     `SELECT starts_at, ends_at, service_ids FROM maintenance_windows
         WHERE org_id = $1 AND suppress_alerts AND ends_at > $2 ORDER BY starts_at LIMIT 1000`,
@@ -240,7 +241,8 @@ export async function writeChange(
     (reason) => warn?.('escalation.unknown_notify_reason', { reason }),
   );
   for (const payload of payloads) {
-    await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", [orgId, JSON.stringify(payload)]);
+    const insert = outboxStatement(orgId, payload);
+    await query(insert.sql, insert.values);
   }
   return payloads.length;
 }

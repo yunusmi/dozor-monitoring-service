@@ -2,6 +2,7 @@
 // apps/worker, so this is the SAME shape as apps/worker/src/incidents/rows.ts and notifications.ts (T-050, T-051): both writers of an
 // incident row write it alike (escalate.test.ts pins the statements; moving them into a shared package is T-240). Pure: no database here.
 import type { ExpectKey, Incident, IncidentChange, IncidentEventDraft, PatchKey, Severity } from '@dozor/core/incidents';
+import { z } from 'zod';
 
 /** The columns of core Incident (the copy of the policy is read apart: only the escalation needs it). */
 export const INCIDENT_COLUMNS =
@@ -141,6 +142,29 @@ export interface NotifyPayload {
   readonly reason: string;
   readonly audience: Audience;
   readonly index?: number;
+}
+
+const UUID = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+
+/**
+ * The schema the notifier reads an incident message with: a copy of IncidentNotifySchema of apps/worker/src/notifier/core/payload.ts
+ * (the API cannot import the worker; rows.test.ts pins it). Every outbox row of this module is built through it, so a payload the
+ * notifier would refuse as a defect of its writer is refused here, before COMMIT. `admins` is written by the escalation timer only.
+ */
+export const IncidentNotifySchema = z.strictObject({
+  v: z.literal(1),
+  source: z.literal('incident'),
+  incidentId: UUID,
+  envId: UUID,
+  severity: z.enum(['warning', 'critical']),
+  reason: z.string().min(1).max(64),
+  audience: z.enum(['step0', 'repeat', 'escalation', 'incident', 'recovery', 'admins']),
+  index: z.number().int().min(0).max(1_000_000).optional(),
+});
+
+/** The INSERT of one incident message (the worker's IncidentStore.notify), its payload checked by the notifier's schema. */
+export function outboxStatement(orgId: string, payload: NotifyPayload): Statement {
+  return { sql: "INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", values: [orgId, JSON.stringify(IncidentNotifySchema.parse(payload))] };
 }
 
 /** One outbox row per "notified" event; a reason this code does not know goes to the current audience and is reported. */

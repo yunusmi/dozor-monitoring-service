@@ -10963,7 +10963,10 @@
         "iOS: each action try raced against the remaining deadline (or a transport with timeoutIntervalForResource = deadline)",
         "retry key taken only from local notices (trigger is not UNPushNotificationTrigger)",
         "clear delivered notices and Live Activities when the stored PushDeviceOwner differs from the new owner at sign-in",
-        "tapping a page of another account does not open it in the new session"
+        "tapping a page of another account does not open it in the new session",
+        "Android T-112 minors: AlertActionReceiver comment about finishing in the queue inside 9 s made honest (session.perform is unbounded by design; do not wrap it in a timeout)",
+        "AlertsGraph restoreStarted is not set when restore() throws, so a Keystore error does not leave presses on SignInNeeded for the process lifetime",
+        "first Android build confirms fun interface TokenActionSender/DeviceRegistrar with a suspend method compiles, else plain interface"
       ],
       "evidence": [],
       "review": null,
@@ -11106,6 +11109,37 @@
       "acceptance": [
         "an http:// address on an unconfirmed host (HTTP check on a cloud location, no SSL plan) is refused with domain_not_verified, so enforceReachLimits is tested in isolation",
         "the 'SSL check itself is judged' test seeds its own checks (no test-order dependency)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-323",
+      "phase": 1,
+      "priority": "P2",
+      "title": "p95 ignores null latencies everywhere: services overview reader + results correction tests (found during T-201 review, data correctness)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-201",
+        "T-200"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/overview.ts",
+        "apps/api/src/modules/services/overview.integration.ts",
+        "apps/api/src/modules/checks/results.ts",
+        "apps/api/src/modules/checks/checks.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "services overview p95 excludes null-latency (timeout/no_data) rows the same way checks results do, with a test where mostly-timeout traffic does not show ~95 ms",
+        "a mixed bucket test (19 null fail + 1 ok at 5000 ms in one hour -> p95 about 5000) fails without the correction",
+        "latency_count is read in the same statement as the histogram so newest-bucket races cannot inflate the excess",
+        "or alternatively filter nulls in the continuous aggregates via a migration if chosen (decision recorded)"
       ],
       "evidence": [],
       "review": null,

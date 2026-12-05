@@ -210,7 +210,7 @@ export function createFakeAuthSource(options: FakeAuthOptions = {}): FakeAuthSou
       if (token !== validInviteToken) {
         throw new ApiError({ code: 'token_invalid', status: 404, message: 'invite not found' });
       }
-      return { ...DEFAULT_USER, email: SAMPLE_INVITE.email, name: payload.name };
+      return { ...DEFAULT_USER, email: SAMPLE_INVITE.email, name: payload.name ?? null };
     },
     async getMe(signal): Promise<MeProfile> {
       state.calls.push('getMe');

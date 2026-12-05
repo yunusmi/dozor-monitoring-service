@@ -12,9 +12,9 @@ when always comes from `@dozor/core/oncall`; this module reads and writes rows a
 | `GET /schedules/{id}/overrides`, `POST .../overrides` | view / manage | descriptors.ts, contracts | yes |
 | `GET /schedules/{id}/vacations` | schedules.view | descriptors.ts | yes |
 | `PATCH /schedules/{id}/layers/{kind}` | schedules.manage | descriptors.ts | yes |
-| `POST /schedules/{id}/swap-requests`, `POST /swap-requests/{id}/accept` | schedules.manage | contracts | NO (unit tests of the mapping only) |
-| `GET/POST/PATCH /escalation-policies` | policies.view / .manage | contracts | NO |
-| `POST /escalation-policies/{id}/simulate` (+ recipients, warnings, `severity`) | policies.view | descriptors.ts | NO |
+| `POST /schedules/{id}/swap-requests`, `POST /swap-requests/{id}/accept` | schedules.manage | contracts | yes |
+| `GET/POST/PATCH /escalation-policies` | policies.view / .manage | contracts | yes |
+| `POST /escalation-policies/{id}/simulate` (+ recipients, warnings, `severity`) | policies.view | descriptors.ts | yes |
 
 `descriptors.ts` holds TODO-contracts descriptors: they belong in packages/contracts and are additive.
 
@@ -31,7 +31,9 @@ when always comes from `@dozor/core/oncall`; this module reads and writes rows a
 - Restrictions: the contract has one record per layer, stored as a list of `{type: 'critical_only', from, to}` (what the worker reads).
   A stored element of another shape is skipped by core and reported: `ignored_entries` is logged (`oncall.ignored_entries`, paths only)
   and returned in `warnings` of the timeline and the simulation.
-- Policies: every PATCH bumps `version`. Unchanged steps that name people or schedules which went since are not re-checked.
+- Policies: every PATCH bumps `version`, also an empty one. Bindings come in no particular order. Unchanged steps that name people or schedules which went since are not re-checked.
 - Swaps: both people of an accepted swap get an outbox row (`source: 'oncall_swap'`, see swaps.ts). The notifier does not read that
   source yet.
+- Simulate (interim, orchestrator 2026-12-05): severity critical when none is sent; the admins paged where nobody is on call are the
+  owners and admins of every environment (an admin limited to some environments is not paged, a simulation has no environment).
 - Limits: 200 schedules and 200 policies per company (the list size of the contract), 200 pending swap requests per schedule.

@@ -10167,7 +10167,7 @@
         "apps/status/src/middleware.ts",
         "apps/status/src/lib/api.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "unverified or unknown host 404",
         "lookup answers only verified domains",
@@ -10178,8 +10178,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:43:54.324Z"
     },
     {
       "id": "T-295",
@@ -10287,7 +10287,7 @@
         "apps/worker/src/main.ts",
         "apps/worker/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "stop during a multi-batch tick ends after the current batch (test)",
         "redis quit bounded (test)",
@@ -10297,8 +10297,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:43:54.935Z"
     }
   ]
 }

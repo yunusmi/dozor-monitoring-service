@@ -11056,6 +11056,32 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-321",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web imports minors (found during T-085 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-085"
+      ],
+      "owns": [
+        "apps/web/src/features/imports/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "parseResult refuses negative or non-integer counts, with a test for {created:{a:-1}}",
+        "idempotency_in_progress / idempotency_conflict on an apply get their own wait-and-retry text (ru+en)",
+        "the apply row sits at the bottom as in the Q3 mockup"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

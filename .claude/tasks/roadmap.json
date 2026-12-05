@@ -8256,7 +8256,7 @@
         "packages/contracts/src/contract.test.ts",
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "additive contract change with reviewed endpoint-table rows",
         "the API passes expect_level to manualEscalate",
@@ -8268,8 +8268,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T01:59:51.112Z"
     },
     {
       "id": "T-233",
@@ -8663,9 +8663,10 @@
         "T-218"
       ],
       "owns": [
-        "apps/api/src/modules/agents/**"
+        "apps/api/src/modules/agents/**",
+        "apps/worker/src/agents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "API clock skew cannot judge a live agent offline",
         "the panel learns about a sweep judgement without reload (outbox or realtime bridge)",
@@ -8675,8 +8676,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T01:59:51.940Z"
     },
     {
       "id": "T-247",

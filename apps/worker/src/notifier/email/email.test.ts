@@ -23,11 +23,16 @@ describe('mailOutcome', () => {
   });
 });
 
-function setup(options: { addresses: readonly string[]; status?: string; title?: string; fail?: MailerError }) {
+const USER = '01890000-0000-7000-8000-0000000000b1';
+const CONTACT = '01890000-0000-7000-8000-0000000000c1';
+
+function setup(options: { addresses: readonly string[]; status?: string; title?: string; fail?: MailerError; locale?: unknown }) {
   const { query, statements } = fakeQuery(
     () => NOW,
     (sql) => {
       if (sql.includes('FROM notification_channels')) return [{ id: CHANNEL, type: 'email', enabled: true, config: { addresses: options.addresses } }];
+      if (sql.includes('FROM user_contacts')) return [{ id: CONTACT, type: 'email', value: 'person@example.test', verified_at: new Date(NOW - 1000) }];
+      if (sql.includes('FROM users u')) return [{ locale: options.locale }];
       if (sql.includes('SELECT timezone FROM orgs')) return [{ timezone: 'Europe/Moscow' }];
       if (sql.includes('FROM incidents i'))
         return [
@@ -93,6 +98,12 @@ const row = (address: string, cancelOnAck = false, event: 'critical' | 'escalati
 
 const signal = new AbortController().signal;
 
+const personRow = (): TakenRow => {
+  const base = row('person@example.test');
+  if (base.message.kind !== 'delivery') throw new Error('a delivery was expected');
+  return { ...base, message: { kind: 'delivery', payload: { ...base.message.payload, target: { type: 'contact', userId: USER, contactId: CONTACT } } } };
+};
+
 describe('EmailSender', () => {
   it('sends one mail to the one address of the row, with a valid subject and the Message-ID of the row', async () => {
     const t = setup({ addresses: ['a@example.test', 'b@example.test'] });
@@ -113,6 +124,27 @@ describe('EmailSender', () => {
     const control = setup({ addresses: ['a@example.test'] });
     await control.sender.handle(row('a@example.test'), signal);
     expect(control.statements.some((s) => s.sql.includes('message_templates'))).toBe(true);
+  });
+
+  it('a person gets the subject and text in their language: en is English, ru and anything else Russian', async () => {
+    const english = setup({ addresses: [], locale: 'en' });
+    expect(await english.sender.handle(personRow(), signal)).toEqual({ kind: 'sent' });
+    expect(english.sent[0]?.subject).toBe('Critical incident #12: API down');
+    expect(english.sent[0]?.text).toContain('Service: API');
+    expect(english.statements.filter((s) => s.sql.includes('FROM users u'))).toHaveLength(1);
+    for (const locale of ['ru', null, undefined, 'de', 5, 'EN']) {
+      const t = setup({ addresses: [], locale });
+      await t.sender.handle(personRow(), signal);
+      expect(t.sent[0]?.subject).toBe('Критический инцидент #12: API down');
+      expect(t.sent[0]?.text).toContain('Сервис: API');
+    }
+  });
+
+  it('a company channel has no language: Russian, and the locale of a user is not even read', async () => {
+    const t = setup({ addresses: ['a@example.test'], locale: 'en' });
+    await t.sender.handle(row('a@example.test'), signal);
+    expect(t.sent[0]?.subject).toBe('Критический инцидент #12: API down');
+    expect(t.statements.some((s) => s.sql.includes('FROM users u'))).toBe(false);
   });
 
   it('an address removed from the channel meanwhile gets nothing', async () => {

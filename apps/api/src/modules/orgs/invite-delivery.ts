@@ -36,9 +36,9 @@ export interface InviteDelivery {
   deliver(hook: CommitHook, letter: InviteLetter): void;
 }
 
-/** The link the web app opens (`/invites/accept?token=`, apps/web auth feature); without PUBLIC_URL the token itself. */
+/** The link the web app opens (`/invites/accept#token=`, apps/web auth feature); the token sits in the fragment: it never reaches a server request line, Referer or access log. Without PUBLIC_URL the token itself. */
 export function inviteLink(publicUrl: string | null, token: string): string | null {
-  return publicUrl === null ? null : `${publicUrl}/invites/accept?token=${encodeURIComponent(token)}`;
+  return publicUrl === null ? null : `${publicUrl}/invites/accept#token=${encodeURIComponent(token)}`;
 }
 
 /** Text of the letter; Russian first, English for `en`. The company name goes into the body only (never a header). */

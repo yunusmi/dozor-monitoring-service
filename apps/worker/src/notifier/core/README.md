@@ -22,8 +22,9 @@ INSERT INTO outbox (org_id, kind, payload [, max_attempts, due_at]) VALUES ($1, 
 - `payload` is a strict object, versioned with `v: 1` and told apart by `source`:
   - **`source: 'incident'`** — `{v, source, incidentId, envId, severity, reason, audience, index?}`. It is written by `incidents/notifications.ts` and by the escalation timer.
     - `audience` is one of `step0 | repeat | escalation | incident | recovery | admins`.
-    - `admins` is written only by the escalation timer (`escalation/store.ts` `adminsPayload`, reason `escalation_invalid`). It pages the admins of the environment (owner and admin memberships) by their own rules, with the template event `escalation`. It does not read the policy copy.
-    - Interim behaviour: the page also goes through the incident's normal `escalation` routing, so company channels routed for `escalation` receive it too.
+    - `admins` is written only by the escalation timer (`escalation/store.ts` `adminsPayload`, reason `escalation_invalid`). It pages the admins of the environment (owner and admin memberships, at most core `MAX_ADMINS`) with its own template event `escalation_invalid` and a built-in Russian text ("Копия политики эскалации инцидента #N повреждена, таймер эскалации остановлен, ..."). It does not read the policy copy.
+    - Like `round_invalid`, the event has no tenant template and no company channel: the routes of `escalation` and the channels of a step are not used, only the contacts of the admins.
+    - INTERIM Q-103 (open): the personal rules of each admin apply and the severity of the incident is used. Both are named parameters, `adminsPageRules` and `adminsPageSeverity` of `ADMINS_PAGE_INTERIM_Q103` (`audience.ts`; option `adminsPage` of the fan-out). The other answers are `whatever_their_rules` (every verified contact at once) and `critical` (always the critical rules).
     - An admin without a verified contact is reported as `notifier.person_without_contact` and not paged.
     - Any other audience fails validation: the row fails at once, as unreadable, and nobody is paged.
     - Writers should build the payload with `incidentNotifyPayload()` or the `IncidentNotify` type from `payload.ts`.
@@ -73,7 +74,7 @@ A delivery is one `POST` of a JSON body. It is sent over https in production, ne
 | `Content-Type` | `application/json` |
 | `User-Agent` | `Dozor-Webhook/1` |
 | `X-Dozor-Delivery` | `dozor-<outbox id>`: the same for every attempt of the delivery |
-| `X-Dozor-Event` | `warning`, `critical`, `escalation` or `recovery` |
+| `X-Dozor-Event` | `warning`, `critical`, `escalation`, `recovery`, `round_invalid` or `escalation_invalid` (the last two are pages of the admins with a built-in text; no company channel is routed to them today) |
 | `X-Dozor-Signature` | `t=<unix seconds>,v1=<hex HMAC-SHA256>` (only when the channel has a secret) |
 
 **Verifying a delivery:**

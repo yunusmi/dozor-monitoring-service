@@ -28,9 +28,9 @@ const SILENT = 85_000;
 const online = (lastSeenAt: number, envIds: unknown = [ENV_A, ENV_B]) => ({ status: 'online', last_seen_at: new Date(lastSeenAt), env_ids: envIds });
 
 describe('selection', () => {
-  it('judges after the threshold of the API plus the grace (about 90 s with the tick)', () => {
+  it('judges after the threshold of the API plus the grace (about 100 s with the tick)', () => {
     expect(INTERIM_AGENT_OFFLINE_PARAMS.lostAfterMs).toBe(60_000);
-    expect(silentAfterMs(INTERIM_AGENT_OFFLINE_PARAMS)).toBe(85_000);
+    expect(silentAfterMs(INTERIM_AGENT_OFFLINE_PARAMS)).toBe(95_000);
     expect(silentAfterMs({ lostAfterMs: 60_000, graceMs: 0 })).toBe(60_000);
   });
 

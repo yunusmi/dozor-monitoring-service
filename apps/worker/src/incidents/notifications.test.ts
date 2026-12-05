@@ -3,13 +3,13 @@
 import { type Incident, resolve } from '@dozor/core/incidents';
 import { describe, expect, it } from 'vitest';
 import { IncidentNotifySchema } from '../notifier/core/payload.ts';
-import { notificationsOf, recoveryOf } from './notifications.ts';
+import { AUDIENCE, notificationsOf, recoveryOf } from './notifications.ts';
 
 const INCIDENT = '0190a1b2-c3d4-7e5f-8a9b-000000000003';
 const ENV = '0190a1b2-c3d4-7e5f-8a9b-0000000000e1';
 const CHECK = '0190a1b2-c3d4-7e5f-8a9b-0000000000c1';
 const SERVICE = '0190a1b2-c3d4-7e5f-8a9b-0000000000a1';
-const REASONS = ['opened', 'maintenance_ended', 'first_notice', 'repeat', 'escalation', 'severity_raised', 'critical_in_quiet_root'];
+const REASONS = Object.keys(AUDIENCE);
 
 const incident: Incident = {
   id: INCIDENT,

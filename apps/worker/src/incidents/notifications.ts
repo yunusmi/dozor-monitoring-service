@@ -16,7 +16,8 @@ import type { IncidentNotify } from '../notifier/core/payload.ts';
  */
 export type Audience = 'step0' | 'repeat' | 'escalation' | 'incident' | 'recovery';
 
-const AUDIENCE: Readonly<Record<string, Audience>> = {
+/** The audience of every reason this module writes (exported for the test that every one of them passes the schema of the notifier). */
+export const AUDIENCE: Readonly<Record<string, Audience>> = {
   opened: 'step0',
   maintenance_ended: 'step0',
   first_notice: 'step0',

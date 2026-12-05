@@ -555,7 +555,7 @@ describe('the contract', () => {
   it('reads the timeline of the incident: only note, message and title texts are kept', () => {
     const ctx = parseContext({
       id: uuid(1), number: 143, env_id: uuid(2), root_check_id: null, root_service_id: null, severity: 'critical', status: 'resolved', title: 'T', started_at: '2026-11-24T14:02:00.000Z',
-      acked_at: null, acked_by: null, resolved_at: null, escalated: false, last_notified_at: null, policy_id: null, escalate_at: null, ai_summary: null,
+      acked_at: null, acked_by: null, resolved_at: null, escalated: false, escalation_level: 0, manual: false, has_postmortem: false, last_notified_at: null, policy_id: null, escalate_at: null, ai_summary: null,
       events: [{ id: uuid(5), at: '2026-11-24T14:03:00.000Z', type: 'note', actor_id: null, data: { text: 'hello', secret: 'no' } }, { id: uuid(6), at: '2026-11-24T14:04:00.000Z', type: 'acked', actor_id: null, data: { text: 'ignored' } }],
       events_next_cursor: null, alerts: [],
     });

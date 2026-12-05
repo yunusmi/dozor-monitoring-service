@@ -2517,7 +2517,8 @@
         "the screens of T-066 (built against a fake) work against the real endpoints",
         "saving a channel hmac_secret reference calls webhookSecretProblem; the secrets module usage.ts webhookUses reads the channels table (T-033)",
         "alert rules PUT (rules.manage, environments reach): canChange over the union of env_ids before and after, all for a rule without env_ids (T-144 review)",
-        "templates are saved through normaliseTemplate (apps/worker notifier core, T-052): CRLF/CR become LF on save"
+        "templates are saved through normaliseTemplate (apps/worker notifier core, T-052): CRLF/CR become LF on save",
+        "from T-053: creating or testing a company-bot Telegram channel calls setWebhook with secret_token = webhookSecretFor(master, channelId) and the URL /api/v1/telegram/webhook/<channelId>"
       ],
       "evidence": [],
       "review": null,
@@ -5680,7 +5681,8 @@
         "the orgsUsage descriptor moves from apps/api/src/modules/audit/usage.ts into packages/contracts/src/orgs and the endpoint list, so OpenAPI includes it",
         "lint, typecheck, unit and integration suites green",
         "after T-023: ApiModels (apps/api/src/app/tokens.ts) and createAppDatabase (bootstrap.ts) include the ops models, so modules use tenant.models directly; the models.ts accessors of deploys and maintenance (T-080) are removed in a follow-up of those modules",
-        "PRIORITY: deploys and maintenance (T-080) answer 500 until ApiModels = CoreModels & OpsModels and bootstrap defines both (app/tokens.ts, bootstrap.ts:181); integration test through createApi"
+        "PRIORITY: deploys and maintenance (T-080) answer 500 until ApiModels = CoreModels & OpsModels and bootstrap defines both (app/tokens.ts, bootstrap.ts:181); integration test through createApi",
+        "from T-053: the Telegram webhook ack (apps/api/src/modules/telegram/ack.ts) records the audit row with the person as actor and source telegram instead of the interim system/api"
       ],
       "evidence": [],
       "review": null,

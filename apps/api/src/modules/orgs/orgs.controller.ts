@@ -19,7 +19,7 @@ export class OrgsController {
    * A new company in ONE transaction: the company with a free slug, its settings, the environments (production mandatory), the creator
    * as its unlimited owner, and the audit entries. The pipeline opened the tenant scope of the fresh id with app.user_id.
    */
-  @Route(orgsCreate, { action: null, newOrg: true })
+  @Route(orgsCreate, { newOrg: true })
   async create(@Ctx() ctx: RequestContext<typeof orgsCreate>): Promise<unknown> {
     const scope = tenantOf(ctx);
     if (ctx.principal.kind !== 'user') throw new FoundationError('a company is created by a person');
@@ -43,13 +43,13 @@ export class OrgsController {
     return orgResponse(org);
   }
 
-  @Route(orgsGet, { action: 'view' })
+  @Route(orgsGet)
   async get(@Ctx() ctx: RequestContext<typeof orgsGet>): Promise<unknown> {
     return orgResponse(await loadOrg(tenantOf(ctx), 'none'));
   }
 
   /** Name and time zone: org.settings; the AI switch also needs org.ai (both owner and admin today, checked apart all the same). */
-  @Route(orgsUpdate, { action: 'org.settings' })
+  @Route(orgsUpdate)
   async update(@Ctx() ctx: RequestContext<typeof orgsUpdate>): Promise<unknown> {
     const scope = tenantOf(ctx);
     const member = memberOf(ctx);
@@ -71,13 +71,16 @@ export class OrgsController {
   }
 
   /**
-   * Leaving on one's own (Q-39 16): any member, without the right to manage members; the last owner may not. The own row and, for an
-   * owner, every owner row are locked before the owners are counted, so two owners cannot both leave and leave none.
+   * Leaving on one's own (Q-39 16): any member (core `org.leave`, also one limited to some environments), without the right to manage
+   * members; the last owner may not. The company row first (NO KEY UPDATE), as every change of invites takes it: the deletion sets
+   * invites.invited_by to NULL, and an acceptance holding its invite while it waits for this membership would deadlock (accept.ts).
+   * Then the own row and, for an owner, every owner row are locked before the owners are counted, so two owners cannot both leave.
    */
-  @Route(orgsLeave, { action: 'view' })
+  @Route(orgsLeave)
   async leave(@Ctx() ctx: RequestContext<typeof orgsLeave>): Promise<undefined> {
     const scope = tenantOf(ctx);
     const { userId } = memberOf(ctx);
+    await loadOrg(scope, 'change');
     const row = await findMembership(scope, userId, 'delete');
     if (row === null) throw new ApiError('not_found', 'no such company');
     const owners = await ownerCount(scope, row.role === 'owner');

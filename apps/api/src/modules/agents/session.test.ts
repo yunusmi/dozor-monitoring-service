@@ -68,8 +68,8 @@ const SYNC: BuiltSync = { message: { type: 'config.sync', checks: [], secrets_ne
 
 function fakeStore(log: string[], overrides: Partial<SessionStore> = {}): SessionStore {
   return {
-    connected: () => Promise.resolve({ wasOffline: true, closed: 1 }),
-    seen: () => Promise.resolve('seen' as const),
+    connected: () => Promise.resolve({ wasOffline: true, closed: 1, lastSeenAt: 5_000 }),
+    seen: () => Promise.resolve({ outcome: 'seen' as const, lastSeenAt: 5_000 }),
     configSync: () => Promise.resolve(SYNC),
     writeResult: async (_agent, message): Promise<WriteOutcome> => {
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -77,7 +77,7 @@ function fakeStore(log: string[], overrides: Partial<SessionStore> = {}): Sessio
       log.push(`stored ${typeof n === 'number' ? n : ''}`);
       return 'written';
     },
-    markOffline: () => Promise.resolve({ opened: 1, noData: 2, skipped: false, lastSeenAt: 0 }),
+    markOffline: () => Promise.resolve({ opened: 1, noData: 2, skipped: false, lastSeenAt: 0, retryInMs: null }),
     ...overrides,
   };
 }
@@ -158,7 +158,7 @@ describe('an agent connection', () => {
   it('silence for 60 s drops the connection; after the threshold the agent is judged offline once, by the store', async () => {
     vi.useFakeTimers();
     let clock = 1_000_000;
-    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 0 }));
+    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 0, retryInMs: null }));
     const { socket, statuses, registry } = start(fakeStore([], { markOffline }), () => clock);
     await vi.advanceTimersByTimeAsync(0);
     expect(registry.has(AGENT.agentId)).toBe(true);
@@ -231,7 +231,7 @@ describe('an agent connection', () => {
 
   it('a heartbeat that finds the agent offline (judged by another process) reports it online again', async () => {
     let clock = 1_000_000;
-    const { socket, session, statuses } = start(fakeStore([], { connected: () => Promise.resolve({ wasOffline: false, closed: 0 }), seen: () => Promise.resolve('back_online' as const) }), () => clock);
+    const { socket, session, statuses } = start(fakeStore([], { connected: () => Promise.resolve({ wasOffline: false, closed: 0, lastSeenAt: 5_000 }), seen: () => Promise.resolve({ outcome: 'back_online' as const, lastSeenAt: 5_000 }) }), () => clock);
     await session.idle();
     clock += 20_000;
     socket.emit('message', Buffer.from('{"type":"heartbeat"}'), false);
@@ -255,31 +255,39 @@ describe('an agent connection', () => {
     expect(drops[1]).toContain('"not_assigned":50');
   });
 
-  it('a skipped offline judgement is judged again when the stored time is the own write of the session', async () => {
+  it('a skipped judgement whose stored time is the own write of the session is judged again after the delay the database named, whatever the clock of the process says', async () => {
     vi.useFakeTimers();
+    // The database clock is an hour behind this process, and the write came 7 s after the last frame: no comparison of the two clocks.
     let clock = 1_000_000;
+    const dbWrite = clock - 3_600_000 + 7_000;
     const replies = [
-      // connected() of this session stored a time 2 s after the session's last frame: skipped, judged again later
-      { opened: 0, noData: 0, skipped: true, lastSeenAt: 1_002_000 },
-      { opened: 1, noData: 0, skipped: false, lastSeenAt: 1_002_000 },
+      { opened: 0, noData: 0, skipped: true, lastSeenAt: dbWrite, retryInMs: 6_000 },
+      { opened: 1, noData: 0, skipped: false, lastSeenAt: dbWrite, retryInMs: null },
     ];
-    const markOffline = vi.fn(() => Promise.resolve(replies.shift() ?? { opened: 0, noData: 0, skipped: true, lastSeenAt: null }));
-    const { socket, statuses } = start(fakeStore([], { markOffline, connected: () => Promise.resolve({ wasOffline: false, closed: 0 }) }), () => clock);
+    const markOffline = vi.fn(() => Promise.resolve(replies.shift() ?? { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null }));
+    const { socket, statuses } = start(
+      fakeStore([], { markOffline, connected: () => Promise.resolve({ wasOffline: false, closed: 0, lastSeenAt: dbWrite }) }),
+      () => clock,
+    );
     await vi.advanceTimersByTimeAsync(0);
     socket.close(1000);
     clock += 61_000;
     await vi.advanceTimersByTimeAsync(61_000);
     expect(markOffline).toHaveBeenCalledTimes(1);
-    clock += 2_000;
-    await vi.advanceTimersByTimeAsync(2_000);
+    // retryInMs 6 s + 1 s
+    clock += 6_999;
+    await vi.advanceTimersByTimeAsync(6_999);
+    expect(markOffline).toHaveBeenCalledTimes(1);
+    clock += 1;
+    await vi.advanceTimersByTimeAsync(1);
     expect(markOffline).toHaveBeenCalledTimes(2);
     expect(statuses).toEqual(['offline']);
   });
 
-  it('a skipped judgement whose stored time is far later belongs to another connection: not judged again here', async () => {
+  it('a skipped judgement whose stored time is later than anything this session stored belongs to another connection: not judged again here', async () => {
     vi.useFakeTimers();
     let clock = 1_000_000;
-    const markOffline = vi.fn(() => Promise.resolve({ opened: 0, noData: 0, skipped: true, lastSeenAt: 1_050_000 }));
+    const markOffline = vi.fn(() => Promise.resolve({ opened: 0, noData: 0, skipped: true, lastSeenAt: 6_000, retryInMs: 50_000 }));
     const { socket } = start(fakeStore([], { markOffline }), () => clock);
     await vi.advanceTimersByTimeAsync(0);
     socket.close(1000);
@@ -390,15 +398,15 @@ describe('the budget over time (T-070 review 2 m1, T-218 review 1)', () => {
     expect(other.session.isPaused).toBe(false);
   });
 
-  it('silence counts while paused: a dead agent behind a paused socket is dropped at lostAfterMs, and last_seen_at is only ever the time of a real frame', async () => {
+  it('silence counts while paused: a dead agent behind a paused socket is dropped at lostAfterMs, and the store is written only for real frames', async () => {
     vi.useFakeTimers();
     const seenAt: number[] = [];
-    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 0 }));
+    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 0, retryInMs: null }));
     const { socket, session } = start(
       fakeStore([], {
-        seen: (_agent, at) => {
-          seenAt.push(at);
-          return Promise.resolve('seen' as const);
+        seen: () => {
+          seenAt.push(Date.now());
+          return Promise.resolve({ outcome: 'seen' as const, lastSeenAt: 5_000 });
         },
         markOffline,
       }),
@@ -601,7 +609,7 @@ describe('the backlog of the process (T-070 review 2 m3, T-218 review 1)', () =>
   it('the process holds at most maxConnections: one more is terminated at start() before anything is stored, none is accepted until one leaves; a reconnect of a connected agent replaces its connection (T-266)', async () => {
     const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB }, 3);
     const connected: string[] = [];
-    const store = fakeStore([], { connected: (agent) => (connected.push(agent.agentId), Promise.resolve({ wasOffline: false, closed: 0 })) });
+    const store = fakeStore([], { connected: (agent) => (connected.push(agent.agentId), Promise.resolve({ wasOffline: false, closed: 0, lastSeenAt: 5_000 })) });
     const agentOf = (n: number) => ({ agentId: `0190a5b0-0000-7000-8000-${String(500 + n).padStart(12, '0')}`, orgId: NOISY_ORG });
     const taken = [1, 2, 3].map((n) => start(store, Date.now, registry, [], [], agentOf(n)));
     expect(registry.size).toBe(3);

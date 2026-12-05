@@ -92,7 +92,7 @@ export class AgentsController {
     const actorId = ctx.principal.kind === 'user' ? ctx.principal.userId : null;
     let report: RemovedReport;
     try {
-      report = await closeRemoved(query, orgId, row.id, ctx.now.getTime(), actorId, this.params);
+      report = await closeRemoved(query, orgId, row.id, actorId, this.params);
     } catch (error) {
       // Not expected with the rows locked; if it happens it is a lost race, answered as one (409, try again), never a 500.
       if (error instanceof AgentIncidentConflict) throw new ApiError('conflict', 'a concurrent change won, try again');

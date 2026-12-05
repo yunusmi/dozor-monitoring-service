@@ -49,7 +49,7 @@ runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_
 The mail bounds are fixed in `src/config.ts` (`MAIL_TIMEOUTS`: 60 s in total, the notifier's `MAIL_TOTAL_TIMEOUT_MS`; `MAIL_LIMITS`: 16
 sends at once, body `EMAIL_BODY_LIMIT`), the webhook timeout is `WEBHOOK_TIMEOUT_MS` (15 s). Lists are at most 4096 characters and 256
 items. The interim answers of the open notifier questions (Q-21, Q-30, a person without a personal rule, the people of a recovery) are
-`INTERIM_NOTIFIER_POLICY` in `src/worker.ts`; `startWorker` takes `notifierPolicy`, `relayTickMs`, `mailer` (a factory, tests pass a fake)
+`INTERIM_NOTIFIER_POLICY` in `src/notifier/core/params.ts`; `startWorker` takes `notifierPolicy`, `relayTickMs`, `mailer` (a factory, tests pass a fake)
 and `webhookDns`.
 
 ## Design
@@ -104,6 +104,9 @@ and `webhookDns`.
   starts (the consumer subscribes on every connect; the relay claims nothing while the broker is down). They use their own system scope
   (dozor_system, shared with the scheduler when both run) and the app scope. The fan-out children lookup (`payload->>'parent'`) has the
   partial index `outbox_children_idx` (migration `0003-21-outbox-children`).
+  **Deploy note:** the index is built inside the migration's transaction (plain `CREATE INDEX`), so it blocks writes to the outbox
+  (new notifications, delivery results) while it builds. The outbox keeps its final rows and has no retention yet: on a large
+  production outbox, run this migration in a quiet window.
 
 ## Check runner (T-171)
 

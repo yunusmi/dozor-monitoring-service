@@ -53,6 +53,8 @@ const env = (over: Record<string, string> = {}) => ({
   AMQP_URL,
   REDIS_URL,
   ENCRYPTION_KEY: KEY,
+  // required, no default (T-221); the notifier's own wiring is notifier-wiring.integration.ts
+  WORKER_NOTIFIER: 'off',
   ...over,
 });
 
@@ -183,7 +185,7 @@ describe('startWorker wiring (T-191)', () => {
   it('WORKER_SCHEDULER=off: no scheduler, no round sweep, no heartbeat sweep, no escalation timer', async () => {
     const worker = await startWorker(loadConfig(env({ WORKER_SCHEDULER: 'off' })), { logger: silentLogger, runner: null });
     try {
-      expect([worker.scheduler, worker.sweeper, worker.heartbeat, worker.escalation, worker.consumer]).toEqual([null, null, null, null, null]);
+      expect([worker.scheduler, worker.sweeper, worker.heartbeat, worker.escalation, worker.consumer, worker.notifier]).toEqual([null, null, null, null, null, null]);
     } finally {
       await worker.close(1_000);
     }

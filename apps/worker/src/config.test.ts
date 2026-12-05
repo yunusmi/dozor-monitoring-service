@@ -10,6 +10,7 @@ const base = {
   DATABASE_SYSTEM_URL: 'postgresql://dozor_system:secret-system@127.0.0.1:54329/dozor',
   AMQP_URL: 'amqp://user:secret-rabbit@127.0.0.1:56729/vhost',
   REDIS_URL: 'redis://:secret-redis@127.0.0.1:63799',
+  WORKER_NOTIFIER: 'off',
 };
 
 const KEY = `k1:active:${randomBytes(32).toString('base64')}`;
@@ -125,10 +126,10 @@ const emailOnly = { ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'on', NOTIFI
 const webhookOnly = { ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'on', ENCRYPTION_KEY: KEY };
 
 describe('WORKER_NOTIFIER', () => {
-  it('is off by default: no notifier, and nothing of it is required or read', () => {
+  it('off: no notifier, and nothing of it is required or read', () => {
     expect(loadConfig(base).notifier).toBeNull();
     expect(loadConfig({ ...base, WORKER_NOTIFIER: 'off', NOTIFIER_EMAIL: 'on', SMTP_HOST: '' }).notifier).toBeNull();
-    expect(loadConfig({ ...base, WORKER_NOTIFIER: '', NOTIFIER_WEBHOOK: 'on' }).notifier).toBeNull();
+    expect(loadConfig({ ...base, WORKER_NOTIFIER: 'off', NOTIFIER_WEBHOOK: 'on', NOTIFIER_WEBHOOK_PORTS: 'nonsense' }).notifier).toBeNull();
   });
 
   it('on: NOTIFIER_EMAIL and NOTIFIER_WEBHOOK must be stated, there is no default', () => {

@@ -164,8 +164,10 @@ function readKeyring(value: string | undefined, requiredBy: string | null): Keyr
 }
 
 /** An on/off switch without a default: the deployment states it. */
-function requiredFlag(name: string, value: string | undefined, because: string): boolean {
-  if (value === undefined || value === '') throw new ConfigError(`${name}: not set (required with ${because})`);
+function requiredFlag(name: string, value: string | undefined, because: string | null): boolean {
+  if (value === undefined || value === '') {
+    throw new ConfigError(`${name}: not set (${because === null ? 'on or off, there is no default' : `required with ${because}`})`);
+  }
   return flag(name, value, false);
 }
 

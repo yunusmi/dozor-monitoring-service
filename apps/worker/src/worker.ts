@@ -19,35 +19,13 @@ import { prefetchWithin, RunConsumer } from './jobs/consumer.ts';
 import type { Logger } from './logger.ts';
 import type { MessageHandler } from './notifier/core/consumer.ts';
 import { type NotifierPolicy, type RunningNotifier, startNotifier } from './notifier/core/index.ts';
-import { WEBHOOK_TIMEOUT_MS } from './notifier/core/params.ts';
+import { INTERIM_NOTIFIER_POLICY, WEBHOOK_TIMEOUT_MS } from './notifier/core/params.ts';
 import type { DeliveryChannel } from './notifier/core/payload.ts';
 import { EmailSender } from './notifier/email/email.ts';
 import { WebhookSender } from './notifier/webhook/webhook.ts';
 import { ResultWriter } from './results/writer.ts';
 import type { CheckRunner } from './runner/runner.ts';
 import { Scheduler } from './schedule/scheduler.ts';
-
-/**
- * INTERIM answers of the open notifier questions, until the owner answers (DECISIONS, T-221). Every choice leans towards paging rather
- * than staying silent:
- *  - Q-21 `union`: the routes matrix, the channels of the policy step and the personal rules all add channels (none can hide another);
- *  - Q-30: only_on_shift mutes neither critical alerts nor a person named directly by a step; a step in quiet hours is postponed to
- *    their end, not dropped; postponed steps keep their distances (`spread`), so they do not all arrive in the same minute;
- *  - a paged person without a personal rule for the severity gets every verified contact at once (`all_verified_contacts`);
- *  - a recovery also tells the people of the last step that was sent (`current_step`).
- * TODO(T-221 review): the notifier keeps its numbers in src/notifier/core/params.ts (outside the owns of T-221); these values belong there.
- */
-export const INTERIM_NOTIFIER_POLICY: NotifierPolicy = Object.freeze({
-  routing: Object.freeze({ kind: 'union' }),
-  shiftAndQuiet: Object.freeze({
-    onlyOnShiftMutesCritical: false,
-    onlyOnShiftMutesDirectlyNamed: false,
-    quietHoursAction: 'postpone',
-    postponedSteps: 'spread',
-  }),
-  withoutRule: 'all_verified_contacts',
-  recoveryPeople: 'current_step',
-});
 
 /** What the worker needs of a mailer: send, and close at shutdown. */
 export type WorkerMailer = Pick<Mailer, 'send' | 'close'>;
@@ -74,7 +52,7 @@ export interface WorkerDeps {
   readonly escalationTickMs?: number;
   /** Answers of the open escalation questions (default INTERIM_ESCALATION_PARAMS, escalation/params.ts). */
   readonly escalationParams?: EscalationParams;
-  /** Answers of the open notifier questions (default INTERIM_NOTIFIER_POLICY). */
+  /** Answers of the open notifier questions (default INTERIM_NOTIFIER_POLICY, notifier/core/params.ts). */
   readonly notifierPolicy?: NotifierPolicy;
   /** Tick of the outbox relay (default 1 s, notifier/core/params.ts RELAY_TICK_MS). */
   readonly relayTickMs?: number;

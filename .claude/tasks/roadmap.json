@@ -8222,14 +8222,16 @@
       "owns": [
         "apps/api/src/modules/auth/security.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "root cause stated with evidence (logs or a reproduction under a small pool)",
         "if a real race, a task for the fix",
         "if load, the test asserts the documented behaviour (401 or 503 with Retry-After) deterministically"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge 0643c88; api unit green, tsc only the known services/copy.ts(131) from main, eslint 0, auth security.integration 17/17 on dozor_t9231/t9232, check-diff OK 1 file"
+      ],
+      "review": "independent review: ACCEPT; test minors (retry-after null pin, tight pool close on startAuthApi throw) moved to T-282",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

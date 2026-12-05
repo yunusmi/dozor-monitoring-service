@@ -46,6 +46,15 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
     if (token !== null && searchStr.includes('token')) void navigate({ to: '.', search: {}, replace: true });
   }, [token, searchStr, navigate]);
 
+  // The address carries the token: no Referer may leave this page (links, assets, the first request after the address is cleaned).
+  useEffect(() => {
+    const meta = document.createElement('meta');
+    meta.name = 'referrer';
+    meta.content = 'no-referrer';
+    document.head.appendChild(meta);
+    return () => { meta.remove(); };
+  }, []);
+
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(token !== null);
   const [previewError, setPreviewError] = useState<AuthMessageKey | null>(null);
@@ -206,6 +215,9 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
                 {t('inviteStats', { services: preview.serviceCount, members: preview.memberCount })}
               </span>
             )}
+            {preview.inviterName !== null && (
+              <span className="auth-org-stats">{t('inviteInvitedBy', { name: preview.inviterName })}</span>
+            )}
           </div>
         </div>
 
@@ -273,6 +285,9 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
             ))}
             {preview.envScope !== null && preview.envScope.length > 0 && (
               <Tag variant="neutral">{preview.envScope.join(', ')}</Tag>
+            )}
+            {preview.envScope !== null && preview.envScope.length === 0 && (
+              <Tag variant="neutral">{t('inviteEnvScopeNone')}</Tag>
             )}
           </div>
 

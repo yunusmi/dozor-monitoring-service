@@ -21,7 +21,7 @@ import { allowedActions } from './rules';
 import type { IncidentsSource } from './source';
 import { SummaryCard } from './Summary';
 import { useIncidentActions, type ActionKind } from './useActions';
-import { useIncidentDetail, useMoreEvents, type ServerProblem } from './useIncidents';
+import { useHasPostmortem, useIncidentDetail, useMoreEvents, type ServerProblem } from './useIncidents';
 import { useIncidentsSource } from './useSource';
 import './incidents.css';
 
@@ -38,6 +38,7 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
   const valid = looksLikeId(incidentId);
   const query = useIncidentDetail(source, incidentId, valid);
   const detail = query.data;
+  const hasPostmortem = useHasPostmortem(source, incidentId, valid);
   const more = useMoreEvents(source, detail);
   const actions = useIncidentActions(source, incidentId);
   const [dialog, setDialog] = useState<Dialogs>(null);
@@ -74,8 +75,8 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
   const lastStatusPage = [...more.events].reverse().find((e) => e.type === 'status_page');
   const checks = new Set(detail.alerts.map((a) => a.check_id)).size;
   const times = detail.alerts.reduce((sum, a) => sum + a.count, 0);
-  // API assumption (source.ts, item 12): the incident has no "has a postmortem" flag, so the link is offered once it is resolved, to every role.
-  const showPostmortem = detail.status === 'resolved';
+  // source.ts, item 12: the link shows only when GET of the postmortem found one (404 = none)
+  const showPostmortem = hasPostmortem;
   const anyAction = allowed.ack || allowed.resolve || allowed.statusPage;
 
   const finish = (kind: ActionKind, outcome: Awaited<ReturnType<typeof actions.run>>): void => {

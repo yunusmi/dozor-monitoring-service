@@ -11,7 +11,12 @@ export const INCIDENT_COLUMNS =
   'maintenance, grouped_into, opened_round_at, closed_round_at';
 
 /** What the API answers beyond core's columns. */
-export const VIEW_COLUMNS = `${INCIDENT_COLUMNS}, number, title, policy_id, ai_summary`;
+export const VIEW_COLUMNS =
+  `${INCIDENT_COLUMNS}, number, title, policy_id, ai_summary, ` +
+  // Computed in the same statement (no N+1 on the list). A manual incident is the one whose `opened` event says `manual: true` (open.ts).
+  `EXISTS (SELECT 1 FROM incident_events oe WHERE oe.org_id = incidents.org_id AND oe.incident_id = incidents.id AND oe.type = 'opened' ` +
+  `AND oe.data ->> 'manual' = 'true') AS manual, ` +
+  `EXISTS (SELECT 1 FROM postmortems pm WHERE pm.org_id = incidents.org_id AND pm.incident_id = incidents.id) AS has_postmortem`;
 
 export type Row = Readonly<Record<string, unknown>>;
 
@@ -213,6 +218,9 @@ export function incidentView(row: Row): Record<string, unknown> {
     acked_by: row['acked_by'] ?? null,
     resolved_at: iso(row['resolved_at']),
     escalated: row['escalated'],
+    escalation_level: row['escalation_level'],
+    manual: row['manual'] === true,
+    has_postmortem: row['has_postmortem'] === true,
     last_notified_at: iso(row['last_notified_at']),
     policy_id: row['policy_id'] ?? null,
     escalate_at: iso(row['escalate_at']),

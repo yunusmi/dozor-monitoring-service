@@ -464,6 +464,37 @@ describe('invitation (A5)', () => {
     expect(JSON.stringify(source.state.calls)).not.toContain(SECRET_PASSWORD);
   });
 
+  it('sets a no-referrer policy while the page is mounted and removes it after', async () => {
+    const source = createFakeAuthSource();
+    await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=demo' });
+    await screen.findByRole('button', { name: 'Присоединиться' });
+    expect(document.head.querySelectorAll('meta[name="referrer"][content="no-referrer"]')).toHaveLength(1);
+    cleanup();
+    expect(document.head.querySelector('meta[name="referrer"]')).toBeNull();
+  });
+
+  it('shows the inviter when present and nothing when absent', async () => {
+    await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />, { path: '/probe?token=demo' });
+    expect(await screen.findByText('Пригласил(а): Аня Ковалёва')).toBeTruthy();
+    cleanup();
+    await renderProbe(<InviteAcceptView source={createFakeAuthSource({ invitePreview: { inviterName: null } })} />, { path: '/probe?token=demo' });
+    await screen.findByRole('button', { name: 'Присоединиться' });
+    expect(document.body.textContent).not.toContain('Пригласил');
+  });
+
+  it('env_scope [] has its own text, distinct from all environments (null) and from a list', async () => {
+    await renderProbe(<InviteAcceptView source={createFakeAuthSource({ invitePreview: { envScope: [] } })} />, { path: '/probe?token=demo' });
+    expect(await screen.findByText(/архивным окружениям/)).toBeTruthy();
+    cleanup();
+    await renderProbe(<InviteAcceptView source={createFakeAuthSource({ invitePreview: { envScope: null } })} />, { path: '/probe?token=demo' });
+    await screen.findByRole('button', { name: 'Присоединиться' });
+    expect(document.body.textContent).not.toMatch(/архивным/);
+    cleanup();
+    await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />, { path: '/probe?token=demo' });
+    await screen.findByText('production, staging');
+    expect(document.body.textContent).not.toMatch(/архивным/);
+  });
+
   it('the invitation token leaves the address bar once read', async () => {
     const source = createFakeAuthSource();
     const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=demo' });

@@ -9,9 +9,8 @@ import { Info } from '@phosphor-icons/react/dist/ssr/Info';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useBlocker } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, isAbort, queryKey, useActionKey, useSession } from '../../app/public';
+import { ApiError, isAbort, queryKey, useActionKey, useLeaveGuard, useSession } from '../../app/public';
 import { LevelCard } from './LevelCard';
 import { SimulationPanel } from './SimulationPanel';
 import { messages } from './messages';
@@ -104,10 +103,8 @@ export function PolicyEditor({ source, row, canEdit, companyData, now, onBack }:
   const dir: Directory | undefined = companyData ? dirQuery.data : NO_DIRECTORY;
   const problems = dir === undefined ? [] : problemsOf(draft, dir, saved?.id ?? 'new');
   const dirty = isDirty(draft, baseline) && !readOnly;
-  const dirtyNow = useRef(dirty);
-  dirtyNow.current = dirty;
   // a link, Ctrl+K, browser back, a reload or closing the tab: asked too, not only our own Back button
-  const blocker = useBlocker({ shouldBlockFn: () => dirtyNow.current, enableBeforeUnload: () => dirtyNow.current, withResolver: true });
+  const blocker = useLeaveGuard(dirty);
   const asking = blocker.status === 'blocked' || backAsk;
   const stay = (): void => { setBackAsk(false); if (blocker.status === 'blocked') blocker.reset(); };
   const leave = (): void => { if (blocker.status === 'blocked') blocker.proceed(); else onBack(); };

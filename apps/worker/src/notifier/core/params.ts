@@ -1,6 +1,7 @@
 // Numbers of the notifier in one place. Q-52 (owner 2026-12-01, "as you advise"): clock skew 60 s, maximum wait 60 min, at most
 // 10 personal steps, a step delay of at most 60 min. The rest are bounds of this process (leases, batches), not product decisions.
 import { type OutboxPolicy, type RuleLimits, SPEC_OUTBOX_POLICY } from '@dozor/core/notify';
+import type { NotifierPolicy } from './audience.ts';
 
 const MINUTE_MS = 60_000;
 
@@ -50,3 +51,25 @@ export const MAX_DELIVERIES_PER_MESSAGE = 500;
 export const MAX_VALUE_LENGTH = 1_000;
 /** Size limits of rendered texts (core renderTemplate `limit`): an email body in UTF-8 bytes. */
 export const EMAIL_BODY_LIMIT = 100_000;
+
+/**
+ * INTERIM answers of the open notifier questions Q-21 and Q-30 (and two readings of audience.ts), until the owner answers (DECISIONS,
+ * T-221). The worker passes them to the notifier (worker.ts, `startWorker` takes `notifierPolicy` to override). Every choice leans
+ * towards paging rather than staying silent:
+ *  - Q-21 `union`: the routes matrix, the channels of the policy step and the personal rules all add channels (none can hide another);
+ *  - Q-30: only_on_shift mutes neither critical alerts nor a person named directly by a step; a step in quiet hours is postponed to
+ *    their end, not dropped; postponed steps keep their distances (`spread`), so they do not all arrive in the same minute;
+ *  - a paged person without a personal rule for the severity gets every verified contact at once (`all_verified_contacts`);
+ *  - a recovery also tells the people of the last step that was sent (`current_step`).
+ */
+export const INTERIM_NOTIFIER_POLICY: NotifierPolicy = Object.freeze({
+  routing: Object.freeze({ kind: 'union' }),
+  shiftAndQuiet: Object.freeze({
+    onlyOnShiftMutesCritical: false,
+    onlyOnShiftMutesDirectlyNamed: false,
+    quietHoursAction: 'postpone',
+    postponedSteps: 'spread',
+  }),
+  withoutRule: 'all_verified_contacts',
+  recoveryPeople: 'current_step',
+});

@@ -1,0 +1,301 @@
+// Push deliveries (T-054): one row is one push contact of one member; the push goes to every iOS and Android device of that member.
+//
+// 1. In ONE transaction of the company (dozor_app): the contact (verified, of type push), the membership (FOR KEY SHARE, after the
+//    company row FOR KEY SHARE: the token row references both), the devices, the incident and the texts. When the push asks for action
+//    (an incident that is not resolved, any event but recovery) a one-time ACTION TOKEN is made (`dz_ack_`, 256 random bits), and only
+//    its SHA-256 is stored in ack_tokens, bound to the incident and the member, valid for ACK_TOKEN_TTL_MS, actions ACK, ESCALATE, SNOOZE.
+//    The API (apps/api/src/modules/push) takes it once, for that incident only. Every attempt makes a token of its own.
+// 2. After the commit: one request per device, in parallel (apns.ts, fcm.ts). No transaction waits for Apple or Google.
+// 3. A device the provider calls invalid (APNs 410 / BadDeviceToken, FCM UNREGISTERED) is removed in a scope of the member
+//    (app.user_id: the `self` policy of devices), only while it still holds the token that was refused.
+// 4. The outcome of the row: sent when one device took it; otherwise retry when one device may take it later; otherwise failed.
+//    No device at all: cancelled (nothing to send to). The devices that took it are not sent to again: a sent row is never retried.
+//
+// Logged: ids, platforms and reason codes. Never a device token, an action token, a key or a text of the message.
+import { N5_VARIABLES, renderTemplate } from '@dozor/core/notify';
+import { issueToken } from '@dozor/crypto/tokens';
+import { uuidv7 } from '@dozor/database/client';
+import type { Logger } from '../../logger.ts';
+import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
+import { loadContact, loadRoundPlace, loadTemplate } from '../core/load.ts';
+import { MAX_VALUE_LENGTH, SCOPE_TIMEOUT_MS } from '../core/params.ts';
+import type { Delivery } from '../core/payload.ts';
+import { builtInText, type MessageFacts, normaliseTemplate, subjectOf, templateContext } from '../core/render.ts';
+import type { Query } from '../core/rows.ts';
+import type { ApnsClient } from './apns.ts';
+import type { FcmClient } from './fcm.ts';
+import { apnsMessage, fcmMessage, type PushContent, type PushIncident } from './payload.ts';
+import type { ProviderResult } from './provider.ts';
+
+/**
+ * INTERIM (T-054, no product number yet): an action token works this long. Long enough to wake up and press a button of a page, short
+ * enough that an old notification on a lock screen acts on nothing. The push expires with it (apns-expiration, android.ttl).
+ */
+export const ACK_TOKEN_TTL_MS = 30 * 60_000;
+/** A push without actions (recovery, round_invalid) is not delivered later than this. */
+export const NOTICE_TTL_MS = 60 * 60_000;
+export const ACK_TOKEN_ACTIONS = ['ACK', 'ESCALATE', 'SNOOZE'] as const;
+/** At most this many devices of one member get one push (the newest registrations first). */
+export const MAX_DEVICES = 20;
+/** UTF-8 bytes of a rendered push template (core renderTemplate `limit` of the push channel). */
+export const PUSH_BODY_LIMIT = 2_000;
+
+/** What the push sender needs of an AppDatabase (dozor_app): a scope of a company, also as one of its members (`userId`). */
+export interface PushTenantRunner {
+  tenant<T>(orgId: string, options: { readonly timeoutMs?: number; readonly userId?: string }, fn: (scope: { readonly query: Query }) => Promise<T>): Promise<T>;
+}
+
+export interface PushOptions {
+  readonly app: PushTenantRunner;
+  readonly logger: Logger;
+  /** null: no APNs credentials (iOS devices are skipped). */
+  readonly apns: Pick<ApnsClient, 'send'> | null;
+  /** null: no FCM credentials (Android devices are skipped). */
+  readonly fcm: Pick<FcmClient, 'send'> | null;
+  /** Issues the action token; tests pass a fixed one. */
+  readonly issue?: () => { readonly token: string; readonly hash: Buffer };
+}
+
+export interface DeviceRow {
+  readonly id: string;
+  readonly platform: 'ios' | 'android';
+  readonly pushToken: string;
+  readonly criticalAllowed: boolean;
+}
+
+interface Ready {
+  readonly status: 'send';
+  readonly userId: string;
+  readonly devices: readonly DeviceRow[];
+  readonly content: PushContent;
+  /** apns-expiration / android.ttl: the expiry of the token, or NOTICE_TTL_MS for a push without one. */
+  readonly expiresAtMs: number;
+  readonly nowMs: number;
+  readonly problems: readonly string[];
+}
+
+type Prepared = Ready | { readonly status: 'cancel'; readonly reason: string } | { readonly status: 'fail'; readonly reason: string };
+
+const str = (value: unknown): string => (typeof value === 'string' ? value : '');
+const ms = (value: unknown): number | null => (value instanceof Date && Number.isFinite(value.getTime()) ? value.getTime() : null);
+
+function defaultIssue(): { token: string; hash: Buffer } {
+  const issued = issueToken('ack');
+  return { token: issued.token.expose(), hash: issued.hash };
+}
+
+/** The outcome of the row from the results of its devices (in the order of the devices). */
+export function combine(results: readonly ProviderResult[]): DeliveryOutcome {
+  if (results.length === 0) return { kind: 'cancelled', reason: 'no_device' };
+  if (results.some((result) => result.kind === 'sent')) return { kind: 'sent' };
+  const retries = results.filter((result): result is Extract<ProviderResult, { kind: 'retry' }> => result.kind === 'retry');
+  const first = retries[0];
+  if (first !== undefined) {
+    const after = retries.flatMap((result) => (result.retryAfterMs === undefined ? [] : [result.retryAfterMs]));
+    // the earliest device that may take it decides; one without a wish retries on the backoff of the outbox
+    return after.length === retries.length ? { kind: 'retry', reason: first.reason, retryAfterMs: Math.min(...after) } : { kind: 'retry', reason: first.reason };
+  }
+  const failed = results.find((result) => result.kind === 'failed');
+  if (failed !== undefined) return { kind: 'failed', reason: failed.reason };
+  return { kind: 'failed', reason: 'push.devices_invalid' };
+}
+
+export class PushSender implements MessageHandler {
+  readonly #o: PushOptions;
+
+  constructor(options: PushOptions) {
+    if (options.apns === null && options.fcm === null) throw new RangeError('a push sender needs APNs or FCM');
+    this.#o = options;
+  }
+
+  async handle(row: TakenRow, signal: AbortSignal): Promise<DeliveryOutcome> {
+    const { message } = row;
+    // `push` joins the delivery channels of core/payload.ts with the composition of T-054 (see README.md here).
+    const channel: string = message.kind === 'delivery' ? message.payload.channel : '';
+    if (message.kind !== 'delivery' || channel !== 'push') return { kind: 'failed', reason: 'not_a_push' };
+    const delivery = message.payload;
+    const where = { orgId: row.orgId, outboxId: row.id };
+    const prepared = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => this.#prepare(query, row.orgId, delivery));
+    if (prepared.status === 'cancel') return { kind: 'cancelled', reason: prepared.reason };
+    if (prepared.status === 'fail') return { kind: 'failed', reason: prepared.reason };
+    if (prepared.problems.length > 0) this.#o.logger.warn('notifier.render_problems', { ...where, problems: prepared.problems });
+    const results = await Promise.all(prepared.devices.map((device) => this.#sendOne(device, prepared, signal)));
+    for (const [index, result] of results.entries()) {
+      const device = prepared.devices[index];
+      if (device === undefined || result.kind === 'sent') continue;
+      const fields = { ...where, deviceId: device.id, platform: device.platform, result: result.kind, reason: result.reason };
+      this.#o.logger.warn('notifier.push_device_failed', fields);
+      if (result.kind === 'device_invalid') await this.#remove(row.orgId, prepared.userId, device, where, result.reason);
+    }
+    return combine(results);
+  }
+
+  async #sendOne(device: DeviceRow, ready: Ready, signal: AbortSignal): Promise<ProviderResult> {
+    const collapse = ready.content.incident?.id ?? null;
+    if (device.platform === 'ios') {
+      if (this.#o.apns === null) return { kind: 'failed', reason: 'push.apns_off' };
+      return this.#o.apns.send(device.pushToken, apnsMessage(ready.content, device.criticalAllowed), { expiresAtMs: ready.expiresAtMs, collapseId: collapse }, signal);
+    }
+    if (this.#o.fcm === null) return { kind: 'failed', reason: 'push.fcm_off' };
+    return this.#o.fcm.send(device.pushToken, fcmMessage(ready.content), { ttlMs: Math.max(0, ready.expiresAtMs - ready.nowMs), collapseKey: collapse }, signal);
+  }
+
+  /** The device the provider refused for good, while it still holds that token (a new registration since is kept). */
+  async #remove(orgId: string, userId: string, device: DeviceRow, where: Readonly<Record<string, unknown>>, reason: string): Promise<void> {
+    try {
+      const removed = await this.#o.app.tenant(orgId, { timeoutMs: SCOPE_TIMEOUT_MS, userId }, ({ query }) =>
+        query('DELETE FROM devices WHERE user_id = $1 AND id = $2 AND push_token = $3 RETURNING id', [userId, device.id, device.pushToken]),
+      );
+      this.#o.logger.info('notifier.push_device_removed', { ...where, deviceId: device.id, platform: device.platform, reason, removed: removed.length });
+    } catch (error) {
+      this.#o.logger.error('notifier.push_device_remove_failed', error, { ...where, deviceId: device.id });
+    }
+  }
+
+  async #prepare(query: Query, orgId: string, delivery: Delivery): Promise<Prepared> {
+    const { target, subject } = delivery;
+    // A company channel of type push has no address; pushes go to the devices of members.
+    if (target.type !== 'contact') return { status: 'fail', reason: 'push.channel_target' };
+    const contact = await loadContact(query, target.userId, target.contactId);
+    if (contact === null || contact.type !== 'push' || contact.verifiedAtMs === null) return { status: 'cancel', reason: 'recipient_gone' };
+    await query('SELECT id FROM orgs WHERE id = $1 FOR KEY SHARE', [orgId]);
+    const member = await query('SELECT user_id FROM memberships WHERE org_id = $1 AND user_id = $2 FOR KEY SHARE', [orgId, target.userId]);
+    if (member.length === 0) return { status: 'cancel', reason: 'recipient_gone' };
+    const devices = await loadDevices(query, target.userId);
+    if (devices.length === 0) return { status: 'cancel', reason: 'no_device' };
+    const reachable = devices.filter((device) => (device.platform === 'ios' ? this.#o.apns !== null : this.#o.fcm !== null));
+    if (reachable.length === 0) return { status: 'fail', reason: 'push.no_provider_for_devices' };
+    const now = await databaseNow(query);
+    const timeZone = await orgTimeZone(query, orgId);
+    let facts: MessageFacts;
+    let incident: PushIncidentRow | null = null;
+    if (subject.type === 'incident') {
+      incident = await loadPushIncident(query, orgId, subject.incidentId);
+      if (incident === null) return { status: 'cancel', reason: 'incident_gone' };
+      if (delivery.cancelOnAck && incident.status !== 'triggered') return { status: 'cancel', reason: `incident_${incident.status}` };
+      facts = {
+        event: delivery.event,
+        incidentNumber: Number.isSafeInteger(incident.number) ? incident.number : null,
+        title: incident.title,
+        severity: incident.severity,
+        envName: incident.envName,
+        serviceName: incident.serviceName,
+        startedAtMs: incident.startedAtMs,
+        timeZone,
+      };
+    } else {
+      const place = await loadRoundPlace(query, orgId, subject.checkId, subject.envId);
+      facts = {
+        event: 'round_invalid',
+        incidentNumber: null,
+        title: place.serviceName ?? '',
+        severity: 'critical',
+        envName: place.envName,
+        serviceName: place.serviceName,
+        startedAtMs: subject.roundAt,
+        timeZone,
+      };
+    }
+    const builtIn = delivery.event === 'round_invalid' || delivery.event === 'escalation_invalid';
+    const texts = pushTexts(facts, builtIn ? null : await loadTemplate(query, orgId, delivery.event, 'push'));
+    let token: string | null = null;
+    let expiresAtMs = now + NOTICE_TTL_MS;
+    // Something to act on: an incident that is not resolved, and not the message of its recovery.
+    if (incident !== null && incident.status !== 'resolved' && delivery.event !== 'recovery') {
+      const issued = (this.#o.issue ?? defaultIssue)();
+      const rows = await query(
+        `INSERT INTO ack_tokens (org_id, id, incident_id, user_id, token_hash, actions, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6::text[], now() + $7::float8 * interval '1 millisecond') RETURNING expires_at`,
+        [orgId, uuidv7(), incident.id, target.userId, issued.hash, [...ACK_TOKEN_ACTIONS], ACK_TOKEN_TTL_MS],
+      );
+      token = issued.token;
+      expiresAtMs = ms(rows[0]?.['expires_at']) ?? now + ACK_TOKEN_TTL_MS;
+    }
+    const content: PushContent = {
+      event: delivery.event,
+      severity: incident?.severity ?? facts.severity,
+      alertTitle: texts.title,
+      alertBody: texts.body,
+      incident: incident === null ? null : { id: incident.id, number: incident.number, severity: incident.severity, title: incident.title, envId: incident.envId, escalateAtMs: incident.escalateAtMs },
+      actionToken: token,
+    };
+    return { status: 'send', userId: target.userId, devices: reachable, content, expiresAtMs, nowMs: now, problems: texts.problems };
+  }
+}
+
+/** Title and body of the alert: the subject of the message and the built-in lines below it, or the tenant's push template. */
+export function pushTexts(facts: MessageFacts, template: string | null): { readonly title: string; readonly body: string; readonly problems: readonly string[] } {
+  const title = subjectOf(facts);
+  const body = builtInText(facts).split('\n').slice(1).join('\n');
+  if (template === null) return { title, body, problems: [] };
+  const result = renderTemplate(normaliseTemplate(template), templateContext(facts), {
+    channel: 'push',
+    variables: N5_VARIABLES,
+    timeZone: facts.timeZone,
+    limit: PUSH_BODY_LIMIT,
+    maxValueLength: MAX_VALUE_LENGTH,
+  });
+  if (!result.ok) return { title, body, problems: ['notifier.template_unrenderable', ...result.errors.map((e) => e.code)] };
+  return { title, body: result.text, problems: result.problems.map((p) => p.code) };
+}
+
+async function databaseNow(query: Query): Promise<number> {
+  const rows = await query('SELECT now() AS now');
+  const now = ms(rows[0]?.['now']);
+  if (now === null) throw new Error('the database gave no time');
+  return now;
+}
+
+async function orgTimeZone(query: Query, orgId: string): Promise<string> {
+  const rows = await query('SELECT timezone FROM orgs WHERE id = $1', [orgId]);
+  const zone = rows[0]?.['timezone'];
+  return typeof zone === 'string' ? zone : 'UTC';
+}
+
+/** The iOS and Android devices of a member (web push is not a channel yet), newest registrations first. */
+export async function loadDevices(query: Query, userId: string): Promise<DeviceRow[]> {
+  const rows = await query(
+    `SELECT id, platform, push_token, critical_allowed FROM devices
+      WHERE user_id = $1 AND platform IN ('ios', 'android') ORDER BY created_at DESC, id DESC LIMIT $2`,
+    [userId, MAX_DEVICES],
+  );
+  return rows.flatMap((row): DeviceRow[] => {
+    const platform = row['platform'];
+    const token = row['push_token'];
+    if ((platform !== 'ios' && platform !== 'android') || typeof token !== 'string' || token === '') return [];
+    return [{ id: str(row['id']), platform, pushToken: token, criticalAllowed: row['critical_allowed'] === true }];
+  });
+}
+
+/** The incident as a push needs it: core/load.ts loadIncident plus the escalation time (iOS Live Activity). */
+export interface PushIncidentRow extends PushIncident {
+  readonly status: string;
+  readonly envName: string;
+  readonly serviceName: string | null;
+  readonly startedAtMs: number | null;
+}
+
+export async function loadPushIncident(query: Query, orgId: string, incidentId: string): Promise<PushIncidentRow | null> {
+  const rows = await query(
+    `SELECT i.id, i.number, i.title, i.status, i.severity, i.env_id, i.started_at, i.escalate_at, e.name AS env_name, s.name AS service_name
+       FROM incidents i
+       JOIN environments e ON e.org_id = i.org_id AND e.id = i.env_id
+       LEFT JOIN services s ON s.org_id = i.org_id AND s.id = i.root_service_id
+      WHERE i.org_id = $1 AND i.id = $2`,
+    [orgId, incidentId],
+  );
+  const row = rows[0];
+  if (row === undefined) return null;
+  return {
+    id: str(row['id']),
+    number: Number(row['number']),
+    title: str(row['title']),
+    status: str(row['status']),
+    severity: row['severity'] === 'critical' ? 'critical' : 'warning',
+    envId: str(row['env_id']),
+    envName: str(row['env_name']),
+    serviceName: typeof row['service_name'] === 'string' ? row['service_name'] : null,
+    startedAtMs: ms(row['started_at']),
+    escalateAtMs: ms(row['escalate_at']),
+  };
+}

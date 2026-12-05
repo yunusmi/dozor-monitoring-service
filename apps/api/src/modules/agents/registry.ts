@@ -76,10 +76,9 @@ export interface RegistryLimits {
 const FALLBACK_HEAP_LIMIT = 2 * 1024 * 1024 * 1024;
 
 /**
- * The global marks from the heap limit of the process (v8 heap_size_limit): pause at 1/8 of it, resume at 1/16. Waiting frames are
- * Buffers outside the heap, but each costs about two to three times its bytes once parsed, so the agents' messages stay below about
- * 3/8 of the heap. A 2 GiB heap gives 256 / 128 MiB, a 4 GiB heap 512 / 256 MiB. Half to resume, so a process at the mark does not
- * pause and resume on every frame.
+ * The global marks from the heap limit of the process (v8 heap_size_limit): pause at 1/8 of it, resume at 1/16. The bound on what
+ * the agents may hold in all (about a quarter of the heap, counted) is in the header of this file. A 2 GiB heap gives 256 / 128 MiB,
+ * a 4 GiB heap 512 / 256 MiB. Half to resume, so a process at the mark does not pause and resume on every frame.
  */
 export function limitsForHeap(heapLimit: number = getHeapStatistics().heap_size_limit): RegistryLimits {
   const limit = Number.isFinite(heapLimit) && heapLimit >= 64 * 1024 * 1024 ? heapLimit : FALLBACK_HEAP_LIMIT;
@@ -98,10 +97,13 @@ export function maxConnectionsForHeap(heapLimit: number = getHeapStatistics().he
 /** The smallest fair share: a few results of the agent, so a busy agent is never paused for every frame. */
 export const MIN_FAIR_SHARE_BYTES = 64 * 1024;
 
-/** Budgets kept for agents without a live connection at most; beyond it the full ones (nothing to remember) are forgotten. */
-/** Refusals because the process is full are logged as one count per this interval. */
+/**
+ * Refusals because the process is full are logged as one count per this interval. The count is written when a refusal comes after the
+ * interval, so the refusals of the last burst are not logged until the next one (accepted: the log only shows that refusals happen).
+ */
 const REFUSAL_LOG_EVERY_MS = 60_000;
 
+/** Budgets kept for agents without a live connection at most; beyond it the full ones (nothing to remember) are forgotten. */
 const MAX_IDLE_BUDGETS = 10_000;
 
 export class AgentRegistry {

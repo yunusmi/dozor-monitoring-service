@@ -3416,7 +3416,7 @@
       "owns": [
         "packages/openapi/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "resources of Q2",
         "managed_by mark",
@@ -9323,7 +9323,7 @@
         "apps/worker/src/notifier/telegram/format.ts",
         "apps/worker/src/notifier/telegram/format.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "every built-in event has ru and en subject and text",
         "a recipient with users.locale=en gets English, others Russian",
@@ -11221,7 +11221,8 @@
       "status": "TODO",
       "acceptance": [
         "each listed gap has a test that fails without the fix",
-        "shared component names stay stable across unrelated contract changes"
+        "shared component names stay stable across unrelated contract changes",
+        "from T-094 round 2: the no-closed-response test resolves $ref before checking; the test name at build.test.ts:232 no longer mentions fingerprints"
       ],
       "evidence": [],
       "review": null,

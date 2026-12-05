@@ -11,10 +11,11 @@
 // connection closes with 1013. The budget of the agent over time (budget.ts, kept per agent in the registry) bounds parsing and
 // transactions: an agent ahead of its rate is paused for the time its rate needs (250 ms to MAX_PAUSE_MS), so an agent replaying its
 // buffer after an outage is metered, never dropped (T-070 review 2 m1); only a debt of a whole burst closes with 1013. Above the
-// registry's global mark, a session pauses once its waiting frames reach the fair share (registry.fairShare, fixed: the low mark
-// divided by the connection cap) and reads again when its own queue has drained below half of it (T-218 review 2). A pause lasts
-// as long as the session's own store needs, and a quiet session (below the share) is never paused. The bytes of the process are
-// bounded as registry.ts says: pauseBytes + cap x (share + frame) + frame, about a quarter of the heap. A process holding
+// registry's global mark, a session pauses once its waiting frames and its results waiting for their confirm reach the fair share
+// (registry.fairShare, fixed: the low mark divided by the connection cap) and reads again when they have drained below half of it
+// (T-218 review 2, T-318). A pause lasts as long as the session's own store or confirms need, and a quiet session (below the share)
+// is never paused. The bytes of the process are bounded as registry.ts says: pauseBytes + cap x (share + frame) + frame for the
+// frames, about a quarter of the heap, plus the unconfirmed results (at most MAX_IN_FLIGHT_BYTES, 16 MiB, in all). A process holding
 // registry.maxConnections refuses the connection before the upgrade (gateway.ts, 503); start() ends one that raced past it with
 // terminate(), so the agent's first burst is never read. Every pause but those that wait
 // for the store is far below the agent's pong timeout (budget.ts AGENT_PONG_TIMEOUT_MS): a paused socket reads no ping.
@@ -26,7 +27,8 @@
 // broker has the publish, not the confirm, so the next results are published without waiting (in order, on one channel). The pong of a
 // ping waits until every result received before it is confirmed; a publish that fails (not connected, nacked, returned, timed out)
 // closes the connection with 1011 and no pong. Results waiting for their confirm are bounded per connection (MAX_UNCONFIRMED,
-// MAX_UNCONFIRMED_BYTES): beyond that the queue waits for confirms, and their bytes count in the registry like waiting frames.
+// MAX_UNCONFIRMED_BYTES, one message of at most 64 KiB may pass it): beyond that the queue waits for confirms. Their bytes count in
+// the registry like waiting frames, and toward the fair share of the session (updateGlobal, T-318).
 import { CheckRunNow } from '@dozor/contracts/agent-protocol';
 import type { Logger } from '../../app/index.ts';
 import type { AgentParams } from './params.ts';
@@ -282,9 +284,10 @@ export class AgentSession implements LiveConnection {
   }
 
   /**
-   * The process's backlog (T-218 review 2): above the mark this session stops reading once its own waiting frames reach the fair
-   * share, and reads again once its own queue has drained below half of it (or the process is below its low mark). Tied to the own
-   * queue only: never a timer, so the process's backlog stays within the bound of registry.ts however long the overload lasts.
+   * The process's backlog (T-218 review 2): above the mark this session stops reading once what it holds (its own waiting frames and
+   * its results waiting for their confirm, T-318) reaches the fair share, and reads again once that has drained below half of it (or
+   * the process is below its low mark). Tied to the own queue and confirms only (each confirm settles within the handoff's confirm
+   * timeout): never a timer, so the process's backlog stays within the bound of registry.ts however long the overload lasts.
    */
   private updateGlobal(): void {
     const registry = this.deps.registry;
@@ -293,8 +296,10 @@ export class AgentSession implements LiveConnection {
       return;
     }
     const share = registry.fairShare;
-    if (this.globalPaused) this.globalPaused = this.pendingBytes >= share / 2;
-    else this.globalPaused = this.pendingBytes >= share;
+    // What the session holds: frames waiting, and results handed to the broker and not confirmed yet (T-318). Both count in the registry.
+    const held = this.pendingBytes + this.unconfirmedBytes;
+    if (this.globalPaused) this.globalPaused = held >= share / 2;
+    else this.globalPaused = held >= share;
   }
 
   private clearPauseTimers(): void {
@@ -453,6 +458,8 @@ export class AgentSession implements LiveConnection {
   private async track(confirmed: Promise<void>, bytes: number): Promise<void> {
     this.unconfirmedBytes += bytes;
     this.deps.registry.reserve(bytes);
+    // Above the global mark these bytes count toward the fair share at once, not only when the frame's work ends.
+    this.updatePause();
     const settled: Promise<boolean> = confirmed
       .then(
         () => true,

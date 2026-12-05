@@ -162,7 +162,7 @@
 | T-247 | api modules.test.ts builds every module in about 30 s against a 60 s timeout and times out under load (found during T-055): make it cheaper (shared app, fewer rebuilds) or give it a documented budget | backend | T-202 | ⬜ TODO |  |  |
 | T-248 | TokenAccess exposes the creator user id (found during T-055): the incidents module reads api_tokens.created_by itself; the tokens module should hand it over with the access it already loads under the… | backend | T-177, T-055 | ⬜ TODO |  |  |
 | T-249 | Teams on invites (found during T-158, Q-62 point 9): invites.teams column and grant (migration), InviteRequest.teams in the contract, accept puts the member into the teams | backend | T-158 | ⬜ TODO |  |  |
-| T-250 | Invite preview GET /invites/{token} (found during T-158): the web A5 screen expects org_name, email, role, inviter; contract + route answering token_invalid identically for every unusable link, rate-… | backend | T-158 | 🔍 IN_REVIEW |  |  |
+| T-250 | Invite preview GET /invites/{token} (found during T-158): the web A5 screen expects org_name, email, role, inviter; contract + route answering token_invalid identically for every unusable link, rate-… | backend | T-158 | 🟡 IN_PROGRESS |  |  |
 | T-251 | Invite mail through the outbox with retries (found during T-158): an outbox kind for invite mail so a failed letter is retried; one SMTP mailer per process shared by auth and invites | backend | T-158, T-221 | ⬜ TODO |  |  |
 | T-252 | Store agent discover.result (found during T-218): migration agent_discoveries(org_id, agent_id, kind, host, port, seen_at) with RLS and per-agent replace; the gateway writes it; GET for the onboardin… | backend | T-218 | ⬜ TODO |  |  |
 | T-253 | Run a check now on its agent (found during T-218): POST /checks/{id}/run contract + route calling AGENT_COMMANDS.runNow, rate-limited; fan-out to the API process holding the agent connection (RabbitM… | backend | T-218, T-201 | ⬜ TODO |  |  |
@@ -192,6 +192,7 @@
 | T-277 | Periodic re-verification of confirmed domains (found during the T-090 review): a company that lost a domain keeps the unique verified claim forever and the new owner gets 409; re-probe verified domai… | backend | T-090, T-202 | ⬜ TODO |  |  |
 | T-278 | Worker integration test isolation (found during T-222): escalation.integration.ts leaves a triggered, due incident with an invalid policy in the slot, and the worker's escalation timer in worker.inte… | backend |  | ⬜ TODO |  |  |
 | T-279 | Worker engine opening races an environment archive (found during the T-233 review): the engine checks envPlace (engine.ts:275) before insertIncident takes the company lock, so an opening can land in … | backend | T-222 | ⬜ TODO |  |  |
+| T-280 | Web A5 invite screen follow-ups (found during the T-250 review): Referrer-Policy no-referrer on the A5 page so the token in its address never leaks as a referrer; show inviter_name; handle env_scope … | frontend | T-250 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

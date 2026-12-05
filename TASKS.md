@@ -158,7 +158,7 @@
 | T-243 | Send a signed-in user without a company to /onboarding (found during T-037): the noCompany screen in app/router/pages.tsx and the post-sign-up redirect lead to the wizard | frontend | T-037 | ⬜ TODO |  |  |
 | T-244 | Onboarding O3/O4 against the full API (found during T-037): real http probe before the service exists (needs T-201 POST /checks/test without a saved service or with service_id), agent discovery resul… | frontend | T-037, T-201 | ⬜ TODO |  |  |
 | T-245 | Admins page for a broken policy copy has its own event and text (found during the T-219 review): a dedicated notifier event and built-in RU/EN text (like round_invalid) saying the escalation policy c… | backend | T-219 | ⚙️ CONFIGURED | merge ea8f53f; worker unit 415/415, tsc 0, eslint 0, notifier and escalation integration 21/21 on t245, check-diff OK 18 files |  |
-| T-246 | Agent last_seen_at on the database clock and offline realtime from the worker (found during the T-216 review): API seen()/connected() stamp last_seen_at with statement_timestamp(); an agent judged of… | backend | T-216, T-218 | 🟡 IN_PROGRESS |  |  |
+| T-246 | Agent last_seen_at on the database clock and offline realtime from the worker (found during the T-216 review): API seen()/connected() stamp last_seen_at with statement_timestamp(); an agent judged of… | backend | T-216, T-218 | 🔍 IN_REVIEW |  |  |
 | T-247 | api modules.test.ts builds every module in about 30 s against a 60 s timeout and times out under load (found during T-055): make it cheaper (shared app, fewer rebuilds) or give it a documented budget | backend | T-202 | ⬜ TODO |  |  |
 | T-248 | TokenAccess exposes the creator user id (found during T-055): the incidents module reads api_tokens.created_by itself; the tokens module should hand it over with the access it already loads under the… | backend | T-177, T-055 | ⬜ TODO |  |  |
 | T-249 | Teams on invites (found during T-158, Q-62 point 9): invites.teams column and grant (migration), InviteRequest.teams in the contract, accept puts the member into the teams | backend | T-158 | ⬜ TODO |  |  |
@@ -199,6 +199,7 @@
 | T-284 | API on-call follow-ups (found during the T-060 review): an override/swap write whose range loaded a cut window (more than 2000 overrides) is refused with 409 instead of judging on the newest 2000; GE… | backend | T-060 | ⬜ TODO |  |  |
 | T-285 | Web onboarding follow-ups (found during the T-037 review round 2): the O2/O4 form unlocks when a later answer settles the outcome (setFrozen(outcome === 'maybe')), so an unknown outcome then 409 lets… | frontend | T-037 | 🟡 IN_PROGRESS |  |  |
 | T-286 | Web pages use the shared useLeaveGuard (found during T-276): policies/PolicyEditor.tsx, status/StatusPage.tsx (reads dirty directly, not through a ref, so a stale value may block or let go) and auth/… | frontend | T-276 | ⬜ TODO |  |  |
+| T-287 | Worker realtime events through the outbox (found during T-246): outbox kind 'realtime' (migration on outbox_kind_check), the worker outbox relay publishes it to the dozor.realtime exchange (routing k… | backend | T-246, T-221 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

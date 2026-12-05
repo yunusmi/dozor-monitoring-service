@@ -53,6 +53,7 @@ interface World {
   devices?: Row[];
   incident?: Partial<Row> | null;
   template?: string | null;
+  locale?: unknown;
 }
 
 function database(world: World = {}) {
@@ -91,6 +92,7 @@ function database(world: World = {}) {
           },
         ];
       }
+      if (sql.includes('FROM users u')) return [{ locale: world.locale }];
       if (sql.startsWith('SELECT timezone FROM orgs')) return [{ timezone: 'Europe/Moscow' }];
       if (sql.startsWith('SELECT body FROM message_templates')) return world.template == null ? [] : [{ body: world.template }];
       if (sql.startsWith('INSERT INTO ack_tokens')) return [{ expires_at: new Date(NOW + Number(values[6])) }];
@@ -167,6 +169,22 @@ describe('PushSender', () => {
     expect(p.fcmCalls[0]?.message.data['action_token']).toBe(ACTION_TOKEN);
     expect(p.fcmCalls[0]?.options).toEqual({ ttlMs: ACK_TOKEN_TTL_MS, collapseKey: INCIDENT });
     expect(p.apnsCalls[0]?.message.payload['aps']).toMatchObject({ alert: { title: 'Критический инцидент #12: checkout down', body: 'Сервис: checkout\nОкружение: Production\nНачало: 2026-12-05T02:59:00.000Z' } });
+  });
+
+  it('the alert is in the language of the member: en is English, ru and anything else Russian', async () => {
+    const english = database({ locale: 'en' });
+    const p = providers();
+    await new PushSender({ app: english.app, logger: memoryLogger(), apns: p.apns, fcm: p.fcm, issue }).handle(taken(delivery()), signal());
+    expect(p.apnsCalls[0]?.message.payload['aps']).toMatchObject({
+      alert: { title: 'Critical incident #12: checkout down', body: 'Service: checkout\nEnvironment: Production\nStarted: 2026-12-05T02:59:00.000Z' },
+    });
+    expect(english.statements.filter((s) => s.sql.includes('FROM users u'))).toHaveLength(1);
+    for (const locale of ['ru', null, undefined, 'de', 5, 'EN']) {
+      const db = database({ locale });
+      const q = providers();
+      await new PushSender({ app: db.app, logger: memoryLogger(), apns: q.apns, fcm: q.fcm, issue }).handle(taken(delivery()), signal());
+      expect(q.apnsCalls[0]?.message.payload['aps']).toMatchObject({ alert: { title: 'Критический инцидент #12: checkout down' } });
+    }
   });
 
   it('a device of the member without critical-alert permission gets a time-sensitive alert', async () => {

@@ -2,6 +2,7 @@
 // a row of another company, and every statement names the agent, so it never reads the checks or secrets of another agent.
 import { CHECK_KINDS } from '@dozor/contracts/common';
 import { AgentCheck, MAX_AGENT_CHECKS } from '@dozor/contracts/agent-protocol';
+import { MAX_AGENT_RESULT_PAYLOAD_BYTES } from '@dozor/contracts/agents';
 import { nextRunAt } from '@dozor/core/checks';
 import { parseToken, verifyToken } from '@dozor/crypto/tokens';
 import { findAgentByHash, type JsonObject } from '@dozor/database/models/core';
@@ -48,7 +49,7 @@ export type WriteOutcome =
   | 'too_old';
 
 /** The table bounds the jsonb text (65,536 bytes, with a space after every colon and comma): the compact JSON stays below this. */
-const MAX_PAYLOAD_BYTES = 40_000;
+const MAX_PAYLOAD_BYTES = MAX_AGENT_RESULT_PAYLOAD_BYTES;
 const RESULT_LOOKBACK_MS = 5 * 60_000;
 /** The agent refuses a server message larger than this (apps/agent MAX_SERVER_MESSAGE_BYTES). */
 export const MAX_SYNC_BYTES = 16 * 1024 * 1024;
@@ -300,7 +301,8 @@ function storedTime(row: Readonly<Record<string, unknown>> | undefined): number 
   return at.getTime();
 }
 
-function payloadOf(payload: ResultMessage['payload'], droppedKeys: number, atFromAgent: boolean): JsonObject | null {
+/** The payload of the stored row: what the server changed is added; above MAX_PAYLOAD_BYTES only the outcome is kept. */
+export function payloadOf(payload: ResultMessage['payload'], droppedKeys: number, atFromAgent: boolean): JsonObject | null {
   if (payload === null && droppedKeys === 0 && atFromAgent) return null;
   // What the server changed, in the payload of the row: keys it could not keep, and a time it supplied itself.
   const out: JsonObject = {

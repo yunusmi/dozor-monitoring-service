@@ -19,6 +19,8 @@ import {
   type SessionStore,
 } from './session.ts';
 import type { BuiltSync, WriteOutcome } from './store.ts';
+import { ResultsUnavailableError, type ResultSink, type Submitted } from './handoff.ts';
+import { MAX_UNCONFIRMED, MAX_UNCONFIRMED_BYTES } from './session.ts';
 
 const AGENT = { agentId: '0190a5b0-0000-7000-8000-0000000000a1', orgId: '0190a5b0-0000-7000-8000-0000000000b1' };
 const CHECK = '0190a5b0-0000-7000-8000-000000000001';
@@ -860,5 +862,177 @@ describe('check.run_now', () => {
     expect(await commands.runNow(AGENT.orgId, OTHER.agentId, CHECK)).toBe('not_connected');
     expect(socket.sent.some((text) => text.includes('check.run_now'))).toBe(false);
     expect(await commands.runNow(AGENT.orgId.toUpperCase(), AGENT.agentId.toUpperCase(), CHECK)).toBe('sent');
+  });
+});
+
+/** A sink whose confirms the test settles; `published` in the order the session handed results over. */
+class HeldSink implements ResultSink {
+  readonly published: number[] = [];
+  readonly confirms: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  refuse: WriteOutcome | null = null;
+  bytes = 100;
+  submit(_agent: unknown, message: { payload: Record<string, unknown> | null }): Promise<Submitted> {
+    if (this.refuse !== null) return Promise.resolve({ outcome: this.refuse });
+    const n = message.payload?.['n'];
+    this.published.push(typeof n === 'number' ? n : -1);
+    let settle: { resolve: () => void; reject: (error: Error) => void } = { resolve: () => undefined, reject: () => undefined };
+    const confirmed = new Promise<void>((resolve, reject) => {
+      settle = { resolve, reject };
+    });
+    confirmed.catch(() => undefined);
+    this.confirms.push(settle);
+    return Promise.resolve({ outcome: 'queued', confirmed, bytes: this.bytes });
+  }
+}
+
+function startWithSink(sink: ResultSink, registry = new AgentRegistry(), logged: string[] = []) {
+  const log: string[] = [];
+  const socket = new FakeSocket(log);
+  const store = fakeStore(log, { writeResult: () => Promise.reject(new Error('the store must not write results with a sink')) });
+  const session = new AgentSession(socket, AGENT, '10.0.0.1', {
+    store,
+    registry,
+    logger: createLogger((_level, line) => logged.push(line)),
+    params: INTERIM_AGENT_PARAMS,
+    now: Date.now,
+    results: sink,
+  });
+  session.start();
+  return { socket, session, log, registry };
+}
+
+/** Lets the session's queue run (never idle(): a ping waiting for its confirms holds the queue on purpose). */
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+};
+
+describe('results handed to the worker through the broker (T-215)', () => {
+  it('results are published in order without waiting for confirms; the pong waits until all before the ping are confirmed', async () => {
+    const sink = new HeldSink();
+    const registry = new AgentRegistry();
+    const { socket, session, log } = startWithSink(sink, registry);
+    socket.emit('message', resultFrame(1), false);
+    socket.emit('message', resultFrame(2), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 1]));
+    socket.emit('message', resultFrame(3), false);
+    await flush();
+    // all three handed over; the ping is not answered while 1 and 2 wait for their confirm
+    expect(sink.published).toEqual([1, 2]);
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual([]);
+    expect(registry.backlogBytes).toBeGreaterThanOrEqual(200);
+    sink.confirms[1]?.resolve();
+    await flush();
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual([]);
+    sink.confirms[0]?.resolve();
+    await flush();
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual(['pong 00000001']);
+    expect(sink.published).toEqual([1, 2, 3]);
+    sink.confirms[2]?.resolve();
+    await flush();
+    expect(session.unconfirmedCount).toBe(0);
+    expect(registry.backlogBytes).toBe(0);
+    expect(session.counts.get('queued')).toBe(3);
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it('a result the broker does not confirm ends the connection with 1011 and no pong: the agent sends its window again', async () => {
+    const sink = new HeldSink();
+    const logged: string[] = [];
+    const { socket, log } = startWithSink(sink, new AgentRegistry(), logged);
+    socket.emit('message', resultFrame(1), false);
+    socket.emit('message', resultFrame(2), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 2]));
+    await flush();
+    sink.confirms[0]?.resolve();
+    sink.confirms[1]?.reject(new ResultsUnavailableError('nacked'));
+    await flush();
+    expect(socket.closedWith).toBe(AGENT_CLOSE.serverError);
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual([]);
+    // broker trouble is counted by the handoff, not logged per connection
+    expect(logged.some((line) => line.includes('agents.handoff_failed'))).toBe(false);
+  });
+
+  it('a result that is not published (out of time) is counted as dropped and does not hold the pong', async () => {
+    const sink = new HeldSink();
+    sink.refuse = 'too_old';
+    const { socket, session, log } = startWithSink(sink);
+    socket.emit('message', resultFrame(1), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 3]));
+    await flush();
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual(['pong 00000003']);
+    expect(session.counts.get('too_old')).toBe(1);
+  });
+
+  it(`at most ${MAX_UNCONFIRMED} results wait for a confirm per connection: the next one waits until one is confirmed`, async () => {
+    const sink = new HeldSink();
+    const { socket, session } = startWithSink(sink);
+    for (let n = 0; n <= MAX_UNCONFIRMED; n += 1) socket.emit('message', resultFrame(n), false);
+    await flush();
+    expect(sink.published).toHaveLength(MAX_UNCONFIRMED);
+    expect(session.unconfirmedCount).toBe(MAX_UNCONFIRMED);
+    sink.confirms[7]?.resolve();
+    await flush();
+    expect(sink.published).toHaveLength(MAX_UNCONFIRMED + 1);
+    expect(sink.published.at(-1)).toBe(MAX_UNCONFIRMED);
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it('above the global mark, bytes waiting for their confirm count toward the fair share: such a session pauses, and reads again once its confirms drained below half of it (T-318)', async () => {
+    const sink = new HeldSink();
+    // three of them stay below MAX_UNCONFIRMED_BYTES, so no frame waits in the queue for a confirm
+    sink.bytes = 80 * 1024;
+    const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB }, 5);
+    const share = registry.fairShare;
+    const { socket, session } = startWithSink(sink, registry);
+    const quiet = start(fakeStore([]), Date.now, registry, [], [], OTHER);
+    for (let n = 0; n < 3; n += 1) socket.emit('message', resultFrame(n), false);
+    await flush();
+    // every frame handled: nothing of the agent waits in the queue, 240 KiB wait for their confirm
+    expect(session.backlogBytes).toBe(0);
+    expect(session.unconfirmedCount).toBe(3);
+    expect(3 * sink.bytes).toBeGreaterThanOrEqual(share);
+    expect(session.isPaused).toBe(false);
+    // the backlog of other sessions puts the process above its mark
+    registry.reserve(2 * MIB);
+    expect(registry.overloaded).toBe(true);
+    expect(session.isPaused).toBe(true);
+    expect(quiet.session.isPaused).toBe(false);
+    // 160 KiB still wait: not below half of the share
+    sink.confirms[0]?.resolve();
+    await flush();
+    expect(2 * sink.bytes).toBeGreaterThanOrEqual(share / 2);
+    expect(session.isPaused).toBe(true);
+    // 80 KiB: below half of the share, it reads again although the process is still above its low mark
+    sink.confirms[1]?.resolve();
+    await flush();
+    expect(sink.bytes).toBeLessThan(share / 2);
+    expect(registry.overloaded).toBe(true);
+    expect(session.isPaused).toBe(false);
+    registry.release(2 * MIB);
+    sink.confirms[2]?.resolve();
+    await flush();
+    expect(registry.backlogBytes).toBe(0);
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it(`at most ${MAX_UNCONFIRMED_BYTES} bytes wait for a confirm per connection (one message may pass it): the next waits for a confirm (review M6)`, async () => {
+    const sink = new HeldSink();
+    sink.bytes = 100 * 1024;
+    const registry = new AgentRegistry();
+    const { socket, session } = startWithSink(sink, registry);
+    for (let n = 0; n < 5; n += 1) socket.emit('message', resultFrame(n), false);
+    await flush();
+    // 100 + 100 + 100 KiB passes 256 KiB with the third: the fourth is not handed over
+    expect(sink.published).toEqual([0, 1, 2]);
+    expect(registry.backlogBytes).toBeGreaterThanOrEqual(3 * 100 * 1024);
+    sink.confirms[0]?.resolve();
+    await flush();
+    expect(sink.published).toEqual([0, 1, 2, 3]);
+    sink.confirms[1]?.resolve();
+    sink.confirms[2]?.resolve();
+    await flush();
+    expect(sink.published).toEqual([0, 1, 2, 3, 4]);
+    expect(session.unconfirmedCount).toBe(2);
+    expect(socket.closedWith).toBeNull();
   });
 });

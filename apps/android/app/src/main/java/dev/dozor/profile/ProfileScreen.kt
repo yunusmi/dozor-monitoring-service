@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.dozor.R
+import dev.dozor.alerts.CriticalAlertsSetupCard
 import dev.dozor.core.api.ApiErrorCode
 import dev.dozor.core.design.Dozor
 import dev.dozor.core.design.DozorButton
@@ -136,6 +137,7 @@ fun ProfileScreen(vm: ProfileViewModel, onOpenMfaSetup: () -> Unit, onSignOut: (
             }
         }
         DozorButton(stringResource(R.string.profile_mfa_setup), onClick = onOpenMfaSetup)
+        CriticalAlertsSetupCard()
         NotificationSettingsButton()
         DozorTextButton(stringResource(R.string.profile_signout), onClick = { confirmSignOut = true })
     }

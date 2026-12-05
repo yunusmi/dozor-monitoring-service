@@ -6,10 +6,11 @@ import { type Dialer, type DnsQuery, systemClock, type HttpCheckResult } from '@
 import { Secret as Hidden } from '@dozor/crypto/redact';
 import type { StoredService } from '../services/store.ts';
 import { notRunningReason, runEnvIdsOf } from './not-running.ts';
+import { loadServicesForReasons } from './store.ts';
 import { cloudPolicy, guardedAddress, notFoundAnswer, type ProbeTools, runTest, type TestDraft, toTestResponse } from './probe.ts';
 import { allowedTypes, assertLimitedMayUse, type ReferencedSecret, secretRefs } from './secrets.ts';
 import { plannedSslChecks } from './ssl.ts';
-import type { StoredCheck } from './store.ts';
+import type { StoredCheck, Tenant } from './store.ts';
 import { checkAddresses, checkTiming, normaliseHost, viaOf } from './validate.ts';
 import { checkLabel, checkView } from './view.ts';
 
@@ -340,6 +341,31 @@ describe('not running (Q-62)', () => {
     const online = new Map([['a0000000-0000-4000-8000-00000000000a', { id: 'a0000000-0000-4000-8000-00000000000a', status: 'online' as const }]]);
     expect(notRunningReason(check({ runFrom: ['agent:a0000000-0000-4000-8000-00000000000a'] }), svc, [E1], online)).toBeNull();
     expect(notRunningReason(check({ kind: 'heartbeat', runFrom: [] }), svc, [E1], agents)).toBeNull();
+  });
+});
+
+describe('not running: services are loaded in one statement', () => {
+  it('one query for any number of services, only id, name and the environment flags; none for no services', async () => {
+    const seen: { sql: string; values: readonly unknown[] }[] = [];
+    const tenant = {
+      orgId: 'o',
+      query: (sql: string, values: readonly unknown[]) => {
+        seen.push({ sql, values });
+        return Promise.resolve([
+          { id: 's1', name: 'api', envs: [{ env_id: 'e1', enabled: true }, { env_id: 'e2', enabled: false }] },
+          { id: 's2', name: 'db', envs: [] },
+        ]);
+      },
+    } as unknown as Tenant;
+    expect([...(await loadServicesForReasons(tenant, []))]).toEqual([]);
+    expect(seen).toHaveLength(0);
+    const out = await loadServicesForReasons(tenant, ['s1', 's2', 's3']);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.values).toEqual(['o', ['s1', 's2', 's3']]);
+    expect(seen[0]?.sql).not.toMatch(/base_url|owner_team|managed_by|select \*/i);
+    expect(out.get('s1')).toEqual({ id: 's1', name: 'api', envs: [{ envId: 'e1', enabled: true }, { envId: 'e2', enabled: false }] });
+    expect(out.get('s2')?.envs).toEqual([]);
+    expect(out.has('s3')).toBe(false);
   });
 });
 

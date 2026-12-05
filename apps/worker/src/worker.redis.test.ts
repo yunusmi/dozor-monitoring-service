@@ -22,7 +22,7 @@ vi.mock('ioredis', () => ({
     }
   },
 }));
-vi.mock('./amqp/broker.ts', () => ({ Broker: class { start(): Promise<void> { return Promise.resolve(); } close(): Promise<void> { return Promise.resolve(); } } }));
+vi.mock('./amqp/broker.ts', () => ({ Broker: class { onConnect(): void {} start(): Promise<void> { return Promise.resolve(); } close(): Promise<void> { return Promise.resolve(); } } }));
 vi.mock('@dozor/database/client', () => ({
   createAppDatabase: () => ({ close: () => Promise.resolve() }),
   createSystemDatabase: () => ({ close: () => Promise.resolve() }),

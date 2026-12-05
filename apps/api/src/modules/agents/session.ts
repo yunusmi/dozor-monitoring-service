@@ -11,16 +11,24 @@
 // connection closes with 1013. The budget of the agent over time (budget.ts, kept per agent in the registry) bounds parsing and
 // transactions: an agent ahead of its rate is paused for the time its rate needs (250 ms to MAX_PAUSE_MS), so an agent replaying its
 // buffer after an outage is metered, never dropped (T-070 review 2 m1); only a debt of a whole burst closes with 1013. Above the
-// registry's global mark, a session pauses once its waiting frames reach the fair share (registry.fairShare, fixed: the low mark
-// divided by the connection cap) and reads again when its own queue has drained below half of it (T-218 review 2). A pause lasts
-// as long as the session's own store needs, and a quiet session (below the share) is never paused. The bytes of the process are
-// bounded as registry.ts says: pauseBytes + cap x (share + frame) + frame, about a quarter of the heap. A process holding
+// registry's global mark, a session pauses once its waiting frames and its results waiting for their confirm reach the fair share
+// (registry.fairShare, fixed: the low mark divided by the connection cap) and reads again when they have drained below half of it
+// (T-218 review 2, T-318). A pause lasts as long as the session's own store or confirms need, and a quiet session (below the share)
+// is never paused. The bytes of the process are bounded as registry.ts says: pauseBytes + cap x (share + frame) + frame for the
+// frames, about a quarter of the heap, plus the unconfirmed results (at most MAX_IN_FLIGHT_BYTES, 16 MiB, in all). A process holding
 // registry.maxConnections refuses the connection before the upgrade (gateway.ts, 503); start() ends one that raced past it with
 // terminate(), so the agent's first burst is never read. Every pause but those that wait
 // for the store is far below the agent's pong timeout (budget.ts AGENT_PONG_TIMEOUT_MS): a paused socket reads no ping.
 // A connection without any frame for lostAfterMs (the agent beats every 15 s) is dropped, paused or not; the agent is then judged
 // offline by its stored last_seen_at (store.markOffline) after the same time. last_seen_at is the database clock at the write of a real frame
 // (store.connected / seen, T-246), never a time of this process; the session compares it only with what the store returned to it before.
+//
+// Results with a broker (T-215, handoff.ts): a result is read here and published to the worker; its work in the queue ends once the
+// broker has the publish, not the confirm, so the next results are published without waiting (in order, on one channel). The pong of a
+// ping waits until every result received before it is confirmed; a publish that fails (not connected, nacked, returned, timed out)
+// closes the connection with 1011 and no pong. Results waiting for their confirm are bounded per connection (MAX_UNCONFIRMED,
+// MAX_UNCONFIRMED_BYTES, one message of at most 64 KiB may pass it): beyond that the queue waits for confirms. Their bytes count in
+// the registry like waiting frames, and toward the fair share of the session (updateGlobal, T-318).
 import { CheckRunNow } from '@dozor/contracts/agent-protocol';
 import type { Logger } from '../../app/index.ts';
 import type { AgentParams } from './params.ts';
@@ -28,6 +36,7 @@ import { decodeAgentMessage } from './protocol.ts';
 import type { AgentBudget } from './budget.ts';
 import { AGENT_CLOSE, type AgentRegistry, type LiveConnection, type RunNowOutcome } from './registry.ts';
 import { type AgentPrincipal, type AgentStore, type BuiltSync, MAX_SYNC_BYTES, type SeenResult, type WriteOutcome } from './store.ts';
+import { ResultsUnavailableError, type ResultSink } from './handoff.ts';
 
 /** The part of a ws WebSocket the session uses. */
 export interface AgentSocket {
@@ -57,6 +66,10 @@ export const RESUME_BYTES = 4 * 1024 * 1024;
 export const MAX_PENDING_BYTES = 16 * 1024 * 1024;
 /** run_now requests waiting on one connection at most; more are answered `busy` (the caller's endpoint limits its rate itself). */
 export const MAX_RUN_NOW_WAITING = 20;
+/** Results handed to the broker and not confirmed yet, per connection, at most (the agent's window is 500 results). */
+export const MAX_UNCONFIRMED = 500;
+/** Bytes of messages handed to the broker and not confirmed yet, per connection, at most (one message may pass it). */
+export const MAX_UNCONFIRMED_BYTES = 256 * 1024;
 /** Heartbeats are written at most this often (the agent beats every 15 s). */
 const SEEN_EVERY_MS = 10_000;
 /** Dropped results are logged at most once per this interval, as counts. */
@@ -73,6 +86,8 @@ export interface SessionDeps {
   readonly now: () => number;
   /** A committed status change (online/offline) for the realtime feed. */
   readonly onStatus?: (agent: AgentPrincipal, status: 'online' | 'offline', at: number) => void;
+  /** Where results go (T-215, handoff.ts): the broker for the worker. Absent: store.writeResult (no broker, no incident engine). */
+  readonly results?: ResultSink;
 }
 
 /** The id of a check of a built config.sync (its items passed the contract AgentCheck). */
@@ -114,8 +129,11 @@ export class AgentSession implements LiveConnection {
   private silence: NodeJS.Timeout | null = null;
   private resync: NodeJS.Timeout | null = null;
   private lastSync: string | null = null;
+  /** Results handed to the broker, until confirmed (true) or failed (false); each removes itself when settled. */
+  private readonly unconfirmed = new Set<Promise<boolean>>();
+  private unconfirmedBytes = 0;
   /** Outcomes of results, for logs and tests. */
-  readonly counts = new Map<WriteOutcome | 'refused', number>();
+  readonly counts = new Map<WriteOutcome | 'queued' | 'refused', number>();
 
   constructor(
     private readonly socket: AgentSocket,
@@ -228,7 +246,7 @@ export class AgentSession implements LiveConnection {
     return this.chain;
   }
 
-  private count(key: WriteOutcome | 'refused'): void {
+  private count(key: WriteOutcome | 'queued' | 'refused'): void {
     this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
   }
 
@@ -266,9 +284,10 @@ export class AgentSession implements LiveConnection {
   }
 
   /**
-   * The process's backlog (T-218 review 2): above the mark this session stops reading once its own waiting frames reach the fair
-   * share, and reads again once its own queue has drained below half of it (or the process is below its low mark). Tied to the own
-   * queue only: never a timer, so the process's backlog stays within the bound of registry.ts however long the overload lasts.
+   * The process's backlog (T-218 review 2): above the mark this session stops reading once what it holds (its own waiting frames and
+   * its results waiting for their confirm, T-318) reaches the fair share, and reads again once that has drained below half of it (or
+   * the process is below its low mark). Tied to the own queue and confirms only (each confirm settles within the handoff's confirm
+   * timeout): never a timer, so the process's backlog stays within the bound of registry.ts however long the overload lasts.
    */
   private updateGlobal(): void {
     const registry = this.deps.registry;
@@ -277,8 +296,10 @@ export class AgentSession implements LiveConnection {
       return;
     }
     const share = registry.fairShare;
-    if (this.globalPaused) this.globalPaused = this.pendingBytes >= share / 2;
-    else this.globalPaused = this.pendingBytes >= share;
+    // What the session holds: frames waiting, and results handed to the broker and not confirmed yet (T-318). Both count in the registry.
+    const held = this.pendingBytes + this.unconfirmedBytes;
+    if (this.globalPaused) this.globalPaused = held >= share / 2;
+    else this.globalPaused = held >= share;
   }
 
   private clearPauseTimers(): void {
@@ -385,9 +406,17 @@ export class AgentSession implements LiveConnection {
     switch (message.type) {
       case 'result':
         this.enqueue(async () => {
-          const outcome = await this.deps.store.writeResult(this.agent, message, at, decoded.droppedKeys);
-          this.count(outcome);
-          if (outcome !== 'written' && outcome !== 'duplicate' && outcome !== 'extra_run') this.noteDropped(outcome, at);
+          const sink = this.deps.results;
+          if (sink === undefined) {
+            const outcome = await this.deps.store.writeResult(this.agent, message, at, decoded.droppedKeys);
+            this.count(outcome);
+            if (outcome !== 'written' && outcome !== 'duplicate' && outcome !== 'extra_run') this.noteDropped(outcome, at);
+          } else {
+            const submitted = await sink.submit(this.agent, message, at, decoded.droppedKeys);
+            this.count(submitted.outcome);
+            if (submitted.outcome === 'queued') await this.track(submitted.confirmed, submitted.bytes);
+            else this.noteDropped(submitted.outcome, at);
+          }
           await this.seen(at);
         }, size);
         return;
@@ -415,11 +444,47 @@ export class AgentSession implements LiveConnection {
 
   private pinged(data: Buffer): void {
     if (!this.frame(data.length)) return;
-    // The pong only after everything received before the ping was handled (stored).
-    this.enqueue(() => {
-      if (this.socket.readyState === OPEN) this.socket.pong(data);
-      return Promise.resolve();
+    // The pong only after everything received before the ping was handled (stored, or confirmed by the broker).
+    this.enqueue(async () => {
+      if (this.unconfirmed.size > 0 && !(await Promise.all([...this.unconfirmed])).every(Boolean)) return;
+      if (!this.closed && this.socket.readyState === OPEN) this.socket.pong(data);
     }, data.length);
+  }
+
+  /**
+   * A result handed to the broker: counted until its confirm, and the queue waits while too many wait for theirs. A failed confirm
+   * closes the connection at once (1011): nothing after it is acknowledged, the agent sends its window again.
+   */
+  private async track(confirmed: Promise<void>, bytes: number): Promise<void> {
+    this.unconfirmedBytes += bytes;
+    this.deps.registry.reserve(bytes);
+    // Above the global mark these bytes count toward the fair share at once, not only when the frame's work ends.
+    this.updatePause();
+    const settled: Promise<boolean> = confirmed
+      .then(
+        () => true,
+        (error: unknown) => {
+          // Broker trouble is logged by the handoff as counts; anything else is a defect.
+          if (!(error instanceof ResultsUnavailableError)) this.deps.logger.error('agents.handoff_failed', error);
+          this.close(AGENT_CLOSE.serverError, 'server error');
+          return false;
+        },
+      )
+      .finally(() => {
+        this.unconfirmed.delete(settled);
+        this.unconfirmedBytes -= bytes;
+        this.deps.registry.release(bytes);
+        this.updatePause();
+      });
+    this.unconfirmed.add(settled);
+    while (!this.closed && this.unconfirmed.size > 0 && (this.unconfirmed.size >= MAX_UNCONFIRMED || this.unconfirmedBytes > MAX_UNCONFIRMED_BYTES)) {
+      await Promise.race(this.unconfirmed);
+    }
+  }
+
+  /** Results handed to the broker and not confirmed yet (tests). */
+  get unconfirmedCount(): number {
+    return this.unconfirmed.size;
   }
 
   /** Builds config.sync and sends it when it changed; 'gone' when the agent was removed (closed 4401), 'too_large' when not sent. */

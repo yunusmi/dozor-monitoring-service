@@ -1,5 +1,5 @@
 // Composition of the worker process: scheduler, round sweep, heartbeat sweep, agent offline sweep and escalation timer (dozor_system finds the work, dozor_app does it in
-// the scope of the company), run consumers (dozor_app) and the notifier (outbox relay and delivery consumer, T-052, wired by T-221) on one
+// the scope of the company), run consumers and the consumer of agent results (dozor_app, T-215) and the notifier (outbox relay and delivery consumer, T-052, wired by T-221) on one
 // reconnecting AMQP connection. The result writer runs the incident engine. startWorker owns the check runner it is given: it closes it after
 // the consumers stopped (and when the start fails).
 import { createNetworkPolicy, type DnsTransport, nodeDnsTransport } from '@dozor/checkers/cloud';
@@ -17,6 +17,7 @@ import { AgentOfflineSweep } from './agents/sweep.ts';
 import { HeartbeatSweep } from './checks/heartbeat/sweep.ts';
 import { RoundSweeper } from './incidents/sweep.ts';
 import { redisClaims } from './jobs/claims.ts';
+import { AgentResultConsumer } from './jobs/agent-consumer.ts';
 import { prefetchWithin, RunConsumer } from './jobs/consumer.ts';
 import type { Logger } from './logger.ts';
 import type { DeliveryOutcome, MessageHandler } from './notifier/core/consumer.ts';
@@ -26,6 +27,7 @@ import type { DeliveryChannel } from './notifier/core/payload.ts';
 import { EmailSender } from './notifier/email/email.ts';
 import { createPushChannel, logPushStart, type PushChannel, type PushDeps, pushEnabled } from './notifier/push/index.ts';
 import { WebhookSender } from './notifier/webhook/webhook.ts';
+import { AgentResultWriter } from './results/agent-writer.ts';
 import { ResultWriter } from './results/writer.ts';
 import { closeStateRedis } from './runner/state-store.ts';
 import type { CheckRunner } from './runner/runner.ts';
@@ -82,6 +84,11 @@ export interface RunningWorker {
   /** Fires due escalation steps (incidents.escalate_at); runs with the scheduler (WORKER_SCHEDULER). */
   readonly escalation: EscalationTimer | null;
   readonly consumer: RunConsumer | null;
+  /**
+   * Agent results handed over by the API (dozor.agent.results, T-215): stored once with the incident engine in their transaction. Every
+   * worker subscribes; the queue's single active consumer makes one of them take the deliveries, the others stand by.
+   */
+  readonly agentResults: AgentResultConsumer;
   /** The outbox relay and the delivery consumer (WORKER_NOTIFIER). */
   readonly notifier: RunningNotifier | null;
   readonly broker: Broker;
@@ -174,6 +181,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   let agentSweep: AgentOfflineSweep | null = null;
   let escalation: EscalationTimer | null = null;
   let consumer: RunConsumer | null = null;
+  let agentResults: AgentResultConsumer | null = null;
   let notifier: RunningNotifier | null = null;
   let mailer: WorkerMailer | null = null;
   let pushChannel: PushChannel | null = null;
@@ -226,6 +234,13 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         ...(deps.now === undefined ? {} : { now: deps.now }),
       });
     }
+    // Before broker.start(): it subscribes (and declares its queues) on every connect.
+    agentResults = new AgentResultConsumer({
+      broker,
+      writer: new AgentResultWriter(app(), { engine, logger, ...(deps.now === undefined ? {} : { now: deps.now }) }),
+      logger,
+      ...(deps.now === undefined ? {} : { now: deps.now }),
+    });
     if (config.notifier !== null) {
       const handlers = senders(config.notifier, deps, app, {
         mailer: (made) => {
@@ -302,6 +317,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     await escalation?.stop().catch(() => undefined);
     // relay, then the delivery consumer (nothing was taken yet or it ends at once), then the broker
     await notifier?.stop(0).catch(() => undefined);
+    await agentResults?.stop(0).catch(() => undefined);
     await broker.close().catch((closeError: unknown) => logger.error('worker.broker_close_failed', closeError));
     await closeMailer().catch((closeError: unknown) => logger.error('worker.mailer_close_failed', closeError));
     await closePush().catch((closeError: unknown) => logger.error('worker.push_close_failed', closeError));
@@ -321,7 +337,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   if (config.notifier?.webhook?.schemes.includes('http:') === true) logger.warn('notifier.webhook_plain_http', {});
   if (config.notifier !== null) logPushStart(config.notifier.push, logger);
   logger.info('worker.started', { locations: config.locations, scheduler: config.scheduler, prefetch, notifier: notifierInfo });
-  const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, consumer, notifier };
+  const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, consumer, agentResults, notifier };
   let closing: Promise<void> | null = null;
   return {
     ...started,
@@ -351,8 +367,10 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
           step('worker.escalation_stop_failed', () => started.escalation?.stop()),
           step('worker.relay_stop_failed', () => started.notifier?.relay?.stop()),
         ]);
-        // then both consumers stop at once, so the grace is spent once, not twice; before the runner and the databases (closers) go
-        await step('worker.consumers_stop_failed', () => settleAll([started.consumer?.stop(graceMs), started.notifier?.consumer.stop(graceMs)]));
+        // then the consumers stop at once, so the grace is spent once, not three times; before the runner and the databases (closers) go
+        await step('worker.consumers_stop_failed', () =>
+          settleAll([started.consumer?.stop(graceMs), started.agentResults.stop(graceMs), started.notifier?.consumer.stop(graceMs)]),
+        );
         // after the consumers: no run or send is started any more; a run still in a thread past the grace is ended with it
         await step('worker.runner_close_failed', closeRunner);
         await step('worker.mailer_close_failed', closeMailer);

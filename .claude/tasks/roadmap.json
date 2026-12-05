@@ -3416,11 +3416,12 @@
       "owns": [
         "packages/openapi/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "resources of Q2",
         "managed_by mark",
-        "split by the orchestrator 2026-12-05: this run delivers the OpenAPI document generated from the zod contracts and the endpoint table (no new dependencies) plus the managed_by mark; the Go provider waits for Q-119"
+        "split by the orchestrator 2026-12-05: this run delivers the OpenAPI document generated from the zod contracts and the endpoint table (no new dependencies) plus the managed_by mark; the Go provider waits for Q-119",
+        "amended by the orchestrator 2026-12-05 (review m7): no committed OpenAPI fingerprint list; contract changes are pinned by the contracts endpoint-table fingerprints, the document by determinism tests"
       ],
       "evidence": [],
       "review": null,

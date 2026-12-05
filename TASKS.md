@@ -187,6 +187,7 @@
 | T-272 | Status verify-domain probe outside the request transaction (found during T-090): use the T-202 probe steps and share one probe gate with the domains module | backend | T-090, T-202 | ⬜ TODO |  |  |
 | T-273 | Web status editor reads domain_challenge from the page answer (found during T-090) | frontend | T-090, T-269 | ⬜ TODO |  |  |
 | T-274 | Status feed: days in the page time zone from check_results_1h and a cap on subscribers per page (found during T-090) | backend | T-090 | ⬜ TODO |  |  |
+| T-275 | On-call storage follow-ups (found during the T-060 review): schedule_overrides.created_at defaults to clock_timestamp() so a later override under the schedule lock is strictly newer (migration); the … | backend | T-060 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -245,7 +246,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | 🔍 IN_REVIEW |  |  |
+| T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | 🟡 IN_PROGRESS |  |  |
 | T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052, T-053, T-054 | ⬜ TODO |  |  |
 | T-062 | Web on-call R1 and override dialog | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-063 | Web escalation policy R2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 3 ACCEPT (a2a684e1c07fbadab) at 5b42835; merged f0cb817; policies 38/38, lint/typecheck clean; qa-live widths/themes deferred to the final QA pass |  |
@@ -409,3 +410,4 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-106** On-call vacations (T-060): the spec says "vacations from the calendar -> member skipped", but there is no vacation data. Today a vacation means only "a member listed in a layer who has left the company". Which calendar is meant: dated vacation entries kept in Dozor per member (a new table and a profile/on-call screen), or an external calendar (iCal/Google/Outlook)? T-263 waits for this.
 - **Q-107** Manual incident during a maintenance window that suppresses alerts (T-233): interim INTERIM_MANUAL_OPEN_PARAMS.whileMuted = notify (step 0 pages at once, later steps wait for the window to end). Alternative label follows the engine and BUSINESS_LOGIC 4.5, but nothing ever lifts the label of an incident without a check, so it stays silent until escalated by hand. Also confirm: a manual incident is…
 - **Q-108** Public status page parameters chosen by T-090 (each one constant in apps/api/src/modules/public): only production environments count; public incident titles are the affected component names, not the internal title; day thresholds below 99.9 % degraded, below 99 % partial outage, below 95 % major outage; maintenance shown 14 days ahead; warning = partial outage, critical = major outage (Q-33); sub…
+- **Q-109** Shift swaps (T-060 review): creating and accepting a swap needs schedules.manage (engineer of every environment). A viewer, or an engineer limited to some environments, can be in a rotation and be asked for a swap, but can never accept it, and cannot ask for one although the mobile M6 screen offers "обмен сменой". Should every person in a rotation be allowed to ask for and accept swaps of their o…

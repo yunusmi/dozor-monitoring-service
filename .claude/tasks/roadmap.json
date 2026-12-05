@@ -594,6 +594,11 @@
       "id": "Q-108",
       "status": "open",
       "text": "Public status page parameters chosen by T-090 (each one constant in apps/api/src/modules/public): only production environments count; public incident titles are the affected component names, not the internal title; day thresholds below 99.9 % degraded, below 99 % partial outage, below 95 % major outage; maintenance shown 14 days ahead; warning = partial outage, critical = major outage (Q-33); subscribe limits 20 POSTs/hour per address and 3 subscriptions/hour per email; confirm link valid 7 days; only email and RSS subscriptions for now; badge text in English. New env variables STATUS_LINK_KEYS and STATUS_PUBLIC_URL (operator, Q-24). Confirm or change."
+    },
+    {
+      "id": "Q-109",
+      "status": "open",
+      "text": "Shift swaps (T-060 review): creating and accepting a swap needs schedules.manage (engineer of every environment). A viewer, or an engineer limited to some environments, can be in a rotation and be asked for a swap, but can never accept it, and cannot ask for one although the mobile M6 screen offers \"обмен сменой\". Should every person in a rotation be allowed to ask for and accept swaps of their own shifts, or should create refuse when the recipient cannot accept?"
     }
   ],
   "tasks": [
@@ -2442,7 +2447,7 @@
       "owns": [
         "apps/api/src/modules/oncall/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "API.md section",
         "both sides notified of a swap",
@@ -2455,9 +2460,9 @@
         "policies bump version on every update; the server simulate response carries recipients with the fallback marker if the web shows it (T-124)"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer a25f64d4cf22f13a1: CHANGES_REQUESTED - (1) newer-override-wins can break under concurrency because created_at = transaction start; (2) instants near 9999/1970 give 500; minors: swap override id vs worker, silent override truncation, test gaps; follow-ups T-275, Q-109",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:56:28.065Z"
     },
@@ -9430,6 +9435,37 @@
         "day boundaries follow the page time zone",
         "subscriber cap with a refusal",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-275",
+      "phase": 1,
+      "priority": "P2",
+      "title": "On-call storage follow-ups (found during the T-060 review): schedule_overrides.created_at defaults to clock_timestamp() so a later override under the schedule lock is strictly newer (migration); the worker reads the policy head FOR SHARE (or in one statement) so an incident copy never mixes version N with the steps of N+1; adminsInstead moves to core/oncall and both the API and the worker import it",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-060"
+      ],
+      "owns": [
+        "packages/database/migrations/**",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/escalation/resolver.ts",
+        "packages/core/src/oncall/**",
+        "apps/api/src/modules/oncall/rules.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration",
+        "worker policy copy test with a concurrent PATCH",
+        "one adminsInstead",
+        "api and worker tests green"
       ],
       "evidence": [],
       "review": null,

@@ -633,7 +633,7 @@
     {
       "id": "Q-116",
       "status": "open",
-      "text": "Android critical alerts policy (T-112): (1) Android 14+ grants USE_FULL_SCREEN_INTENT by default only to calling/alarm apps; Play needs a declaration and may refuse an on-call pager, so D1 may fall back to a heads-up until the user allows it - accept? (2) the critical channel sounds on the alarm stream (rings on a phone set to vibrate) - keep or use the notification stream? (3) Ack/Escalate/Snooze work from the lock screen without unlocking (as the D1 mockup shows) - keep? (4) after sign-out the device stays registered and still receives pages (no unregister endpoint) - keep for on-call reliability, or unregister on sign-out? (5) D2 mockup third button is Note, the contract has Snooze - which?"
+      "text": "Android critical alerts policy (T-112): (1) Android 14+ grants USE_FULL_SCREEN_INTENT by default only to calling/alarm apps; Play needs a declaration and may refuse an on-call pager, so D1 may fall back to a heads-up until the user allows it - accept? (2) the critical channel sounds on the alarm stream (rings on a phone set to vibrate) - keep or use the notification stream? (3) Ack/Escalate/Snooze work from the lock screen without unlocking (as the D1 mockup shows) - keep? (4) after sign-out the device stays registered and still receives pages (no unregister endpoint) - keep for on-call reliability, or unregister on sign-out? (5) D2 mockup third button is Note, the contract has Snooze - which? (6, from T-103 iOS) the same applies on iOS: actions run from the lock screen without unlocking, and pages keep arriving after sign-out until a DELETE /me/devices (or session-bound devices) exists. (7) The APNs environment (sandbox or production) of a device token is not in the registration request; the server cannot tell debug tokens from production ones - add a field or keep it per deployment?"
     }
   ],
   "tasks": [
@@ -3533,7 +3533,12 @@
       ],
       "owns": [
         "apps/ios/Notifications/**",
-        "apps/ios/LiveActivity/**"
+        "apps/ios/LiveActivity/**",
+        "apps/ios/project.yml",
+        "apps/ios/Core/Resources/Dozor.entitlements",
+        "apps/ios/Core/App/DozorApp.swift",
+        "apps/ios/Core/App/MainTabView.swift",
+        "apps/ios/Features/Profile/ProfileViews.swift"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -10774,6 +10779,34 @@
         "level present on pages with a token (test)",
         "contracts additive",
         "worker checks green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-313",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Live Activity with the app closed (found during T-103): APNs liveactivity pushes (push-to-start on iOS 17.2+ via pushToStartTokenUpdates, update and end) from the worker push sender; the app registers its push-to-start and activity tokens",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-103",
+        "T-304"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/push/**",
+        "apps/ios/LiveActivity/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a critical incident starts the Live Activity on a locked phone (qa on a device)",
+        "updates and end on ack/resolve",
+        "tokens never logged"
       ],
       "evidence": [],
       "review": null,

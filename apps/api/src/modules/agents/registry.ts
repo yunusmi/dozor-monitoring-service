@@ -4,23 +4,25 @@
 //
 // The registry also keeps the bytes of frames that wait to be handled in ALL sessions of the process (T-070 review 2 m3): one session
 // is bounded (session.ts, 8 MiB pause, 16 MiB hard cap), but a thousand agents replaying after an outage are not. Above the global
-// high-water mark a session stops reading once its own waiting frames reach the fair share (fairShare: the low mark divided among the
-// live sessions, at least 64 KiB) and reads again when its own queue has drained below half of it, or the total is below the low
-// mark. A session that joins or leaves while overloaded changes the share, so every live session is judged again at once (add,
-// remove, disconnect): those holding at least the new share pause, those below half of it read. A quiet agent (of any company)
-// holding less than the share is never paused, and a paused session always has queued work (its share is above zero), so it drains.
+// high-water mark (pauseBytes) a session stops reading once its own waiting frames reach the fair share, and reads again when its own
+// queue has drained below half of it, or the total is below the low mark (resumeBytes). A quiet agent (of any company) holding less
+// than the share is never paused, and a paused session always has queued work (the share is above zero), so it drains.
 //
-// The real bound (T-266). A pause stops reading, it does not take back what a session holds: a session that filled up under a larger
-// share keeps its bytes while the share shrinks around it. Per live count k the share is max(64 KiB, resumeBytes / k), and sessions
-// that joined one after another each fill under the share of their time, so the waiting bytes of the process stay below
+// The bound (T-266). The share is FIXED, not divided by the live count: share = max(64 KiB, resumeBytes / maxConnections). A share
+// that follows the live count does not bound anything, because a pause stops reading and does not take back what a session holds:
+// sessions joining one after another each fill under the share of their time and the sum is resumeBytes x (1 + ln N). With a fixed
+// share and at most maxConnections live sessions, the waiting bytes of the process stay below
 //
-//     pauseBytes + sum over k = 1..N of max(64 KiB, resumeBytes / k) + (N + 1) x frame
+//     pauseBytes + maxConnections x (share + frame) + frame        (frame: at most 512 KiB)
 //
-// N live sessions, frame at most 512 KiB (the frame that reaches the share, and the one that crossed the mark). The sum is about
-// resumeBytes x (1 + ln N) for sessions joining one by one, and at most 2 x resumeBytes when they join in a batch (300 agents fill to
-// resumeBytes / 300 each, 700 more join: resumeBytes + 700 x resumeBytes / 1000), so pauseBytes + 2 x resumeBytes + N x frame is the
-// usual worst case. Without a cap on N the frame term is not bounded: maxConnections (a connection above it is refused with 1013,
-// maxConnectionsForHeap: one 2 MiB per heap, so N x frame stays within a quarter of the heap) bounds it.
+// whatever the order of joins and leaves. maxConnectionsForHeap gives one connection per 8 MiB of heap, so share = 512 KiB = one
+// frame, and the bound is heap / 8 + heap / 8 + 512 KiB = heap / 4 + 512 KiB: 512 MiB + 512 KiB for a 2 GiB heap (256 connections),
+// 1 GiB + 512 KiB for 4 GiB (512 connections). A frame costs about two to three times its bytes once parsed and lives on the V8
+// heap while it is handled, so a quarter of the heap counted is the most the agents may hold; the rest is the process's own.
+// A connection above the cap is refused before the upgrade (gateway.ts, 503) or, in a race, terminated at start() (session.ts).
+// Not in the bound: a closed or replaced session keeps its queued frames counted until its in-flight store call returns, which
+// the database bounds (acquire 5 s, then the scope's statement/lock timeouts of 30 s, query_timeout 35 s); the rest of its queue is
+// skipped and released at once. Reconnect churn is limited by the address and agent limiters of the upgrade.
 //
 // And the budget of each agent over time (budget.ts), here and not in the session, so that a reconnect does not reset it.
 import { getHeapStatistics } from 'node:v8';
@@ -60,7 +62,7 @@ export const AGENT_CLOSE = Object.freeze({
   policy: 1008,
   /** The server could not store a result: the agent sends what was not acknowledged again after reconnecting. */
   serverError: 1011,
-  /** Beyond a hard cap of a connection (it did not respect the pause), or the process holds as many connections as it may: try again later. */
+  /** Beyond a hard cap of a connection (it did not respect the pause); shutdown. */
   tryLater: 1013,
   goingAway: 1001,
 });
@@ -84,19 +86,22 @@ export function limitsForHeap(heapLimit: number = getHeapStatistics().heap_size_
   return { pauseBytes: Math.floor(limit / 8), resumeBytes: Math.floor(limit / 16) };
 }
 
-/** One connection per this many bytes of heap: with frames of at most 512 KiB the waiting frames of all of them stay within a quarter of it. */
-const HEAP_BYTES_PER_CONNECTION = 2 * 1024 * 1024;
+/** One connection per this many bytes of heap: the fair share (low mark / cap) is then one maximum frame of 512 KiB at any heap size. */
+const HEAP_BYTES_PER_CONNECTION = 8 * 1024 * 1024;
 
-/** The connections one process holds at most, from its heap limit (1,024 for a 2 GiB heap, 2,048 for 4 GiB); the fallback when it cannot be read. */
+/** The connections one process holds at most, from its heap limit (256 for a 2 GiB heap, 512 for 4 GiB); the fallback when it cannot be read. */
 export function maxConnectionsForHeap(heapLimit: number = getHeapStatistics().heap_size_limit): number {
   const limit = Number.isFinite(heapLimit) && heapLimit >= 64 * 1024 * 1024 ? heapLimit : FALLBACK_HEAP_LIMIT;
-  return Math.floor(limit / HEAP_BYTES_PER_CONNECTION);
+  return Math.max(1, Math.floor(limit / HEAP_BYTES_PER_CONNECTION));
 }
 
 /** The smallest fair share: a few results of the agent, so a busy agent is never paused for every frame. */
 export const MIN_FAIR_SHARE_BYTES = 64 * 1024;
 
 /** Budgets kept for agents without a live connection at most; beyond it the full ones (nothing to remember) are forgotten. */
+/** Refusals because the process is full are logged as one count per this interval. */
+const REFUSAL_LOG_EVERY_MS = 60_000;
+
 const MAX_IDLE_BUDGETS = 10_000;
 
 export class AgentRegistry {
@@ -105,6 +110,8 @@ export class AgentRegistry {
   private stopped = false;
   private waitingBytes = 0;
   private overloadedNow = false;
+  private refusals = 0;
+  private lastRefusalLog = Number.NEGATIVE_INFINITY;
   private readonly budgets = new Map<string, AgentBudget>();
 
   constructor(
@@ -117,28 +124,35 @@ export class AgentRegistry {
     }
   }
 
+  /** Whether the process has no room for a connection of this agent (an agent that has one here replaces it, and does not count twice). */
+  full(agentId: string): boolean {
+    return this.live.size >= this.maxConnections && !this.live.has(agentId);
+  }
+
+  /** One refusal because the process is full; the count to log once per REFUSAL_LOG_EVERY_MS (as a total of the interval), else null. */
+  noteRefused(now: number): number | null {
+    this.refusals += 1;
+    if (now - this.lastRefusalLog < REFUSAL_LOG_EVERY_MS) return null;
+    this.lastRefusalLog = now;
+    const count = this.refusals;
+    this.refusals = 0;
+    return count;
+  }
+
   /**
-   * Registers the connection of an agent; an older one of the same agent is closed (it does not count twice). False when the process
-   * holds as many connections as it may and this agent has none: the caller closes with 1013 (try again later).
+   * Registers the connection of an agent; an older one of the same agent is closed. False when the process is full (`full`): the
+   * caller ends the connection.
    */
   add(agentId: string, connection: LiveConnection): boolean {
+    if (this.full(agentId)) return false;
     const old = this.live.get(agentId);
-    if (old === undefined && this.live.size >= this.maxConnections) return false;
     this.live.set(agentId, connection);
     if (old !== undefined && old !== connection) old.close(AGENT_CLOSE.replaced, 'replaced');
-    this.sharesChanged();
     return true;
   }
 
   remove(agentId: string, connection: LiveConnection): void {
-    if (this.live.get(agentId) !== connection) return;
-    this.live.delete(agentId);
-    this.sharesChanged();
-  }
-
-  /** The fair share depends on the live count: while overloaded every session is judged again against the new one. */
-  private sharesChanged(): void {
-    if (this.overloadedNow) for (const connection of [...this.live.values()]) connection.pressureChanged();
+    if (this.live.get(agentId) === connection) this.live.delete(agentId);
   }
 
   /** The budget of the agent over time, the same across its connections. */
@@ -171,9 +185,9 @@ export class AgentRegistry {
     return this.overloadedNow;
   }
 
-  /** Above the mark, a session pauses at this many waiting bytes: the low mark shared among the live sessions, at least 64 KiB. */
+  /** Above the mark, a session pauses at this many waiting bytes: the low mark shared among the connections the process may hold, at least 64 KiB. */
   get fairShare(): number {
-    return Math.max(MIN_FAIR_SHARE_BYTES, Math.floor(this.limits.resumeBytes / Math.max(1, this.live.size)));
+    return Math.max(MIN_FAIR_SHARE_BYTES, Math.floor(this.limits.resumeBytes / this.maxConnections));
   }
 
   /** Bytes of frames waiting in all sessions of the process (tests, metrics). */
@@ -204,7 +218,6 @@ export class AgentRegistry {
     if (connection === undefined) return;
     this.live.delete(agentId);
     connection.close(AGENT_CLOSE[reason], reason);
-    this.sharesChanged();
   }
 
   /** Runs `check` after `delayMs` (an offline judgement); not kept past stop(). */

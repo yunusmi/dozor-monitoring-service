@@ -9311,7 +9311,7 @@
         "apps/worker/src/notifier/core/fanout.ts",
         "apps/worker/src/notifier/core/fanout.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every built-in event has ru and en subject and text",
         "a recipient with users.locale=en gets English, others Russian",
@@ -9322,8 +9322,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T11:22:58.248Z"
     },
     {
       "id": "T-265",
@@ -9518,7 +9518,7 @@
         "apps/worker/src/notifier/status/**",
         "apps/api/src/modules/public/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "confirmed subscribers get updates",
         "unconfirmed never",
@@ -9530,8 +9530,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T11:22:57.487Z"
     },
     {
       "id": "T-272",

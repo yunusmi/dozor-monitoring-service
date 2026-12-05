@@ -9674,7 +9674,8 @@
         "the loser ends the session through the connection the request already holds (no second acquire while one is held)",
         "the 2-racer 30 s stall traced with pg_locks/pg_stat_activity and explained",
         "a test with more racers than the pool (e.g. 12 on pool 8, and the pool-1 loser) gives exactly one 200 and all others 401 token_invalid",
-        "optional: Retry-After on 503 unavailable and lock timeouts mapped to 503 consistently"
+        "optional: Retry-After on 503 unavailable and lock timeouts mapped to 503 consistently",
+        "from the T-231 review: the pool-1 test drops (or marks as a pin) its retry-after null assertion, and closes the tight pool even when startAuthApi throws"
       ],
       "evidence": [],
       "review": null,

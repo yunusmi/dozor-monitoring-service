@@ -1,0 +1,87 @@
+// The routes matrix (N?/G3), message templates (N5) and personal notification rules (X1). Routes and templates are company-wide
+// (`view`, `integrations.manage` admin, Q-54 provisional). Personal rules are those of the member of the request (`/me/...`, `view`
+// with minRole viewer, contracts me): each member reads and writes only their own rows.
+import { Controller, Inject } from '@nestjs/common';
+import { meNotificationRulesGet, meNotificationRulesPut } from '@dozor/contracts/me';
+import { routesGet, routesPut } from '@dozor/contracts/routes';
+import { templatesGet, templatesPut } from '@dozor/contracts/templates';
+import { ApiError, Ctx, type RequestContext, Route } from '../../app/index.ts';
+import { memberOf, tenantOf } from './access.ts';
+import { requestedRoutes, routesAnswer, routesDiff, templateToStore, userRulesAnswer, userRulesToStore } from './documents.ts';
+import type { AlertingStore } from './store.ts';
+import { ALERTING_STORE } from './tokens.ts';
+
+@Controller()
+export class DocumentsController {
+  constructor(@Inject(ALERTING_STORE) private readonly store: AlertingStore) {}
+
+  @Route(routesGet)
+  async getRoutes(@Ctx() ctx: RequestContext<typeof routesGet>): Promise<unknown> {
+    return routesAnswer(await this.store.listRoutes(tenantOf(ctx)));
+  }
+
+  /** Replaces the whole matrix: rows of channels of the company only; only the difference is written. */
+  @Route(routesPut)
+  async putRoutes(@Ctx() ctx: RequestContext<typeof routesPut>): Promise<unknown> {
+    const t = tenantOf(ctx);
+    const wanted = requestedRoutes(ctx.body.routes);
+    await this.store.lockCompany(t);
+    const known = await this.store.channelIdsAmong(
+      t,
+      wanted.map((r) => r.channelId),
+    );
+    const unknown = wanted.findIndex((r) => !known.has(r.channelId));
+    if (unknown !== -1) throw new ApiError('validation_failed', 'no such channel', { field: `body.routes.${String(unknown)}.channel_id` });
+    const stored = await this.store.listRoutes(t);
+    const { removed, added } = routesDiff(stored, wanted);
+    await this.store.deleteRoutes(t, removed);
+    await this.store.insertRoutes(t, added);
+    const before = routesAnswer(stored);
+    const after = routesAnswer(wanted);
+    await ctx.audit.record({ objectType: 'routes', objectId: null, before, after });
+    return after;
+  }
+
+  @Route(templatesGet)
+  async getTemplate(@Ctx() ctx: RequestContext<typeof templatesGet>): Promise<unknown> {
+    const { event, channel } = ctx.params;
+    const stored = await this.store.findTemplate(tenantOf(ctx), event, channel);
+    // No template: the worker sends its built-in text; the editor starts empty (`updated_at` null says "never saved").
+    return { event, channel, body: stored?.body ?? '', updated_at: stored === null ? null : stored.updatedAt.toISOString() };
+  }
+
+  /** Saved as normaliseTemplate gives it (CRLF and CR become LF) and only when core can render it (validateTemplate). */
+  @Route(templatesPut)
+  async putTemplate(@Ctx() ctx: RequestContext<typeof templatesPut>): Promise<unknown> {
+    const t = tenantOf(ctx);
+    const { event, channel } = ctx.params;
+    const body = templateToStore(channel, ctx.body.body);
+    await this.store.lockCompany(t);
+    const before = await this.store.findTemplate(t, event, channel);
+    const saved = await this.store.upsertTemplate(t, event, channel, body);
+    const key = `${event}/${channel}`;
+    await ctx.audit.record({ objectType: 'message_template', objectId: null, before: before === null ? null : { key, body: before.body }, after: { key, body: saved.body } });
+    return { event, channel, body: saved.body, updated_at: saved.updatedAt.toISOString() };
+  }
+
+  @Route(meNotificationRulesGet)
+  async getPersonal(@Ctx() ctx: RequestContext<typeof meNotificationRulesGet>): Promise<unknown> {
+    const member = memberOf(ctx);
+    return userRulesAnswer(await this.store.listUserRules(tenantOf(ctx), member.userId));
+  }
+
+  /** Replaces the rules of the member of the request, checked with core and the limits of Q-52 (documents.ts PERSONAL_LIMITS). */
+  @Route(meNotificationRulesPut)
+  async putPersonal(@Ctx() ctx: RequestContext<typeof meNotificationRulesPut>): Promise<unknown> {
+    const t = tenantOf(ctx);
+    const member = memberOf(ctx);
+    const rules = userRulesToStore(ctx.body.rules);
+    // One writer of the rules of a company at a time (store.ts): a repeated PUT of the same person cannot meet a half-replaced set.
+    await this.store.lockCompany(t);
+    const before = userRulesAnswer(await this.store.listUserRules(t, member.userId));
+    await this.store.replaceUserRules(t, member.userId, rules);
+    const after = userRulesAnswer(await this.store.listUserRules(t, member.userId));
+    await ctx.audit.record({ objectType: 'user_rules', objectId: member.userId, before, after });
+    return after;
+  }
+}

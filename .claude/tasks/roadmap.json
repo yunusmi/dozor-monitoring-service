@@ -624,6 +624,16 @@
       "id": "Q-114",
       "status": "open",
       "text": "Telegram shared bot and chat ownership (T-053 review I4): nothing proves a chat_id belongs to the company, so once channels can be saved, company A could point the shared Dozor bot at company B group or at any person who started the bot and post its own template text (links). Proposal: before a shared-bot channel is saved, the bot must be in the chat and a one-time code is confirmed from inside it (like T-302 for people). Agree, or another rule?"
+    },
+    {
+      "id": "Q-115",
+      "status": "open",
+      "text": "New dependency for Android push (T-112): com.google.firebase:firebase-messaging (via firebase-bom) plus the google-services plugin and google-services.json. Without it the app cannot receive FCM pushes; the alerts package is built behind an interface and needs only a 6-line service once approved. Approve? (iOS needs no new dependency.)"
+    },
+    {
+      "id": "Q-116",
+      "status": "open",
+      "text": "Android critical alerts policy (T-112): (1) Android 14+ grants USE_FULL_SCREEN_INTENT by default only to calling/alarm apps; Play needs a declaration and may refuse an on-call pager, so D1 may fall back to a heads-up until the user allows it - accept? (2) the critical channel sounds on the alarm stream (rings on a phone set to vibrate) - keep or use the notification stream? (3) Ack/Escalate/Snooze work from the lock screen without unlocking (as the D1 mockup shows) - keep? (4) after sign-out the device stays registered and still receives pages (no unregister endpoint) - keep for on-call reliability, or unregister on sign-out? (5) D2 mockup third button is Note, the contract has Snooze - which?"
     }
   ],
   "tasks": [
@@ -3657,7 +3667,15 @@
         "T-054"
       ],
       "owns": [
-        "apps/android/app/src/main/java/dev/dozor/alerts/**"
+        "apps/android/app/src/main/java/dev/dozor/alerts/**",
+        "apps/android/app/src/test/java/dev/dozor/alerts/**",
+        "apps/android/app/src/main/AndroidManifest.xml",
+        "apps/android/app/src/main/res/values/strings.xml",
+        "apps/android/app/src/main/res/values-en/strings.xml",
+        "apps/android/app/src/main/java/dev/dozor/AppContainer.kt",
+        "apps/android/app/src/main/java/dev/dozor/DozorApplication.kt",
+        "apps/android/app/src/main/java/dev/dozor/MainActivity.kt",
+        "apps/android/app/src/main/java/dev/dozor/profile/ProfileScreen.kt"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

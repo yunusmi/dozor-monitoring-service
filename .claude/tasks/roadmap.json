@@ -8264,7 +8264,8 @@
         "the API passes expect_level to manualEscalate",
         "already_applied answers 200 with nothing sent",
         "web and mobile fakes listed for follow-up",
-        "from T-233: Incident carries a manual flag (or kind) so the web can tell a manual incident apart"
+        "from T-233: Incident carries a manual flag (or kind) so the web can tell a manual incident apart",
+        "from T-237: Incident carries has_postmortem so the web needs no extra GET per incident page"
       ],
       "evidence": [],
       "review": null,
@@ -8368,7 +8369,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the escalation level shows from data.index",
         "no dead postmortem link",

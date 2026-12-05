@@ -35,6 +35,14 @@ vi.mock('./amqp/broker.ts', () => ({
     }
   },
 }));
+vi.mock('./jobs/agent-consumer.ts', () => ({
+  AgentResultConsumer: class {
+    stop(graceMs: number): Promise<void> {
+      h.state.calls.push(`agentResults.stop:${graceMs}`);
+      return Promise.resolve();
+    }
+  },
+}));
 vi.mock('./schedule/scheduler.ts', () => ({ Scheduler: h.producer('scheduler') }));
 vi.mock('./incidents/sweep.ts', () => ({ RoundSweeper: h.producer('sweeper') }));
 vi.mock('./checks/heartbeat/sweep.ts', () => ({ HeartbeatSweep: h.producer('heartbeat') }));
@@ -124,7 +132,7 @@ describe('worker close(): producers', () => {
     release();
     await closing;
     expect(h.state.calls.slice(0, 6).sort()).toEqual([...PRODUCERS].sort());
-    expect(h.state.calls.slice(6)).toEqual(['consumer.stop', 'runner.close', 'mailer.close', 'broker.close', 'system.close', 'app.close']);
+    expect(h.state.calls.slice(6)).toEqual(['agentResults.stop:10', 'consumer.stop', 'runner.close', 'mailer.close', 'broker.close', 'system.close', 'app.close']);
   });
 
   it('logs each failure under its own event and rethrows the first one', async () => {
@@ -150,6 +158,29 @@ describe('worker close(): producers', () => {
   });
 });
 
+describe('worker close(): the consumer of agent results (T-215)', () => {
+  it('is stopped once, in the consumers step with the grace: after the producers, with the delivery consumer, before the runner and the broker', async () => {
+    const worker = await startWorker(config, deps(logger()));
+    await worker.close(7_000);
+    await worker.close(7_000);
+    expect(h.state.calls.filter((call) => call.startsWith('agentResults.stop'))).toEqual(['agentResults.stop:7000']);
+    const at = (call: string): number => h.state.calls.indexOf(call);
+    for (const producer of PRODUCERS) expect(at(producer)).toBeLessThan(at('agentResults.stop:7000'));
+    expect(at('agentResults.stop:7000')).toBeLessThan(at('runner.close'));
+    expect(at('consumer.stop')).toBeLessThan(at('runner.close'));
+    expect(at('agentResults.stop:7000')).toBeLessThan(at('broker.close'));
+  });
+
+  it('is part of the running worker, and both consumers are stopped in the same step, right after the producers', async () => {
+    const worker = await startWorker(config, deps(logger()));
+    expect(worker.agentResults).toBeDefined();
+    const closing = worker.close(10);
+    await closing;
+    const consumers = h.state.calls.slice(6, 8).sort();
+    expect(consumers).toEqual(['agentResults.stop:10', 'consumer.stop']);
+  });
+});
+
 describe('startWorker: a failed start', () => {
   it('a broker.close that fails still closes the mailer, the runner and the databases, and the start error is thrown', async () => {
     h.state.brokerStart = new Error('no broker');
@@ -157,6 +188,13 @@ describe('startWorker: a failed start', () => {
     const log = logger();
     await expect(startWorker(config, deps(log))).rejects.toThrow('no broker');
     expect(log.errors).toContain('worker.broker_close_failed');
-    expect(h.state.calls).toEqual(['broker.close', 'mailer.close', 'runner.close', 'system.close', 'app.close']);
+    expect(h.state.calls).toEqual(['agentResults.stop:0', 'broker.close', 'mailer.close', 'runner.close', 'system.close', 'app.close']);
+  });
+
+  it('the consumer of agent results is stopped exactly once, before the broker closes (T-215)', async () => {
+    h.state.brokerStart = new Error('no broker');
+    await expect(startWorker(config, deps(logger()))).rejects.toThrow('no broker');
+    expect(h.state.calls.filter((call) => call.startsWith('agentResults.stop'))).toEqual(['agentResults.stop:0']);
+    expect(h.state.calls.indexOf('agentResults.stop:0')).toBeLessThan(h.state.calls.indexOf('broker.close'));
   });
 });

@@ -20,7 +20,8 @@ import { acceptThrottleKey } from './accept.controller.ts';
 import { addressKey, DEFAULT_INVITE_MAIL_LIMITS, InviteCooldown } from './invite-limits.ts';
 import { inviteLink, type InviteLetter, renderInviteMail, UnconfiguredInviteDelivery } from './invite-delivery.ts';
 import { Secret } from '@dozor/crypto/redact';
-import { apiModule } from './module.ts';
+import { apiModule, orgsProviders, SHIPPED_PREVIEW_EMAIL } from './module.ts';
+import { maskEmail, type PreviewEmail } from './preview.ts';
 import { FALLBACK_SLUG, randomSlug, randomSuffix, RANDOM_ATTEMPTS, SLUG_ATTEMPTS, withFreeSlug } from './slug.ts';
 
 describe('routes', () => {
@@ -40,6 +41,7 @@ describe('routes', () => {
       'orgs.invites.resend': { action: 'members.manage', newOrg: false },
       'orgs.invites.revoke': { action: 'members.manage', newOrg: false },
       'invites.accept': { action: null, newOrg: false },
+      'invites.preview': { action: null, newOrg: false },
     });
     // T-144: no route names an action of its own any more, the descriptor carries it.
     expect(routes.filter((route) => route.routeAction !== undefined).map((route) => route.endpoint.id)).toEqual([]);
@@ -317,5 +319,101 @@ describe('the key of refused acceptances', () => {
     expect(acceptThrottleKey(request('2001:db8:1:2::1', '127.0.0.1'))).toBe(acceptThrottleKey(request('2001:db8:1:2:ffff:ffff:ffff:fffe', '127.0.0.1')));
     expect(acceptThrottleKey(request('2001:db8:1:2::1', '127.0.0.1'))).not.toBe(acceptThrottleKey(request('2001:db8:1:3::1', '127.0.0.1')));
     expect(acceptThrottleKey(request('::ffff:192.0.2.1', '127.0.0.1'))).toBe('invite-accept:192.0.2.1');
+  });
+});
+
+describe('the invite preview (T-250)', () => {
+  it('a masked address keeps the first character and the domain; nothing that is not an address is shown', () => {
+    expect(maskEmail('anna@example.com')).toBe('a***@example.com');
+    expect(maskEmail('Ёлка@пример.рф')).toBe('Ё***@пример.рф');
+    // A character outside the BMP is one character, not half of a surrogate pair.
+    expect(maskEmail('😀x@example.com')).toBe('😀***@example.com');
+    expect(maskEmail('"a@b"@example.com')).toBe('"***@example.com');
+    expect(maskEmail('a@example.com')).toBe('a***@example.com');
+    for (const odd of ['', 'no-at', '@example.com']) expect(maskEmail(odd)).toBe('***');
+    expect(maskEmail('anna.smith@example.com')).not.toContain('nna');
+  });
+
+  it('the address mode is given explicitly; anything but full or masked refuses to start', () => {
+    expect(SHIPPED_PREVIEW_EMAIL).toBe('full');
+    for (const mode of ['full', 'masked'] as const) expect(orgsProviders({ previewEmail: mode })).toContainEqual(expect.objectContaining({ useValue: mode }));
+    for (const bad of ['partial', '', undefined]) {
+      expect(() => orgsProviders({ previewEmail: bad as PreviewEmail })).toThrow(/previewEmail/);
+    }
+  });
+
+  describe('HTTP without a database', () => {
+    let app: INestApplication;
+    let base = '';
+    const touched: string[] = [];
+    const lines: string[] = [];
+    const refuse = (name: string) => (): Promise<never> => {
+      touched.push(name);
+      return Promise.reject(new Error('no database'));
+    };
+    const database = { models: {}, tenant: refuse('tenant'), user: refuse('user'), lookup: refuse('lookup'), close: () => Promise.resolve() } as unknown as ApiDatabase;
+
+    beforeAll(async () => {
+      app = await createApi({
+        database,
+        keyring: parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`),
+        logger: createLogger((_level, line) => void lines.push(line)),
+        modules: [apiModule],
+        limits: { address: { limit: 1000, windowMs: 60_000 }, caller: { limit: 1000, windowMs: 60_000 } },
+      });
+      await app.listen(0, '127.0.0.1');
+      base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
+    });
+    afterAll(async () => {
+      await app.close();
+    });
+
+    const preview = (token: string) => fetch(`${base}/api/v1/invites/${encodeURIComponent(token)}`);
+    const accept = (token: string) =>
+      fetch(`${base}/api/v1/invites/${encodeURIComponent(token)}/accept`, { method: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }, body: '{}' });
+
+    it('cross-site previews and acceptances are refused (403) before the counter: they lock nobody out', async () => {
+      for (const headers of [{ 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' }, { origin: 'https://evil.example' }]) {
+        for (let i = 0; i < 6; i += 1) {
+          const response = await fetch(`${base}/api/v1/invites/junk`, { headers });
+          expect(response.status).toBe(403);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(((await response.json()) as { error: { code: string } }).error.code).toBe('forbidden');
+          const accepted = await fetch(`${base}/api/v1/invites/junk/accept`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{}' });
+          expect(accepted.status).toBe(403);
+        }
+      }
+      expect(touched).toEqual([]);
+      // Not counted: the next test reaches its lock only at its own fifth refused try.
+    });
+
+    it('a token that is not an invite token: token_invalid, not cached, before any database work; preview and accept share one budget', async () => {
+      const tokens = ['nope', 'dz_at_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'dz_inv_short'];
+      const bodies: string[] = [];
+      for (const token of tokens) {
+        const response = await preview(token);
+        expect(response.status).toBe(401);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        bodies.push(await response.text());
+      }
+      expect(new Set(bodies).size).toBe(1);
+      expect(JSON.parse(bodies[0] ?? '')).toEqual({ error: { code: 'token_invalid', message: 'the invite is not valid' } });
+      // The answer of accept to the same token is the same body: one answer for an unusable link on both routes.
+      expect(await (await accept('nope')).text()).toBe(bodies[0]);
+      expect(touched).toEqual([]);
+      // 3 refused previews + 1 refused acceptance + 1 more preview: the fifth locks the address for BOTH routes.
+      expect((await preview('nope')).status).toBe(401);
+      const lockedPreview = await preview('nope');
+      expect(lockedPreview.status).toBe(429);
+      expect(Number(lockedPreview.headers.get('retry-after'))).toBeGreaterThan(0);
+      expect(lockedPreview.headers.get('cache-control')).toBe('no-store');
+      expect(((await lockedPreview.json()) as { error: { code: string } }).error.code).toBe('rate_limited');
+      expect((await accept('nope')).status).toBe(429);
+      expect(touched).toEqual([]);
+    });
+
+    it('no token in the logs', () => {
+      expect(lines.join('\n')).not.toMatch(/dz_inv_|dz_at_a|nope/);
+    });
   });
 });

@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../../app/logger.ts';
 import { INTERIM_AGENT_PARAMS } from './params.ts';
 import { AgentCommands } from './commands.ts';
-import { AGENT_CLOSE, AgentRegistry, limitsForHeap } from './registry.ts';
+import { defineAgentGateway } from './gateway.ts';
+import { AGENT_CLOSE, AgentRegistry, limitsForHeap, maxConnectionsForHeap } from './registry.ts';
 import { BYTE_BURST, FRAME_BURST, MAX_PAUSE_MS } from './budget.ts';
 import {
   AgentSession,
@@ -434,7 +435,7 @@ describe('the backlog of the process (T-070 review 2 m3, T-218 review 1)', () =>
 
   it('many noisy agents of one company cannot stall a quiet agent of another: only sessions at their fair share pause, and each reads again once its own queue drained below half of it; silence counts meanwhile', async () => {
     vi.useFakeTimers();
-    const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB });
+    const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB }, 5);
     const releases = new Map<string, (() => void)[]>();
     const noisy = [1, 2, 3, 4].map((n) => {
       const agent = noisyAgent(n);
@@ -481,9 +482,9 @@ describe('the backlog of the process (T-070 review 2 m3, T-218 review 1)', () =>
     for (const one of noisy) expect(one.socket.terminated).toBe(true);
   });
 
-  it('under sustained overload of 50 noisy agents over a slow store, the process stays below mark + sessions x (share + one frame), through many pause and resume cycles', async () => {
+  it('under sustained overload of 50 noisy agents over a slow store, the process stays below pauseBytes + cap x (share + frame) + frame, through many pause and resume cycles', async () => {
     vi.useFakeTimers();
-    const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB });
+    const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB }, 50);
     const waiting: (() => void)[] = [];
     const slow = fakeStore([], { writeResult: () => new Promise<WriteOutcome>((resolve) => waiting.push(() => resolve('written'))) });
     const sessions = Array.from({ length: 50 }, (_, n) =>
@@ -492,7 +493,7 @@ describe('the backlog of the process (T-070 review 2 m3, T-218 review 1)', () =>
     await vi.advanceTimersByTimeAsync(0);
     // results of about 20 KiB: the budget (10.7 MiB burst per agent) is never the reason of a pause here
     const frame = Buffer.from(JSON.stringify({ type: 'result', check_id: CHECK, env_id: ENV, ok: false, latency_ms: 1, error: 'x', payload: { pad: Array.from({ length: 2 }, () => 'q'.repeat(10_000)) } }));
-    const bound = (): number => registry.limits.pauseBytes + sessions.length * (registry.fairShare + frame.length);
+    const bound = (): number => registry.limits.pauseBytes + registry.maxConnections * (registry.fairShare + frame.length) + frame.length;
     let highest = 0;
     let overloadedSteps = 0;
     for (let step = 0; step < 400; step += 1) {
@@ -543,6 +544,204 @@ describe('the backlog of the process (T-070 review 2 m3, T-218 review 1)', () =>
     expect(busy.session.isPaused).toBe(false);
     expect(busy.socket.resumes).toBe(1);
     expect(late.socket.pauses).toBe(0);
+  });
+
+  it('sessions that join during an overload, one after another: the share is fixed, so the bytes stay within pauseBytes + cap x (share + frame) + frame at every step; a quiet joiner is never paused (T-266)', async () => {
+    vi.useFakeTimers();
+    const CAP = 20;
+    const registry = new AgentRegistry({ pauseBytes: 8 * MIB, resumeBytes: 4 * MIB }, CAP);
+    const slow = fakeStore([], { writeResult: () => new Promise<WriteOutcome>(() => undefined) });
+    const frame = Buffer.from(JSON.stringify({ type: 'result', check_id: CHECK, env_id: ENV, ok: false, latency_ms: 1, error: 'x', payload: { pad: ['q'.repeat(10_000), 'q'.repeat(10_000)] } }));
+    const agentOf = (n: number) => ({ agentId: `0190a5b0-0000-7000-8000-${String(400 + n).padStart(12, '0')}`, orgId: NOISY_ORG });
+    const sessions: ReturnType<typeof start>[] = [];
+    const share = registry.fairShare;
+    expect(share).toBe(Math.floor((4 * MIB) / CAP));
+    const bound = registry.limits.pauseBytes + CAP * (share + frame.length) + frame.length;
+    let highest = 0;
+    const send = (one: ReturnType<typeof start>): void => {
+      one.socket.emit('message', frame, false);
+      highest = Math.max(highest, registry.backlogBytes);
+      expect(registry.backlogBytes).toBeLessThanOrEqual(bound);
+    };
+    for (let n = 1; n <= 3; n += 1) sessions.push(start(slow, Date.now, registry, [], [], agentOf(n)));
+    await vi.advanceTimersByTimeAsync(0);
+    for (let guard = 0; !registry.overloaded && guard < 10_000; guard += 1) for (const one of sessions) if (!registry.overloaded) send(one);
+    expect(registry.overloaded).toBe(true);
+    const checkShares = (): void => {
+      for (const one of sessions) {
+        if (one.session.backlogBytes >= share) expect(one.session.isPaused).toBe(true);
+        if (one.session.backlogBytes < share / 2) expect(one.session.isPaused).toBe(false);
+      }
+    };
+    checkShares();
+    for (let n = 4; n <= CAP; n += 1) {
+      const joiner = start(slow, Date.now, registry, [], [], agentOf(n));
+      sessions.push(joiner);
+      // a joiner holds nothing: it reads, however many others hold their share; the share did not move
+      expect(joiner.session.isPaused).toBe(false);
+      expect(joiner.socket.pauses).toBe(0);
+      expect(registry.fairShare).toBe(share);
+      for (const one of sessions) {
+        while (!one.session.isPaused) send(one);
+        expect(one.socket.closedWith).toBeNull();
+      }
+      checkShares();
+    }
+    expect(registry.size).toBe(CAP);
+    expect(highest).toBeGreaterThan(registry.limits.pauseBytes);
+    // every session holds its share or a little more, and a paused session always has queued work: it drains, no deadlock
+    for (const one of sessions) {
+      expect(one.session.isPaused).toBe(true);
+      expect(one.session.backlogBytes).toBeGreaterThanOrEqual(share);
+    }
+    // one more connection is not accepted, so the bound is the bound of the process
+    expect(registry.full(agentOf(CAP + 1).agentId)).toBe(true);
+  });
+
+  it('the process holds at most maxConnections: one more is terminated at start() before anything is stored, none is accepted until one leaves; a reconnect of a connected agent replaces its connection (T-266)', async () => {
+    const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB }, 3);
+    const connected: string[] = [];
+    const store = fakeStore([], { connected: (agent) => (connected.push(agent.agentId), Promise.resolve({ wasOffline: false, closed: 0 })) });
+    const agentOf = (n: number) => ({ agentId: `0190a5b0-0000-7000-8000-${String(500 + n).padStart(12, '0')}`, orgId: NOISY_ORG });
+    const taken = [1, 2, 3].map((n) => start(store, Date.now, registry, [], [], agentOf(n)));
+    expect(registry.size).toBe(3);
+    const refusedLogged: string[] = [];
+    const fourth = start(store, Date.now, registry, [], refusedLogged, agentOf(4));
+    // terminated, not closed: no close handshake, the first burst of the agent is not read
+    expect(fourth.socket.terminated).toBe(true);
+    expect(fourth.socket.closedWith).toBeNull();
+    expect(registry.size).toBe(3);
+    expect(registry.has(agentOf(4).agentId)).toBe(false);
+    expect(refusedLogged.join('')).toContain('agents.connections_refused');
+    fourth.socket.emit('message', resultFrame(1), false);
+    await fourth.session.idle();
+    await Promise.all(taken.map((one) => one.session.idle()));
+    expect(connected).not.toContain(agentOf(4).agentId);
+    expect(fourth.session.backlogBytes).toBe(0);
+    expect(registry.backlogBytes).toBe(0);
+    const fifth = start(store, Date.now, registry, [], [], agentOf(5));
+    expect(fifth.socket.terminated).toBe(true);
+    // an agent that has a connection here may reconnect: the old one is replaced, the count stays
+    const again = start(store, Date.now, registry, [], [], agentOf(2));
+    expect(again.socket.terminated).toBe(false);
+    expect(taken[1]?.socket.closedWith).toBe(AGENT_CLOSE.replaced);
+    expect(registry.size).toBe(3);
+    // one leaves: exactly one more is accepted
+    taken[0]?.socket.close(1000);
+    expect(registry.size).toBe(2);
+    const sixth = start(store, Date.now, registry, [], [], agentOf(6));
+    expect(sixth.socket.terminated).toBe(false);
+    expect(registry.size).toBe(3);
+    const seventh = start(store, Date.now, registry, [], [], agentOf(7));
+    expect(seventh.socket.terminated).toBe(true);
+  });
+
+  it('refusals because the process is full are logged as one count per 60 s', () => {
+    const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB }, 1);
+    expect(registry.noteRefused(1_000_000)).toBe(1);
+    for (let i = 0; i < 5; i += 1) expect(registry.noteRefused(1_000_000 + 10_000 + i)).toBeNull();
+    expect(registry.noteRefused(1_000_000 + 59_999)).toBeNull();
+    expect(registry.noteRefused(1_000_000 + 60_000)).toBe(7);
+    expect(registry.noteRefused(1_000_000 + 60_001)).toBeNull();
+    expect(registry.noteRefused(1_000_000 + 120_000)).toBe(2);
+    // through the sessions: many refused, one line
+    const logged: string[] = [];
+    const full = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB }, 1);
+    start(fakeStore([]), Date.now, full, [], logged, AGENT);
+    for (const agent of [OTHER, THIRD]) start(fakeStore([]), Date.now, full, [], logged, agent);
+    expect(logged.filter((line) => line.includes('agents.connections_refused'))).toHaveLength(1);
+  });
+
+  it('disconnect() while overloaded: the session leaves and is closed (resumed first), the others stay as they are; its queued bytes stay counted until its in-flight store call returns, then are released', async () => {
+    vi.useFakeTimers();
+    const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB }, 5);
+    const inflight = new Map<string, () => void>();
+    const store = (id: string) => fakeStore([], { writeResult: () => new Promise<WriteOutcome>((resolve) => inflight.set(id, () => resolve('written'))) });
+    const agents = [1, 2, 3].map((n) => ({ agentId: `0190a5b0-0000-7000-8000-${String(600 + n).padStart(12, '0')}`, orgId: NOISY_ORG }));
+    const sessions = agents.map((agent) => start(store(agent.agentId), Date.now, registry, [], [], agent));
+    await vi.advanceTimersByTimeAsync(0);
+    const big = bigFrame();
+    for (let guard = 0; !registry.overloaded && guard < 100; guard += 1) for (const one of sessions) if (!one.session.isPaused) one.socket.emit('message', big, false);
+    expect(registry.overloaded).toBe(true);
+    const [gone, ...rest] = sessions;
+    expect(gone?.session.isPaused).toBe(true);
+    const held = gone?.session.backlogBytes ?? 0;
+    const total = registry.backlogBytes;
+    registry.disconnect(agents[0]?.agentId ?? '', 'removed');
+    expect(registry.size).toBe(2);
+    expect(gone?.socket.calls.slice(-3)).toEqual(['pause', 'resume', `close ${AGENT_CLOSE.removed}`]);
+    expect(rest.every((one) => one.socket.closedWith === null)).toBe(true);
+    // still counted: the in-flight write of the closed session has not returned
+    expect(registry.backlogBytes).toBe(total);
+    inflight.get(agents[0]?.agentId ?? '')?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registry.backlogBytes).toBe(total - held);
+    expect(registry.overloaded).toBe(true);
+    // a seat is free again
+    expect(registry.full('0190a5b0-0000-7000-8000-000000000999')).toBe(false);
+  });
+
+  it('a full process answers the upgrade with 503 after the token is checked: no socket, nothing stored; an agent that is connected here may reconnect; the refusals are one log line (T-266)', async () => {
+    const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB }, 2);
+    const held = start(fakeStore([]), Date.now, registry, [], [], AGENT);
+    start(fakeStore([]), Date.now, registry, [], [], OTHER);
+    const calls: string[] = [];
+    const logged: string[] = [];
+    const principals = new Map([
+      ['Bearer connected', AGENT],
+      ['Bearer newcomer', THIRD],
+    ]);
+    const store = {
+      authenticate: (header: string | undefined) => {
+        calls.push(`authenticate ${header ?? ''}`);
+        return Promise.resolve(principals.get(header ?? '') ?? null);
+      },
+    };
+    const limiter = { hit: () => null };
+    const Gateway = defineAgentGateway();
+    Reflect.construct(Gateway, [
+      store,
+      registry,
+      INTERIM_AGENT_PARAMS,
+      () => undefined,
+      { address: limiter, caller: limiter },
+      createLogger((_level, line) => logged.push(line)),
+      () => new Date(),
+      { httpAdapter: { getInstance: () => undefined } },
+    ]);
+    const options: unknown = Reflect.getMetadata('websockets:gateway_options', Gateway);
+    const verifyClient: unknown = typeof options === 'object' && options !== null ? Reflect.get(options, 'verifyClient') : undefined;
+    if (typeof verifyClient !== 'function') throw new Error('the gateway has no verifyClient');
+    const verdict = (authorization: string): Promise<unknown[]> =>
+      new Promise((resolve) => {
+        Reflect.apply(verifyClient, undefined, [{ req: { headers: { authorization }, socket: { remoteAddress: '10.0.0.9' } } }, (...args: unknown[]) => resolve(args)]);
+      });
+    expect(await verdict('Bearer newcomer')).toEqual([false, 503]);
+    expect(await verdict('Bearer newcomer')).toEqual([false, 503]);
+    expect(await verdict('Bearer unknown')).toEqual([false, 401]);
+    // an agent that has a connection here is let through (it replaces it)
+    expect(await verdict('Bearer connected')).toEqual([true]);
+    expect(registry.size).toBe(2);
+    expect(held.socket.closedWith).toBeNull();
+    expect(calls).toHaveLength(4);
+    expect(logged.filter((line) => line.includes('agents.connections_refused'))).toHaveLength(1);
+  });
+
+  it('the cap follows the heap limit (one connection per 8 MiB: the share is one 512 KiB frame, the bound a quarter of the heap), with a fallback; an explicit cap is a positive integer', () => {
+    for (const heap of [2 * 1024 * MIB, 4 * 1024 * MIB]) {
+      const limits = limitsForHeap(heap);
+      const registry = new AgentRegistry(limits, maxConnectionsForHeap(heap));
+      expect(registry.fairShare).toBe(512 * 1024);
+      expect(limits.pauseBytes + registry.maxConnections * (registry.fairShare + 512 * 1024) + 512 * 1024).toBe(heap / 4 + 512 * 1024);
+    }
+    expect(maxConnectionsForHeap(2 * 1024 * MIB)).toBe(256);
+    expect(maxConnectionsForHeap(4 * 1024 * MIB)).toBe(512);
+    expect(maxConnectionsForHeap(Number.NaN)).toBe(256);
+    expect(maxConnectionsForHeap(0)).toBe(256);
+    expect(new AgentRegistry().maxConnections).toBe(maxConnectionsForHeap());
+    for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: MIB }, bad)).toThrow(RangeError);
+    }
   });
 
   it('the marks follow the heap limit (1/8 and 1/16), with a fallback; an explicit pair is checked: 0 < resume < pause, finite', () => {

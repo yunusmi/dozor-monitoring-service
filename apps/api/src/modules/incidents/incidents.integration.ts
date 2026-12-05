@@ -31,7 +31,24 @@ class HeaderAuthenticator implements Authenticator {
   }
 }
 
-@Module({ providers: [HeaderAuthenticator], exports: [HeaderAuthenticator] })
+/**
+ * The one-time token of a push or Telegram action has no authenticator yet (T-239). This test authenticator produces the principal the
+ * pipeline already knows (`action_token`: this person in this company), so the incident routes are tested with it as they stand.
+ */
+const ACTION_HEADER = 'x-test-action-user';
+let actionOrg = '';
+
+@Injectable()
+class ActionAuthenticator implements Authenticator {
+  readonly kind = 'action_token' as const;
+  authenticate(request: AuthRequest): Promise<Principal | null> {
+    const user = request.headers[ACTION_HEADER];
+    if (typeof user !== 'string') return Promise.resolve(null);
+    return Promise.resolve({ kind: 'action_token', orgId: actionOrg, userId: user });
+  }
+}
+
+@Module({ providers: [HeaderAuthenticator, ActionAuthenticator], exports: [HeaderAuthenticator, ActionAuthenticator] })
 class AuthModule {}
 
 interface Answer {
@@ -64,10 +81,14 @@ let a: Company;
 let devEnv: string;
 let serviceId: string;
 
-async function call(path: string, options: { method?: string; body?: unknown; user?: Person; key?: string; token?: string } = {}): Promise<Answer> {
+async function call(path: string, options: { method?: string; body?: unknown; user?: Person; key?: string; token?: string; action?: Person } = {}): Promise<Answer> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> =
-    options.token === undefined ? { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId } : { authorization: `Bearer ${options.token}` };
+    options.action !== undefined
+      ? { [ACTION_HEADER]: options.action.userId }
+      : options.token === undefined
+        ? { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId }
+        : { authorization: `Bearer ${options.token}` };
   if (method !== 'GET') headers['idempotency-key'] = options.key ?? randomUUID();
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(`${base}/api/v1${path}`, { method, headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }) });
@@ -164,8 +185,8 @@ async function waitForLockWait(): Promise<void> {
   }
 }
 
-async function createToken(by: Person, scopes: string[]): Promise<{ id: string; token: string }> {
-  const answer = await call(`/orgs/${a.orgId}/api-tokens`, { method: 'POST', user: by, body: { name: 'CI', scopes, env_scope: null, expires_at: null } });
+async function createToken(by: Person, scopes: string[], envScope: string[] | null = null): Promise<{ id: string; token: string }> {
+  const answer = await call(`/orgs/${a.orgId}/api-tokens`, { method: 'POST', user: by, body: { name: 'CI', scopes, env_scope: envScope, expires_at: null } });
   expect(answer.status, JSON.stringify(answer.body)).toBe(201);
   return { id: String(answer.body['id']), token: String(answer.body['token']) };
 }
@@ -185,6 +206,7 @@ beforeAll(async () => {
   viewer = await createPerson(db);
   orphan = await createPerson(db);
   a = await createCompany(db, owner);
+  actionOrg = a.orgId;
   const gone = uuidv7();
   devEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
     await models.Environment.create({ orgId, id: gone, name: 'Gone', key: 'gone', oncallEnabled: false }, { transaction });
@@ -199,7 +221,7 @@ beforeAll(async () => {
     database: db,
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
-    modules: [services, ws, tokens, incidents, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }],
+    modules: [services, ws, tokens, incidents, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator, ActionAuthenticator] }],
   });
   await app.listen(0, '127.0.0.1');
   base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
@@ -454,5 +476,337 @@ describe('ack against the escalation timer (T-051 "Timers are rows")', () => {
       expect(await stateOf(id)).toMatchObject({ status: 'acknowledged', escalateAt: null });
       expect((await outbox(id)).length).toBeLessThanOrEqual(1);
     }
+  });
+});
+
+// ---- T-233 ------------------------------------------------------------------------------------------------------------------
+
+const create = (body: Record<string, unknown>, options: { user?: Person; key?: string; token?: string; action?: Person } = {}) =>
+  call('/incidents', { method: 'POST', body: { env_id: a.envId, service_id: serviceId, severity: 'critical', title: 'Checkout down', ...body }, ...options });
+
+const rowOf = async (id: string) => {
+  const [row] = await q(
+    `SELECT number, kind, root_check_id, root_service_id, opened_round_at, policy_id, started_at, escalate_at, last_step_at, last_notified_at,
+            last_alert_at, maintenance, grouped_into, escalation_waits, status, escalation_policy_snapshot FROM incidents WHERE id = $1`,
+    [id],
+  );
+  if (row === undefined) throw new Error('no incident');
+  return row;
+};
+const time = (value: unknown): number | null => (value instanceof Date ? value.getTime() : null);
+const eventRows = async (id: string) => q('SELECT type, actor_id, data FROM incident_events WHERE incident_id = $1 ORDER BY at, type', [id]);
+const auditOf = (id: string) =>
+  db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findAll({ where: { objectType: 'incident', objectId: id }, attributes: ['action', 'diff', 'actorId'], transaction }));
+
+describe('POST /incidents: a manual opening is an opening of the engine (T-233)', () => {
+  it('number max + 1, the admins copy, opened and notified, one step-0 message, audited without the title; replayed by its key', async () => {
+    const [before] = await q('SELECT coalesce(max(number), 0) AS n FROM incidents WHERE org_id = $1', [a.orgId]);
+    const key = randomUUID();
+    const made = await create({}, { key });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const id = String(made.body['id']);
+    expect(made.body).toMatchObject({ number: Number(before?.['n']) + 1, env_id: a.envId, root_service_id: serviceId, root_check_id: null, severity: 'critical', status: 'triggered', title: 'Checkout down', escalated: false, policy_id: null, acked_by: null });
+    const row = await rowOf(id);
+    expect(row).toMatchObject({ kind: 'check', root_check_id: null, opened_round_at: null, maintenance: false, grouped_into: null, escalation_waits: null });
+    // No policy bound: the admins copy (one level, delay 0): nothing further to escalate, as the engine.
+    expect(row['escalation_policy_snapshot']).toMatchObject({ policyId: 'admins', version: 1, levels: [{ delayMin: 0, targets: [{ type: 'user', userId: owner.userId }] }] });
+    expect(row['escalate_at']).toBeNull();
+    expect(time(row['last_step_at'])).toBe(time(row['started_at']));
+    expect(time(row['last_notified_at'])).toBe(time(row['started_at']));
+    const events = await eventRows(id);
+    expect(events.map((e) => e['type'])).toEqual(['notified', 'opened']);
+    expect(events.find((e) => e['type'] === 'opened')).toMatchObject({ actor_id: owner.userId, data: { manual: true, serviceId, severity: 'critical', maintenance: false } });
+    expect(events.find((e) => e['type'] === 'notified')).toMatchObject({ actor_id: null, data: { reason: 'opened' } });
+    expect(await outbox(id)).toEqual([{ v: 1, source: 'incident', incidentId: id, envId: a.envId, severity: 'critical', reason: 'opened', audience: 'step0' }]);
+    const audit = await auditOf(id);
+    expect(audit.map((r) => r.action)).toEqual(['incidents.create']);
+    expect(JSON.stringify(audit.map((r) => r.diff))).not.toContain('Checkout down');
+    const replay = await create({}, { key });
+    expect(replay).toEqual(made);
+    expect(await q('SELECT id FROM incidents WHERE title = $1 AND number = $2', ['Checkout down', made.body['number']])).toHaveLength(1);
+    expect(await outbox(id)).toHaveLength(1);
+    // It is listed and shown like every incident.
+    const detail = await call(`/incidents/${id}`);
+    expect(detail.status).toBe(200);
+    expect((detail.body['events'] as unknown[]).length).toBe(2);
+  });
+
+  it('copies the bound policy (Q-56) and arms the timer with the wait after step 0; a binding by check kind never binds it', async () => {
+    const policyId = uuidv7();
+    const kindPolicy = uuidv7();
+    await q('INSERT INTO escalation_policies (org_id, id, name, repeat_times, repeat_pause_min, version) VALUES ($1, $2, $3, 0, 15, 1), ($1, $4, $5, 0, 15, 1)', [a.orgId, policyId, 'Shop', kindPolicy, 'HTTP']);
+    await q('INSERT INTO policy_steps (org_id, id, policy_id, position, delay_min, targets) VALUES ($1, $2, $3, 0, 5, $4), ($1, $5, $3, 1, 0, $6)', [
+      a.orgId,
+      uuidv7(),
+      policyId,
+      JSON.stringify([{ type: 'user', id: owner.userId }]),
+      uuidv7(),
+      JSON.stringify([{ type: 'user', id: devOnly.userId }]),
+    ]);
+    const bindings = [uuidv7(), uuidv7()];
+    await q("INSERT INTO policy_bindings (org_id, id, policy_id, service_id) VALUES ($1, $2, $3, $4)", [a.orgId, bindings[0], policyId, serviceId]);
+    await q("INSERT INTO policy_bindings (org_id, id, policy_id, service_id, check_kind) VALUES ($1, $2, $3, $4, 'http')", [a.orgId, bindings[1], kindPolicy, serviceId]);
+    try {
+      const made = await create({});
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect(made.body['policy_id']).toBe(policyId);
+      const row = await rowOf(String(made.body['id']));
+      expect(row['escalation_policy_snapshot']).toMatchObject({ policyId, version: 1, repeatPauseMin: 15 });
+      expect(time(row['escalate_at'])).toBe((time(row['started_at']) ?? 0) + 5 * MIN);
+      expect(made.body['escalate_at']).toBe(new Date((time(row['started_at']) ?? 0) + 5 * MIN).toISOString());
+      // Without a service no binding by service applies: the admins copy.
+      const alone = await create({ service_id: null });
+      expect(alone.status, JSON.stringify(alone.body)).toBe(201);
+      expect(alone.body).toMatchObject({ root_service_id: null, policy_id: null, escalate_at: null });
+    } finally {
+      await q('DELETE FROM policy_bindings WHERE org_id = $1 AND id = ANY ($2::uuid[])', [a.orgId, bindings]);
+    }
+  });
+
+  it('openings at once take distinct consecutive numbers (company row lock), also with an engine-style insert between them', async () => {
+    const answers = await Promise.all(Array.from({ length: 6 }, (_, i) => create({ title: `parallel ${i}` })));
+    for (const answer of answers) expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+    const numbers = answers.map((x) => Number(x.body['number'])).sort((x, y) => x - y);
+    const first = numbers[0] ?? 0;
+    expect(numbers).toEqual(Array.from({ length: 6 }, (_, i) => first + i));
+    const engine = await newIncident();
+    const next = await create({});
+    expect(Number(next.body['number'])).toBe(Number((await rowOf(engine))['number']) + 1);
+  });
+
+  it('an environment archived while the opening waits for the company lock: 409 invalid_state, nothing written (review of T-233)', async () => {
+    const envId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Environment.create({ orgId, name: 'Race', key: `race-${Date.now()}`, oncallEnabled: false }, { transaction })).id);
+    const held = gate();
+    const locked = gate();
+    // The archive of an environment (environments.controller remove): the company row FOR NO KEY UPDATE first; archived_at is set
+    // only after the opening is already waiting for that row, then committed.
+    const archiving = db
+      .tenant(a.orgId, async ({ query }) => {
+        await query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [a.orgId]);
+        locked.open();
+        await held.wait;
+        await query('UPDATE environments SET archived_at = now() WHERE org_id = $1 AND id = $2', [a.orgId, envId]);
+        return 'archived';
+      })
+      .catch((error: unknown) => (error instanceof Error ? error.name : 'failed'));
+    await locked.wait;
+    const opening = create({ env_id: envId, service_id: null });
+    await waitForLockWait();
+    held.open();
+    // The archive must win: an opening that waits for the company row holds nothing the archive needs.
+    expect(await archiving).toBe('archived');
+    const answer = await opening;
+    expect([answer.status, answer.body.error?.code]).toEqual([409, 'invalid_state']);
+    expect(await q('SELECT id FROM incidents WHERE org_id = $1 AND env_id = $2', [a.orgId, envId])).toEqual([]);
+    expect((await q("SELECT payload FROM outbox WHERE kind = 'notify'")).filter((r) => (r['payload'] as Record<string, unknown>)['envId'] === envId)).toEqual([]);
+  });
+
+  it('isolation: only an environment the caller may change, of the service, live; refusals write nothing', async () => {
+    const count = async () => Number((await q('SELECT count(*)::int AS n FROM incidents WHERE org_id = $1', [a.orgId]))[0]?.['n']);
+    const before = await count();
+    const scoped = await create({}, { user: devOnly });
+    expect([scoped.status, scoped.body.error?.code, scoped.body.error?.field]).toEqual([403, 'env_scope_denied', 'body.env_id']);
+    const viewerTry = await create({}, { user: viewer });
+    expect([viewerTry.status, viewerTry.body.error?.code]).toEqual([403, 'forbidden']);
+    expect((await create({}, { user: orphan })).body.error?.code).toBe('env_scope_denied');
+    const missing = await create({ service_id: uuidv7() });
+    expect([missing.status, missing.body.error?.code, missing.body.error?.field]).toEqual([404, 'not_found', 'body.service_id']);
+    const noEnv = await create({ env_id: uuidv7() });
+    expect([noEnv.status, noEnv.body.error?.code]).toEqual([400, 'validation_failed']);
+    const other = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Environment.create({ orgId, name: 'Stage', key: `stage-${Date.now()}`, oncallEnabled: false }, { transaction })).id);
+    const outside = await create({ env_id: other });
+    expect([outside.status, outside.body.error?.code, outside.body.error?.field]).toEqual([400, 'validation_failed', 'body.env_id']);
+    const [archived] = await q("SELECT id FROM environments WHERE org_id = $1 AND key = 'gone'", [a.orgId]);
+    const gone = await create({ env_id: archived?.['id'], service_id: null });
+    expect([gone.status, gone.body.error?.code]).toEqual([409, 'invalid_state']);
+    expect(await count()).toBe(before);
+    // A limited member opens one in its environment, also without a service.
+    const dev = await create({ env_id: devEnv }, { user: devOnly });
+    expect(dev.status, JSON.stringify(dev.body)).toBe(201);
+    expect((await create({ env_id: devEnv, service_id: null }, { user: devOnly })).status).toBe(201);
+    // A service that lives only outside the caller's environments is answered as one that does not exist, never env_scope_denied.
+    const prodOnly = await call('/services', { method: 'POST', body: { name: `prod-only-${Date.now()}`, type: 'http', envs: [{ env_id: a.envId, base_url: 'https://p.example.com', enabled: true }] } });
+    expect(prodOnly.status, JSON.stringify(prodOnly.body)).toBe(201);
+    const hidden = await create({ env_id: devEnv, service_id: prodOnly.body['id'] }, { user: devOnly });
+    expect([hidden.status, hidden.body.error?.code, hidden.body.error?.field]).toEqual([404, 'not_found', 'body.service_id']);
+    expect((await eventRows(String(dev.body['id']))).find((e) => e['type'] === 'opened')?.['actor_id']).toBe(devOnly.userId);
+  });
+});
+
+describe('API tokens and action tokens on the incident routes (T-233)', () => {
+  it('a write token opens, resolves, escalates and writes notes; the events name the token (Q-100); a read token only reads', async () => {
+    const creator = await createPerson(db);
+    await addMember(db, a, creator, 'admin');
+    const write = await createToken(creator, ['incidents:read', 'incidents:write']);
+    const read = await createToken(creator, ['incidents:read']);
+    const made = await create({}, { token: write.token });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const id = String(made.body['id']);
+    expect((await eventRows(id)).find((e) => e['type'] === 'opened')?.['actor_id']).toBe(write.id);
+    expect((await auditOf(id)).map((r) => r.actorId)).toEqual([write.id]);
+    const note = await call(`/incidents/${id}/notes`, { method: 'POST', body: { text: 'from CI' }, token: write.token });
+    expect([note.status, note.body['actor_id']]).toEqual([201, write.id]);
+    const esc = await call(`/incidents/${await newIncident()}/escalate`, { method: 'POST', token: write.token });
+    expect(esc.status, JSON.stringify(esc.body)).toBe(200);
+    const resolved = await call(`/incidents/${id}/resolve`, { method: 'POST', token: write.token });
+    expect([resolved.status, resolved.body['status']]).toEqual([200, 'resolved']);
+    expect((await eventRows(id)).find((e) => e['type'] === 'resolved')?.['actor_id']).toBe(write.id);
+    // A read token reads, and every change is refused by its scope.
+    expect((await call('/incidents', { token: read.token })).status).toBe(200);
+    expect((await call(`/incidents/${id}`, { token: read.token })).status).toBe(200);
+    const target = await newIncident();
+    for (const [path, body] of [[`/incidents/${target}/ack`, { source: 'web' }], [`/incidents/${target}/resolve`, undefined], [`/incidents/${target}/escalate`, undefined], [`/incidents/${target}/notes`, { text: 'x' }], ['/incidents', { env_id: a.envId, service_id: null, severity: 'warning', title: 'x' }]] as const) {
+      const refused = await call(path, { method: 'POST', token: read.token, ...(body === undefined ? {} : { body }) });
+      expect([path, refused.status, refused.body.error?.code]).toEqual([path, 403, 'insufficient_scope']);
+    }
+    expect(await stateOf(target)).toMatchObject({ status: 'triggered', level: 0 });
+  });
+
+  it('a token limited to an environment sees and changes only it, and opens incidents only there', async () => {
+    const creator = await createPerson(db);
+    await addMember(db, a, creator, 'admin');
+    const limited = await createToken(creator, ['incidents:read', 'incidents:write'], [devEnv]);
+    const prod = await newIncident();
+    const dev = await newIncident({ env: devEnv });
+    expect((await call(`/incidents/${prod}/ack`, { method: 'POST', body: { source: 'web' }, token: limited.token })).status).toBe(404);
+    expect((await call(`/incidents/${prod}`, { token: limited.token })).status).toBe(404);
+    const acked = await call(`/incidents/${dev}/ack`, { method: 'POST', body: { source: 'web' }, token: limited.token });
+    expect([acked.status, acked.body['acked_by']]).toEqual([200, creator.userId]);
+    const listed = await call('/incidents?limit=200', { token: limited.token });
+    expect((listed.body['items'] as { env_id: string }[]).every((i) => i.env_id === devEnv)).toBe(true);
+    expect((await create({}, { token: limited.token })).body.error?.code).toBe('env_scope_denied');
+    expect((await create({ env_id: devEnv }, { token: limited.token })).status).toBe(201);
+  });
+
+  it('an action token (the person of a push or Telegram action) acks and escalates as that person, within its environments; nothing else', async () => {
+    const dev = await newIncident({ env: devEnv });
+    const acked = await call(`/incidents/${dev}/ack`, { method: 'POST', body: { source: 'ios' }, action: devOnly });
+    expect(acked.status, JSON.stringify(acked.body)).toBe(200);
+    expect(acked.body).toMatchObject({ status: 'acknowledged', acked_by: devOnly.userId });
+    const other = await newIncident({ env: devEnv });
+    const esc = await call(`/incidents/${other}/escalate`, { method: 'POST', action: devOnly });
+    expect(esc.status, JSON.stringify(esc.body)).toBe(200);
+    expect((await eventRows(other)).find((e) => e['type'] === 'escalated')?.['actor_id']).toBe(devOnly.userId);
+    // Outside its environments: as if it did not exist. A viewer's action token changes nothing.
+    expect((await call(`/incidents/${await newIncident()}/ack`, { method: 'POST', body: { source: 'ios' }, action: devOnly })).status).toBe(404);
+    expect((await call(`/incidents/${await newIncident()}/ack`, { method: 'POST', body: { source: 'ios' }, action: viewer })).body.error?.code).toBe('forbidden');
+    // Routes without the action way refuse it as unauthenticated: resolve, notes, create, reading.
+    const third = await newIncident({ env: devEnv });
+    for (const answer of [
+      await call(`/incidents/${third}/resolve`, { method: 'POST', action: devOnly }),
+      await call(`/incidents/${third}/notes`, { method: 'POST', body: { text: 'x' }, action: devOnly }),
+      await create({ env_id: devEnv }, { action: devOnly }),
+      await call(`/incidents/${third}`, { action: devOnly }),
+    ]) {
+      expect(answer.status).toBe(401);
+    }
+    expect(await stateOf(third)).toMatchObject({ status: 'triggered' });
+  });
+});
+
+describe('resolving a root incident: its absorbed incidents are released, not resolved (T-233)', () => {
+  /** An incident absorbed into `root` (Q-31 absorb_own), as the engine leaves it. */
+  async function absorbed(root: string, o: { told?: boolean; maintenance?: boolean; status?: string; env?: string } = {}): Promise<string> {
+    const id = uuidv7();
+    const told = o.told ?? true;
+    await q(
+      `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, status, title, started_at,
+         escalate_at, last_step_at, last_notified_at, escalation_waits, maintenance, grouped_into, escalation_policy_snapshot, opened_round_at, resolved_at)
+       VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'check', $3, $4, $5, 'critical', $6, 'child', $7,
+         $8, $9, $9, $10, $11, $12, $13::jsonb, $7, $14)`,
+      [
+        a.orgId,
+        id,
+        o.env ?? a.envId,
+        uuidv7(),
+        serviceId,
+        o.status ?? 'triggered',
+        new Date(T),
+        o.maintenance === true ? null : new Date(T + MIN),
+        told ? new Date(T) : null,
+        o.maintenance === true ? null : 'grouped',
+        o.maintenance === true,
+        root,
+        JSON.stringify(COPY),
+        o.status === 'resolved' ? new Date(T + MIN) : null,
+      ],
+    );
+    return id;
+  }
+
+  it('told ones speak again, one never told gets its step 0 now, a labelled or resolved one is left; children are not resolved', async () => {
+    const root = await newIncident();
+    const told = await absorbed(root);
+    const never = await absorbed(root, { told: false });
+    const labelled = await absorbed(root, { told: false, maintenance: true });
+    const closed = await absorbed(root, { status: 'resolved' });
+    // A row the engine never writes: absorbed across environments. It must stay untouched.
+    const elsewhere = await absorbed(root, { env: devEnv });
+    const resolved = await call(`/incidents/${root}/resolve`, { method: 'POST' });
+    expect(resolved.status, JSON.stringify(resolved.body)).toBe(200);
+    expect(resolved.body['status']).toBe('resolved');
+    expect(await rowOf(told)).toMatchObject({ status: 'triggered', grouped_into: null, escalation_waits: null });
+    expect(time((await rowOf(told))['escalate_at'])).toBe(T + MIN);
+    expect((await eventRows(told)).map((e) => [e['type'], e['data']])).toEqual([['note', { kind: 'released', rootIncidentId: root }]]);
+    expect(await outbox(told)).toEqual([]);
+    const freed = await rowOf(never);
+    expect(freed).toMatchObject({ status: 'triggered', grouped_into: null, escalation_waits: null });
+    const at = time(freed['last_step_at']) ?? 0;
+    expect(time(freed['last_notified_at'])).toBe(at);
+    // The wait after step 0 of its own copy (5 min).
+    expect(time(freed['escalate_at'])).toBe(at + 5 * MIN);
+    expect(await outbox(never)).toEqual([{ v: 1, source: 'incident', incidentId: never, envId: a.envId, severity: 'critical', reason: 'first_notice', audience: 'step0' }]);
+    expect(await rowOf(labelled)).toMatchObject({ grouped_into: root, maintenance: true });
+    expect(await rowOf(closed)).toMatchObject({ grouped_into: root, status: 'resolved' });
+    expect(await rowOf(elsewhere)).toMatchObject({ grouped_into: root, status: 'triggered', escalation_waits: 'grouped' });
+    expect(await eventRows(elsewhere)).toEqual([]);
+    expect(await auditOf(elsewhere)).toEqual([]);
+    expect((await auditOf(told)).map((r) => r.action)).toEqual(['incidents.resolve']);
+    // A repeat resolves nothing and releases nothing more.
+    expect((await call(`/incidents/${root}/resolve`, { method: 'POST' })).status).toBe(200);
+    expect(await eventRows(told)).toHaveLength(1);
+  });
+
+  it('one muted by a maintenance window over its service stays absorbed on a root resolve (core: a muted incident is not released)', async () => {
+    const root = await newIncident();
+    const child = await absorbed(root);
+    const windowId = uuidv7();
+    await q(
+      `INSERT INTO maintenance_windows (org_id, id, title, starts_at, ends_at, service_ids, message, suppress_alerts)
+       VALUES ($1, $2, 'Upgrade', now() - interval '1 minute', now() + interval '1 hour', $3, '', true)`,
+      [a.orgId, windowId, [serviceId]],
+    );
+    try {
+      const answer = await call(`/incidents/${root}/resolve`, { method: 'POST' });
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+      expect(await rowOf(root)).toMatchObject({ status: 'resolved' });
+      expect(await rowOf(child)).toMatchObject({ grouped_into: root, status: 'triggered', escalation_waits: 'grouped' });
+      expect(await eventRows(child)).toEqual([]);
+      expect(await outbox(child)).toEqual([]);
+    } finally {
+      await q('DELETE FROM maintenance_windows WHERE org_id = $1 AND id = $2', [a.orgId, windowId]);
+    }
+  });
+
+  it('lock order: the root, then its absorbed incidents; a held child makes the resolve wait, it then commits both', async () => {
+    const root = await newIncident();
+    const child = await absorbed(root);
+    const held = gate();
+    const locked = gate();
+    const holding = db.tenant(a.orgId, async ({ query }) => {
+      await query('SELECT id FROM incidents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [a.orgId, child]);
+      locked.open();
+      await held.wait;
+    });
+    await locked.wait;
+    const resolving = call(`/incidents/${root}/resolve`, { method: 'POST' });
+    await waitForLockWait();
+    expect((await rowOf(root))['status']).toBe('triggered');
+    held.open();
+    await holding;
+    const answer = await resolving;
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(await rowOf(root)).toMatchObject({ status: 'resolved' });
+    expect(await rowOf(child)).toMatchObject({ grouped_into: null, status: 'triggered' });
   });
 });

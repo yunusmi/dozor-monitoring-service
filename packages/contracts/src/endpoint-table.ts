@@ -35,6 +35,7 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "orgs.invites.resend POST /api/v1/orgs/{org}/invites/{id}/resend auth=S+B resp=200:application/json role=admin action=members.manage flags=IRA pc874ce39q-b- r6bab33db",
   "orgs.invites.revoke DELETE /api/v1/orgs/{org}/invites/{id} auth=S+B resp=204:application/json role=admin action=members.manage flags=--A pc874ce39q-b- r-",
   "invites.accept POST /api/v1/invites/{token}/accept auth=P resp=200:application/json role=- action=- flags=I-A p3d9c9a61q-b1b1bcf79 raabe547f",
+  "invites.preview GET /api/v1/invites/{token} auth=P resp=200:application/json role=- action=- flags=--- p3d9c9a61q-b- rb5bc3969",
   "orgs.apiTokens.list GET /api/v1/orgs/{org}/api-tokens auth=S+B resp=200:application/json role=admin action=tokens.manage flags=--- p056c48d9q-b- r2505dc43",
   "orgs.apiTokens.create POST /api/v1/orgs/{org}/api-tokens auth=S+B resp=201:application/json role=admin action=tokens.manage flags=I-A p056c48d9q-b5e8ec448 r8655747f",
   "orgs.apiTokens.revoke DELETE /api/v1/orgs/{org}/api-tokens/{id} auth=S+B resp=204:application/json role=admin action=tokens.manage flags=--A pc874ce39q-b- r-",

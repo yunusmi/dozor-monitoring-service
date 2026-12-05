@@ -9017,7 +9017,7 @@
       "owns": [
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "company A's invite does not 429 company B's invite to the same address within the cooldown, and the 429 does not reveal another company's invite",
         "a looser per-address cap across companies (interim number, recorded under Q-104)",
@@ -9030,8 +9030,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T02:17:46.467Z"
     },
     {
       "id": "T-259",
@@ -9652,7 +9652,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the A5 page sets a no-referrer policy (meta or host header documented)",
         "inviter shown when present",
@@ -9663,8 +9663,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T02:17:47.231Z"
     },
     {
       "id": "T-281",
@@ -9801,7 +9801,7 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "unknown outcome then 409 test: the name field is editable again",
         "unknown createService then edit does not create a second service (test)",
@@ -9813,8 +9813,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T02:17:47.862Z"
     },
     {
       "id": "T-286",

@@ -38,6 +38,11 @@ export const ApnsPayload = z.object({
 
 export const FcmDataMessage = z.object({
   data: PushData.extend({
+    /** The four incident fields are absent in a page without an incident (round_invalid): `severity`, `event` and the alert text remain. */
+    incident_id: PushData.shape.incident_id.optional(),
+    number: PushData.shape.number.optional(),
+    title: PushData.shape.title.optional(),
+    env_id: PushData.shape.env_id.optional(),
     channel: z.literal(ANDROID_CRITICAL_CHANNEL).optional(),
     /** The event of the message (incident_opened, recovery, ...). */
     event: z.string().max(32).optional(),

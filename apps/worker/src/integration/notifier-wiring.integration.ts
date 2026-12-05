@@ -310,7 +310,7 @@ async function pushDelivery(): Promise<Company> {
     await query(
       `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, status, title, started_at,
          escalate_at, escalation_level, escalation_policy_snapshot, opened_round_at)
-       VALUES ($1, $2, 1, 'check', $3, $4, $5, 'critical', 'triggered', 'gateway down', now(), now() + interval '5 minutes', 0, '{}'::jsonb, now())`,
+       VALUES ($1, $2, 1, 'check', $3, $4, $5, 'critical', 'triggered', 'gateway down', now(), NULL, 0, '{}'::jsonb, now())`,
       [c.orgId, incidentId, c.envId, uuidv7(), c.serviceId],
     );
     const payload = {

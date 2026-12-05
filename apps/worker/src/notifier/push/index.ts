@@ -32,13 +32,13 @@ export interface PushChannel {
  */
 export function logPushStart(config: PushConfig, logger: Logger): void {
   if (pushEnabled(config)) logger.info('notifier.push', pushStartFields(config));
-  else logger.warn('notifier.push_off', { ...pushStartFields(config), reason: 'no push credentials: push deliveries wait for an instance that has them, then expire' });
+  else logger.warn('notifier.push_off', { ...pushStartFields(config), reason: 'no push credentials: push deliveries are cancelled at once (push_off)' });
 }
 
 /**
- * The sender of this instance, or null when no provider is configured (push deliveries then wait for another instance, no attempt
- * counted). Instances may differ in their providers: a sender without the provider of any device of a member retries the row
- * (sender.ts), so an instance that has it can take the next attempt.
+ * The sender of this instance, or null when no provider is configured (worker.ts then cancels push deliveries at once, push_off).
+ * INTERIM (Q-17/Q-24): all instances of one deployment share the provider configuration. An instance with one provider only retries
+ * the row of a member whose devices all belong to the other (sender.ts), bounded by the attempts and the expiry.
  */
 export function createPushChannel(config: PushConfig, deps: PushDeps): PushChannel | null {
   if (!pushEnabled(config)) return null;

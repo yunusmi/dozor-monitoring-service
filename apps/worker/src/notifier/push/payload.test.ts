@@ -161,4 +161,13 @@ describe('against the contracts of the mobile apps (T-304: action_token, categor
     expect(ApnsPayload.safeParse(invalid).success).toBe(true);
     expect(invalid).not.toHaveProperty('dozor');
   });
+
+  it('a round_invalid page validates for FCM too: no incident fields, no token', () => {
+    const invalid = content({ event: 'round_invalid', incident: null, actionToken: null });
+    const { data } = fcmMessage(invalid);
+    expect(Object.keys(data).sort()).toEqual(['alert_body', 'alert_title', 'event', 'severity']);
+    expect(FcmDataMessage.safeParse({ data }).success).toBe(true);
+    // an incident push still needs its incident fields on the APNs side
+    expect(ApnsPayload.safeParse({ aps: { alert: { title: 't', body: 'b' }, 'interruption-level': 'active' }, dozor: { severity: 'critical' } }).success).toBe(false);
+  });
 });

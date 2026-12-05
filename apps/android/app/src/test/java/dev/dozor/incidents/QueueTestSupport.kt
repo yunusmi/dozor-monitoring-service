@@ -29,7 +29,8 @@ fun action(
     text: String? = null,
     minutes: Int? = null,
     attempts: Int = 0,
-) = QueuedAction(key, incident, kind, minutes, text, at, attempts)
+    expectLevel: Int? = null,
+) = QueuedAction(key, incident, kind, minutes, text, at, attempts, expectLevel)
 
 /** Enqueues in the queue's current session (the usual case); a closed queue gets a generation that matches nothing. */
 suspend fun dev.dozor.incidents.queue.OfflineQueue.add(a: QueuedAction) = enqueue(a, session() ?: -1L)

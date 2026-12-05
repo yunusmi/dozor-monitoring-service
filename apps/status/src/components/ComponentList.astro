@@ -1,0 +1,48 @@
+---
+// C1 components: name and state on one line (state text neutral-300 when healthy, accent ramp on a problem), the 90-day bar row
+// (28px, 2px gaps; kit classes of packages/ui uptime-bars), and "90 дней назад · uptime · сегодня" below.
+// The bar row is one image for assistive technology (its label counts the bad days); every bar has a hover title.
+import { t, type Locale } from '../i18n';
+import type { ComponentView } from '../lib/page-model';
+
+interface Props {
+  locale: Locale;
+  components: readonly ComponentView[] | null;
+}
+
+const { locale, components } = Astro.props;
+const BAR_CLASS = { up: 'dz-bar', degraded: 'dz-bar dz-bar-degraded', down: 'dz-bar dz-bar-down', maintenance: 'dz-bar sp-bar-maintenance', none: 'dz-bar dz-bar-none' } as const;
+---
+
+<section class="sp-components" aria-labelledby="components-title">
+  <h2 id="components-title" class="dz-sr-only">{t(locale, 'components.title')}</h2>
+  {components === null && <p class="sp-note" role="status">{t(locale, 'components.error')}</p>}
+  {components !== null && components.length === 0 && <p class="sp-note">{t(locale, 'components.empty')}</p>}
+  {
+    components !== null && components.length > 0 && (
+      <ul class="sp-component-list" aria-label={t(locale, 'a11y.components')}>
+        {components.map((component) => (
+          <li class="sp-component" data-component-state={component.state}>
+            <div class="sp-component-head">
+              <h3 class="sp-component-name">{component.name}</h3>
+              <span class:list={['sp-component-state', `sp-tone-${component.tone}`]}>{component.stateLabel}</span>
+            </div>
+            <div class="dz-bars dz-bars-cue sp-bars" role="img" aria-label={component.summary}>
+              {component.bars.map((bar) => (
+                <span class={BAR_CLASS[bar.kind]} title={bar.label} data-day={bar.date} data-kind={bar.kind} />
+              ))}
+            </div>
+            <div class="sp-bars-legend">
+              <span>{t(locale, 'bars.start')}</span>
+              <span>
+                <span class="dz-sr-only">{t(locale, 'bars.uptimeLabel')} </span>
+                {component.uptime}
+              </span>
+              <span>{t(locale, 'bars.end')}</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    )
+  }
+</section>

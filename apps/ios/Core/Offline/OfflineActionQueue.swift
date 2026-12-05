@@ -19,9 +19,11 @@ struct QueuedAction: Encodable, Equatable, Identifiable, Sendable {
     let createdAt: Date
     /// Failed sends so far (retryable failures only). At `OfflineActionQueue.maxAttempts` the action is dropped with a notice.
     var attempts: Int = 0
+    /// For an escalation: the `escalation_level` the user saw, sent as `expect_level` so a replay cannot page one level more.
+    var expectLevel: Int? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, incidentID, noteText, createdAt, attempts
+        case id, kind, incidentID, noteText, createdAt, attempts, expectLevel
     }
 }
 
@@ -35,7 +37,8 @@ extension QueuedAction: Decodable {
             incidentID: try c.decode(String.self, forKey: .incidentID),
             noteText: try c.decodeIfPresent(String.self, forKey: .noteText),
             createdAt: try c.decode(Date.self, forKey: .createdAt),
-            attempts: try c.decodeIfPresent(Int.self, forKey: .attempts) ?? 0
+            attempts: try c.decodeIfPresent(Int.self, forKey: .attempts) ?? 0,
+            expectLevel: try c.decodeIfPresent(Int.self, forKey: .expectLevel)
         )
     }
 }
@@ -201,7 +204,7 @@ actor OfflineActionQueue {
     /// are the same action. Notes and escalations are never merged: two identical notes are two notes, a manual escalation
     /// can be repeated (Q-40).
     @discardableResult
-    func enqueue(kind: QueuedActionKind, incidentID: String, noteText: String? = nil, key: String? = nil, now: Date = Date()) throws -> QueuedAction {
+    func enqueue(kind: QueuedActionKind, incidentID: String, noteText: String? = nil, key: String? = nil, expectLevel: Int? = nil, now: Date = Date()) throws -> QueuedAction {
         guard !isClosed else { throw OfflineQueueError.closed }
         var text: String? = nil
         if kind == .note {
@@ -217,7 +220,7 @@ actor OfflineActionQueue {
             return existing
         }
         guard actions.count < capacity else { throw OfflineQueueError.full }
-        let action: QueuedAction = QueuedAction(id: key ?? UUID().uuidString, kind: kind, incidentID: incidentID, noteText: text, createdAt: now)
+        let action: QueuedAction = QueuedAction(id: key ?? UUID().uuidString, kind: kind, incidentID: incidentID, noteText: text, createdAt: now, expectLevel: kind == .escalate ? expectLevel : nil)
         actions.append(action)
         store.save(actions)
         return action
@@ -296,7 +299,7 @@ extension DozorSource {
         case .ack:
             _ = try await ackIncident(id: action.incidentID, source: .ios, idempotencyKey: action.id)
         case .escalate:
-            _ = try await escalateIncident(id: action.incidentID, idempotencyKey: action.id)
+            _ = try await escalateIncident(id: action.incidentID, expectLevel: action.expectLevel, idempotencyKey: action.id)
         case .resolve:
             _ = try await resolveIncident(id: action.incidentID, idempotencyKey: action.id)
         case .note:

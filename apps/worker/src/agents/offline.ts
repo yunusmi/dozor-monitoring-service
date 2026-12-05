@@ -15,23 +15,15 @@ import {
   type Incident,
   type MaintenanceWindow,
 } from '@dozor/core/incidents';
-import {
-  AGENT_CHECKS_SQL,
-  AGENT_LOCK_SQL,
-  AGENT_MARK_OFFLINE_SQL,
-  AGENT_NO_DATA_ERROR,
-  AGENT_OFFLINE_TITLE,
-  agentLocation,
-  agentNoDataPayload,
-  agentOpenIncidentsSql,
-} from '@dozor/core/agents';
+import { AGENT_NO_DATA_ERROR, agentLocation, agentNoDataPayload } from '@dozor/core/agents';
 import { z } from 'zod';
 import type { AgentOfflineParams } from './params.ts';
 
 type Row = Readonly<Record<string, unknown>>;
 
-// The statements and the title of the API's markOffline, from core (sweep.ts uses them from here).
-export { AGENT_CHECKS_SQL, AGENT_LOCK_SQL, AGENT_MARK_OFFLINE_SQL, AGENT_OFFLINE_TITLE, agentLocation, agentOpenIncidentsSql };
+// Still re-exported for sweep.integration.ts (outside T-283 owns); everything else sweep.ts takes from @dozor/core/agents.
+export { agentLocation };
+
 
 /** The first key of the keyset walk over (org_id, id). */
 export const FIRST_KEY: AgentKey = Object.freeze({ orgId: '00000000-0000-0000-0000-000000000000', id: '00000000-0000-0000-0000-000000000000' });

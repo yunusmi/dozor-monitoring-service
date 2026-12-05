@@ -28,8 +28,9 @@ are handed to the worker's writer through RabbitMQ). Until then agent results ar
 ## Offline
 
 A connection ends or stays silent 60 s; after the threshold the process that held it judges the agent by its stored `last_seen_at`
-(a connection on another process keeps it fresh). `last_seen_at` is written, judged and closed against only by the clock of the database (`statement_timestamp()`, T-246): `connected()` and `seen()` overwrite it under the agent row lock and use the stored time as the time of closing the offline incidents; `markOffline` and `closeRemoved` read the clock after the lock. The clock of an API process decides only WHETHER to write (the 10 s throttle) and when to look first; a skewed API host cannot make a live agent look silent nor resolve an incident before it started. The session never compares the two clocks: it re-judges a skip when the stored time is not later than its own last write, after the `retryInMs` the database returned. Not covered: the API process dies while holding connections (nothing judges those
-agents until they reconnect); this needs a sweep with `dozor_system` in the worker (it may read and update `agents.status`).
+(a connection on another process keeps it fresh). `last_seen_at` is written, judged and closed against only by the clock of the database (`statement_timestamp()`, T-246): `connected()` and `seen()` overwrite it under the agent row lock and use the stored time as the time of closing the offline incidents; `markOffline` and `closeRemoved` read the clock after the lock. The clock of an API process decides only WHETHER to write (the 10 s throttle) and when to look first; a skewed API host cannot make a live agent look silent nor resolve an incident before it started. The session never compares the two clocks: it re-judges a skip when the stored time is not later than its own last write, after the `retryInMs` the database returned. A crashed API process is covered by the offline sweep of the worker (T-216,
+apps/worker/src/agents/sweep.ts): it judges agents whose stored `last_seen_at` is older than 60 s plus a grace, by the same rules and the same
+database clock.
 
 ## Limits of a connection (session.ts)
 

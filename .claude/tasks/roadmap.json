@@ -2437,7 +2437,7 @@
       "owns": [
         "apps/api/src/modules/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API.md section",
         "both sides notified of a swap",

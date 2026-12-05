@@ -7803,7 +7803,9 @@
         "apps/worker/src/results/**",
         "apps/worker/src/jobs/**",
         "apps/worker/src/worker.ts",
-        "apps/worker/src/worker.stop.test.ts"
+        "apps/worker/src/worker.stop.test.ts",
+        "apps/worker/src/worker.push.test.ts",
+        "apps/worker/src/worker.redis.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

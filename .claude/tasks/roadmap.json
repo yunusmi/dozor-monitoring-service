@@ -3162,7 +3162,7 @@
       "owns": [
         "apps/api/src/modules/imports/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "dry run then apply",
         "file limits",

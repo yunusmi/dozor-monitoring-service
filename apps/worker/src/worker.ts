@@ -267,7 +267,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     await escalation?.stop().catch(() => undefined);
     // relay, then the delivery consumer (nothing was taken yet or it ends at once), then the broker
     await notifier?.stop(0).catch(() => undefined);
-    await broker.close();
+    await broker.close().catch((closeError: unknown) => logger.error('worker.broker_close_failed', closeError));
     await closeMailer().catch((closeError: unknown) => logger.error('worker.mailer_close_failed', closeError));
     await closeRunner().catch((closeError: unknown) => logger.error('worker.runner_close_failed', closeError));
     for (const close of closers.reverse()) await close().catch(() => undefined);
@@ -296,15 +296,19 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
             logger.error(event, error);
           }
         };
-        await step('worker.scheduler_stop_failed', () => started.scheduler?.stop());
-        await step('worker.sweeper_stop_failed', () => started.sweeper?.stop());
-        await step('worker.heartbeat_stop_failed', () => started.heartbeat?.stop());
-        await step('worker.agent_sweep_stop_failed', () => started.agentSweep?.stop());
-        // waits for a pass in flight; before the consumers, the runner and the databases (closers) go
-        await step('worker.escalation_stop_failed', () => started.escalation?.stop());
-        // The relay claims nothing more (a row it claimed and published is taken by a consumer, here or elsewhere, or claimed again when
-        // its claim lapses); then both consumers stop at once, so the grace is spent once, not twice.
-        await step('worker.relay_stop_failed', () => started.notifier?.relay?.stop());
+        // All producers are told to stop at once and settled together: one that hangs never delays the stop of the others, and none keeps
+        // ticking (and starts a new pass) while another is awaited. The stop budget (main.ts) counts the longest of them, not the sum.
+        // A producer waits for the pass in flight; the relay claims nothing more (a row it claimed and published is taken by a consumer,
+        // here or elsewhere, or claimed again when its claim lapses).
+        await Promise.all([
+          step('worker.scheduler_stop_failed', () => started.scheduler?.stop()),
+          step('worker.sweeper_stop_failed', () => started.sweeper?.stop()),
+          step('worker.heartbeat_stop_failed', () => started.heartbeat?.stop()),
+          step('worker.agent_sweep_stop_failed', () => started.agentSweep?.stop()),
+          step('worker.escalation_stop_failed', () => started.escalation?.stop()),
+          step('worker.relay_stop_failed', () => started.notifier?.relay?.stop()),
+        ]);
+        // then both consumers stop at once, so the grace is spent once, not twice; before the runner and the databases (closers) go
         await step('worker.consumers_stop_failed', () => settleAll([started.consumer?.stop(graceMs), started.notifier?.consumer.stop(graceMs)]));
         // after the consumers: no run or send is started any more; a run still in a thread past the grace is ended with it
         await step('worker.runner_close_failed', closeRunner);
@@ -312,8 +316,8 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         await step('worker.broker_close_failed', () => broker.close());
         for (const close of closers.reverse()) await step('worker.close_failed', close);
         logger.info('worker.stopped', { failures: failures.length });
-        const [first] = failures;
-        if (first !== undefined) throw first instanceof Error ? first : new Error('worker stop failed');
+        // The length, not the value: a rejection with undefined is a failure too, thrown as it is.
+        if (failures.length > 0) throw failures[0];
       })();
       return closing;
     },

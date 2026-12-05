@@ -7888,12 +7888,14 @@
       "owns": [
         "apps/worker/src/incidents/engine.ts",
         "apps/worker/src/incidents/store.ts",
-        "apps/worker/src/integration/round-invalid.integration.ts"
+        "apps/worker/src/integration/round-invalid.integration.ts",
+        "apps/worker/src/incidents/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
         "an invalid round pages the environment admins once through the real notifier (integration test)",
-        "no page for a round that is only blind"
+        "no page for a round that is only blind",
+        "a check whose rounds stay invalid pages once when it turns invalid, not on every round (interim; the previous verdict of the same check and environment decides)"
       ],
       "evidence": [],
       "review": null,

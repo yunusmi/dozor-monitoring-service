@@ -10664,6 +10664,68 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-310",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alert rules and digest storage (found during T-061): migration alert_rules, alert_rule_overrides (FK environments, cascade) and digest_settings with RLS and grants (snippet in apps/api/src/modules/alerting/README.md), models and recorded hash; register RulesController in the alerting module with the SQL settings store and integration tests for GET/PUT /alert-rules and /digest; secrets usage.ts webhookUses reads the channels table via webhookChannelsSigningWith (T-033)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-061",
+        "T-256",
+        "T-177"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-6*",
+        "packages/database/src/models/ops/**",
+        "packages/database/README.md",
+        "apps/api/src/modules/alerting/module.ts",
+        "apps/api/src/modules/alerting/rules.integration.ts",
+        "apps/api/src/modules/secrets/usage.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration, up/down/up on a slot (database-migration skill)",
+        "RLS and grants like the other ops tables",
+        "recorded hash",
+        "/alert-rules and /digest answer from the tables (integration, including canChange and the per-environment override)",
+        "a secret named by a webhook channel counts as used",
+        "api and database checks green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-311",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alerting screens against the real API (found during T-061): contracts and endpoints the web screens use but the API lacks - GET/PUT /integrations (G4), GET /me/shift (T-066); personal notification rules usable by members limited to some environments (today 403 env_scope_denied because the contract action is company-wide view); channel test sends for telegram, email and push; a never-saved template returns the built-in default text instead of an empty body",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-061"
+      ],
+      "owns": [
+        "packages/contracts/src/alerting/**",
+        "packages/contracts/src/me/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each gap closed or recorded as an owner question",
+        "web T-064/T-066 screens work against the real API (qa-live later)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

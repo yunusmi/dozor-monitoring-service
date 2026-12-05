@@ -126,6 +126,12 @@ const emailOnly = { ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'on', NOTIFI
 const webhookOnly = { ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'on', ENCRYPTION_KEY: KEY };
 
 describe('WORKER_NOTIFIER', () => {
+  it('is required: missing or empty stops the start, there is no default', () => {
+    for (const value of [undefined, '']) {
+      expect(failure({ ...base, WORKER_NOTIFIER: value })).toBe('WORKER_NOTIFIER: not set (on or off, there is no default)');
+    }
+  });
+
   it('off: no notifier, and nothing of it is required or read', () => {
     expect(loadConfig(base).notifier).toBeNull();
     expect(loadConfig({ ...base, WORKER_NOTIFIER: 'off', NOTIFIER_EMAIL: 'on', SMTP_HOST: '' }).notifier).toBeNull();

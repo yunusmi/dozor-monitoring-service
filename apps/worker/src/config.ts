@@ -12,7 +12,8 @@
 //                        NOTIFIER_WEBHOOK=on; checked whenever it is set (a typo never waits for the first run).
 //
 // The notifier (T-052, wired by T-221): the outbox relay and the delivery consumer with the senders of this instance.
-//   WORKER_NOTIFIER      'on' or 'off' (default off): this process runs the relay and the delivery consumer
+//   WORKER_NOTIFIER      'on' or 'off', required (no default): this process runs the relay and the delivery consumer; at least one
+//                        worker of a deployment must run with it on, otherwise nothing is delivered
 //   NOTIFIER_EMAIL       'on' or 'off', required with WORKER_NOTIFIER=on: this instance sends email deliveries (then SMTP_* is required)
 //   NOTIFIER_WEBHOOK     'on' or 'off', required with WORKER_NOTIFIER=on: this instance sends webhook deliveries (then ENCRYPTION_KEY
 //                        is required)
@@ -294,7 +295,8 @@ function webhook(env: Readonly<Record<string, string | undefined>>, keyring: Key
 
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): WorkerConfig {
   const runs = locations(env['WORKER_LOCATIONS']);
-  const notifierOn = flag('WORKER_NOTIFIER', env['WORKER_NOTIFIER'], false);
+  // No default: a worker that silently delivers nothing must not be possible (DECISIONS, T-221).
+  const notifierOn = requiredFlag('WORKER_NOTIFIER', env['WORKER_NOTIFIER'], null);
   const emailOn = notifierOn && requiredFlag('NOTIFIER_EMAIL', env['NOTIFIER_EMAIL'], 'WORKER_NOTIFIER=on');
   const webhookOn = notifierOn && requiredFlag('NOTIFIER_WEBHOOK', env['NOTIFIER_WEBHOOK'], 'WORKER_NOTIFIER=on');
   const needsKey = [runs.length > 0 ? 'WORKER_LOCATIONS' : null, webhookOn ? 'NOTIFIER_WEBHOOK=on' : null].filter((name) => name !== null);

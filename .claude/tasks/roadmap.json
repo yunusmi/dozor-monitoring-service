@@ -7956,15 +7956,17 @@
         "apps/worker/src/incidents/store.ts",
         "apps/worker/src/incidents/rounds.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "profile statements per result (count round trips, EXPLAIN the hot ones)",
         "reduce them (batch the round reads, combine lock+exists+insert, prepared statements) without weakening one transaction per result or the lock order",
         "the T-194 load test meets the 10 s bound for 500 checks on the dev stand or the report explains the remaining gap with numbers",
         "no change to verdicts (all engine integration tests green)"
       ],
-      "evidence": [],
-      "review": "round 1: decision context repeats ctx per open incident (O(open x ctx) JSON per round; use a part discriminator); dead store methods; check row age comment; storeResultOnce failure not marked engine.failed; fedOf non-empty test; evidence of full worker integration",
+      "evidence": [
+        "merge 53a8a8b; worker unit 406/406, tsc 0, eslint 0, check-diff OK 4 files; full worker integration on a fresh slot t222c 86/88 with scheduler and notifier two-instance tests failing under load and passing alone (9/9); sweep 8/8 and writer.statements green; load test 500 openings 68.6 s vs 96 s on main (Q-105 open)"
+      ],
+      "review": "reviewer a11cd06b6c5c92142: round 1 CHANGES_REQUESTED (context rows repeated, dead code, comments, engine.failed, test gaps), round 2 ACCEPT; minors in T-267; after the merge of main the removed admins/insertIncident were restored for sweep.ts (T-216)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -9552,13 +9554,16 @@
       "id": "T-278",
       "phase": 1,
       "priority": "P2",
-      "title": "Worker integration test isolation (found during T-222): escalation.integration.ts leaves a triggered, due incident with an invalid policy in the slot, and the worker's escalation timer in worker.integration.ts (T-210) then reports escalation.invalid for it when both files run in one slot",
+      "title": "Worker integration test isolation (found during T-222): escalation.integration.ts leaves a triggered, due incident with an invalid policy in the slot, and the worker's escalation timer in worker.integration.ts (T-210) then reports escalation.invalid for it when both files run in one slot; also under machine load: scheduler.integration \"two instances claiming at the same time publish every slot exactly once\", notifier.integration \"two instances and every message published twice\" and sweep.integration \"walks every page in one tick\" failed once in a full run and passed alone",
       "agent": "backend",
       "model": "sonnet",
       "deps": [],
       "owns": [
         "apps/worker/src/escalation/escalation.integration.ts",
-        "apps/worker/src/integration/worker.integration.ts"
+        "apps/worker/src/integration/worker.integration.ts",
+        "apps/worker/src/integration/scheduler.integration.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts",
+        "apps/worker/src/agents/sweep.integration.ts"
       ],
       "status": "TODO",
       "acceptance": [

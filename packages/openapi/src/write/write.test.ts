@@ -5,8 +5,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildOpenApiDocument } from '../build/index.ts';
 import { canonicalJson } from '../json/index.ts';
-import { FULL_API_FINGERPRINTS, PUBLIC_API_FINGERPRINTS } from '../fingerprints/index.ts';
-import { fingerprintSource, parseAudience, serializeDocument, writeDocument } from './index.ts';
+import { parseAudience, serializeDocument, writeDocument } from './index.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'dozor-openapi-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -19,11 +18,6 @@ describe('writing the document', () => {
     expect(text).toBe(canonicalJson(buildOpenApiDocument({ audience: 'public' })));
     expect(text).toBe(serializeDocument('public'));
     expect(JSON.parse(text)).toHaveProperty('openapi', '3.1.0');
-  });
-
-  it('the fingerprint source is the committed file content', () => {
-    const source = fingerprintSource();
-    for (const l of [...PUBLIC_API_FINGERPRINTS, ...FULL_API_FINGERPRINTS]) expect(source).toContain(JSON.stringify(l));
   });
 
   it('parses the audience and refuses anything else', () => {

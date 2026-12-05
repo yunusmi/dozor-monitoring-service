@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { endpoints as contractList } from '../../../contracts/src/all-endpoints.ts';
 import { ENDPOINT_TABLE } from '../../../contracts/src/endpoint-table.ts';
-import { ErrorResponse } from '@dozor/contracts/common';
+import { ErrorResponseTolerant } from '@dozor/contracts/common';
 import { ALL_ENDPOINTS } from '../endpoints/index.ts';
 import { type Json, type JsonObject, canonicalJson, isList, isObject, text } from '../json/index.ts';
 import { buildOpenApiDocument } from './index.ts';
@@ -57,6 +57,15 @@ function operationsOf(doc: JsonObject): Found[] {
     }
   }
   return out;
+}
+
+const strip = (s: unknown): Json => JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(s as object).filter(([k]) => k !== '$schema')))) as Json;
+
+/** The contract's output schema without `additionalProperties: false` (responses are open: the API only adds). */
+function open(v: Json): Json {
+  if (isList(v)) return v.map(open);
+  if (!isObject(v)) return v;
+  return Object.fromEntries(Object.entries(v).filter(([k, c]) => !(k === 'additionalProperties' && c === false)).map(([k, c]) => [k, open(c)]));
 }
 
 function resolve(doc: JsonObject, v: Json): Json {
@@ -121,7 +130,7 @@ describe('public document: every token-callable endpoint, nothing else', () => {
     expect(PUBLIC['openapi']).toBe('3.1.0');
     expect(PUBLIC['servers']).toEqual([{ url: 'https://dozor.dev/api/v1' }]);
     const err = members(members(members(PUBLIC['components'])['schemas'])['ErrorResponse']);
-    expect(resolve(PUBLIC, err)).toEqual(JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(z.toJSONSchema(ErrorResponse, { io: 'output', target: 'draft-2020-12' })).filter(([k]) => k !== '$schema')))));
+    expect(resolve(PUBLIC, err)).toEqual(open(strip(z.toJSONSchema(ErrorResponseTolerant, { io: 'output', target: 'draft-2020-12' }))));
     const responses = members(members(PUBLIC['components'])['responses']);
     for (const r of Object.values(responses)) {
       expect(members(members(members(members(r)['content'])['application/json'])['schema'])['$ref']).toBe('#/components/schemas/ErrorResponse');
@@ -164,7 +173,6 @@ describe('Idempotency-Key, request bodies, responses', () => {
   }
 
   it('every schema equals the zod JSON Schema of its contract (nothing is written by hand)', () => {
-    const strip = (s: unknown): Json => JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(s as object).filter(([k]) => k !== '$schema')))) as Json;
     for (const { endpoint: e } of ALL_ENDPOINTS) {
       const f = operationsOf(FULL).find((x) => x.id === e.id);
       if (f === undefined) throw new Error(e.id);
@@ -177,7 +185,7 @@ describe('Idempotency-Key, request bodies, responses', () => {
       if (e.status === 204) {
         expect(members(primary)['content'], e.id).toBeUndefined();
       } else if (e.responses[0]?.binary === false && e.responses[0].contentType === 'application/json') {
-        const want = strip(z.toJSONSchema(e.response, { io: 'output', unrepresentable: 'any' }));
+        const want = open(strip(z.toJSONSchema(e.response, { io: 'output', unrepresentable: 'any' })));
         expect(resolve(FULL, members(members(members(primary)['content'])['application/json'])['schema'] ?? null), e.id).toEqual(want);
       }
     }
@@ -274,31 +282,138 @@ describe('Terraform marks', () => {
     const marked = full.filter((r) => r['managed_by_field'] === true).map((r) => r['name']);
     expect(marked).toEqual(['dozor_service']);
     const mb = members(members(tf['managed_by'])['schema']);
-    expect(JSON.stringify(mb)).toContain('"terraform"');
     expect(mb['anyOf']).toEqual([{ type: 'string', enum: ['terraform'] }, { type: 'null' }]);
     const create = operationsOf(PUBLIC).find((x) => x.id === 'services.create');
     const props = members(members(members(members(create?.op['requestBody'])['content'])['application/json'])['schema'])['properties'];
     expect(Object.keys(members(props))).toContain('managed_by');
   });
 
-  it('says which resources a token cannot manage yet (the public document is honest about it)', () => {
-    const byName = new Map(resources.map((r) => [text(r['name'], 'name'), r]));
-    const flags = (n: string): boolean[] => ((byName.get(n)?.['operations'] ?? []) as JsonObject[]).map((o) => o['in_document'] === true);
-    expect(flags('dozor_service').every(Boolean)).toBe(true);
-    expect(flags('dozor_check').every(Boolean)).toBe(true);
-    for (const n of ['dozor_environment', 'dozor_alert_route', 'dozor_channel', 'dozor_status_page', 'dozor_maintenance']) {
-      expect(flags(n).some(Boolean), n).toBe(false);
+  it('the public summary lists only what the document describes, and names the rest without notes', () => {
+    expect(resources.map((r) => r['name'])).toEqual(['dozor_service', 'dozor_check']);
+    const inDoc = new Set(operationsOf(PUBLIC).map((o) => o.id));
+    for (const r of resources) {
+      expect(Object.keys(r).sort()).toEqual(['managed_by_field', 'name', 'operations']);
+      for (const o of r['operations'] as JsonObject[]) expect(inDoc.has(text(o['operation_id'], 'operation_id'))).toBe(true);
     }
-    // In the full document everything is present, whatever the token can call.
+    expect(tf['not_token_callable_yet']).toEqual(['dozor_environment', 'dozor_alert_route', 'dozor_channel', 'dozor_status_page', 'dozor_maintenance']);
+    expect(JSON.stringify(tf)).not.toMatch(/environments\.|routes\.|channels\.|statusPages\.|maintenance\./);
+    expect(JSON.stringify(tf)).not.toContain('contracts have no');
+  });
+
+  it('the full summary has every resource with its operations and flags', () => {
     for (const r of full) for (const o of r['operations'] as JsonObject[]) expect(o['in_document'], text(o['operation_id'], 'operation_id')).toBe(true);
     const tokenFlags = full.flatMap((r) => (r['operations'] as JsonObject[]).filter((o) => o['token_callable'] === true).map((o) => text(o['operation_id'], 'operation_id')));
     expect(tokenFlags.sort()).toEqual(['checks.create', 'checks.delete', 'checks.list', 'checks.update', 'services.create', 'services.delete', 'services.get', 'services.list', 'services.setDeps', 'services.setEnv', 'services.update']);
+    expect(full.find((r) => r['name'] === 'dozor_check')?.['missing_roles']).toEqual(['read']);
+    expect(full.find((r) => r['name'] === 'dozor_environment')?.['missing_roles']).toEqual(['read', 'update', 'delete']);
+  });
+});
+
+describe('additive API: responses are open', () => {
+  const found = operationsOf(PUBLIC);
+
+  it('no response schema is closed; request bodies keep their strictness', () => {
+    for (const f of found) {
+      const text = JSON.stringify(members(f.op['responses']));
+      expect(text, f.id).not.toContain('"additionalProperties":false');
+    }
+    const create = found.find((x) => x.id === 'services.create');
+    expect(JSON.stringify(create?.op['requestBody'])).toContain('"additionalProperties":false');
   });
 
-  it('lists the CRUD roles a resource has no operation for', () => {
-    const check = full.find((r) => r['name'] === 'dozor_check');
-    expect(check?.['missing_roles']).toEqual(['read']);
-    const env = full.find((r) => r['name'] === 'dozor_environment');
-    expect(env?.['missing_roles']).toEqual(['read', 'update', 'delete']);
+  it('the error body accepts an unknown code and extra members (checked with z.fromJSONSchema)', () => {
+    const errorSchema = resolve(PUBLIC, { $ref: '#/components/schemas/ErrorResponse' });
+    const err = z.fromJSONSchema(errorSchema as Parameters<typeof z.fromJSONSchema>[0]);
+    expect(err.safeParse({ error: { code: 'rate_limited', message: 'slow down' } }).success).toBe(true);
+    expect(err.safeParse({ error: { code: 'a_code_from_a_newer_server', message: 'm', field: 'body.x', extra: 1 }, request_id: 'r' }).success).toBe(true);
+    expect(err.safeParse({ error: { message: 'no code' } }).success).toBe(false);
+  });
+
+  it('an object response accepts an extra property (a real response schema from the document)', () => {
+    const op = found.find((x) => x.id === 'incidents.note');
+    const ok = members(members(op?.op['responses'])['201']);
+    const schema = members(resolve(PUBLIC, members(members(ok['content'])['application/json'])['schema'] ?? null));
+    const sample = sampleOf(schema);
+    const parser = z.fromJSONSchema(schema);
+    expect(parser.safeParse(sample).success).toBe(true);
+    expect(parser.safeParse({ ...(sample as object), added_by_a_newer_server: true }).success).toBe(true);
+    expect(parser.safeParse({}).success).toBe(false);
+  });
+});
+
+/** A minimal value for a simple object schema: enough for the required properties of a flat response. */
+function sampleOf(s: JsonObject): Json {
+  const props = isObject(s['properties']) ? s['properties'] : {};
+  const out: JsonObject = {};
+  for (const name of isList(s['required']) ? s['required'].map((r) => text(r, 'required')) : []) {
+    const p = members(props[name]);
+    out[name] = valueOf(p);
+  }
+  return out;
+}
+
+function valueOf(p: JsonObject): Json {
+  if (isList(p['enum'])) return p['enum'][0] ?? null;
+  if (isList(p['anyOf'])) return valueOf(members(p['anyOf'][0]));
+  switch (p['type']) {
+    case 'string':
+      return p['format'] === 'uuid' ? '018f3b5e-7c1a-7b2c-8d3e-4f5a6b7c8d9e' : p['format'] === 'date-time' ? '2026-12-01T10:00:00+03:00' : 'x';
+    case 'integer':
+    case 'number':
+      return typeof p['minimum'] === 'number' ? p['minimum'] : 1;
+    case 'boolean':
+      return true;
+    case 'array':
+      return [];
+    case 'null':
+      return null;
+    case 'object':
+      return sampleOf(p);
+    default:
+      // `{}` is any value.
+      if (Object.keys(p).length === 0) return 'x';
+      throw new Error(`no sample for ${JSON.stringify(p)}`);
+  }
+}
+
+describe('errors, cookie, query hints, roles', () => {
+  const found = operationsOf(PUBLIC);
+  it('every operation can answer 409, 429 and default; body operations 413', () => {
+    for (const f of found) {
+      const r = members(f.op['responses']);
+      expect(r['409'], f.id).toBeDefined();
+      expect(r['429'], f.id).toBeDefined();
+      expect(r['default'], f.id).toBeDefined();
+      expect(r['413'] !== undefined, f.id).toBe(f.op['requestBody'] !== undefined);
+    }
+    expect(members(found.find((x) => x.id === 'analytics.get')?.op['responses'])['409']).toBeDefined();
+  });
+
+  it('the session cookie has the real name and mentions the development variant', () => {
+    const c = members(members(members(FULL['components'])['securitySchemes'])['sessionCookie']);
+    expect(c['name']).toBe('__Host-dozor_session');
+    expect(c['description']).toContain('dozor_session');
+  });
+
+  it('a numeric query parameter keeps its bounds and a string default', () => {
+    const list = found.find((x) => x.id === 'services.list');
+    const limit = (list?.op['parameters'] as JsonObject[]).find((p) => p['name'] === 'limit');
+    const s = members(limit?.['schema']);
+    expect(s['type']).toBe('string');
+    expect(s['default']).toBe('50');
+    expect(s['x-dozor-minimum']).toBe(1);
+    expect(s['x-dozor-maximum']).toBe(200);
+    const incidents = (found.find((x) => x.id === 'incidents.list')?.op['parameters'] as JsonObject[]).find((p) => p['name'] === 'limit');
+    expect(members(incidents?.['schema'])['x-dozor-maximum']).toBeTypeOf('number');
+  });
+
+  it('the public document has no roles; the full one has them', () => {
+    for (const f of found) {
+      expect(f.op['x-dozor-min-role'], f.id).toBeUndefined();
+      expect(f.op['x-dozor-action'], f.id).toBeUndefined();
+      expect(f.op['x-dozor-field-roles'], f.id).toBeUndefined();
+    }
+    const me = operationsOf(FULL).find((x) => x.id === 'me.get');
+    expect(me?.op['x-dozor-min-role']).toBe('user');
   });
 });

@@ -11,6 +11,7 @@
 //    the same way.
 import { z } from 'zod';
 import { type Json, type JsonObject, isList, isObject, toJson } from '../json/index.ts';
+import { mapChildren } from '../share/index.ts';
 
 export interface SchemaResult {
   readonly schema: JsonObject;
@@ -18,7 +19,23 @@ export interface SchemaResult {
   readonly inputTypeFallback: boolean;
 }
 
-export function toSchema(schema: z.ZodType, io: 'input' | 'output'): SchemaResult {
+/**
+ * Removes `additionalProperties: false` at every schema position. zod closes every object when it writes the OUTPUT side, but a
+ * response may gain properties (the API changes additively), so a client must not reject an unknown one.
+ */
+export function openObjects(s: JsonObject): JsonObject {
+  const open = (node: JsonObject): Json => {
+    const copy: JsonObject = { ...node };
+    if (copy['additionalProperties'] === false) delete copy['additionalProperties'];
+    return mapChildren(copy, open);
+  };
+  const out = open(s);
+  if (!isObject(out)) throw new Error('unreachable');
+  return { ...out };
+}
+
+/** `open`: a response schema (see openObjects). Request schemas stay closed: the server rejects an unknown key. */
+export function toSchema(schema: z.ZodType, io: 'input' | 'output', options: { readonly open?: boolean } = {}): SchemaResult {
   let raw: unknown;
   let inputTypeFallback = false;
   try {
@@ -31,7 +48,7 @@ export function toSchema(schema: z.ZodType, io: 'input' | 'output'): SchemaResul
   if (!isObject(json)) throw new Error('a JSON Schema must be an object');
   const rest: JsonObject = { ...json };
   delete rest['$schema'];
-  return { schema: rest, inputTypeFallback };
+  return { schema: options.open === true ? openObjects(rest) : rest, inputTypeFallback };
 }
 
 /** A schema that accepts nothing but an empty object (the contracts' `Empty`): no parameters, no body. */

@@ -5,7 +5,7 @@
 //  - 'public': only the endpoints an API token (CI, Terraform) can call, i.e. those with an `api_token` auth entry. Security is
 //    the bearer API token with the scope(s) of the endpoint.
 //  - 'all': the whole REST API (sessions, mobile bearer, agent, public status endpoints too).
-import { ErrorResponse, IDEMPOTENCY_KEY_HEADER, IdempotencyKey, type AuthMethod, type Endpoint, type ResponseSpec } from '@dozor/contracts/common';
+import { ErrorResponseTolerant, IDEMPOTENCY_KEY_HEADER, IdempotencyKey, type AuthMethod, type Endpoint, type ResponseSpec } from '@dozor/contracts/common';
 import { ALL_ENDPOINTS, AREAS } from '../endpoints/index.ts';
 import { type Json, type JsonObject, isList, isObject, toJson } from '../json/index.ts';
 import { shareSchemas } from '../share/index.ts';
@@ -32,11 +32,13 @@ const METHODS = ['get', 'put', 'post', 'delete', 'patch'] as const;
 const STATUS_TEXT: Readonly<Record<number, string>> = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No content' };
 
 const ERROR_RESPONSES: Readonly<Record<string, { readonly status: string; readonly description: string }>> = {
+  UnexpectedError: { status: 'default', description: 'Any other error, including 5xx (`internal`, `unavailable`) and 4xx codes added later. `error.code` is an open string: handle unknown codes by their HTTP status.' },
   ValidationFailed: { status: '400', description: 'The request is invalid (`validation_failed` and the other 400 codes); `error.field` names the field.' },
   Unauthenticated: { status: '401', description: 'No valid credentials (`unauthenticated`, `token_invalid`, `token_expired`).' },
   Forbidden: { status: '403', description: 'The credentials lack the role, the environment access or the token scope (`forbidden`, `insufficient_scope`, `env_scope_denied`).' },
   NotFound: { status: '404', description: 'The object does not exist or is not visible to the caller (`not_found`).' },
   Conflict: { status: '409', description: 'The request conflicts with the state of the object or with an earlier request (`conflict`, `invalid_state`, `idempotency_conflict`, `idempotency_in_progress`).' },
+  PayloadTooLarge: { status: '413', description: 'The request body is too large (`payload_too_large`).' },
   RateLimited: { status: '429', description: 'Too many requests (`rate_limited`); wait before retrying.' },
 };
 
@@ -98,6 +100,32 @@ function pathOf(full: string, origin: string): { path: string; servers: Json | u
   throw new Error(`${full}: not under ${[API_PREFIX, ...OTHER_PREFIXES].join(' or ')}`);
 }
 
+/**
+ * A query value arrives as a string, so its INPUT schema is a string pattern and loses the numeric bounds and the default of the
+ * contract (`qInt(1, 200).default(50)`). The OUTPUT side still has them: they are added as `x-dozor-minimum`/`x-dozor-maximum`
+ * and the default is written as the string a client would send.
+ */
+function withNumericHints(input: JsonObject, output: JsonObject): JsonObject {
+  const inProps = input['properties'];
+  const outProps = output['properties'];
+  if (!isObject(inProps) || !isObject(outProps)) return input;
+  const props: JsonObject = {};
+  for (const [name, p] of Object.entries(inProps)) {
+    const o = outProps[name];
+    if (!isObject(p) || !isObject(o) || p['type'] !== 'string' || (o['type'] !== 'integer' && o['type'] !== 'number')) {
+      props[name] = p;
+      continue;
+    }
+    props[name] = {
+      ...p,
+      ...(typeof o['minimum'] === 'number' ? { 'x-dozor-minimum': o['minimum'] } : {}),
+      ...(typeof o['maximum'] === 'number' ? { 'x-dozor-maximum': o['maximum'] } : {}),
+      ...(typeof o['default'] === 'number' ? { default: String(o['default']) } : {}),
+    };
+  }
+  return { ...input, properties: props };
+}
+
 function parametersOf(where: 'path' | 'query', schema: JsonObject, opId: string, components: Map<string, Json>): Json[] {
   if (isEmptyObjectSchema(schema)) return [];
   const props = schema['properties'];
@@ -145,7 +173,7 @@ function operationOf(
   if (pathSchema.inputTypeFallback) fallback.push('params');
   if (querySchema.inputTypeFallback) fallback.push('query');
   params.push(...parametersOf('path', pathSchema.schema, e.id, components));
-  params.push(...parametersOf('query', querySchema.schema, e.id, components));
+  params.push(...parametersOf('query', withNumericHints(querySchema.schema, toSchema(e.query, 'output').schema), e.id, components));
   if (e.idempotent) params.push({ $ref: '#/components/parameters/IdempotencyKey' });
 
   // Request body: nothing when the descriptor accepts none.
@@ -172,7 +200,7 @@ function operationOf(
       } else {
         const name = `${e.id}.response.${key}${i === 0 ? '' : `.${String(i)}`}`;
         const source = i === 0 ? e.response : spec.schema;
-        const r = toSchema(source, 'output');
+        const r = toSchema(source, 'output', { open: true });
         if (r.inputTypeFallback) fallback.push(`response ${key}`);
         schema = hoistDefinitions(r.schema, name, components);
       }
@@ -191,8 +219,11 @@ function operationOf(
   if (guarded) responses['401'] = { $ref: '#/components/responses/Unauthenticated' };
   if (e.minRole !== null || sec.scopes.length > 0) responses['403'] = { $ref: '#/components/responses/Forbidden' };
   if (!isEmptyObjectSchema(pathSchema.schema)) responses['404'] = { $ref: '#/components/responses/NotFound' };
-  if (e.method !== 'GET') responses['409'] = { $ref: '#/components/responses/Conflict' };
+  // 409 is on every operation: a GET can answer `limit_reached` (analytics) and the contracts do not say which ones.
+  responses['409'] = { $ref: '#/components/responses/Conflict' };
+  if (requestBody !== undefined) responses['413'] = { $ref: '#/components/responses/PayloadTooLarge' };
   responses['429'] = { $ref: '#/components/responses/RateLimited' };
+  responses['default'] = { $ref: '#/components/responses/UnexpectedError' };
 
   const tf = tfIndex.get(e.id);
   const op: JsonObject = {
@@ -208,9 +239,14 @@ function operationOf(
     ...(sec.scopes.length > 0 ? { 'x-dozor-scopes': [...sec.scopes] } : {}),
     'x-dozor-audited': e.audited,
     'x-dozor-idempotent': e.idempotent,
-    'x-dozor-min-role': e.minRole,
-    ...(e.action === undefined || e.action === null ? {} : { 'x-dozor-action': e.action }),
-    ...(Object.keys(e.fieldRoles).length > 0 ? { 'x-dozor-field-roles': toJson(e.fieldRoles) } : {}),
+    // Roles apply to people; an API token is checked by scope only, so the public document does not mention them.
+    ...(audience === 'all'
+      ? {
+          'x-dozor-min-role': e.minRole,
+          ...(e.action === undefined || e.action === null ? {} : { 'x-dozor-action': e.action }),
+          ...(Object.keys(e.fieldRoles).length > 0 ? { 'x-dozor-field-roles': toJson(e.fieldRoles) } : {}),
+        }
+      : {}),
     ...(fallback.length > 0 ? { 'x-dozor-input-type-fallback': fallback } : {}),
     ...(tf === undefined ? {} : { 'x-dozor-terraform': { resource: tf.resource, role: tf.role } }),
   };
@@ -226,13 +262,12 @@ function terraformSummary(included: ReadonlySet<string>, byId: ReadonlyMap<strin
     });
     const create = byId.get(Object.entries(r.operations).find(([, role]) => role === 'create')?.[0] ?? '');
     const field = create === undefined ? null : toSchema(create.body, 'input').schema['properties'];
-    return {
-      name: r.name,
-      description: r.description,
-      managed_by_field: isObject(field) && MANAGED_BY_FIELD in field,
-      operations,
-      missing_roles: [...missingRoles(r)],
-    };
+    const managedByField = isObject(field) && MANAGED_BY_FIELD in field;
+    if (audience === 'public') {
+      // Only what the document describes: the operations a token can call. No internal notes.
+      return { name: r.name, managed_by_field: managedByField, operations: operations.filter((o) => o.in_document).map(({ operation_id, role }) => ({ operation_id, role })) };
+    }
+    return { name: r.name, description: r.description, managed_by_field: managedByField, operations, missing_roles: [...missingRoles(r)] };
   });
   const serviceCreate = byId.get('services.create');
   const props = serviceCreate === undefined ? undefined : toSchema(serviceCreate.body, 'input').schema['properties'];
@@ -245,7 +280,8 @@ function terraformSummary(included: ReadonlySet<string>, byId: ReadonlyMap<strin
         "A service sets managed_by='terraform' to mark that code owns it. The field is a nullable marker of the contract; the API does not enforce it. Only the service has it.",
       schema: managedBy ?? null,
     },
-    resources,
+    resources: audience === 'public' ? resources.filter((r) => r.operations.length > 0) : resources,
+    ...(audience === 'public' ? { not_token_callable_yet: resources.filter((r) => r.operations.length === 0).map((r) => r.name) } : {}),
   };
 }
 
@@ -275,7 +311,7 @@ export function buildOpenApiDocument(options: BuildOptions): JsonObject {
   const sharedPaths = shareSchemas(paths, components);
 
   // Shared parts: the error body from the contract, the Idempotency-Key header, error responses.
-  const errorSchema = hoistDefinitions(toSchema(ErrorResponse, 'output').schema, 'ErrorResponse', components);
+  const errorSchema = hoistDefinitions(toSchema(ErrorResponseTolerant, 'output', { open: true }).schema, 'ErrorResponse', components);
   add(components, 'ErrorResponse', errorSchema);
   const responses: JsonObject = {};
   for (const [name, r] of Object.entries(ERROR_RESPONSES)) {
@@ -300,7 +336,7 @@ export function buildOpenApiDocument(options: BuildOptions): JsonObject {
     },
     ...(audience === 'all'
       ? {
-          sessionCookie: { type: 'apiKey', in: 'cookie', name: 'session', description: 'Cookie session of the web app. The cookie name is the API default; the contracts do not fix it.' },
+          sessionCookie: { type: 'apiKey', in: 'cookie', name: '__Host-dozor_session', description: 'Cookie session of the web app. The cookie is `__Host-dozor_session` (Secure, Path=/); an API started without secure cookies (local development) uses `dozor_session`.' },
           userBearer: { type: 'http', scheme: 'bearer', description: 'Access token of a mobile app.' },
           agentBearer: { type: 'http', scheme: 'bearer', description: 'Agent token (`dz_agent_...`).' },
         }

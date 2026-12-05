@@ -12,7 +12,7 @@ const SCHEMA_LIST_KEYS = new Set(['anyOf', 'oneOf', 'allOf', 'prefixItems']);
 const SCHEMA_MAP_KEYS = new Set(['properties', 'patternProperties', '$defs', 'dependentSchemas']);
 
 /** Calls `fn` for every schema node of a schema, the node itself first, then its children. */
-function mapChildren(s: JsonObject, fn: (child: JsonObject, hint: string) => Json): JsonObject {
+export function mapChildren(s: JsonObject, fn: (child: JsonObject, hint: string) => Json): JsonObject {
   const out: JsonObject = {};
   for (const [k, v] of Object.entries(s)) {
     if (SCHEMA_KEYS.has(k) && isObject(v)) {

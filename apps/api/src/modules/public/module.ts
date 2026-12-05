@@ -1,14 +1,16 @@
-// The public status API (T-090): state, components, incidents, badge, RSS, subscriptions with double opt-in. See README.md here.
+// The public status API (T-090): state, components, incidents, badge, RSS, subscriptions with double opt-in, the page of a custom
+// domain (T-294). See README.md here.
 import { Inject, type MiddlewareConsumer, Module, type NestModule, RequestMethod, type Type } from '@nestjs/common';
 import { type ApiDatabase, type ApiModuleDefinition, CLOCK, type Clock, DATABASE, LOGGER, type Logger } from '../../app/index.ts';
 import { CALLER_MAX_IN_FLIGHT, InFlightLimiter, RateLimiter } from '../../app/rate-limit.ts';
 import { authSettingsFromEnv } from '../auth/settings.ts';
 import { PUBLIC_API_PREFIXES, type PublicPrefix, publicSet } from './descriptors.ts';
+import { DomainCache } from './domains.ts';
 import { edgeMiddleware } from './edge.ts';
 import { FEED_PARAMS, PUBLIC_FEED, PublicFeed } from './feed.ts';
 import { SmtpSubscriptionMailer, type SubscriptionMailer } from './mail.ts';
 import { SnapshotCache } from './pages.ts';
-import { EMAIL_LIMITER, PUBLIC_SETTINGS, publicController, SNAPSHOTS, SUBSCRIPTION_MAILER } from './public.controller.ts';
+import { DOMAINS, EMAIL_LIMITER, PUBLIC_SETTINGS, publicController, SNAPSHOTS, SUBSCRIPTION_MAILER } from './public.controller.ts';
 import { type PublicSettings, publicSettingsFromEnv, SUBSCRIBE_LIMITS, type SubscribeLimits } from './settings.ts';
 
 export interface PublicModuleOptions {
@@ -66,6 +68,7 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
     controllers: prefixes.map((prefix) => publicController(publicSet(prefix))),
     providers: [
       { provide: SNAPSHOTS, useValue: snapshots },
+      { provide: DOMAINS, useValue: new DomainCache() },
       { provide: PUBLIC_FEED, useValue: feed },
       { provide: PUBLIC_SETTINGS, useValue: options.settings },
       { provide: ADDRESS_LIMITER, useValue: new RateLimiter(limits.address) },

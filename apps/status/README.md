@@ -26,6 +26,29 @@ HOST=127.0.0.1 PORT=4321 STATUS_API_URL=http://localhost:3000 node dist/server/e
 | `GET /<slug>/feed.rss` | The API's RSS feed served through this app, so visitors never need the API's address. |
 | `/`, unknown paths | 404 page. |
 
+### Custom domains (T-294)
+
+A customer points its own name at this server (CNAME, Q-67) and proves it in the editor. `src/middleware.ts` sorts every request by
+its `Host` header (`routeOfHost` in `src/lib/api.ts`):
+
+- **Own host** (`STATUS_OWN_HOSTS`, an IP address, `localhost`, no Host): the routes above, unchanged.
+- **Another well-formed name**: looked up with `GET /public/v1/domains/{host}` (verified domains only). Answers and 404s are kept
+  for 30 s, but **never served stale**: a domain can change hands (one company unverifies it, another verifies it), so an old answer
+  of a failing API could show one company's page on another's domain. On the host of page `acme`, `/`, `/subscribe`, `/subscription`
+  and `/feed.rss` show `/acme`, `/acme/subscribe`, `/acme/subscription` and `/acme/feed.rss` (an Astro rewrite; `?lang=`/`?theme=`
+  kept; the rewritten pass is marked in `Astro.locals` and not routed again, so a page named `subscribe` still shows at `/`). The
+  page's own `/acme/...` paths are served there too; any other path or another page's slug is the 404 page. Links on that host carry
+  no slug (`pagePath`). The RSS address on the subscribe page is `https://<verified domain>/feed.rss` (`pageUrl`, built from the name
+  the API confirmed): it assumes custom domains are served over TLS (Q-67).
+- **Unknown or unverified name, or a malformed Host**: the 404 page (`public, max-age=30`); a malformed Host never reaches the API.
+- **The API fails** and there is no answer younger than 30 s: 503 `no-store`.
+
+Only the `Host` header is read. `X-Forwarded-Host` never is, and `security.allowedDomains` stays unset, so no request header can
+change `Astro.url`, the origin check or the trust of `X-Forwarded-For` (see "Forms, origins and proxies"). **The proxy or CDN in front
+must pass the visitor's `Host` through unchanged** (nginx `proxy_set_header Host $host`); a proxy that sends its own Host and moves the
+original into `X-Forwarded-Host` makes every custom domain a 404 until a trusted-proxy setting exists here (Q-24). A CDN must key its
+cache by Host. TLS certificates for customer names are not handled here (Q-67).
+
 Language and theme live in the URL: `?lang=en` (Russian is the default), `?theme=light` (dark is the default). Every internal link and
 form keeps them (`src/lib/view-state.ts`). All strings are i18n keys (`src/i18n/ru.ts`, `src/i18n/en.ts`, EN5 tone).
 
@@ -45,6 +68,10 @@ parameter, both parameters, an empty token, or a token longer than 300 character
   absolute RSS address on the subscribe page. If it is empty, the page prints a relative path. The request's own origin is never
   printed: without `security.allowedDomains` Astro builds `Astro.url` from the server's address (localhost behind a proxy). Set it in
   production.
+- `STATUS_OWN_HOSTS` (PROVISIONAL, Q-24/Q-67): the hosts of this app itself, comma separated names (a port or a final dot is
+  ignored). Empty: the host of `STATUS_PUBLIC_URL`. Both empty: custom domains are off and every host serves `/<slug>` as before.
+  Any other host is treated as a customer's domain (above). Read once at start; an entry that is not a host name is logged once
+  (`[status] configuration error`) and ignored.
 - `HOST`, `PORT`: the standalone server.
 - `DOZOR_TEST_READ_TTL_MS`: test hook. It is honoured only when `VITEST` is set, and can only shorten the read cache (1..30000 ms).
   Production can never shorten the cache, the 404 time or the back-off.
@@ -67,6 +94,7 @@ The read cache (`ReadCache` in `src/lib/api.ts`, per process):
 - Parallel misses of one path share one API request.
 - When a refresh fails (network, 5xx or 429), the last good answer is served for up to 10 minutes (`STALE_MS`), with the notice
   "Данные могут запаздывать". The next attempt waits another 30 s. A 400 or 404 is never covered by stale data.
+  Custom-domain look-ups are the exception: they are never served stale (see "Custom domains").
 - A page built from stale data, or with a part that failed (components or history), is `public, max-age=5`. A whole, fresh page is
   `max-age=30`. An API failure with no snapshot gives 503 `no-store`.
 - Feeds have their own cache of 50 entries. A feed is cut off while it streams once it passes 2 MB.
@@ -75,11 +103,12 @@ The read cache (`ReadCache` in `src/lib/api.ts`, per process):
 
 - Astro refuses cross-site form POSTs (403; `security.checkOrigin`). It trusts `Sec-Fetch-Site`, which current browsers send. Only
   when that header is missing does it compare `Origin` with `Astro.url`. Behind a TLS-terminating proxy that URL is the internal
-  `http://localhost...`, so an old browser without `Sec-Fetch-Site` (Safari before 16.4) gets a 403 on the forms. The fix is the
-  same as for custom domains, below.
-- When custom domains are added (T-294) with `security.allowedDomains`, Astro starts to read `X-Forwarded-Host` and
-  `X-Forwarded-Proto`. The proxy in front must **overwrite** these headers (and `X-Forwarded-For`), never pass on what the client
-  sent, and `allowedDomains` must list only our own hosts and the verified domains. Otherwise a visitor could choose the page's origin.
+  `http://localhost...`, so an old browser without `Sec-Fetch-Site` (Safari before 16.4) gets a 403 on the forms, on our own host and
+  on custom domains alike.
+- `security.allowedDomains` would fix that, but it is deliberately unset (T-294): with it Astro starts to read `X-Forwarded-Host` and
+  `X-Forwarded-Proto` and trusts `X-Forwarded-For`. Setting it needs a proxy that **overwrites** these headers, never passes on what
+  the client sent, and a list of only our own hosts and the verified domains; otherwise a visitor could choose the page's origin.
+  Custom domains do not need it: the middleware reads the `Host` header itself and never lets it shape a URL.
 
 ## Interim choices (open, Q-108 unless noted)
 
@@ -96,12 +125,13 @@ The read cache (`ReadCache` in `src/lib/api.ts`, per process):
 
 ## Known gaps
 
-- **Custom domains (T-294)**: a request whose Host is a customer's domain is not routed yet. The public API has no lookup of a page by
-  its domain, so every page is served at `/<slug>` on any host.
+- **Custom domains**: a proxy that does not pass the visitor's Host through breaks them (above); the CNAME itself is not checked and
+  certificates are not issued here (Q-67); a domain changed in the editor can be served for up to 30 s more (the caches of the API and
+  of this app); the `https://` of the RSS address assumes TLS on custom domains (Q-67).
 - **Page name (T-295)**: the public API publishes no page name, so the page shows its slug where C1 shows "Acme Status"
   (`src/lib/page-name.ts`).
 - **Rate limits**: until this server is in the API's `TRUSTED_PROXIES` (Q-24), all visitors share one API bucket (see above).
-- **Old browsers behind a proxy**: form POSTs without `Sec-Fetch-Site` can get 403 until `allowedDomains` is set (T-294).
+- **Old browsers behind a proxy**: form POSTs without `Sec-Fetch-Site` can get 403 (`allowedDomains` stays unset, see above).
 - **Contract gaps**: the confirm, unsubscribe and RSS paths are not in `@dozor/contracts/public` yet (TODO-contract in apps/api).
 - Inter is not loaded (system fallback), as in apps/site.
 
@@ -110,3 +140,5 @@ The read cache (`ReadCache` in `src/lib/api.ts`, per process):
 `pnpm --filter @dozor/status test`. `src/app.test.ts` builds the app with `astro.config.mjs` into `node_modules/.status-test-*`,
 starts the standalone server against a stub API and drives it with plain HTTP. It takes about 30 s. The unit tests cover the page
 model, the subscription flow, the read cache (stale, 404, coalescing, feed cap), settings and the i18n dictionaries.
+`src/custom-domain.test.ts` builds the app once more and drives it with explicit Host headers (own host, verified, unknown and
+malformed hosts, a forged `X-Forwarded-Host`, slug-less links), plus unit tests of the routing helpers.

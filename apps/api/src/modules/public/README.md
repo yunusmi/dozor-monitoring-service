@@ -1,4 +1,4 @@
-# public: the public status API (T-090)
+# public: the public status API (T-090, custom domains T-294)
 
 No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descriptors.ts): `/public/v1` (the contract, API.md) and
 `/api/public/v1` (landing, mockup Q2) until Q-68 is answered.
@@ -10,6 +10,7 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
 | `POST /{page}/subscribe` | 202; email: double opt-in mail; rss: nothing stored; telegram and webhook: 422 `unsupported` for now |
 | `POST /{page}/subscriptions/confirm {token}` | TODO-contract; confirms (link of the mail, expires after `CONFIRM_TTL_SECONDS`) |
 | `POST /{page}/subscriptions/unsubscribe {token}` | TODO-contract; stops, any number of times |
+| `GET /domains/{host}` | TODO-contract (T-294); `{page: <slug>}` of a verified custom domain, for apps/status to route by Host |
 
 - What leaves (feed.ts): components (their page ids, names, state, daily uptime), updates written for the page, maintenance of the
   page's services. Incidents and maintenance get opaque ids (`publicId`); titles are the names of the touched components
@@ -27,6 +28,15 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
 - Settings (PROVISIONAL names, Q-24): `STATUS_LINK_KEYS` (base64 keys >= 32 bytes, comma separated, the first signs),
   `STATUS_PUBLIC_URL` (origin of apps/status; links are `<origin>/<slug>/subscription?confirm=` / `?unsubscribe=`, the page there POSTs
   the token), SMTP of the auth settings. Without any of them an email subscription answers 503 `unavailable`.
+
+- Custom domain (domains.ts): `{host}` is a Host value as a browser sent it; it is lower-cased, its port and final dot dropped, then
+  checked with the name rules of the domains module (`parseDomain`, DOMAIN_RULES: no address, no single label, no special-use name,
+  no unicode until Q-67). Only a row with `domain_verified_at` answers, found through `lookup_public` (no tenant scope). Unknown,
+  unverified and refused names are one 404 `not_found`; a value over 260 characters or with control characters is 400 (schema).
+  Cache: an answer per host for 30 s per process, misses not kept, parallel misses share one read; a domain changed in the editor
+  can answer for up to 30 s more in a process that has it (no eviction hook yet). `Cache-Control: public, max-age=30` like the others.
+  The path shares its shape with `/{page}/badge.svg` and `/{page}/feed.rss` of a page named `domains`: those stay the page's (the
+  RSS edge answers first, the controller binds this route last; a database test pins it). Routing (the CNAME) is not checked (Q-67).
 
 Open parameters (one place each): Q-68 `PUBLIC_API_PREFIXES`; Q-33 `FEED_PARAMS.severityState`; `FEED_PARAMS.environments`
 (production only), `incidentTitle`, `dayThresholds`, `maintenanceAheadDays`; `SUBSCRIBE_LIMITS`; `CONFIRM_TTL_SECONDS`; `BADGE_LOOK`.

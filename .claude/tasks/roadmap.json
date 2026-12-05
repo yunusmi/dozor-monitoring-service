@@ -3416,7 +3416,7 @@
       "owns": [
         "packages/openapi/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "resources of Q2",
         "managed_by mark",
@@ -3425,7 +3425,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T11:12:13.222Z"
     },
@@ -11194,6 +11194,31 @@
         "resources service, check, environment, alert_route, channel, status_page, maintenance per Q2 (names dozor_check vs dozor_http_check decided)",
         "environments/routes/channels/status pages/maintenance become token-callable or the provider documents the gap",
         "the API serves the generated document (auth of the full variant decided)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-325",
+      "phase": 1,
+      "priority": "P2",
+      "title": "OpenAPI minors (found during T-094 review): schema-fidelity test covers parameters and all responses, z.record body not dropped as empty, recursive-schema guard, regression test that subtrees differing only in description/format stay apart, key-order-stable share key, stable shared names from contract export names",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-094"
+      ],
+      "owns": [
+        "packages/openapi/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each listed gap has a test that fails without the fix",
+        "shared component names stay stable across unrelated contract changes"
       ],
       "evidence": [],
       "review": null,

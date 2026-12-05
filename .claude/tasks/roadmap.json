@@ -9651,7 +9651,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the A5 page sets a no-referrer policy (meta or host header documented)",
         "inviter shown when present",

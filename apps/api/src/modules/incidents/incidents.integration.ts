@@ -352,6 +352,57 @@ describe('changing', () => {
     expect(await eventTypes(id)).toEqual(['escalated', 'notified']);
   });
 
+  it('escalate with expect_level (T-232): the level the person saw pages once; a stale level is 200 already_applied and sends nothing', async () => {
+    const id = await newIncident({ env: devEnv });
+    expect((await call(`/incidents/${id}`)).body).toMatchObject({ escalation_level: 0 });
+    const first = await call(`/incidents/${id}/escalate`, { method: 'POST', body: { expect_level: 0 } });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body).toMatchObject({ escalated: true, escalation_level: 1 });
+    expect(await outbox(id)).toHaveLength(1);
+    // Two clients saw level 0: the second press finds level 1 and pages nothing.
+    const stale = await call(`/incidents/${id}/escalate`, { method: 'POST', body: { expect_level: 0 } });
+    expect(stale.status, JSON.stringify(stale.body)).toBe(200);
+    expect(stale.body).toMatchObject({ id, escalation_level: 1 });
+    expect(await stateOf(id)).toMatchObject({ level: 1 });
+    expect(await outbox(id)).toHaveLength(1);
+    expect(await eventTypes(id)).toEqual(['escalated', 'notified']);
+    // The same level again with the right number goes on; no body and {} keep the old behaviour (the next level).
+    const next = await call(`/incidents/${id}/escalate`, { method: 'POST', body: { expect_level: 1 } });
+    expect(next.status, JSON.stringify(next.body)).toBe(200);
+    const level = Number((await stateOf(id)).level);
+    expect(level).toBeGreaterThan(1);
+    expect(await call(`/incidents/${id}/escalate`, { method: 'POST', body: {} })).toMatchObject({ status: 200 });
+    expect(Number((await stateOf(id)).level)).toBeGreaterThan(level);
+  });
+
+  it('escalate with a malformed expect_level is validation_failed and changes nothing', async () => {
+    const id = await newIncident({ env: devEnv });
+    for (const body of [{ expect_level: -1 }, { expect_level: 'x' }, { other: 1 }]) {
+      const bad = await call(`/incidents/${id}/escalate`, { method: 'POST', body });
+      expect([bad.status, bad.body.error?.code], JSON.stringify(body)).toEqual([400, 'validation_failed']);
+    }
+    expect(await stateOf(id)).toMatchObject({ level: 0, escalated: false });
+    expect(await outbox(id)).toHaveLength(0);
+  });
+
+  it('Incident carries manual and has_postmortem on the list and on one incident (T-232)', async () => {
+    const plain = await newIncident({ env: devEnv });
+    const withPm = await newIncident({ env: devEnv });
+    expect((await call(`/incidents/${withPm}/postmortem`, { method: 'PUT', body: { status: 'draft', body: {}, tasks: [] } })).status).toBe(200);
+    const made = await create({});
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect(made.body).toMatchObject({ manual: true, has_postmortem: false, escalation_level: 0 });
+    const one = async (id: string) => (await call(`/incidents/${id}`)).body;
+    expect(await one(plain)).toMatchObject({ manual: false, has_postmortem: false });
+    expect(await one(withPm)).toMatchObject({ manual: false, has_postmortem: true });
+    expect(await one(String(made.body['id']))).toMatchObject({ manual: true, has_postmortem: false });
+    const listed = (await call('/incidents?limit=200')).body['items'] as Array<Record<string, unknown>>;
+    const flags = (id: string) => listed.find((i) => i['id'] === id);
+    expect(flags(plain)).toMatchObject({ manual: false, has_postmortem: false });
+    expect(flags(withPm)).toMatchObject({ manual: false, has_postmortem: true });
+    expect(flags(String(made.body['id']))).toMatchObject({ manual: true, has_postmortem: false });
+  });
+
   it('notes and the postmortem: created, shown, saved twice as one row, audited without the note text', async () => {
     const id = await newIncident({ env: devEnv });
     const note = await call(`/incidents/${id}/notes`, { method: 'POST', body: { text: 'rolled back' }, user: devOnly });

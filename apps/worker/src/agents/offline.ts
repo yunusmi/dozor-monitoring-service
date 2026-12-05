@@ -1,9 +1,9 @@
 // The pure part of the agent offline sweep: which agents are selected, how a locked agent row is judged, the input of core
 // decideAgentOffline and the no_data results. No database here (sweep.ts reads and writes).
 //
-// The rules are those of the API gateway (apps/api/src/modules/agents/incidents.ts markOffline), re-implemented on core because the
-// worker cannot import the API: the agent row is judged by its stored last_seen_at under its lock, an agent that is gone, offline or never
-// seen is left alone, one incident per environment of the agent (core: none where one is open), one no_data result per check of the agent
+// The rules are those of the API gateway (apps/api/src/modules/agents/incidents.ts markOffline); the SQL, the title and the no_data
+// result are shared from core (packages/core/src/agents), the rest is re-implemented on core decideAgentOffline: the agent row is
+// judged by its stored last_seen_at under its lock, an agent that is gone, offline or never seen is left alone, one incident per environment of the agent (core: none where one is open), one no_data result per check of the agent
 // and environment, outside any round.
 import type { NewResult } from '@dozor/database/models/ops';
 import {
@@ -15,13 +15,15 @@ import {
   type Incident,
   type MaintenanceWindow,
 } from '@dozor/core/incidents';
+import { AGENT_NO_DATA_ERROR, agentLocation, agentNoDataPayload } from '@dozor/core/agents';
 import { z } from 'zod';
 import type { AgentOfflineParams } from './params.ts';
 
 type Row = Readonly<Record<string, unknown>>;
 
-/** The probe location of an agent in checks.run_from and in results (the API writes the same, results.ts agentLocation). */
-export const agentLocation = (agentId: string): string => `agent:${agentId}`;
+// Still re-exported for sweep.integration.ts (outside T-283 owns); everything else sweep.ts takes from @dozor/core/agents.
+export { agentLocation };
+
 
 /** The first key of the keyset walk over (org_id, id). */
 export const FIRST_KEY: AgentKey = Object.freeze({ orgId: '00000000-0000-0000-0000-000000000000', id: '00000000-0000-0000-0000-000000000000' });
@@ -147,7 +149,7 @@ export function noDataResults(agentId: string, checks: readonly AgentCheckRow[],
     outcome: 'no_data' as const,
     latencyMs: null,
     status: null,
-    error: 'agent_offline',
-    payload: { v: 1, outcome: 'no_data', judges_target: false, subject: 'agent', code: 'agent_offline' },
+    error: AGENT_NO_DATA_ERROR,
+    payload: agentNoDataPayload(),
   }));
 }

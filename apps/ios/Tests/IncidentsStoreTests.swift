@@ -104,6 +104,49 @@ final class IncidentsStoreTests: XCTestCase {
         XCTAssertEqual(store.incidents.first?.escalated, true)
     }
 
+    func testEscalateLevelReachesTheQueueAndItsReplay() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let store: IncidentsStore = makeStore(fake)
+        await store.refresh()
+        let id: String = FakeDozorSource.criticalIncidentID
+        await fake.setNextError(.offline)
+        let result: IncidentsStore.ActionResult = await store.perform(.escalate, incidentID: id)
+        XCTAssertEqual(result, .queued)
+        XCTAssertEqual(store.pending.first?.expectLevel, 0)
+        await store.refresh() // replay
+        XCTAssertTrue(store.pending.isEmpty)
+        let level: Int? = store.incidents.first(where: { (item: Incident) -> Bool in item.id == id })?.escalationLevel
+        XCTAssertEqual(level, 1)
+    }
+
+    func testTwoOfflineEscalationsCarryTheConfirmedLevelAndPageOnce() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let store: IncidentsStore = makeStore(fake)
+        await store.refresh()
+        let id: String = FakeDozorSource.criticalIncidentID
+        await fake.setNextError(.offline)
+        _ = await store.perform(.escalate, incidentID: id)
+        await fake.setNextError(.offline)
+        _ = await store.perform(.escalate, incidentID: id)
+        XCTAssertEqual(store.pending.map { $0.expectLevel }, [0, 0], "the optimistic view is one higher, the queued level is the confirmed one")
+        let shown: Incident? = store.displayedIncidents.first(where: { (item: Incident) -> Bool in item.id == id })
+        XCTAssertEqual(shown?.escalationLevel, 2)
+        await store.refresh() // replay: the second one is stale
+        XCTAssertTrue(store.pending.isEmpty)
+        let level: Int? = store.incidents.first(where: { (item: Incident) -> Bool in item.id == id })?.escalationLevel
+        XCTAssertEqual(level, 1)
+    }
+
+    func testOnlyEscalationsKeepAnExpectedLevelInTheQueue() async throws {
+        let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore())
+        let note: QueuedAction = try await queue.enqueue(kind: .note, incidentID: "a", noteText: "hi", key: "k-n", expectLevel: 3, now: frozen)
+        XCTAssertNil(note.expectLevel)
+        let ack: QueuedAction = try await queue.enqueue(kind: .ack, incidentID: "a", key: "k-a", expectLevel: 3, now: frozen)
+        XCTAssertNil(ack.expectLevel)
+        let escalate: QueuedAction = try await queue.enqueue(kind: .escalate, incidentID: "a", key: "k-e", expectLevel: 3, now: frozen)
+        XCTAssertEqual(escalate.expectLevel, 3)
+    }
+
     func testRejectedQueuedActionsReachTheUser() async {
         let fake: FakeDozorSource = FakeDozorSource()
         let store: IncidentsStore = makeStore(fake)

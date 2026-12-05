@@ -227,9 +227,11 @@ class IncidentDetailViewModel(
 
     fun act(kind: IncidentAction, minutes: Int? = null, text: String? = null) {
         if (_state.value.busy) return
+        // The level the screen shows: a second tap, or a retry after a lost answer, then cannot page one level more.
+        val expectLevel: Int? = if (kind == IncidentAction.ESCALATE) _state.value.detail?.incident?.escalationLevel else null
         _state.update { it.copy(busy = true, notice = null) }
         viewModelScope.launch {
-            val notice: ActionNotice = when (val outcome = repo.perform(kind, incidentId, minutes, text)) {
+            val notice: ActionNotice = when (val outcome = repo.perform(kind, incidentId, minutes, text, expectLevel)) {
                 ActionOutcome.Sent -> ActionNotice.Sent(kind)
                 ActionOutcome.Queued -> ActionNotice.Queued(kind)
                 is ActionOutcome.Rejected -> ActionNotice.Rejected(kind, outcome.code)

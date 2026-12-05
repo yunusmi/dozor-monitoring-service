@@ -6,9 +6,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Button } from '@dozor/ui/button';
 import { useEffect, useId, useMemo, useState } from 'react';
-import { isAbort, queryKey, useSession } from '../../app/public';
+import { isAbort, queryKey, useLeaveGuard, useSession } from '../../app/public';
 import type { RulesRecord } from './contract';
-import { LeaveDialog, Loading, LoadError, PageHead, SaveBar, SaveFailure, useLeaveGuard } from './parts';
+import { LeaveDialog, Loading, LoadError, PageHead, SaveBar, SaveFailure } from './parts';
 import { readSaveProblem, useRights, type SaveProblem } from './problems';
 import { messages } from './messages';
 import {

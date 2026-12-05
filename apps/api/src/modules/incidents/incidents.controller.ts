@@ -159,7 +159,8 @@ export class IncidentsController {
       now: ctx.now.getTime(),
       params: INTERIM_MANUAL_PARAMS,
       newId: uuidv7,
-      // TODO-contracts (reported with T-055): POST /escalate has no body, so the level the person saw (expectLevel) cannot be sent yet.
+      // The level the person saw: another level by now answers 200 with the incident and nothing sent (unchanged: already_applied).
+      ...(ctx.body?.expect_level === undefined ? {} : { expectLevel: ctx.body.expect_level }),
       warn: (event, fields) => this.logger.warn(event, fields),
     });
     switch (outcome.kind) {

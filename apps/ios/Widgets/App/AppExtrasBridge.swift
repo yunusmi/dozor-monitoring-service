@@ -128,7 +128,10 @@ final class AppExtrasBridge {
                 escalated: item.escalated,
                 queued: store.hasQueuedActions(for: item.id),
                 startedAt: item.startedAt,
-                escalateAt: item.escalateAt
+                escalateAt: item.escalateAt,
+                escalationLevel: item.escalationLevel,
+                manual: item.manual,
+                hasPostmortem: item.hasPostmortem
             )
         }
     }

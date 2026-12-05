@@ -18,8 +18,8 @@ import { NO_GAP, type OpeningPolicy, openingPolicy } from '../incidents/policy.t
 import { INCIDENT_COLUMNS, toIncident } from '../incidents/rows.ts';
 import { IncidentStore } from '../incidents/store.ts';
 import type { Logger } from '../logger.ts';
+import { AGENT_CHECKS_SQL, AGENT_LOCK_SQL, AGENT_MARK_OFFLINE_SQL, AGENT_OFFLINE_TITLE, agentLocation, agentOpenIncidentsSql } from '@dozor/core/agents';
 import {
-  agentLocation,
   type AgentKey,
   agentRef,
   FIRST_KEY,
@@ -61,25 +61,8 @@ export interface AgentSweepReport {
   readonly failed: number;
 }
 
-const LOCK_SQL = 'SELECT env_ids, last_seen_at, status FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE';
-
 // Read after the lock: a judgement that waited for the API's transaction uses the time it really judges at.
 const CLOCK_SQL = "SELECT date_trunc('milliseconds', statement_timestamp()) AS now_at";
-
-// Checks of this agent with the environments they cover here (env_ids NULL: every environment of the service); as in the API.
-const CHECKS_SQL = `SELECT c.id, c.service_id, se.env_id FROM checks c
-   JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.enabled
-   JOIN environments e ON e.org_id = se.org_id AND e.id = se.env_id AND e.archived_at IS NULL
-  WHERE c.org_id = $1 AND $2 = ANY (c.run_from) AND se.env_id = ANY ($3::uuid[]) AND (c.env_ids IS NULL OR se.env_id = ANY (c.env_ids))
-  ORDER BY c.id, se.env_id`;
-
-const OPEN_SQL = `SELECT ${INCIDENT_COLUMNS} FROM incidents
-  WHERE org_id = $1 AND agent_id = $2 AND kind = 'agent_offline' AND status <> 'resolved' ORDER BY id`;
-
-const OFFLINE_SQL = "UPDATE agents SET status = 'offline' WHERE org_id = $1 AND id = $2";
-
-/** A stored title (the screens translate by kind), the same as the API's; the agent name is not repeated (it may change). */
-const TITLE = 'Agent unavailable';
 
 type Query = Scope<unknown>['query'];
 
@@ -196,15 +179,15 @@ export class AgentOfflineSweep {
 
   async #judge(scope: Scope<unknown>, agent: AgentKey): Promise<JudgeOutcome> {
     const { query } = scope;
-    const [row] = await query(LOCK_SQL, [agent.orgId, agent.id]);
+    const [row] = await query(AGENT_LOCK_SQL, [agent.orgId, agent.id]);
     const [clock] = await query(CLOCK_SQL);
     const now = z.date().parse(clock?.['now_at']).getTime();
     const judged = judgeLocked(row, now, this.#silentMs);
     if (judged.kind === 'skip') return { status: 'skipped', reason: judged.reason };
     const store = new IncidentStore(query, agent.orgId, this.#newId);
-    const checks = parseChecks(await query(CHECKS_SQL, [agent.orgId, agentLocation(agent.id), judged.envIds]));
+    const checks = parseChecks(await query(AGENT_CHECKS_SQL, [agent.orgId, agentLocation(agent.id), judged.envIds]));
     const windows = await store.windows(now);
-    const open = (await query(OPEN_SQL, [agent.orgId, agent.id])).map(toIncident);
+    const open = (await query(agentOpenIncidentsSql(INCIDENT_COLUMNS), [agent.orgId, agent.id])).map(toIncident);
     // Q-94 interim: an agent incident is bound to no service or check kind, so it gets the copy of the admins of its environment
     // (Q-40), as in the API. The wait after step 0 is the same for every copy of the admins (one level, no repeat).
     const policies = new Map<string, OpeningPolicy>();
@@ -221,17 +204,17 @@ export class AgentOfflineSweep {
     // core judges by > 60 s; the sweep only selected agents silent longer than that, so this is a broken clock, never a judgement
     if (plan.status === 'online') return { status: 'skipped', reason: 'fresh' };
     if (plan.warnings.length > 0) this.#o.logger.warn('agent.offline_warnings', { orgId: agent.orgId, agentId: agent.id, warnings: plan.warnings });
-    await query(OFFLINE_SQL, [agent.orgId, agent.id]);
+    await query(AGENT_MARK_OFFLINE_SQL, [agent.orgId, agent.id]);
     let opened = 0;
     for (const env of plan.envs) {
       if (env.action !== 'open') continue;
       const policy = policies.get(env.envId);
       if (policy === undefined) throw new RangeError('core opened an incident in an environment the agent does not have');
       const i = env.incident;
-      await store.insertIncident({ incident: i, title: TITLE, policy });
+      await store.insertIncident({ incident: i, title: AGENT_OFFLINE_TITLE, policy });
       await store.appendEvents(i.id, env.events);
       await store.notify(
-        notificationsOf({ incidentId: i.id, envId: i.envId, severity: i.severity, events: env.events }, (reason) =>
+        notificationsOf({ incidentId: i.id, envId: i.envId, severity: i.severity, events: env.events, stamp: { planBase: i.planBase, at: true } }, (reason) =>
           this.#o.logger.warn('incident.unknown_notify_reason', { reason }),
         ),
       );

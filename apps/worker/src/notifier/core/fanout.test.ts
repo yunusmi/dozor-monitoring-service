@@ -1,7 +1,8 @@
 // The admins audience of the fan-out (reason escalation_invalid, written by the escalation timer): the targets are the admins of the
 // environment, never the plan of the incident.
+import { MAX_ADMINS } from '@dozor/core/oncall';
 import { describe, expect, it } from 'vitest';
-import type { NotifierPolicy } from './audience.ts';
+import { ADMINS_PAGE_INTERIM_Q103, type AdminsPagePolicy, type NotifierPolicy } from './audience.ts';
 import type { TakenRow } from './consumer.ts';
 import { type Answer, fakeQuery, fakeTenant, memoryLogger } from './fakes.test-support.ts';
 import { eventOf, FanoutHandler, stepIndexOf } from './fanout.ts';
@@ -101,7 +102,7 @@ async function fanout(audience: 'admins' | 'escalation') {
 
 describe('admins audience', () => {
   it('eventOf is escalation and stepIndexOf is null, whatever level the incident is at', () => {
-    expect(eventOf('admins', 'warning')).toBe('escalation');
+    expect(eventOf('admins', 'warning')).toBe('escalation_invalid');
     const payload = incidentNotifyPayload({ incidentId: INCIDENT, envId: ENV, severity: 'critical', reason: 'escalation_invalid', audience: 'admins' });
     expect(stepIndexOf(payload, { planBase: 0, escalationLevel: 2 }, policy)).toBeNull();
   });
@@ -111,13 +112,39 @@ describe('admins audience', () => {
     expect(inserted).toEqual([expect.objectContaining({ event: 'escalation', target: { type: 'contact', userId: ENGINEER, contactId: CONTACT_ENGINEER } })]);
   });
 
+  it('reads at most core MAX_ADMINS (the cap of the escalation resolver, T-051) admins of the environment, owners first', async () => {
+    const { query, statements } = fakeQuery(() => NOW, answer);
+    const handler = new FanoutHandler({ app: fakeTenant(query), logger: memoryLogger(), policy, senders: new Set(['email']) });
+    await handler.handle(row('admins'));
+    const read = statements.find((s) => s.sql.includes('FROM memberships'));
+    expect(read?.sql).toMatch(/ORDER BY role = 'owner' DESC, user_id LIMIT \$3/);
+    expect(read?.values).toEqual([ORG, ENV, MAX_ADMINS]);
+  });
+
+  it('INTERIM Q-103 parameters: the default is personal rules and the severity of the incident; the other answers are one value each', async () => {
+    const run = async (adminsPage?: AdminsPagePolicy) => {
+      const { query, statements } = fakeQuery(() => NOW, answer);
+      const handler = new FanoutHandler({ app: fakeTenant(query), logger: memoryLogger(), policy, senders: new Set(['email']), ...(adminsPage === undefined ? {} : { adminsPage }) });
+      const warning = row('admins');
+      if (warning.message.kind !== 'incident') throw new Error('expected an incident row');
+      await handler.handle({ ...warning, message: { kind: 'incident', payload: { ...warning.message.payload, severity: 'warning' } } });
+      return statements.filter((s) => s.sql.startsWith('INSERT INTO outbox')).map((s) => JSON.parse(String(s.values[2])) as { subject: { severity: string }; event: string });
+    };
+    expect(ADMINS_PAGE_INTERIM_Q103).toEqual({ adminsPageRules: 'personal_rules', adminsPageSeverity: 'incident' });
+    expect((await run()).map((d) => [d.event, d.subject.severity])).toEqual([['escalation_invalid', 'warning']]);
+    expect((await run({ adminsPageRules: 'personal_rules', adminsPageSeverity: 'critical' })).map((d) => d.subject.severity)).toEqual(['critical']);
+    expect((await run({ adminsPageRules: 'whatever_their_rules', adminsPageSeverity: 'incident' })).map((d) => [d.event, d.subject.severity])).toEqual([
+      ['escalation_invalid', 'warning'],
+    ]);
+  });
+
   it('pages the admins of the environment and not the person of the plan, reports escalation_invalid and an admin without a verified contact', async () => {
     const { outcome, problems, inserted } = await fanout('admins');
     expect(outcome).toEqual({ kind: 'sent' });
     expect(problems).toEqual(expect.arrayContaining(['notifier.escalation_invalid', 'notifier.person_without_contact']));
-    // one mail, to the admin with the verified contact, with the template event of an escalation; the engineer of the plan gets nothing
+    // one mail, to the admin with the verified contact, with its own event (escalation_invalid); the engineer of the plan gets nothing
     expect(inserted).toEqual([
-      expect.objectContaining({ source: 'delivery', channel: 'email', event: 'escalation', target: { type: 'contact', userId: ADMIN_A, contactId: CONTACT_A } }),
+      expect.objectContaining({ source: 'delivery', channel: 'email', event: 'escalation_invalid', target: { type: 'contact', userId: ADMIN_A, contactId: CONTACT_A } }),
     ]);
   });
 });

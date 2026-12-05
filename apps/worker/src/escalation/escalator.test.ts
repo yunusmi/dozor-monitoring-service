@@ -120,7 +120,7 @@ describe('Escalator.fire (timer)', () => {
     expect(position(calls, 'UPDATE incidents')).toBeLessThan(position(calls, 'INSERT INTO outbox'));
     expect(position(calls, 'INSERT INTO incident_events')).toBeLessThan(position(calls, 'INSERT INTO outbox'));
     expect(outboxOf(calls)).toEqual([
-      { v: 1, source: 'incident', incidentId: INCIDENT, envId: expect.any(String) as unknown, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 1 },
+      { v: 1, source: 'incident', incidentId: INCIDENT, envId: expect.any(String) as unknown, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 1, planBase: 0 },
     ]);
   });
 
@@ -219,6 +219,21 @@ describe('Escalator.fire (timer)', () => {
     });
     expect(lines.filter((l) => l.level === 'error').map((l) => l.event)).toEqual(Array.from({ length: 5 }, () => 'escalation.invalid'));
     expect(JSON.stringify(lines)).not.toMatch(new RegExp(USER_A));
+  });
+
+  it('escalation.invalid is logged once per incident by one escalator, not on every re-decision; another incident is logged; the answer stays the same', async () => {
+    const { logger, lines } = recordingLogger();
+    const shared = escalator(INTERIM_ESCALATION_PARAMS, logger);
+    const broken = { escalation_policy_snapshot: { policyId: 'p', levels: [] } };
+    for (let i = 0; i < 4; i += 1) {
+      const copy = db({ row: incidentRow(broken), noted: true });
+      expect(await shared.fire({ query: copy.query, orgId: ORG }, INCIDENT, T0 + 5 * MIN)).toMatchObject({ kind: 'invalid', paged: false });
+    }
+    const other = '0190a1b2-c3d4-7e5f-8a9b-000000000099';
+    const second = db({ row: incidentRow(broken), noted: true });
+    await shared.fire({ query: second.query, orgId: ORG }, other, T0 + 5 * MIN);
+    const errors = lines.filter((l) => l.level === 'error');
+    expect(errors.map((l) => l.fields['incidentId'])).toEqual([INCIDENT, other]);
   });
 
   it('zero rows updated is a conflict (reload and decide again), never "sent"', async () => {

@@ -98,6 +98,27 @@ describe('the HTTP source', () => {
   };
   const signal = new AbortController().signal;
 
+  it('Q-101: the assignee goes to the API lower-cased (it matches acked_by), a missing one is not sent', async () => {
+    const { calls, source } = stub([{ items: [], next_cursor: null }]);
+    await source.list({ view: 'resolved', envId: null, assignee: 'ABCDEF00-0000-4000-8000-000000000001', from: null, cursor: null, signal });
+    expect(calls[0]?.query).toMatchObject({ assignee: 'abcdef00-0000-4000-8000-000000000001' });
+    await source.list({ view: 'resolved', envId: null, assignee: null, from: null, cursor: null, signal });
+    expect(calls[1]?.query).not.toHaveProperty('assignee');
+  });
+  it('escalate sends the level the screen saw as expect_level; without one it sends no body', async () => {
+    const { calls, source } = stub([row(8), row(8)]);
+    await source.escalate(uuid(8), 'k1', 2);
+    await source.escalate(uuid(8), 'k2');
+    expect(calls[0]?.body).toEqual({ expect_level: 2 });
+    expect(calls[1]).not.toHaveProperty('body');
+  });
+  it('the incident reads escalation_level, manual and has_postmortem; the source asks no GET of the postmortem', async () => {
+    const { calls, source } = stub([{ items: [{ ...row(9), escalation_level: 2, manual: true, has_postmortem: true }], next_cursor: null }]);
+    const page = await source.list({ view: 'all', envId: null, assignee: null, from: null, cursor: null, signal });
+    expect(page.items[0]).toMatchObject({ escalation_level: 2, manual: true, has_postmortem: true });
+    expect(calls.every((c) => !c.path.includes('postmortem'))).toBe(true);
+    expect('hasPostmortem' in source).toBe(false);
+  });
   it('open = triggered + acknowledged, merged newest first, env and assignee passed on, flagged partial when a page is full', async () => {
     const { calls, source } = stub([{ items: [row(1), row(3)], next_cursor: null }, { items: [row(2)], next_cursor: 'more' }]);
     const page = await source.list({ view: 'open', envId: ENV_ID, assignee: 'me-id', from: '2026-01-01T00:00:00.000Z', cursor: null, signal });

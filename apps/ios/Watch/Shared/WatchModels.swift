@@ -31,6 +31,11 @@ struct WatchIncident: Codable, Equatable, Identifiable, Sendable {
     var queued: Bool
     var startedAt: Date
     var escalateAt: Date?
+    // Optional so a watch app and a phone app of different versions still read each other's context.
+    /// Policy level the incident has reached; the escalate call sends it back as `expect_level`.
+    var escalationLevel: Int? = nil
+    var manual: Bool? = nil
+    var hasPostmortem: Bool? = nil
 
     var displayNumber: String { return "INC-" + String(number) }
 }

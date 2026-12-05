@@ -66,7 +66,7 @@ export type {
  *
  * 3. Invite preview before accepting (A5):
  *    GET /invites/{token}
- *    Response: 200 { org_name, email, role, env_scope, teams?, member_count?, service_count?, expires_at }
+ *    Response: 200 { org_name, email, role, env_scope, inviter_name (string|null), teams?, member_count?, service_count?, expires_at }
  *    (contracts/orgs only defines POST /invites/{token}/accept without a GET preview endpoint.)
  *
  * 4. Sign out current session (A6 / profile): POST /auth/logout -> 204 (contracts/auth authLogout).
@@ -88,7 +88,10 @@ export interface InvitePreview {
   readonly orgName: string;
   readonly email: string;
   readonly role: 'owner' | 'admin' | 'engineer' | 'viewer';
+  /** null = every environment; [] = limited to environments that no longer exist (archived); a list = those environments. */
   readonly envScope: readonly string[] | null;
+  /** The name of the person who invited; null when the server has none (the inviter was removed). */
+  readonly inviterName: string | null;
   readonly teams: readonly string[];
   readonly memberCount: number | null;
   readonly serviceCount: number | null;
@@ -171,6 +174,7 @@ function parseInvitePreview(raw: unknown): InvitePreview {
     email: str(data['email'], 254),
     role,
     envScope: Array.isArray(scope) ? (scope as unknown[]).slice(0, 100).filter((e): e is string => typeof e === 'string') : null,
+    inviterName: typeof data['inviter_name'] === 'string' && data['inviter_name'].trim() !== '' ? data['inviter_name'].trim().slice(0, 120) : null,
     teams: Array.isArray(teams) ? (teams as unknown[]).slice(0, 20).filter((e): e is string => typeof e === 'string') : [],
     memberCount: count(data['member_count']),
     serviceCount: count(data['service_count']),

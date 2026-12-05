@@ -1,0 +1,236 @@
+// Reading and writing the notification tables of T-022 (notification_channels, routes, message_templates, user_rules) and the secrets
+// a channel names. The notification tables have no model in ApiModels, so these are raw statements in the scope of the request
+// (sql-guard of @dozor/database); secrets and environments go through their models. Every statement runs in the transaction of the
+// request with app.org_id and says `org_id = $1` again although RLS filters as well.
+//
+// Locks: every writer of a company-wide document (routes, a template, the rules of a member, a new channel and the count before it)
+// first takes FOR NO KEY UPDATE on the company row (as oncall and agents do): writers are serialised, and the KEY SHARE the request's
+// own foreign-key inserts take on that row does not conflict with it. A channel change locks the channel row FOR NO KEY UPDATE.
+// Never FOR UPDATE (backend.md).
+import type { Keyring } from '@dozor/crypto/keyring';
+import type { Secret as Hidden } from '@dozor/crypto/redact';
+import type { TenantScope } from '@dozor/database/client';
+import type { ApiModels, Logger } from '../../app/index.ts';
+import { readValues } from '../secrets/store.ts';
+
+export type Tenant = TenantScope<ApiModels>;
+type Row = Readonly<Record<string, unknown>>;
+export type Lock = 'none' | 'no_key_update';
+
+export class StoredDataError extends Error {
+  override readonly name = 'StoredDataError';
+}
+
+export interface ChannelRecord {
+  readonly id: string;
+  readonly type: string;
+  readonly name: string;
+  /** jsonb as stored: the config of the contract for its type (secrets as references only). */
+  readonly config: unknown;
+  readonly enabled: boolean;
+  readonly createdAt: Date;
+}
+
+export interface ChannelWrite {
+  readonly name: string;
+  readonly config: Readonly<Record<string, unknown>>;
+  readonly enabled: boolean;
+}
+
+export interface RouteRecord {
+  readonly event: string;
+  readonly channelId: string;
+}
+
+export interface TemplateRecord {
+  readonly body: string;
+  readonly updatedAt: Date;
+}
+
+export interface UserRuleRecord {
+  readonly severity: string;
+  /** jsonb as stored: `[{channel, delay_s}]`. */
+  readonly steps: unknown;
+  /** jsonb as stored: `{from, to, timezone?}` or null. */
+  readonly quietHours: unknown;
+  readonly onlyOnShift: boolean;
+}
+
+export interface UserRuleWrite {
+  readonly severity: 'warning' | 'critical';
+  readonly steps: readonly { readonly channel: string; readonly delay_s: number }[];
+  readonly quietHours: Readonly<Record<string, string>> | null;
+  readonly onlyOnShift: boolean;
+}
+
+export interface ReferencedSecret {
+  readonly id: string;
+  readonly name: string;
+  readonly type: string;
+  /** Places of the stored values; null: the default value of every environment. */
+  readonly valueEnvIds: readonly (string | null)[];
+}
+
+export interface AlertingStore {
+  lockCompany(t: Tenant): Promise<void>;
+  countChannels(t: Tenant): Promise<number>;
+  listChannels(t: Tenant, limit: number): Promise<ChannelRecord[]>;
+  findChannel(t: Tenant, id: string, lock: Lock): Promise<ChannelRecord | null>;
+  insertChannel(t: Tenant, id: string, type: string, write: ChannelWrite): Promise<ChannelRecord>;
+  updateChannel(t: Tenant, id: string, write: ChannelWrite): Promise<ChannelRecord>;
+  channelIdsAmong(t: Tenant, ids: readonly string[]): Promise<Set<string>>;
+  listRoutes(t: Tenant): Promise<RouteRecord[]>;
+  deleteRoutes(t: Tenant, routes: readonly RouteRecord[]): Promise<void>;
+  insertRoutes(t: Tenant, routes: readonly RouteRecord[]): Promise<void>;
+  findTemplate(t: Tenant, event: string, channel: string): Promise<TemplateRecord | null>;
+  upsertTemplate(t: Tenant, event: string, channel: string, body: string): Promise<TemplateRecord>;
+  listUserRules(t: Tenant, userId: string): Promise<UserRuleRecord[]>;
+  replaceUserRules(t: Tenant, userId: string, rules: readonly UserRuleWrite[]): Promise<void>;
+  /** The secrets of these names, locked FOR SHARE (a secret PATCH takes NO KEY UPDATE: a rotation waits and then sees the channel). */
+  lockSecrets(t: Tenant, names: readonly string[]): Promise<Map<string, ReferencedSecret>>;
+  /** Decrypted values of a secret by place; null for a value that cannot be read. */
+  readSecretValues(t: Tenant, secretId: string, places: readonly (string | null)[]): Promise<Map<string | null, Hidden<string> | null>>;
+}
+
+const str = (value: unknown, what: string): string => {
+  if (typeof value !== 'string') throw new StoredDataError(`${what} is not text`);
+  return value;
+};
+const date = (value: unknown, what: string): Date => {
+  const d = value instanceof Date ? value : typeof value === 'string' ? new Date(value) : null;
+  if (d === null || !Number.isFinite(d.getTime())) throw new StoredDataError(`${what} is not a time`);
+  return d;
+};
+const lockClause = (lock: Lock): string => (lock === 'no_key_update' ? ' FOR NO KEY UPDATE' : '');
+
+const CHANNEL_COLUMNS = 'id, type, name, config, enabled, created_at';
+function channelOf(row: Row): ChannelRecord {
+  return {
+    id: str(row['id'], 'channel id'),
+    type: str(row['type'], 'channel type'),
+    name: str(row['name'], 'channel name'),
+    config: row['config'],
+    enabled: row['enabled'] === true,
+    createdAt: date(row['created_at'], 'channel created_at'),
+  };
+}
+
+const count = (rows: readonly Row[]): number => Number(rows[0]?.['n'] ?? 0);
+const routesJson = (routes: readonly RouteRecord[]): string => JSON.stringify(routes.map((r) => ({ event: r.event, channel_id: r.channelId })));
+
+/** The SQL store; channels are listed in the order of their ids (uuidv7: creation order). */
+export function sqlAlertingStore(keyring: Keyring, logger: Logger): AlertingStore {
+  return {
+    async lockCompany(t) {
+      await t.query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [t.orgId]);
+    },
+    async countChannels(t) {
+      return count(await t.query('SELECT count(*)::text AS n FROM notification_channels WHERE org_id = $1', [t.orgId]));
+    },
+    async listChannels(t, limit) {
+      const rows = await t.query(`SELECT ${CHANNEL_COLUMNS} FROM notification_channels WHERE org_id = $1 ORDER BY id LIMIT $2`, [t.orgId, limit]);
+      return rows.map(channelOf);
+    },
+    async findChannel(t, id, lock) {
+      const [row] = await t.query(`SELECT ${CHANNEL_COLUMNS} FROM notification_channels WHERE org_id = $1 AND id = $2${lockClause(lock)}`, [t.orgId, id]);
+      return row === undefined ? null : channelOf(row);
+    },
+    async insertChannel(t, id, type, write) {
+      const [row] = await t.query(
+        `INSERT INTO notification_channels (org_id, id, type, name, config, enabled) VALUES ($1, $2, $3, $4, $5::jsonb, $6) RETURNING ${CHANNEL_COLUMNS}`,
+        [t.orgId, id, type, write.name, JSON.stringify(write.config), write.enabled],
+      );
+      if (row === undefined) throw new StoredDataError('the new channel was not returned');
+      return channelOf(row);
+    },
+    async updateChannel(t, id, write) {
+      const [row] = await t.query(
+        `UPDATE notification_channels SET name = $3, config = $4::jsonb, enabled = $5 WHERE org_id = $1 AND id = $2 RETURNING ${CHANNEL_COLUMNS}`,
+        [t.orgId, id, write.name, JSON.stringify(write.config), write.enabled],
+      );
+      if (row === undefined) throw new StoredDataError('the changed channel was not returned');
+      return channelOf(row);
+    },
+    async channelIdsAmong(t, ids) {
+      const wanted = [...new Set(ids)];
+      if (wanted.length === 0) return new Set();
+      const rows = await t.query('SELECT id FROM notification_channels WHERE org_id = $1 AND id = ANY ($2::uuid[])', [t.orgId, wanted]);
+      return new Set(rows.map((row) => str(row['id'], 'channel id')));
+    },
+    async listRoutes(t) {
+      const rows = await t.query('SELECT event, channel_id FROM routes WHERE org_id = $1 ORDER BY event, channel_id', [t.orgId]);
+      return rows.map((row) => ({ event: str(row['event'], 'route event'), channelId: str(row['channel_id'], 'route channel') }));
+    },
+    async deleteRoutes(t, routes) {
+      if (routes.length === 0) return;
+      // One statement for the whole difference; a jsonb list (an alias with a column list is refused by the statement guard).
+      await t.query(
+        `DELETE FROM routes r USING jsonb_array_elements($2::jsonb) AS d
+          WHERE r.org_id = $1 AND r.event = d.value ->> 'event' AND r.channel_id = (d.value ->> 'channel_id')::uuid`,
+        [t.orgId, routesJson(routes)],
+      );
+    },
+    async insertRoutes(t, routes) {
+      if (routes.length === 0) return;
+      await t.query(
+        `INSERT INTO routes (org_id, event, channel_id) SELECT $1, d.value ->> 'event', (d.value ->> 'channel_id')::uuid FROM jsonb_array_elements($2::jsonb) AS d`,
+        [t.orgId, routesJson(routes)],
+      );
+    },
+    async findTemplate(t, event, channel) {
+      const [row] = await t.query('SELECT body, updated_at FROM message_templates WHERE org_id = $1 AND event = $2 AND channel = $3', [t.orgId, event, channel]);
+      return row === undefined ? null : { body: str(row['body'], 'template body'), updatedAt: date(row['updated_at'], 'template updated_at') };
+    },
+    async upsertTemplate(t, event, channel, body) {
+      const [row] = await t.query(
+        `INSERT INTO message_templates (org_id, event, channel, body) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (org_id, event, channel) DO UPDATE SET body = EXCLUDED.body RETURNING body, updated_at`,
+        [t.orgId, event, channel, body],
+      );
+      if (row === undefined) throw new StoredDataError('the template was not returned');
+      return { body: str(row['body'], 'template body'), updatedAt: date(row['updated_at'], 'template updated_at') };
+    },
+    async listUserRules(t, userId) {
+      const rows = await t.query('SELECT severity, steps, quiet_hours, only_on_shift FROM user_rules WHERE org_id = $1 AND user_id = $2 ORDER BY severity', [t.orgId, userId]);
+      return rows.map((row) => ({ severity: str(row['severity'], 'rule severity'), steps: row['steps'], quietHours: row['quiet_hours'] ?? null, onlyOnShift: row['only_on_shift'] === true }));
+    },
+    async replaceUserRules(t, userId, rules) {
+      await t.query('DELETE FROM user_rules WHERE org_id = $1 AND user_id = $2', [t.orgId, userId]);
+      for (const rule of rules) {
+        await t.query('INSERT INTO user_rules (org_id, user_id, severity, steps, quiet_hours, only_on_shift) VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6)', [
+          t.orgId,
+          userId,
+          rule.severity,
+          JSON.stringify(rule.steps),
+          rule.quietHours === null ? null : JSON.stringify(rule.quietHours),
+          rule.onlyOnShift,
+        ]);
+      }
+    },
+    async lockSecrets(t, names) {
+      const out = new Map<string, ReferencedSecret>();
+      const wanted = [...new Set(names)].sort();
+      if (wanted.length === 0) return out;
+      const { models, transaction } = t;
+      const rows = await models.Secret.findAll({ attributes: ['id', 'name', 'type'], where: { name: wanted }, order: [['name', 'ASC']], transaction, lock: transaction.LOCK.SHARE });
+      const values = rows.length === 0 ? [] : await models.SecretValue.findAll({ attributes: ['secretId', 'envId'], where: { secretId: rows.map((row) => row.id) }, transaction });
+      for (const row of rows) {
+        out.set(row.name, { id: row.id, name: row.name, type: row.type, valueEnvIds: values.filter((v) => v.secretId === row.id).map((v) => v.envId) });
+      }
+      return out;
+    },
+    readSecretValues(t, secretId, places) {
+      return readValues(t, keyring, logger, secretId, places);
+    },
+  };
+}
+
+/**
+ * The webhook channels of the company that sign with the secret of this name (`hmac_secret: {secret: name}`). For the secrets module
+ * (usage.ts `webhookUses`, T-033): a replaced value is then checked with webhookSecretProblem as well.
+ */
+export async function webhookChannelsSigningWith(t: Tenant, name: string): Promise<number> {
+  return count(
+    await t.query("SELECT count(*)::text AS n FROM notification_channels WHERE org_id = $1 AND type = 'webhook' AND config -> 'hmac_secret' ->> 'secret' = $2", [t.orgId, name]),
+  );
+}

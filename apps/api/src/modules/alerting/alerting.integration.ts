@@ -1,0 +1,282 @@
+// The alerting module against the real database of a slot (tables of T-022): channels with their secret references, the channel test,
+// the routes matrix, templates and personal rules; RLS between companies, the roles of the contract, a member limited to some
+// environments, audit rows. The tester and the Telegram registrar are stand-ins (no network); the secrets come from the secrets module.
+import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
+import { Injectable, type INestApplication, Module } from '@nestjs/common';
+import { parseKeyring } from '@dozor/crypto/keyring';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
+import { createApi } from '../../app/bootstrap.ts';
+import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
+import { createLogger } from '../../app/logger.ts';
+import { apiModule as secretsModule } from '../secrets/module.ts';
+import type { ChannelTester, TestRequest } from './channel-test.ts';
+import { alertingModule } from './module.ts';
+import { webhookChannelsSigningWith } from './store.ts';
+import { webhookAllowed } from '../telegram/secret.ts';
+import { HttpTelegramBots } from './telegram.ts';
+
+@Injectable()
+class HeaderAuthenticator implements Authenticator {
+  readonly kind = 'session' as const;
+  authenticate(request: AuthRequest): Promise<Principal | null> {
+    const user = request.headers['x-test-user'];
+    return Promise.resolve(typeof user === 'string' ? { kind: 'user', userId: user, via: 'session', sessionId: null, source: 'web' } : null);
+  }
+}
+@Module({ providers: [HeaderAuthenticator], exports: [HeaderAuthenticator] })
+class AuthModule {}
+
+const tests: { request: TestRequest; secret: string | null }[] = [];
+const tester: ChannelTester = {
+  test: (request) => {
+    tests.push({ request, secret: request.type === 'webhook' && request.secret !== null ? request.secret.expose() : null });
+    return Promise.resolve({ ok: true, error: null });
+  },
+};
+/** A fake Bot API: every setWebhook it receives, by path and JSON body. */
+const MASTER = 'it-master-0123456789-abcdefghijklmnopqrstuvwxyz';
+const PUBLIC = 'https://dozor.example.com';
+const registered: { path: string; body: Record<string, unknown> }[] = [];
+const fakeTelegram: Server = createServer((request, response) => {
+  let text = '';
+  request.on('data', (chunk: Buffer) => (text += chunk.toString('utf8')));
+  request.on('end', () => {
+    registered.push({ path: request.url ?? '', body: JSON.parse(text) as Record<string, unknown> });
+    response.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true,"result":true}');
+  });
+});
+let telegram: HttpTelegramBots;
+
+let db: ApiDatabase;
+let app: INestApplication;
+let base = '';
+let owner: Person;
+let viewer: Person;
+let limited: Person;
+let a: Company;
+let b: Company;
+let bOwner: Person;
+const logs: string[] = [];
+const LONG_SECRET = 'whsec-0123456789abcdef-long-enough';
+const BOT_TOKEN = '123456:ABCdefGhIJKlmnoPQRstuVWXyz0123456';
+
+async function call(path: string, user: Person, init: { method?: string; body?: unknown; org?: string } = {}): Promise<{ status: number; body: Record<string, unknown> }> {
+  const headers: Record<string, string> = { 'x-test-user': user.userId, 'x-dozor-org': init.org ?? a.orgId };
+  if (init.body !== undefined) headers['content-type'] = 'application/json';
+  if (init.method === 'POST') headers['idempotency-key'] = randomUUID();
+  const response = await fetch(`${base}${path}`, { method: init.method ?? 'GET', headers, ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }) });
+  const text = await response.text();
+  return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as Record<string, unknown>) };
+}
+const errorOf = (answer: { body: Record<string, unknown> }): Record<string, unknown> => answer.body['error'] as Record<string, unknown>;
+
+async function secret(name: string, type: string, value: string, org = a, who = owner): Promise<string> {
+  const created = await call('/api/v1/secrets', who, { method: 'POST', org: org.orgId, body: { name, type, values: [{ env_id: null, value }] } });
+  expect(created.status).toBe(201);
+  return created.body['id'] as string;
+}
+const audits = (objectType: string): Promise<number> => db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { objectType }, transaction }));
+
+beforeAll(async () => {
+  await new Promise<void>((resolve) => fakeTelegram.listen(0, '127.0.0.1', resolve));
+  const address = fakeTelegram.address();
+  if (address === null || typeof address === 'string') throw new Error('fake Telegram has no port');
+  telegram = new HttpTelegramBots({ master: MASTER, publicOrigin: PUBLIC, apiOrigin: `http://127.0.0.1:${String(address.port)}` });
+  db = appDatabase();
+  owner = await createPerson(db);
+  [viewer, limited, bOwner] = await Promise.all([createPerson(db), createPerson(db), createPerson(db)]);
+  a = await createCompany(db, owner);
+  b = await createCompany(db, bOwner);
+  await addMember(db, a, viewer, 'viewer');
+  await addMember(db, a, limited, 'admin', [a.envId]);
+  app = await createApi({
+    database: db,
+    keyring: parseKeyring(KEY),
+    logger: createLogger((_level, line) => logs.push(line)),
+    modules: [{ name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }, secretsModule, { name: 'alerting', module: alertingModule({ tester, telegram }) }],
+  });
+  await app.listen(0, '127.0.0.1');
+  base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
+  await secret('hook-key', 'token', LONG_SECRET);
+  await secret('short-key', 'token', 'short');
+  await secret('bot', 'token', BOT_TOKEN);
+});
+
+afterAll(async () => {
+  await app.close();
+  await db.close();
+  await new Promise<void>((resolve) => fakeTelegram.close(() => resolve()));
+});
+
+describe('channels', () => {
+  let hookId = '';
+
+  it('an admin creates a webhook that signs with a usable secret; the answer, the row, the audit entry; another company sees nothing', async () => {
+    const created = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'webhook', name: 'Hooks', config: { url: 'https://hooks.example.com/x', hmac_secret: { secret: 'hook-key' } } } });
+    expect(created.status).toBe(201);
+    hookId = created.body['id'] as string;
+    expect(created.body).toMatchObject({ type: 'webhook', name: 'Hooks', enabled: true, config: { url: 'https://hooks.example.com/x', hmac_secret: { secret: 'hook-key' } } });
+    expect(await audits('notification_channel')).toBe(1);
+    const list = await call('/api/v1/channels', owner);
+    expect(list.status).toBe(200);
+    expect((list.body as unknown as unknown[]).length).toBe(1);
+    expect(await db.tenant(b.orgId, (s) => s.query('SELECT id FROM notification_channels'))).toEqual([]);
+    // the count the secrets module needs (usage.ts webhookUses, T-033)
+    expect(await db.tenant(a.orgId, (s) => webhookChannelsSigningWith(s, 'hook-key'))).toBe(1);
+    expect(await db.tenant(a.orgId, (s) => webhookChannelsSigningWith(s, 'short-key'))).toBe(0);
+    // no value of a secret and no URL in the audit log
+    const diff = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findOne({ where: { objectId: hookId }, transaction }));
+    expect(JSON.stringify(diff?.diff)).not.toContain('hooks.example.com');
+    expect(JSON.stringify(diff?.diff)).not.toContain(LONG_SECRET);
+  });
+
+  it('a secret too short to sign (webhookSecretProblem), a missing one or a CA are refused with the field; nothing is written', async () => {
+    const short = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'webhook', name: 'Bad', config: { url: 'https://x.example.com', hmac_secret: { secret: 'short-key' } } } });
+    expect(short.status).toBe(400);
+    expect(errorOf(short)).toMatchObject({ code: 'validation_failed', field: 'body.config.hmac_secret.secret' });
+    expect(JSON.stringify(short.body)).not.toContain('short"');
+    const missing = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'webhook', name: 'Bad', config: { url: 'https://x.example.com', hmac_secret: { secret: 'nope' } } } });
+    expect(errorOf(missing)).toMatchObject({ code: 'validation_failed', field: 'body.config.hmac_secret.secret' });
+    expect(await db.tenant(a.orgId, (s) => s.query('SELECT id FROM notification_channels'))).toHaveLength(1);
+  });
+
+  it('a change keeps the type; a config sent is checked again; a name alone does not need the secrets', async () => {
+    const retype = await call(`/api/v1/channels/${hookId}`, owner, { method: 'PATCH', body: { type: 'email', config: { addresses: ['ops@example.com'] } } });
+    expect(errorOf(retype)).toMatchObject({ code: 'validation_failed', field: 'body.type' });
+    const bad = await call(`/api/v1/channels/${hookId}`, owner, { method: 'PATCH', body: { type: 'webhook', config: { url: 'https://y.example.com', hmac_secret: { secret: 'short-key' } } } });
+    expect(bad.status).toBe(400);
+    const renamed = await call(`/api/v1/channels/${hookId}`, owner, { method: 'PATCH', body: { type: 'webhook', name: 'Renamed', enabled: false } });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body).toMatchObject({ name: 'Renamed', enabled: false, config: { hmac_secret: { secret: 'hook-key' } } });
+    const missing = await call(`/api/v1/channels/${randomUUID()}`, owner, { method: 'PATCH', body: { type: 'webhook', name: 'x' } });
+    expect(missing.status).toBe(404);
+  });
+
+  it('roles: a viewer reads and cannot change; a member limited to some environments gets nothing (company-wide)', async () => {
+    expect((await call('/api/v1/channels', viewer)).status).toBe(200);
+    const byViewer = await call('/api/v1/channels', viewer, { method: 'POST', body: { type: 'email', name: 'Mail', config: { addresses: ['a@example.com'] } } });
+    expect(byViewer.status).toBe(403);
+    const byLimited = await call('/api/v1/channels', limited);
+    expect(errorOf(byLimited)['code']).toBe('env_scope_denied');
+  });
+
+  it('a test sends with the stored secret outside the transaction and answers {ok}; an unknown channel is 404', async () => {
+    tests.length = 0;
+    const answer = await call(`/api/v1/channels/${hookId}/test`, owner, { method: 'POST' });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({ ok: true, error: null });
+    expect(tests).toEqual([{ request: expect.objectContaining({ type: 'webhook', url: 'https://hooks.example.com/x' }) as unknown, secret: LONG_SECRET }]);
+    expect((await call(`/api/v1/channels/${randomUUID()}/test`, owner, { method: 'POST' })).status).toBe(404);
+    expect((await call(`/api/v1/channels/${hookId}/test`, viewer, { method: 'POST' })).status).toBe(403);
+  });
+
+  it('a company Telegram bot: setWebhook after the create commits and again on a test, with the derived secret; no token in logs', async () => {
+    registered.length = 0;
+    const created = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Bot', config: { chat_id: '-100200', bot_token: { secret: 'bot' } } } });
+    expect(created.status).toBe(201);
+    const id = created.body['id'] as string;
+    await expect.poll(() => registered.length).toBe(1);
+    expect(registered[0]?.path).toBe(`/bot${BOT_TOKEN}/setWebhook`);
+    const secretToken = registered[0]?.body['secret_token'];
+    expect(registered[0]?.body).toEqual({ url: `${PUBLIC}/api/v1/telegram/webhook/${id}`, secret_token: secretToken, allowed_updates: ['callback_query', 'message'] });
+    // the secret is the one the webhook of T-053 accepts for this channel, and only for it
+    expect(webhookAllowed({ url: `/api/v1/telegram/webhook/${id}`, headers: { 'x-telegram-bot-api-secret-token': String(secretToken) } }, MASTER)).toBe(true);
+    expect(webhookAllowed({ url: `/api/v1/telegram/webhook/${randomUUID()}`, headers: { 'x-telegram-bot-api-secret-token': String(secretToken) } }, MASTER)).toBe(false);
+    const tested = await call(`/api/v1/channels/${id}/test`, owner, { method: 'POST' });
+    expect(tested.body).toEqual({ ok: true, error: null });
+    expect(registered).toHaveLength(2);
+    // a channel of the shared bot registers nothing
+    const shared = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Shared', config: { chat_id: '-100300' } } });
+    expect(shared.status).toBe(201);
+    expect(registered).toHaveLength(2);
+    const lines = logs.join('\n');
+    expect(lines).not.toContain(BOT_TOKEN);
+    expect(lines).not.toContain(String(secretToken));
+  });
+
+  it('a refusal of Telegram is logged by its class only and does not undo the create', async () => {
+    const refusing = new HttpTelegramBots({ master: MASTER, publicOrigin: PUBLIC, apiOrigin: 'http://127.0.0.1:1' });
+    const result = await refusing.register(randomUUID(), { expose: () => BOT_TOKEN } as never, AbortSignal.timeout(5_000));
+    expect(result).toEqual({ ok: false, reason: 'unreachable' });
+    expect(await refusing.register(randomUUID(), { expose: () => 'not-a-token' } as never, AbortSignal.timeout(5_000))).toEqual({ ok: false, reason: 'refused' });
+  });
+});
+
+describe('routes', () => {
+  it('replaces the matrix with channels of the company only; the answer is what is stored; audited', async () => {
+    const [hook] = await db.tenant(a.orgId, (s) => s.query("SELECT id FROM notification_channels WHERE type = 'webhook'"));
+    const channelId = String(hook?.['id']);
+    const foreign = await call('/api/v1/routes', owner, { method: 'PUT', body: { routes: [{ event: 'critical', channel_id: randomUUID() }] } });
+    expect(errorOf(foreign)).toMatchObject({ code: 'validation_failed', field: 'body.routes.0.channel_id' });
+    const twice = await call('/api/v1/routes', owner, { method: 'PUT', body: { routes: [{ event: 'critical', channel_id: channelId }, { event: 'critical', channel_id: channelId }] } });
+    expect(errorOf(twice)).toMatchObject({ code: 'validation_failed', field: 'body.routes.1' });
+    const put = await call('/api/v1/routes', owner, { method: 'PUT', body: { routes: [{ event: 'warning', channel_id: channelId }, { event: 'critical', channel_id: channelId }] } });
+    expect(put.status).toBe(200);
+    const read = await call('/api/v1/routes', viewer);
+    expect(read.body).toEqual(put.body);
+    expect((read.body['routes'] as unknown[]).length).toBe(2);
+    const narrowed = await call('/api/v1/routes', owner, { method: 'PUT', body: { routes: [{ event: 'critical', channel_id: channelId }] } });
+    expect(narrowed.body).toEqual({ routes: [{ event: 'critical', channel_id: channelId }] });
+    expect(await db.tenant(a.orgId, (s) => s.query('SELECT event FROM routes'))).toEqual([{ event: 'critical' }]);
+    expect(await audits('routes')).toBe(2);
+    expect((await call('/api/v1/routes', viewer, { method: 'PUT', body: { routes: [] } })).status).toBe(403);
+  });
+});
+
+describe('templates', () => {
+  it('GET of a template never saved: empty body, updated_at null', async () => {
+    const read = await call('/api/v1/templates/critical/telegram', viewer);
+    expect(read.body).toEqual({ event: 'critical', channel: 'telegram', body: '', updated_at: null });
+  });
+
+  it('saved through normaliseTemplate: CRLF and CR become LF; stored as answered', async () => {
+    const put = await call('/api/v1/templates/critical/telegram', owner, { method: 'PUT', body: { body: '{{service.name}}\r\nfailed\rnow' } });
+    expect(put.status).toBe(200);
+    expect(put.body['body']).toBe('{{service.name}}\nfailed\nnow');
+    const [row] = await db.tenant(a.orgId, (s) => s.query("SELECT body FROM message_templates WHERE event = 'critical' AND channel = 'telegram'"));
+    expect(row?.['body']).toBe('{{service.name}}\nfailed\nnow');
+    const again = await call('/api/v1/templates/critical/telegram', owner, { method: 'PUT', body: { body: 'v2 {{env.name}}' } });
+    expect(again.body['body']).toBe('v2 {{env.name}}');
+    expect(typeof again.body['updated_at']).toBe('string');
+    expect(await audits('message_template')).toBe(2);
+  });
+
+  it('a template core cannot render, or one for a webhook, is refused', async () => {
+    const unknown = await call('/api/v1/templates/warning/email', owner, { method: 'PUT', body: { body: 'hello {{no.such}}' } });
+    expect(errorOf(unknown)).toMatchObject({ code: 'validation_failed', field: 'body.body' });
+    const webhook = await call('/api/v1/templates/warning/webhook', owner, { method: 'PUT', body: { body: 'x {{env.name}}' } });
+    expect(errorOf(webhook)).toMatchObject({ code: 'validation_failed', field: 'params.channel' });
+  });
+});
+
+describe('personal notification rules', () => {
+  const rule = (delay: number, severity = 'critical') => ({ severity, steps: [{ channel: 'push', delay_s: 0 }, { channel: 'telegram', delay_s: delay }], quiet_hours: null, only_on_shift: false });
+
+  it('the limits of Q-52 are checked on save: a step delay over 60 min is refused, 60 min is accepted', async () => {
+    const over = await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [rule(3601)] } });
+    expect(errorOf(over)).toMatchObject({ code: 'validation_failed', field: 'body.rules.0.steps.1.delay_s' });
+    const ok = await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [rule(3600), { ...rule(60, 'warning'), quiet_hours: { from: '22:00', to: '08:00' } }] } });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ rules: [rule(3600), { ...rule(60, 'warning'), quiet_hours: { from: '22:00', to: '08:00' } }] });
+  });
+
+  it('one rule per severity; an empty quiet window is refused', async () => {
+    const twice = await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [rule(1), rule(2)] } });
+    expect(errorOf(twice)).toMatchObject({ code: 'validation_failed', field: 'body.rules.1.severity' });
+    const empty = await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [{ ...rule(1), quiet_hours: { from: '22:00', to: '22:00' } }] } });
+    expect(errorOf(empty)).toMatchObject({ code: 'validation_failed', field: 'body.rules.0.quiet_hours' });
+  });
+
+  it('each member reads and writes only their own rules; the worker reads delay_s (rows as stored)', async () => {
+    const mine = await call('/api/v1/me/notification-rules', owner);
+    expect(mine.body).toEqual({ rules: [] });
+    const [row] = await db.tenant(a.orgId, (s) => s.query("SELECT steps FROM user_rules WHERE user_id = $1 AND severity = 'critical'", [viewer.userId]));
+    expect(row?.['steps']).toEqual([{ channel: 'push', delay_s: 0 }, { channel: 'telegram', delay_s: 3600 }]);
+    const cleared = await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [] } });
+    expect(cleared.body).toEqual({ rules: [] });
+    expect(await audits('user_rules')).toBe(2);
+  });
+});

@@ -1,31 +1,36 @@
 // T-202 against the real database of a slot: network probes run outside the transaction of their request (app/probe-steps.ts).
 // The API runs on a pool of TWO connections: while probes of two companies hang on a blackhole target, a third company is served;
 // a domain deleted during its look-up gets no outcome; the audit entry of an attempt stays when its probe fails; a caller demoted during
-// the look-up is refused in step 3 and nothing is written. The checks probe path
-// (checks/probe.ts `testProbe`) runs through a small controller of this test (the checks controller is not changed by T-202): its
-// audit entry is committed before the probe sends anything, and the per-company cap leaves a slot for another company.
+// the look-up is refused in step 3 and nothing is written; an Idempotency-Key of a failed look-up runs again. An API token revoked,
+// expired or narrowed during the probe is refused in step 3 (a route of this test: no real detached route takes API tokens yet).
+// The checks probe path (`testProbe`) also runs here through a small controller with a pool of two; checks.integration.ts covers the
+// real POST /checks/test (audit committed before the probe, no connection held).
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Controller, Injectable, type INestApplication, Module } from '@nestjs/common';
 import { createNetworkPolicy, type DnsQuery, nodeDialer, systemClock } from '@dozor/checkers/cloud';
 import { parseKeyring } from '@dozor/crypto/keyring';
+import { defineEndpoint, NONE, userOrToken } from '@dozor/contracts/common';
 import { createAppDatabase, parseDatabaseUrl } from '@dozor/database/client';
 import { defineCoreModels } from '@dozor/database/models/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { url } from '../../../test/slots.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
-import { type ApiDatabase, type AuthRequest, type Authenticator, Ctx, type Principal, type RequestContext, Route } from '../../app/index.ts';
+import { type ApiDatabase, type AuthRequest, type Authenticator, Ctx, detached, type Principal, type RequestContext, Route } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { ProbeSlots } from '../../app/probe-steps.ts';
 import { checksTestWithService } from '../checks/descriptors.ts';
 import { type ProbeTools, TEST_PROBE_CAPS, testProbe } from '../checks/probe.ts';
+import { apiModule as tokens } from '../tokens/module.ts';
 import { OUTCOME_ACTION } from './domains.controller.ts';
 import { domainsModule } from './module.ts';
 import { VERIFY_CAPS } from './policy.ts';
 import type { DomainVerifier, VerifyOutcome, VerifyRequest } from './verifier.ts';
 
 const USER_HEADER = 'x-test-user';
+
 
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
@@ -83,13 +88,54 @@ const tools: ProbeTools = {
   families: [4],
 };
 
-/** The checks probe path as the checks controller is meant to call it: audit entry, then `testProbe` as the answer. */
+/** A company-wide action an API token may call, whose probe waits for the test and whose step 3 writes an audit entry. */
+const tokenProbe = defineEndpoint({
+  ...NONE,
+  id: 'it.t202.token-probe',
+  action: 'org.settings',
+  minRole: 'admin',
+  method: 'POST',
+  path: '/api/v1/it/t202/token-probe',
+  auth: userOrToken('checks:write'),
+  body: z.strictObject({ name: z.string().min(1).max(40) }),
+  response: z.object({ ok: z.boolean() }),
+  status: 200,
+  summary: 'T-202: a detached probe for API tokens',
+});
+const TOKEN_OUTCOME = 'it.t202.outcome';
+/** Probes of tokenProbe by name: started, and the promise the probe waits for. */
+const tokenWaits = new Map<string, { started: boolean; until: Promise<void> }>();
+
+/** The checks probe path as the checks controller calls it (audit entry, then `testProbe`), and the token route above. */
 @Controller()
 class ProbePathController {
   @Route(checksTestWithService)
   async test(@Ctx() ctx: RequestContext<typeof checksTestWithService>): Promise<unknown> {
     await ctx.audit.record({ action: 'checks.test', objectType: 'check', after: { kind: ctx.body.kind, references: ['token'] } });
     return testProbe(tools, { draft: ctx.body, baseUrl: null, timeoutMs: 2_000, secrets: new Map() });
+  }
+
+  @Route(tokenProbe)
+  async token(@Ctx() ctx: RequestContext<typeof tokenProbe>): Promise<unknown> {
+    const { name } = ctx.body;
+    await ctx.audit.record({ objectType: 'probe', objectId: name, after: { name } });
+    return detached<string>({
+      caps: { name: 'it.t202', perProcess: 4, perCompany: 4, perCaller: 4, timeoutMs: 10_000 },
+      probe: async () => {
+        const wait = tokenWaits.get(name);
+        if (wait === undefined) return 'none';
+        wait.started = true;
+        await wait.until;
+        return 'done';
+      },
+      settle: {
+        kind: 'transaction',
+        run: async (end, step) => {
+          await step.audit.record({ action: TOKEN_OUTCOME, objectType: 'probe', objectId: name, after: { end: end.kind } });
+          return { ok: true };
+        },
+      },
+    });
   }
 }
 
@@ -117,10 +163,14 @@ let a: Company;
 let b: Company;
 let c: Company;
 
-async function call(path: string, company: Company, options: { method?: string; body?: unknown; user?: Person } = {}): Promise<Answer> {
+async function call(path: string, company: Company, options: { method?: string; body?: unknown; user?: Person; key?: string; token?: string } = {}): Promise<Answer> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = { 'x-dozor-org': company.slug, [USER_HEADER]: (options.user ?? owners.get(company.orgId) ?? owner).userId };
-  if (method === 'POST') headers['idempotency-key'] = randomUUID();
+  if (method === 'POST') headers['idempotency-key'] = options.key ?? randomUUID();
+  if (options.token !== undefined) {
+    delete headers[USER_HEADER];
+    headers['authorization'] = `Bearer ${options.token}`;
+  }
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const started = Date.now();
   const response = await fetch(`${base}/api/v1${path}`, { method, headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }) });
@@ -180,6 +230,7 @@ beforeAll(async () => {
     modules: [
       { name: 'domains', module: domainsModule(verifier) },
       { name: 'probepath', module: ProbePathModule },
+      tokens,
       { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] },
     ],
   });
@@ -207,7 +258,8 @@ describe('probes outside the transaction (T-202)', () => {
     const served = await Promise.all(Array.from({ length: 10 }, () => call('/domains', c)));
     for (const answer of served) {
       expect(answer.status).toBe(200);
-      expect(answer.ms).toBeLessThan(2_500);
+      // Shorter than the probes (6 s): a request that waited for one of them would be caught; the pool waits at most 3 s anyway.
+      expect(answer.ms).toBeLessThan(5_000);
     }
     expect((await call('/domains', c, { method: 'POST', body: { domain: 'served-c2.example.com', method: 'dns' } })).status).toBe(201);
     // The slots of the process are taken: a third look-up is refused at once, it does not wait.
@@ -234,7 +286,7 @@ describe('probes outside the transaction (T-202)', () => {
     await until(() => verifier.seen.includes('deleted-meanwhile.example.com'));
     const removed = await call(`/domains/${id}`, a, { method: 'DELETE' });
     expect(removed.status).toBe(204);
-    expect(removed.ms).toBeLessThan(2_500);
+    expect(removed.ms).toBeLessThan(5_000);
     open();
     const answer = await look;
     expect(answer.status).toBe(404);
@@ -271,6 +323,83 @@ describe('probes outside the transaction (T-202)', () => {
     expect(answer.body.error?.code).toBe('forbidden');
     expect(await auditOf(c, id)).toEqual(['domains.create', 'domains.verify']);
     expect((await rowOf(c, id))?.verifiedAt).toBeNull();
+  });
+
+  it('a failed look-up leaves no Idempotency-Key behind: a repeat with the same key runs again', async () => {
+    const id = await create('retried.example.com', a);
+    verifier.modes.set('retried.example.com', { kind: 'fail' });
+    later(60);
+    const key = randomUUID();
+    expect((await call(`/domains/${id}/verify`, a, { method: 'POST', key })).status).toBe(500);
+    verifier.modes.set('retried.example.com', { kind: 'answer', outcome: 'verified' });
+    later(60);
+    const again = await call(`/domains/${id}/verify`, a, { method: 'POST', key });
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body).toMatchObject({ outcome: 'verified', domain: { verified: true } });
+    // Completed now: the same key answers the stored answer and looks up nothing.
+    const seen = verifier.seen.length;
+    later(60);
+    const replay = await call(`/domains/${id}/verify`, a, { method: 'POST', key });
+    expect(replay.body).toEqual(again.body);
+    expect(verifier.seen.length).toBe(seen);
+    expect(await auditOf(a, id)).toEqual(['domains.create', 'domains.verify', 'domains.verify', OUTCOME_ACTION]);
+  });
+
+  // The role dozor_app may not change a token row (only revoke it): an expiry comes from the clock of the API, a narrowing from the
+  // creator, whose current rights bound the token (core tokenRights).
+  it.each([
+    ['revoked', 401, 'token_invalid'],
+    ['expired', 401, 'token_expired'],
+    ['narrowed to some environments', 403, 'env_scope_denied'],
+  ] as const)('an API token %s while the probe runs is refused in step 3 (%i %s); nothing is written', async (label, status, code) => {
+    const creator = await createPerson(fixtures);
+    await addMember(fixtures, b, creator, 'admin');
+    const expiresAt = label === 'expired' ? new Date(now.getTime() + 3_600_000).toISOString() : null;
+    const made = await call(`/orgs/${b.orgId}/api-tokens`, b, { method: 'POST', user: creator, body: { name: `t202 ${label}`, scopes: ['checks:write'], env_scope: null, expires_at: expiresAt } });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const token = made.body['token'] as string;
+    const tokenId = made.body['id'] as string;
+    const change = async (): Promise<void> => {
+      if (label === 'expired') {
+        later(3_601);
+        return;
+      }
+      await fixtures.tenant(b.orgId, async ({ models, transaction }) => {
+        if (label === 'revoked') await models.ApiToken.destroy({ where: { id: tokenId }, transaction });
+        else await models.Membership.update({ scopeKind: 'list', envScope: [b.envId] }, { where: { userId: creator.userId }, transaction });
+      });
+    };
+    const name = `token-${randomUUID().slice(0, 8)}`;
+    let open: () => void = () => undefined;
+    const wait = { started: false, until: new Promise<void>((resolve) => (open = resolve)) };
+    tokenWaits.set(name, wait);
+    try {
+      const run = call('/it/t202/token-probe', b, { method: 'POST', token, body: { name } });
+      await until(() => wait.started);
+      await change();
+      open();
+      const answer = await run;
+      expect(answer.status, JSON.stringify(answer.body)).toBe(status);
+      expect(answer.body.error?.code).toBe(code);
+    } finally {
+      open();
+      tokenWaits.delete(name);
+    }
+    const actions = await fixtures.tenant(b.orgId, async ({ models, transaction }) =>
+      (await models.AuditLog.findAll({ where: { objectType: 'probe', objectId: name }, order: [['at', 'ASC'], ['id', 'ASC']], transaction })).map((row) => row.action),
+    );
+    expect(actions).toEqual(['it.t202.token-probe']);
+  });
+
+  it('a token that keeps its rights gets its answer, and step 3 writes', async () => {
+    const made = await call(`/orgs/${b.orgId}/api-tokens`, b, { method: 'POST', body: { name: 't202 kept', scopes: ['checks:write'], env_scope: null, expires_at: null } });
+    const name = `token-${randomUUID().slice(0, 8)}`;
+    const answer = await call('/it/t202/token-probe', b, { method: 'POST', token: made.body['token'] as string, body: { name } });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    const actions = await fixtures.tenant(b.orgId, async ({ models, transaction }) =>
+      (await models.AuditLog.findAll({ where: { objectType: 'probe', objectId: name }, order: [['at', 'ASC'], ['id', 'ASC']], transaction })).map((row) => row.action),
+    );
+    expect(actions).toEqual(['it.t202.token-probe', TOKEN_OUTCOME]);
   });
 
   it('checks probe path: the checks.test audit entry is committed before the probe sends anything', async () => {

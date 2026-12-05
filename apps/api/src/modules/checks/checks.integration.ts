@@ -5,18 +5,19 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { type Dialer, type DnsQuery, systemClock } from '@dozor/checkers/cloud';
 import { parseKeyring } from '@dozor/crypto/keyring';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
+import { ProbeSlots } from '../../app/probe-steps.ts';
 import { apiModule as secrets } from '../secrets/module.ts';
 import { apiModule as services } from '../services/module.ts';
 import { apiModule as tokens } from '../tokens/module.ts';
 import { apiModule as ws } from '../ws/module.ts';
 import { TEST_RUN_RETRY_S, TestRuns } from './gate.ts';
 import { checksModule } from './module.ts';
-import { cloudPolicy } from './probe.ts';
+import { cloudPolicy, TEST_PROBE_CAPS } from './probe.ts';
 
 const USER_HEADER = 'x-test-user';
 
@@ -59,6 +60,8 @@ const dns = {
 
 /** The gate of test runs of the app: a test holds slots of it to see the refusals. */
 const runs = new TestRuns();
+/** The probe caps of the app (T-202): a test holds slots of them to see the refusals. */
+const probes = new ProbeSlots();
 let db: ApiDatabase;
 let app: INestApplication;
 let base: string;
@@ -109,6 +112,7 @@ beforeAll(async () => {
     database: db,
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
+    probes,
     modules: [
       services,
       secrets,
@@ -274,6 +278,10 @@ describe('secret references', () => {
 });
 
 describe('POST /checks/test', () => {
+  afterEach(() => {
+    dnsHooks.clear();
+  });
+
   it('a refused internal address answers exactly like a name that does not exist; nothing is dialled', async () => {
     dialled.length = 0;
     const test = (host: string) => call('/checks/test', { method: 'POST', body: { kind: 'tcp', config: { host, port: 443 }, env_id: a.envId, run_from: 'fra' } });
@@ -350,7 +358,7 @@ describe('POST /checks/test', () => {
             }),
           ),
         ).then(() => 0),
-        new Promise<number>((resolve) => setTimeout(() => resolve(POOL - arrived), 5_000)),
+        new Promise<number>((resolve) => setTimeout(() => resolve(POOL - arrived), 8_000)),
       ]);
       all();
       // Step 1 read the membership FOR SHARE: were its transaction still open, the row would be locked.
@@ -365,13 +373,14 @@ describe('POST /checks/test', () => {
       config: { host: 'order.example.com', port: 5432, db: 'app', user: 'app', password: { secret: 'pg-order' }, ssl: true, reject_unauthorized: true },
       env_id: a.envId,
       run_from: 'fra',
+      // The longest run (caps 12 s): the barrier above may take its time on a slow machine.
+      timeout_ms: 10_000,
     };
     const answer = await call('/checks/test', { method: 'POST', body });
     expect(answer.status, JSON.stringify(answer.body)).toBe(200);
     expect(answer.body).toMatchObject({ ok: false, error: 'ENOTFOUND' });
     expect(failures).toEqual([]);
     expect(seen).toEqual([{ audited: 1, busy: 0, memberLocked: false }]);
-    dnsHooks.delete('order.example.com');
   });
 
   it('T-202: a member removed or demoted while the probe runs gets 404 or 403, not the answer', async () => {
@@ -392,7 +401,39 @@ describe('POST /checks/test', () => {
     const lower = await call('/checks/test', { method: 'POST', user: demoted, body: tcp('demoted.example.com') });
     expect(lower.status).toBe(403);
     expect(lower.body.error?.code).toBe('forbidden');
-    dnsHooks.clear();
+  });
+
+  it('T-202: a caller the probe caps would refuse gets 429 before any secret is decrypted', async () => {
+    const made = await call('/secrets', { method: 'POST', body: { name: 'pg-broken', type: 'password', values: [{ env_id: null, value: 'broken-value-1' }] } });
+    expect(made.status).toBe(201);
+    const secretId = made.body['id'] as string;
+    // A stored value that cannot be decrypted (the envelope of another secret: bound to that secret, it fails here): reaching the
+    // decryption answers 400 ("cannot be read"), so a 429 shows it was never reached.
+    const donor = await call('/secrets', { method: 'POST', body: { name: 'pg-donor', type: 'password', values: [{ env_id: null, value: 'donor-value-1' }] } });
+    expect(donor.status).toBe(201);
+    await db.tenant(a.orgId, async ({ models, transaction }) => {
+      const other = await models.SecretValue.findOne({ attributes: ['valueEnc'], where: { secretId: donor.body['id'] as string }, transaction });
+      if (other === null) throw new Error('the donor secret has no value');
+      await models.SecretValue.update({ valueEnc: other.valueEnc }, { where: { secretId }, transaction });
+    });
+    const body = {
+      kind: 'postgres',
+      config: { host: 'broken.example.com', port: 5432, db: 'app', user: 'app', password: { secret: 'pg-broken' }, ssl: true, reject_unauthorized: true },
+      env_id: a.envId,
+      run_from: 'fra',
+    };
+    const lease = probes.acquire(TEST_PROBE_CAPS, a.orgId, 'user:someone-else');
+    try {
+      const refused = await call('/checks/test', { method: 'POST', body });
+      expect(refused.status).toBe(429);
+      expect(refused.retryAfter).toBe(String(Math.ceil(TEST_PROBE_CAPS.timeoutMs / 1000)));
+    } finally {
+      lease.release();
+    }
+    const reached = await call('/checks/test', { method: 'POST', body });
+    expect(reached.status).toBe(400);
+    expect(reached.body.error?.code).toBe('validation_failed');
+    expect(JSON.stringify(reached.body)).toContain('cannot be read');
   });
 
   it('the gate: one run per caller, two per process; the rest is refused at once with 429 and Retry-After', async () => {

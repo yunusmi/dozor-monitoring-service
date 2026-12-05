@@ -37,7 +37,9 @@ class FakeDb {
 const NO_STEP = null as SettleStep | null;
 
 /** The pipeline in small: step 1 a transaction that writes the audit entry and takes the slot, step 3 a second transaction. */
-function threeSteps(db: FakeDb, slots: ProbeSlots, probe: Detached, options = { abandonMs: 50 }, company = 'org-a', caller = 'user:1'): Promise<unknown> {
+function threeSteps(db: FakeDb, slots: ProbeSlots, probe: Detached, options = { abandonMs: 50 }, abandoned: string[] = []): Promise<unknown> {
+  const company = 'org-a';
+  const caller = 'user:1';
   return probeInSteps<string, unknown>(
     slots,
     (hold) =>
@@ -54,7 +56,13 @@ function threeSteps(db: FakeDb, slots: ProbeSlots, probe: Detached, options = { 
         write(`outcome ${String(value)}`);
         return value;
       }),
-    options,
+    {
+      run: options,
+      abandon: (carry) => {
+        abandoned.push(carry);
+        return Promise.resolve();
+      },
+    },
   );
 }
 
@@ -92,14 +100,31 @@ describe('probeInSteps', () => {
     expect(slots.running(CAPS.name)).toBe(0);
   });
 
-  it('a probe that fails: the audit entry of step 1 stays committed, step 3 never runs, the slot is free', async () => {
+  it('a probe that fails: the audit entry of step 1 stays committed, step 3 never runs, the slot is free, step 1 is abandoned', async () => {
     const db = new FakeDb();
     const slots = new ProbeSlots();
     const probe = settleNone(() => Promise.reject(new Error('boom')));
-    await expect(threeSteps(db, slots, probe)).rejects.toThrow('boom');
+    const abandoned: string[] = [];
+    await expect(threeSteps(db, slots, probe, undefined, abandoned)).rejects.toThrow('boom');
+    expect(abandoned).toEqual(['carry']);
     expect(db.committed).toEqual(['audit', 'stamp']);
     expect(db.log.some((line) => line.startsWith('step3'))).toBe(false);
     expect(slots.running(CAPS.name)).toBe(0);
+  });
+
+  it('step 3 that fails abandons step 1 too; a success and a refused step 1 abandon nothing', async () => {
+    const db = new FakeDb();
+    const slots = new ProbeSlots();
+    const abandoned: string[] = [];
+    const failing = detached({ caps: CAPS, probe: () => Promise.resolve(1), settle: { kind: 'none', run: () => Promise.reject(new Error('settle failed')) } });
+    await expect(threeSteps(db, slots, failing, undefined, abandoned)).rejects.toThrow('settle failed');
+    expect(abandoned).toEqual(['carry']);
+    abandoned.length = 0;
+    await expect(threeSteps(db, slots, settleNone(() => Promise.resolve('ok')), undefined, abandoned)).resolves.toBe('ok');
+    const busy = slots.acquire(CAPS, 'org-a', 'user:other');
+    await expect(threeSteps(db, slots, settleNone(() => Promise.resolve('ok')), undefined, abandoned)).rejects.toBeInstanceOf(ApiError);
+    busy.release();
+    expect(abandoned).toEqual([]);
   });
 
   it('a probe that throws before its first await is the same failure', async () => {

@@ -188,5 +188,8 @@ request. It returns `detached({ caps, probe, settle })` instead of an answer:
    answer. The Idempotency-Key of the request is completed there. `settle.kind: 'none'` (nothing to write, not for idempotent routes)
    answers without a transaction.
 
-A probe that throws fails the request with 500 after step 1 committed: the audit entry of the attempt stays, no outcome is written,
-and the Idempotency-Key stays open (a repeat answers `notRepeatable` until it expires). Only routes with a company scope may detach.
+A probe that throws (or a step 3 that fails, also with 403/404/409) fails the request after step 1 committed: the audit entry of the
+attempt stays, no outcome is written, and the unfinished Idempotency-Key is deleted in a short transaction (`IdempotentCall.abandon`),
+as a rollback deletes it for any failed request, so a repeat with the same key runs again. Step 3 begins by reading the rights of the
+caller again (`#recheck`: a removed member 404, a demoted one or a narrowed or revoked token refused). A probe must end within its own
+time-out and honour the abort signal. Only routes with a company scope may detach.

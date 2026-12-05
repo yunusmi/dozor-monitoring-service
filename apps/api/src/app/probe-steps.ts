@@ -39,7 +39,10 @@ export interface SettleStep {
 
 export interface DetachedSpec<P> {
   readonly caps: ProbeCaps;
-  /** Step 2: no transaction, no connection. Must stop when `signal` aborts (the time-out of the caps). */
+  /**
+   * Step 2: no transaction, no connection. It must end within its own time-out (shorter than `caps.timeoutMs`) and must stop when
+   * `signal` aborts: a probe that ignores both is abandoned after `abandonMs` and keeps running without a slot.
+   */
   readonly probe: (signal: AbortSignal) => Promise<P>;
   /** Step 3: returns the answer of the request (checked against the contract like any other). */
   readonly settle:
@@ -235,7 +238,11 @@ export async function probeInSteps<C, O>(
   slots: ProbeSlots,
   first: (hold: Hold) => Promise<FirstStep<C, O>>,
   third: (finish: Finish, probe: Detached, carry: C) => Promise<O>,
-  options: ProbeRunOptions = PROBE_RUN_DEFAULTS,
+  after: {
+    /** Runs when step 2 or 3 fails after step 1 committed (the error is thrown on afterwards): undo what step 1 left open. */
+    readonly abandon?: (carry: C) => Promise<void>;
+    readonly run?: ProbeRunOptions;
+  } = {},
 ): Promise<O> {
   const held: Lease[] = [];
   const hold: Hold = (caps, orgId, caller) => {
@@ -252,6 +259,11 @@ export async function probeInSteps<C, O>(
   }
   for (const lease of held) if (begun.kind !== 'probe' || lease !== begun.lease) lease.release();
   if (begun.kind === 'answer') return begun.answer;
-  const finish = await runDetached(begun.detached, begun.lease, options);
-  return third(finish, begun.detached, begun.carry);
+  try {
+    const finish = await runDetached(begun.detached, begun.lease, after.run ?? PROBE_RUN_DEFAULTS);
+    return await third(finish, begun.detached, begun.carry);
+  } catch (error) {
+    if (after.abandon !== undefined) await after.abandon(begun.carry);
+    throw error;
+  }
 }

@@ -53,10 +53,14 @@ GET    /checks/not-running                   → {items[{id, kind, name, service
   Since T-202 the run is in the steps of `app/probe-steps.ts`: the handler (step 1: rights, secrets read, audit entry) answers
   `testProbe(...)`; the pipeline commits, runs the probe with no transaction or connection held under `TEST_PROBE_CAPS` (one per
   caller, two per process, one per company: INTERIM, Q-87; the run's time-out plus 2 s), then reads the rights of the caller again
-  in a short transaction (a member removed meanwhile gets 404, nothing else) and answers. `gate.ts` (`TestRuns`) now bounds only
+  in a short transaction (a member removed meanwhile gets 404, one demoted below engineer 403; nothing is written either way) and
+  answers. A run the caps would refuse is refused (429) at the top of the handler, before any secret is decrypted. `gate.ts` (`TestRuns`) now bounds only
   step 1 (one per caller, two per process). A refusal is 429 `rate_limited` with Retry-After at once, never queued; `timeout_ms`
   at most 10 s (Q-87, interim). A run that uses secrets is audited (`checks.test`: kind, normalised target, environment,
   `references` = secret names; never values), and that entry is committed before the probe sends anything.
+  Accepted limitation (T-202 review): step 3 re-checks the membership and role of the caller, not the object-level rights of step 1
+  (`assertMayChangeCheck`, `assertLimitedMayUse` of the secrets): a member whose environments were narrowed while the probe ran still
+  gets its answer. The window is at most the run's time-out plus the grace of the caps (12 s), and nothing is written.
 - **Order of a change.** canChange first (and the own environment list), then everything that reads the secrets it names: a caller
   who may not save the check learns nothing of their names or types.
 - **Not running (Q-62).** `no_environments` (no enabled, live environment of its service in its list), `agent_removed`,

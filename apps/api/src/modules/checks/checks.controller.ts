@@ -13,14 +13,14 @@ import { Secret as Hidden } from '@dozor/crypto/redact';
 import { issueToken } from '@dozor/crypto/tokens';
 import { uuidv7 } from '@dozor/database/client';
 import type { JsonObject } from '@dozor/database/models/core';
-import { ApiError, Ctx, FoundationError, KEYRING, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
+import { ApiError, callerOf, Ctx, FoundationError, KEYRING, LOGGER, type Logger, PROBE_SLOTS, type ProbeSlots, type RequestContext, Route } from '../../app/index.ts';
 import { assertSees, listScope, tenantOf } from '../services/access.ts';
 import { companyEnvIds, loadService, serialiseCompany, shareCompany, type StoredService } from '../services/store.ts';
 import { assertMayChangeCheck, callerScope, checkNotFound, checkObject, checkView as seeCheck, serviceEnvIdsOf } from './access.ts';
 import { checksGet, checksNotRunning, checksTestWithService, MAX_NOT_RUNNING } from './descriptors.ts';
 import { TEST_RUNS, type TestRuns } from './gate.ts';
 import { notRunningReason, runEnvIdsOf } from './not-running.ts';
-import { PROBE_TOOLS, type ProbeTools, type TestDraft, runsFromTheCloud, TEST_DEFAULT_TIMEOUT_MS, TEST_MAX_TIMEOUT_MS, testProbe } from './probe.ts';
+import { PROBE_TOOLS, type ProbeTools, type TestDraft, runsFromTheCloud, TEST_DEFAULT_TIMEOUT_MS, TEST_MAX_TIMEOUT_MS, TEST_PROBE_CAPS, testProbe } from './probe.ts';
 import { assertHeadersUsable, assertLimitedMayUse, lockReferenced, secretRefs, valuesForRun } from './secrets.ts';
 import { plannedSslChecks, SSL_DEFAULTS } from './ssl.ts';
 import { type CheckKind, countChecksOf, loadAgents, loadAllChecks, loadCheck, loadChecksOf, type StoredCheck, type Tenant } from './store.ts';
@@ -200,6 +200,7 @@ export class ChecksController {
     @Inject(PROBE_TOOLS) private readonly tools: ProbeTools,
     @Inject(TEST_RUNS) private readonly runs: TestRuns,
     @Inject(COUNT_SCAN_LIMIT) private readonly scanLimit: number,
+    @Inject(PROBE_SLOTS) private readonly slots: ProbeSlots,
   ) {}
 
   /** The heartbeat token for a caller who may see the ping URL, else null. */
@@ -455,6 +456,8 @@ export class ChecksController {
 
   private async runTestOf(ctx: RequestContext<typeof checksTestWithService>): Promise<unknown> {
     const tenant = tenantOf(ctx);
+    // A run the probe caps would refuse at the end of step 1 is refused now, before any secret is decrypted for it.
+    this.slots.check(TEST_PROBE_CAPS, tenant.orgId, callerOf(ctx.principal));
     const envIds = await companyEnvIds(tenant);
     const draft = ctx.body;
     const envId = draft.env_id.toLowerCase();

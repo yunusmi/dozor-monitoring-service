@@ -279,8 +279,29 @@ export class RequestPipeline implements NestInterceptor {
       commits.committed((error) => this.logger.error('request.after_commit_failed', error, summaryOf(request)));
       return begun;
     };
-    const outcome = await probeInSteps(this.probes, first, (finish, probe, carry) => this.#settle(route, finish, probe, carry));
+    const outcome = await probeInSteps(this.probes, first, (finish, probe, carry) => this.#settle(route, finish, probe, carry), {
+      abandon: (carry) => this.#abandonKey(route, carry, (error) => this.logger.error('request.idempotency_abandon_failed', error, summaryOf(request))),
+    });
     return toResponse(outcome, principal.kind !== 'anonymous');
+  }
+
+  /**
+   * Step 2 or 3 of a detached probe failed after step 1 committed the Idempotency-Key unfinished: the key is forgotten in a short
+   * transaction, as a rollback forgets it for any failed request, so a repeat runs again. Its own failure is logged; the error of the
+   * request is what the caller gets.
+   */
+  async #abandonKey(route: RouteDefinition, carry: Carry, onError: (error: unknown) => void): Promise<void> {
+    const { key, hash } = carry;
+    if (key === undefined || hash === null) return;
+    try {
+      await this.database.tenant(carry.orgId, carry.person !== null ? { userId: carry.person } : {}, async (scope) => {
+        const owner = this.#owner(route, carry.principal, scope, null);
+        if (owner === null) throw new FoundationError('the key of a detached probe has no owner');
+        await new IdempotentCall(owner, key, route.endpoint.id, hash, carry.now).abandon();
+      });
+    } catch (error) {
+      onError(error);
+    }
   }
 
   /** Step 3 of a detached probe: a second short transaction of the company (or none), the answer checked, the key completed. */

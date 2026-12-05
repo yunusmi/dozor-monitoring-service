@@ -23,7 +23,8 @@ const SERVICE = '01900000-0000-7000-8000-0000000000f1';
 const NEW_A = '01900000-0000-7000-8000-0000000000a1';
 const NEW_B = '01900000-0000-7000-8000-0000000000b1';
 const T0 = Date.UTC(2026, 11, 5, 12, 0, 0);
-const SILENT = 85_000;
+// An arbitrary silence limit of these tests (not the production lostAfterMs + graceMs).
+const SILENT_MS = 60_000;
 
 const online = (lastSeenAt: number, envIds: unknown = [ENV_A, ENV_B]) => ({ status: 'online', last_seen_at: new Date(lastSeenAt), env_ids: envIds });
 
@@ -60,24 +61,24 @@ describe('selection', () => {
 
 describe('judgeLocked', () => {
   it('skips an agent that is gone, offline already or never seen', () => {
-    expect(judgeLocked(undefined, T0, SILENT)).toEqual({ kind: 'skip', reason: 'gone' });
-    expect(judgeLocked({ ...online(T0 - 600_000), status: 'offline' }, T0, SILENT)).toEqual({ kind: 'skip', reason: 'not_online' });
-    expect(judgeLocked({ ...online(T0 - 600_000), status: 'weird' }, T0, SILENT)).toEqual({ kind: 'skip', reason: 'not_online' });
-    expect(judgeLocked({ status: 'online', last_seen_at: null, env_ids: [ENV_A] }, T0, SILENT)).toEqual({ kind: 'skip', reason: 'never_seen' });
+    expect(judgeLocked(undefined, T0, SILENT_MS)).toEqual({ kind: 'skip', reason: 'gone' });
+    expect(judgeLocked({ ...online(T0 - 600_000), status: 'offline' }, T0, SILENT_MS)).toEqual({ kind: 'skip', reason: 'not_online' });
+    expect(judgeLocked({ ...online(T0 - 600_000), status: 'weird' }, T0, SILENT_MS)).toEqual({ kind: 'skip', reason: 'not_online' });
+    expect(judgeLocked({ status: 'online', last_seen_at: null, env_ids: [ENV_A] }, T0, SILENT_MS)).toEqual({ kind: 'skip', reason: 'never_seen' });
   });
 
   it('judges again under the lock: exactly at the threshold is fresh, a millisecond later is silent', () => {
-    expect(judgeLocked(online(T0 - SILENT), T0, SILENT)).toEqual({ kind: 'skip', reason: 'fresh' });
+    expect(judgeLocked(online(T0 - SILENT_MS), T0, SILENT_MS)).toEqual({ kind: 'skip', reason: 'fresh' });
     // seen meanwhile (the API wrote a newer last_seen_at before the lock was granted)
-    expect(judgeLocked(online(T0 - 1_000), T0, SILENT)).toEqual({ kind: 'skip', reason: 'fresh' });
-    expect(judgeLocked(online(T0 - SILENT - 1), T0, SILENT)).toEqual({ kind: 'judge', lastSeenAt: T0 - SILENT - 1, envIds: [ENV_A, ENV_B] });
+    expect(judgeLocked(online(T0 - 1_000), T0, SILENT_MS)).toEqual({ kind: 'skip', reason: 'fresh' });
+    expect(judgeLocked(online(T0 - SILENT_MS - 1), T0, SILENT_MS)).toEqual({ kind: 'judge', lastSeenAt: T0 - SILENT_MS - 1, envIds: [ENV_A, ENV_B] });
   });
 
   it('throws on a broken clock or a broken column instead of guessing', () => {
-    expect(() => judgeLocked(online(T0 - 600_000), Number.NaN, SILENT)).toThrow(RangeError);
-    expect(() => judgeLocked({ status: 'online', last_seen_at: 'yesterday', env_ids: [ENV_A] }, T0, SILENT)).toThrow(RangeError);
-    expect(() => judgeLocked({ status: 'online', last_seen_at: new Date(Number.NaN), env_ids: [ENV_A] }, T0, SILENT)).toThrow(RangeError);
-    for (const envIds of [null, [], [ENV_A, 7], [''], 'not a list']) expect(() => judgeLocked(online(T0 - 600_000, envIds), T0, SILENT)).toThrow(RangeError);
+    expect(() => judgeLocked(online(T0 - 600_000), Number.NaN, SILENT_MS)).toThrow(RangeError);
+    expect(() => judgeLocked({ status: 'online', last_seen_at: 'yesterday', env_ids: [ENV_A] }, T0, SILENT_MS)).toThrow(RangeError);
+    expect(() => judgeLocked({ status: 'online', last_seen_at: new Date(Number.NaN), env_ids: [ENV_A] }, T0, SILENT_MS)).toThrow(RangeError);
+    for (const envIds of [null, [], [ENV_A, 7], [''], 'not a list']) expect(() => judgeLocked(online(T0 - 600_000, envIds), T0, SILENT_MS)).toThrow(RangeError);
   });
 });
 

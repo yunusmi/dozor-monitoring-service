@@ -269,4 +269,48 @@
         <item quantity="one">%d minute</item>
         <item quantity="other">%d minutes</item>
     </plurals>
+
+    <!-- Critical alerts (T-112): channels D5, full-screen alert D1, notification D2 -->
+    <string name="alert_channel_critical">Critical</string>
+    <string name="alert_channel_critical_desc">Full-screen alert, sound in Do Not Disturb</string>
+    <string name="alert_channel_escalations">Escalations</string>
+    <string name="alert_channel_escalations_desc">When an incident is passed to you</string>
+    <string name="alert_channel_warnings">Warnings</string>
+    <string name="alert_channel_warnings_desc">Regular notifications</string>
+    <string name="alert_channel_recovery">Recovery</string>
+    <string name="alert_channel_recovery_desc">The service works again</string>
+    <string name="alert_channel_shift">Shift reminders</string>
+    <string name="alert_channel_shift_desc">24 h before the start</string>
+    <string name="alert_kicker_critical">CRITICAL · INC-%1$d</string>
+    <string name="alert_kicker_warning">WARNING · INC-%1$d</string>
+    <string name="alert_action_ack">Take</string>
+    <string name="alert_action_ack_swipe">Take · swipe up</string>
+    <string name="alert_action_escalate">Escalate</string>
+    <string name="alert_action_snooze">Snooze %1$d min</string>
+    <string name="alert_open_incident">Open the incident</string>
+    <string name="alert_sending">Sending…</string>
+    <string name="alert_sending_slow">No answer yet. If the incident does not update, open it in the app</string>
+    <string name="alert_done_ack">You took INC-%1$d</string>
+    <string name="alert_done_escalate">INC-%1$d passed to the next level</string>
+    <string name="alert_done_snooze">Repeats of INC-%1$d snoozed for %2$d min</string>
+    <string name="alert_queued">No connection: the action is saved and will be sent by itself</string>
+    <string name="alert_already_resolved">INC-%1$d is already resolved</string>
+    <string name="alert_refused">Not done: the incident may already be taken or resolved</string>
+    <string name="alert_refused_role">Not done: your role may not do this</string>
+    <string name="alert_sign_in">Sign in to the app to respond to the alert</string>
+    <string name="alert_offline">No connection. Open the app when the network is back</string>
+    <string name="alert_open_app">Could not do it from here. Open the incident in the app</string>
+    <string name="alert_setup_title">Critical alerts</string>
+    <string name="alert_setup_ready">All set: a critical alert will wake you even in Do Not Disturb.</string>
+    <string name="alert_setup_notifications_title">Notifications are off</string>
+    <string name="alert_setup_notifications_body">Without them no alert arrives at all.</string>
+    <string name="alert_setup_channel_title">The Critical channel is off</string>
+    <string name="alert_setup_channel_body">Turn it on, or a critical alert will be silent.</string>
+    <string name="alert_setup_dnd_title">Allow overriding Do Not Disturb</string>
+    <string name="alert_setup_dnd_body">In the Critical channel settings, turn on Override Do Not Disturb.</string>
+    <string name="alert_setup_full_screen_title">Allow full-screen alerts</string>
+    <string name="alert_setup_full_screen_body">Otherwise a locked phone only shows a heads-up notification.</string>
+    <string name="alert_setup_battery_title">Turn off battery optimization</string>
+    <string name="alert_setup_battery_body">Otherwise some firmware delays pushes by minutes.</string>
+    <string name="alert_setup_open_settings">Open settings</string>
 </resources>

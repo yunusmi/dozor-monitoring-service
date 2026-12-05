@@ -69,6 +69,11 @@ with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new varia
 - **Topology** (`src/amqp/topology.ts`): `dozor.run` direct -> quorum queue per cloud location; `dozor.run.retry` (headers) -> one quorum queue per
   delay tier (1 s, 5 s, 15 s, 60 s, queue-level TTL, so a long delay never blocks a short one), dead-lettered back to `dozor.run`; `dozor.run.dead` dead-letter queue (invalid jobs, out of retries, delivery limit 5, overflow). Queue arguments are
   fixed: changing one needs a new queue name.
+- **Agent results** (`src/jobs/agent-result.ts`, `src/jobs/agent-consumer.ts`, T-215): `dozor.agent.results` (quorum, single
+  active consumer, delivery limit 20, reject-publish when full) dead-lettered to `dozor.agent.results.dead` (quorum, 7 days, at most
+  100,000 messages, oldest dropped first). The wire format (v 1), the queue names and arguments and the 64 KiB bound are shared with the
+  API in `@dozor/contracts/agents` (`result-queue.ts`, T-318). Every worker declares both queues and subscribes on every connect; the
+  broker delivers to one of them at a time. See "Agent results: rollout, dead letters, failover" below.
 - **Consumer** (`src/jobs/consumer.ts`): a failed settle requeues (nack); a consumer channel that closes or is cancelled is
   subscribed again (after 3 failures the connection is closed for a full reconnect); manual ack, prefetch per location; stale -> drop; result exists -> ack; Redis claim `SET NX PX`
   (run limit + write timeout) so two copies never run at once; a claimed copy is deferred by the largest delay tier not longer than the claim's remainder and the job's time left (at least 1 s; it may return early and defer again, because of the 1 s floor it may land up to 1 s after `expiresAt` and is then dropped as stale); a failed run releases the claim and
@@ -121,6 +126,76 @@ with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new varia
   **Deploy note:** the index is built inside the migration's transaction (plain `CREATE INDEX`), so it blocks writes to the outbox
   (new notifications, delivery results) while it builds. The outbox keeps its final rows and has no retention yet: on a large
   production outbox, run this migration in a quiet window.
+
+## Agent results: rollout, dead letters, failover (T-215, T-318)
+
+The API reads a result of an agent, publishes it to `dozor.agent.results` with a publisher confirm and answers the agent's ping
+(pong) only after the confirm; this worker stores it once and runs the incident engine on it in the same transaction
+(`src/results/agent-writer.ts`). A pong means the broker has the result on disk, so a message the worker later loses is lost for good:
+the agent does not send it again.
+
+**Rollout: the worker goes first.** Only the worker declares the queues; the API publishes `mandatory` through the default exchange,
+so before the queue exists every result comes back to the API as returned, its agents get 1011 and keep their results (buffered up to
+24 h) until it does. Deploy (or start) a worker of this version, check that `dozor.agent.results` and `dozor.agent.results.dead` exist
+in the vhost, then roll out the API. The queue arguments are fixed: a declaration with other arguments closes the channel
+(PRECONDITION_FAILED), so changing one needs a new queue name and a migration of the broker.
+
+**A long database outage dead-letters results that were already acknowledged.** While the database cannot be reached, the consumer
+holds each message (unacknowledged, tries not counted) for at most 10 minutes (`MAX_HOLD_MS`), then treats its failures as ordinary
+ones: 6 more tries with backoff (about a minute) and back to the queue. Every return to the queue (and every lost channel) counts toward
+the delivery limit of 20, so one message lives through about 20 x (10 min + about 1 min) of outage: **a database outage of about
+3.5-4 h dead-letters results whose agents already got the pong.** They are kept in `dozor.agent.results.dead` for 7 days (at most
+100,000 messages, the oldest dropped first) and must be replayed by hand after the outage, as below.
+
+### Replaying dozor.agent.results.dead
+
+1. **Fix the cause first.** The database answers again, at least one worker of this version runs and consumes `dozor.agent.results`
+   (the queue has a consumer, its backlog drains). A replay into a broken database only dead-letters the messages again after 20 more
+   deliveries.
+2. **Inspect.** Management UI: Queues -> `dozor.agent.results.dead` (vhost of the deployment) -> Get messages, with Ack mode
+   "Nack message requeue true" (the messages stay). Or `rabbitmqadmin -V <vhost> get queue=dozor.agent.results.dead count=20
+   ackmode=ack_requeue_true`. RabbitMQ 4 counts every return of a quorum-queue message, and a quorum queue without its own limit (as
+   this one) drops a message after 20 returns: look a few times only, never in a loop. The header `x-first-death-reason` tells why: `delivery_limit` (failed writes, e.g. the outage) is what
+   a replay is for; `rejected` is a message the worker could not read (above 64 KiB, not JSON, not the v 1 schema): a replay dead-letters
+   it again at once, so look for the producer's defect instead. The `message-id` is `agent/check/env/at`. The body is customer data
+   (company, agent and check ids, the result and its error text): never copy it into tickets or logs.
+3. **Move back.** With the shovel plugins (`rabbitmq_shovel`, `rabbitmq_shovel_management`): Management UI -> Queues ->
+   `dozor.agent.results.dead` -> Move messages -> destination queue `dozor.agent.results`. Or a dynamic shovel that moves the messages
+   present now and then deletes itself, acknowledging each source message only after the destination confirmed it:
+
+   ```sh
+   rabbitmqctl set_parameter -p <vhost> shovel agent-results-replay \
+     '{"src-protocol":"amqp091","src-uri":"amqp:///<vhost>","src-queue":"dozor.agent.results.dead",
+       "dest-protocol":"amqp091","dest-uri":"amqp:///<vhost>","dest-queue":"dozor.agent.results",
+       "ack-mode":"on-confirm","src-delete-after":"queue-length"}'
+   ```
+
+   (`amqp:///<vhost>`: the local broker, the vhost of the deployment URL-encoded; a bare `amqp://` is the default vhost `/`.)
+   Moved messages start a new life in the main queue (delivery count 0). Replay in one go and do not run two moves at once: the
+   order of the dead-letter queue is roughly the order of failure, not of the results.
+4. **Check.** The dead-letter queue is empty (or only `rejected` ones are left), the main queue drains, and the worker's
+   `agent_result.counts` log shows the outcomes.
+
+**Why a replay is safe.** The writer de-duplicates every message on the run (check, environment, agent location, time = `at`) under
+the check's due-row lock, whatever its round: a message that was written before (its acknowledgement was lost, or it was replayed
+twice) is acknowledged as `duplicate` and changes nothing; a second run in the same round is stored without a round (`extra_run`); a
+message whose agent or check was removed, disabled or archived meanwhile is dropped as `not_assigned`; the company is re-checked against
+the agent row, never taken from the message alone. A replayed result is older than results stored since: its row is stored (history,
+uptime), but the incident engine ignores its round when a later round of the check was already decided (the usual case: the agents'
+later results were stored meanwhile), so such a replay does not reopen or page for an outage that is over. A check with no later
+decided round is judged on the replayed result as it would have been when it arrived.
+
+### Failover between workers and the order of results
+
+The queue has a single active consumer: the broker delivers to one worker and moves to the next when its channel closes **or when it
+cancels its subscription**. A worker that cannot reach the database pauses by cancelling, while it still holds its unacknowledged
+messages (up to the prefetch, 32). The broker then hands the queue to another worker at once, which takes later results of the same
+checks while the first one still holds earlier ones. Results of one check are therefore written in queue order only within one worker:
+across such a handover (and after any requeue or lost channel) an earlier result can be written after a later one, by either worker. The
+due-row lock keeps the two writers of a check from interleaving, the de-duplication keeps each run once, and the engine ignores a round
+older than one it decided, so the only effect is that a late result is stored without moving the incident state. If the database is down
+for every worker, each of them in turn takes up to a prefetch of messages and pauses; they are held, never counted, for the 10 minutes
+above.
 
 ## Check runner (T-171)
 

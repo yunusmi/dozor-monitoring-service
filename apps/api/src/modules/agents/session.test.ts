@@ -977,6 +977,44 @@ describe('results handed to the worker through the broker (T-215)', () => {
     expect(socket.closedWith).toBeNull();
   });
 
+  it('above the global mark, bytes waiting for their confirm count toward the fair share: such a session pauses, and reads again once its confirms drained below half of it (T-318)', async () => {
+    const sink = new HeldSink();
+    // three of them stay below MAX_UNCONFIRMED_BYTES, so no frame waits in the queue for a confirm
+    sink.bytes = 80 * 1024;
+    const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB }, 5);
+    const share = registry.fairShare;
+    const { socket, session } = startWithSink(sink, registry);
+    const quiet = start(fakeStore([]), Date.now, registry, [], [], OTHER);
+    for (let n = 0; n < 3; n += 1) socket.emit('message', resultFrame(n), false);
+    await flush();
+    // every frame handled: nothing of the agent waits in the queue, 240 KiB wait for their confirm
+    expect(session.backlogBytes).toBe(0);
+    expect(session.unconfirmedCount).toBe(3);
+    expect(3 * sink.bytes).toBeGreaterThanOrEqual(share);
+    expect(session.isPaused).toBe(false);
+    // the backlog of other sessions puts the process above its mark
+    registry.reserve(2 * MIB);
+    expect(registry.overloaded).toBe(true);
+    expect(session.isPaused).toBe(true);
+    expect(quiet.session.isPaused).toBe(false);
+    // 160 KiB still wait: not below half of the share
+    sink.confirms[0]?.resolve();
+    await flush();
+    expect(2 * sink.bytes).toBeGreaterThanOrEqual(share / 2);
+    expect(session.isPaused).toBe(true);
+    // 80 KiB: below half of the share, it reads again although the process is still above its low mark
+    sink.confirms[1]?.resolve();
+    await flush();
+    expect(sink.bytes).toBeLessThan(share / 2);
+    expect(registry.overloaded).toBe(true);
+    expect(session.isPaused).toBe(false);
+    registry.release(2 * MIB);
+    sink.confirms[2]?.resolve();
+    await flush();
+    expect(registry.backlogBytes).toBe(0);
+    expect(socket.closedWith).toBeNull();
+  });
+
   it(`at most ${MAX_UNCONFIRMED_BYTES} bytes wait for a confirm per connection (one message may pass it): the next waits for a confirm (review M6)`, async () => {
     const sink = new HeldSink();
     sink.bytes = 100 * 1024;

@@ -9846,7 +9846,7 @@
         "apps/web/src/features/status/StatusPage.tsx",
         "apps/web/src/features/auth/SecurityPage.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no inline useBlocker left in features",
         "leave dialogs behave as before (existing tests green), a test for StatusPage leaving right after a save",
@@ -9856,8 +9856,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T02:39:51.698Z"
     },
     {
       "id": "T-287",

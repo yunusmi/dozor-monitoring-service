@@ -52,7 +52,8 @@ describe('Uptime Kuma', () => {
     const [service] = d.services;
     expect(service).toMatchObject({ name: 'API', type: 'http', baseUrl: 'https://api.example.com' });
     expect(service?.checks[0]?.body).toEqual({ kind: 'http', config: { method: 'GET', path: '/health?x=1', expect: { status: '2xx' } }, interval_s: 60, timeout_ms: 48_000, run_from: ['fra', 'hel'], min_locations: 2 });
-    expect(d.skipped).toEqual([{ kind: 'notification', name: 'tg', reason: expect.stringContaining('credentials') }]);
+    expect(d.skipped.map((s) => [s.kind, s.name])).toEqual([['notification', 'tg']]);
+    expect(d.skipped[0]?.reason).toContain('credentials');
     // nothing of the notification config reaches the discovery
     expect(JSON.stringify(d)).not.toContain('telegramBotToken');
   });

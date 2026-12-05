@@ -10,19 +10,32 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { components, ID, PAST_INCIDENT, status } from './test/fixtures';
 
 const root = join(import.meta.dirname, '..');
+/** The server's read cache time in this suite (DOZOR_TEST_READ_TTL_MS), so tests can wait past it. */
+const TTL_MS = 1_000;
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 let outDir = '';
 let api: Server;
 let app: ChildProcess | null = null;
 let base = '';
 const posts: { url: string; body: unknown; forwarded: string | undefined }[] = [];
+const gets: { url: string; forwarded: string | undefined }[] = [];
 let answer: { status: number; body: unknown } = { status: 202, body: { accepted: true } };
+/** The "flaky" page answers 503 while this is set (after one good read). */
+let flakyDown = false;
 
-const PAGES: Record<string, 'operational' | 'outage' | 'maintenance' | 'error'> = {
+type Kind = 'operational' | 'outage' | 'maintenance' | 'error' | 'hostile' | 'flaky' | 'nocomp';
+const PAGES: Record<string, Kind> = {
   'all-good': 'operational',
   acme: 'outage',
   works: 'maintenance',
   broken: 'error',
+  hostile: 'hostile',
+  flaky: 'flaky',
+  nocomp: 'nocomp',
 };
+
+/** Customer text is data: it must come out escaped. */
+const EVIL = '<script>alert(1)</script> & "Co"';
 
 function json(res: ServerResponse, statusCode: number, body: unknown): void {
   res.writeHead(statusCode, { 'content-type': 'application/json' });
@@ -40,16 +53,26 @@ function stubApi(): Server {
     void (async () => {
       const match = /^\/public\/v1\/([^/]+)\/(.+)$/.exec(req.url ?? '');
       const kind = match === null ? undefined : PAGES[match[1]!];
+      const forwarded = req.headers['x-forwarded-for'] as string | undefined;
       if (req.method === 'POST') {
-        posts.push({ url: req.url ?? '', body: await readBody(req), forwarded: req.headers['x-forwarded-for'] as string | undefined });
+        posts.push({ url: req.url ?? '', body: await readBody(req), forwarded });
         if (kind === undefined) return json(res, 404, { error: { code: 'not_found', message: 'no such status page' } });
         return json(res, answer.status, answer.body);
       }
+      gets.push({ url: req.url ?? '', forwarded });
       if (match === null || kind === undefined) return json(res, 404, { error: { code: 'not_found', message: 'no such status page' } });
-      if (kind === 'error') return json(res, 500, { error: { code: 'internal', message: 'boom' } });
+      if (kind === 'error' || (kind === 'flaky' && flakyDown)) return json(res, 503, { error: { code: 'unavailable', message: 'boom' } });
       const now = new Date();
       const what = match[2];
-      if (what === 'status') return json(res, 200, status(kind, now));
+      if (kind === 'hostile') {
+        const incident = { ...status('outage', now).incidents[0]!, title: EVIL, updates: [{ state: 'identified', message: EVIL, at: now.toISOString() }] };
+        if (what === 'status') return json(res, 200, { state: 'major_outage', incidents: [incident], maintenance: [] });
+        if (what === 'components') return json(res, 200, components(now, false).map((c) => ({ ...c, name: EVIL })));
+        if (what === 'incidents') return json(res, 200, [{ ...PAST_INCIDENT, title: EVIL }]);
+      }
+      if (kind === 'nocomp' && what === 'components') return json(res, 500, { error: { code: 'internal', message: 'boom' } });
+      const shown = kind === 'outage' || kind === 'maintenance' ? kind : 'operational';
+      if (what === 'status') return json(res, 200, status(shown, now));
       if (what === 'components') return json(res, 200, components(now, kind === 'outage'));
       if (what === 'incidents') return json(res, 200, kind === 'outage' ? [PAST_INCIDENT, status('outage', now).incidents[0]] : []);
       if (what === 'feed.rss') {
@@ -104,7 +127,7 @@ beforeAll(async () => {
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   app = spawn(process.execPath, [join(outDir, 'server', 'entry.mjs')], {
-    env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), STATUS_API_URL: apiUrl, STATUS_PUBLIC_URL: 'https://status.example.com' },
+    env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), STATUS_API_URL: apiUrl, STATUS_PUBLIC_URL: 'https://status.example.com', DOZOR_TEST_READ_TTL_MS: String(TTL_MS) },
     stdio: 'ignore',
   });
   await waitFor(`${base}/`);
@@ -118,6 +141,8 @@ afterAll(async () => {
 
 beforeEach(() => {
   posts.length = 0;
+  gets.length = 0;
+  flakyDown = false;
   answer = { status: 202, body: { accepted: true } };
 });
 
@@ -177,12 +202,70 @@ describe('C1 status page', () => {
   it('unknown page is 404, an API failure is 503 with a retry link, a bad slug never reaches the API', async () => {
     const missing = await get('/nobody-here');
     expect(missing.status).toBe(404);
+    expect(missing.headers.get('cache-control')).toBe('public, max-age=30');
     expect(await missing.text()).toContain('Такой статус-страницы нет');
     const broken = await get('/broken');
     expect(broken.status).toBe(503);
+    expect(broken.headers.get('cache-control')).toBe('no-store');
     expect(await broken.text()).toContain('Статус временно недоступен');
+    gets.length = 0;
     expect((await get('/A_B')).status).toBe(404);
+    expect((await get('/..%2Fadmin')).status).toBe(404);
     expect((await get('/')).status).toBe(404);
+    expect(gets).toEqual([]);
+  });
+
+  it('an unknown slug is cached: repeated requests within the TTL cost one API read per path', async () => {
+    await sleep(TTL_MS + 100);
+    gets.length = 0;
+    for (let i = 0; i < 5; i++) expect((await get('/random-slug-1')).status).toBe(404);
+    expect(gets.filter((g) => g.url === '/public/v1/random-slug-1/status')).toHaveLength(1);
+  });
+
+  it('reads pass the visitor address as X-Forwarded-For', async () => {
+    await sleep(TTL_MS + 100);
+    gets.length = 0;
+    await get('/all-good');
+    expect(gets.length).toBeGreaterThan(0);
+    for (const g of gets) expect(g.forwarded).toMatch(/127\.0\.0\.1$/);
+  });
+
+  it('when the API fails after a good read, the last snapshot is served with "data may be delayed" and a short cache', async () => {
+    expect((await get('/flaky')).status).toBe(200);
+    flakyDown = true;
+    await sleep(TTL_MS + 100);
+    const res = await get('/flaky');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('public, max-age=5');
+    const html = await res.text();
+    expect(html).toContain('data-stale');
+    expect(html).toContain('Данные могут запаздывать');
+    expect(html).toContain('Все системы работают');
+    expect((await get('/all-good')).headers.get('cache-control')).toBe('public, max-age=30');
+    expect(await (await get('/all-good')).text()).not.toContain('data-stale');
+  });
+
+  it('a partial page (components failed) says so and is cached for 5 s only', async () => {
+    const res = await get('/nocomp');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('public, max-age=5');
+    expect(await res.text()).toContain('Не удалось загрузить компоненты');
+  });
+
+  it('customer text from the API is escaped, never markup', async () => {
+    const html = await (await get('/hostile')).text();
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;Co&quot;');
+    expect(html).toMatch(/Серьёзный сбой: &lt;script&gt;/);
+    expect(html).not.toMatch(/<script/i);
+  });
+
+  it('sends the security headers', async () => {
+    const res = await get('/all-good');
+    const csp = res.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("form-action 'self'");
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
   });
 
   it('serves the RSS feed from its own origin', async () => {
@@ -234,6 +317,39 @@ describe('Q1 subscribe without JavaScript', () => {
     expect(await res.text()).toContain('Слишком много попыток');
   });
 
+  it('when the component list cannot be read, the posted ids go to the API as they are; none posted is a 503, never []', async () => {
+    const form = await get('/nocomp/subscribe');
+    expect(form.headers.get('cache-control')).toBe('no-store');
+    expect(await form.text()).toContain('Список компонентов сейчас недоступен');
+    const res = await post('/nocomp/subscribe', [['email', 'ops@club-arena.ru'], ['component', ID.api], ['component', 'not-a-uuid']]);
+    expect(res.status).toBe(303);
+    expect(posts.map((p) => p.body)).toEqual([{ type: 'email', value: 'ops@club-arena.ru', component_ids: [ID.api] }]);
+    posts.length = 0;
+    const none = await post('/nocomp/subscribe', [['email', 'ops@club-arena.ru']]);
+    expect(none.status).toBe(503);
+    expect(await none.text()).toContain('Список компонентов сейчас недоступен');
+    expect(posts).toEqual([]);
+  });
+
+  it('a cross-site form POST is refused (403) and never reaches the API', async () => {
+    const res = await fetch(`${base}/acme/subscribe`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' },
+      body: new URLSearchParams([['email', 'ops@club-arena.ru'], ['component', ID.api]]).toString(),
+    });
+    expect(res.status).toBe(403);
+    expect(posts).toEqual([]);
+  });
+
+  it('a POST to ?sent=1 shows the form result, not "check your inbox"', async () => {
+    const res = await post('/acme/subscribe?sent=1', [['email', 'ops@']]);
+    expect(res.status).toBe(400);
+    const html = await res.text();
+    expect(html).toContain('Проверьте адрес');
+    expect(html).not.toContain('Проверьте почту');
+  });
+
   it('the RSS tab is a link, not a form', async () => {
     const html = await (await get('/acme/subscribe?via=rss')).text();
     expect(html).toContain('value="https://status.example.com/acme/feed.rss"');
@@ -273,6 +389,21 @@ describe('mail links: /<slug>/subscription', () => {
       ['/public/v1/acme/subscriptions/confirm', { token: 'v1.payload.mac' }],
       ['/public/v1/acme/subscriptions/unsubscribe', { token: 'v1.payload.mac' }],
     ]);
+  });
+
+  it('a POST with the token only in the URL is ignored (the token must come from the button form)', async () => {
+    const res = await post('/acme/subscription?confirm=v1.payload.mac', []);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('Ссылка неполная');
+    expect(posts).toEqual([]);
+  });
+
+  it('the mail-link page is not indexed, not cached, not framed and leaks no referrer', async () => {
+    const res = await get('/acme/subscription?unsubscribe=v1.payload.mac');
+    expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
   });
 
   it('an expired or broken link is explained; a broken one never reaches the API', async () => {

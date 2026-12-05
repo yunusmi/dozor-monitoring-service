@@ -15,17 +15,17 @@ export class ConfigError extends Error {}
 
 /**
  * Public origin of this app (PROVISIONAL, Q-24): the same STATUS_PUBLIC_URL the API uses for the links of its mails. Used where the
- * page prints an absolute address (the RSS feed); behind a proxy the request's own origin can be an internal one. Unset or broken:
- * the request's origin.
+ * page prints an absolute address (the RSS feed). Unset or not http(s): null, and the page prints a relative path instead. The
+ * request's own origin is never used: without Astro's security.allowedDomains it is the server's (localhost behind a proxy).
  */
-export function publicOrigin(fallback: string, env: Readonly<Record<string, string | undefined>> = process.env): string {
+export function publicOrigin(env: Readonly<Record<string, string | undefined>> = process.env): string | null {
   const raw = (env['STATUS_PUBLIC_URL'] ?? '').trim();
-  if (raw === '') return fallback;
+  if (raw === '') return null;
   try {
     const url = new URL(raw);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.origin : fallback;
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.origin : null;
   } catch {
-    return fallback;
+    return null;
   }
 }
 

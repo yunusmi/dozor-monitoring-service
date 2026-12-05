@@ -1,13 +1,16 @@
 // Server-side client of the public status API (@dozor/contracts/public; README of apps/api/src/modules/public). The browser never
 // talks to the API: every page is rendered here and every form posts here.
 //  - Reads are checked against the contract schemas; a response that does not match is an error, not a half-rendered page.
-//  - Reads are cached per process for PUBLIC_CACHE_SECONDS (30 s, the contract): the API limits requests per address, and every
-//    visitor of every page arrives from this server's address. Parallel misses of one path share one request; failures are not kept.
-//  - Writes (subscribe, confirm, unsubscribe) are never cached and pass the visitor's address on as X-Forwarded-For (the API uses it
-//    only if it trusts this server; see the T-091 report).
+//  - Every visitor of every page reaches the API from this server's address, so one budget of the API's address limit (1200/min,
+//    16 at once; apps/api rate-limit.ts) is shared unless the API lists this server in TRUSTED_PROXIES (Q-24, README). To keep pages
+//    up when that budget runs out or the API fails, reads are cached per process (ReadCache):
+//      fresh answers for PUBLIC_CACHE_SECONDS (30 s, the contract), an unknown page (404) for the same time, parallel misses of one
+//      path share one request, and when a refresh fails (network, 5xx, 429) the last good answer is served for up to STALE_MS,
+//      marked `stale` so the page can say the data may be delayed.
+//  - Reads and writes pass the visitor's address on as X-Forwarded-For (used by the API only from a trusted proxy).
 import { ErrorResponseTolerant, Slug } from '@dozor/contracts/common';
 import { PUBLIC_CACHE_SECONDS, publicComponents, publicIncidents, publicStatus, publicSubscribe } from '@dozor/contracts/public';
-import { apiBaseUrl, PUBLIC_API_PREFIX } from './config';
+import { apiBaseUrl, ConfigError, PUBLIC_API_PREFIX } from './config';
 
 type Out<S> = S extends { _output: infer O } ? O : never;
 
@@ -24,12 +27,43 @@ export interface ApiFailure {
   readonly code: string | null;
   readonly field: string | null;
 }
-export type ApiResult<T> = { readonly ok: true; readonly data: T } | ApiFailure;
+/** `stale`: the last good answer, served because a refresh failed. */
+export type ApiResult<T> = { readonly ok: true; readonly data: T; readonly stale?: boolean } | ApiFailure;
 
 const READ_TIMEOUT_MS = 5_000;
 const WRITE_TIMEOUT_MS = 10_000;
+/** Cache-Control max-age of a page built from a stale or partial read (the CDN must not keep it for the full 30 s). */
+export const DEGRADED_CACHE_SECONDS = 5;
+/** How long the last good answer may stand in for a failing API. */
+export const STALE_MS = 10 * 60_000;
 const CACHE_ENTRIES = 500;
-const MAX_TEXT_BYTES = 2 * 1024 * 1024;
+/** Feeds are larger: fewer of them (50 x 2 MB at most). */
+const FEED_CACHE_ENTRIES = 50;
+export const MAX_FEED_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Test hook (DOZOR_TEST_* is the repository's test-variable prefix): a shorter cache time, so the built server can be driven past it.
+ * Only shortens (1..30000 ms); anything else is ignored.
+ */
+function cacheTtlMs(env: Readonly<Record<string, string | undefined>> = process.env): number {
+  const raw = env['DOZOR_TEST_READ_TTL_MS'];
+  const value = raw === undefined ? Number.NaN : Number(raw);
+  return Number.isInteger(value) && value >= 1 && value <= PUBLIC_CACHE_SECONDS * 1000 ? value : PUBLIC_CACHE_SECONDS * 1000;
+}
+
+let configLogged = false;
+/** The API origin; a broken STATUS_API_URL is logged once (not silently turned into 503 pages) and rethrown. */
+export function apiBase(): string {
+  try {
+    return apiBaseUrl();
+  } catch (error) {
+    if (error instanceof ConfigError && !configLogged) {
+      configLogged = true;
+      console.error(`[status] configuration error: ${error.message}`);
+    }
+    throw error;
+  }
+}
 
 export function isSlug(value: string | undefined): value is string {
   return value !== undefined && Slug.safeParse(value).success;
@@ -58,15 +92,22 @@ async function failureOf(response: Response): Promise<ApiFailure> {
 
 const unreachable: ApiFailure = { ok: false, status: 0, code: null, field: null };
 
+function headersFor(accept: string, clientAddress: string | null): Record<string, string> {
+  const headers: Record<string, string> = { accept };
+  // Only the visitor's own address (not a chain the visitor could have written): Astro's clientAddress is the socket's.
+  if (clientAddress !== null && clientAddress !== '') headers['x-forwarded-for'] = clientAddress;
+  return headers;
+}
+
 interface Parser<T> {
   safeParse(value: unknown): { success: true; data: T } | { success: false };
 }
 
-async function getJson<T>(path: string, schema: Parser<T>): Promise<ApiResult<T>> {
+async function getJson<T>(path: string, schema: Parser<T>, clientAddress: string | null): Promise<ApiResult<T>> {
   let response: Response;
   try {
-    response = await fetch(`${apiBaseUrl()}${path}`, {
-      headers: { accept: 'application/json' },
+    response = await fetch(`${apiBase()}${path}`, {
+      headers: headersFor('application/json', clientAddress),
       signal: AbortSignal.timeout(READ_TIMEOUT_MS),
       redirect: 'error',
     });
@@ -82,11 +123,30 @@ async function getJson<T>(path: string, schema: Parser<T>): Promise<ApiResult<T>
   }
 }
 
-async function getText(path: string, accept: string): Promise<ApiResult<{ body: string; type: string }>> {
+/** Reads a body up to `max` bytes, cancelling the stream as soon as it is larger (null). */
+export async function readCapped(body: ReadableStream<Uint8Array> | null, max: number): Promise<string | null> {
+  if (body === null) return '';
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function getText(path: string, accept: string, clientAddress: string | null): Promise<ApiResult<{ body: string; type: string }>> {
   let response: Response;
   try {
-    response = await fetch(`${apiBaseUrl()}${path}`, {
-      headers: { accept },
+    response = await fetch(`${apiBase()}${path}`, {
+      headers: headersFor(accept, clientAddress),
       signal: AbortSignal.timeout(READ_TIMEOUT_MS),
       redirect: 'error',
     });
@@ -95,20 +155,18 @@ async function getText(path: string, accept: string): Promise<ApiResult<{ body: 
   }
   if (!response.ok) return failureOf(response);
   try {
-    const body = await response.text();
-    if (Buffer.byteLength(body) > MAX_TEXT_BYTES) return unreachable;
-    return { ok: true, data: { body, type: response.headers.get('content-type') ?? accept } };
+    const body = await readCapped(response.body, MAX_FEED_BYTES);
+    return body === null ? unreachable : { ok: true, data: { body, type: response.headers.get('content-type') ?? accept } };
   } catch {
     return unreachable;
   }
 }
 
 async function postJson(path: string, body: unknown, clientAddress: string | null): Promise<ApiResult<null>> {
-  const headers: Record<string, string> = { accept: 'application/json', 'content-type': 'application/json' };
-  if (clientAddress !== null && clientAddress !== '') headers['x-forwarded-for'] = clientAddress;
+  const headers = { ...headersFor('application/json', clientAddress), 'content-type': 'application/json' };
   let response: Response;
   try {
-    response = await fetch(`${apiBaseUrl()}${path}`, {
+    response = await fetch(`${apiBase()}${path}`, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
@@ -124,43 +182,69 @@ async function postJson(path: string, body: unknown, clientAddress: string | nul
   return { ok: true, data: null };
 }
 
-/** A small per-process read cache: fresh hits for `ttlMs`, shared in-flight reads, failures not kept, oldest entry evicted first. */
+/** A failure worth falling back to the last good answer: the API is down, broken or out of budget (not "no such page"). */
+const transient = (result: ApiFailure): boolean => result.status === 0 || result.status === 429 || result.status >= 500;
+
+function served<T>(entry: Entry): ApiResult<T> {
+  const result = entry.result as ApiResult<T>;
+  return entry.stale && result.ok ? { ...result, stale: true } : result;
+}
+
+/** `at`: when the answer was read; `checked`: the last attempt (a failed refresh keeps `at` and serves the answer as stale). */
+type Entry = { readonly at: number; readonly checked: number; readonly result: ApiResult<unknown>; readonly stale: boolean };
+
+/**
+ * Per-process read cache. Fresh for `ttlMs`: a good answer, and a 404 (an unknown page, so a flood of random slugs costs one API
+ * request per slug and TTL). Parallel misses of one key share one load. A transient failure (network, 429, 5xx) serves the last good
+ * answer while it is younger than `staleMs`, marked `stale`, and waits another `ttlMs` before the next attempt; other failures are
+ * returned and not kept. Oldest entry evicted first.
+ */
 export class ReadCache {
-  readonly #entries = new Map<string, { at: number; value: unknown }>();
+  readonly #entries = new Map<string, Entry>();
   readonly #pending = new Map<string, Promise<ApiResult<unknown>>>();
 
   constructor(
-    private readonly ttlMs: number = PUBLIC_CACHE_SECONDS * 1000,
+    private readonly ttlMs: number = cacheTtlMs(),
     private readonly maxEntries: number = CACHE_ENTRIES,
     private readonly now: () => number = Date.now,
+    private readonly staleMs: number = STALE_MS,
   ) {}
 
   get<T>(key: string, load: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> {
     const hit = this.#entries.get(key);
-    const age = hit === undefined ? Number.POSITIVE_INFINITY : this.now() - hit.at;
-    if (hit !== undefined && age >= 0 && age < this.ttlMs) return Promise.resolve({ ok: true, data: hit.value as T });
+    const since = hit === undefined ? Number.POSITIVE_INFINITY : this.now() - hit.checked;
+    if (hit !== undefined && since >= 0 && since < this.ttlMs) return Promise.resolve(served<T>(hit));
     const running = this.#pending.get(key);
     if (running !== undefined) return running as Promise<ApiResult<T>>;
-    const read = load().then(
-      (result) => {
+    const read = load()
+      .catch((): ApiResult<T> => unreachable)
+      .then((result): ApiResult<T> => {
         this.#pending.delete(key);
-        if (result.ok) {
-          this.#entries.delete(key);
-          if (this.#entries.size >= this.maxEntries) {
-            const oldest = this.#entries.keys().next();
-            if (oldest.done !== true) this.#entries.delete(oldest.value);
-          }
-          this.#entries.set(key, { at: this.now(), value: result.data });
+        const now = this.now();
+        if (result.ok || result.status === 404) {
+          this.#store(key, { at: now, checked: now, result, stale: false });
+          return result;
+        }
+        const last = this.#entries.get(key);
+        const age = last === undefined ? Number.POSITIVE_INFINITY : now - last.at;
+        if (transient(result) && last !== undefined && last.result.ok && age >= 0 && age < this.staleMs) {
+          const entry: Entry = { at: last.at, checked: now, result: last.result, stale: true };
+          this.#store(key, entry);
+          return served<T>(entry);
         }
         return result;
-      },
-      () => {
-        this.#pending.delete(key);
-        return unreachable;
-      },
-    );
+      });
     this.#pending.set(key, read);
     return read;
+  }
+
+  #store(key: string, entry: Entry): void {
+    this.#entries.delete(key);
+    if (this.#entries.size >= this.maxEntries) {
+      const oldest = this.#entries.keys().next();
+      if (oldest.done !== true) this.#entries.delete(oldest.value);
+    }
+    this.#entries.set(key, entry);
   }
 
   clear(): void {
@@ -174,31 +258,33 @@ export class ReadCache {
 }
 
 const cache = new ReadCache();
+const feedCache = new ReadCache(cacheTtlMs(), FEED_CACHE_ENTRIES);
 
 /** Drops every cached read (tests). */
 export function clearReadCache(): void {
   cache.clear();
+  feedCache.clear();
 }
 
-export function getStatus(slug: string): Promise<ApiResult<PublicStatus>> {
+export function getStatus(slug: string, clientAddress: string | null): Promise<ApiResult<PublicStatus>> {
   const path = pathOf(publicStatus.path, slug);
-  return cache.get(path, () => getJson(path, publicStatus.response));
+  return cache.get(path, () => getJson(path, publicStatus.response, clientAddress));
 }
 
-export function getComponents(slug: string): Promise<ApiResult<PublicComponent[]>> {
+export function getComponents(slug: string, clientAddress: string | null): Promise<ApiResult<PublicComponent[]>> {
   const path = pathOf(publicComponents.path, slug);
-  return cache.get(path, () => getJson(path, publicComponents.response));
+  return cache.get(path, () => getJson(path, publicComponents.response, clientAddress));
 }
 
-export function getIncidents(slug: string): Promise<ApiResult<PublicIncident[]>> {
+export function getIncidents(slug: string, clientAddress: string | null): Promise<ApiResult<PublicIncident[]>> {
   const path = pathOf(publicIncidents.path, slug);
-  return cache.get(path, () => getJson(path, publicIncidents.response));
+  return cache.get(path, () => getJson(path, publicIncidents.response, clientAddress));
 }
 
 /** The RSS feed of the API (TODO-contract in apps/api: not in @dozor/contracts/public yet). */
-export function getFeed(slug: string): Promise<ApiResult<{ body: string; type: string }>> {
+export function getFeed(slug: string, clientAddress: string | null): Promise<ApiResult<{ body: string; type: string }>> {
   const path = pathOf('/public/v1/{page}/feed.rss', slug);
-  return cache.get(path, () => getText(path, 'application/rss+xml'));
+  return feedCache.get(path, () => getText(path, 'application/rss+xml', clientAddress));
 }
 
 export function subscribeEmail(slug: string, email: string, componentIds: readonly string[], clientAddress: string | null): Promise<ApiResult<null>> {

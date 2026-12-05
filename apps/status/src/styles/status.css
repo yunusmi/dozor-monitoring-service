@@ -58,6 +58,7 @@
 .sp-update { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .sp-update-time { color: var(--color-neutral-400); font-size: 12px; }
 .sp-update-text { color: var(--color-neutral-300); line-height: 1.5; white-space: pre-line; }
+.sp-stale { margin: 0; padding: 10px 14px; border-radius: var(--radius-md); background: var(--color-surface); font-size: 13px; color: var(--color-neutral-300); }
 .sp-note { margin: 0; font-size: 14px; color: var(--color-neutral-400); }
 
 /* Q1 dialog as a card on the page */

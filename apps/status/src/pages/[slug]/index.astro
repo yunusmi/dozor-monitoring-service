@@ -9,7 +9,7 @@ import PageHeader from '../../components/PageHeader.astro';
 import PastIncidents from '../../components/PastIncidents.astro';
 import StatusBanners from '../../components/StatusBanners.astro';
 import { t } from '../../i18n';
-import { getComponents, getIncidents, getStatus, isSlug } from '../../lib/api';
+import { DEGRADED_CACHE_SECONDS, getComponents, getIncidents, getStatus, isSlug } from '../../lib/api';
 import { pageName } from '../../lib/page-name';
 import { bannersOf, componentView, pastIncidents, upcomingMaintenance } from '../../lib/page-model';
 import { href, viewStateOf } from '../../lib/view-state';
@@ -26,10 +26,13 @@ let page: {
   components: ReturnType<typeof componentView>[] | null;
   maintenance: ReturnType<typeof upcomingMaintenance>;
   history: ReturnType<typeof pastIncidents> | null;
+  /** Some part is the last good answer of a failing API, or could not be read at all. */
+  stale: boolean;
+  partial: boolean;
 } | null = null;
 
 if (isSlug(slug)) {
-  const [status, components, incidents] = await Promise.all([getStatus(slug), getComponents(slug), getIncidents(slug)]);
+  const [status, components, incidents] = await Promise.all([getStatus(slug, Astro.clientAddress), getComponents(slug, Astro.clientAddress), getIncidents(slug, Astro.clientAddress)]);
   const now = new Date();
   if (status.ok) {
     state = 'ok';
@@ -38,15 +41,23 @@ if (isSlug(slug)) {
       components: components.ok ? components.data.map((component) => componentView(component, now, locale)) : null,
       maintenance: upcomingMaintenance(status.data, now, locale),
       history: incidents.ok ? pastIncidents(incidents.data, locale) : null,
+      stale: [status, components, incidents].some((result) => result.ok && result.stale === true),
+      partial: !components.ok || !incidents.ok,
     };
   } else {
     state = status.status === 404 ? 'not_found' : 'error';
   }
 }
 
-if (state === 'ok') Astro.response.headers.set('cache-control', `public, max-age=${PUBLIC_CACHE_SECONDS}`);
-else {
-  Astro.response.status = state === 'not_found' ? 404 : 503;
+// Whole and fresh: the contract's 30 s. Stale or partial: 5 s, so the CDN does not keep a degraded page. Unknown page: 404, cacheable
+// like the API's own answer (a flood of random slugs stops at the CDN). API failure: 503, not cached.
+if (state === 'ok' && page !== null) {
+  Astro.response.headers.set('cache-control', page.stale || page.partial ? `public, max-age=${DEGRADED_CACHE_SECONDS}` : `public, max-age=${PUBLIC_CACHE_SECONDS}`);
+} else if (state === 'not_found') {
+  Astro.response.status = 404;
+  Astro.response.headers.set('cache-control', `public, max-age=${PUBLIC_CACHE_SECONDS}`);
+} else {
+  Astro.response.status = 503;
   Astro.response.headers.set('cache-control', 'no-store');
 }
 const name = isSlug(slug) ? pageName(slug) : '';
@@ -58,6 +69,11 @@ const path = isSlug(slug) ? `/${slug}` : '/';
     <Base view={view} title={t(locale, 'meta.title', { name })} description={t(locale, 'meta.description', { name })} path={path} slug={slug}>
       <PageHeader slot="header" view={view} slug={slug} name={name} />
       <h1 class="dz-sr-only">{t(locale, 'meta.title', { name })}</h1>
+      {page.stale && (
+        <p class="sp-stale" role="status" data-stale>
+          {t(locale, 'notice.stale')}
+        </p>
+      )}
       <StatusBanners banners={page.banners} />
       <ComponentList locale={locale} components={page.components} />
       <Maintenance locale={locale} items={page.maintenance} />

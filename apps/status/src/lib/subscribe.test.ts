@@ -14,7 +14,7 @@ describe('subscribe form', () => {
 
   it('accepts an email and the chosen known components, dropping unknown ids', () => {
     const checked = readSubscribeForm(form([['email', ' ops@club-arena.ru '], ['component', ID.api], ['component', 'nope']]), known);
-    expect(checked).toEqual({ form: { email: 'ops@club-arena.ru', componentIds: [ID.api] }, error: null });
+    expect(checked).toEqual({ form: { email: 'ops@club-arena.ru', componentIds: [ID.api] }, error: null, status: 200 });
   });
 
   it('refuses a missing or malformed email and an empty component choice', () => {
@@ -24,12 +24,15 @@ describe('subscribe form', () => {
     expect(readSubscribeForm(form([['email', 'ops@club-arena.ru']]), known).error).toBe('subscribe.error.componentsRequired');
   });
 
-  it('without a component list the subscription covers the page (no ids sent)', () => {
-    expect(readSubscribeForm(form([['email', 'ops@club-arena.ru'], ['component', ID.api]]), null)).toEqual({
-      form: { email: 'ops@club-arena.ru', componentIds: [] },
-      error: null,
-    });
-    expect(readSubscribeForm(form([['email', 'ops@club-arena.ru']]), []).error).toBeNull();
+  it('without a component list: the posted uuid-shaped ids go to the API (at most 100), none posted is a 503, never []', () => {
+    const many = Array.from({ length: 120 }, (_, i) => ['component', `0190a000-0000-7000-8000-${String(i).padStart(12, '0')}`] as [string, string]);
+    const posted = readSubscribeForm(form([['email', 'ops@club-arena.ru'], ['component', ID.api.toUpperCase()], ['component', 'nope'], ['component', ID.api]]), null);
+    expect(posted).toEqual({ form: { email: 'ops@club-arena.ru', componentIds: [ID.api] }, error: null, status: 200 });
+    expect(readSubscribeForm(form([['email', 'ops@club-arena.ru'], ...many]), null).form.componentIds).toHaveLength(100);
+    const none = readSubscribeForm(form([['email', 'ops@club-arena.ru'], ['component', 'nope']]), null);
+    expect(none).toMatchObject({ error: 'subscribe.error.componentsUnavailable', status: 503 });
+    // a page without components sends an empty list (nothing to choose)
+    expect(readSubscribeForm(form([['email', 'ops@club-arena.ru']]), [])).toMatchObject({ form: { componentIds: [] }, error: null });
   });
 
   it('maps API refusals to messages and statuses', () => {

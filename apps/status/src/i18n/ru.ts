@@ -32,6 +32,7 @@ export const ru = {
   'update.resolved': 'Решено',
   'update.maintenance': 'Плановые работы',
 
+  'notice.stale': 'Данные могут запаздывать: не получилось обновить статус, показываем последние полученные.',
   'overall.operational': 'Все системы работают',
   'overall.noDetails': 'Подробности появятся здесь, как только мы их опубликуем.',
   'banner.incident': 'Инцидент',
@@ -89,7 +90,7 @@ export const ru = {
   'subscribe.components': 'Какие компоненты',
   'subscribe.submit': 'Подписаться',
   'subscribe.note': 'Отписаться можно по ссылке в любом письме',
-  'subscribe.componentsUnavailable': 'Список компонентов сейчас недоступен: подписка будет на всю страницу.',
+  'subscribe.componentsUnavailable': 'Список компонентов сейчас недоступен. Попробуйте подписаться чуть позже.',
   'subscribe.rssText': 'Добавьте адрес ленты в свою RSS-читалку: новые обновления статуса появятся там сами.',
   'subscribe.rssLabel': 'Адрес ленты',
   'subscribe.rssOpen': 'Открыть ленту',
@@ -103,6 +104,7 @@ export const ru = {
   'subscribe.error.rateLimited': 'Слишком много попыток. Попробуйте ещё раз через час.',
   'subscribe.error.unavailable': 'Подписка по почте пока недоступна.',
   'subscribe.error.unsupported': 'Эта страница не принимает подписки.',
+  'subscribe.error.componentsUnavailable': 'Список компонентов сейчас недоступен. Попробуйте подписаться чуть позже.',
   'subscribe.error.generic': 'Не получилось оформить подписку. Попробуйте ещё раз чуть позже.',
 
   'subscription.confirmTitle': 'Подтвердите подписку',

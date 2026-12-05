@@ -29,7 +29,7 @@ let chosen: ReadonlySet<string> | null = null;
 let error: MessageKey | null = null;
 
 if (isSlug(slug)) {
-  const list = await getComponents(slug);
+  const list = await getComponents(slug, Astro.clientAddress);
   if (list.ok) components = list.data.map((component) => ({ id: component.id, name: component.name }));
   else if (list.status === 404) notFound = true;
 
@@ -50,7 +50,7 @@ if (isSlug(slug)) {
       email = checked.form.email;
       chosen = new Set(checked.form.componentIds);
       error = checked.error;
-      if (error !== null) Astro.response.status = 400;
+      if (error !== null) Astro.response.status = checked.status;
       else {
         const result = await subscribeEmail(slug, checked.form.email, checked.form.componentIds, Astro.clientAddress);
         if (result.ok) return Astro.redirect(href(`/${slug}/subscribe`, view, { sent: '1' }), 303);
@@ -65,21 +65,27 @@ if (isSlug(slug)) {
   }
 }
 
+const isPost = Astro.request.method === 'POST';
+// The "check your inbox" page only for a GET without an error (a POST to ?sent=1 renders the form and its result).
+const showSent = sent && !isPost && error === null;
 if (notFound) {
   Astro.response.status = 404;
   Astro.response.headers.set('cache-control', 'no-store');
-} else if (Astro.request.method !== 'POST') {
-  Astro.response.headers.set('cache-control', sent ? 'no-store' : `public, max-age=${PUBLIC_CACHE_SECONDS}`);
+} else if (!isPost) {
+  // The form without its component list must not be kept by the CDN.
+  Astro.response.headers.set('cache-control', showSent || components === null ? 'no-store' : `public, max-age=${PUBLIC_CACHE_SECONDS}`);
 }
 
 const name = isSlug(slug) ? pageName(slug) : '';
 const path = isSlug(slug) ? `/${slug}/subscribe` : '/';
 const emailError = error === 'subscribe.error.emailRequired' || error === 'subscribe.error.emailInvalid' ? error : null;
 const componentsError = error === 'subscribe.error.componentsRequired' || error === 'subscribe.error.componentsChanged' ? error : null;
+// subscribe.error.componentsUnavailable is shown as the form error (there are no checkboxes to point at).
 const formError = error !== null && emailError === null && componentsError === null ? error : null;
 const isChecked = (id: string): boolean => chosen === null || chosen.has(id);
 const feedPath = isSlug(slug) ? `/${slug}/feed.rss` : '';
-const feedUrl = `${publicOrigin(Astro.url.origin)}${feedPath}`;
+// Absolute only with STATUS_PUBLIC_URL; the request origin can be the server's own (localhost) behind a proxy.
+const feedUrl = `${publicOrigin() ?? ''}${feedPath}`;
 ---
 
 {
@@ -87,7 +93,7 @@ const feedUrl = `${publicOrigin(Astro.url.origin)}${feedPath}`;
     <Base view={view} title={t(locale, 'meta.notFoundTitle')} path="/" noindex>
       <Message title={t(locale, 'notFound.title')} text={t(locale, 'notFound.text')} />
     </Base>
-  ) : sent ? (
+  ) : showSent ? (
     <Base view={view} title={t(locale, 'meta.subscribeTitle', { name })} path={path} keep={{ sent: '1' }} slug={slug} noindex>
       <PageHeader slot="header" view={view} slug={slug} name={name} subscribe={false} />
       <Message title={t(locale, 'subscribe.sentTitle')} text={t(locale, 'subscribe.sentText')} live>
@@ -117,7 +123,7 @@ const feedUrl = `${publicOrigin(Astro.url.origin)}${feedPath}`;
             <p class="sp-card-text">{t(locale, 'subscribe.rssText')}</p>
             <div class="dz-field">
               <label for="feed-url">{t(locale, 'subscribe.rssLabel')}</label>
-              <input class="dz-input dz-input-touch" id="feed-url" type="url" readonly value={feedUrl} />
+              <input class="dz-input dz-input-touch" id="feed-url" type="text" readonly value={feedUrl} />
             </div>
             <div class="dz-dialog-actions">
               <a class="dz-btn dz-btn-primary dz-btn-touch" href={feedPath}>

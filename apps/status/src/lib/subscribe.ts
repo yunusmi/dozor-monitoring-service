@@ -20,6 +20,8 @@ export interface SubscribeForm {
 export interface FormCheck {
   readonly form: SubscribeForm;
   readonly error: MessageKey | null;
+  /** HTTP status of the re-rendered form when `error` is set. */
+  readonly status: number;
 }
 
 const field = (data: FormData, name: string): string => {
@@ -27,19 +29,26 @@ const field = (data: FormData, name: string): string => {
   return typeof value === 'string' ? value : '';
 };
 
+/** `component_ids` of the contract: at most 100 uuids. */
+export const MAX_COMPONENT_IDS = 100;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * Reads the posted form. `known` is the component ids of the page (null when the list could not be read: then the subscription
- * covers the whole page and no ids are sent). Unknown ids are dropped; with components on the page at least one must be chosen.
+ * Reads the posted form. `known` is the component ids of the page, or null when the list could not be read: then the posted ids that
+ * look like uuids (at most 100) are sent as they are and the API checks them; with none posted the form cannot be sent (503), because
+ * an empty list is never sent in place of a choice. With a known list, unknown ids are dropped and a page with components needs at
+ * least one chosen; a page without components sends an empty list.
  */
 export function readSubscribeForm(data: FormData, known: readonly string[] | null): FormCheck {
   const email = field(data, 'email').trim();
-  const chosen = data.getAll('component').filter((value): value is string => typeof value === 'string');
-  const componentIds = known === null ? [] : known.filter((id) => chosen.includes(id));
+  const chosen = [...new Set(data.getAll('component').filter((value): value is string => typeof value === 'string' && UUID.test(value)).map((id) => id.toLowerCase()))];
+  const componentIds = known === null ? chosen.slice(0, MAX_COMPONENT_IDS) : known.filter((id) => chosen.includes(id.toLowerCase()));
   const form = { email, componentIds };
-  if (email === '') return { form, error: 'subscribe.error.emailRequired' };
-  if (email.length > EMAIL_MAX_LENGTH || !EMAIL_MASK.test(email)) return { form, error: 'subscribe.error.emailInvalid' };
-  if (known !== null && known.length > 0 && componentIds.length === 0) return { form, error: 'subscribe.error.componentsRequired' };
-  return { form, error: null };
+  if (email === '') return { form, error: 'subscribe.error.emailRequired', status: 400 };
+  if (email.length > EMAIL_MAX_LENGTH || !EMAIL_MASK.test(email)) return { form, error: 'subscribe.error.emailInvalid', status: 400 };
+  if (known === null && componentIds.length === 0) return { form, error: 'subscribe.error.componentsUnavailable', status: 503 };
+  if (known !== null && known.length > 0 && componentIds.length === 0) return { form, error: 'subscribe.error.componentsRequired', status: 400 };
+  return { form, error: null, status: 200 };
 }
 
 /** What the visitor reads when the API refuses a subscription, and the HTTP status of the re-rendered form. */

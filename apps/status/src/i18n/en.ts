@@ -33,6 +33,7 @@ export const en: Record<MessageKey, string> = {
   'update.resolved': 'Resolved',
   'update.maintenance': 'Maintenance',
 
+  'notice.stale': 'Data may be delayed: the status could not be refreshed, showing the last one we got.',
   'overall.operational': 'All systems operational',
   'overall.noDetails': 'Details will appear here as soon as we post them.',
   'banner.incident': 'Incident',
@@ -90,7 +91,7 @@ export const en: Record<MessageKey, string> = {
   'subscribe.components': 'Components',
   'subscribe.submit': 'Subscribe',
   'subscribe.note': 'Every email has an unsubscribe link',
-  'subscribe.componentsUnavailable': 'The component list is unavailable right now: you will get updates for the whole page.',
+  'subscribe.componentsUnavailable': 'The component list is unavailable right now. Try subscribing again in a bit.',
   'subscribe.rssText': 'Add the feed to your RSS reader: new status updates will show up there.',
   'subscribe.rssLabel': 'Feed address',
   'subscribe.rssOpen': 'Open feed',
@@ -103,6 +104,7 @@ export const en: Record<MessageKey, string> = {
   'subscribe.error.rateLimited': 'Too many attempts. Try again in an hour.',
   'subscribe.error.unavailable': 'Email subscriptions are not available yet.',
   'subscribe.error.unsupported': 'This page does not take subscriptions.',
+  'subscribe.error.componentsUnavailable': 'The component list is unavailable right now. Try subscribing again in a bit.',
   'subscribe.error.generic': 'Could not subscribe. Try again in a bit.',
 
   'subscription.confirmTitle': 'Confirm your subscription',

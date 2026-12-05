@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ReadCache, isSlug } from './api';
+import { MAX_FEED_BYTES, ReadCache, isSlug, readCapped } from './api';
 import { apiBaseUrl, ConfigError, DEFAULT_API_URL, publicOrigin } from './config';
 import { href, viewStateOf } from './view-state';
 
@@ -13,10 +13,10 @@ describe('settings', () => {
     expect(() => apiBaseUrl({ STATUS_API_URL: 'not a url' })).toThrow(ConfigError);
   });
 
-  it('STATUS_PUBLIC_URL: origin or the request origin', () => {
-    expect(publicOrigin('http://localhost:4321', {})).toBe('http://localhost:4321');
-    expect(publicOrigin('http://localhost:4321', { STATUS_PUBLIC_URL: 'https://status.dozor.dev/x' })).toBe('https://status.dozor.dev');
-    expect(publicOrigin('http://localhost:4321', { STATUS_PUBLIC_URL: 'javascript:alert(1)' })).toBe('http://localhost:4321');
+  it('STATUS_PUBLIC_URL: its origin, or null (relative links)', () => {
+    expect(publicOrigin({})).toBeNull();
+    expect(publicOrigin({ STATUS_PUBLIC_URL: 'https://status.dozor.dev/x' })).toBe('https://status.dozor.dev');
+    expect(publicOrigin({ STATUS_PUBLIC_URL: 'javascript:alert(1)' })).toBeNull();
   });
 
   it('slugs follow the contract', () => {
@@ -39,26 +39,104 @@ describe('view state in the URL', () => {
 });
 
 describe('read cache', () => {
-  it('keeps answers for the TTL, shares parallel reads and forgets failures', async () => {
-    let clock = 0;
+  const failing = (status: number) => () => Promise.resolve({ ok: false as const, status, code: null, field: null });
+
+  function counter() {
     let calls = 0;
-    const cache = new ReadCache(30_000, 2, () => clock);
     const load = () => {
       calls += 1;
       return Promise.resolve({ ok: true as const, data: calls });
     };
+    return { load, calls: () => calls };
+  }
+
+  it('keeps answers for the TTL and shares parallel reads of one key', async () => {
+    let clock = 0;
+    const { load, calls } = counter();
+    const cache = new ReadCache(30_000, 2, () => clock);
     const [a, b] = await Promise.all([cache.get('x', load), cache.get('x', load)]);
-    expect([a, b, calls]).toEqual([{ ok: true, data: 1 }, { ok: true, data: 1 }, 1]);
+    expect([a, b, calls()]).toEqual([{ ok: true, data: 1 }, { ok: true, data: 1 }, 1]);
     clock = 29_999;
     expect(await cache.get('x', load)).toEqual({ ok: true, data: 1 });
     clock = 30_000;
     expect(await cache.get('x', load)).toEqual({ ok: true, data: 2 });
+  });
 
-    const fail = () => Promise.resolve({ ok: false as const, status: 503, code: null, field: null });
-    await cache.get('y', fail);
-    expect(cache.size).toBe(1);
-    await cache.get('y', load);
-    await cache.get('z', load);
+  it('caches a 404 (unknown slug) for the TTL: random slugs cost one API read each', async () => {
+    let clock = 0;
+    let calls = 0;
+    const missing = () => {
+      calls += 1;
+      return Promise.resolve({ ok: false as const, status: 404, code: 'not_found', field: null });
+    };
+    const cache = new ReadCache(30_000, 10, () => clock);
+    await cache.get('nobody', missing);
+    clock = 29_000;
+    expect(await cache.get('nobody', missing)).toMatchObject({ ok: false, status: 404 });
+    expect(calls).toBe(1);
+    clock = 30_000;
+    await cache.get('nobody', missing);
+    expect(calls).toBe(2);
+  });
+
+  it('serves the last good answer, marked stale, when a refresh fails (network, 5xx, 429), then waits a TTL before retrying', async () => {
+    let clock = 0;
+    const cache = new ReadCache(30_000, 10, () => clock, 600_000);
+    await cache.get('x', () => Promise.resolve({ ok: true as const, data: 'good' }));
+    for (const status of [0, 503, 429]) {
+      clock += 30_000;
+      expect(await cache.get('x', failing(status))).toEqual({ ok: true, data: 'good', stale: true });
+    }
+    let retried = false;
+    clock += 10_000;
+    expect(
+      await cache.get('x', () => {
+        retried = true;
+        return Promise.resolve({ ok: true as const, data: 'new' });
+      }),
+    ).toEqual({ ok: true, data: 'good', stale: true });
+    expect(retried).toBe(false);
+    clock += 20_000;
+    expect(await cache.get('x', () => Promise.resolve({ ok: true as const, data: 'new' }))).toEqual({ ok: true, data: 'new' });
+  });
+
+  it('stops serving stale answers after the bound, and never for a 404 or a 400', async () => {
+    let clock = 0;
+    const cache = new ReadCache(30_000, 10, () => clock, 600_000);
+    await cache.get('x', () => Promise.resolve({ ok: true as const, data: 'good' }));
+    clock = 600_000;
+    expect(await cache.get('x', failing(503))).toMatchObject({ ok: false, status: 503 });
+    await cache.get('y', () => Promise.resolve({ ok: true as const, data: 'good' }));
+    clock += 30_000;
+    expect(await cache.get('y', failing(400))).toMatchObject({ ok: false, status: 400 });
+    expect(await cache.get('y', failing(404))).toMatchObject({ ok: false, status: 404 });
+  });
+
+  it('does not keep failures and evicts the oldest entry', async () => {
+    const { load } = counter();
+    const cache = new ReadCache(30_000, 2, () => 0);
+    await cache.get('a', failing(503));
+    expect(cache.size).toBe(0);
+    await cache.get('a', load);
+    await cache.get('b', load);
+    await cache.get('c', load);
     expect(cache.size).toBe(2);
+  });
+});
+
+describe('feed size cap', () => {
+  const stream = (chunks: number[]) =>
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const size of chunks) controller.enqueue(new Uint8Array(size).fill(97));
+        controller.close();
+      },
+    });
+
+  it('reads up to the cap and refuses a larger body while streaming', async () => {
+    expect(await readCapped(stream([3, 2]), 5)).toBe('aaaaa');
+    expect(await readCapped(stream([3, 3, 1000]), 5)).toBeNull();
+    expect(await readCapped(null, 5)).toBe('');
+    expect(MAX_FEED_BYTES).toBe(2 * 1024 * 1024);
   });
 });

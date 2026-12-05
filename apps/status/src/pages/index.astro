@@ -1,6 +1,7 @@
 ---
 // The bare origin names no page: every status page lives at /<slug>. (On a customer's own domain the root would be that page, once
 // the API can find a page by its domain; see the T-091 report.)
+import { PUBLIC_CACHE_SECONDS } from '@dozor/contracts/public';
 import Base from '../layouts/Base.astro';
 import Message from '../components/Message.astro';
 import { t } from '../i18n';
@@ -10,7 +11,8 @@ export const prerender = false;
 
 const view = viewStateOf(Astro.url);
 Astro.response.status = 404;
-Astro.response.headers.set('cache-control', 'no-store');
+// Cacheable like the API's own 404: a flood of random paths stops at the CDN.
+Astro.response.headers.set('cache-control', `public, max-age=${PUBLIC_CACHE_SECONDS}`);
 ---
 
 <Base view={view} title={t(view.locale, 'meta.notFoundTitle')} path="/" noindex>

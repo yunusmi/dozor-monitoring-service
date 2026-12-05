@@ -177,16 +177,20 @@ async function queued(): Promise<number> {
   }
 }
 
-/** Takes the messages waiting in the queue (acknowledged, so they are gone) and returns their bodies. */
-async function drain(): Promise<Buffer[]> {
+/**
+ * Takes `count` messages of the queue (acknowledged, so they are gone) and returns their bodies. A consumer, not basic.get: a quorum
+ * queue with a single active consumer refuses basic.get.
+ */
+async function drain(count: number): Promise<Buffer[]> {
   const channel = await inspect.createChannel();
   const bodies: Buffer[] = [];
   try {
-    for (;;) {
-      const message = await channel.get(WORKER_QUEUE, { noAck: true });
-      if (message === false) return bodies;
-      bodies.push(message.content);
-    }
+    const { consumerTag } = await channel.consume(WORKER_QUEUE, (message) => {
+      if (message !== null) bodies.push(message.content);
+    }, { noAck: true });
+    await waitFor(() => bodies.length >= count);
+    await channel.cancel(consumerTag);
+    return bodies;
   } finally {
     await channel.close().catch(() => undefined);
   }
@@ -199,8 +203,13 @@ async function declare(): Promise<void> {
   await channel.close();
 }
 
-/** Times of rounds an hour ago on the check's grid, `n` rounds apart (each a round of its own). */
-const atOfRound = (checkId: string, n: number): number => roundOf(checkId, 30, Date.now() - 3_600_000) + n * 30_000 + 200;
+/** Run times in rounds of the check's grid from an hour ago (fixed once per check), `n` rounds apart (each a round of its own). */
+const bases = new Map<string, number>();
+function atOfRound(checkId: string, n: number): number {
+  const base = bases.get(checkId) ?? roundOf(checkId, 30, Date.now() - 3_600_000);
+  bases.set(checkId, base);
+  return base + n * 30_000 + 200;
+}
 
 beforeAll(async () => {
   db = appDatabase();
@@ -239,7 +248,7 @@ describe('agent results through the broker to the incident engine (T-215)', () =
     expect(await queued()).toBe(2);
     expect(await results(checkId)).toHaveLength(0);
     // the message as the worker reads it: the authenticated company and agent, the agent's location is derived by the worker
-    const bodies = await drain();
+    const bodies = await drain(2);
     const decoded = bodies.map((body) => decodeAgentResult(body));
     expect(decoded.map((m) => [m?.org_id, m?.agent_id, m?.check_id, m?.outcome, m?.at])).toEqual([
       [a.orgId, created.agent.id, checkId, 'fail', atOfRound(checkId, 0)],

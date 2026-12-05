@@ -900,11 +900,9 @@ function startWithSink(sink: ResultSink, registry = new AgentRegistry(), logged:
   return { socket, session, log, registry };
 }
 
-const flush = async (session: AgentSession): Promise<void> => {
-  for (let i = 0; i < 5; i += 1) {
-    await session.idle();
-    await new Promise((resolve) => setImmediate(resolve));
-  }
+/** Lets the session's queue run (never idle(): a ping waiting for its confirms holds the queue on purpose). */
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 1));
 };
 
 describe('results handed to the worker through the broker (T-215)', () => {
@@ -916,20 +914,20 @@ describe('results handed to the worker through the broker (T-215)', () => {
     socket.emit('message', resultFrame(2), false);
     socket.emit('ping', Buffer.from([0, 0, 0, 1]));
     socket.emit('message', resultFrame(3), false);
-    await flush(session);
+    await flush();
     // all three handed over; the ping is not answered while 1 and 2 wait for their confirm
     expect(sink.published).toEqual([1, 2]);
     expect(log.filter((entry) => entry.startsWith('pong'))).toEqual([]);
     expect(registry.backlogBytes).toBeGreaterThanOrEqual(200);
     sink.confirms[1]?.resolve();
-    await flush(session);
+    await flush();
     expect(log.filter((entry) => entry.startsWith('pong'))).toEqual([]);
     sink.confirms[0]?.resolve();
-    await flush(session);
+    await flush();
     expect(log.filter((entry) => entry.startsWith('pong'))).toEqual(['pong 00000001']);
     expect(sink.published).toEqual([1, 2, 3]);
     sink.confirms[2]?.resolve();
-    await flush(session);
+    await flush();
     expect(session.unconfirmedCount).toBe(0);
     expect(registry.backlogBytes).toBe(0);
     expect(session.counts.get('queued')).toBe(3);
@@ -939,14 +937,14 @@ describe('results handed to the worker through the broker (T-215)', () => {
   it('a result the broker does not confirm ends the connection with 1011 and no pong: the agent sends its window again', async () => {
     const sink = new HeldSink();
     const logged: string[] = [];
-    const { socket, session, log } = startWithSink(sink, new AgentRegistry(), logged);
+    const { socket, log } = startWithSink(sink, new AgentRegistry(), logged);
     socket.emit('message', resultFrame(1), false);
     socket.emit('message', resultFrame(2), false);
     socket.emit('ping', Buffer.from([0, 0, 0, 2]));
-    await flush(session);
+    await flush();
     sink.confirms[0]?.resolve();
     sink.confirms[1]?.reject(new ResultsUnavailableError('nacked'));
-    await flush(session);
+    await flush();
     expect(socket.closedWith).toBe(AGENT_CLOSE.serverError);
     expect(log.filter((entry) => entry.startsWith('pong'))).toEqual([]);
     // broker trouble is counted by the handoff, not logged per connection
@@ -959,7 +957,7 @@ describe('results handed to the worker through the broker (T-215)', () => {
     const { socket, session, log } = startWithSink(sink);
     socket.emit('message', resultFrame(1), false);
     socket.emit('ping', Buffer.from([0, 0, 0, 3]));
-    await flush(session);
+    await flush();
     expect(log.filter((entry) => entry.startsWith('pong'))).toEqual(['pong 00000003']);
     expect(session.counts.get('too_old')).toBe(1);
   });
@@ -968,11 +966,11 @@ describe('results handed to the worker through the broker (T-215)', () => {
     const sink = new HeldSink();
     const { socket, session } = startWithSink(sink);
     for (let n = 0; n <= MAX_UNCONFIRMED; n += 1) socket.emit('message', resultFrame(n), false);
-    await flush(session);
+    await flush();
     expect(sink.published).toHaveLength(MAX_UNCONFIRMED);
     expect(session.unconfirmedCount).toBe(MAX_UNCONFIRMED);
     sink.confirms[7]?.resolve();
-    await flush(session);
+    await flush();
     expect(sink.published).toHaveLength(MAX_UNCONFIRMED + 1);
     expect(sink.published.at(-1)).toBe(MAX_UNCONFIRMED);
     expect(socket.closedWith).toBeNull();

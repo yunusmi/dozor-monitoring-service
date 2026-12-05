@@ -1,0 +1,120 @@
+package dev.dozor.alerts
+
+import dev.dozor.core.FakeTransport
+import dev.dozor.core.api.ApiClient
+import dev.dozor.core.api.ApiConfig
+import dev.dozor.core.api.Region
+import dev.dozor.core.reply
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** D5 readiness, `critical_allowed`, device registration, and the store of spent tokens. */
+class AlertSetupTest {
+    private val ready = DeviceAlertState(
+        notificationsEnabled = true,
+        criticalChannelEnabled = true,
+        criticalBypassesDnd = true,
+        dndAccessGranted = false,
+        canFullScreen = true,
+        batteryOptimized = false,
+    )
+
+    @Test
+    fun aReadyPhoneHasNothingToFixAndAllowsCritical() {
+        assertTrue(AlertReadiness.issues(ready).isEmpty())
+        assertTrue(AlertReadiness.criticalAllowed(ready))
+    }
+
+    @Test
+    fun notificationsOffHidesEverythingElse() {
+        val s = ready.copy(notificationsEnabled = false, criticalBypassesDnd = false, batteryOptimized = true)
+        assertEquals(listOf(SetupIssue.NOTIFICATIONS_OFF), AlertReadiness.issues(s))
+        assertFalse(AlertReadiness.criticalAllowed(s))
+    }
+
+    @Test
+    fun theIssuesComeInTheOrderOfTheCard() {
+        val s = ready.copy(criticalBypassesDnd = false, canFullScreen = false, batteryOptimized = true)
+        assertEquals(listOf(SetupIssue.NO_DND_BYPASS, SetupIssue.NO_FULL_SCREEN, SetupIssue.BATTERY_OPTIMIZED), AlertReadiness.issues(s))
+        assertFalse(AlertReadiness.criticalAllowed(s))
+    }
+
+    @Test
+    fun aMutedCriticalChannelIsOneIssueAndNotCritical() {
+        val s = ready.copy(criticalChannelEnabled = false)
+        assertEquals(listOf(SetupIssue.CRITICAL_CHANNEL_OFF), AlertReadiness.issues(s))
+        assertFalse(AlertReadiness.criticalAllowed(s))
+    }
+
+    @Test
+    fun withoutFullScreenAPhoneStillRingsThroughDnd() {
+        assertTrue(AlertReadiness.criticalAllowed(ready.copy(canFullScreen = false)))
+    }
+
+    // ---- registration ----
+
+    @Test
+    fun theRegistrationBodyIsTheStrictContract() = runBlocking {
+        val t = FakeTransport { reply(201, """{"id":"d","platform":"android","critical_allowed":true,"last_seen_at":null}""") }
+        val api = ApiClient(config = { ApiConfig.forRegion(Region.EU) }, transport = t, accessToken = { "acc" })
+        HttpDeviceRegistrar(api).register(RegisterDeviceBody.of(" fcm-token ", criticalAllowed = true)!!)
+        val r = t.requests.single()
+        assertEquals("https://eu.dozor.dev/api/v1/me/devices", r.url)
+        assertEquals("""{"platform":"android","push_token":"fcm-token","critical_allowed":true}""", r.body)
+        assertEquals("Bearer acc", r.headers["Authorization"])
+        assertNull(RegisterDeviceBody.of("  ", true))
+        assertNull(RegisterDeviceBody.of("x".repeat(4097), true))
+        assertFalse(RegisterDeviceBody.of("fcm-token", false).toString().contains("fcm-token"))
+    }
+
+    @Test
+    fun registrationIsRepeatedOnlyWhenSomethingChanged() {
+        val sent = RegistrationPolicy.Sent("u-1", HashedSpentTokens.hash("t"), criticalAllowed = true)
+        assertFalse(RegistrationPolicy.needed(null, "t", true, null))
+        assertFalse(RegistrationPolicy.needed("u-1", null, true, null))
+        assertFalse(RegistrationPolicy.needed("u-1", " ", true, null))
+        assertTrue(RegistrationPolicy.needed("u-1", "t", true, null))
+        assertFalse(RegistrationPolicy.needed("u-1", "t", true, sent))
+        assertTrue(RegistrationPolicy.needed("u-2", "t", true, sent))
+        assertTrue(RegistrationPolicy.needed("u-1", "t2", true, sent))
+        assertTrue(RegistrationPolicy.needed("u-1", "t", false, sent))
+    }
+
+    // ---- spent tokens ----
+
+    @Test
+    fun onlyHashesAreKeptBoundedAndNewestLast() {
+        var saved: List<String> = emptyList()
+        val s = HashedSpentTokens(max = 3, save = { saved = it })
+        for (i in 1..5) s.add("dz_ack_$i")
+        assertEquals(3, saved.size)
+        assertFalse(s.contains("dz_ack_1"))
+        assertTrue(s.contains("dz_ack_5"))
+        assertEquals(HashedSpentTokens.hash("dz_ack_5"), saved.last())
+        assertFalse(saved.any { it.contains("dz_ack") })
+        s.add("dz_ack_3") // moves to the end, no duplicate
+        assertEquals(listOf("4", "5", "3").map { HashedSpentTokens.hash("dz_ack_$it") }, saved)
+    }
+
+    @Test
+    fun theStoreIsReadOnceAndJunkIsIgnored() {
+        var loads = 0
+        val good = HashedSpentTokens.hash("dz_ack_x")
+        val s = HashedSpentTokens(load = { loads++; listOf("junk", good, "") })
+        assertTrue(s.contains("dz_ack_x"))
+        assertFalse(s.contains("junk"))
+        assertTrue(s.contains("dz_ack_x"))
+        assertEquals(1, loads)
+        s.clear()
+        assertFalse(s.contains("dz_ack_x"))
+    }
+
+    @Test
+    fun theHashIsSha256Hex() {
+        assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", HashedSpentTokens.hash(""))
+    }
+}

@@ -1,6 +1,9 @@
 // The findings of the T-030 security review, each with a test that fails without its fix (real database of a slot,
 // test/vitest.integration.config.ts of the API).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createAppDatabase, parseDatabaseUrl } from '@dozor/database/client';
+import { defineCoreModels } from '@dozor/database/models/core';
+import { url } from '../../../test/slots.ts';
 import { appDatabase } from '../../../test/support.ts';
 import type { ApiDatabase } from '../../app/index.ts';
 import { call, cookieOf, newEmail, PASSWORD, signedUp, startAuthApi, type TestAuthApi, totpAt, waitForMail } from './integration-support.ts';
@@ -260,6 +263,39 @@ describe('parallel guesses (4)', () => {
     const winner = sorted[0]?.body['tokens'] as { access_token: string; refresh_token: string };
     expect((await call(api, '/api/v1/me', { bearer: winner.access_token, site: 'none' })).status).toBe(401);
     expect((await post('/api/v1/auth/refresh', { refresh_token: winner.refresh_token }, { site: 'none' })).body.error?.code).toBe('token_invalid');
+  });
+});
+
+describe('refresh under load (T-231)', () => {
+  // KNOWN DEFECT (follow-up task in the T-231 report): three or more parallel refreshes of ONE token do not end in 200/401/401 any more
+  // (30 s lock timeout, 500/503), and the loser of a refresh on a pool of one connection answers 503: the loser keeps the connection of
+  // its request scope (public scopes commit at the end of the request) and endSession takes a second one. The race of two (test 9)
+  // is fine. No test of the broken behaviour is kept here; it belongs to the fix.
+  // A request that waits longer than acquireTimeoutMs for a connection gets 503 `unavailable` (DbError timeout, errors.ts): load, not a
+  // race of the rotation. The 503 has no Retry-After (only 429 has one) and does not consume the token.
+  it('a refresh that finds no free connection answers 503 unavailable, keeps the token, and the same token works once there is room', async () => {
+    const tight = createAppDatabase(
+      { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 1, acquireTimeoutMs: 200, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: 'dozor-api-it-t231' },
+      defineCoreModels,
+    );
+    const small = await startAuthApi(tight);
+    try {
+      const { email, userId } = await signedUp(small);
+      const login = await call(small, '/api/v1/auth/login', { method: 'POST', body: { email, password: PASSWORD }, client: 'ios', site: 'none' });
+      const token = (login.body['tokens'] as { refresh_token: string }).refresh_token;
+      const refresh = () => call(small, '/api/v1/auth/refresh', { method: 'POST', body: { refresh_token: token }, site: 'none' });
+      // The only connection of the pool is held, so the lookup of the refresh cannot get one within 200 ms.
+      const starved = await tight.user(userId, () => refresh());
+      expect(starved.status).toBe(503);
+      expect(starved.body.error?.code).toBe('unavailable');
+      expect(starved.headers.get('retry-after')).toBeNull();
+      // The token was not used: a retry on a free pool rotates it, and only then it is spent.
+      const retry = await refresh();
+      expect(retry.status).toBe(200);
+    } finally {
+      await small.close();
+      await tight.close();
+    }
   });
 });
 

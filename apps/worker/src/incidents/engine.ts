@@ -298,7 +298,8 @@ export class IncidentEngine {
         // The page of the admins (T-220) goes once per run: when the previous decided round of the check was not invalid. It is written
         // after the verdict, in the same transaction (a conflict rolls it back; a duplicate round is stale and never gets here).
         const turned = await store.storeInvalidVerdict(check.id, envId, target.at, judged?.status === 'judged' ? judged.verdict : 'blind');
-        if (turned) {
+        // Nobody can act in an archived environment or on a check outside its service: the mark is stored, the page is not (as openings).
+        if (turned && openingRefusal(context.place) === null) {
           await store.notifyRoundInvalid(roundInvalidPayload({ checkId: check.id, envId, roundAt: target.at, field: fieldOf(decision.field) }));
           report.messages += 1;
         }
@@ -483,9 +484,12 @@ function inFuture(v: number | null, at: number): boolean {
   return v !== null && v > at + MAX_CLOCK_SKEW_MS;
 }
 
-/** The field core named, as the page schema takes it (1..200 characters; a path, never a value). */
-function fieldOf(field: string): string {
-  return [...(field === '' ? 'round' : field)].slice(0, 200).join('');
+/** The field core named, as the page schema takes it (1..200 UTF-16 units like zod .max; a path, never a value). */
+export function fieldOf(field: string): string {
+  const cut = (field === '' ? 'round' : field).slice(0, 200);
+  const last = cut.charCodeAt(cut.length - 1);
+  // a cut in the middle of a surrogate pair leaves half a character that jsonb refuses
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
 /** A cursor in the future is not trusted (core round.ts). */

@@ -36,7 +36,11 @@ Invites:
   shows a link exactly when acceptance would take it now; token_invalid alike for unknown, malformed, expired, used, revoked, replaced
   and resent-old links; invalid_state (409) like the acceptance for a sender without the right to invite and a scope with no
   environment left. Refused previews count in the SAME counter and key as refused acceptances (one budget of 5 per 15 minutes per
-  client address for both routes), and a good preview resets nothing. No ids, token, hash or sender address in the answer; archived
+  client address for both routes), and a good preview resets nothing. On both routes a cross-site request (`Sec-Fetch-Site` /
+  `Origin` of another site) is refused with 403 BEFORE the counter: a page of another site cannot lock its visitors' address out by
+  loading junk links. No locks and no writes of its own (an ordinary transaction: the database client has no read-only tenant
+  scope). It does not know who will accept: for an address that is a member already it shows a usable invite, and the acceptance
+  then answers already_member (409). No ids, token, hash or sender address in the answer; archived
   environments are not named. The address is shown in full or masked (`previewEmail` of the module options, no default; shipped
   `full`, INTERIM: an open product point of T-250). Not shown: teams (no column yet), member and service counts (data minimisation).
 - Not yet: teams on an invite (Q-62 9) need an `invites.teams` column (database task).

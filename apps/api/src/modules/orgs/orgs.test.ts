@@ -372,6 +372,21 @@ describe('the invite preview (T-250)', () => {
     const accept = (token: string) =>
       fetch(`${base}/api/v1/invites/${encodeURIComponent(token)}/accept`, { method: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }, body: '{}' });
 
+    it('cross-site previews and acceptances are refused (403) before the counter: they lock nobody out', async () => {
+      for (const headers of [{ 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' }, { origin: 'https://evil.example' }]) {
+        for (let i = 0; i < 6; i += 1) {
+          const response = await fetch(`${base}/api/v1/invites/junk`, { headers });
+          expect(response.status).toBe(403);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(((await response.json()) as { error: { code: string } }).error.code).toBe('forbidden');
+          const accepted = await fetch(`${base}/api/v1/invites/junk/accept`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{}' });
+          expect(accepted.status).toBe(403);
+        }
+      }
+      expect(touched).toEqual([]);
+      // Not counted: the next test reaches its lock only at its own fifth refused try.
+    });
+
     it('a token that is not an invite token: token_invalid, not cached, before any database work; preview and accept share one budget', async () => {
       const tokens = ['nope', 'dz_at_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'dz_inv_short'];
       const bodies: string[] = [];
@@ -379,7 +394,6 @@ describe('the invite preview (T-250)', () => {
         const response = await preview(token);
         expect(response.status).toBe(401);
         expect(response.headers.get('cache-control')).toBe('no-store');
-        expect(response.headers.get('referrer-policy')).toBe('no-referrer');
         bodies.push(await response.text());
       }
       expect(new Set(bodies).size).toBe(1);

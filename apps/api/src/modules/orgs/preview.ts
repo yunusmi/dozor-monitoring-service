@@ -1,7 +1,10 @@
 // The preview of an invite link (`GET /invites/{token}`, web A5): the part that belongs to the company. It runs in the tenant scope of
 // the invite's company (no account yet, so no app.user_id) after the hash lookup of the token (accept.controller.ts), and reads only:
 // the invite row again with its hash compared (inviteOfToken), the rules of an acceptance now (usableScope: expired, used, sender
-// without the right to invite, no environment left), then what the screen shows. No locks, no writes, no audit (a read).
+// without the right to invite, no environment left), then what the screen shows. No locks; this code writes nothing and records no
+// audit entry. The transaction itself is an ordinary one: @dozor/database has no read-only option for a tenant scope.
+// The preview does not know who will accept: for an address that is a member already it shows a usable invite, and the acceptance
+// then answers already_member (409).
 // The answer carries no id, no token or hash and no address of the sender; the invited address is shown in full or masked as the
 // module is configured (PreviewEmail).
 import type { InvitePreview } from '@dozor/contracts/orgs';

@@ -867,7 +867,6 @@ describe('invites', () => {
     const answer = await previewCall(token);
     expect(answer.status).toBe(200);
     expect(answer.headers.get('cache-control')).toBe('no-store');
-    expect(answer.headers.get('referrer-policy')).toBe('no-referrer');
     const body: unknown = JSON.parse(answer.text);
     expect(InvitePreview.parse(body)).toEqual(body);
     expect(body).toEqual({ org_name: 'Падел Клуб', email: address, role: 'engineer', env_scope: ['staging'], inviter_name: 'Аня Ковалёва', expires_at: created.expires_at });
@@ -988,6 +987,34 @@ describe('invites', () => {
     expect((await previewCall(good, { at: 'signin', headers: client, fresh: false })).status).toBe(200);
     expect((await previewCall(junk(), { at: 'signin', headers: client, fresh: false })).status).toBe(401);
     expect((await previewCall(good, { at: 'signin', headers: client, fresh: false })).status).toBe(429);
+  });
+
+  it('cross-site previews are refused before the counter: five junk images of another site lock nobody out', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const good = tokenOf(created.id).token.expose();
+    const client = { 'x-forwarded-for': '203.0.113.70' };
+    for (const site of [{ 'sec-fetch-site': 'cross-site' }, { origin: 'https://evil.example' }]) {
+      for (let i = 0; i < 5; i += 1) {
+        const refused = await previewCall(junk(), { at: 'signin', headers: { ...client, ...site }, fresh: false });
+        expect(refused.status).toBe(403);
+        expect(JSON.parse(refused.text)).toMatchObject({ error: { code: 'forbidden' } });
+      }
+    }
+    // A good link from another site is refused the same way: the refusal says nothing about the token.
+    expect((await previewCall(good, { at: 'signin', headers: { ...client, 'sec-fetch-site': 'cross-site' }, fresh: false })).status).toBe(403);
+    expect((await previewCall(good, { at: 'signin', headers: { ...client, 'sec-fetch-site': 'same-origin' }, fresh: false })).status).toBe(200);
+  });
+
+  it('cross-site acceptances are refused before the counter as well: the address can still preview and accept', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const good = tokenOf(created.id).token.expose();
+    const client = { 'x-forwarded-for': '203.0.113.71' };
+    for (let i = 0; i < 5; i += 1) expect(await rawAccept(junk(), { ...client, 'sec-fetch-site': 'cross-site' })).toMatchObject({ status: 403, code: 'forbidden' });
+    for (let i = 0; i < 5; i += 1) expect(await rawAccept(junk(), { ...client, 'sec-fetch-site': 'same-site' })).toMatchObject({ status: 403, code: 'forbidden' });
+    expect((await previewCall(good, { at: 'signin', headers: client, fresh: false })).status).toBe(200);
+    expect((await rawAccept(good, client, { name: 'Новый', password: PASSWORD })).status).toBe(200);
   });
 
   it('no presented token and no invited address of a preview reaches the log', async () => {

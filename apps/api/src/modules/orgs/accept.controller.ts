@@ -13,6 +13,7 @@
 // of them with a deadlock, the answer is 409 conflict and nothing is kept.
 // `GET /invites/{token}` (public, T-250): the preview of web A5 (preview.ts). The same token lookup, the same rules without locks, the
 // same token_invalid for every unusable link and the SAME counter and key of refused tries as the acceptance; `Cache-Control: no-store`.
+// On both routes a cross-site request is refused (403) before the counter, so another site cannot lock its visitors out.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Controller, Inject, Req, Res } from '@nestjs/common';
 import { invitesAccept, invitesPreview } from '@dozor/contracts/orgs';
@@ -83,7 +84,9 @@ export class AcceptInviteController {
   ) {}
 
   @Route(invitesAccept)
-  accept(@Ctx() ctx: RequestContext<typeof invitesAccept>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+  async accept(@Ctx() ctx: RequestContext<typeof invitesAccept>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+    // Before the counter (T-250 review): a cross-site request is refused and never counted (see `preview`).
+    assertNotCrossSite(request.headers);
     return this.#counted(request, ctx.now, () => this.#accept(ctx, request, response));
   }
 
@@ -91,12 +94,16 @@ export class AcceptInviteController {
    * `GET /invites/{token}` (web A5): what the link offers. The same lookup, the same rules and the same refused-try counter as the
    * acceptance (one budget per client address for both routes), so the preview is no cheaper way to test tokens than accepting them.
    * A successful preview forgets nothing: the holder of one good link cannot reset the count between guesses.
+   * A cross-site request (`Sec-Fetch-Site` or `Origin` of another site) is refused BEFORE the counter and before any lookup: a page of
+   * another site with five `<img src=".../invites/junk">` would otherwise lock its visitor's address (or a whole NAT, or an IPv6 /64)
+   * out of preview and acceptance. The refusal (403 forbidden) says nothing about the token. A script that sends no such header is
+   * counted as before.
    */
   @Route(invitesPreview)
-  preview(@Ctx() ctx: RequestContext<typeof invitesPreview>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
-    // The answer is about one link and its person: kept by no cache; the page that asks must not pass its address (with the token) on.
+  async preview(@Ctx() ctx: RequestContext<typeof invitesPreview>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+    // The answer is about one link and its person: kept by no cache.
     response.setHeader('cache-control', 'no-store');
-    response.setHeader('referrer-policy', 'no-referrer');
+    assertNotCrossSite(request.headers);
     return this.#counted(request, ctx.now, async () => {
       const scopes = scopesOf(ctx);
       const invite = await this.#findInvite(scopes, ctx.params.token, ctx.now);

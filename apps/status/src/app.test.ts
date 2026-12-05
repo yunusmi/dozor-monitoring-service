@@ -215,11 +215,12 @@ describe('C1 status page', () => {
     expect(gets).toEqual([]);
   });
 
-  it('an unknown slug is cached: repeated requests within the TTL cost one API read per path', async () => {
+  it('an unknown slug costs one API read: status first, then the cached 404', async () => {
     await sleep(TTL_MS + 100);
     gets.length = 0;
     for (let i = 0; i < 5; i++) expect((await get('/random-slug-1')).status).toBe(404);
-    expect(gets.filter((g) => g.url === '/public/v1/random-slug-1/status')).toHaveLength(1);
+    // status first: a made-up name costs one API read in all, components and incidents are never asked
+    expect(gets.map((g) => g.url)).toEqual(['/public/v1/random-slug-1/status']);
   });
 
   it('reads pass the visitor address as X-Forwarded-For', async () => {

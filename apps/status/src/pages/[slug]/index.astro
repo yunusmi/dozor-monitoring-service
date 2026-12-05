@@ -32,9 +32,11 @@ let page: {
 } | null = null;
 
 if (isSlug(slug)) {
-  const [status, components, incidents] = await Promise.all([getStatus(slug, Astro.clientAddress), getComponents(slug, Astro.clientAddress), getIncidents(slug, Astro.clientAddress)]);
-  const now = new Date();
+  // Status first: a made-up name costs one API read (and one cached 404), not three.
+  const status = await getStatus(slug, Astro.clientAddress);
   if (status.ok) {
+    const [components, incidents] = await Promise.all([getComponents(slug, Astro.clientAddress), getIncidents(slug, Astro.clientAddress)]);
+    const now = new Date();
     state = 'ok';
     page = {
       banners: bannersOf(status.data, now, locale),

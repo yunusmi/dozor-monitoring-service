@@ -41,14 +41,20 @@ const CACHE_ENTRIES = 500;
 const FEED_CACHE_ENTRIES = 50;
 export const MAX_FEED_BYTES = 2 * 1024 * 1024;
 
+/** Cached 404s (unknown page names), kept apart from the good entries. */
+const MISSING_ENTRIES = 2_000;
+
 /**
  * Test hook (DOZOR_TEST_* is the repository's test-variable prefix): a shorter cache time, so the built server can be driven past it.
- * Only shortens (1..30000 ms); anything else is ignored.
+ * Honoured only under vitest (VITEST is set in the test process and inherited by the server it starts), and only shortens
+ * (1..30000 ms): production can never shorten the cache, the 404 time or the back-off.
  */
-function cacheTtlMs(env: Readonly<Record<string, string | undefined>> = process.env): number {
+export function cacheTtlMs(env: Readonly<Record<string, string | undefined>> = process.env): number {
+  const normal = PUBLIC_CACHE_SECONDS * 1000;
+  if ((env['VITEST'] ?? '') === '') return normal;
   const raw = env['DOZOR_TEST_READ_TTL_MS'];
   const value = raw === undefined ? Number.NaN : Number(raw);
-  return Number.isInteger(value) && value >= 1 && value <= PUBLIC_CACHE_SECONDS * 1000 ? value : PUBLIC_CACHE_SECONDS * 1000;
+  return Number.isInteger(value) && value >= 1 && value <= normal ? value : normal;
 }
 
 let configLogged = false;
@@ -91,6 +97,7 @@ async function failureOf(response: Response): Promise<ApiFailure> {
 }
 
 const unreachable: ApiFailure = { ok: false, status: 0, code: null, field: null };
+const notFound: ApiFailure = { ok: false, status: 404, code: 'not_found', field: null };
 
 function headersFor(accept: string, clientAddress: string | null): Record<string, string> {
   const headers: Record<string, string> = { accept };
@@ -193,14 +200,27 @@ function served<T>(entry: Entry): ApiResult<T> {
 /** `at`: when the answer was read; `checked`: the last attempt (a failed refresh keeps `at` and serves the answer as stale). */
 type Entry = { readonly at: number; readonly checked: number; readonly result: ApiResult<unknown>; readonly stale: boolean };
 
+/** Bounded insertion-ordered map: the oldest key goes first when it is full. */
+function put<V>(map: Map<string, V>, max: number, key: string, value: V): void {
+  map.delete(key);
+  if (map.size >= max) {
+    const oldest = map.keys().next();
+    if (oldest.done !== true) map.delete(oldest.value);
+  }
+  map.set(key, value);
+}
+
 /**
  * Per-process read cache. Fresh for `ttlMs`: a good answer, and a 404 (an unknown page, so a flood of random slugs costs one API
- * request per slug and TTL). Parallel misses of one key share one load. A transient failure (network, 429, 5xx) serves the last good
+ * request per slug and TTL). 404s live in a bounded map of their own: made-up names can only push out other 404s, never a good answer
+ * or its stale fallback. Parallel misses of one key share one load. A transient failure (network, 429, 5xx) serves the last good
  * answer while it is younger than `staleMs`, marked `stale`, and waits another `ttlMs` before the next attempt; other failures are
  * returned and not kept. Oldest entry evicted first.
  */
 export class ReadCache {
   readonly #entries = new Map<string, Entry>();
+  /** Unknown pages: key -> when the 404 was read. */
+  readonly #missing = new Map<string, number>();
   readonly #pending = new Map<string, Promise<ApiResult<unknown>>>();
 
   constructor(
@@ -208,11 +228,15 @@ export class ReadCache {
     private readonly maxEntries: number = CACHE_ENTRIES,
     private readonly now: () => number = Date.now,
     private readonly staleMs: number = STALE_MS,
+    private readonly maxMissing: number = MISSING_ENTRIES,
   ) {}
 
   get<T>(key: string, load: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> {
+    const now = this.now();
+    const missingAt = this.#missing.get(key);
+    if (missingAt !== undefined && now - missingAt >= 0 && now - missingAt < this.ttlMs) return Promise.resolve(notFound);
     const hit = this.#entries.get(key);
-    const since = hit === undefined ? Number.POSITIVE_INFINITY : this.now() - hit.checked;
+    const since = hit === undefined ? Number.POSITIVE_INFINITY : now - hit.checked;
     if (hit !== undefined && since >= 0 && since < this.ttlMs) return Promise.resolve(served<T>(hit));
     const running = this.#pending.get(key);
     if (running !== undefined) return running as Promise<ApiResult<T>>;
@@ -220,16 +244,23 @@ export class ReadCache {
       .catch((): ApiResult<T> => unreachable)
       .then((result): ApiResult<T> => {
         this.#pending.delete(key);
-        const now = this.now();
-        if (result.ok || result.status === 404) {
-          this.#store(key, { at: now, checked: now, result, stale: false });
+        const at = this.now();
+        if (result.ok) {
+          this.#missing.delete(key);
+          put(this.#entries, this.maxEntries, key, { at, checked: at, result, stale: false });
+          return result;
+        }
+        if (result.status === 404) {
+          // the page is gone (or never was): only its own good entry is dropped
+          this.#entries.delete(key);
+          put(this.#missing, this.maxMissing, key, at);
           return result;
         }
         const last = this.#entries.get(key);
-        const age = last === undefined ? Number.POSITIVE_INFINITY : now - last.at;
+        const age = last === undefined ? Number.POSITIVE_INFINITY : at - last.at;
         if (transient(result) && last !== undefined && last.result.ok && age >= 0 && age < this.staleMs) {
-          const entry: Entry = { at: last.at, checked: now, result: last.result, stale: true };
-          this.#store(key, entry);
+          const entry: Entry = { at: last.at, checked: at, result: last.result, stale: true };
+          put(this.#entries, this.maxEntries, key, entry);
           return served<T>(entry);
         }
         return result;
@@ -238,22 +269,20 @@ export class ReadCache {
     return read;
   }
 
-  #store(key: string, entry: Entry): void {
-    this.#entries.delete(key);
-    if (this.#entries.size >= this.maxEntries) {
-      const oldest = this.#entries.keys().next();
-      if (oldest.done !== true) this.#entries.delete(oldest.value);
-    }
-    this.#entries.set(key, entry);
-  }
-
   clear(): void {
     this.#entries.clear();
+    this.#missing.clear();
     this.#pending.clear();
   }
 
+  /** Good or stale entries. */
   get size(): number {
     return this.#entries.size;
+  }
+
+  /** Cached 404s. */
+  get missingSize(): number {
+    return this.#missing.size;
   }
 }
 

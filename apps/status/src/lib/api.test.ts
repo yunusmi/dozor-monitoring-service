@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_FEED_BYTES, ReadCache, isSlug, readCapped } from './api';
+import { cacheTtlMs, MAX_FEED_BYTES, ReadCache, isSlug, readCapped } from './api';
 import { apiBaseUrl, ConfigError, DEFAULT_API_URL, publicOrigin } from './config';
 import { href, viewStateOf } from './view-state';
 
@@ -110,6 +110,41 @@ describe('read cache', () => {
     clock += 30_000;
     expect(await cache.get('y', failing(400))).toMatchObject({ ok: false, status: 400 });
     expect(await cache.get('y', failing(404))).toMatchObject({ ok: false, status: 404 });
+  });
+
+  it('a flood of 404 keys never evicts a good entry or its stale fallback (404s are bounded apart)', async () => {
+    let clock = 0;
+    const cache = new ReadCache(30_000, 3, () => clock, 600_000, 50);
+    await cache.get('real', () => Promise.resolve({ ok: true as const, data: 'good' }));
+    for (let i = 0; i < 1_000; i++) await cache.get(`made-up-${i}`, failing(404));
+    expect(cache.size).toBe(1);
+    expect(cache.missingSize).toBe(50);
+    // fresh: still served without a load
+    expect(await cache.get('real', failing(503))).toEqual({ ok: true, data: 'good' });
+    // the API fails after the TTL: the stale fallback is still there
+    clock = 60_000;
+    for (let i = 1_000; i < 2_000; i++) await cache.get(`made-up-${i}`, failing(404));
+    expect(await cache.get('real', failing(429))).toEqual({ ok: true, data: 'good', stale: true });
+  });
+
+  it('a page that goes away answers 404 at once and comes back with its next good read', async () => {
+    let clock = 0;
+    const cache = new ReadCache(30_000, 10, () => clock);
+    await cache.get('x', () => Promise.resolve({ ok: true as const, data: 1 }));
+    clock = 30_000;
+    expect(await cache.get('x', failing(404))).toMatchObject({ status: 404 });
+    expect(await cache.get('x', failing(503))).toMatchObject({ status: 404 });
+    clock = 60_000;
+    expect(await cache.get('x', () => Promise.resolve({ ok: true as const, data: 2 }))).toEqual({ ok: true, data: 2 });
+    expect(cache.missingSize).toBe(0);
+  });
+
+  it('honours the test TTL hook only under vitest and only to shorten', () => {
+    expect(cacheTtlMs({ DOZOR_TEST_READ_TTL_MS: '1000' })).toBe(30_000);
+    expect(cacheTtlMs({ VITEST: 'true', DOZOR_TEST_READ_TTL_MS: '1000' })).toBe(1_000);
+    expect(cacheTtlMs({ VITEST: 'true', DOZOR_TEST_READ_TTL_MS: '999999' })).toBe(30_000);
+    expect(cacheTtlMs({ VITEST: 'true', DOZOR_TEST_READ_TTL_MS: '0' })).toBe(30_000);
+    expect(cacheTtlMs({ VITEST: 'true' })).toBe(30_000);
   });
 
   it('does not keep failures and evicts the oldest entry', async () => {

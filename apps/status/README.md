@@ -46,19 +46,24 @@ parameter, both parameters, an empty token, or a token longer than 300 character
   printed: without `security.allowedDomains` Astro builds `Astro.url` from the server's address (localhost behind a proxy). Set it in
   production.
 - `HOST`, `PORT`: the standalone server.
-- `DOZOR_TEST_READ_TTL_MS`: test hook only. It shortens the read cache (1..30000 ms) so the tests can wait past it.
+- `DOZOR_TEST_READ_TTL_MS`: test hook. It is honoured only when `VITEST` is set, and can only shorten the read cache (1..30000 ms).
+  Production can never shorten the cache, the 404 time or the back-off.
 
 ## API budget, caching and stale data
 
 Every visitor of every page reaches the API from this server's address. The API limits each address to 1200 requests a minute and
 16 at once (`apps/api/src/app/rate-limit.ts`), so **production must list this server in the API's `TRUSTED_PROXIES` (Q-24)**.
-Otherwise all visitors share one bucket, and the per-address subscribe limit too. Every read and write passes the visitor's address on
-as `X-Forwarded-For` (the socket address Astro reports, not a header the visitor sent). The API reads it only from a trusted proxy.
+Otherwise all visitors share one bucket, and the per-address subscribe limit too. Every read and write passes an address on as
+`X-Forwarded-For`, and the API reads it only from a trusted proxy. That address is the socket address Astro reports, not a header the
+visitor sent. **Behind a TLS proxy or a CDN, that socket address is the proxy's**, so the API still sees one address for all visitors.
+Then the proxy must pass the visitor's address through, and this server must take it from that proxy only (a trusted-proxy setting
+here, not done yet). Until then all visitors share one API budget.
 
 The read cache (`ReadCache` in `src/lib/api.ts`, per process):
 
-- A good answer is fresh for 30 s (the contract). An unknown page (404) is cached for 30 s too, so random slugs cost one API read
-  per path and TTL. The 404 page itself is `public, max-age=30` for the CDN.
+- A good answer is fresh for 30 s (the contract). An unknown page (404) is cached for 30 s too, in a bounded map of its own
+  (2000 entries), so made-up names can never push out a good answer or its stale fallback. The page reads the status first and the
+  components and incidents only when the page exists, so a made-up name costs one API read. The 404 page itself is `public, max-age=30` for the CDN.
 - Parallel misses of one path share one API request.
 - When a refresh fails (network, 5xx or 429), the last good answer is served for up to 10 minutes (`STALE_MS`), with the notice
   "Данные могут запаздывать". The next attempt waits another 30 s. A 400 or 404 is never covered by stale data.

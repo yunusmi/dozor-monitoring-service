@@ -144,7 +144,15 @@ async function setup(
   for (const run of setups) await run(model as unknown as ChannelModel);
   const channel = model.channels[0];
   if (channel === undefined) throw new Error('no channel');
-  return { consumer, channel, model };
+  /** The broker connected again: a new connection, the consumer subscribes on it (Broker.onConnect). */
+  const reconnect = async (): Promise<{ model: FakeModel; channel: FakeChannel }> => {
+    const next = new FakeModel();
+    for (const run of setups) await run(next as unknown as ChannelModel);
+    const fresh = next.channels[0];
+    if (fresh === undefined) throw new Error('no channel');
+    return { model: next, channel: fresh };
+  };
+  return { consumer, channel, model, reconnect };
 }
 
 describe('agent result consumer', () => {
@@ -483,6 +491,51 @@ describe('agent result consumer', () => {
     expect(channel.nacked).toEqual([{ message: a1, requeue: true }]);
     expect(writer.started).toEqual(['A1']);
     expect(consumer.inFlight).toBe(0);
+  });
+
+  it('the broker reconnects before an old channel write fails with a lost connection: the new subscription is not paused and keeps consuming (T-318)', async () => {
+    const writer = new GatedWriter();
+    const { consumer, channel: old, reconnect } = await setup(writer, 2, 60_000);
+    deliver(old, encodeAgentResult(result(CHECK_A, 1)));
+    await until(() => writer.started.length === 1);
+    // a network blip: the connection (and with it the channel) is lost, the broker is back first
+    await old.close();
+    const { channel: fresh } = await reconnect();
+    expect(fresh.active).toBe(true);
+    // then the database connection of the write in progress is lost as well
+    writer.release('A1', new DbError('connection'));
+    await until(() => consumer.inFlight === 0);
+    expect(consumer.paused).toBe(false);
+    expect(consumer.count('paused')).toBe(0);
+    expect(fresh.cancelled).toEqual([]);
+    expect(fresh.active).toBe(true);
+    // the old delivery is left to the broker (it redelivers it), never tried again here
+    expect(writer.started).toEqual(['A1']);
+    expect(old.acked).toEqual([]);
+    expect(old.nacked).toEqual([]);
+    // the new subscription takes and writes deliveries as usual
+    const b1 = deliver(fresh, encodeAgentResult(result(CHECK_B, 1)));
+    await until(() => writer.started.length === 2);
+    writer.release('B1');
+    await until(() => fresh.acked.length === 1);
+    expect(fresh.acked).toEqual([b1]);
+    await consumer.stop(0);
+  });
+
+  it('a lost connection of a delivery of the new channel still pauses it after a reconnect, and its success resumes it (T-318)', async () => {
+    const writer = new GatedWriter();
+    const { consumer, channel: old, reconnect } = await setup(writer, 2);
+    await old.close();
+    const { channel: fresh } = await reconnect();
+    const a1 = deliver(fresh, encodeAgentResult(result(CHECK_A, 1)));
+    await until(() => writer.started.length === 1);
+    writer.release('A1', new DbError('connection'));
+    await until(() => consumer.paused && !fresh.active);
+    await until(() => writer.started.length === 2);
+    writer.release('A1');
+    await until(() => fresh.acked.length === 1 && !consumer.paused && fresh.active);
+    expect(fresh.acked).toEqual([a1]);
+    await consumer.stop(0);
   });
 
   it('a delivery of a channel that closed while it waited between tries is left to the broker; the consumer subscribes again', async () => {

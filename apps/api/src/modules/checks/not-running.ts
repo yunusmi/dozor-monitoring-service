@@ -5,15 +5,14 @@
 //  - `agent_removed` / `agent_offline`: it runs on agents only and none of them can run it: no listed agent exists any more
 //    (`agent_removed`), or the ones that exist are offline (`agent_offline`). A check with a cloud location always runs.
 // A heartbeat has no locations: only its environments count.
-import type { StoredService } from '../services/store.ts';
-import type { NOT_RUNNING_REASONS } from './descriptors.ts';
-import type { StoredAgent, StoredCheck } from './store.ts';
+import type { NOT_RUNNING_REASONS } from '@dozor/contracts/checks';
+import type { ReasonService, StoredAgent, StoredCheck } from './store.ts';
 import { agentIdsOf } from './validate.ts';
 
-export type NotRunningReason = (typeof NOT_RUNNING_REASONS)[number];
+type NotRunningReason = (typeof NOT_RUNNING_REASONS)[number];
 
 /** The environments a check runs in now: its own list (or the service's), enabled rows of its service, live environments. */
-export function runEnvIdsOf(check: Pick<StoredCheck, 'envIds'>, service: StoredService, companyEnvIds: readonly string[]): string[] {
+export function runEnvIdsOf(check: Pick<StoredCheck, 'envIds'>, service: Pick<ReasonService, 'envs'>, companyEnvIds: readonly string[]): string[] {
   const live = new Set(companyEnvIds);
   const enabled = service.envs.filter((env) => env.enabled && live.has(env.envId)).map((env) => env.envId);
   return check.envIds === null ? enabled : enabled.filter((id) => check.envIds?.includes(id) === true);
@@ -21,7 +20,7 @@ export function runEnvIdsOf(check: Pick<StoredCheck, 'envIds'>, service: StoredS
 
 export function notRunningReason(
   check: Pick<StoredCheck, 'kind' | 'envIds' | 'runFrom'>,
-  service: StoredService,
+  service: Pick<ReasonService, 'envs'>,
   companyEnvIds: readonly string[],
   agents: ReadonlyMap<string, StoredAgent>,
 ): NotRunningReason | null {

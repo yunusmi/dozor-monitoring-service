@@ -7,6 +7,14 @@
 // after later results of its check. The incident engine then ignores its round when a later round of the check was already decided, so
 // it never creates a round older than one it decided; the result itself is still stored.
 //
+// Across workers (review N4): the broker moves the single active consumer to another worker not only when a channel closes but also
+// when the active one cancels its subscription, as a pause (3 below) does, while the paused worker still holds its unacknowledged
+// messages. The other worker then writes later results of the same checks while the first one still holds earlier ones, which it
+// writes (or returns) when the database answers again: within one check, an earlier result may be written after a later one, by
+// either worker. The due-row lock keeps the two writers of a check apart, the writer's de-duplication keeps each run once, and the
+// engine ignores the late round as above. Rollout, the dead-letter replay and the outage that dead-letters ponged results:
+// apps/worker/README.md, "Agent results".
+//
 // A delivery is decided in this order:
 //  1. not a valid message (size, JSON, schema)        -> dead-letter queue (nack, no requeue), never retried
 //  2. written / duplicate / extra run / not assigned  -> ack (a redelivered message changes nothing: the writer de-duplicates)
@@ -18,6 +26,8 @@
 //     SELECT 1 within PROBE_TIMEOUT_MS; a slow write against a live database is an ordinary failure (4). One message is held at most
 //     `maxHoldMs` (10 minutes) in total, then its failures are ordinary ones. The first write that succeeds resumes the subscription, and
 //     so does the last delivery of the channel leaving it in any other way (it was requeued): a pause never outlives what it holds.
+//     Only a delivery of the subscribed channel pauses it: one of a channel that closed (the broker reconnected before its write
+//     failed) is with the broker again and is left, never held, so it cannot pause the new subscription, which holds nothing (T-318).
 //  4. any other failure of the write (a conflict that did not settle, an engine error) -> back to the queue at once (nack, requeue)
 //     when later results of its check wait behind it, so one check never holds the prefetch; otherwise tried again in this process with
 //     backoff (a result of the same check arriving meanwhile cuts the wait short and sends it back) and after `attempts` tries back to
@@ -278,6 +288,8 @@ export class AgentResultConsumer {
       if (delivery.state === 'settled') return;
       if (this.#closed(delivery.channel)) {
         delivery.state = 'settled';
+        // Not through #settle (nothing to acknowledge), but a pause must not outlive what it holds all the same.
+        this.#resumeWhenEmpty();
         return;
       }
       if (this.#stopping) {
@@ -304,7 +316,10 @@ export class AgentResultConsumer {
           if (unreachable === 1) {
             this.#o.logger.warn('agent_result.database_unreachable', { checkId: result.check_id, reason: reason(error) });
           }
-          this.#pause();
+          // A delivery of a channel that closed (the broker reconnected first, T-318) is with the broker again: it leaves at the top
+          // of the loop, and it must not pause the subscription of the new channel, which holds nothing that could resume it.
+          if (this.#closed(delivery.channel)) continue;
+          if (delivery.channel === this.#subscription?.channel) this.#pause();
           delivery.state = 'holding';
           await this.#wait(delivery, backoffDelay(Math.min(unreachable, 32), this.#o.downBackoff ?? DB_DOWN_BACKOFF, this.#o.random));
           continue;

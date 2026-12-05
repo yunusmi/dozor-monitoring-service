@@ -13,4 +13,6 @@ export { ORG_HEADER } from './pipeline.ts';
 export { type PublicScopes } from './public-scopes.ts';
 export { addressKey, type RateLimiter } from './rate-limit.ts';
 export { Route, type RouteOptions } from './route.ts';
-export { type ApiDatabase, type ApiModels, AUTHENTICATORS, CLOCK, type Clock, DATABASE, KEYRING, LIMITERS, LOGGER } from './tokens.ts';
+export { callerOf } from './pipeline.ts';
+export { detached, type Detached, type DetachedSpec, type ProbeCaps, type ProbeEnd, type ProbeSlots, type SettleStep } from './probe-steps.ts';
+export { type ApiDatabase, type ApiModels, AUTHENTICATORS, CLOCK, type Clock, DATABASE, KEYRING, LIMITERS, LOGGER, PROBE_SLOTS } from './tokens.ts';

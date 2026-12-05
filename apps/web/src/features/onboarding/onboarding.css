@@ -33,6 +33,7 @@
 .ob-mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .ob-res { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--color-neutral-300); }
 .ob-res-bad { color: var(--color-accent-200); }
+.ob-res > [role="status"] { display: inline-flex; align-items: center; gap: 6px; }
 .ob-ssl { font-size: 12px; }
 .ob-icon-btn { display: inline-grid; place-items: center; background: none; border: 0; color: var(--color-neutral-500); cursor: pointer; padding: 4px; border-radius: var(--radius-sm); }
 .ob-icon-btn:hover:not(:disabled) { color: var(--color-text); }

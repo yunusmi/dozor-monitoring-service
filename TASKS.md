@@ -171,7 +171,7 @@
 | T-256 | Index for resolved check incidents (found during T-222): CREATE INDEX incidents_check_resolved_idx ON incidents (org_id, root_check_id, env_id, closed_round_at) WHERE kind = 'check' AND status = 'res… | backend | T-222 | ⬜ TODO |  |  |
 | T-257 | Catalog dump covers enum labels, sequences, function attributes, comments, domains and Timescale policies (found during the T-223 review): dumpCatalog in packages/database misses them, so a migration… | backend | T-223 | ⬜ TODO |  |  |
 | T-258 | Invite mail limits follow-ups (found during T-158 review): cooldown keyed by company+address so one company cannot block or reveal another's invites, plus a cross-company per-address cap; do not burn… | backend | T-158 | ⬜ TODO |  |  |
-| T-259 | Web team screen: show the invite 429 rate_limited answer with Retry-After (found during T-158 review) | frontend | T-158 | 🟡 IN_PROGRESS |  |  |
+| T-259 | Web team screen: show the invite 429 rate_limited answer with Retry-After (found during T-158 review) | frontend | T-158 | 🔍 IN_REVIEW |  |  |
 | T-260 | Notifier oncall_swap source (found during T-060): the worker notifier reads outbox rows {v:1, source:'oncall_swap', event:'oncall.swap.requested'\|'oncall.swap.accepted', userId, requestId, scheduleI… | backend | T-060, T-245 | ⬜ TODO |  |  |
 | T-261 | On-call contracts gaps (found during T-060): move the TODO descriptors of apps/api/src/modules/oncall/descriptors.ts into packages/contracts (timeline warnings, overrides list, vacations, layers.upda… | backend | T-060, T-158 | ⬜ TODO |  |  |
 | T-262 | Swap request expiry sweeper (found during T-060): pending swap requests whose shift has started are marked expired by a worker sweep and the core expiry notification goes out | backend | T-060, T-260 | ⬜ TODO |  |  |
@@ -238,7 +238,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | 🟡 IN_PROGRESS |  |  |
+| T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | 🔍 IN_REVIEW |  |  |
 | T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052, T-053, T-054 | ⬜ TODO |  |  |
 | T-062 | Web on-call R1 and override dialog | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-063 | Web escalation policy R2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 3 ACCEPT (a2a684e1c07fbadab) at 5b42835; merged f0cb817; policies 38/38, lint/typecheck clean; qa-live widths/themes deferred to the final QA pass |  |

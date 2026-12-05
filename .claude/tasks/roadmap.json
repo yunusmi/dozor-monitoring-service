@@ -2271,7 +2271,7 @@
         "apps/worker/src/notifier/telegram/**",
         "apps/api/src/modules/telegram/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "ack from a button",
         "webhook secret verified",
@@ -2282,8 +2282,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:05:23.447Z"
     },
     {
       "id": "T-054",
@@ -2302,7 +2302,7 @@
         "apps/worker/src/notifier/push/**",
         "apps/api/src/modules/push/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "one-time token bound to incident and user",
         "no real sends in tests"
@@ -2311,8 +2311,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:05:24.283Z"
     },
     {
       "id": "T-055",
@@ -7661,7 +7661,7 @@
         "apps/worker/src/incidents/notifications.ts",
         "apps/worker/src/escalation/resolver.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "near an on-call handoff the person paged is the one on call at the decision instant",
         "payload carries at and planBase",
@@ -7671,8 +7671,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:05:25.010Z"
     },
     {
       "id": "T-213",

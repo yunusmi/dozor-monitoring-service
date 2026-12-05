@@ -35,7 +35,11 @@ export function logPushStart(config: PushConfig, logger: Logger): void {
   else logger.warn('notifier.push_off', { ...pushStartFields(config), reason: 'no push credentials: push deliveries wait for an instance that has them, then expire' });
 }
 
-/** The sender of this instance, or null when no provider is configured (push deliveries then wait for another instance). */
+/**
+ * The sender of this instance, or null when no provider is configured (push deliveries then wait for another instance, no attempt
+ * counted). Instances may differ in their providers: a sender without the provider of any device of a member retries the row
+ * (sender.ts), so an instance that has it can take the next attempt.
+ */
 export function createPushChannel(config: PushConfig, deps: PushDeps): PushChannel | null {
   if (!pushEnabled(config)) return null;
   const apns =

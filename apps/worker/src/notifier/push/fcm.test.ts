@@ -23,6 +23,9 @@ describe('fcmOutcome: what an answer of FCM means', () => {
     [{ status: 200, headers: {}, body: '{"name":"projects/p/messages/1"}' }, { kind: 'sent' }],
     [fcmError(404, 'UNREGISTERED', 'NOT_FOUND'), { kind: 'device_invalid', reason: 'fcm.404_UNREGISTERED' }],
     [fcmError(400, 'UNREGISTERED'), { kind: 'device_invalid', reason: 'fcm.400_UNREGISTERED' }],
+    // a 404 without UNREGISTERED (a wrong project id, a proxy) never removes a device
+    [fcmError(404, null, 'NOT_FOUND'), { kind: 'failed', reason: 'fcm.404_NOT_FOUND' }],
+    [{ status: 404, headers: {}, body: 'Not Found' }, { kind: 'failed', reason: 'fcm.404_other' }],
     // a bad payload of ours must not remove every device
     [fcmError(400, 'INVALID_ARGUMENT', 'INVALID_ARGUMENT'), { kind: 'failed', reason: 'fcm.400_INVALID_ARGUMENT' }],
     [fcmError(403, 'SENDER_ID_MISMATCH'), { kind: 'failed', reason: 'fcm.403_SENDER_ID_MISMATCH' }],
@@ -133,6 +136,31 @@ describe('FcmClient', () => {
     expect(first.kind).toBe('retry');
     await other.send(REGISTRATION, MESSAGE, { ttlMs: 0, collapseKey: null }, new AbortController().signal);
     expect(refusing.calls.filter((call) => call.url === GOOGLE_TOKEN_URI)).toHaveLength(2);
+  });
+
+  it('the first caller giving up does not fail the shared token exchange of the others', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const signals: AbortSignal[] = [];
+    const fetch: FetchLike = async (url, init) => {
+      if (url === GOOGLE_TOKEN_URI) {
+        signals.push(init.signal);
+        await gate;
+        return { status: 200, headers: { get: () => null }, text: () => Promise.resolve(JSON.stringify({ access_token: 'ya29.shared', expires_in: 3599 })) };
+      }
+      return { status: 200, headers: { get: () => null }, text: () => Promise.resolve('{}') };
+    };
+    const client = new FcmClient({ account: ACCOUNT, fetch, now: () => NOW });
+    const impatient = new AbortController();
+    const first = client.send(REGISTRATION, MESSAGE, { ttlMs: 0, collapseKey: null }, impatient.signal);
+    const second = client.send(REGISTRATION, MESSAGE, { ttlMs: 0, collapseKey: null }, new AbortController().signal);
+    impatient.abort();
+    expect(await first).toEqual({ kind: 'retry', reason: 'fcm.auth_aborted' });
+    // the exchange runs on its own timeout, not on the signal of the caller that started it
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+    release();
+    expect(await second).toEqual({ kind: 'sent' });
   });
 
   it('a refused token exchange is a retry naming the OAuth error code only', async () => {

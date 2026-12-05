@@ -6,10 +6,10 @@
 //    its SHA-256 is stored in ack_tokens, bound to the incident and the member, valid for ACK_TOKEN_TTL_MS, actions ACK, ESCALATE, SNOOZE.
 //    The API (apps/api/src/modules/push) takes it once, for that incident only. Every attempt makes a token of its own.
 // 2. After the commit: one request per device, in parallel (apns.ts, fcm.ts). No transaction waits for Apple or Google.
-// 3. A device the provider calls invalid (APNs 410 / BadDeviceToken, FCM UNREGISTERED) is removed in a scope of the member
+// 3. A device the provider calls invalid (APNs 410, FCM UNREGISTERED; never BadDeviceToken) is removed in a scope of the member
 //    (app.user_id: the `self` policy of devices), only while it still holds the token that was refused.
 // 4. The outcome of the row: sent when one device took it; otherwise retry when one device may take it later; otherwise failed.
-//    No device at all: cancelled (nothing to send to). The devices that took it are not sent to again: a sent row is never retried.
+//    No device at all: cancelled (nothing to send to). No provider here for any device of the member: retry (another instance may). The devices that took it are not sent to again: a sent row is never retried.
 //
 // Logged: ids, platforms and reason codes. Never a device token, an action token, a key or a text of the message.
 import { N5_VARIABLES, renderTemplate } from '@dozor/core/notify';
@@ -74,7 +74,11 @@ interface Ready {
   readonly problems: readonly string[];
 }
 
-type Prepared = Ready | { readonly status: 'cancel'; readonly reason: string } | { readonly status: 'fail'; readonly reason: string };
+type Prepared =
+  | Ready
+  | { readonly status: 'cancel'; readonly reason: string }
+  | { readonly status: 'fail'; readonly reason: string }
+  | { readonly status: 'retry'; readonly reason: string };
 
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
 const ms = (value: unknown): number | null => (value instanceof Date && Number.isFinite(value.getTime()) ? value.getTime() : null);
@@ -118,6 +122,7 @@ export class PushSender implements MessageHandler {
     const prepared = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => this.#prepare(query, row.orgId, delivery));
     if (prepared.status === 'cancel') return { kind: 'cancelled', reason: prepared.reason };
     if (prepared.status === 'fail') return { kind: 'failed', reason: prepared.reason };
+    if (prepared.status === 'retry') return { kind: 'retry', reason: prepared.reason };
     if (prepared.problems.length > 0) this.#o.logger.warn('notifier.render_problems', { ...where, problems: prepared.problems });
     const results = await Promise.all(prepared.devices.map((device) => this.#sendOne(device, prepared, signal)));
     for (const [index, result] of results.entries()) {
@@ -164,7 +169,9 @@ export class PushSender implements MessageHandler {
     const devices = await loadDevices(query, target.userId);
     if (devices.length === 0) return { status: 'cancel', reason: 'no_device' };
     const reachable = devices.filter((device) => (device.platform === 'ios' ? this.#o.apns !== null : this.#o.fcm !== null));
-    if (reachable.length === 0) return { status: 'fail', reason: 'push.no_provider_for_devices' };
+    // This instance lacks the provider of every device of the member (APNs only, FCM only): another instance with other credentials
+    // may have it, so the row is retried (bounded by its attempts and its expiry), no token is made. Instances may differ in providers.
+    if (reachable.length === 0) return { status: 'retry', reason: 'push.no_provider_for_devices' };
     const now = await databaseNow(query);
     const timeZone = await orgTimeZone(query, orgId);
     let facts: MessageFacts;

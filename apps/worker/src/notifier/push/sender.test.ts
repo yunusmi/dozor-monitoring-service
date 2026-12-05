@@ -246,14 +246,14 @@ describe('PushSender', () => {
     });
   });
 
-  it('only devices of a configured provider are sent to; none of them fails the row', async () => {
+  it('only devices of a configured provider are sent to; none of them retries the row (another instance may have the provider)', async () => {
     const db = database();
     const p = providers();
     expect(await new PushSender({ app: db.app, logger: memoryLogger(), apns: p.apns, fcm: null, issue }).handle(taken(delivery()), signal())).toEqual({ kind: 'sent' });
     expect(p.apnsCalls).toHaveLength(1);
     const androidOnly = database({ devices: [{ id: ANDROID, platform: 'android', push_token: ANDROID_TOKEN, critical_allowed: false }] });
     expect(await new PushSender({ app: androidOnly.app, logger: memoryLogger(), apns: p.apns, fcm: null, issue }).handle(taken(delivery()), signal())).toEqual({
-      kind: 'failed',
+      kind: 'retry',
       reason: 'push.no_provider_for_devices',
     });
     expect(() => new PushSender({ app: db.app, logger: memoryLogger(), apns: null, fcm: null })).toThrow(RangeError);

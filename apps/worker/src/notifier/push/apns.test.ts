@@ -17,7 +17,8 @@ describe('apnsOutcome: what an answer of APNs means', () => {
     [answer(200), { kind: 'sent' }],
     [answer(410, 'Unregistered'), { kind: 'device_invalid', reason: 'apns.410_Unregistered' }],
     [answer(410, 'ExpiredToken'), { kind: 'device_invalid', reason: 'apns.410_ExpiredToken' }],
-    [answer(400, 'BadDeviceToken'), { kind: 'device_invalid', reason: 'apns.400_BadDeviceToken' }],
+    // also the answer to a token of the other APNs environment: a wrong APNS_ENVIRONMENT must not remove every device
+    [answer(400, 'BadDeviceToken'), { kind: 'failed', reason: 'apns.400_BadDeviceToken' }],
     // a wrong bundle id must not remove every device
     [answer(400, 'DeviceTokenNotForTopic'), { kind: 'failed', reason: 'apns.400_DeviceTokenNotForTopic' }],
     [answer(400, 'BadCollapseId'), { kind: 'failed', reason: 'apns.400_BadCollapseId' }],

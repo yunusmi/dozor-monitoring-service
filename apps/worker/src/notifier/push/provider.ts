@@ -1,5 +1,5 @@
 // What one send to one device ended with, for both providers. `device_invalid` is the provider saying the device token will never work
-// again (APNs 410 or BadDeviceToken, FCM UNREGISTERED): the device is removed, and that device is not tried again.
+// again (APNs 410, FCM UNREGISTERED): the device is removed, and that device is not tried again.
 export type ProviderResult =
   | { readonly kind: 'sent' }
   | { readonly kind: 'retry'; readonly reason: string; readonly retryAfterMs?: number }

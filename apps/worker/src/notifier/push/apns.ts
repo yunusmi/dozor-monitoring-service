@@ -4,21 +4,25 @@
 // older ones on the device).
 // Answers (developer.apple.com, "Handling notification responses from APNs"):
 //   200                                    sent
-//   410 (Unregistered, ExpiredToken)       device_invalid: the token is no longer valid for the topic
-//   400 BadDeviceToken                     device_invalid
+//   410 (Unregistered, ExpiredToken)       device_invalid: the token is no longer valid for the topic (the device is removed)
 //   403 ExpiredProviderToken               retry, with a new provider token
 //   429, 500, 503, network errors          retry (Retry-After honoured when present)
 //   any other answer                       failed (configuration or payload: DeviceTokenNotForTopic, InvalidProviderToken, ...)
-// DeviceTokenNotForTopic is NOT taken as an invalid device: a wrong APNS_BUNDLE_ID would otherwise remove every iOS device.
+// Only 410 removes a device. BadDeviceToken (400) is failed, never a removal: Apple also answers it when APNS_ENVIRONMENT does not match
+// the environment of the token (a sandbox token sent to production), so one misconfiguration would remove every iOS device. Likewise
+// DeviceTokenNotForTopic (a wrong APNS_BUNDLE_ID). Both are logged by their reason code (notifier.push_device_failed).
 import { retryAfterMs } from '../webhook/http.ts';
 import type { ApnsProviderToken } from './jwt.ts';
 import type { ApnsMessage } from './payload.ts';
-import { type HttpAnswer, type ProviderResult, PUSH_REQUEST_TIMEOUT_MS, reasonCode, within } from './provider.ts';
+import { type HttpAnswer, type ProviderResult, reasonCode } from './provider.ts';
 
 export const APNS_ORIGINS = { production: 'https://api.push.apple.com', sandbox: 'https://api.sandbox.push.apple.com' } as const;
 export type ApnsEnvironment = keyof typeof APNS_ORIGINS;
 
-/** HTTP/2 to the APNs origin; `http2.ts` has the real one, tests a fake. Throws on a network failure or an abort. */
+/**
+ * HTTP/2 to the APNs origin; `http2.ts` has the real one, tests a fake. Throws on a network failure, an abort of `signal` or its own
+ * time limit: the transport bounds every request itself, so it can tell a dead session (its limit) from a caller giving up (`signal`).
+ */
 export interface ApnsTransport {
   post(path: string, headers: Readonly<Record<string, string>>, body: string, signal: AbortSignal): Promise<HttpAnswer>;
   close(): Promise<void>;
@@ -40,7 +44,6 @@ export function apnsOutcome(answer: HttpAnswer, nowMs: number): ProviderResult {
   }
   const code = `apns.${status}_${reason}`;
   if (status === 410) return { kind: 'device_invalid', reason: code };
-  if (status === 400 && reason === 'BadDeviceToken') return { kind: 'device_invalid', reason: code };
   if (status === 403 && reason === 'ExpiredProviderToken') return { kind: 'retry', reason: code };
   if (status === 429 || status === 500 || status === 503) {
     const after = retryAfterMs(answer.headers['retry-after'], nowMs);
@@ -62,7 +65,6 @@ export interface ApnsClientOptions {
   /** apns-topic: the bundle id of the iOS app. */
   readonly topic: string;
   readonly now?: () => number;
-  readonly timeoutMs?: number;
 }
 
 export class ApnsClient {
@@ -86,7 +88,7 @@ export class ApnsClient {
     if (options.collapseId !== null && COLLAPSE_ID.test(options.collapseId)) headers['apns-collapse-id'] = options.collapseId;
     let answer: HttpAnswer;
     try {
-      answer = await this.#o.transport.post(`/3/device/${deviceToken}`, headers, JSON.stringify(message.payload), within(signal, this.#o.timeoutMs ?? PUSH_REQUEST_TIMEOUT_MS));
+      answer = await this.#o.transport.post(`/3/device/${deviceToken}`, headers, JSON.stringify(message.payload), signal);
     } catch {
       return { kind: 'retry', reason: signal.aborted ? 'apns.aborted' : 'apns.network' };
     }

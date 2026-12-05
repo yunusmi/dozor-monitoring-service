@@ -3,7 +3,7 @@
 // and kept until shortly before it expires. One request per device: POST /v1/projects/<project>/messages:send with a DATA message.
 // Answers (firebase.google.com, "FCM error codes"):
 //   200                                   sent
-//   404 or any status with UNREGISTERED    device_invalid: the app was uninstalled or the token was replaced
+//   UNREGISTERED (any status, 404 as a rule) device_invalid: the app was uninstalled or the token was replaced; any other 404 fails
 //   401                                    retry with a new access token
 //   429 QUOTA_EXCEEDED, 500, 503, network  retry (Retry-After honoured)
 //   any other answer                       failed (INVALID_ARGUMENT, SENDER_ID_MISMATCH, ...)
@@ -69,13 +69,32 @@ export function fcmOutcome(answer: HttpAnswer, nowMs: number): ProviderResult {
   if (status >= 200 && status < 300) return { kind: 'sent' };
   const code = fcmErrorCode(answer.body);
   const reason = `fcm.${status}_${code}`;
-  if (code === 'UNREGISTERED' || status === 404) return { kind: 'device_invalid', reason };
+  if (code === 'UNREGISTERED') return { kind: 'device_invalid', reason };
   if (status === 401) return { kind: 'retry', reason };
   if (status === 429 || status === 500 || status === 503) {
     const after = retryAfterMs(answer.headers['retry-after'], nowMs);
     return after === null ? { kind: 'retry', reason } : { kind: 'retry', reason, retryAfterMs: after };
   }
   return { kind: 'failed', reason };
+}
+
+/** `shared`, or a rejection as soon as `signal` aborts (the shared work goes on for the other callers). */
+function untilAborted<T>(shared: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new FcmAuthError('aborted'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(new FcmAuthError('aborted'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    shared.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error instanceof Error ? error : new FcmAuthError('other'));
+      },
+    );
+  });
 }
 
 export class FcmAuthError extends Error {
@@ -106,13 +125,17 @@ export class FcmAccessToken {
     return signRs256(header, { iss: this.#account.clientEmail, scope: FCM_SCOPE, aud: GOOGLE_TOKEN_URI, iat, exp: iat + 3600 }, this.#account.key);
   }
 
+  /**
+   * The access token. One exchange at a time, shared by every caller; the exchange is bounded by its OWN timeout, never by the signal
+   * of the caller that started it, so one caller giving up does not fail the others. Each caller stops waiting on its own signal.
+   */
   async get(signal: AbortSignal): Promise<string> {
     const held = this.#token;
     if (held !== null && this.#now() < held.untilMs) return held.value;
-    this.#pending ??= this.#exchange(signal).finally(() => {
+    this.#pending ??= this.#exchange(AbortSignal.timeout(PUSH_REQUEST_TIMEOUT_MS)).finally(() => {
       this.#pending = null;
     });
-    return this.#pending;
+    return untilAborted(this.#pending, signal);
   }
 
   invalidate(): void {
@@ -129,7 +152,7 @@ export class FcmAccessToken {
           method: 'POST',
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           body,
-          signal: within(signal, PUSH_REQUEST_TIMEOUT_MS),
+          signal,
         }),
       );
     } catch {

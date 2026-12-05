@@ -60,6 +60,58 @@ describe('Http2Transport', () => {
     await transport.close();
   });
 
+  it('a session that never answers (half-open TCP) is dropped at the time limit: the next post opens a new session', async () => {
+    let sessions = 0;
+    let answering = false;
+    server = createServer();
+    server.on('session', () => (sessions += 1));
+    server.on('stream', (stream) => {
+      stream.on('data', () => undefined);
+      // the first session swallows the request and never answers, as a peer behind a dropped NAT flow
+      if (answering) stream.on('end', () => {
+        stream.respond({ ':status': 200 });
+        stream.end();
+      });
+    });
+    await new Promise<void>((resolve) => server?.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const transport = new Http2Transport(origin, { timeoutMs: 200 });
+    await expect(transport.post('/3/device/abc', {}, '{}', new AbortController().signal)).rejects.toThrow('timed out');
+    answering = true;
+    const next = await transport.post('/3/device/abc', {}, '{}', new AbortController().signal);
+    expect(next.status).toBe(200);
+    expect(sessions).toBe(2);
+    await transport.close();
+  });
+
+  it('a caller giving up ends only its request: the session is kept', async () => {
+    let sessions = 0;
+    const origin = await listen((headers, _body, respond) => {
+      if (headers[':path'] === '/fast') respond(200, {}, '');
+    });
+    server?.on('session', () => (sessions += 1));
+    const transport = new Http2Transport(origin, { timeoutMs: 5_000 });
+    const controller = new AbortController();
+    const slow = transport.post('/slow', {}, '{}', controller.signal);
+    setTimeout(() => controller.abort(), 50);
+    await expect(slow).rejects.toThrow('aborted');
+    expect((await transport.post('/fast', {}, '{}', new AbortController().signal)).status).toBe(200);
+    expect(sessions).toBe(1);
+    await transport.close();
+  });
+
+  it('an idle session is closed and the next post opens a new one', async () => {
+    let sessions = 0;
+    const origin = await listen((_headers, _body, respond) => respond(200, {}, ''));
+    server?.on('session', () => (sessions += 1));
+    const transport = new Http2Transport(origin, { idleMs: 100 });
+    await transport.post('/a', {}, '{}', new AbortController().signal);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await transport.post('/b', {}, '{}', new AbortController().signal);
+    expect(sessions).toBe(2);
+    await transport.close();
+  });
+
   it('a refused connection is an error, not a hang', async () => {
     const origin = await listen(() => undefined);
     await new Promise<void>((resolve) => server?.close(() => resolve()));

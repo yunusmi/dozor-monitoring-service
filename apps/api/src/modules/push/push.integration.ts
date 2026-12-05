@@ -21,6 +21,7 @@ let app: INestApplication;
 let base: string;
 let owner: Person;
 let engineer: Person;
+let viewer: Person;
 let a: Company;
 
 const q = (sql: string, values: unknown[] = []) => db.tenant(a.orgId, async ({ query }) => query(sql, values));
@@ -64,6 +65,8 @@ beforeAll(async () => {
   engineer = await createPerson(db);
   a = await createCompany(db, owner);
   await addMember(db, a, engineer, 'engineer');
+  viewer = await createPerson(db);
+  await addMember(db, a, viewer, 'viewer');
   app = await createApi({ database: db, keyring: parseKeyring(KEY), logger: createLogger(() => undefined), modules: [ws, incidents, push] });
   await app.listen(0, '127.0.0.1');
   base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
@@ -99,6 +102,27 @@ describe('action token of a push', () => {
     expect(again.body.error?.code).toBe('token_invalid');
   });
 
+  it('two acks at once with the same token: exactly one 200 and one 401 token_invalid', async () => {
+    const id = await newIncident();
+    const bearer = await token(id, engineer);
+    const answers = await Promise.all([ack(id, bearer), ack(id, bearer)]);
+    expect(answers.map((x) => x.status).sort()).toEqual([200, 401]);
+    expect(answers.find((x) => x.status === 401)?.body.error?.code).toBe('token_invalid');
+    expect(await q("SELECT count(*)::int AS n FROM audit_log WHERE object_id = $1 AND action = 'incidents.ack'", [id])).toEqual([{ n: 1 }]);
+  });
+
+  it('a viewer: the token is used up, the ack is refused 403, the incident stays triggered', async () => {
+    const id = await newIncident();
+    const bearer = await token(id, viewer);
+    const answer = await ack(id, bearer);
+    expect(answer.status).toBe(403);
+    expect(answer.body.error?.code).toBe('forbidden');
+    expect((await q('SELECT status FROM incidents WHERE id = $1', [id]))[0]?.['status']).toBe('triggered');
+    expect((await q('SELECT used_at FROM ack_tokens WHERE incident_id = $1', [id]))[0]?.['used_at']).toBeInstanceOf(Date);
+    const again = await ack(id, bearer);
+    expect(again.body.error?.code).toBe('token_invalid');
+  });
+
   it('another incident: refused, the other incident untouched, and the token still works for its own incident', async () => {
     const own = await newIncident();
     const other = await newIncident();
@@ -126,7 +150,9 @@ describe('action token of a push', () => {
     const bearer = await token(id, leaver);
     await q('DELETE FROM memberships WHERE org_id = $1 AND user_id = $2', [a.orgId, leaver.userId]);
     const answer = await ack(id, bearer);
+    // the token went with the membership (foreign key ON DELETE CASCADE): unknown token
     expect(answer.status).toBe(401);
+    expect(answer.body.error?.code).toBe('token_invalid');
     expect((await q('SELECT status FROM incidents WHERE id = $1', [id]))[0]?.['status']).toBe('triggered');
   });
 });

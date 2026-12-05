@@ -21,11 +21,14 @@ node:crypto, APNs goes over node:http2, FCM over the global fetch.
   `dz_ack_` + 256 random bits, only its SHA-256 in `ack_tokens`, bound to the incident and the member, actions ACK/ESCALATE/SNOOZE,
   `ACK_TOKEN_TTL_MS` = 30 min (INTERIM). No token for a recovery, a resolved incident or a page without an incident.
   The API takes it once (`apps/api/src/modules/push`).
-- **Invalid devices.** APNs 410 or 400 BadDeviceToken, FCM UNREGISTERED (or 404) -> the device row is deleted in a scope of its member
-  (`app.user_id`, the `self` policy of `devices`), only while it still holds the refused token. DeviceTokenNotForTopic and
-  INVALID_ARGUMENT are NOT taken as invalid devices: a configuration or payload error of ours would remove every device.
+- **Invalid devices.** Only APNs 410 (Unregistered, ExpiredToken) and FCM `UNREGISTERED` -> the device row is deleted in a scope of its
+  member (`app.user_id`, the `self` policy of `devices`), only while it still holds the refused token. APNs 400 BadDeviceToken (also
+  the answer to a token of the other APNs environment, i.e. a wrong APNS_ENVIRONMENT), DeviceTokenNotForTopic, any other FCM 404 and
+  INVALID_ARGUMENT only FAIL the delivery and are logged by reason code: a configuration or payload error of ours must never remove
+  every device.
 - **Outcome of a row.** Sent when one device took it; retry when one may later (Retry-After honoured); otherwise failed. No device:
-  cancelled. A member who left, a contact gone or unverified: cancelled.
+  cancelled. A member who left, a contact gone or unverified: cancelled. This instance has no provider for any device of the member
+  (APNs only, FCM only): retry, bounded by the attempts and the expiry, since another instance may have the provider.
 - **Logs.** Ids, platforms and reason codes only; never a device token, an action token, a key or a text.
 
 ## Wiring (outside the owns of T-054; to be applied by the owner of worker.ts / payload.ts)

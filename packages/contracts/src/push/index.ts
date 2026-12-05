@@ -20,6 +20,11 @@ export const PushData = z.object({
   escalate_at: Timestamp.optional(),
   /** One-time token for the actions; works without opening the app. Absent on a recovery or a resolved incident (nothing to act on). */
   action_token: text(512, 1).optional(),
+  /**
+   * The user id of the person paged (T-314). The app compares it with the signed-in account and refuses a page addressed to another one
+   * (T-317). Optional only for pushes sent before T-314: the notifier always sets it, an app treats a page without it as not its own.
+   */
+  recipient: Uuid.optional(),
 });
 
 export const ApnsPayload = z.object({

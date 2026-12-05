@@ -4,13 +4,14 @@
 //         critical incident on a device that allows critical alerts -> interruption-level critical, sound {critical: 1, volume 1};
 //         critical without that permission -> time-sensitive (it still breaks through a Focus that allows time-sensitive ones);
 //         warning, recovery and notices -> active, sound "default" (a normal alert).
-//         `dozor` carries the incident fields and the one-time action token (contracts PushData).
+//         `dozor` carries the incident fields, the one-time action token and the recipient (contracts PushData). A page without an
+//         incident has no `dozor`, so no recipient either: it carries no token, nothing to act on (iOS shows its alert as it is).
 //   FCM   a DATA message (the app draws it, so it can use the channel `critical` with bypass DND and a full-screen intent):
-//         priority HIGH for a critical incident, NORMAL otherwise; every data value is a string.
+//         priority HIGH for a critical incident, NORMAL otherwise; every data value is a string; the recipient in every message.
 //
 // The push of a recovery or of a page without an incident (round_invalid) carries no action token and no category: nothing to press.
 // Both providers refuse more than 4096 bytes; the body text is shortened until the whole payload fits.
-import { ANDROID_CRITICAL_CHANNEL, PUSH_CATEGORY } from '@dozor/contracts/push';
+import { ANDROID_CRITICAL_CHANNEL, PUSH_CATEGORY, PushData } from '@dozor/contracts/push';
 
 /** APNs and FCM both refuse a payload over 4 KB. */
 export const MAX_PUSH_BYTES = 4096;
@@ -39,6 +40,17 @@ export interface PushContent {
   readonly incident: PushIncident | null;
   /** The one-time token of the actions; null when there is nothing to act on (recovery, resolved, round_invalid). */
   readonly actionToken: string | null;
+  /**
+   * The user id of the person paged (contracts PushData.recipient, T-314): the app refuses a page addressed to another account (T-317).
+   * Anything but a user id is left out, which the app treats as "not mine" (fails closed). Optional until the sender fills it.
+   */
+  readonly recipient?: string;
+}
+
+/** The recipient when it is a user id, otherwise nothing (see PushContent.recipient). */
+function recipientOf(content: PushContent): { recipient: string } | Record<string, never> {
+  const value = content.recipient;
+  return value !== undefined && PushData.shape.recipient.safeParse(value).success ? { recipient: value } : {};
 }
 
 export type InterruptionLevel = 'critical' | 'time-sensitive' | 'active';
@@ -67,8 +79,9 @@ export function clip(value: string, max: number, keepLines = false): string {
   return out;
 }
 
-function pushData(incident: PushIncident, token: string | null): Record<string, string> {
+function pushData(incident: PushIncident, token: string | null, recipient: { recipient: string } | Record<string, never>): Record<string, string> {
   return {
+    ...recipient,
     incident_id: incident.id,
     number: String(incident.number),
     severity: incident.severity,
@@ -111,7 +124,7 @@ export function apnsMessage(content: PushContent, criticalAllowed: boolean): Apn
       sound,
       ...(content.incident === null ? {} : { 'thread-id': content.incident.id }),
     },
-    ...(content.incident === null ? {} : { dozor: pushData(content.incident, content.actionToken) }),
+    ...(content.incident === null ? {} : { dozor: pushData(content.incident, content.actionToken, recipientOf(content)) }),
   }));
   return { payload, priority: level === 'active' && content.severity === 'warning' ? 5 : 10, level };
 }
@@ -125,7 +138,7 @@ export function fcmMessage(content: PushContent): FcmMessage {
   const critical = isCriticalPage(content);
   const title = clip(content.alertTitle, ALERT_TITLE_MAX);
   const data = fitted(content.alertBody, (body) => ({
-    ...(content.incident === null ? { severity: content.severity } : pushData(content.incident, content.actionToken)),
+    ...(content.incident === null ? { severity: content.severity, ...recipientOf(content) } : pushData(content.incident, content.actionToken, recipientOf(content))),
     event: content.event,
     alert_title: title,
     alert_body: body,

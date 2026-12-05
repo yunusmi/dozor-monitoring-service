@@ -2,10 +2,11 @@
 // like a cloud one), de-duplication on (check, env, agent, at) also for copies written at once, a second run of a round kept outside
 // it, and the company checked against the agent row (a message cannot write into another company).
 import { randomBytes } from 'node:crypto';
-import { uuidv7 } from '@dozor/database/client';
+import { DbError, uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { IncidentEngine } from '../incidents/engine.ts';
 import { type App, appDatabase, type Company, createCompany, removeAllChecks, type System, systemDatabase } from '../integration/support.ts';
+import { isConnectionLost } from '../jobs/agent-consumer.ts';
 import type { AgentResult } from '../jobs/agent-result.ts';
 import { silentLogger } from '../logger.ts';
 import { gridAtOrBefore } from '../schedule/slots.ts';
@@ -142,6 +143,28 @@ describe('agent results in the worker', () => {
     const [due] = await q(c, 'SELECT due_at FROM check_due WHERE check_id = $1', [checkId]);
     const dueAt = (due?.['due_at'] as Date).getTime();
     expect(gridAtOrBefore(checkId, INTERVAL_MS / 1000, dueAt)).toBe(dueAt);
+  });
+
+  it('a write slower than its scope against a live database fails as a timeout, and the database still answers the probe (review N1)', async () => {
+    const { c, agentId, checkId } = await agentCompany();
+    expect(await writer().write(message(c, agentId, checkId, roundStart(checkId, 0) + 100))).toBe('written');
+    let locked: () => void = () => undefined;
+    const lockTaken = new Promise<void>((resolve) => (locked = resolve));
+    // another transaction holds the due row of the check for longer than the writer's scope
+    const holder = app.tenant(c.orgId, async ({ query }) => {
+      await query('SELECT 1 FROM check_due WHERE check_id = $1 FOR UPDATE', [checkId]);
+      locked();
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+    });
+    await lockTaken;
+    const slow = new AgentResultWriter(app, { engine: new IncidentEngine({ logger: silentLogger }), now: () => clock, scopeTimeoutMs: 1_000 });
+    const error: unknown = await slow.write(message(c, agentId, checkId, roundStart(checkId, 1) + 100)).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(DbError);
+    expect((error as DbError).code).toBe('timeout');
+    expect(isConnectionLost(error)).toBe(false);
+    // the consumer's probe: the database answers, so this is an ordinary failure
+    expect(await slow.answers(c.orgId)).toBe(true);
+    await holder;
   });
 
   it('the same run is a duplicate also when the interval of the check changed between the copies (another round) (review M1)', async () => {

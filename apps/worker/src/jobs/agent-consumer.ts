@@ -10,12 +10,14 @@
 // A delivery is decided in this order:
 //  1. not a valid message (size, JSON, schema)        -> dead-letter queue (nack, no requeue), never retried
 //  2. written / duplicate / extra run / not assigned  -> ack (a redelivered message changes nothing: the writer de-duplicates)
-//  3. the database cannot be reached (a connection error, no connection from the pool in time) -> the consumer pauses: it cancels its
-//     subscription, so no new delivery comes, and keeps the messages it holds, unacknowledged, trying them again with backoff for as
-//     long as it takes (these tries do not count: every return to the queue, a requeue or a closed channel, counts toward the queue's
-//     delivery limit, and a message past the limit is dead-lettered although its agent already got the pong). The first write that
-//     succeeds resumes the subscription. The broker's consumer timeout (30 minutes by default) closes a channel that holds a message
-//     longer; its messages then return to the queue, which counts once per 30 minutes.
+//  3. the database cannot be reached -> the consumer pauses: it cancels its subscription, so no new delivery comes, and keeps the
+//     messages it holds, unacknowledged, trying them again with backoff (these tries do not count: every return to the queue, a requeue
+//     or a closed channel, counts toward the queue's delivery limit, and a message past the limit is dead-lettered although its agent
+//     already got the pong). Unreachable is only what certainly is: a lost or refused connection (code `connection` without SQLSTATE,
+//     class 08, 57P01-57P03), or a timeout without SQLSTATE (the pool's or the scope's own) after which the database does not answer a
+//     SELECT 1 within PROBE_TIMEOUT_MS; a slow write against a live database is an ordinary failure (4). One message is held at most
+//     `maxHoldMs` (10 minutes) in total, then its failures are ordinary ones. The first write that succeeds resumes the subscription, and
+//     so does the last delivery of the channel leaving it in any other way (it was requeued): a pause never outlives what it holds.
 //  4. any other failure of the write (a conflict that did not settle, an engine error) -> back to the queue at once (nack, requeue)
 //     when later results of its check wait behind it, so one check never holds the prefetch; otherwise tried again in this process with
 //     backoff (a result of the same check arriving meanwhile cuts the wait short and sends it back) and after `attempts` tries back to
@@ -28,12 +30,13 @@ import { DbError } from '@dozor/database/client';
 import { backoffDelay, type BackoffOptions, RETRY_BACKOFF } from '../backoff.ts';
 import { type Broker, reason } from '../amqp/broker.ts';
 import type { Logger } from '../logger.ts';
-import type { AgentResultWriter, AgentWriteOutcome } from '../results/agent-writer.ts';
+import { type AgentResultWriter, type AgentWriteOutcome, PROBE_TIMEOUT_MS } from '../results/agent-writer.ts';
 import { AGENT_RESULTS_QUEUE, type AgentResult, assertAgentResultTopology, decodeAgentResult } from './agent-result.ts';
 
 export interface AgentResultConsumerOptions {
   readonly broker: Pick<Broker, 'onConnect'>;
-  readonly writer: Pick<AgentResultWriter, 'write'>;
+  /** `answers` probes the database after a timeout without SQLSTATE; without it such a timeout is an ordinary failure. */
+  readonly writer: Pick<AgentResultWriter, 'write'> & Partial<Pick<AgentResultWriter, 'answers'>>;
   readonly logger: Logger;
   /** Unacknowledged deliveries at once (results written side by side, one at a time per check). Default 32. */
   readonly prefetch?: number;
@@ -42,6 +45,8 @@ export interface AgentResultConsumerOptions {
   readonly backoff?: BackoffOptions;
   /** Waits between tries while the database cannot be reached. Default DB_DOWN_BACKOFF. */
   readonly downBackoff?: BackoffOptions;
+  /** Time one message is held at most, in total, while the database cannot be reached. Default MAX_HOLD_MS (10 minutes). */
+  readonly maxHoldMs?: number;
   readonly random?: () => number;
   readonly now?: () => number;
 }
@@ -49,6 +54,7 @@ export interface AgentResultConsumerOptions {
 export const DEFAULT_AGENT_PREFETCH = 32;
 export const DEFAULT_AGENT_ATTEMPTS = 6;
 export const DB_DOWN_BACKOFF: BackoffOptions = { initialMs: 1_000, maxMs: 30_000, factor: 2 };
+export const MAX_HOLD_MS = 10 * 60_000;
 /** Outcomes counted by the consumer (tests and diagnostics). */
 export type AgentConsumerCount = AgentWriteOutcome | 'invalid' | 'requeued' | 'failed' | 'unreachable' | 'paused' | 'resumed';
 /** Outcome counts are logged at most this often. */
@@ -57,12 +63,19 @@ const RESUBSCRIBE_ATTEMPTS = 3;
 const RESUBSCRIBE_DELAY_MS = 250;
 
 /**
- * The database could not be reached: a connection that failed or was lost (sockets, SQLSTATE classes 08, 53, 28, 57) or no connection
- * from the pool in time (a timeout without SQLSTATE). A statement or lock timeout of the server is not: the database answered.
+ * The connection to the database certainly failed or was lost: a socket or driver connection error (no SQLSTATE), class 08 (connection
+ * exception) or 57P01-57P03 (the server shuts down or cannot connect now). Not 28 (credentials), 53 (resources) or other 57 codes, and
+ * no timeout: the database may have answered.
  */
-export function isDatabaseUnreachable(error: unknown): boolean {
-  if (!(error instanceof DbError)) return false;
-  return error.code === 'connection' || (error.code === 'timeout' && error.sqlState === null);
+export function isConnectionLost(error: unknown): boolean {
+  if (!(error instanceof DbError) || error.code !== 'connection') return false;
+  const state = error.sqlState;
+  return state === null || state.startsWith('08') || state === '57P01' || state === '57P02' || state === '57P03';
+}
+
+/** A timeout without SQLSTATE: no connection from the pool in time, or the scope's own timeout. The database may be down or slow. */
+export function isTimeoutWithoutState(error: unknown): boolean {
+  return error instanceof DbError && error.code === 'timeout' && error.sqlState === null;
 }
 
 interface Subscription {
@@ -255,8 +268,11 @@ export class AgentResultConsumer {
   /** Never rejects. */
   async #handle(delivery: Delivery, result: AgentResult): Promise<void> {
     const attempts = this.#o.attempts ?? DEFAULT_AGENT_ATTEMPTS;
+    const maxHoldMs = this.#o.maxHoldMs ?? MAX_HOLD_MS;
     let failures = 0;
     let unreachable = 0;
+    /** When this message was first held, for the hold limit. */
+    let heldSince: number | null = null;
     for (;;) {
       // Settled meanwhile (at stop). A channel that closed cannot acknowledge any more: its messages are with the broker again.
       if (delivery.state === 'settled') return;
@@ -280,7 +296,9 @@ export class AgentResultConsumer {
         this.#resume();
         return;
       } catch (error) {
-        if (isDatabaseUnreachable(error)) {
+        const overHeld = heldSince !== null && this.#now() - heldSince >= maxHoldMs;
+        if (!overHeld && (await this.#unreachable(error, result.org_id))) {
+          heldSince ??= this.#now();
           unreachable += 1;
           this.#note('unreachable');
           if (unreachable === 1) {
@@ -290,6 +308,10 @@ export class AgentResultConsumer {
           delivery.state = 'holding';
           await this.#wait(delivery, backoffDelay(Math.min(unreachable, 32), this.#o.downBackoff ?? DB_DOWN_BACKOFF, this.#o.random));
           continue;
+        }
+        if (overHeld && unreachable > 0) {
+          this.#o.logger.warn('agent_result.hold_limit', { checkId: result.check_id, held: unreachable });
+          unreachable = 0;
         }
         failures += 1;
         this.#note('failed');
@@ -303,6 +325,13 @@ export class AgentResultConsumer {
         await this.#wait(delivery, backoffDelay(failures, this.#o.backoff ?? RETRY_BACKOFF, this.#o.random));
       }
     }
+  }
+
+  /** The failure of a write means the database cannot be reached (see the header, 3). Never throws. */
+  async #unreachable(error: unknown, orgId: string): Promise<boolean> {
+    if (isConnectionLost(error)) return true;
+    if (!isTimeoutWithoutState(error) || this.#o.writer.answers === undefined) return false;
+    return !(await this.#o.writer.answers(orgId, PROBE_TIMEOUT_MS).catch(() => false));
   }
 
   /** Later results of the same check were taken and wait behind this one. */
@@ -327,7 +356,7 @@ export class AgentResultConsumer {
 
   /** A write succeeded: the database answers, the subscription is resumed. */
   #resume(): void {
-    if (!this.#paused) return;
+    if (!this.#paused || this.#stopping) return;
     this.#paused = false;
     this.#note('resumed');
     this.#o.logger.info('agent_result.resumed', { queue: AGENT_RESULTS_QUEUE });
@@ -380,9 +409,20 @@ export class AgentResultConsumer {
     if (delivery.state === 'settled') return;
     delivery.state = 'settled';
     delivery.wake?.();
-    if (this.#closed(delivery.channel)) return;
-    if (how === 'ack') this.#ack(delivery.channel, delivery.message);
-    else this.#nack(delivery.channel, delivery.message, how === 'requeue');
+    if (!this.#closed(delivery.channel)) {
+      if (how === 'ack') this.#ack(delivery.channel, delivery.message);
+      else this.#nack(delivery.channel, delivery.message, how === 'requeue');
+    }
+    this.#resumeWhenEmpty();
+  }
+
+  /** Paused and nothing of the subscribed channel is left to try: no write could resume it, so the subscription resumes now. */
+  #resumeWhenEmpty(): void {
+    if (!this.#paused) return;
+    const channel = this.#subscription?.channel;
+    if (channel === undefined) return;
+    for (const delivery of this.#pending) if (delivery.channel === channel && delivery.state !== 'settled') return;
+    this.#resume();
   }
 
   #ack(channel: Channel, message: ConsumeMessage): void {

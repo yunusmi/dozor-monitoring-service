@@ -63,6 +63,9 @@ export interface AgentWriterOptions {
   readonly now?: () => number;
 }
 
+/** Time the database has to answer the probe of `answers`. */
+export const PROBE_TIMEOUT_MS = 2_000;
+
 export class AgentResultWriter {
   readonly #db: AppDatabase<unknown>;
   readonly #scopeTimeoutMs: number;
@@ -76,6 +79,25 @@ export class AgentResultWriter {
     this.#logger = options.logger ?? silentLogger;
     this.#engine = options.engine === undefined ? new IncidentEngine({ logger: this.#logger }) : options.engine;
     this.#now = options.now ?? Date.now;
+  }
+
+  /**
+   * True when the database answers a trivial statement within `timeoutMs` (default PROBE_TIMEOUT_MS), in a scope of the company: it tells
+   * a write that was slow against a live database from a database that cannot be reached. Never throws.
+   */
+  async answers(orgId: string, timeoutMs: number = PROBE_TIMEOUT_MS): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    // The scope's own timeout starts after a connection was acquired: the race also bounds the wait for the pool.
+    const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), timeoutMs)));
+    const probe = this.#db.tenant(orgId, { timeoutMs: Math.min(timeoutMs, this.#scopeTimeoutMs) }, async ({ query }) => query('SELECT 1 AS one')).then(
+      () => true,
+      () => false,
+    );
+    try {
+      return await Promise.race([probe, late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Stores the result once and runs the engine on it, in one transaction. Throws when that transaction fails (the consumer retries). */

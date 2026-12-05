@@ -9,9 +9,9 @@
 // - Not connected, nacked, returned, a channel lost before the confirm, or no confirm within CONFIRM_TIMEOUT_MS: the publish fails, the
 //   session closes the connection with 1011 and sends no pong; the agent sends its unacknowledged results again after reconnecting.
 //   A result the broker took but whose confirm was lost is then sent twice; the worker de-duplicates on (check, env, agent, at).
-// - Memory is bounded while the broker is slow: during a connection.blocked (a memory or disk alarm of RabbitMQ) and while the
-//   channel has not drained after a publish that filled the socket buffer, a publish fails at once (`blocked`) without writing; and
-//   the bytes written and not yet confirmed, of the whole process, are capped (MAX_IN_FLIGHT_BYTES, `overloaded`). They count until
+// - Memory is bounded while the broker is slow: during a connection.blocked (a memory or disk alarm of RabbitMQ)
+//   a publish fails at once (`blocked`) without writing; and the bytes written and not yet confirmed (also those amqplib still
+//   buffers before the socket), of the whole process, are capped (MAX_IN_FLIGHT_BYTES, `overloaded`). They count until
 //   the broker confirms or nacks them or the channel closes, not until the confirm timeout of their session.
 // - Results of one connection are published in the order they were received, on one channel (the queue keeps that order).
 // - The message names the company and the agent as authenticated at the upgrade; the worker checks them against the agent row.
@@ -111,8 +111,6 @@ interface Outlet {
   seq: number;
   /** The broker blocked the connection (connection.blocked: a resource alarm); it reads nothing we write until unblocked. */
   blocked: boolean;
-  /** A publish found the socket buffer full (publish returned false): nothing more is written until the channel drains. */
-  draining: boolean;
 }
 
 /** The class and code of an error, never its text (a URL or a credential could be in it). */
@@ -182,7 +180,7 @@ export class ResultHandoff {
   publish(body: Buffer, messageId: string): Promise<void> {
     const outlet = this.#outlet;
     if (this.#closed || outlet === null) return Promise.reject(this.#failed(this.#closed ? 'stopped' : 'not_connected'));
-    if (outlet.blocked || outlet.draining) return Promise.reject(this.#failed('blocked'));
+    if (outlet.blocked) return Promise.reject(this.#failed('blocked'));
     if (this.#inFlightBytes + body.length > (this.#o.maxInFlightBytes ?? MAX_IN_FLIGHT_BYTES)) return Promise.reject(this.#failed('overloaded'));
     outlet.seq += 1;
     const seq = outlet.seq;
@@ -207,7 +205,9 @@ export class ResultHandoff {
         this.#inFlightBytes -= body.length;
       };
       try {
-        const written = outlet.channel.publish(
+        // A full socket buffer (publish returns false) does not refuse the next publishes: a burst after a restart passes amqplib's
+        // 1024 frames in one tick on a healthy broker, and every buffered byte already counts toward MAX_IN_FLIGHT_BYTES.
+        outlet.channel.publish(
           '',
           AGENT_RESULTS_QUEUE,
           body,
@@ -226,8 +226,6 @@ export class ResultHandoff {
             else finish(outlet.returned.has(seq) ? 'returned' : null);
           },
         );
-        // The socket buffer is full: this message is buffered, the next ones wait for the channel's drain.
-        if (!written) outlet.draining = true;
       } catch (error) {
         // amqplib throws IllegalOperationError on a closed or closing channel: the reconnect follows.
         release();
@@ -332,11 +330,8 @@ export class ResultHandoff {
         const seq: unknown = message.properties.headers?.[PUBLISH_SEQ_HEADER];
         if (typeof seq === 'number') returned.add(seq);
       });
-      channel.on('drain', () => {
-        if (outlet !== null) outlet.draining = false;
-      });
       if (this.#closed) throw new ResultsUnavailableError('stopped');
-      outlet = { model, channel, returned, seq: 0, blocked, draining: false };
+      outlet = { model, channel, returned, seq: 0, blocked };
       this.#outlet = outlet;
       this.#o.logger.info('agents.results_connected', {});
     } catch (error) {

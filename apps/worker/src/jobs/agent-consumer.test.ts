@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { silentLogger } from '../logger.ts';
 import type { AgentWriteOutcome } from '../results/agent-writer.ts';
 import { DbError } from '@dozor/database/client';
-import { AgentResultConsumer, isDatabaseUnreachable } from './agent-consumer.ts';
+import { AgentResultConsumer, type AgentResultConsumerOptions, isConnectionLost, isTimeoutWithoutState } from './agent-consumer.ts';
 import { AGENT_RESULTS_DEAD_QUEUE, AGENT_RESULTS_QUEUE, type AgentResult, encodeAgentResult } from './agent-result.ts';
 
 const ORG = '0190a1b2-c3d4-7e5f-8a9b-000000000001';
@@ -121,7 +121,13 @@ class GatedWriter {
   }
 }
 
-async function setup(writer: { write: (message: AgentResult) => Promise<AgentWriteOutcome> }, attempts = 3, downMs = 1, retryMs = 1) {
+async function setup(
+  writer: AgentResultConsumerOptions['writer'],
+  attempts = 3,
+  downMs = 1,
+  retryMs = 1,
+  extra: Partial<AgentResultConsumerOptions> = {},
+) {
   const setups: ((model: ChannelModel) => Promise<void>)[] = [];
   const consumer = new AgentResultConsumer({
     broker: { onConnect: (setup) => setups.push(setup) },
@@ -132,6 +138,7 @@ async function setup(writer: { write: (message: AgentResult) => Promise<AgentWri
     backoff: { initialMs: retryMs, maxMs: retryMs * 2, factor: 1 },
     downBackoff: { initialMs: downMs, maxMs: downMs, factor: 1 },
     random: () => 0,
+    ...extra,
   });
   const model = new FakeModel();
   for (const run of setups) await run(model as unknown as ChannelModel);
@@ -263,10 +270,10 @@ describe('agent result consumer', () => {
     writer.release('A1', new DbError('connection'));
     await until(() => consumer.paused && !channel.active);
     expect(channel.cancelled).toEqual(['tag1']);
-    // far more tries than `attempts` (2), all of them while unreachable (connection lost, no connection from the pool in time)
+    // far more tries than `attempts` (2), all of them while unreachable: a lost connection, a connection exception, a server shutdown
     for (let i = 0; i < 5; i += 1) {
       await until(() => writer.started.filter((key) => key === 'A1').length === i + 2);
-      writer.release('A1', i % 2 === 0 ? new DbError('timeout') : new DbError('connection', { sqlState: '57P01' }));
+      writer.release('A1', i % 2 === 0 ? new DbError('connection', { sqlState: '08006' }) : new DbError('connection', { sqlState: '57P01' }));
     }
     await until(() => writer.started.filter((key) => key === 'A1').length === 7);
     expect(channel.nacked).toEqual([]);
@@ -292,16 +299,119 @@ describe('agent result consumer', () => {
     expect(channel.acked[2]).toBe(a2);
   });
 
-  it('tells an unreachable database from other errors', () => {
-    expect(isDatabaseUnreachable(new DbError('connection'))).toBe(true);
-    expect(isDatabaseUnreachable(new DbError('connection', { sqlState: '08006' }))).toBe(true);
-    // no connection from the pool in time
-    expect(isDatabaseUnreachable(new DbError('timeout'))).toBe(true);
-    // the server answered: a statement or lock timeout, a conflict, an engine error
-    expect(isDatabaseUnreachable(new DbError('timeout', { sqlState: '57014' }))).toBe(false);
-    expect(isDatabaseUnreachable(new DbError('timeout', { sqlState: '55P03' }))).toBe(false);
-    expect(isDatabaseUnreachable(new DbError('serialization_failure', { sqlState: '40001' }))).toBe(false);
-    expect(isDatabaseUnreachable(new Error('connection'))).toBe(false);
+  it('tells a lost connection from other errors; a timeout without SQLSTATE is only a candidate for the probe (review N1)', () => {
+    expect(isConnectionLost(new DbError('connection'))).toBe(true);
+    expect(isConnectionLost(new DbError('connection', { sqlState: '08006' }))).toBe(true);
+    expect(isConnectionLost(new DbError('connection', { sqlState: '57P01' }))).toBe(true);
+    expect(isConnectionLost(new DbError('connection', { sqlState: '57P03' }))).toBe(true);
+    // credentials, resources, other operator interventions: not certainly a lost connection
+    expect(isConnectionLost(new DbError('connection', { sqlState: '28P01' }))).toBe(false);
+    expect(isConnectionLost(new DbError('connection', { sqlState: '53300' }))).toBe(false);
+    expect(isConnectionLost(new DbError('connection', { sqlState: '57000' }))).toBe(false);
+    // a timeout may be a slow write against a live database
+    expect(isConnectionLost(new DbError('timeout'))).toBe(false);
+    expect(isTimeoutWithoutState(new DbError('timeout'))).toBe(true);
+    expect(isTimeoutWithoutState(new DbError('timeout', { sqlState: '57014' }))).toBe(false);
+    expect(isTimeoutWithoutState(new DbError('timeout', { sqlState: '55P03' }))).toBe(false);
+    expect(isConnectionLost(new DbError('serialization_failure', { sqlState: '40001' }))).toBe(false);
+    expect(isConnectionLost(new Error('connection'))).toBe(false);
+  });
+
+  it('a write slower than the scope timeout against a live database is an ordinary failure: no pause, the tries count (review N1)', async () => {
+    const probes: string[] = [];
+    const { consumer, channel } = await setup(
+      {
+        write: () => Promise.reject(new DbError('timeout')),
+        answers: (orgId) => {
+          probes.push(orgId);
+          return Promise.resolve(true);
+        },
+      },
+      2,
+    );
+    const a1 = deliver(channel, encodeAgentResult(result(CHECK_A, 1)));
+    await until(() => channel.nacked.length === 1);
+    expect(channel.nacked).toEqual([{ message: a1, requeue: true }]);
+    expect(probes).toEqual([ORG, ORG]);
+    expect(consumer.count('failed')).toBe(2);
+    expect(consumer.count('unreachable')).toBe(0);
+    expect(consumer.count('paused')).toBe(0);
+    expect(channel.active).toBe(true);
+  });
+
+  it('a timeout without SQLSTATE after which the database does not answer the probe holds the message and pauses (review N1)', async () => {
+    let answers = false;
+    let writes = 0;
+    const { consumer, channel } = await setup(
+      {
+        write: () => {
+          writes += 1;
+          return answers ? Promise.resolve('written') : Promise.reject(new DbError('timeout'));
+        },
+        answers: () => Promise.resolve(answers),
+      },
+      2,
+    );
+    const a1 = deliver(channel, encodeAgentResult(result(CHECK_A, 1)));
+    await until(() => writes >= 5);
+    expect(consumer.paused).toBe(true);
+    expect(channel.active).toBe(false);
+    expect(channel.nacked).toEqual([]);
+    expect(consumer.count('failed')).toBe(0);
+    answers = true;
+    await until(() => channel.acked.length === 1);
+    expect(channel.acked).toEqual([a1]);
+    await until(() => !consumer.paused && channel.active);
+  });
+
+  it('one message is held at most maxHoldMs: then its failures are ordinary, it goes back to the queue and the consumer resumes (review N1, N2)', async () => {
+    let writes = 0;
+    const { consumer, channel } = await setup(
+      {
+        write: () => {
+          writes += 1;
+          return Promise.reject(new DbError('connection'));
+        },
+      },
+      2,
+      1,
+      1,
+      { maxHoldMs: 40 },
+    );
+    const a1 = deliver(channel, encodeAgentResult(result(CHECK_A, 1)));
+    await until(() => consumer.paused);
+    await until(() => channel.nacked.length === 1);
+    expect(channel.nacked).toEqual([{ message: a1, requeue: true }]);
+    expect(consumer.count('unreachable')).toBeGreaterThan(1);
+    expect(consumer.count('failed')).toBe(2);
+    expect(writes).toBe(consumer.count('unreachable') + 2);
+    // nothing is left to hold: the subscription is back
+    await until(() => !consumer.paused && channel.active);
+    expect(channel.consumed).toEqual(['tag1', 'tag2']);
+  });
+
+  it('paused, then ordinary failures up to the tries (a failover: read-only errors): the message is requeued and the consumer subscribes again (review N2)', async () => {
+    const writer = new GatedWriter();
+    const { consumer, channel } = await setup(writer, 2);
+    const a1 = deliver(channel, encodeAgentResult(result(CHECK_A, 1)));
+    await until(() => writer.started.length === 1);
+    writer.release('A1', new DbError('connection'));
+    await until(() => consumer.paused && !channel.active);
+    for (let i = 0; i < 2; i += 1) {
+      await until(() => writer.started.length === i + 2);
+      writer.release('A1', new DbError('unknown', { sqlState: '25006' }));
+    }
+    await until(() => channel.nacked.length === 1);
+    expect(channel.nacked).toEqual([{ message: a1, requeue: true }]);
+    await until(() => !consumer.paused && channel.active);
+    expect(consumer.subscribed).toBe(true);
+    expect(consumer.count('resumed')).toBe(1);
+    // a new delivery is taken and written
+    const a2 = deliver(channel, encodeAgentResult(result(CHECK_A, 2)));
+    await until(() => writer.started.length === 4);
+    writer.release('A2');
+    await until(() => channel.acked.length === 1);
+    expect(channel.acked).toEqual([a2]);
   });
 
   it('a write that succeeds on its second try is acknowledged once', async () => {

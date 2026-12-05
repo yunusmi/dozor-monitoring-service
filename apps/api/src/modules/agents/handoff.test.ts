@@ -248,22 +248,17 @@ describe('the handoff', () => {
     await instance.stop();
   });
 
-  it('after a publish that filled the socket buffer nothing more is written until the channel drains (review I1)', async () => {
+  it('a full socket buffer does not refuse the next publishes: a burst on a healthy broker is bounded by the byte cap only (review N3)', async () => {
     const { instance, models } = handoff();
     instance.start();
     await until(() => instance.connected);
     const channel = models[0]?.channel;
     if (channel === undefined) throw new Error('no channel');
     channel.full = true;
-    // this one is written (amqplib buffers it) and confirmed later
     const first = instance.publish(Buffer.from('{}'), 'id-1');
-    channel.full = false;
-    await expect(instance.publish(Buffer.from('{}'), 'id-2')).rejects.toMatchObject({ code: 'blocked' });
-    expect(channel.published).toHaveLength(1);
-    await first;
-    channel.emit('drain');
-    await expect(instance.publish(Buffer.from('{}'), 'id-3')).resolves.toBeUndefined();
-    expect(channel.published.map((p) => p.options['messageId'])).toEqual(['id-1', 'id-3']);
+    const second = instance.publish(Buffer.from('{}'), 'id-2');
+    await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
+    expect(channel.published.map((p) => p.options['messageId'])).toEqual(['id-1', 'id-2']);
     await instance.stop();
   });
 

@@ -9542,14 +9542,16 @@
         "apps/web/src/app/public.ts",
         "apps/web/src/app/public/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "one useLeaveGuard in app/public used by alerting",
         "no behaviour change",
         "alerting tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge ab50766; web alerting + app tests 499/499, web tsc 0, eslint 0, check-diff OK 8 files"
+      ],
+      "review": "reviewer a6eaf0989ae816192: ACCEPT, no findings; inline copies in policies, status and auth moved to T-286",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

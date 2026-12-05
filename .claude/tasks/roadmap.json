@@ -2308,7 +2308,7 @@
         "apps/worker/src/notifier/push/**",
         "apps/api/src/modules/push/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one-time token bound to incident and user",
         "no real sends in tests"
@@ -9672,7 +9672,8 @@
       "acceptance": [
         "the full worker integration suite passes in one slot in any file order",
         "each file cleans up or scopes to its own company",
-        "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)"
+        "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)",
+        "also under load (T-054 round 2): api src/modules/deploys/discovery.test.ts imports every module and hit its 60 s timeout (87 s alone); give module-importing tests a budget that holds under parallel runs, or share one import"
       ],
       "evidence": [],
       "review": null,

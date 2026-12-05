@@ -10180,7 +10180,16 @@
       "owns": [
         "apps/api/src/modules/public/**",
         "apps/status/src/middleware.ts",
-        "apps/status/src/lib/api.ts"
+        "apps/status/src/lib/api.ts",
+        "apps/status/src/custom-domain.test.ts",
+        "apps/status/src/components/PageHeader.astro",
+        "apps/status/src/layouts/Base.astro",
+        "apps/status/src/pages/[slug]/index.astro",
+        "apps/status/src/pages/[slug]/subscribe.astro",
+        "apps/status/src/pages/[slug]/subscription.astro",
+        "apps/status/src/pages/index.astro",
+        "apps/status/README.md",
+        "apps/status/.env.example"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -10212,13 +10221,15 @@
         "packages/contracts/src/endpoint-table.ts",
         "apps/api/src/modules/public/**",
         "apps/status/src/lib/page-name.ts",
-        "apps/status/src/components/PageHeader.astro"
+        "apps/status/src/components/PageHeader.astro",
+        "apps/status/src/lib/api.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "additive contract field with a reviewed table row",
         "status page header shows the name",
-        "tests"
+        "tests",
+        "from T-294: move DomainParams, DomainAnswer and publicDomain (public.domain, GET /public/v1/domains/{host}, auth PUBLIC) from apps/api/src/modules/public/descriptors.ts into packages/contracts/src/public with a reviewed endpoint-table row; apps/status lib/api.ts parses the answer with the contract schema instead of the hand-written TODO-contract parser"
       ],
       "evidence": [],
       "review": null,

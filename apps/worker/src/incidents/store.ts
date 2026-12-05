@@ -239,6 +239,62 @@ export interface NewIncident {
 
 const date = (at: number): Date => new Date(at);
 
+/**
+ * The one query of the owners and admins of the company who may see the environment `env` (unlimited, or the environment in their
+ * scope), owners first: the targets of the copy of an incident without a policy (Q-40). IncidentStore.admins, decisionContext.
+ */
+const adminsSql = (env: string): string =>
+  `SELECT user_id, role FROM memberships
+    WHERE org_id = $1 AND role IN ('owner', 'admin') AND (scope_kind = 'all' OR ${env}::uuid = ANY (env_scope))
+    ORDER BY role = 'owner' DESC, user_id LIMIT 100`;
+
+/**
+ * The one INSERT of an incident (IncidentStore.insertIncident, openIncident): $1 the company, then incidentValues from $2. The number is
+ * max + 1 of the company; the caller holds the company row FOR NO KEY UPDATE, in an EARLIER statement than this one.
+ */
+const INCIDENT_INSERT = `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, agent_id, severity, status,
+   title, started_at, acked_at, acked_by, resolved_at, escalated, escalation_level, escalation_plan_base, last_notified_at, last_step_at,
+   last_alert_at, policy_id, escalate_at, escalation_waits, maintenance, grouped_into, opened_round_at, closed_round_at,
+   escalation_policy_snapshot)
+ VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+   $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28::jsonb)`;
+
+/** The values $1..$28 of INCIDENT_INSERT. */
+function incidentValues(orgId: string, n: NewIncident): unknown[] {
+  const i = n.incident;
+  const t = (v: number | null): Date | null => (v === null ? null : date(v));
+  return [
+    orgId,
+    i.id,
+    i.kind,
+    i.envId,
+    i.rootCheckId,
+    i.rootServiceId,
+    i.agentId,
+    i.severity,
+    i.status,
+    n.title,
+    date(i.startedAt),
+    t(i.ackedAt),
+    i.ackedBy,
+    t(i.resolvedAt),
+    i.escalated,
+    i.escalationLevel,
+    i.planBase,
+    t(i.lastNotifiedAt),
+    t(i.lastStepAt),
+    t(i.lastAlertAt),
+    n.policy.policyId,
+    t(i.escalateAt),
+    i.escalationWaits,
+    i.maintenance,
+    i.groupedInto,
+    t(i.openedRoundAt),
+    t(i.closedRoundAt),
+    JSON.stringify(n.policy.snapshot),
+  ];
+}
+
 /** The one query of the windows that suppress alerts and have not ended at the parameter `at` (IncidentStore.windows, decisionContext). */
 const windowsSql = (at: string): string =>
   `SELECT starts_at, ends_at, service_ids FROM maintenance_windows WHERE org_id = $1 AND suppress_alerts AND ends_at > ${at}
@@ -346,9 +402,7 @@ export class IncidentStore {
          (SELECT json_agg(json_build_object('policy_id', policy_id, 'service_id', service_id, 'check_kind', check_kind, 'severity', severity))
             FROM policy_bindings WHERE org_id = $1),
          (SELECT json_agg(m.user_id ORDER BY m.role = 'owner' DESC, m.user_id)
-            FROM (SELECT user_id, role FROM memberships
-                   WHERE org_id = $1 AND role IN ('owner', 'admin') AND (scope_kind = 'all' OR $2::uuid = ANY (env_scope))
-                   ORDER BY role = 'owner' DESC, user_id LIMIT 100) m)
+            FROM (${adminsSql('$2')}) m)
        ORDER BY ctx_part, started_at, id`,
       [this.#orgId, envId, checkId, date(at), serviceId],
     );
@@ -500,6 +554,15 @@ export class IncidentStore {
     }));
   }
 
+  /**
+   * The owners and admins of the copy of an incident without a policy (adminsSql). Used by agents/sweep.ts (T-216, agent offline
+   * incidents); the engine reads the same query inside decisionContext. Do not remove while sweep.ts calls it.
+   */
+  async admins(envId: string): Promise<string[]> {
+    const rows = await this.#query(adminsSql('$2'), [this.#orgId, envId]);
+    return rows.map((row) => String(row['user_id']));
+  }
+
   async policy(policyId: string): Promise<PolicyRows | null> {
     const head = (
       await this.#query('SELECT id, version, repeat_times, repeat_pause_min FROM escalation_policies WHERE org_id = $1 AND id = $2', [
@@ -600,47 +663,8 @@ export class IncidentStore {
     // Only a new alert row is inserted here; the engine takes the old path for any other.
     if (!alert.isNew) throw new RangeError('openIncident inserts a new alert row only');
     if (!locked) await this.#query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [this.#orgId]);
-    const i = n.incident;
-    const t = (v: number | null): Date | null => (v === null ? null : date(v));
-    const values: unknown[] = [
-      this.#orgId,
-      i.id,
-      i.kind,
-      i.envId,
-      i.rootCheckId,
-      i.rootServiceId,
-      i.agentId,
-      i.severity,
-      i.status,
-      n.title,
-      date(i.startedAt),
-      t(i.ackedAt),
-      i.ackedBy,
-      t(i.resolvedAt),
-      i.escalated,
-      i.escalationLevel,
-      i.planBase,
-      t(i.lastNotifiedAt),
-      t(i.lastStepAt),
-      t(i.lastAlertAt),
-      n.policy.policyId,
-      t(i.escalateAt),
-      i.escalationWaits,
-      i.maintenance,
-      i.groupedInto,
-      t(i.openedRoundAt),
-      t(i.closedRoundAt),
-      JSON.stringify(n.policy.snapshot),
-    ];
-    const parts = [
-      `inc AS (INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, agent_id, severity, status, title,
-         started_at, acked_at, acked_by, resolved_at, escalated, escalation_level, escalation_plan_base, last_notified_at, last_step_at,
-         last_alert_at, policy_id, escalate_at, escalation_waits, maintenance, grouped_into, opened_round_at, closed_round_at,
-         escalation_policy_snapshot)
-       VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-         $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28::jsonb)
-       RETURNING ${INCIDENT_COLUMNS}, number)`,
-    ];
+    const values = incidentValues(this.#orgId, n);
+    const parts = [`inc AS (${INCIDENT_INSERT} RETURNING ${INCIDENT_COLUMNS}, number)`];
     if (events.length > 0) {
       const tuples = events.map((event) => {
         const [id, type, actor, data] = params(values, this.#newId(), event.type, event.actorId, JSON.stringify(event.data));
@@ -679,6 +703,18 @@ export class IncidentStore {
       ((row['kind'] === 'check' && row['root_check_id'] === fed.checkId) || (alert.checkId === fed.checkId && alert.incidentId === row['id']));
     const found = rows.filter((row) => row['created'] !== true || feeds(row));
     return { number: Number(created?.['number']), fed: found.map(toIncident).sort(byId) };
+  }
+
+  /**
+   * Inserts a new incident (INCIDENT_INSERT) after locking the company row FOR NO KEY UPDATE in its own statement, so the next number
+   * cannot be taken twice; the lock does not conflict with the KEY SHARE of foreign-key inserts. The unique index one_open_per_check
+   * is the precondition of a check opening (a violation is a conflict). Used by agents/sweep.ts (T-216, agent offline incidents); the
+   * engine opens with openIncident. Do not remove while sweep.ts calls it.
+   */
+  async insertIncident(n: NewIncident): Promise<number> {
+    await this.#query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [this.#orgId]);
+    const rows = await this.#query(`${INCIDENT_INSERT} RETURNING number`, incidentValues(this.#orgId, n));
+    return Number(rows[0]?.['number']);
   }
 
   /** The conditional UPDATE of one change and its events. */

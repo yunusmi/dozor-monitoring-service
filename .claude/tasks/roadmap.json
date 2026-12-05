@@ -3287,7 +3287,7 @@
         "apps/status/.env.example",
         "apps/status/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "server-rendered",
         "works without JS",
@@ -7322,7 +7322,10 @@
       "owns": [
         "packages/contracts/src/checks/**",
         "packages/contracts/src/endpoint-table.ts",
-        "apps/api/src/modules/checks/**"
+        "apps/api/src/modules/checks/**",
+        "apps/api/src/modules/domains/probe-steps.integration.ts",
+        "packages/contracts/src/contract.test.ts",
+        "packages/contracts/src/actions.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -9962,7 +9965,7 @@
         "apps/web/src/features/postmortem/fake.ts",
         "apps/web/src/features/postmortem/*.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "one press pages at most one level (stale level answers 200, the page shows the current level)",
         "no postmortem GET on the incident page",
@@ -9970,8 +9973,10 @@
         "tests",
         "from the T-232 review: the fake escalate raises escalation_level, the escalated sample incident has a level above 0, the fake postmortem save sets has_postmortem"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; web tsc 0, eslint 0, incidents+postmortem+overview+oncall 200 tests; implementer full web suite 1632; check-diff OK 11 files"
+      ],
+      "review": "independent reviewer ACCEPT (minor: stale test could assert the sent body; added to T-297)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -10061,9 +10066,10 @@
         "apps/api/src/modules/status/status.controller.ts",
         "apps/api/src/modules/status/status.integration.ts",
         "apps/api/src/modules/status/README.md",
-        "apps/api/src/modules/status/domain.ts"
+        "apps/api/src/modules/status/domain.ts",
+        "apps/api/src/modules/status/module.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no DNS look-up while a transaction or row lock is held",
         "cooldown and gate semantics unchanged",
@@ -10074,7 +10080,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T03:18:58.401Z"
     },
@@ -10119,9 +10125,10 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/main.ts",
         "apps/worker/src/integration/notifier-wiring.integration.ts",
-        "apps/worker/README.md"
+        "apps/worker/README.md",
+        "apps/worker/src/worker.stop.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "producers stopped concurrently or the budget comment is a correct sum",
         "test of a stalled producer not delaying the others' stop",
@@ -10240,12 +10247,43 @@
       "owns": [
         "apps/web/src/features/postmortem/useSource.ts",
         "apps/web/src/features/incidents/useSource.ts",
-        "apps/web/src/features/incidents/fake.ts"
+        "apps/web/src/features/incidents/fake.ts",
+        "apps/web/src/features/incidents/incident.test.tsx"
       ],
       "status": "TODO",
       "acceptance": [
         "in demo mode saving a postmortem shows the postmortem link on the incident page",
-        "test"
+        "test",
+        "from the T-288 review: the stale-level test in incident.test.tsx asserts the sent body {expect_level: 0}"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-298",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker stop bounds (found during the T-293 review): the scheduler tick checks its stopped flag between claim batches (a backlog pass can exceed 25 s), redis.quit() in the worker closer gets a timeout like closeStateRedis, and STOP_HARD_LIMIT_MS gets a few seconds of slack over the 55 s worst-case sum",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-293"
+      ],
+      "owns": [
+        "apps/worker/src/schedule/scheduler.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/main.ts",
+        "apps/worker/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "stop during a multi-batch tick ends after the current batch (test)",
+        "redis quit bounded (test)",
+        "budget comment and README updated"
       ],
       "evidence": [],
       "review": null,

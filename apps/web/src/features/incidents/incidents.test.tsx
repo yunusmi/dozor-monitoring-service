@@ -105,14 +105,19 @@ describe('the HTTP source', () => {
     await source.list({ view: 'resolved', envId: null, assignee: null, from: null, cursor: null, signal });
     expect(calls[1]?.query).not.toHaveProperty('assignee');
   });
-  it('the postmortem exists on 200 and does not on 404; another failure is thrown', async () => {
-    const answer = (error: Error | null) => ({ request: vi.fn(() => (error === null ? Promise.resolve({}) : Promise.reject(error))) });
-    const of = (a: ReturnType<typeof answer>) => createHttpIncidentsSource(a as unknown as Parameters<typeof createHttpIncidentsSource>[0]);
-    const ok = answer(null);
-    await expect(of(ok).hasPostmortem(uuid(3), signal)).resolves.toBe(true);
-    expect(ok.request).toHaveBeenCalledWith(expect.objectContaining({ path: `/incidents/${uuid(3)}/postmortem` }));
-    await expect(of(answer(new ApiError({ code: 'not_found', status: 404, message: 'none' }))).hasPostmortem(uuid(3), signal)).resolves.toBe(false);
-    await expect(of(answer(new ApiError({ code: 'internal', status: 500, message: 'x' }))).hasPostmortem(uuid(3), signal)).rejects.toBeInstanceOf(ApiError);
+  it('escalate sends the level the screen saw as expect_level; without one it sends no body', async () => {
+    const { calls, source } = stub([row(8), row(8)]);
+    await source.escalate(uuid(8), 'k1', 2);
+    await source.escalate(uuid(8), 'k2');
+    expect(calls[0]?.body).toEqual({ expect_level: 2 });
+    expect(calls[1]).not.toHaveProperty('body');
+  });
+  it('the incident reads escalation_level, manual and has_postmortem; the source asks no GET of the postmortem', async () => {
+    const { calls, source } = stub([{ items: [{ ...row(9), escalation_level: 2, manual: true, has_postmortem: true }], next_cursor: null }]);
+    const page = await source.list({ view: 'all', envId: null, assignee: null, from: null, cursor: null, signal });
+    expect(page.items[0]).toMatchObject({ escalation_level: 2, manual: true, has_postmortem: true });
+    expect(calls.every((c) => !c.path.includes('postmortem'))).toBe(true);
+    expect('hasPostmortem' in source).toBe(false);
   });
   it('open = triggered + acknowledged, merged newest first, env and assignee passed on, flagged partial when a page is full', async () => {
     const { calls, source } = stub([{ items: [row(1), row(3)], next_cursor: null }, { items: [row(2)], next_cursor: 'more' }]);

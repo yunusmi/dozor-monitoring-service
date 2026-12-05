@@ -1,7 +1,7 @@
 // Rows the fan-out and the senders read, in the scope of one company (dozor_app, app.org_id set). Rows are turned into the shapes of
 // core without trusting them: core validates what it reads and reports, nothing here throws for a bad value.
 import { NOTIFY_EVENTS, type RouteRow, type RuleSeverity, type RuleStep, type UserRule } from '@dozor/core/notify';
-import type { Layer, Override, Restriction, Schedule } from '@dozor/core/oncall';
+import { type Layer, MAX_ADMINS, type Override, type Restriction, type Schedule } from '@dozor/core/oncall';
 import type { ChannelRow, ContactRow, Person } from './audience.ts';
 import type { Query } from './rows.ts';
 
@@ -66,13 +66,17 @@ export async function loadRoutes(query: Query, orgId: string): Promise<RouteRow[
   });
 }
 
-/** Owners and admins who may see the environment (the same rule as the engine's admins copy, Q-40). */
+/**
+ * Owners and admins who may see the environment (the same rule as the engine's admins copy (Q-40) and the same cap as the escalation resolver (T-051):
+ * core MAX_ADMINS, owners first). The schema has no inactive or deleted state of a user or a membership (a removed member loses the
+ * membership row; users has only email_verified_at, which is no state of the account), so there is nothing more to skip here.
+ */
 export async function loadAdmins(query: Query, orgId: string, envId: string): Promise<string[]> {
   const rows = await query(
     `SELECT user_id FROM memberships
       WHERE org_id = $1 AND role IN ('owner', 'admin') AND (scope_kind = 'all' OR $2::uuid = ANY (env_scope))
-      ORDER BY role = 'owner' DESC, user_id LIMIT 100`,
-    [orgId, envId],
+      ORDER BY role = 'owner' DESC, user_id LIMIT $3`,
+    [orgId, envId, MAX_ADMINS],
   );
   return rows.map((row) => str(row['user_id']));
 }

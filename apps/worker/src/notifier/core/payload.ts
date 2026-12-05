@@ -65,8 +65,11 @@ export const SubjectSchema = z.discriminatedUnion('type', [
 ]);
 export type Subject = z.infer<typeof SubjectSchema>;
 
-/** Events of message_templates, and the one of a round_invalid page (built-in text only). */
-export const MESSAGE_EVENTS = ['warning', 'critical', 'escalation', 'recovery', 'round_invalid'] as const;
+/**
+ * Events of message_templates, and two pages with a built-in text only (no tenant template, no company channel): `round_invalid` (a
+ * round core cannot judge) and `escalation_invalid` (the escalation policy copy of an incident is broken and its timer has stopped).
+ */
+export const MESSAGE_EVENTS = ['warning', 'critical', 'escalation', 'recovery', 'round_invalid', 'escalation_invalid'] as const;
 export type MessageEvent = (typeof MESSAGE_EVENTS)[number];
 
 export const TargetSchema = z.discriminatedUnion('type', [

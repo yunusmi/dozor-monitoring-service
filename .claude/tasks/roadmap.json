@@ -7347,7 +7347,7 @@
         "apps/api/src/modules/services/**",
         "apps/api/src/modules/imports/module.ts"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a new https base_url on an environment creates one SSL check per host:port the service does not have, audited checks.sslAuto",
         "integration test",
@@ -7355,7 +7355,9 @@
       ],
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - M1 stale agent: location in the HTTP template makes the SSL insert fail checks_agent_refs -> address PUT 409 (regression); m2 limit checked before authorization; m3 rollback test cannot fail, mislabelled tests; m4 no shareCompany before insert; m5 duplicated SSL creation vs checks module (-> T-213); m6 re-created deleted auto SSL check (-> Q-97). Authorization, transaction, bounds sound.",
-      "blockers": [],
+      "blockers": [
+        "review rounds done (accepted); new integration failure with T-084 imports on main: imports Q-06 test answers 503 after ServicesController gained the scan limit; orchestrator escalation 2026-12-05: one integration fix attempt by the implementer, then orchestrator decides"
+      ],
       "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T20:38:17.380Z"

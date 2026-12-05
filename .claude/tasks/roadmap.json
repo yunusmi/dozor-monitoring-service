@@ -10304,7 +10304,7 @@
         "apps/worker/src/schedule/scheduler.stop.test.ts",
         "apps/worker/src/worker.redis.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "stop during a multi-batch tick ends after the current batch (test)",
         "redis quit bounded (test)",

@@ -7928,7 +7928,7 @@
         "apps/worker/src/incidents/store.ts",
         "apps/worker/src/incidents/rounds.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "profile statements per result (count round trips, EXPLAIN the hot ones)",
         "reduce them (batch the round reads, combine lock+exists+insert, prepared statements) without weakening one transaction per result or the lock order",
@@ -8722,7 +8722,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reviewed endpoint-table row",
         "no token in logs",
@@ -8733,8 +8733,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T00:10:02.865Z"
     },
     {
       "id": "T-251",
@@ -8970,7 +8970,7 @@
       "owns": [
         "apps/web/src/features/team/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "create/resend/re-invite of the same address within 60 s shows a localized rate-limit message with the wait time (ru + en keys) instead of a generic error",
         "component test with a 429 + Retry-After answer"
@@ -8979,8 +8979,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T00:10:12.462Z"
     },
     {
       "id": "T-260",

@@ -10800,12 +10800,15 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/alerting/**",
         "packages/contracts/src/endpoint-table.ts",
-        "packages/contracts/src/all-endpoints.ts"
+        "packages/contracts/src/all-endpoints.ts",
+        "apps/api/src/modules/oncall/**",
+        "packages/contracts/src/oncall/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each gap closed or recorded as an owner question",
-        "web T-064/T-066 screens work against the real API (qa-live later)"
+        "web T-064/T-066 screens work against the real API (qa-live later)",
+        "owns widened 2026-12-05: GET /me/shift lives in the oncall module (apps/api/src/modules/me is T-314s); telegram test sends follow Q-114 (record, do not decide)"
       ],
       "evidence": [],
       "review": null,

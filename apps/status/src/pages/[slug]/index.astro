@@ -9,7 +9,7 @@ import PageHeader from '../../components/PageHeader.astro';
 import PastIncidents from '../../components/PastIncidents.astro';
 import StatusBanners from '../../components/StatusBanners.astro';
 import { t } from '../../i18n';
-import { DEGRADED_CACHE_SECONDS, getComponents, getIncidents, getStatus, isSlug } from '../../lib/api';
+import { DEGRADED_CACHE_SECONDS, getComponents, getIncidents, getStatus, isSlug, pagePath } from '../../lib/api';
 import { pageName } from '../../lib/page-name';
 import { bannersOf, componentView, pastIncidents, upcomingMaintenance } from '../../lib/page-model';
 import { href, viewStateOf } from '../../lib/view-state';
@@ -63,7 +63,7 @@ if (state === 'ok' && page !== null) {
   Astro.response.headers.set('cache-control', 'no-store');
 }
 const name = isSlug(slug) ? pageName(slug) : '';
-const path = isSlug(slug) ? `/${slug}` : '/';
+const path = isSlug(slug) ? pagePath(Astro.locals, slug) : '/';
 ---
 
 {

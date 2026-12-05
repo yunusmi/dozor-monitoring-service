@@ -162,7 +162,7 @@ describe('WORKER_NOTIFIER', () => {
 
   it('on with both senders off: the relay and the fan-out run, no sender, no SMTP and no key needed', () => {
     const config = loadConfig({ ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' });
-    expect(config.notifier).toEqual({ email: null, webhook: null });
+    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null } });
   });
 });
 
@@ -335,6 +335,32 @@ describe('the root .env.example', () => {
     expect(values).toMatchObject({ WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' });
     // the key of the file is a placeholder: a real one stands in for it
     const config = loadConfig({ ...base, ...values, ENCRYPTION_KEY: KEY });
-    expect(config.notifier).toEqual({ email: null, webhook: null });
+    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null } });
+  });
+});
+
+describe('push (T-304, PROVISIONAL Q-17/Q-24)', () => {
+  const on = { ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' };
+
+  it('no APNS_* and no FCM_SERVICE_ACCOUNT is not an error: both providers off', () => {
+    expect(loadConfig(on).notifier?.push).toEqual({ apns: null, fcm: null });
+  });
+
+  it('the push variables are not read with WORKER_NOTIFIER=off', () => {
+    expect(loadConfig({ ...base, WORKER_NOTIFIER: 'off', APNS_KEY_ID: 'nonsense' }).notifier).toBeNull();
+  });
+
+  it('a bad variable is a ConfigError that names the variable and never the value', () => {
+    const secret = 'sup3r-secret-value';
+    for (const [env, name] of [
+      [{ APNS_KEY_ID: 'KEY1234567', APNS_TEAM_ID: 'TEAM123456', APNS_BUNDLE_ID: 'dev.dozor.app', APNS_PRIVATE_KEY: secret }, 'APNS_PRIVATE_KEY'],
+      [{ APNS_KEY_ID: secret }, 'APNS_TEAM_ID'],
+      [{ FCM_SERVICE_ACCOUNT: `{"x":"${secret}"` }, 'FCM_SERVICE_ACCOUNT'],
+      [{ APNS_ENVIRONMENT: secret }, 'APNS_ENVIRONMENT'],
+    ] as const) {
+      const message = failure({ ...on, ...env });
+      expect(message).toContain(name);
+      expect(message).not.toContain(secret);
+    }
   });
 });

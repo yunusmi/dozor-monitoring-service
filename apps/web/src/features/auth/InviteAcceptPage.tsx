@@ -12,7 +12,7 @@ import { PasswordRequirements } from './PasswordRequirements';
 import { messages, type AuthMessageKey } from './messages';
 import type { AuthSource, InvitePreview } from './source';
 import { useAuthSource } from './useAuthSource';
-import { fieldErrorFrom, isUnknownOutcome, mapAuthError, mapReadError, readTokenOnce, validateName, validateNewPassword } from './validation';
+import { captureResetToken, dropResetToken, fieldErrorFrom, isUnknownOutcome, mapAuthError, mapReadError, validateName, validateNewPassword } from './validation';
 import './auth.css';
 
 function roleLabelKey(role: string): AuthMessageKey {
@@ -36,15 +36,17 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
   }, [recheck, sessionState.status, navigate]);
   const actionKey = useActionKey();
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
+  const routerHash = useRouterState({ select: (s) => s.location.hash });
 
-  // The token is read once into a ref and the address is cleaned at once (history, Referer, screen sharing): the page then lives on
-  // the ref, so the cleaned address does not lose it.
-  const tokenRef = useRef<string | null | undefined>(undefined);
-  tokenRef.current ??= readTokenOnce(searchStr);
-  const token = tokenRef.current;
+  // The token comes in the address fragment (`#token=`): it never reaches a server in a request line, Referer or access log. It is read
+  // once, before anything is rendered or sent, and the address is cleaned at once (history, screen sharing); the page then lives on the
+  // state. An old link with `?token=` is never used (the query was logged on the way): it gets the same dead end as an expired link.
+  const entryKey = useRouterState({ select: (s) => s.location.state.__TSR_key });
+  const [token] = useState(() => captureResetToken(routerHash, entryKey));
   useEffect(() => {
-    if (token !== null && searchStr.includes('token')) void navigate({ to: '.', search: {}, replace: true });
-  }, [token, searchStr, navigate]);
+    if (searchStr.includes('token') || routerHash.includes('token')) void navigate({ to: '.', search: {}, hash: '', replace: true });
+  }, [searchStr, routerHash, navigate]);
+  useEffect(() => dropResetToken, []);
 
   // The address carries the token: no Referer may leave this page (links, assets, the first request after the address is cleaned).
   useEffect(() => {

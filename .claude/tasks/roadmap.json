@@ -3189,7 +3189,7 @@
       "owns": [
         "apps/web/src/features/imports/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "found, mapped, skipped shown before applying"
       ],
@@ -3197,8 +3197,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T10:29:14.426Z"
     },
     {
       "id": "T-086",

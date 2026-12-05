@@ -1,7 +1,7 @@
 'use strict';
 // A push token belongs to the account that registered it last (T-314, found during the T-103 review). When A signs out on a phone and B
 // signs in, B registers the same token; the row of A must go, or the worker keeps sending A's pages to a phone B holds.
-// devices is a row of an account (policy `self`), so the request of B cannot reach the row of A. No SECURITY DEFINER function (the catalog
+// devices is a row of an account (policy `self`), so the request of B cannot reach the row of A. No function with the rights of its owner (the catalog
 // refuses them, and FORCE row level security filters the owner as well); instead the right is a policy, as narrow as the case:
 //   - the API puts the SHA-256 of the token into device_claims, a row of the caller, in the transaction of the registration;
 //   - while that row exists, the caller reads and deletes the devices rows of exactly that token (claim_read, claim_delete), whoever holds them;

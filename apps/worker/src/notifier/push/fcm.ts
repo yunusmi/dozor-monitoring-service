@@ -132,9 +132,17 @@ export class FcmAccessToken {
   async get(signal: AbortSignal): Promise<string> {
     const held = this.#token;
     if (held !== null && this.#now() < held.untilMs) return held.value;
-    this.#pending ??= this.#exchange(AbortSignal.timeout(PUSH_REQUEST_TIMEOUT_MS)).finally(() => {
-      this.#pending = null;
-    });
+    // A caller that has already given up starts nothing.
+    if (signal.aborted) throw new FcmAuthError('aborted');
+    if (this.#pending === null) {
+      const pending = this.#exchange(AbortSignal.timeout(PUSH_REQUEST_TIMEOUT_MS)).finally(() => {
+        this.#pending = null;
+      });
+      // Every caller may have stopped waiting (untilAborted): a failed exchange nobody waits for must never be an unhandled
+      // rejection, which would end the process. Each waiter still gets the failure through its own handler.
+      pending.catch(() => undefined);
+      this.#pending = pending;
+    }
     return untilAborted(this.#pending, signal);
   }
 

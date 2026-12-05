@@ -163,6 +163,49 @@ describe('FcmClient', () => {
     expect(await second).toEqual({ kind: 'sent' });
   });
 
+  it('an already aborted signal starts no token exchange', async () => {
+    const fetch = fakeFetch(google());
+    const aborted = new AbortController();
+    aborted.abort();
+    expect(await new FcmClient({ account: ACCOUNT, fetch, now: () => NOW }).send(REGISTRATION, MESSAGE, { ttlMs: 0, collapseKey: null }, aborted.signal)).toEqual({
+      kind: 'retry',
+      reason: 'fcm.auth_aborted',
+    });
+    expect(fetch.calls).toEqual([]);
+  });
+
+  it('a failed token exchange that its only caller stopped waiting for is no unhandled rejection', async () => {
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', listener);
+    try {
+      let fail: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (fail = resolve));
+      const fetch: FetchLike = async () => {
+        await gate;
+        throw new Error('ECONNRESET');
+      };
+      const client = new FcmClient({ account: ACCOUNT, fetch, now: () => NOW });
+      const caller = new AbortController();
+      const send = client.send(REGISTRATION, MESSAGE, { ttlMs: 0, collapseKey: null }, caller.signal);
+      // the only caller gives up while the exchange runs, then the exchange fails with nobody waiting
+      caller.abort();
+      expect(await send).toEqual({ kind: 'retry', reason: 'fcm.auth_aborted' });
+      fail();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // an already aborted caller starts nothing either, so nothing can reject unseen
+      const aborted = new AbortController();
+      aborted.abort();
+      expect(await client.send(REGISTRATION, MESSAGE, { ttlMs: 0, collapseKey: null }, aborted.signal)).toEqual({ kind: 'retry', reason: 'fcm.auth_aborted' });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
+  });
+
   it('a refused token exchange is a retry naming the OAuth error code only', async () => {
     const fetch = fakeFetch(() => ({ status: 400, body: JSON.stringify({ error: 'invalid_grant', error_description: 'Invalid JWT Signature.' }) }));
     const result = await new FcmClient({ account: ACCOUNT, fetch, now: () => NOW }).send(REGISTRATION, MESSAGE, { ttlMs: 0, collapseKey: null }, new AbortController().signal);

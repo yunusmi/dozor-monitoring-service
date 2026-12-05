@@ -14,7 +14,7 @@ import { MAIN } from '../../../test/slots.ts';
 import { Broker } from '../../../../worker/src/amqp/broker.ts';
 import { IncidentEngine } from '../../../../worker/src/incidents/engine.ts';
 import { AgentResultConsumer } from '../../../../worker/src/jobs/agent-consumer.ts';
-import { AGENT_RESULTS_QUEUE as WORKER_QUEUE, assertAgentResultTopology, decodeAgentResult, encodeAgentResult } from '../../../../worker/src/jobs/agent-result.ts';
+import { AGENT_RESULTS_DEAD_QUEUE, AGENT_RESULTS_QUEUE as WORKER_QUEUE, assertAgentResultTopology, decodeAgentResult, encodeAgentResult } from '../../../../worker/src/jobs/agent-result.ts';
 import { silentLogger } from '../../../../worker/src/logger.ts';
 import { AgentResultWriter } from '../../../../worker/src/results/agent-writer.ts';
 import { createApi } from '../../app/bootstrap.ts';
@@ -200,6 +200,7 @@ async function declare(): Promise<void> {
   const channel = await inspect.createChannel();
   await assertAgentResultTopology(channel);
   await channel.purgeQueue(WORKER_QUEUE);
+  await channel.purgeQueue(AGENT_RESULTS_DEAD_QUEUE);
   await channel.close();
 }
 
@@ -348,8 +349,10 @@ describe('agent results through the broker to the incident engine (T-215)', () =
     } finally {
       await worker.stop();
     }
+    // dead-lettering (at least once) is asynchronous: the message reaches the dead-letter queue a moment after the nack
     const dead = await inspect.createChannel();
-    const message = await dead.get('dozor.agent.results.dead', { noAck: true });
+    await waitFor(async () => (await dead.checkQueue(AGENT_RESULTS_DEAD_QUEUE)).messageCount > 0);
+    const message = await dead.get(AGENT_RESULTS_DEAD_QUEUE, { noAck: true });
     await dead.close();
     expect(message === false ? 0 : message.content.length).toBe(MAX_AGENT_RESULT_BYTES + 1);
   });

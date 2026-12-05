@@ -2457,7 +2457,7 @@
       "owns": [
         "apps/api/src/modules/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API.md section",
         "both sides notified of a swap",
@@ -8770,7 +8770,7 @@
         "apps/api/src/modules/orgs/**",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reviewed endpoint-table row",
         "no token in logs",

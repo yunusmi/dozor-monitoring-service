@@ -162,7 +162,7 @@
 | T-247 | api modules.test.ts builds every module in about 30 s against a 60 s timeout and times out under load (found during T-055): make it cheaper (shared app, fewer rebuilds) or give it a documented budget | backend | T-202 | ⬜ TODO |  |  |
 | T-248 | TokenAccess exposes the creator user id (found during T-055): the incidents module reads api_tokens.created_by itself; the tokens module should hand it over with the access it already loads under the… | backend | T-177, T-055 | ⬜ TODO |  |  |
 | T-249 | Teams on invites (found during T-158, Q-62 point 9): invites.teams column and grant (migration), InviteRequest.teams in the contract, accept puts the member into the teams | backend | T-158 | ⬜ TODO |  |  |
-| T-250 | Invite preview GET /invites/{token} (found during T-158): the web A5 screen expects org_name, email, role, inviter; contract + route answering token_invalid identically for every unusable link, rate-… | backend | T-158 | 🟡 IN_PROGRESS |  |  |
+| T-250 | Invite preview GET /invites/{token} (found during T-158): the web A5 screen expects org_name, email, role, inviter; contract + route answering token_invalid identically for every unusable link, rate-… | backend | T-158 | 🔍 IN_REVIEW |  |  |
 | T-251 | Invite mail through the outbox with retries (found during T-158): an outbox kind for invite mail so a failed letter is retried; one SMTP mailer per process shared by auth and invites | backend | T-158, T-221 | ⬜ TODO |  |  |
 | T-252 | Store agent discover.result (found during T-218): migration agent_discoveries(org_id, agent_id, kind, host, port, seen_at) with RLS and per-agent replace; the gateway writes it; GET for the onboardin… | backend | T-218 | ⬜ TODO |  |  |
 | T-253 | Run a check now on its agent (found during T-218): POST /checks/{id}/run contract + route calling AGENT_COMMANDS.runNow, rate-limited; fan-out to the API process holding the agent connection (RabbitM… | backend | T-218, T-201 | ⬜ TODO |  |  |
@@ -253,7 +253,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | 🟡 IN_PROGRESS |  |  |
+| T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | 🔍 IN_REVIEW |  |  |
 | T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052, T-053, T-054 | ⬜ TODO |  |  |
 | T-062 | Web on-call R1 and override dialog | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-063 | Web escalation policy R2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 3 ACCEPT (a2a684e1c07fbadab) at 5b42835; merged f0cb817; policies 38/38, lint/typecheck clean; qa-live widths/themes deferred to the final QA pass |  |

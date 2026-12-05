@@ -8374,14 +8374,16 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the escalation level shows from data.index",
         "no dead postmortem link",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge f62f77f; web incidents tests 66/66, web tsc 0, eslint 0, check-diff OK 8 files"
+      ],
+      "review": "reviewer adf748a909fe547ed: ACCEPT; minors: postmortem existence cached until refetch (invalidate after save belongs to the postmortem feature), 404 of the incident itself reads as no postmortem (detail shows its own error); has_postmortem flag added to T-232",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

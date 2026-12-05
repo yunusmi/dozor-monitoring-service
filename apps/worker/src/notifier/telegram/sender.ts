@@ -20,7 +20,7 @@ import { decrypt, DecryptError } from '@dozor/crypto/envelope';
 import type { Keyring } from '@dozor/crypto/keyring';
 import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
-import { loadChannel, loadContact, loadIncident, loadRoundPlace, loadTemplate } from '../core/load.ts';
+import { loadChannel, loadContact, loadIncident, loadRoundPlace, loadTemplate, loadUserLocale } from '../core/load.ts';
 import { SCOPE_TIMEOUT_MS } from '../core/params.ts';
 import type { Delivery, MessageEvent } from '../core/payload.ts';
 import type { MessageFacts } from '../core/render.ts';
@@ -139,6 +139,7 @@ async function factsOf(
   query: Query,
   orgId: string,
   delivery: TelegramDelivery,
+  locale: string | null | undefined,
 ): Promise<{ readonly facts: MessageFacts; readonly incidentId: string | null; readonly incidentStatus: string | null } | { readonly cancel: string }> {
   const timeZone = await orgTimeZone(query, orgId);
   const { subject } = delivery;
@@ -156,6 +157,7 @@ async function factsOf(
         serviceName: incident.serviceName,
         startedAtMs: incident.startedAtMs,
         timeZone,
+        locale,
       },
       incidentId: incident.id,
       incidentStatus: incident.status,
@@ -172,6 +174,7 @@ async function factsOf(
       serviceName: place.serviceName,
       startedAtMs: subject.roundAt,
       timeZone,
+      locale,
     },
     incidentId: null,
     incidentStatus: null,
@@ -228,12 +231,15 @@ export class TelegramSender implements MessageHandler {
     let bot: Bot = { kind: 'shared' };
     let channelId: string | null = null;
     let userId: string | null = null;
+    // only a person has a language; a company chat has none and stays Russian
+    let locale: string | null | undefined;
     if (target.type === 'contact') {
       const contact = await loadContact(query, target.userId, target.contactId);
       if (contact === null || contact.type !== 'telegram' || contact.verifiedAtMs === null) return { status: 'cancel', reason: 'recipient_gone' };
       if (!USER_CHAT.test(contact.value)) return { status: 'fail', reason: 'telegram.contact_malformed' };
       address = { chatId: contact.value, topicId: null };
       userId = target.userId;
+      locale = await loadUserLocale(query, orgId, target.userId);
     } else {
       const channel = await loadChannel(query, orgId, target.channelId);
       if (channel === null || !channel.enabled || channel.type !== 'telegram') return { status: 'cancel', reason: 'channel_gone' };
@@ -249,7 +255,7 @@ export class TelegramSender implements MessageHandler {
     }
     const token = bot.kind === 'company' ? bot.token : this.#o.settings.sharedBotToken;
     if (token === null) return { status: 'fail', reason: 'telegram.no_shared_bot' };
-    const facts = await factsOf(query, orgId, delivery);
+    const facts = await factsOf(query, orgId, delivery, locale);
     if ('cancel' in facts) return { status: 'cancel', reason: facts.cancel };
     // the pages with a built-in text only never read a tenant template
     const builtInOnly = delivery.event === 'round_invalid' || delivery.event === 'escalation_invalid';

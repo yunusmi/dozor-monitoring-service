@@ -1,6 +1,7 @@
 // The handoff of agent results to the worker (T-215) on a stand-in broker: the message, and every way a publish fails.
 import { EventEmitter } from 'node:events';
 import type { ChannelModel } from 'amqplib';
+import { parseAgentResult } from '@dozor/contracts/agents';
 import { describe, expect, it } from 'vitest';
 import { createLogger } from '../../app/logger.ts';
 import {
@@ -102,6 +103,46 @@ function handoff(options: { failConnects?: number; confirmTimeoutMs?: number; lo
   return { instance, models, urls };
 }
 
+/** A handoff whose first connect completes only when the test opens it (an API restart while the broker connection is being made). */
+function gatedHandoff(options: { confirmTimeoutMs: number; maxInFlightBytes?: number; blockedAtConnect?: boolean }) {
+  let open: () => void = () => undefined;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  const models: FakeModel[] = [];
+  const instance = new ResultHandoff({
+    url: 'amqp://127.0.0.1:5672/vhost',
+    logger: createLogger(() => undefined),
+    backoff: { initialMs: 1, maxMs: 2, factor: 1 },
+    random: () => 0,
+    confirmTimeoutMs: options.confirmTimeoutMs,
+    ...(options.maxInFlightBytes === undefined ? {} : { maxInFlightBytes: options.maxInFlightBytes }),
+    connect: async () => {
+      await opened;
+      const model = new FakeModel();
+      if (options.blockedAtConnect === true) {
+        // the broker blocks the connection before the channel is open (its listeners are attached by then)
+        model.createConfirmChannel = () => {
+          model.emit('blocked', 'low on memory');
+          return Promise.resolve(model.channel);
+        };
+      }
+      models.push(model);
+      return model as unknown as ChannelModel;
+    },
+  });
+  return { instance, models, open: () => open() };
+}
+
+/** The state of a promise after the pending callbacks ran. */
+async function stateOf(promise: Promise<unknown>): Promise<'pending' | 'resolved' | 'rejected'> {
+  let state: 'pending' | 'resolved' | 'rejected' = 'pending';
+  promise.then(
+    () => (state = 'resolved'),
+    () => (state = 'rejected'),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  return state;
+}
+
 describe('the message of a result', () => {
   it('carries the authenticated company and agent, lower-case ids, the read outcome, time and bounds', () => {
     const at = new Date(NOW - 1_000).toISOString();
@@ -133,6 +174,21 @@ describe('the message of a result', () => {
     if (!reading.ok) throw new Error('refused');
     const body = encodeWire(toWire(AGENT, msg, reading.result, NOW, 0));
     expect(body.length).toBeLessThanOrEqual(MAX_AGENT_RESULT_BYTES);
+    expect(parseAgentResult(JSON.parse(body.toString('utf8')))).not.toBeNull();
+  });
+
+  it('is the shared message of the contract, which the worker reads: every outcome, nulls, the largest error (T-318)', () => {
+    const cases: ResultMessage[] = [
+      message({ v: 1, at: new Date(NOW).toISOString(), outcome: 'ok' }, { ok: true, error: null, latency_ms: null }),
+      message({ outcome: 'no_data', judges_target: false }),
+      message(null, { error: '😀'.repeat(5_000) }),
+    ];
+    for (const msg of cases) {
+      const reading = readResult(msg, NOW, { maxSkewMs: 60_000, maxAgeMs: 60_000 });
+      if (!reading.ok) throw new Error('refused');
+      const body = encodeWire(toWire(AGENT, msg, reading.result, NOW, 1));
+      expect(parseAgentResult(JSON.parse(body.toString('utf8')))).toEqual(JSON.parse(body.toString('utf8')));
+    }
   });
 });
 
@@ -217,6 +273,81 @@ describe('the handoff', () => {
     await instance.stop();
     expect(models[1]?.closed).toBe(true);
     await expect(instance.publish(Buffer.from('{}'), 'id')).rejects.toMatchObject({ code: 'stopped' });
+  });
+
+  it('after start, results wait for the first connect instead of failing at once, and are published in the order of the calls (T-318)', async () => {
+    const { instance, models, open } = gatedHandoff({ confirmTimeoutMs: 5_000 });
+    instance.start();
+    const first = instance.publish(Buffer.from('{"n":1}'), 'id-1');
+    const second = instance.publish(Buffer.from('{"n":2}'), 'id-2');
+    expect(await stateOf(first)).toBe('pending');
+    expect(instance.inFlightBytes).toBe(14);
+    open();
+    await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
+    // a later publish goes straight to the channel, after the waiting ones
+    await instance.publish(Buffer.from('{"n":3}'), 'id-3');
+    const published = models[0]?.channel.published ?? [];
+    expect(published.map((p) => [p.options['messageId'], p.options['headers']])).toEqual([
+      ['id-1', { [PUBLISH_SEQ_HEADER]: 1 }],
+      ['id-2', { [PUBLISH_SEQ_HEADER]: 2 }],
+      ['id-3', { [PUBLISH_SEQ_HEADER]: 3 }],
+    ]);
+    expect(instance.inFlightBytes).toBe(0);
+    await instance.stop();
+  });
+
+  it('the wait for the first connect is bounded by the confirm timeout: then not_connected, its bytes released (T-318)', async () => {
+    const { instance, open } = gatedHandoff({ confirmTimeoutMs: 40 });
+    instance.start();
+    const started = Date.now();
+    const waiting = instance.publish(Buffer.from('{}'), 'id');
+    expect(await stateOf(waiting)).toBe('pending');
+    await expect(waiting).rejects.toMatchObject({ name: 'ResultsUnavailableError', code: 'not_connected' });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(35);
+    expect(instance.inFlightBytes).toBe(0);
+    open();
+    await until(() => instance.connected);
+    await instance.stop();
+  });
+
+  it('waiting results count toward the byte cap of the process, and stop fails them at once (T-318)', async () => {
+    const { instance, open } = gatedHandoff({ confirmTimeoutMs: 60_000, maxInFlightBytes: 150 });
+    instance.start();
+    const body = Buffer.alloc(100, 0x20);
+    const waiting = instance.publish(body, 'a');
+    await expect(instance.publish(body, 'b')).rejects.toMatchObject({ code: 'overloaded' });
+    expect(instance.inFlightBytes).toBe(100);
+    open();
+    const stopped = instance.stop();
+    await expect(waiting).rejects.toMatchObject({ code: 'stopped' });
+    expect(instance.inFlightBytes).toBe(0);
+    await stopped;
+    expect(instance.connected).toBe(false);
+  });
+
+  it('only the first connect is waited for: once connected, a lost connection fails a publish at once (T-318)', async () => {
+    const { instance, models, open } = gatedHandoff({ confirmTimeoutMs: 60_000 });
+    instance.start();
+    open();
+    await until(() => instance.connected);
+    const model = models[0];
+    if (model === undefined) throw new Error('no model');
+    await model.close();
+    expect(instance.connected).toBe(false);
+    await expect(instance.publish(Buffer.from('{}'), 'id')).rejects.toMatchObject({ code: 'not_connected' });
+    await instance.stop();
+  });
+
+  it('a connection blocked (resource alarm) at its first connect fails the waiting results with blocked, without writing them (T-318)', async () => {
+    const { instance, models, open } = gatedHandoff({ confirmTimeoutMs: 60_000, blockedAtConnect: true });
+    instance.start();
+    const waiting = instance.publish(Buffer.from('{}'), 'id');
+    open();
+    await expect(waiting).rejects.toMatchObject({ code: 'blocked' });
+    expect(instance.connected).toBe(true);
+    expect(models[0]?.channel.published).toHaveLength(0);
+    expect(instance.inFlightBytes).toBe(0);
+    await instance.stop();
   });
 
   it('a publish on a channel that is closing fails at once and the connection is dropped for a reconnect', async () => {

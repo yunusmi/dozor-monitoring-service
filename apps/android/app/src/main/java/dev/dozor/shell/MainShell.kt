@@ -18,6 +18,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.dozor.R
+import dev.dozor.alerts.IncidentLinks
 import dev.dozor.core.api.ApiUser
 import dev.dozor.core.design.Dozor
 import dev.dozor.core.design.DozorSpacing
@@ -79,6 +81,15 @@ fun MainShell(
     var openNumber by rememberSaveable { mutableIntStateOf(0) }
     // The service that is open on the Services tab.
     var serviceId by rememberSaveable { mutableStateOf<String?>(null) }
+    // An alert asked to open an incident (a tap on a notification, "Открыть инцидент" on D1): open it once.
+    val link by IncidentLinks.pending.collectAsState()
+    LaunchedEffect(link) {
+        val l = link ?: return@LaunchedEffect
+        tabName = MainTab.Incidents.name
+        openNumber = l.number
+        openId = l.incidentId
+        IncidentLinks.consume(l)
+    }
     val inDetail = tab == MainTab.Incidents && openId != null
     val inServiceDetail = tab == MainTab.Services && serviceId != null
     BackHandler(enabled = tab != MainTab.Incidents) { tabName = MainTab.Incidents.name }

@@ -7938,7 +7938,7 @@
         "apps/worker/src/checks/runner.integration.ts",
         ".env.example"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a built worker relays and delivers a notify row end to end on the dev stand",
         "config refuses a missing SMTP host only when email channels exist",

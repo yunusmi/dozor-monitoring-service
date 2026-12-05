@@ -9,18 +9,19 @@
 // Messages are handled one after another, in order. What waits is bounded by count and by bytes: above PAUSE_BYTES the socket stops
 // reading (TCP pushes back on the agent) until the backlog is below RESUME_BYTES; above MAX_PENDING messages or MAX_PENDING_BYTES the
 // connection closes with 1013. The budget of the agent over time (budget.ts, kept per agent in the registry) bounds parsing and
-// transactions: an agent ahead of its rate is paused for the time its rate needs, at most MAX_PAUSE_MS, so an agent replaying its
+// transactions: an agent ahead of its rate is paused for the time its rate needs (250 ms to MAX_PAUSE_MS), so an agent replaying its
 // buffer after an outage is metered, never dropped (T-070 review 2 m1); only a debt of a whole burst closes with 1013. Above the
-// registry's global mark, the sessions holding FAIR_SHARE_BYTES or more of waiting frames pause, each for at most MAX_PAUSE_MS, then
-// read for MAX_PAUSE_MS before that reason may pause them again. Every pause but the own backlog's (which waits for the store) is thus
-// far below the agent's pong timeout (budget.ts AGENT_PONG_TIMEOUT_MS): a paused socket reads no ping, so no pong goes out.
+// registry's global mark, a session pauses once its waiting frames reach the fair share (registry.fairShare) and reads again when its
+// own queue has drained below half of it (T-218 review 2): the process stays below mark + sessions x (share + one frame), a pause lasts
+// as long as the session's own store needs, and a quiet session (below the share) is never paused. Every pause but those that wait
+// for the store is far below the agent's pong timeout (budget.ts AGENT_PONG_TIMEOUT_MS): a paused socket reads no ping.
 // A connection without any frame for lostAfterMs (the agent beats every 15 s) is dropped, paused or not; the agent is then judged
 // offline by its stored last_seen_at (store.markOffline) after the same time. last_seen_at is only ever the time of a real frame.
 import { CheckRunNow } from '@dozor/contracts/agent-protocol';
 import type { Logger } from '../../app/index.ts';
 import type { AgentParams } from './params.ts';
 import { decodeAgentMessage } from './protocol.ts';
-import { type AgentBudget, MAX_PAUSE_MS } from './budget.ts';
+import type { AgentBudget } from './budget.ts';
 import { AGENT_CLOSE, type AgentRegistry, type LiveConnection, type RunNowOutcome } from './registry.ts';
 import { type AgentPrincipal, type AgentStore, type BuiltSync, MAX_SYNC_BYTES, type SeenOutcome, type WriteOutcome } from './store.ts';
 
@@ -50,11 +51,6 @@ export const PAUSE_BYTES = 8 * 1024 * 1024;
 export const RESUME_BYTES = 4 * 1024 * 1024;
 /** Bytes of waiting frames at which the connection is closed (1013): the agent did not respect the pause. */
 export const MAX_PENDING_BYTES = 16 * 1024 * 1024;
-/**
- * Under the process's global mark, a session pauses only when it holds this much of the waiting frames or more (T-218 review 1): the
- * agents that make the backlog wait, a quiet agent (of any company) reads on. 1 MiB is a quarter of the agent's own window (4 MiB).
- */
-export const FAIR_SHARE_BYTES = 1024 * 1024;
 /** run_now requests waiting on one connection at most; more are answered `busy` (the caller's endpoint limits its rate itself). */
 export const MAX_RUN_NOW_WAITING = 20;
 /** Heartbeats are written at most this often (the agent beats every 15 s). */
@@ -102,9 +98,6 @@ export class AgentSession implements LiveConnection {
   /** Whether socket.pause() is in force. */
   private paused = false;
   private budgetTimer: NodeJS.Timeout | null = null;
-  private globalTimer: NodeJS.Timeout | null = null;
-  /** After a global pause of MAX_PAUSE_MS the session reads until this time, whatever the process's backlog. */
-  private globalGraceUntil = 0;
   private closed = false;
   private readonly budget: AgentBudget;
   /** config.sync builds started, and the last one's result (run_now shares a build started after it was asked). */
@@ -257,31 +250,25 @@ export class AgentSession implements LiveConnection {
     else this.socket.resume();
   }
 
-  /** The process's backlog pauses this session only when it holds a fair share of it, for MAX_PAUSE_MS at most, then a grace. */
+  /**
+   * The process's backlog (T-218 review 2): above the mark this session stops reading once its own waiting frames reach the fair
+   * share, and reads again once its own queue has drained below half of it (or the process is below its low mark). Tied to the own
+   * queue only: never a timer, so the process's backlog stays near mark + sessions x (share + one frame) however long it lasts.
+   */
   private updateGlobal(): void {
-    const now = this.deps.now();
-    const want = this.deps.registry.overloaded && this.pendingBytes >= FAIR_SHARE_BYTES && !(now < this.globalGraceUntil);
-    if (want === this.globalPaused) return;
-    this.globalPaused = want;
-    if (want) {
-      this.globalTimer = setTimeout(() => {
-        this.globalTimer = null;
-        this.globalPaused = false;
-        this.globalGraceUntil = this.deps.now() + MAX_PAUSE_MS;
-        this.updatePause();
-      }, MAX_PAUSE_MS);
-      this.globalTimer.unref();
-    } else if (this.globalTimer !== null) {
-      clearTimeout(this.globalTimer);
-      this.globalTimer = null;
+    const registry = this.deps.registry;
+    if (!registry.overloaded) {
+      this.globalPaused = false;
+      return;
     }
+    const share = registry.fairShare;
+    if (this.globalPaused) this.globalPaused = this.pendingBytes >= share / 2;
+    else this.globalPaused = this.pendingBytes >= share;
   }
 
   private clearPauseTimers(): void {
     if (this.budgetTimer !== null) clearTimeout(this.budgetTimer);
-    if (this.globalTimer !== null) clearTimeout(this.globalTimer);
     this.budgetTimer = null;
-    this.globalTimer = null;
   }
 
   /** Accounts one frame of `size` bytes; false when the connection was closed for it (or is closed). */

@@ -9,7 +9,6 @@ import { AGENT_CLOSE, AgentRegistry, limitsForHeap } from './registry.ts';
 import { BYTE_BURST, FRAME_BURST, MAX_PAUSE_MS } from './budget.ts';
 import {
   AgentSession,
-  FAIR_SHARE_BYTES,
   MAX_PENDING,
   MAX_PENDING_BYTES,
   MAX_RUN_NOW_WAITING,
@@ -433,19 +432,26 @@ describe('the backlog of the process (T-070 review 2 m3, T-218 review 1)', () =>
   const NOISY_ORG = '0190a5b0-0000-7000-8000-0000000000b2';
   const noisyAgent = (n: number) => ({ agentId: `0190a5b0-0000-7000-8000-00000000010${n}`, orgId: NOISY_ORG });
 
-  it('many noisy agents of one company cannot stall a quiet agent of another: only sessions holding a fair share pause, each for MAX_PAUSE_MS at most, then read for a grace; silence counts meanwhile', async () => {
+  it('many noisy agents of one company cannot stall a quiet agent of another: only sessions at their fair share pause, and each reads again once its own queue drained below half of it; silence counts meanwhile', async () => {
     vi.useFakeTimers();
     const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB });
-    const hanging = fakeStore([], { writeResult: () => new Promise<WriteOutcome>(() => undefined) });
-    const noisy = [1, 2, 3, 4].map((n) => start(hanging, Date.now, registry, [], [], noisyAgent(n)));
+    const releases = new Map<string, (() => void)[]>();
+    const noisy = [1, 2, 3, 4].map((n) => {
+      const agent = noisyAgent(n);
+      const queue: (() => void)[] = [];
+      releases.set(agent.agentId, queue);
+      return start(fakeStore([], { writeResult: () => new Promise<WriteOutcome>((resolve) => queue.push(() => resolve('written'))) }), Date.now, registry, [], [], agent);
+    });
     const quietLog: string[] = [];
     const quiet = start(fakeStore(quietLog), Date.now, registry, quietLog, [], AGENT);
     await vi.advanceTimersByTimeAsync(0);
+    const share = registry.fairShare;
+    expect(share).toBe(Math.floor((1 * MIB) / 5));
     const big = bigFrame();
     for (const one of noisy) for (let i = 0; i < 3; i += 1) one.socket.emit('message', big, false);
     expect(registry.overloaded).toBe(true);
     for (const one of noisy) {
-      expect(one.session.backlogBytes).toBeGreaterThanOrEqual(FAIR_SHARE_BYTES);
+      expect(one.session.backlogBytes).toBeGreaterThanOrEqual(share);
       expect(one.session.isPaused).toBe(true);
     }
     // the quiet agent reads on, and its results are stored and acknowledged
@@ -456,19 +462,57 @@ describe('the backlog of the process (T-070 review 2 m3, T-218 review 1)', () =>
     expect(quiet.session.isPaused).toBe(false);
     expect(quiet.socket.pauses).toBe(0);
     expect(quietLog).toContain('pong 00000003');
-    // a global pause lasts MAX_PAUSE_MS at most, though the backlog is still above the mark; then a grace
-    await vi.advanceTimersByTimeAsync(MAX_PAUSE_MS - 10);
-    for (const one of noisy) expect(one.session.isPaused).toBe(false);
+    // no timer ends a global pause: ten seconds later the noisy ones still wait for their own store
+    await vi.advanceTimersByTimeAsync(10_000);
+    for (const one of noisy) expect(one.session.isPaused).toBe(true);
+    // the first one's store drains its queue: it reads again, though the process is still above its low mark
+    // (the chain is serial: one write of the session waits at a time)
+    const firstQueue = releases.get(noisyAgent(1).agentId) ?? [];
+    for (let i = 0; i < 3; i += 1) {
+      firstQueue.shift()?.();
+      await vi.advanceTimersByTimeAsync(0);
+    }
     expect(registry.overloaded).toBe(true);
-    noisy[0]?.socket.emit('message', HEARTBEAT, false);
+    expect(noisy[0]?.session.backlogBytes).toBeLessThan(share / 2);
     expect(noisy[0]?.session.isPaused).toBe(false);
-    // after the grace, the next frame of a session with a fair share pauses it again
-    await vi.advanceTimersByTimeAsync(MAX_PAUSE_MS);
-    noisy[0]?.socket.emit('message', HEARTBEAT, false);
-    expect(noisy[0]?.session.isPaused).toBe(true);
+    for (const one of noisy.slice(1)) expect(one.session.isPaused).toBe(true);
     // silence counts during the global pause: the noisy agents, silent since their frames, are dropped at lostAfterMs
     await vi.advanceTimersByTimeAsync(INTERIM_AGENT_PARAMS.lostAfterMs);
     for (const one of noisy) expect(one.socket.terminated).toBe(true);
+  });
+
+  it('under sustained overload of 50 noisy agents over a slow store, the process stays below mark + sessions x (share + one frame), through many pause and resume cycles', async () => {
+    vi.useFakeTimers();
+    const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB });
+    const waiting: (() => void)[] = [];
+    const slow = fakeStore([], { writeResult: () => new Promise<WriteOutcome>((resolve) => waiting.push(() => resolve('written'))) });
+    const sessions = Array.from({ length: 50 }, (_, n) =>
+      start(slow, Date.now, registry, [], [], { agentId: `0190a5b0-0000-7000-8000-${String(200 + n).padStart(12, '0')}`, orgId: NOISY_ORG }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    // results of about 20 KiB: the budget (10.7 MiB burst per agent) is never the reason of a pause here
+    const frame = Buffer.from(JSON.stringify({ type: 'result', check_id: CHECK, env_id: ENV, ok: false, latency_ms: 1, error: 'x', payload: { pad: Array.from({ length: 2 }, () => 'q'.repeat(10_000)) } }));
+    const bound = (): number => registry.limits.pauseBytes + sessions.length * (registry.fairShare + frame.length);
+    let highest = 0;
+    let overloadedSteps = 0;
+    for (let step = 0; step < 400; step += 1) {
+      // every agent that may send sends (an honest peer: nothing while paused)
+      for (const one of sessions) if (!one.session.isPaused && one.socket.closedWith === null) one.socket.emit('message', frame, false);
+      highest = Math.max(highest, registry.backlogBytes);
+      expect(registry.backlogBytes).toBeLessThanOrEqual(bound());
+      if (registry.overloaded) overloadedSteps += 1;
+      // the store is slower than the agents: it handles 30 of the waiting results per step
+      for (const release of waiting.splice(0, 30)) release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(registry.backlogBytes).toBeLessThanOrEqual(bound());
+    }
+    expect(overloadedSteps).toBeGreaterThan(300);
+    expect(highest).toBeGreaterThan(registry.limits.pauseBytes);
+    for (const one of sessions) {
+      expect(one.socket.closedWith).toBeNull();
+      expect(one.socket.pauses).toBeGreaterThanOrEqual(3);
+      expect(one.socket.resumes).toBeGreaterThanOrEqual(2);
+    }
   });
 
   it('a session that connects while the process is above its mark reads (it holds nothing); below the low mark all paused ones read again', async () => {

@@ -11,6 +11,7 @@ import {
   FRAME_BURST,
   FRAMES_PER_MINUTE,
   MAX_PAUSE_MS,
+  MIN_PAUSE_MS,
 } from './budget.ts';
 
 const T0 = 1_000_000;
@@ -46,9 +47,15 @@ describe('the buckets', () => {
   it('a burst of frames is free, the frame that goes below zero pauses for the time its rate needs', () => {
     const budget = new AgentBudget(T0);
     for (let i = 0; i < Math.floor(FRAME_BURST); i += 1) expect(budget.take(10, T0)).toBe(0);
+    // the debt of a part of one frame would need 3 ms: the shortest pause is MIN_PAUSE_MS (no pause and resume for every chunk)
+    expect(budget.take(10, T0)).toBe(MIN_PAUSE_MS);
+    // a deeper debt pauses for the time the rate needs
+    for (let i = 0; i < 2000; i += 1) budget.take(10, T0);
+    const debt = Math.floor(FRAME_BURST) + 2002 - FRAME_BURST;
     const verdict = budget.take(10, T0);
-    expect(verdict).toBeGreaterThan(0);
-    expect(verdict).toBeLessThanOrEqual(Math.ceil(60_000 / FRAMES_PER_MINUTE));
+    expect(verdict).toBeGreaterThanOrEqual(Math.floor(debt * (60_000 / FRAMES_PER_MINUTE)));
+    expect(verdict).toBeLessThanOrEqual(Math.ceil(debt * (60_000 / FRAMES_PER_MINUTE)) + 1);
+    expect(verdict).toBeGreaterThan(MIN_PAUSE_MS);
   });
 
   it('bytes count: the byte burst, then a pause of the byte debt at the byte rate', () => {

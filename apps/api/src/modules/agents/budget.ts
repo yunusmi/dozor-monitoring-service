@@ -3,7 +3,8 @@
 // start with a fresh budget.
 //
 // A frame always takes its tokens. A bucket below zero means the agent is ahead of its rate: the socket is paused for the time the
-// buckets need to be back at zero, never longer than MAX_PAUSE_MS. The agent ends a connection whose ping waited for its pong more than
+// buckets need to be back at zero, at least MIN_PAUSE_MS (no pause and resume for every chunk at the rate), never longer than
+// MAX_PAUSE_MS. The agent ends a connection whose ping waited for its pong more than
 // its pongTimeoutMs (apps/agent connection.ts DEFAULT_TIMINGS, 30 s), and a paused socket reads no ping, so every pause must be far
 // shorter than that, with room for the store to handle what was read before the ping.
 //
@@ -25,8 +26,10 @@ export const FRAMES_PER_MINUTE = 25_000;
 export const BYTES_PER_MINUTE = 64 * 1024 * 1024;
 /** The burst: the buckets hold this much time of their rate. */
 export const BURST_MS = 10_000;
-/** The longest pause for the budget (and for the process's backlog, session.ts): a third of the agent's pong timeout. */
+/** The longest pause for the budget: a third of the agent's pong timeout. */
 export const MAX_PAUSE_MS = 10_000;
+/** The shortest: at the rate an agent would otherwise read one chunk and pause again every few ms; 250 ms is about 100 frames. */
+export const MIN_PAUSE_MS = 250;
 
 const FRAME_RATE = FRAMES_PER_MINUTE / 60_000;
 const BYTE_RATE = BYTES_PER_MINUTE / 60_000;
@@ -61,7 +64,7 @@ export class AgentBudget {
     this.bytes -= Number.isFinite(size) && size > 0 ? size : 0;
     if (this.frames < -FRAME_BURST || this.bytes < -BYTE_BURST) return 'hard';
     const behind = Math.max(-this.frames / FRAME_RATE, -this.bytes / BYTE_RATE, 0);
-    return behind > 0 ? Math.min(MAX_PAUSE_MS, Math.ceil(behind)) : 0;
+    return behind > 0 ? Math.min(MAX_PAUSE_MS, Math.max(MIN_PAUSE_MS, Math.ceil(behind))) : 0;
   }
 
   /** Both buckets full at `now`: forgetting this budget changes nothing. */

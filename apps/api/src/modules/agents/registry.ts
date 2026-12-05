@@ -4,8 +4,10 @@
 //
 // The registry also keeps the bytes of frames that wait to be handled in ALL sessions of the process (T-070 review 2 m3): one session
 // is bounded (session.ts, 8 MiB pause, 16 MiB hard cap), but a thousand agents replaying after an outage are not. Above the global
-// high-water mark the sessions that hold a fair share of it or more stop reading (session.ts FAIR_SHARE_BYTES; quiet agents, of any
-// company, read on) until the total is below the low-water mark, each for at most MAX_PAUSE_MS at a time.
+// high-water mark a session stops reading once its own waiting frames reach the fair share (fairShare: the low mark divided among the
+// live sessions, at least 64 KiB) and reads again when its own queue has drained below half of it, or the total is below the low
+// mark. So the total stays below mark + sessions x (share + one frame of 512 KiB), a pause lasts as long as the session's own store
+// needs to drain half a share, and a quiet agent (of any company) holding less than the share is never paused.
 //
 // And the budget of each agent over time (budget.ts), here and not in the session, so that a reconnect does not reset it.
 import { getHeapStatistics } from 'node:v8';
@@ -69,6 +71,9 @@ export function limitsForHeap(heapLimit: number = getHeapStatistics().heap_size_
   return { pauseBytes: Math.floor(limit / 8), resumeBytes: Math.floor(limit / 16) };
 }
 
+/** The smallest fair share: a few results of the agent, so a busy agent is never paused for every frame. */
+export const MIN_FAIR_SHARE_BYTES = 64 * 1024;
+
 /** Budgets kept for agents without a live connection at most; beyond it the full ones (nothing to remember) are forgotten. */
 const MAX_IDLE_BUDGETS = 10_000;
 
@@ -125,6 +130,11 @@ export class AgentRegistry {
   /** Every session of the process must stop reading (the global backlog is above the mark and not yet below the low mark). */
   get overloaded(): boolean {
     return this.overloadedNow;
+  }
+
+  /** Above the mark, a session pauses at this many waiting bytes: the low mark shared among the live sessions, at least 64 KiB. */
+  get fairShare(): number {
+    return Math.max(MIN_FAIR_SHARE_BYTES, Math.floor(this.limits.resumeBytes / Math.max(1, this.live.size)));
   }
 
   /** Bytes of frames waiting in all sessions of the process (tests, metrics). */

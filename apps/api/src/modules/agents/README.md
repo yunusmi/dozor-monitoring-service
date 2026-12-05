@@ -38,20 +38,29 @@ reads again below 4 MiB; beyond 600 / 16 MiB the connection closes with 1013.
 
 **Budget over time** (budget.ts, T-070 review 2 m1 and T-218 review 1): two token buckets per AGENT, kept in the registry so a
 reconnect does not reset them: 25,000 frames and 64 MiB per 60 s, burst 10 s of that rate (about 4,167 frames, 10.7 MiB). A frame
-always takes its tokens; an agent below zero is paused for the time its rate needs, at most MAX_PAUSE_MS = 10 s. An agent replaying
+always takes its tokens; an agent below zero is paused for the time its rate needs, at least 250 ms (no pause and resume for every
+chunk at the rate) and at most MAX_PAUSE_MS = 10 s. An agent replaying
 its buffer after an outage is metered, not dropped: a whole window of the agent (500 results / 4 MiB) passes in under 4 s at the
 rate. Only a debt of a whole burst (a peer that does not stop while paused) closes with 1013.
 
 **Why 10 s:** a paused socket reads no ping, so no pong goes out, and the agent ends a connection whose ping waited more than its
 pongTimeoutMs (apps/agent connection.ts DEFAULT_TIMINGS, 30 s; duplicated as budget.ts AGENT_PONG_TIMEOUT_MS, the API cannot depend
 on the agent package, budget.test.ts ties them). 10 s is a third of it, with room for the store to handle what came before the ping.
-The pause for the own backlog is not capped: it waits for the store, and the pong waits for the store anyway.
+The pauses for the own backlog and for the process's backlog are not capped: they wait for the store, and the pong waits for the
+store anyway.
 
-**The whole process** (registry.ts, m3): the marks follow the heap limit (v8 heap_size_limit): pause above 1/8 of it, read again
-below 1/16 (256 / 128 MiB for a 2 GiB heap, 512 / 256 MiB for 4 GiB; the constructor takes an explicit pair). Above the mark only the
-sessions holding 1 MiB (FAIR_SHARE_BYTES) or more of waiting frames pause: the agents that make the backlog wait, while a quiet agent of
-any company reads on. Such a pause lasts MAX_PAUSE_MS at most; then the session reads for MAX_PAUSE_MS whatever the backlog (its own
-caps of 600 / 16 MiB still hold) before the process's backlog may pause it again.
+**The whole process** (registry.ts, m3, T-218 review 2): the marks follow the heap limit (v8 heap_size_limit): above 1/8 of it the
+process is overloaded, below 1/16 it is not (256 / 128 MiB for a 2 GiB heap, 512 / 256 MiB for 4 GiB; the constructor takes an
+explicit pair). While overloaded, a session stops reading once its own waiting frames reach the fair share, and reads again once its
+own queue has drained below half of it (or the process is below the low mark). The share is the low mark divided among the live
+sessions, at least 64 KiB: `share = max(64 KiB, resumeBytes / live sessions)`. No timer ends such a pause, so however long the overload
+lasts the waiting frames of the process stay below
+
+    pauseBytes + sessions x (share + one frame)      (one frame: at most 512 KiB, the frame that reaches the share)
+
+e.g. 256 MiB + 1,000 x (128 KiB + 512 KiB) at worst for 1,000 agents on a 2 GiB heap, about 256 + 1,000 x 150 KiB with typical
+results. A pause lasts as long as the session's own store needs to drain half a share; a quiet agent (of any company) holding less
+than the share is never paused. A store stalled past the agent's pong timeout ends in a reconnect, as any stalled store does.
 
 **Silence and last_seen_at:** silence (60 s without a frame) is counted also while paused, so a dead agent behind a paused socket is
 dropped and judged offline as usual (every pause but the backlog's is far shorter). last_seen_at is only ever the time of a real frame,

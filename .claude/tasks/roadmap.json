@@ -3699,7 +3699,7 @@
         "apps/android/app/src/main/java/dev/dozor/profile/ProfileScreen.kt",
         "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "full-screen intent, DND bypass, notification actions"
       ],

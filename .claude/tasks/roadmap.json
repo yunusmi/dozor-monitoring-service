@@ -10597,7 +10597,7 @@
         "apps/api/src/modules/status/status.controller.ts",
         "apps/api/src/modules/status/status.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "race answers 409 (test)",
         "no fixed sleep in the lock test",

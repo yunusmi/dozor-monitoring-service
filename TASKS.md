@@ -219,7 +219,7 @@
 | T-304 | Wire the push channel (found during T-054): push in DELIVERY_CHANNELS, NotifierConfig.push from pushConfigFromEnv, worker senders() builds createPushChannel and closes it, logPushStart, notifierInfo.… | backend | T-054, T-212, T-298 | ⬜ TODO |  |  |
 | T-305 | POST /me/devices (found during T-054): the meDevicesRegister contract has no route, so no device can register for push; upsert on (user_id, push_token) in the user scope, account_audit_log row, token… | backend | T-054 | ⬜ TODO |  |  |
 | T-306 | Worker minors from the T-212 and T-298 reviews: fan-out test for the step0 payload planBase branch; notificationsOf reports a dropped out-of-range at or planBase (unknownReason or a warning); stop() … | backend | T-212, T-298 | ⬜ TODO |  |  |
-| T-307 | Status verify-domain minors (found during the T-291 review): a domain row deleted between ensureDomainRow and the locked re-read answers 409 conflict instead of 500 FoundationError; the lock-wait int… | backend | T-291 | 🔍 IN_REVIEW |  |  |
+| T-307 | Status verify-domain minors (found during the T-291 review): a domain row deleted between ensureDomainRow and the locked re-read answers 409 conflict instead of 500 FoundationError; the lock-wait int… | backend | T-291 | ⚙️ CONFIGURED |  |  |
 | T-308 | Invite page minors (found during the T-204 review): an old ?token= invite link shows an 'expired, ask for a new invitation' text like the reset page legacyQuery (new ru/en keys); remove the unused re… | frontend | T-204 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation

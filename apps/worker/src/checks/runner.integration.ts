@@ -181,6 +181,7 @@ describe('a worker with WORKER_LOCATIONS and the isolated runner', () => {
       REDIS_URL,
       WORKER_LOCATIONS: 'fra',
       WORKER_PREFETCH: '2',
+      WORKER_NOTIFIER: 'off',
       ENCRYPTION_KEY: KEY,
     };
     const runner = checkRunner(env, {

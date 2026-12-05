@@ -343,6 +343,19 @@ describe('limits of invite letters (INTERIM, Q-104)', () => {
     // Parallel callers: the second is refused while the first is still reserved.
     expect(waitOf(cooldown.take(A, 'a@example.invalid', 1_003))).toBeGreaterThan(0);
   });
+
+  it('releasing a failed repeat from a company already counted keeps that company\'s earlier cap slot', () => {
+    const cooldown = new InviteCooldown(10, 3, 1_000);
+    const address = 'a@example.invalid';
+    expect(waitOf(cooldown.take(A, address, 0))).toBe(0); // A's letter is sent: its slot is counted
+    const repeat = cooldown.take(A, address, 100); // after the cooldown A takes again ...
+    if (!repeat.ok) throw new Error('expected a reservation');
+    repeat.release(); // ... and the send fails: the repeat is given back, A's earlier slot stays
+    expect(waitOf(cooldown.take(B, address, 200))).toBe(0);
+    expect(waitOf(cooldown.take('0190a5b0-0000-7000-8000-0000000000c3', address, 201))).toBe(0); // the cap (3) minus A's slot is now full
+    expect(cooldown.take('0190a5b0-0000-7000-8000-0000000000d4', address, 300)).toEqual({ ok: false, wait: 1_000, why: 'address_cap' });
+    expect(waitOf(cooldown.take(A, address, 400))).toBe(0); // A still holds its slot and is not refused
+  });
 });
 
 describe('the key of refused acceptances', () => {

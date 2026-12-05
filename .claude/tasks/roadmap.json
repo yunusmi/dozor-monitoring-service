@@ -9853,14 +9853,16 @@
         "apps/web/src/features/auth/SecurityPage.tsx",
         "apps/web/src/features/status/status.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "no inline useBlocker left in features",
         "leave dialogs behave as before (existing tests green), a test for StatusPage leaving right after a save",
         "web unit, tsc, eslint green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge d6f5c15; web policies + status + auth tests 221/221, web tsc 0, eslint 0, check-diff OK 4 files"
+      ],
+      "review": "reviewer a09b929d43bed4b2c: ACCEPT; minors: the save-then-leave test may also pass on the old code (TanStack re-registers shouldBlockFn), no StrictMode test for the SecurityPage confirm effect",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

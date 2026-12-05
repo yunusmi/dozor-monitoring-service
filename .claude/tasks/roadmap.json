@@ -7336,9 +7336,10 @@
         "apps/api/src/modules/checks/**",
         "apps/api/src/modules/domains/probe-steps.integration.ts",
         "packages/contracts/src/contract.test.ts",
-        "packages/contracts/src/actions.test.ts"
+        "packages/contracts/src/actions.test.ts",
+        "apps/web/src/features/heartbeat/heartbeat.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reviewed endpoint table rows",
         "api uses the contract schemas",
@@ -7348,7 +7349,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T03:45:52.714Z"
     },

@@ -2522,7 +2522,7 @@
       "owns": [
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "threshold validation",
         "per-environment override",
@@ -3540,14 +3540,14 @@
         "apps/ios/Core/App/MainTabView.swift",
         "apps/ios/Features/Profile/ProfileViews.swift"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "ack from a notification without opening the app"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "mobile",
       "claimedAt": "2026-12-05T06:10:52.295Z"
     },

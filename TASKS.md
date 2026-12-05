@@ -285,7 +285,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | ⚙️ CONFIGURED | merge f6f2d6a; api unit 778/778, tsc only the known services/copy.ts(131) from main, eslint 0, oncall integration 26/26 on dozor_t060/t060b, check-diff OK 13 files |  |
-| T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052 | 🟡 IN_PROGRESS |  |  |
+| T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052 | 🔍 IN_REVIEW |  |  |
 | T-062 | Web on-call R1 and override dialog | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-063 | Web escalation policy R2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 3 ACCEPT (a2a684e1c07fbadab) at 5b42835; merged f0cb817; policies 38/38, lint/typecheck clean; qa-live widths/themes deferred to the final QA pass |  |
 | T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-024 | ⚙️ CONFIGURED | n |  |
@@ -336,7 +336,7 @@
 | T-100 | iOS foundation: project, tokens, API client, auth, M1 | mobile | T-024 | ⚙️ CONFIGURED | merged; never compiled (no Xcode here): acceptance 'builds on macOS' is PENDING the owner's first Mac build |  |
 | T-101 | iOS alert B1, incident B2, incidents M2, offline queue | mobile | T-100 | ⚙️ CONFIGURED | merged; never compiled (no Xcode here): the owner's Mac build and tests are PENDING |  |
 | T-102 | iOS services M3-M4, on-call B3, M6, profile M5 | mobile | T-100, T-101, T-024 | ⚙️ CONFIGURED | final review ACCEPT (af4580322a43f8cf8) of cc10117+9a58778; merged ccc2d5c; check-diff OK 22 files; not compiled (no Xcode): PENDING the owner's Mac build |  |
-| T-103 | iOS critical alerts, actions, Live Activity, M7-M9 | mobile | T-101, T-054 | 🔍 IN_REVIEW |  |  |
+| T-103 | iOS critical alerts, actions, Live Activity, M7-M9 | mobile | T-101, T-054 | 🟡 IN_PROGRESS |  |  |
 | T-104 | iOS widgets M10, watch M11, iPad M12 | mobile | T-101 | ⚙️ CONFIGURED | review round 2 ACCEPT (a1f85bcee152dee08, d0b56b7); check-diff OK; merged 4b90749; wiring in T-136; build on the owner's Mac (manualCheck) |  |
 
 ## Phase 9 — Android

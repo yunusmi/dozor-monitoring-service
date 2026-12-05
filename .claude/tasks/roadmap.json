@@ -5833,7 +5833,7 @@
         "packages/contracts/src/contract.test.ts",
         "packages/contracts/src/actions.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "contracts get GET /orgs/{org}/invites, POST .../invites/{id}/resend, DELETE .../invites/{id}; the API implements them; the web team screen (T-065) works against them",
         "InviteRequest may name teams (Q-62 answer 9)",
@@ -5848,8 +5848,10 @@
         "orgs routes drop the route-level action now carried by the descriptors (T-144); orgs.leave uses view today, so limited members cannot leave (Q-39)",
         "a test that accept and an environment archive serialise on the org row (T-032 review); the lock order invite FOR UPDATE then inviter membership FOR SHARE is checked against deleting the inviter (possible deadlock via ON DELETE SET NULL, T-032 review)"
       ],
-      "evidence": [],
-      "review": "round 1: resend race (old token accepted via id-only relock); accept throttle keyed by raw socket address (proxy/IPv6); invite mail unlimited (per-address cooldown, per-company daily cap); minors: unconfirmed account blocks invitee, token in query (T-204), throttle tests",
+      "evidence": [
+        "merge 51bf53a; api unit 688/688, eslint 0, tsc only known copy.ts(131), orgs integration 39/39 (t158/t158b), contracts 272/272, core 29/0, check-diff OK 18 files"
+      ],
+      "review": "reviewer a14da4f4c01c0c507: round 1 CHANGES_REQUESTED (resend race, throttle key, unlimited invite mail); round 2 ACCEPT; minors filed as T-258/T-259, multi-company abuse added to Q-104",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

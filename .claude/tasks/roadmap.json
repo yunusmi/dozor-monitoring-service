@@ -9165,6 +9165,64 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-266",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent gateway memory bound follow-ups (found during the T-218 review round 3): re-evaluate every session's global pause in registry add/remove while overloaded, cap connections per process (tied to the heap limit), and correct the documented bound (about pauseBytes + 2 x resumeBytes + N x frame when sessions join during overload)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-218"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/registry.ts",
+        "apps/api/src/modules/agents/session.ts",
+        "apps/api/src/modules/agents/session.test.ts",
+        "apps/api/src/modules/agents/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a session joining or leaving during overload re-evaluates the share for all sessions",
+        "connection cap per process with a 1013/close answer and a test",
+        "comments and README state the real bound",
+        "test of joins during overload"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-267",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incident engine minors (found during the T-222 review round 2): guard INCIDENT_COLUMNS against expressions with commas (or build the NULL row without counting columns), and a writer test that a storeResultOnce failure with a planned round logs incident.engine_gave_up",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-222"
+      ],
+      "owns": [
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/incidents/rows.ts",
+        "apps/worker/src/results/writer.ts",
+        "apps/worker/src/results/writer.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a unit test or module assert fails on a comma expression in INCIDENT_COLUMNS",
+        "writer unit test pins engine_gave_up on this path"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

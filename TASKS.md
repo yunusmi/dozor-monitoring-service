@@ -178,6 +178,8 @@
 | T-263 | Vacation calendar for on-call (found during T-060; blocked by Q-106): vacations as dated entries per member that the timeline, resolver and simulate skip | backend | T-060 | ⬜ TODO |  |  |
 | T-264 | Notifier text per recipient language (found during T-245): render.ts has one Russian-only HEAD/TAIL table and MessageFacts carries no locale; pick ru/en per recipient from users.locale (company defau… | backend | T-245 | ⬜ TODO |  |  |
 | T-265 | Core function for releasing an absorbed incident (found during T-233): export from packages/core/src/incidents the rule the API rebuilt in apps/api/src/modules/incidents/release.ts (decideRelease), a… | backend | T-233 | ⬜ TODO |  |  |
+| T-266 | Agent gateway memory bound follow-ups (found during the T-218 review round 3): re-evaluate every session's global pause in registry add/remove while overloaded, cap connections per process (tied to t… | backend | T-218 | ⬜ TODO |  |  |
+| T-267 | Incident engine minors (found during the T-222 review round 2): guard INCIDENT_COLUMNS against expressions with commas (or build the NULL row without counting columns), and a writer test that a store… | backend | T-222 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

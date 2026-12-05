@@ -9310,14 +9310,23 @@
         "apps/worker/src/notifier/core/render.test.ts",
         "apps/worker/src/notifier/core/load.ts",
         "apps/worker/src/notifier/core/fanout.ts",
-        "apps/worker/src/notifier/core/fanout.test.ts"
+        "apps/worker/src/notifier/core/fanout.test.ts",
+        "apps/worker/src/notifier/email/email.ts",
+        "apps/worker/src/notifier/email/email.test.ts",
+        "apps/worker/src/notifier/push/sender.ts",
+        "apps/worker/src/notifier/push/sender.test.ts",
+        "apps/worker/src/notifier/telegram/sender.ts",
+        "apps/worker/src/notifier/telegram/sender.test.ts",
+        "apps/worker/src/notifier/telegram/format.ts",
+        "apps/worker/src/notifier/telegram/format.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
         "every built-in event has ru and en subject and text",
         "a recipient with users.locale=en gets English, others Russian",
         "tenant templates unchanged",
-        "unit tests"
+        "unit tests",
+        "owns widened by the orchestrator 2026-12-05: email, push and telegram senders pass the contact locale into MessageFacts (channel recipients stay Russian); the company default fallback of the title does not exist in DATA_MODEL (orgs has no locale), so the fallback is Russian"
       ],
       "evidence": [],
       "review": null,

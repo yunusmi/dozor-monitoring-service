@@ -7342,7 +7342,7 @@
         "apps/api/src/modules/checks/README.md",
         "apps/api/src/modules/checks/checks.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "no pooled connection or row lock is held while a probe runs",
         "a slow target cannot exhaust the pool",
@@ -7350,8 +7350,10 @@
         "the checks.test audit record is committed before the probe sends a secret (T-166 review round 2)",
         "test runs and domain probes get a per-company cap so two callers cannot keep the process cap busy for every company (T-166 review round 2)"
       ],
-      "evidence": [],
-      "review": "reviewer af52f3d38f179efcc: ACCEPT with minors; orchestrator asks to fix before merge: idempotency key stuck 24 h after a failed step 2/3 (regression), token recheck tests, slot check before decrypt, docs/comments, test hygiene",
+      "evidence": [
+        "merge d048b9d; api unit 800/800, tsc only the known services/copy.ts(131) from main, eslint 0, domains + checks integration 50/50 on dozor_t202/t202b (the blackhole pool test made deterministic in 787e9b1, 3 runs in a row green), check-diff OK 21 files"
+      ],
+      "review": "independent review: round 1 CHANGES_REQUESTED (idempotency key stuck for 24 h, probe cap placement), final ACCEPT; the flaky wall-clock bound replaced by an ordering assertion with injected caps",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -7897,7 +7899,7 @@
         "packages/database/src/models/ops/access.ts",
         "packages/database/src/models/ops/ops.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an invalid round pages the environment admins once through the real notifier (integration test)",
         "no page for a round that is only blind",
@@ -7905,9 +7907,9 @@
         "migration check_rounds.invalid boolean NOT NULL DEFAULT false (UPDATE grant for dozor_app), up/down/up; the ops/recorded.ts checksum line is added by the orchestrator after T-221 merges"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer af1d70d639ae2d12f round 1 CHANGES_REQUESTED: the integration test never runs the real notifier path (relay, DeliveryConsumer, FanoutHandler round_invalid, loadAdmins, EmailSender); no test that a blind-only round does not page; archived/missing environment still pages (orchestrator: skip like openings); fieldOf clamps code points vs zod UTF-16 length",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T01:44:55.960Z"
     },
@@ -7936,9 +7938,10 @@
         "apps/worker/src/notifier/core/params.ts",
         "apps/worker/src/runner/index.test.ts",
         "apps/worker/src/checks/runner.integration.ts",
-        ".env.example"
+        ".env.example",
+        "apps/worker/src/main.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a built worker relays and delivers a notify row end to end on the dev stand",
         "config refuses a missing SMTP host only when email channels exist",
@@ -7947,9 +7950,9 @@
         "shutdown order relay -> consumers -> broker"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer a4231463e75f8e3fc round 1 CHANGES_REQUESTED: SMTP_PORT 1025 (container port) in apps/worker/.env.example; no DECISIONS row (orchestrator); no EXPLAIN evidence; start-failure test does not cover a ticking relay; fake transport only (opt-in Mailpit run); main.ts shutdown budget; close() rejection skips cleanup; http webhook scheme silent; error text names PORTS for deny CIDRs; SMTP_* provisional under Q-24",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:56:27.126Z"
     },
@@ -8276,7 +8279,7 @@
         "apps/web/src/features/postmortem/postmortem.test.tsx",
         "apps/web/src/features/postmortem/present.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "additive contract change with reviewed endpoint-table rows",
         "the API passes expect_level to manualEscalate",
@@ -8689,7 +8692,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API clock skew cannot judge a live agent offline",
         "(moved to T-287) the panel learns about a sweep judgement without reload",
@@ -9036,9 +9039,9 @@
         "from the T-250 review: orgs README says a header-less script behind the same NAT or IPv6 /64 can use up that key's preview/accept budget for 15 minutes (accepted limit as in T-158), and that browsers without Sec-Fetch-Site (Safari before 16.4) still get cross-site image loads counted; note for T-024/Q-10 that a web app and API on different origins would 403 every preview and accept"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer acc46a607e884227e round 1 CHANGES_REQUESTED: one company can fill the cross-company per-address cap alone (blocks every other company for 24 h and reveals letters; Retry-After exact); misindented line; vacuous org-id assertion; constructor default perAddress Infinity; README refund wording",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T02:17:46.467Z"
     },
@@ -9754,7 +9757,9 @@
         "apps/worker/src/agents/offline.ts",
         "apps/worker/src/agents/offline.test.ts",
         "apps/worker/src/agents/sweep.ts",
-        "apps/worker/src/agents/params.ts"
+        "apps/worker/src/agents/params.ts",
+        "apps/api/src/modules/agents/store.ts",
+        "apps/api/src/modules/agents/incidents.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -9762,7 +9767,8 @@
         "exact SQL equality test",
         "comments and README match the code",
         "unit, tsc, eslint and agents integration green",
-        "from the T-246 review: the worker params graceMs doc says the stored last_seen_at is the database time of the write (it may lead or lag the last frame)"
+        "from the T-246 review: the worker params graceMs doc says the stored last_seen_at is the database time of the write (it may lead or lag the last frame)",
+        "from the T-246 review round 2: store.ts says last_seen_at/closing time depend on the separate FOR NO KEY UPDATE statement before the UPDATE; the comment on monotonic DB time names a database clock step back (retryInMs then about 60 s plus the step); incidents.ts:189 doc names retryInMs; the m5 lock-wait test uses a latch after the holder SELECT instead of a 100 ms assumption"
       ],
       "evidence": [],
       "review": null,
@@ -9844,9 +9850,10 @@
       "owns": [
         "apps/web/src/features/policies/PolicyEditor.tsx",
         "apps/web/src/features/status/StatusPage.tsx",
-        "apps/web/src/features/auth/SecurityPage.tsx"
+        "apps/web/src/features/auth/SecurityPage.tsx",
+        "apps/web/src/features/status/status.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no inline useBlocker left in features",
         "leave dialogs behave as before (existing tests green), a test for StatusPage leaving right after a save",
@@ -9881,7 +9888,8 @@
         "apps/worker/src/agents/sweep.ts",
         "apps/worker/src/agents/sweep.integration.ts",
         "infra/dev/dev.compose.yml",
-        "infra/dev/db.sh"
+        "infra/dev/db.sh",
+        "apps/api/src/modules/agents/session.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -9889,7 +9897,8 @@
         "the panel receives it through the existing API ws relay (integration test across worker and API relay or a broker-level assertion)",
         "migration up/down/up",
         "broker permission documented for production",
-        "notify relay behaviour unchanged"
+        "notify relay behaviour unchanged",
+        "from the T-246 review: the agent.status event at (session onStatus) uses the database time too, so the panel event time matches the stored times"
       ],
       "evidence": [],
       "review": null,
@@ -9916,7 +9925,8 @@
         "one press pages at most one level (stale level answers 200, the page shows the current level)",
         "no postmortem GET on the incident page",
         "manual incidents labelled (RU/EN keys)",
-        "tests"
+        "tests",
+        "from the T-232 review: the fake escalate raises escalation_level, the escalated sample incident has a level above 0, the fake postmortem save sets has_postmortem"
       ],
       "evidence": [],
       "review": null,
@@ -9948,6 +9958,34 @@
         "models decode the new fields",
         "escalate sends expect_level",
         "fakes and tests updated (compile check on a Mac is the owner's manual step)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-290",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Endpoint-table fingerprint of optional bodies (found during the T-232 review): table-row.ts treats an optional request body as empty (escalate reads b-), so a later change to EscalateRequest is invisible to the reviewed table; unwrap optional and fingerprint the inner schema",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-232"
+      ],
+      "owns": [
+        "packages/contracts/src/table-row.ts",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an optional body is fingerprinted by its inner schema",
+        "the escalate row updated",
+        "a test that changing an optional body changes the row"
       ],
       "evidence": [],
       "review": null,

@@ -7936,9 +7936,10 @@
         "apps/worker/src/notifier/core/params.ts",
         "apps/worker/src/runner/index.test.ts",
         "apps/worker/src/checks/runner.integration.ts",
-        ".env.example"
+        ".env.example",
+        "apps/worker/src/main.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a built worker relays and delivers a notify row end to end on the dev stand",
         "config refuses a missing SMTP host only when email channels exist",
@@ -7947,9 +7948,9 @@
         "shutdown order relay -> consumers -> broker"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer a4231463e75f8e3fc round 1 CHANGES_REQUESTED: SMTP_PORT 1025 (container port) in apps/worker/.env.example; no DECISIONS row (orchestrator); no EXPLAIN evidence; start-failure test does not cover a ticking relay; fake transport only (opt-in Mailpit run); main.ts shutdown budget; close() rejection skips cleanup; http webhook scheme silent; error text names PORTS for deny CIDRs; SMTP_* provisional under Q-24",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:56:27.126Z"
     },
@@ -9026,7 +9027,7 @@
       "owns": [
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "company A's invite does not 429 company B's invite to the same address within the cooldown, and the 429 does not reveal another company's invite",
         "a looser per-address cap across companies (interim number, recorded under Q-104)",

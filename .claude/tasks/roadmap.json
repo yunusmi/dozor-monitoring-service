@@ -2276,7 +2276,7 @@
         "apps/worker/src/notifier/telegram/**",
         "apps/api/src/modules/telegram/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "ack from a button",
         "webhook secret verified",
@@ -2308,7 +2308,7 @@
         "apps/worker/src/notifier/push/**",
         "apps/api/src/modules/push/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "one-time token bound to incident and user",
         "no real sends in tests"
@@ -2507,14 +2507,12 @@
       "deps": [
         "T-025",
         "T-014",
-        "T-052",
-        "T-053",
-        "T-054"
+        "T-052"
       ],
       "owns": [
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "threshold validation",
         "per-environment override",
@@ -2526,14 +2524,15 @@
         "alert rules PUT (rules.manage, environments reach): canChange over the union of env_ids before and after, all for a rule without env_ids (T-144 review)",
         "templates are saved through normaliseTemplate (apps/worker notifier core, T-052): CRLF/CR become LF on save",
         "from T-053: creating or testing a company-bot Telegram channel calls setWebhook with secret_token = webhookSecretFor(master, channelId) and the URL /api/v1/telegram/webhook/<channelId>",
-        "from the T-053 review (M3): setWebhook sends allowed_updates [callback_query, message]"
+        "from the T-053 review (M3): setWebhook sends allowed_updates [callback_query, message]",
+        "orchestrator 2026-12-05: started before T-053/T-054 merge; the Telegram setWebhook criteria are done after T-053 lands in main (the orchestrator merges main into the worktree); everything else does not wait"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T05:41:56.047Z"
     },
     {
       "id": "T-062",
@@ -3526,7 +3525,7 @@
         "apps/ios/Notifications/**",
         "apps/ios/LiveActivity/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "ack from a notification without opening the app"
       ],
@@ -3534,8 +3533,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-05T06:10:52.295Z"
     },
     {
       "id": "T-104",
@@ -3660,7 +3659,7 @@
       "owns": [
         "apps/android/app/src/main/java/dev/dozor/alerts/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "full-screen intent, DND bypass, notification actions"
       ],
@@ -3668,8 +3667,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-05T06:10:53.149Z"
     },
     {
       "id": "T-113",
@@ -7433,7 +7432,7 @@
         "apps/web/src/features/auth/InviteAcceptPage.tsx",
         "apps/web/src/features/auth/auth.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "the invite token never appears in a query string, Referer or server log",
         "old ?token invite links handled like reset links (Q-88)",
@@ -7687,9 +7686,10 @@
         "apps/worker/src/escalation/README.md",
         "apps/worker/src/escalation/escalator.test.ts",
         "apps/worker/src/escalation/escalation.integration.ts",
-        "apps/worker/src/notifier/core/README.md"
+        "apps/worker/src/notifier/core/README.md",
+        "apps/worker/src/agents/sweep.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "near an on-call handoff the person paged is the one on call at the decision instant",
         "payload carries at and planBase",
@@ -7698,7 +7698,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T04:05:25.010Z"
     },
@@ -8641,7 +8641,7 @@
         "apps/web/src/app/router/pages.tsx",
         "apps/web/src/app/router/pages.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no company -> /onboarding",
         "a user with a company never lands there",
@@ -9672,7 +9672,8 @@
       "acceptance": [
         "the full worker integration suite passes in one slot in any file order",
         "each file cleans up or scopes to its own company",
-        "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)"
+        "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)",
+        "also under load (T-054 round 2): api src/modules/deploys/discovery.test.ts imports every module and hit its 60 s timeout (87 s alone); give module-importing tests a budget that holds under parallel runs, or share one import"
       ],
       "evidence": [],
       "review": null,
@@ -10179,7 +10180,16 @@
       "owns": [
         "apps/api/src/modules/public/**",
         "apps/status/src/middleware.ts",
-        "apps/status/src/lib/api.ts"
+        "apps/status/src/lib/api.ts",
+        "apps/status/src/custom-domain.test.ts",
+        "apps/status/src/components/PageHeader.astro",
+        "apps/status/src/layouts/Base.astro",
+        "apps/status/src/pages/[slug]/index.astro",
+        "apps/status/src/pages/[slug]/subscribe.astro",
+        "apps/status/src/pages/[slug]/subscription.astro",
+        "apps/status/src/pages/index.astro",
+        "apps/status/README.md",
+        "apps/status/.env.example"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -10191,7 +10201,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T04:43:54.324Z"
     },
@@ -10211,13 +10221,15 @@
         "packages/contracts/src/endpoint-table.ts",
         "apps/api/src/modules/public/**",
         "apps/status/src/lib/page-name.ts",
-        "apps/status/src/components/PageHeader.astro"
+        "apps/status/src/components/PageHeader.astro",
+        "apps/status/src/lib/api.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "additive contract field with a reviewed table row",
         "status page header shows the name",
-        "tests"
+        "tests",
+        "from T-294: move DomainParams, DomainAnswer and publicDomain (public.domain, GET /public/v1/domains/{host}, auth PUBLIC) from apps/api/src/modules/public/descriptors.ts into packages/contracts/src/public with a reviewed endpoint-table row; apps/status lib/api.ts parses the answer with the contract schema instead of the hand-written TODO-contract parser"
       ],
       "evidence": [],
       "review": null,
@@ -10404,7 +10416,8 @@
         "packages/contracts/src/all-endpoints.ts",
         "packages/crypto/src/**",
         "apps/api/src/modules/telegram/**",
-        "apps/worker/src/notifier/telegram/**"
+        "apps/worker/src/notifier/telegram/**",
+        "packages/core/src/notify/outbox.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -10412,7 +10425,9 @@
         "keyring rotation tested",
         "reviewed rows",
         "from the T-053 review (I3): company-bot webhook secrets derive from a key of their own (keyring label dozor/v1/mac/telegram-webhook), not from TELEGRAM_WEBHOOK_SECRET, which is sent as a header on every shared-bot update",
-        "from the T-053 review (I3): on a /webhook/<channelId> path the handler requires a telegram channel with that id in the callback's company (decoded.orgId); a mismatch is refused"
+        "from the T-053 review (I3): on a /webhook/<channelId> path the handler requires a telegram channel with that id in the callback's company (decoded.orgId); a mismatch is refused",
+        "from the T-053 round-2 review (N1): the company-bot integration test in telegram.integration.ts acks through a path whose channel id does not exist; once the path is bound, it uses a real telegram channel of company A and a mismatch test is added",
+        "from the T-053 review (M1): packages/core/src/notify/outbox.ts:224 says a removed bot is retryable false, while X8 retries a refused chat; align the comment (or the behaviour) and record which rule holds"
       ],
       "evidence": [],
       "review": null,
@@ -10494,7 +10509,7 @@
         "apps/worker/.env.example",
         "packages/contracts/src/push/index.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a push delivery reaches PushSender in a worker with credentials (test)",
         "no credentials: push_off logged and no 60-minute retry loop (test)",
@@ -10505,8 +10520,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T06:10:50.404Z"
     },
     {
       "id": "T-305",
@@ -10521,7 +10536,7 @@
       "owns": [
         "apps/api/src/modules/me/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "register upserts per (user, token) (integration)",
         "another user's token row not touched",
@@ -10533,8 +10548,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T06:10:51.431Z"
     },
     {
       "id": "T-306",
@@ -10582,7 +10597,7 @@
         "apps/api/src/modules/status/status.controller.ts",
         "apps/api/src/modules/status/status.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "race answers 409 (test)",
         "no fixed sleep in the lock test",
@@ -10594,6 +10609,61 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T05:24:58.747Z"
+    },
+    {
+      "id": "T-308",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invite page minors (found during the T-204 review): an old ?token= invite link shows an 'expired, ask for a new invitation' text like the reset page legacyQuery (new ru/en keys); remove the unused readTokenOnce from validation.ts",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-204"
+      ],
+      "owns": [
+        "apps/web/src/features/auth/InviteAcceptPage.tsx",
+        "apps/web/src/features/auth/messages.ts",
+        "apps/web/src/features/auth/validation.ts",
+        "apps/web/src/features/auth/auth.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "legacy link shows the expired text (test)",
+        "readTokenOnce gone",
+        "web tests, tsc, lint green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-309",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status domain cache eviction (found during the T-294 review): the status controller's afterCommit calls DomainCache.evict for the old and new custom_domain when a page's domain is changed, verified or removed, like evictSnapshots",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-294"
+      ],
+      "owns": [
+        "apps/api/src/modules/status/status.controller.ts",
+        "apps/api/src/modules/status/status.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an edit is visible on the next domain look-up of the same process (test)",
+        "api unit, lint, status integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

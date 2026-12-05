@@ -40,8 +40,14 @@ the admins' personal rules apply and the incident severity is used (`ADMINS_PAGE
   press after the timer moved on answers `unchanged` / `already_applied` (200, nothing sent) instead of skipping one more level. A
   negative or non-integer `expectLevel` answers `invalid` with field `expectLevel` (400).
 - T-052 (notifier): call `OnCallResolver.resolve` for audiences `step0`, `escalation` (with `index`) and `incident`, with `at` = the
-  outbox row's `created_at`; `repeat` and `recovery` answer `routes`. The audience `admins` (reason `escalation_invalid`) answers
+  decision instant (T-212: `payload.at`; a row without it falls back to the outbox row's `created_at`) and the plan base `payload.planBase`; `repeat` and `recovery` answer `routes`. The audience `admins` (reason `escalation_invalid`) answers
   `admins`: the owners and admins who may see the environment (the notifier pages them with the event `escalation_invalid`, by their own
   contacts, never through company channels; Q-103 interim as above). A step whose direct users all left the company answers `people` with
   the admins (fallback `all_on_vacation`) and the users in `departed`.
 - Wiring: `worker.ts` must start `EscalationTimer` next to `RoundSweeper` (outside the owns of T-051).
+- T-212 deploy note: `at` and `planBase` are optional in the strict notifier payload schema, so an old consumer rejects a message of a new writer.
+  Nothing is deployed to production yet, so this release ships the reader and the writers together. Rule from the first production release on: any new payload field ships in a reader release first, the writers in a later one (a reader with the new schema reads old and new rows). No config switch. Who stamps what:
+  the escalation timer stamps `planBase` only (its row is written in the decision transaction, so `created_at` is already the decision
+  time on the database clock; the process clock is not used); the agent sweep stamps `planBase` and `at` (its event time is the
+  database clock); the engine writers (incidents/engine.ts) are not stamped until T-279, and the API writers until T-299, so their rows
+  fall back to `created_at` and the stored plan base.

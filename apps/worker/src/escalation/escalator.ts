@@ -252,7 +252,7 @@ export class Escalator {
     await store.applyChange(change);
     if (!send) return 0;
     const payloads = notificationsOf(
-      { incidentId: change.incidentId, envId: change.incident.envId, severity: change.incident.severity, events: change.events },
+      { incidentId: change.incidentId, envId: change.incident.envId, severity: change.incident.severity, events: change.events, stamp: { planBase: change.incident.planBase } },
       (reason) => this.#logger.warn('escalation.unknown_notify_reason', { reason }),
     );
     await store.notify(payloads);

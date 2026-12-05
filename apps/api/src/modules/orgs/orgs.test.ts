@@ -254,12 +254,12 @@ describe('the invite letter', () => {
   });
 
   it('the link of the web app with the token encoded; without PUBLIC_URL the token itself; Russian first', () => {
-    expect(inviteLink('https://app.dozor.dev', 'dz_inv_a+b')).toBe('https://app.dozor.dev/invites/accept?token=dz_inv_a%2Bb');
+    expect(inviteLink('https://app.dozor.dev', 'dz_inv_a+b')).toBe('https://app.dozor.dev/invites/accept#token=dz_inv_a%2Bb');
     expect(inviteLink(null, 'x')).toBeNull();
     const ru = renderInviteMail(letter('ru'), 'https://app.dozor.dev');
     expect(ru.subject).toBe('Приглашение в Dozor');
     expect(ru.text).toContain('«Acme»');
-    expect(ru.text).toContain('https://app.dozor.dev/invites/accept?token=dz_inv_abc%2B%2F%3D');
+    expect(ru.text).toContain('https://app.dozor.dev/invites/accept#token=dz_inv_abc%2B%2F%3D');
     expect(ru.text).toContain('2026-12-12');
     const en = renderInviteMail(letter('en'), null);
     expect(en.subject).toBe('Invitation to Dozor');

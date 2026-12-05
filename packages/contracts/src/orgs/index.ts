@@ -9,6 +9,7 @@ import {
   IanaTimeZone,
   JsonPayload,
   LIMITS,
+  MAX_ENV_SCOPE,
   NONE,
   Name,
   NewPassword,
@@ -92,6 +93,25 @@ export const Invite = z.object({
  * (session cookie or access token) as the invited address: both are left out, the invite joins that account.
  */
 export const AcceptInviteRequest = z.strictObject({ name: Name.optional(), password: NewPassword.optional() });
+
+/** The invite link as it is written in the letter; the same bound as the accept route. */
+export const InviteTokenParams = z.strictObject({ token: text(512, 1) });
+/**
+ * `GET /invites/{token}`: what a usable link offers before it is accepted (web A5). Only what that screen shows: no ids, no token or
+ * hash, no address of the sender.
+ *   - `email`: the invited address (the account it makes); in full, or masked like `a***@example.com`, as the server is configured
+ *     (open product point, see the orgs module of the API). Masked it is not an address, hence a plain bounded text.
+ *   - `env_scope`: the NAMES of the environments the invite is limited to (null: every environment), not their ids.
+ *   - `inviter_name`: the display name of the person who sent it; null when their account has none.
+ */
+export const InvitePreview = z.object({
+  org_name: Name,
+  email: text(254, 1),
+  role: Role,
+  env_scope: list(Name, MAX_ENV_SCOPE).nullable(),
+  inviter_name: text(120).nullable(),
+  expires_at: Timestamp,
+});
 
 export const ApiToken = z.object({
   id: Uuid,
@@ -216,11 +236,26 @@ export const invitesAccept = defineEndpoint({
     method: 'POST',
     path: '/api/v1/invites/{token}/accept',
     auth: PUBLIC,
-    params: z.strictObject({ token: text(512, 1) }),
+    params: InviteTokenParams,
     body: AcceptInviteRequest,
     response: SessionResponse,
     status: 200,
     summary: 'Accept an invite: creates the account, or joins the signed-in one',
+  });
+
+/**
+ * What an invite link offers, before accepting it (web A5). Every link that cannot be used (unknown, expired, used, replaced, resent
+ * or revoked) answers the same token_invalid; refused tries share the counter of `invites.accept`.
+ */
+export const invitesPreview = defineEndpoint({
+    ...NONE,
+    id: 'invites.preview',
+    method: 'GET',
+    path: '/api/v1/invites/{token}',
+    auth: PUBLIC,
+    params: InviteTokenParams,
+    response: InvitePreview,
+    summary: 'What an invite link offers, before accepting it',
   });
 
 /** API tokens (without values) */
@@ -274,4 +309,4 @@ export const orgsExport = defineEndpoint({
 /** Leave the company: any member; "not the last owner" is a rule of core, the API answers with an error */
 export const orgsLeave = defineEndpoint({ ...NONE, id: 'orgs.leave', action: 'org.leave', method: 'POST', path: '/api/v1/orgs/{org}/leave', auth: USER, params: OrgParams, response: NoContent, status: 204, summary: 'Leave the company (Q-39 16: any member)' });
 
-export const endpoints = [orgsCreate, orgsGet, orgsUpdate, orgsMembersList, orgsMembersUpdate, orgsMembersRemove, orgsInvitesCreate, orgsInvitesList, orgsInvitesResend, orgsInvitesRevoke, invitesAccept, orgsApiTokensList, orgsApiTokensCreate, orgsApiTokensRevoke, orgsAudit, orgsExport, orgsLeave] as const;
+export const endpoints = [orgsCreate, orgsGet, orgsUpdate, orgsMembersList, orgsMembersUpdate, orgsMembersRemove, orgsInvitesCreate, orgsInvitesList, orgsInvitesResend, orgsInvitesRevoke, invitesAccept, invitesPreview, orgsApiTokensList, orgsApiTokensCreate, orgsApiTokensRevoke, orgsAudit, orgsExport, orgsLeave] as const;

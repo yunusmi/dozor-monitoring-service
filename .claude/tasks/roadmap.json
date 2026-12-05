@@ -3287,7 +3287,7 @@
         "apps/status/.env.example",
         "apps/status/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "server-rendered",
         "works without JS",
@@ -3297,7 +3297,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-05T03:18:57.586Z"
     },
@@ -7661,7 +7661,14 @@
         "apps/worker/src/incidents/notifications.ts",
         "apps/worker/src/escalation/resolver.ts",
         "apps/worker/src/incidents/notifications.decision.test.ts",
-        "apps/worker/src/escalation/resolver.decision.test.ts"
+        "apps/worker/src/escalation/resolver.decision.test.ts",
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/fanout.ts",
+        "apps/worker/src/notifier/core/fanout.decision.test.ts",
+        "apps/worker/src/notifier/core/payload.decision.test.ts",
+        "apps/worker/src/escalation/escalator.ts",
+        "apps/worker/src/agents/sweep.ts",
+        "apps/worker/src/escalation/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

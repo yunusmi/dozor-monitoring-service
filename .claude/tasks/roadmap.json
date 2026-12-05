@@ -7899,7 +7899,8 @@
         "packages/database/migrations/0003-8*",
         "packages/database/src/models/ops/results.ts",
         "packages/database/src/models/ops/access.ts",
-        "packages/database/src/models/ops/ops.integration.ts"
+        "packages/database/src/models/ops/ops.integration.ts",
+        "packages/database/src/models/ops/recorded.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -8981,7 +8982,8 @@
         "T-222"
       ],
       "owns": [
-        "packages/database/migrations/0003-7*"
+        "packages/database/migrations/0003-7*",
+        "packages/database/src/models/ops/recorded.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

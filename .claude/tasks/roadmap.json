@@ -1964,12 +1964,14 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "prototype 2 behaviour: http:// rejected, next blocked until one check passes, agent can be skipped"
       ],
-      "evidence": [],
-      "review": "round 1: onboarding checks use one location min_locations 1 (BUSINESS_LOGIC 4.2 wants 2); internal suffixes (.local .internal .home.arpa .lan .cluster.local ...) reach the cloud probe; row with service but no check stays editable and stuck; maybe outcome lets O2/O4 create a second company/agent; agent polling unbounded; no focus on step change; anti-duplicate paths untested; minors",
+      "evidence": [
+        "merge eb504cb; web onboarding tests 46/46, web tsc 0, eslint 0, check-diff OK 17 files"
+      ],
+      "review": "reviewer ac8f1aa0e335107cb: round 1 CHANGES_REQUESTED (one location vs min_locations 2, internal suffixes, stuck row, second company/agent after unknown outcome, polling, focus, duplicate tests), round 2 ACCEPT; minors in T-285",
       "blockers": [],
       "retries": 1,
       "claimedBy": "frontend",

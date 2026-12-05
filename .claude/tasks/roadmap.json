@@ -7689,7 +7689,7 @@
         "apps/worker/src/notifier/core/README.md",
         "apps/worker/src/agents/sweep.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "near an on-call handoff the person paged is the one on call at the decision instant",
         "payload carries at and planBase",

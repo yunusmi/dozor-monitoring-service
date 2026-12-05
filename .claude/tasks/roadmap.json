@@ -7801,7 +7801,9 @@
       "owns": [
         "apps/api/src/modules/agents/**",
         "apps/worker/src/results/**",
-        "apps/worker/src/jobs/**"
+        "apps/worker/src/jobs/**",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/worker.stop.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

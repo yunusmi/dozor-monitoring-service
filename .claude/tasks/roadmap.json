@@ -2302,7 +2302,7 @@
         "apps/worker/src/notifier/push/**",
         "apps/api/src/modules/push/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one-time token bound to incident and user",
         "no real sends in tests"
@@ -8498,7 +8498,8 @@
       "acceptance": [
         "principal carries incident id",
         "mismatch answers 404",
-        "test per route"
+        "test per route",
+        "T-054 follow-up: the push authenticator (apps/api/src/modules/push/authenticator.ts) stops resolving the incident from the path once the principal carries it; consider using the token up inside the request transaction so a refused action (403/409) does not burn it"
       ],
       "evidence": [],
       "review": null,
@@ -10292,7 +10293,7 @@
         "apps/worker/src/schedule/scheduler.stop.test.ts",
         "apps/worker/src/worker.redis.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "stop during a multi-batch tick ends after the current batch (test)",
         "redis quit bounded (test)",
@@ -10450,6 +10451,67 @@
         "banner shows when items exist",
         "fake and real sources",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-304",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Wire the push channel (found during T-054): push in DELIVERY_CHANNELS, NotifierConfig.push from pushConfigFromEnv, worker senders() builds createPushChannel and closes it, logPushStart, notifierInfo.push, APNS_*/FCM_* in .env.example (PROVISIONAL Q-17/Q-24), additive contracts push fields (action_token optional, category/dozor optional, thread-id, FCM event/alert_title/alert_body); the fan-out skips push when no instance has push credentials instead of retrying for 60 minutes",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-054",
+        "T-212",
+        "T-298"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/.env.example",
+        "packages/contracts/src/push/index.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a push delivery reaches PushSender in a worker with credentials (test)",
+        "no credentials: push_off logged and no 60-minute retry loop (test)",
+        "contracts additive, mobile readers unaffected",
+        "worker tsc, lint, unit green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-305",
+      "phase": 1,
+      "priority": "P2",
+      "title": "POST /me/devices (found during T-054): the meDevicesRegister contract has no route, so no device can register for push; upsert on (user_id, push_token) in the user scope, account_audit_log row, token never echoed or logged; DELETE on sign-out if the contract has it",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-054"
+      ],
+      "owns": [
+        "apps/api/src/modules/me/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "register upserts per (user, token) (integration)",
+        "another user's token row not touched",
+        "audit row written",
+        "the token never in the response or logs",
+        "api tsc, lint, unit and integration green"
       ],
       "evidence": [],
       "review": null,

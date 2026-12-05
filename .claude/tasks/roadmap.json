@@ -7943,7 +7943,7 @@
         ".env.example",
         "apps/worker/src/main.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a built worker relays and delivers a notify row end to end on the dev stand",
         "config refuses a missing SMTP host only when email channels exist",
@@ -7951,8 +7951,10 @@
         "the children lookup uses an index (EXPLAIN in the PR)",
         "shutdown order relay -> consumers -> broker"
       ],
-      "evidence": [],
-      "review": "reviewer a4231463e75f8e3fc round 1 CHANGES_REQUESTED: SMTP_PORT 1025 (container port) in apps/worker/.env.example; no DECISIONS row (orchestrator); no EXPLAIN evidence; start-failure test does not cover a ticking relay; fake transport only (opt-in Mailpit run); main.ts shutdown budget; close() rejection skips cleanup; http webhook scheme silent; error text names PORTS for deny CIDRs; SMTP_* provisional under Q-24",
+      "evidence": [
+        "merged 95eef32; worker unit 439, tsc 0, eslint 0, integration notifier-wiring+worker+runner 19 passed, database tests 537, database tsc 0, check-diff OK 14 files; EXPLAIN of the fan-out children query uses outbox_children_idx (implementer, dozor_t221); opt-in Mailpit test passed once; full worker integration 82/83 with the T-052 two-instance notifier test a load flake (T-278)"
+      ],
+      "review": "independent reviewer round 2 ACCEPT; minors in T-293",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

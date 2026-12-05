@@ -98,6 +98,22 @@ describe('the HTTP source', () => {
   };
   const signal = new AbortController().signal;
 
+  it('Q-101: the assignee goes to the API lower-cased (it matches acked_by), a missing one is not sent', async () => {
+    const { calls, source } = stub([{ items: [], next_cursor: null }]);
+    await source.list({ view: 'resolved', envId: null, assignee: 'ABCDEF00-0000-4000-8000-000000000001', from: null, cursor: null, signal });
+    expect(calls[0]?.query).toMatchObject({ assignee: 'abcdef00-0000-4000-8000-000000000001' });
+    await source.list({ view: 'resolved', envId: null, assignee: null, from: null, cursor: null, signal });
+    expect(calls[1]?.query).not.toHaveProperty('assignee');
+  });
+  it('the postmortem exists on 200 and does not on 404; another failure is thrown', async () => {
+    const answer = (error: Error | null) => ({ request: vi.fn(() => (error === null ? Promise.resolve({}) : Promise.reject(error))) });
+    const of = (a: ReturnType<typeof answer>) => createHttpIncidentsSource(a as unknown as Parameters<typeof createHttpIncidentsSource>[0]);
+    const ok = answer(null);
+    await expect(of(ok).hasPostmortem(uuid(3), signal)).resolves.toBe(true);
+    expect(ok.request).toHaveBeenCalledWith(expect.objectContaining({ path: `/incidents/${uuid(3)}/postmortem` }));
+    await expect(of(answer(new ApiError({ code: 'not_found', status: 404, message: 'none' }))).hasPostmortem(uuid(3), signal)).resolves.toBe(false);
+    await expect(of(answer(new ApiError({ code: 'internal', status: 500, message: 'x' }))).hasPostmortem(uuid(3), signal)).rejects.toBeInstanceOf(ApiError);
+  });
   it('open = triggered + acknowledged, merged newest first, env and assignee passed on, flagged partial when a page is full', async () => {
     const { calls, source } = stub([{ items: [row(1), row(3)], next_cursor: null }, { items: [row(2)], next_cursor: 'more' }]);
     const page = await source.list({ view: 'open', envId: ENV_ID, assignee: 'me-id', from: '2026-01-01T00:00:00.000Z', cursor: null, signal });

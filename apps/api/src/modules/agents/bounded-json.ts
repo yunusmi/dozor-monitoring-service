@@ -56,10 +56,19 @@ const HEX4 = /^[0-9A-Fa-f]{4}$/;
 /**
  * A copy of `value` that does not keep the text of the whole message alive. V8 makes a slice of 13 characters or more a view of
  * its parent string, so one kept value would pin the whole frame (up to 512 KiB, twice that as UTF-16) for as long as the message
- * waits to be handled. A UTF-16 round trip is one copy of the bytes and keeps every code unit as it is (also a lone surrogate).
+ * waits to be handled. A string of code units below 256 (the usual case: ASCII) goes through latin1, which V8 keeps as a one-byte
+ * string (one byte per character, T-070 review 2 m4); any other through UTF-16, which keeps every code unit as it is (also a lone
+ * surrogate) as a two-byte string, which is what such a string costs anyway.
  */
-function detached(value: string): string {
-  return value.length < 13 ? value : Buffer.from(value, 'utf16le').toString('utf16le');
+export function detached(value: string): string {
+  if (value.length < 13) return value;
+  return isOneByte(value) ? Buffer.from(value, 'latin1').toString('latin1') : Buffer.from(value, 'utf16le').toString('utf16le');
+}
+
+/** Every code unit below 256: latin1 keeps the string exactly. */
+export function isOneByte(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) if (value.charCodeAt(i) > 0xff) return false;
+  return true;
 }
 
 class Parser {

@@ -110,7 +110,7 @@ describe('endpoint descriptors', () => {
   it('public endpoints are public only; session and token endpoints never are', () => {
     for (const e of ALL) {
       const isPublic = e.auth.some((a) => a.kind === 'public');
-      expect(isPublic, e.id).toBe(e.path.startsWith('/public/') || e.id.startsWith('auth.') || e.id === 'invites.accept');
+      expect(isPublic, e.id).toBe(e.path.startsWith('/public/') || e.id.startsWith('auth.') || e.id === 'invites.accept' || e.id === 'invites.preview');
     }
   });
 

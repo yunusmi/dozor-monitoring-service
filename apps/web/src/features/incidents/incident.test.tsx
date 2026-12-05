@@ -131,12 +131,31 @@ describe('who sees which actions', () => {
     const link = await screen.findByRole('link', { name: 'Постмортем' });
     expect(link.getAttribute('href')).toBe(`/incidents/${RESOLVED}/postmortem`);
   });
-  it('an open incident has no postmortem link', async () => {
+  it('an open incident without a postmortem has no link', async () => {
     await openIncident(WAITING, ENGINEER);
     await screen.findByRole('heading', { level: 1, name: TITLE });
     expect(screen.queryByRole('link', { name: 'Постмортем' })).toBeNull();
   });
-  it('a viewer sees the postmortem link of a resolved incident', async () => {
+  it('a resolved incident whose postmortem answers 404 has no link and no error banner', async () => {
+    const source = fakeOf({ postmortems: [] });
+    await openIncident(RESOLVED, ENGINEER, source);
+    await screen.findByRole('heading', { level: 1, name: /mailer/ });
+    await waitFor(() => { expect(source.calls.postmortems).toEqual([RESOLVED]); });
+    expect(screen.queryByRole('link', { name: 'Постмортем' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+  it('an open incident that already has a postmortem shows the link', async () => {
+    await openIncident(WAITING, ENGINEER, fakeOf({ postmortems: [WAITING] }));
+    const link = await screen.findByRole('link', { name: 'Постмортем' });
+    expect(link.getAttribute('href')).toBe(`/incidents/${WAITING}/postmortem`);
+  });
+  it('a failed postmortem read leaves the link out without a banner', async () => {
+    await openIncident(RESOLVED, ENGINEER, fakeOf({ fail: (call) => (call === 'postmortem' ? unknownOutcome() : null) }));
+    await screen.findByRole('heading', { level: 1, name: /mailer/ });
+    expect(screen.queryByRole('link', { name: 'Постмортем' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+  it('a viewer sees the postmortem link of an incident that has one', async () => {
     await openIncident(RESOLVED, VIEWER);
     const link = await screen.findByRole('link', { name: 'Постмортем' });
     expect(link.getAttribute('href')).toBe(`/incidents/${RESOLVED}/postmortem`);

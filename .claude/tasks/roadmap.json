@@ -553,12 +553,62 @@
     {
       "id": "Q-100",
       "status": "open",
-      "text": "API token as actor (T-055): when an API token acks, resolves, escalates or writes a note, the interim writes the token id into acked_by / actor_id, which otherwise name users. Alternatives: the token creator, or a separate actor_kind column. Interim TOKEN_ACTOR = token_id."
+      "text": "API token as actor (T-055): when an API token acks, resolves, escalates or writes a note, the interim writes the token id into acked_by / actor_id, which otherwise name users. Alternatives: the token creator, or a separate actor_kind column. Interim TOKEN_ACTOR = token_id. Review finding: incidents.acked_by has a foreign key to memberships(org_id,user_id), so a token id cannot be written there; the interim changes to the token creator for acked_by (actor_id in events stays the token id) until answered."
     },
     {
       "id": "Q-101",
       "status": "open",
       "text": "Incident assignee filter (T-055): the web sends a member id as assignee; the interim matches it against acked_by (who acknowledged). Should assignee mean the person who acked, the person currently paged (on-call at the current step), or an explicit assignment (new field)?"
+    },
+    {
+      "id": "Q-102",
+      "status": "open",
+      "text": "Onboarding company size (T-037): the O2 mockup asks for the company size (1-5, 6-30, 30+), but POST /orgs has no field for it. Store it (new orgs column, used for what?) or drop it from the wizard? Interim: shown and kept on screen only. Also the onboarding region has no default (region is immutable; the default is open)."
+    },
+    {
+      "id": "Q-103",
+      "status": "open",
+      "text": "Admins page when an escalation policy copy is broken (T-219 review): should it bypass the admins personal rules (quiet hours, warning-level rules, Q-21 intersection / only-step source that can leave nobody paged; Q-30 quiet hours can postpone past MAX_WAIT and drop it) the way the round_invalid admin page does (\"whatever their rules\")? And should it always go at critical severity, not the incident severity? Interim: personal rules apply, incident severity."
+    },
+    {
+      "id": "Q-104",
+      "status": "open",
+      "text": "Invite mail limits (T-158 review): invites now send real mail. Interim limits: a per-address cooldown on create/resend equal to the auth MailCooldown, and at most 100 invite mails per company per day. The company name is inserted into the mail body (phishing risk with free sign-up). Confirm the numbers, and whether the company name should be shown in the mail at all. Review round 2 of T-158: the per-company cap does not stop one person with many companies (sign-up and company creation are free and uncapped), so N companies give N x 100 letters a day. Options: a per-account letter cap, or a cap on companies per account. Also needed: the number for a looser per-address cap across companies (T-258 uses an interim value)."
+    },
+    {
+      "id": "Q-105",
+      "status": "open",
+      "text": "Engine throughput target (T-222): 500 openings take about 64 s on the dev stand (was 96 s); the floor on this stand is about 15-20 s (each opening holds the company lock for 3 round trips plus a commit fsync; both locations of a check serialise on the check_due row). Options: (a) SET LOCAL synchronous_commit = off for result writes (faster, but a server crash can lose an acknowledged result), (b) accept a lower target on the dev stand and measure on production-like hardware, (c) more writers / different batching. Which target and which durability trade-off?"
+    },
+    {
+      "id": "Q-106",
+      "status": "open",
+      "text": "On-call vacations (T-060): the spec says \"vacations from the calendar -> member skipped\", but there is no vacation data. Today a vacation means only \"a member listed in a layer who has left the company\". Which calendar is meant: dated vacation entries kept in Dozor per member (a new table and a profile/on-call screen), or an external calendar (iCal/Google/Outlook)? T-263 waits for this."
+    },
+    {
+      "id": "Q-107",
+      "status": "open",
+      "text": "Manual incident during a maintenance window that suppresses alerts (T-233): interim INTERIM_MANUAL_OPEN_PARAMS.whileMuted = notify (step 0 pages at once, later steps wait for the window to end). Alternative label follows the engine and BUSINESS_LOGIC 4.5, but nothing ever lifts the label of an incident without a check, so it stays silent until escalated by hand. Also confirm: a manual incident is stored as kind check without root_check_id/opened_round_at (no new kind, no migration), and bindings naming a check kind never bind it. Review of T-233: a manual incident has a root_service_id, so under the current grouping a failing check of a service that depends on it (same environment) adds an alert to the manual incident instead of opening its own; the manual incident has no check, so it stays open until a person resolves it. Confirm this effect, or exclude manual incidents from being grouping roots."
+    },
+    {
+      "id": "Q-108",
+      "status": "open",
+      "text": "Public status page parameters chosen by T-090 (each one constant in apps/api/src/modules/public): only production environments count; public incident titles are the affected component names, not the internal title; day thresholds below 99.9 % degraded, below 99 % partial outage, below 95 % major outage; maintenance shown 14 days ahead; warning = partial outage, critical = major outage (Q-33); subscribe limits 20 POSTs/hour per address and 3 subscriptions/hour per email; confirm link valid 7 days; only email and RSS subscriptions for now; badge text in English. New env variables STATUS_LINK_KEYS and STATUS_PUBLIC_URL (operator, Q-24). Confirm or change. Review of T-090: (a) maintenance windows have no environment, so any window touching a page service is published with its internal title and message and turns the component to maintenance even for a staging-only job; publish verbatim, or hide text like incident titles? (b) subscribe POSTs are CORS * so a site can spread them over its visitors; the remaining bound is 3 confirmation mails/hour per email per process (about 72/day/victim/process) and the per-IP 20/hour is shared with confirm/unsubscribe. Acceptable for now?"
+    },
+    {
+      "id": "Q-109",
+      "status": "open",
+      "text": "Shift swaps (T-060 review): creating and accepting a swap needs schedules.manage (engineer of every environment). A viewer, or an engineer limited to some environments, can be in a rotation and be asked for a swap, but can never accept it, and cannot ask for one although the mobile M6 screen offers \"обмен сменой\". Should every person in a rotation be allowed to ask for and accept swaps of their own shifts, or should create refuse when the recipient cannot accept?"
+    },
+    {
+      "id": "Q-110",
+      "status": "open",
+      "text": "Invite preview (T-250, GET /invites/{token}, screen A5): (a) show the invited email in full or masked (a***@example.com)? Interim full, because A5 puts it into the read-only username field and checks the password against it, and whoever holds the link can accept anyway. (b) The A5 mockup shows \"16 сервисов · 6 участников\"; the preview leaves member and service counts out to keep the data minimal (the web hides the line). Show them to an anonymous link holder or not?"
+    },
+    {
+      "id": "Q-111",
+      "status": "open",
+      "text": "Agent connections per API process (T-266): to keep agent traffic under about a quarter of the heap, a process accepts at most heap / 8 MiB agent connections (256 for a 2 GiB heap, 512 for 4 GiB); agents above the cap are refused with HTTP 503 and retry with backoff, and an agent refused by every process is eventually judged offline (an agent-offline incident for the tenant). Size the fleet: how many agents per process and how many API processes, and should refusals page operators?"
     }
   ],
   "tasks": [
@@ -1914,14 +1964,16 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "prototype 2 behaviour: http:// rejected, next blocked until one check passes, agent can be skipped"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge eb504cb; web onboarding tests 46/46, web tsc 0, eslint 0, check-diff OK 17 files"
+      ],
+      "review": "reviewer ac8f1aa0e335107cb: round 1 CHANGES_REQUESTED (one location vs min_locations 2, internal suffixes, stuck row, second company/agent after unknown outcome, polling, focus, duplicate tests), round 2 ACCEPT; minors in T-285",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T22:14:33.195Z"
     },
@@ -2269,7 +2321,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "API.md section",
         "state-changing calls idempotent",
@@ -2284,10 +2336,12 @@
         "the incident timeline (incidents.get / events) shows only the newest possible_deploy note per incident: incident_events is append-only, so T-154 adds a later note with supersedes: <older deployId> instead of replacing it; collapse by (at, id) (found during the T-154 review)",
         "manual escalation from the API behaves exactly like the worker Escalator.manual of T-051 (shared code in a package, or the same rules with shared tests); the T-057 screens work against the real endpoints"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged main d2f6adc: api 678/678, lint 0, tsc only the known copy.ts error (T-200); incidents integration 15/15 on dozor_t055; check-diff OK 10 files; rest of the module in T-232..T-235, T-237, T-239, T-240"
+      ],
+      "review": "subset; round 1 CHANGES_REQUESTED (token ack FK 409, list vs GET, empty scope writes, refused token error, statements, audit text, sleep); round 2 ACCEPT (minors to T-248)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T21:36:05.859Z"
     },
@@ -2405,7 +2459,7 @@
       "owns": [
         "apps/api/src/modules/oncall/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "API.md section",
         "both sides notified of a swap",
@@ -2417,12 +2471,14 @@
         "GET /schedules/{id}/vacations (or vacations in the timeline answer) and GET /schedules/{id}/overrides, so the web R1 can show vacation covers and count overrides (T-062 review)",
         "policies bump version on every update; the server simulate response carries recipients with the fallback marker if the web shows it (T-124)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge f6f2d6a; api unit 778/778, tsc only the known services/copy.ts(131) from main, eslint 0, oncall integration 26/26 on dozor_t060/t060b, check-diff OK 13 files"
+      ],
+      "review": "reviewer a25f64d4cf22f13a1: round 1 CHANGES_REQUESTED (newer-override-wins under concurrency, instants near 9999/1970, ids and order differ from the worker, truncation, missing tests), round 2 ACCEPT; minors in T-284, carried-over items in T-275, T-261 and Q-109",
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 1,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T22:56:28.065Z"
     },
     {
       "id": "T-061",
@@ -3180,7 +3236,7 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/public/**"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "cache 30 s",
         "double opt-in",
@@ -3195,11 +3251,11 @@
         "CORS policy for the public status API so a status widget can be embedded in a customer app (T-093 review m6)"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer a38ca357f421a1c97: CHANGES_REQUESTED - (1) RSS edge skips the per-address in-flight cap and the snapshot cache does not merge parallel misses (pool exhaustion); (2) no integration test of the production-only filter and leak paths with real rows; (3) useLeaveGuard move filed as T-276; minors: surrogate-pair slicing 500, slug rename (T-270), maintenance text and mail bombing (Q-108), stale domain claim (T-277), test hygiene",
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 1,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T23:36:23.606Z"
     },
     {
       "id": "T-091",
@@ -3220,7 +3276,8 @@
       "acceptance": [
         "server-rendered",
         "works without JS",
-        "both languages and themes"
+        "both languages and themes",
+        "from T-090: a <slug>/subscription?confirm=|unsubscribe= page that POSTs the token to the API (mail scanners must not confirm or unsubscribe), and custom-domain routing by Host"
       ],
       "evidence": [],
       "review": null,
@@ -5803,9 +5860,10 @@
         "packages/core/src/config/rbac.ts",
         "packages/core/src/config/rbac.test.ts",
         "packages/contracts/src/endpoint-table.ts",
-        "packages/contracts/src/contract.test.ts"
+        "packages/contracts/src/contract.test.ts",
+        "packages/contracts/src/actions.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "contracts get GET /orgs/{org}/invites, POST .../invites/{id}/resend, DELETE .../invites/{id}; the API implements them; the web team screen (T-065) works against them",
         "InviteRequest may name teams (Q-62 answer 9)",
@@ -5820,10 +5878,12 @@
         "orgs routes drop the route-level action now carried by the descriptors (T-144); orgs.leave uses view today, so limited members cannot leave (Q-39)",
         "a test that accept and an environment archive serialise on the org row (T-032 review); the lock order invite FOR UPDATE then inviter membership FOR SHARE is checked against deleting the inviter (possible deadlock via ON DELETE SET NULL, T-032 review)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge 51bf53a; api unit 688/688, eslint 0, tsc only known copy.ts(131), orgs integration 39/39 (t158/t158b), contracts 272/272, core 29/0, check-diff OK 18 files"
+      ],
+      "review": "reviewer a14da4f4c01c0c507: round 1 CHANGES_REQUESTED (resend race, throttle key, unlimited invite mail); round 2 ACCEPT; minors filed as T-258/T-259, multi-company abuse added to Q-104",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T21:59:23.640Z"
     },
@@ -6492,16 +6552,24 @@
         "apps/api/src/modules/tokens/**",
         "apps/api/src/modules/ws/access.ts",
         "apps/api/src/modules/secrets/**",
-        "apps/api/src/modules/slo/**"
+        "apps/api/src/modules/slo/**",
+        "apps/api/src/modules/analytics/**",
+        "packages/database/migrations/0003-04-*",
+        "packages/database/src/models/core/recorded.ts",
+        "apps/worker/src/janitor/**",
+        "packages/database/src/models/core/access.ts",
+        "packages/database/src/client/integration/constraints.integration.ts",
+        "packages/database/src/models/core/access-loaders.ts",
+        "apps/api/src/modules/ws/access.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
-        "pipeline companyEnvIdsOf, orgs/data.ts companyEnvIds, tokens.controller, ws/access, slo, analytics, secrets and the env-refs trigger ignore archived environments (a member PATCH, invite, token or agent cannot name only an archived environment)",
+        "tokens.controller, ws/access, slo, analytics and secrets ignore archived environments (a token cannot name only an archived environment)",
         "the accessChanged recheck after an archive drops subscriptions of the archived environment",
-        "the worker does not open incidents in an archived environment",
-        "a janitor removes archived ids from env scopes 30 days after the archive (needs an UPDATE(env_scope) grant migration for invites and api_tokens, database-migration skill)",
-        "widen owns at claim time to the exact files (pipeline.ts, orgs/data.ts, the worker) once their current owners are done",
-        "tests per reader"
+        "a reversible migration 0003-04 grants UPDATE(env_scope) on invites and api_tokens to the role the janitor uses and fixes the env-refs trigger to ignore archived environments; catalog recorded; up/down/up on slot t177 (database-migration skill)",
+        "a janitor module in apps/worker/src/janitor removes archived ids from env scopes 30 days after the archive (one statement per table, idempotent, bounded batch); wiring into worker.ts goes to T-238",
+        "tests per reader",
+        "split: pipeline companyEnvIdsOf, app/access.ts, orgs/data.ts companyEnvIds, checks/deploys access, the worker scheduler and engine, and the janitor wiring are T-238"
       ],
       "evidence": [],
       "review": null,
@@ -7268,9 +7336,13 @@
       "owns": [
         "apps/api/src/app/**",
         "apps/api/src/modules/domains/**",
-        "apps/api/src/modules/checks/probe.ts"
+        "apps/api/src/modules/checks/probe.ts",
+        "apps/api/src/modules/checks/checks.controller.ts",
+        "apps/api/src/modules/checks/gate.ts",
+        "apps/api/src/modules/checks/README.md",
+        "apps/api/src/modules/checks/checks.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no pooled connection or row lock is held while a probe runs",
         "a slow target cannot exhaust the pool",
@@ -7279,9 +7351,9 @@
         "test runs and domain probes get a per-company cap so two callers cannot keep the process cap busy for every company (T-166 review round 2)"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer af52f3d38f179efcc: ACCEPT with minors; orchestrator asks to fix before merge: idempotency key stuck 24 h after a failed step 2/3 (regression), token recheck tests, slot check before decrypt, docs/comments, test hygiene",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:14:31.032Z"
     },
@@ -7448,14 +7520,16 @@
         "apps/worker/src/runner/index.ts",
         "apps/worker/src/main.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "one place sizes the pool",
         "the prefetch cap uses the runner's real thread count",
         "test"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged main 15595e0: worker 380/380, tsc 0, lint 0; check-diff OK 2 files"
+      ],
+      "review": "round 1 ACCEPT (minor: no test pins threads to poolSize)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -7512,15 +7586,17 @@
         "apps/worker/README.md",
         "apps/worker/src/incidents/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a running worker fires due escalation timers",
         "shutdown stops the timer before the databases close",
         "integration test",
         "src/incidents/README.md: the Not-here line on heartbeat checks is replaced (heartbeat results reach afterResult from the heartbeat sweep since T-191)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged main a18bdd5: worker 380/380, tsc 0, lint 0; integration worker + escalation 20/20 on t210; check-diff OK 4 files"
+      ],
+      "review": "round 1 ACCEPT; minors fixed in 7aa0d1a (README scheduler note, spy-based stopped check)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -7685,16 +7761,18 @@
       "owns": [
         "apps/worker/src/agents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "an agent held by a crashed API process goes offline within about 90 s with one incident per environment",
         "no double incident when the API and the sweep both judge",
         "integration test"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged main 54c1bea: worker 398/398, tsc 0, lint 0; agents integration 8/8 on t216; check-diff OK 6 files"
+      ],
+      "review": "round 1 CHANGES_REQUESTED (results batch > 500, grace, re-check tests, log orgId); round 2 ACCEPT (minor: reconnect test could use now()-70s)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:14:28.161Z"
     },
@@ -7712,13 +7790,15 @@
         "packages/contracts/src/protocols.test.ts",
         "infra/agent/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the invariant test fails on a sample with a non-identifier key",
         "the README states which checks read the hosts file and search domains"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged main c289ca5: contracts 272/272, tsc 0, lint 0; check-diff OK 2 files"
+      ],
+      "review": "round 1 ACCEPT (minor: README to name dns-transport.ts; walk def.catchall)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -7737,7 +7817,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "each item tested",
         "deleting an agent resolves its offline incidents with a recovery or cancel event per core",
@@ -7746,10 +7826,12 @@
         "m3: a process-wide pending-bytes budget in AgentRegistry pauses all sessions above a global high-water mark",
         "m4: detached() uses a latin1 path for one-byte strings or documents the doubled memory"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge 7d0361d; api unit 715/715, eslint 0, tsc only known copy.ts(131), agents integration 13/13 (t218/t218b), check-diff OK 14 files"
+      ],
+      "review": "reviewer a5141da81c6237db8: round 1 CHANGES_REQUESTED (7), round 2 CHANGES_REQUESTED (global memory bound), round 3 ACCEPT (fix verification); follow-up T-266",
       "blockers": [],
-      "retries": 0,
+      "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:14:29.264Z"
     },
@@ -7771,9 +7853,13 @@
         "apps/worker/src/escalation/timer.ts",
         "apps/worker/src/notifier/core/payload.ts",
         "apps/worker/src/notifier/core/fanout.ts",
-        "apps/worker/src/incidents/notifications.ts"
+        "apps/worker/src/incidents/notifications.ts",
+        "apps/worker/src/notifier/core/README.md",
+        "apps/worker/src/notifier/core/fanout.test.ts",
+        "apps/worker/src/escalation/timer.test.ts",
+        "apps/worker/src/incidents/notifications.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a broken policy copy pages the admins of the environment exactly once through the real notifier (integration test escalation -> outbox -> notifier)",
         "the shape is one zod schema shared by writer and reader",
@@ -7781,10 +7867,12 @@
         "the ack race test comment matches what it proves (m3)",
         "must land before qa-live"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged main e99eb9b: worker 406/406, tsc 0, lint 0; escalation+notifier integration 21/21 on t219; check-diff OK 11 files"
+      ],
+      "review": "round 1 CHANGES_REQUESTED (MAX_HELD, schema test, fanout plan test); round 2 ACCEPT (minors to T-245)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:17:46.286Z"
     },
@@ -7802,19 +7890,26 @@
       "owns": [
         "apps/worker/src/incidents/engine.ts",
         "apps/worker/src/incidents/store.ts",
-        "apps/worker/src/integration/round-invalid.integration.ts"
+        "apps/worker/src/integration/round-invalid.integration.ts",
+        "apps/worker/src/incidents/README.md",
+        "packages/database/migrations/0003-8*",
+        "packages/database/src/models/ops/results.ts",
+        "packages/database/src/models/ops/access.ts",
+        "packages/database/src/models/ops/ops.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an invalid round pages the environment admins once through the real notifier (integration test)",
-        "no page for a round that is only blind"
+        "no page for a round that is only blind",
+        "a check whose rounds stay invalid pages once when it turns invalid, not on every round (interim; the previous verdict of the same check and environment decides)",
+        "migration check_rounds.invalid boolean NOT NULL DEFAULT false (UPDATE grant for dozor_app), up/down/up; the ops/recorded.ts checksum line is added by the orchestrator after T-221 merges"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T01:44:55.960Z"
     },
     {
       "id": "T-221",
@@ -7834,9 +7929,16 @@
         "apps/worker/src/config.test.ts",
         "apps/worker/.env.example",
         "apps/worker/README.md",
-        "packages/database/migrations/0003-2*"
+        "packages/database/migrations/0003-2*",
+        "apps/worker/src/integration/notifier-wiring.integration.ts",
+        "apps/worker/src/integration/worker.integration.ts",
+        "packages/database/src/models/ops/recorded.ts",
+        "apps/worker/src/notifier/core/params.ts",
+        "apps/worker/src/runner/index.test.ts",
+        "apps/worker/src/checks/runner.integration.ts",
+        ".env.example"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a built worker relays and delivers a notify row end to end on the dev stand",
         "config refuses a missing SMTP host only when email channels exist",
@@ -7848,8 +7950,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T22:56:27.126Z"
     },
     {
       "id": "T-222",
@@ -7868,17 +7970,19 @@
         "apps/worker/src/incidents/store.ts",
         "apps/worker/src/incidents/rounds.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "profile statements per result (count round trips, EXPLAIN the hot ones)",
         "reduce them (batch the round reads, combine lock+exists+insert, prepared statements) without weakening one transaction per result or the lock order",
         "the T-194 load test meets the 10 s bound for 500 checks on the dev stand or the report explains the remaining gap with numbers",
         "no change to verdicts (all engine integration tests green)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge 53a8a8b; worker unit 406/406, tsc 0, eslint 0, check-diff OK 4 files; full worker integration on a fresh slot t222c 86/88 with scheduler and notifier two-instance tests failing under load and passing alone (9/9); sweep 8/8 and writer.statements green; load test 500 openings 68.6 s vs 96 s on main (Q-105 open)"
+      ],
+      "review": "reviewer a11cd06b6c5c92142: round 1 CHANGES_REQUESTED (context rows repeated, dead code, comments, engine.failed, test gaps), round 2 ACCEPT; minors in T-267; after the merge of main the removed admins/insertIncident were restored for sweep.ts (T-216)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:14:23.221Z"
     },
@@ -7895,16 +7999,16 @@
       "owns": [
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the step test compares a normalised dump (hash or diff) per step",
         "a column-only migration passes without an artificial catalog change",
         "existing migrations still pass up/down/up"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: per-step test leaves the slot half-migrated on failure (no cleanup); stripping attnum hides column order; minors: dump gaps (enum labels, sequences, function attributes, comments, domains, Timescale policies) -> T-257; fixture gaps; one Sequelize per call",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:27:19.956Z"
     },
@@ -7922,7 +8026,7 @@
         "apps/web/src/features/auth/**",
         "apps/web/src/features/profile/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "web sign-in sends remember",
         "the MFA card shows tries left from the header",
@@ -7932,10 +8036,12 @@
         "tests",
         "mobile counterparts listed as follow-ups if not done"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged main 9c31b75: web auth+profile+app 593/593, tsc 0, lint 0; check-diff OK 14 files"
+      ],
+      "review": "round 1 CHANGES_REQUESTED (pairing clock skew, OAuth next via real parser); round 2 ACCEPT (minor: OAuthNext 2048 vs safeNextPath 2000; no test for disabled remember)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T21:59:24.983Z"
     },
@@ -7955,15 +8061,17 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/auth/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "both next branches tested",
         "one definition of the backup code bounds",
         "endpoint-table hashes unchanged",
         "tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged main c248c79: contracts 270/270, tsc 0; api 660/660, lint 0, tsc only the known copy.ts error (T-200); auth integration 34/34 on dozor_t225; check-diff OK 5 files"
+      ],
+      "review": "round 1 ACCEPT (minor: me current_password could use LoginPassword)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -7983,15 +8091,17 @@
         "apps/worker/src/checks/heartbeat/evaluate.ts",
         "apps/worker/src/checks/heartbeat/evaluate.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a /fail within 30 s after an ok fire opens a round at once (round_at after the last judged round, e.g. max(gridOf(failAt), lastJudged + 1 ms) or failAt)",
         "unit test with a ping just after fire L and a /fail 10 s later"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged main 7176126: worker 384/384, tsc 0, lint 0; heartbeat integration 11/11 on t226; check-diff OK 2 files"
+      ],
+      "review": "round 1 CHANGES_REQUESTED (stale /fail bump, weak tests); round 2 ACCEPT (minor: no test pins failAt == lastFire)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:14:29.967Z"
     },
@@ -8036,21 +8146,24 @@
       "owns": [
         "apps/web/src/app/api/errors.ts",
         "apps/web/src/app/api/client.ts",
-        "apps/web/src/app/api/client.test.ts"
+        "apps/web/src/app/api/client.test.ts",
+        "apps/web/src/features/auth/fake.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "ApiError carries headers (Headers) from the failed response",
         "the MFA card shows tries left against the real API shape",
         "test",
         "the property is named headers (Headers), as features/auth/validation.ts attemptsLeftOf reads it (T-224)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge 6756035; web vitest src/app/api+src/features/auth 267/267, tsc 0, eslint 0, check-diff OK 4 files"
+      ],
+      "review": "reviewer a5842e172a1b43a41: ACCEPT (all response-built ApiErrors carry headers, no leaks, classification unchanged)",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T23:21:41.717Z"
     },
     {
       "id": "T-229",
@@ -8098,7 +8211,10 @@
         "both apps show tries left from the header",
         "pairing QR life follows expires_at",
         "unit tests",
-        "iOS build needs a Mac (note in STATUS)"
+        "iOS build needs a Mac (note in STATUS)",
+        "pairing expires_at is a hint only: if not ahead of the device clock use a short local life (5 min), cap at the server 10 min (T-224 review)",
+        "an over-long or unsafe OAuth next is treated as absent and the sign-in kept (T-224)",
+        "remember is not sent by the apps"
       ],
       "evidence": [],
       "review": null,
@@ -8120,18 +8236,20 @@
       "owns": [
         "apps/api/src/modules/auth/security.integration.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "root cause stated with evidence (logs or a reproduction under a small pool)",
         "if a real race, a task for the fix",
         "if load, the test asserts the documented behaviour (401 or 503 with Retry-After) deterministically"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge 0643c88; api unit green, tsc only the known services/copy.ts(131) from main, eslint 0, auth security.integration 17/17 on dozor_t9231/t9232, check-diff OK 1 file"
+      ],
+      "review": "independent review: ACCEPT; test minors (retry-after null pin, tight pool close on startAuthApi throw) moved to T-282",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T23:21:57.556Z"
     },
     {
       "id": "T-232",
@@ -8148,21 +8266,32 @@
         "packages/contracts/src/incidents/**",
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts",
-        "apps/api/src/modules/incidents/**"
+        "apps/api/src/modules/incidents/**",
+        "packages/contracts/src/protocols.test.ts",
+        "packages/contracts/src/review.test.ts",
+        "packages/contracts/src/round4.test.ts",
+        "apps/web/src/features/incidents/fake.ts",
+        "apps/web/src/features/incidents/incident.test.tsx",
+        "apps/web/src/features/incidents/incidents.test.tsx",
+        "apps/web/src/features/postmortem/postmortem.test.tsx",
+        "apps/web/src/features/postmortem/present.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "additive contract change with reviewed endpoint-table rows",
         "the API passes expect_level to manualEscalate",
         "already_applied answers 200 with nothing sent",
-        "web and mobile fakes listed for follow-up"
+        "web and mobile fakes listed for follow-up",
+        "from T-233: Incident carries a manual flag (or kind) so the web can tell a manual incident apart",
+        "from T-237: Incident carries has_postmortem so the web needs no extra GET per incident page",
+        "old Incident fixtures in contracts tests and the web fakes carry the new fields so contracts tests and web tsc stay green (web behaviour changes are T-288, mobile T-289)"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T01:59:51.112Z"
     },
     {
       "id": "T-233",
@@ -8177,18 +8306,20 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "manual creation behaves like an engine opening (shared vectors with the worker)",
         "grouped incidents follow the spec on root resolve",
         "token and action-token tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge c239ea4; api unit 747/747, tsc only the known services/copy.ts(131) from main, eslint 0, incidents integration 26/26 on its slots, check-diff OK 12 files"
+      ],
+      "review": "review ACCEPT; fix verification found the optional lock move let a manual incident open in an environment archived meanwhile, reverted to lock-first with a regression test (ab2c799); worker race filed as T-279; Q-107 open",
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 2,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T23:36:18.194Z"
     },
     {
       "id": "T-234",
@@ -8257,11 +8388,1562 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "the escalation level shows from data.index",
         "no dead postmortem link",
         "tests"
+      ],
+      "evidence": [
+        "merge f62f77f; web incidents tests 66/66, web tsc 0, eslint 0, check-diff OK 8 files"
+      ],
+      "review": "reviewer adf748a909fe547ed: ACCEPT; minors: postmortem existence cached until refetch (invalidate after save belongs to the postmortem feature), 404 of the incident itself reads as no postmortem (detail shows its own error); has_postmortem flag added to T-232",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T01:44:54.826Z"
+    },
+    {
+      "id": "T-238",
+      "title": "Archived environments, rest (split from T-177): pipeline companyEnvIdsOf and app/access.ts, orgs/data.ts companyEnvIds (member PATCH and invite cannot name only an archived environment), checks and deploys access, the worker scheduler does not schedule and the engine does not open incidents in an archived environment, janitor wired into worker.ts",
+      "status": "TODO",
+      "agent": "backend",
+      "deps": [
+        "T-177",
+        "T-158",
+        "T-202",
+        "T-222",
+        "T-210",
+        "T-216"
+      ],
+      "owns": [
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/app/access.ts",
+        "apps/api/src/modules/orgs/data.ts",
+        "apps/api/src/modules/checks/access.ts",
+        "apps/api/src/modules/deploys/access.ts",
+        "apps/worker/src/schedule/scheduler.ts",
+        "apps/worker/src/checks/load.ts",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/agents/sweep.ts",
+        "apps/api/src/modules/agents/incidents.ts",
+        "apps/api/src/modules/agents/agents.controller.ts"
+      ],
+      "acceptance": [
+        "every listed reader ignores archived environments with a test each",
+        "the worker neither schedules checks nor opens incidents in an archived environment",
+        "the T-177 janitor runs from worker.ts on the scheduler instance",
+        "agent offline incidents (API markOffline and the worker sweep of T-216) are not opened in archived environments (found during T-216)",
+        "the agents API maps or prevents 23503 (agents_env_refs) when an update adds an archived environment (found during T-177)"
+      ]
+    },
+    {
+      "id": "T-239",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Action tokens are tied to their incident (found during the T-055 review): the action_token principal carries the incident id and incident routes compare it with params.id, so a push or Telegram token acts only on its own incident",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-055"
+      ],
+      "owns": [
+        "apps/api/src/app/auth.ts",
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "principal carries incident id",
+        "mismatch answers 404",
+        "test per route"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-240",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Shared incident SQL statements (found during the T-055 review): move changeStatement, eventsStatement, toIncident, notificationsOf, lockIncident, checkState and the outbox insert into one package imported by apps/api and apps/worker, so drift is impossible; also (T-233 review) IncidentNotifySchema, the insertIncident statement, the policy-of-a-new-incident rules (apps/api/src/modules/incidents/policy.ts vs apps/worker/src/incidents/policy.ts) and the round-param copies in open.test.ts/release.test.ts",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-055",
+        "T-222",
+        "T-219",
+        "T-233",
+        "T-245"
+      ],
+      "owns": [
+        "packages/core/src/incidents/sql/**",
+        "apps/api/src/modules/incidents/rows.ts",
+        "apps/worker/src/incidents/rows.ts",
+        "apps/api/src/modules/incidents/policy.ts",
+        "apps/api/src/modules/incidents/policy.test.ts",
+        "apps/api/src/modules/incidents/open.ts",
+        "apps/api/src/modules/incidents/open.test.ts",
+        "apps/api/src/modules/incidents/release.test.ts",
+        "apps/worker/src/incidents/policy.ts",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/notifier/core/payload.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "both apps import the same statements",
+        "no behaviour change",
+        "worker and api incident tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-241",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Wire the agent offline sweep into the worker (found during T-216): worker.ts builds AgentOfflineSweep next to the heartbeat sweep on the scheduler instance, starts it and awaits stop() on shutdown",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-216",
+        "T-210"
+      ],
+      "owns": [
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/integration/worker.integration.ts",
+        "apps/worker/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "sweep started with the scheduler",
+        "close() stops it before the DB closes",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-242",
+      "phase": 1,
+      "priority": "P2",
+      "title": "One home for the agent offline rules (found during T-216): the API markOffline (apps/api/src/modules/agents/incidents.ts) and the worker sweep share SQL, title and INTERIM_AGENT_PARAMS from a package so they cannot drift",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-216",
+        "T-218"
+      ],
+      "owns": [
+        "packages/core/src/agents/**",
+        "apps/api/src/modules/agents/incidents.ts",
+        "apps/worker/src/agents/params.ts",
+        "apps/worker/src/agents/offline.ts",
+        "apps/agent/src/connection/timings.test.ts",
+        "apps/worker/src/agents/offline.test.ts",
+        "apps/worker/src/agents/sweep.ts",
+        "apps/api/src/modules/agents/params.ts",
+        "apps/api/src/modules/agents/results.ts"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "one definition imported by both",
+        "no behaviour change",
+        "api and worker agent tests green",
+        "from the T-218 review: the API pauses an agent socket for up to 10 s (budget.ts MAX_PAUSE_MS), so the worker sweep grace in params.ts becomes about 35 s and its comment explains the lag (up to about 20 s); an agent-side test asserts DEFAULT_TIMINGS.pongTimeoutMs === 30_000, the value the API budget.ts duplicates"
+      ],
+      "evidence": [
+        "merge 8380409; core 29/29, tsc 0, lint 0; worker unit 406/406, tsc 0, eslint 0, agents sweep integration 8/8 on t242; api unit 715/715, tsc only the known copy.ts(131), eslint 0, agents integration 13/13; check-diff OK 11 files"
+      ],
+      "review": "reviewer abeebc7a60addec94: ACCEPT; m1 the T-216 bound becomes about 100 s (DECISIONS row); m2 sweep test scope timeout in T-278; m3-m6 in T-283",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T00:37:49.511Z"
+    },
+    {
+      "id": "T-243",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Send a signed-in user without a company to /onboarding (found during T-037): the noCompany screen in app/router/pages.tsx and the post-sign-up redirect lead to the wizard",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-037"
+      ],
+      "owns": [
+        "apps/web/src/app/router/pages.tsx",
+        "apps/web/src/app/router/pages.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no company -> /onboarding",
+        "a user with a company never lands there",
+        "test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-244",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Onboarding O3/O4 against the full API (found during T-037): real http probe before the service exists (needs T-201 POST /checks/test without a saved service or with service_id), agent discovery results over REST, O4 notifications step; company size per Q-102",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-037",
+        "T-201"
+      ],
+      "owns": [
+        "apps/web/src/features/onboarding/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "O3 shows the http status and time",
+        "discovery card fed by the API when an endpoint exists (backend task first)",
+        "step 4 of 4 built"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-245",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Admins page for a broken policy copy has its own event and text (found during the T-219 review): a dedicated notifier event and built-in RU/EN text (like round_invalid) saying the escalation policy copy is broken and the timer stopped; company channels do not get a false escalation; loadAdmins LIMIT matches MAX_ADMINS 20 and skips inactive users",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-219"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/render.ts",
+        "apps/worker/src/notifier/core/render.test.ts",
+        "apps/worker/src/notifier/core/audience.ts",
+        "apps/worker/src/notifier/core/audience.test.ts",
+        "apps/worker/src/notifier/core/fanout.ts",
+        "apps/worker/src/notifier/core/fanout.test.ts",
+        "apps/worker/src/notifier/core/load.ts",
+        "apps/worker/src/escalation/timer.ts",
+        "apps/worker/src/escalation/timer.test.ts",
+        "apps/worker/src/incidents/notifications.test.ts",
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/email/email.ts",
+        "apps/worker/src/notifier/email/email.test.ts",
+        "apps/worker/src/notifier/webhook/webhook.ts",
+        "apps/worker/src/notifier/webhook/webhook.test.ts",
+        "apps/worker/src/escalation/escalator.ts",
+        "apps/worker/src/escalation/escalator.test.ts",
+        "apps/worker/src/incidents/notifications.ts",
+        "apps/worker/src/notifier/core/README.md",
+        "apps/worker/src/escalation/README.md"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "admins read a clear text",
+        "no company channel gets an escalation for it",
+        "tests",
+        "Q-103 parameters honoured",
+        "escalation.invalid is logged once per incident, not on every idle re-decision; timer comment states the 2000 forgotten-incident bound; notifications.test REASONS derived from the AUDIENCE map (T-219 review round 2)"
+      ],
+      "evidence": [
+        "merge ea8f53f; worker unit 415/415, tsc 0, eslint 0, notifier and escalation integration 21/21 on t245, check-diff OK 18 files"
+      ],
+      "review": "reviewer a086e2440fd3b5545: ACCEPT; minors: no inactive user state exists to skip (documented), once-per-process logging documented, built-in text Russian only like round_invalid",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T23:21:24.370Z"
+    },
+    {
+      "id": "T-246",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent last_seen_at on the database clock and offline realtime from the worker (found during the T-216 review): API seen()/connected() stamp last_seen_at with statement_timestamp(); an agent judged offline by the worker sweep still reaches the panel as agent.status offline",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-216",
+        "T-218"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "API clock skew cannot judge a live agent offline",
+        "(moved to T-287) the panel learns about a sweep judgement without reload",
+        "tests"
+      ],
+      "evidence": [],
+      "review": "reviewer afaf46ccafc4093b3 round 1 CHANGES_REQUESTED: M1 incidents open on the DB clock but close on the process clock (stuck open after reconnect with the API clock behind); M2 re-judge heuristic compares DB and process time; m1 clock read before the lock; m2 seen/connected asymmetry on a future value; m3 stale comments; m4 tests",
+      "blockers": [],
+      "retries": 1,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T01:59:51.940Z"
+    },
+    {
+      "id": "T-247",
+      "phase": 1,
+      "priority": "P2",
+      "title": "api modules.test.ts builds every module in about 30 s against a 60 s timeout and times out under load (found during T-055): make it cheaper (shared app, fewer rebuilds) or give it a documented budget",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-202"
+      ],
+      "owns": [
+        "apps/api/src/app/modules.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "runs under 15 s alone or has a justified timeout",
+        "no flake in a full api run under load"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-248",
+      "phase": 1,
+      "priority": "P2",
+      "title": "TokenAccess exposes the creator user id (found during T-055): the incidents module reads api_tokens.created_by itself; the tokens module should hand it over with the access it already loads under the share lock",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-177",
+        "T-055"
+      ],
+      "owns": [
+        "apps/api/src/modules/tokens/access.ts",
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one reader of created_by",
+        "incidents uses TokenAccess.creatorId",
+        "tests",
+        "T-055 review round 2 minors: unit test assertMayChange refused unlimited token on a live env -> forbidden; waitForLockWait filters datname and the FOR NO KEY UPDATE query; loadTokenAccess before lockIncident (company -> membership/token -> incident) to avoid the repeat-ack vs member-removal deadlock; resolve passes the user (not the token) as actor or a comment ties it to ackOnResolve leave_null"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-249",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Teams on invites (found during T-158, Q-62 point 9): invites.teams column and grant (migration), InviteRequest.teams in the contract, accept puts the member into the teams",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-158"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-5*",
+        "packages/contracts/src/orgs/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/modules/orgs/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration with catalog",
+        "reviewed endpoint-table row",
+        "accept joins teams in the same transaction",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-250",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invite preview GET /invites/{token} (found during T-158): the web A5 screen expects org_name, email, role, inviter; contract + route answering token_invalid identically for every unusable link, rate-limited like accept",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-158"
+      ],
+      "owns": [
+        "packages/contracts/src/orgs/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/modules/orgs/**",
+        "packages/contracts/src/contract.test.ts"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "reviewed endpoint-table row",
+        "no token in logs",
+        "same answer for unknown/expired/used/revoked",
+        "web A5 works against it"
+      ],
+      "evidence": [
+        "merge f2bb186; contracts 272/272, api unit 720/720, tsc only the known services/copy.ts(131) from main, eslint 0, orgs integration 49/49 on dozor_t250/t250b, check-diff OK 10 files"
+      ],
+      "review": "reviewer a14da4f4c01c0c507: round 1 CHANGES_REQUESTED (cross-site GET lockout, Referrer-Policy, read-only wording, member note), round 2 ACCEPT; minors in T-258 and T-280",
+      "blockers": [],
+      "retries": 1,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T00:10:02.865Z"
+    },
+    {
+      "id": "T-251",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invite mail through the outbox with retries (found during T-158): an outbox kind for invite mail so a failed letter is retried; one SMTP mailer per process shared by auth and invites",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-158",
+        "T-221"
+      ],
+      "owns": [
+        "apps/api/src/modules/orgs/invite-delivery.ts",
+        "apps/worker/src/notifier/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "invite mail survives an SMTP outage",
+        "one mailer",
+        "no address in logs"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-252",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Store agent discover.result (found during T-218): migration agent_discoveries(org_id, agent_id, kind, host, port, seen_at) with RLS and per-agent replace; the gateway writes it; GET for the onboarding discovery card (T-244)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-218"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-6*",
+        "packages/database/src/models/**",
+        "apps/api/src/modules/agents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration with catalog and RLS",
+        "bounded (1000 per agent)",
+        "replace per agent",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-253",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Run a check now on its agent (found during T-218): POST /checks/{id}/run contract + route calling AGENT_COMMANDS.runNow, rate-limited; fan-out to the API process holding the agent connection (RabbitMQ) when it is not local",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-218",
+        "T-201"
+      ],
+      "owns": [
+        "packages/contracts/src/checks/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/modules/checks/**",
+        "apps/api/src/modules/agents/commands.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reviewed endpoint-table row",
+        "rate limit",
+        "works when the agent is held by another process",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-254",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invite to an address with an unconfirmed account (found during the T-158 review): accept answers 409 sign in first even when the account was never confirmed (possibly squatted); give the invitee a way through (hint to verify/reset, or the invite token as mailbox proof takes over per T-030 verify-email rules)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-158"
+      ],
+      "owns": [
+        "apps/api/src/modules/orgs/accept.controller.ts",
+        "apps/api/src/modules/orgs/accept.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "consistent with T-030 verify-email precedence",
+        "test",
+        "no enumeration"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-255",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Tenant scope costs fewer round trips (found during T-222): the database scope sends BEGIN+context in one round trip, verify with COMMIT, DISCARD ALL without waiting; about 3 of 8-11 round trips per engine write",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-222"
+      ],
+      "owns": [
+        "packages/database/src/client/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "same isolation guarantees (RLS context verified before commit)",
+        "statement-count test",
+        "all database, api and worker integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-256",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Index for resolved check incidents (found during T-222): CREATE INDEX incidents_check_resolved_idx ON incidents (org_id, root_check_id, env_id, closed_round_at) WHERE kind = 'check' AND status = 'resolved'",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-222"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-7*"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "reversible migration with catalog",
+        "EXPLAIN shows the index used by the engine read"
+      ],
+      "evidence": [],
+      "review": "implementer: migration 0003-70 (commit 6f1defe), up/down/up green, EXPLAIN uses an index-only scan; waits for T-221 to merge (it owns packages/database/src/models/ops/recorded.ts), then the orchestrator adds the 0003-70 checksum 8c395606419eb68ddec362dd5b0419f65281984d5b4dc05bf1fd415591d193bc to ops/recorded.ts and widens owns",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T01:44:52.832Z"
+    },
+    {
+      "id": "T-257",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Catalog dump covers enum labels, sequences, function attributes, comments, domains and Timescale policies (found during the T-223 review): dumpCatalog in packages/database misses them, so a migration that changes only those is invisible to the step test and the catalog check",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-223"
+      ],
+      "owns": [
+        "packages/database/src/client/catalog.ts",
+        "packages/database/src/client/integration/migrations.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each kind printed and normalised",
+        "fixture per kind in the step test",
+        "existing recorded hashes updated deliberately",
+        "from the T-223 review round 2: the per-step test finally keeps the first error (a failing cleanup down is reported with the slot and migration name and chained with cause) and still runs db:migrate"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-258",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invite mail limits follow-ups (found during T-158 review): cooldown keyed by company+address so one company cannot block or reveal another's invites, plus a cross-company per-address cap; do not burn the cooldown when the request fails or rolls back; rename orgs addressKey to inviteAddressKey",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-158",
+        "T-250"
+      ],
+      "owns": [
+        "apps/api/src/modules/orgs/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "company A's invite does not 429 company B's invite to the same address within the cooldown, and the 429 does not reveal another company's invite",
+        "a looser per-address cap across companies (interim number, recorded under Q-104)",
+        "a 409/rolled-back create or resend does not consume the cooldown",
+        "orgs addressKey renamed to inviteAddressKey",
+        "unit + orgs integration tests",
+        "from the T-250 review: orgs README says a header-less script behind the same NAT or IPv6 /64 can use up that key's preview/accept budget for 15 minutes (accepted limit as in T-158), and that browsers without Sec-Fetch-Site (Safari before 16.4) still get cross-site image loads counted; note for T-024/Q-10 that a web app and API on different origins would 403 every preview and accept"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T02:17:46.467Z"
+    },
+    {
+      "id": "T-259",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web team screen: show the invite 429 rate_limited answer with Retry-After (found during T-158 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-158"
+      ],
+      "owns": [
+        "apps/web/src/features/team/**",
+        "apps/web/src/features/auth/fake.ts"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "create/resend/re-invite of the same address within 60 s shows a localized rate-limit message with the wait time (ru + en keys) instead of a generic error",
+        "component test with a 429 + Retry-After answer",
+        "red on main after the T-158 merge: web tsc fails at features/auth/fake.ts(207), acceptInvite returns name undefined where the contract says string|null; fixed so web tsc is clean"
+      ],
+      "evidence": [
+        "merge e4fc230; web vitest features/team+auth 233/233, web tsc 0 (fixes main red at auth/fake.ts(207)), eslint 0, check-diff OK 6 files"
+      ],
+      "review": "reviewer a57d15359fd95ac78: ACCEPT; minors accepted as known: the shared actionErrorText says 'too many invites' for any 429 of the team dialogs (only invites answer 429 today); '+60' and ru plural 21/11 not pinned by tests",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T00:10:12.462Z"
+    },
+    {
+      "id": "T-260",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Notifier oncall_swap source (found during T-060): the worker notifier reads outbox rows {v:1, source:'oncall_swap', event:'oncall.swap.requested'|'oncall.swap.accepted', userId, requestId, scheduleId, fromUserId, toUserId, startsAt, endsAt} and delivers them to that person instead of failing them as unreadable",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-060",
+        "T-245"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/payload.test.ts",
+        "apps/worker/src/notifier/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "requested swap tells the recipient, accepted swap tells both people",
+        "localized ru/en text",
+        "unknown source still fails closed",
+        "unit + notifier integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-261",
+      "phase": 1,
+      "priority": "P2",
+      "title": "On-call contracts gaps (found during T-060): move the TODO descriptors of apps/api/src/modules/oncall/descriptors.ts into packages/contracts (timeline warnings, overrides list, vacations, layers.update, simulate request severity and response recipients/warnings/cycle/level/offset_min, restrictions as a list), plus swap decline/cancel and a list of a person's swap requests",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-060",
+        "T-158"
+      ],
+      "owns": [
+        "packages/contracts/src/oncall/**",
+        "packages/contracts/src/policies/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts",
+        "apps/api/src/modules/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "all additive",
+        "descriptors.ts removed and the API uses the contracts",
+        "swap decline, cancel and my-swap-requests endpoints with database tests",
+        "contracts and api tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-262",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Swap request expiry sweeper (found during T-060): pending swap requests whose shift has started are marked expired by a worker sweep and the core expiry notification goes out",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-060",
+        "T-260"
+      ],
+      "owns": [
+        "apps/worker/src/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a pending request past its start becomes expired exactly once",
+        "the expiry notification is sent",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-263",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Vacation calendar for on-call (found during T-060; blocked by Q-106): vacations as dated entries per member that the timeline, resolver and simulate skip",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-060"
+      ],
+      "owns": [
+        "packages/database/migrations/**",
+        "apps/api/src/modules/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "blocked by Q-106",
+        "reversible migration",
+        "timeline, worker resolver and simulate skip a member on vacation",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-264",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Notifier text per recipient language (found during T-245): render.ts has one Russian-only HEAD/TAIL table and MessageFacts carries no locale; pick ru/en per recipient from users.locale (company default as fallback) with a table per language",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-245"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/render.ts",
+        "apps/worker/src/notifier/core/render.test.ts",
+        "apps/worker/src/notifier/core/load.ts",
+        "apps/worker/src/notifier/core/fanout.ts",
+        "apps/worker/src/notifier/core/fanout.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every built-in event has ru and en subject and text",
+        "a recipient with users.locale=en gets English, others Russian",
+        "tenant templates unchanged",
+        "unit tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-265",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Core function for releasing an absorbed incident (found during T-233): export from packages/core/src/incidents the rule the API rebuilt in apps/api/src/modules/incidents/release.ts (decideRelease), and use it there",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-233"
+      ],
+      "owns": [
+        "packages/core/src/incidents/**",
+        "apps/api/src/modules/incidents/release.ts",
+        "apps/api/src/modules/incidents/release.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one definition used by the API",
+        "core vectors cover first_notice, muted stays absorbed, timer from own policy copy",
+        "api tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-266",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent gateway memory bound follow-ups (found during the T-218 review round 3): re-evaluate every session's global pause in registry add/remove while overloaded, cap connections per process (tied to the heap limit), and correct the documented bound (about pauseBytes + 2 x resumeBytes + N x frame when sessions join during overload)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-218"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/registry.ts",
+        "apps/api/src/modules/agents/session.ts",
+        "apps/api/src/modules/agents/session.test.ts",
+        "apps/api/src/modules/agents/README.md",
+        "apps/api/src/modules/agents/gateway.ts"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "the share is fixed by the connection cap (share = max(64 KiB, resumeBytes / maxConnections)), so joins and leaves cannot raise the bound (replaces: re-evaluate on join/leave)",
+        "connection cap per process with a 1013/close answer and a test",
+        "comments and README state the real bound",
+        "test of joins during overload"
+      ],
+      "evidence": [
+        "merge 1cce1f4; api unit 721/721, tsc only the known services/copy.ts(131) from main, eslint 0, agents integration 13/13, check-diff OK 5 files"
+      ],
+      "review": "reviewer ae31d772bd50bdf23: round 1 CHANGES_REQUESTED (live-count share bound about 1.4-1.7 GiB on a 2 GiB heap), redesign to a fixed share with a connection cap and verifyClient 503 (a78edff), round 2 ACCEPT; two stale comments fixed by the orchestrator (6f8eedb); refusal-count log of the last burst documented as accepted; Q-111 open",
+      "blockers": [],
+      "retries": 1,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T00:37:50.221Z"
+    },
+    {
+      "id": "T-267",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incident engine minors (found during the T-222 review round 2): guard INCIDENT_COLUMNS against expressions with commas (or build the NULL row without counting columns), and a writer test that a storeResultOnce failure with a planned round logs incident.engine_gave_up",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-222"
+      ],
+      "owns": [
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/incidents/rows.ts",
+        "apps/worker/src/results/writer.ts",
+        "apps/worker/src/results/writer.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a unit test or module assert fails on a comma expression in INCIDENT_COLUMNS",
+        "writer unit test pins engine_gave_up on this path"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-268",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incident status-page update POST /incidents/{id}/status-page (found during T-090): writes status_updates and an incident event so the T-057 button works and public incidents get updates",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-233"
+      ],
+      "owns": [
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "contract incidentsStatusPage served",
+        "status_updates row and incident event in one transaction",
+        "tenant and env scope",
+        "integration test",
+        "the public feed shows the update"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-269",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status pages and public API contracts (found during T-090): move the six local TODO-contracts (StatusPage.domain_challenge, preview, ComponentInput.id, confirm/unsubscribe, application/rss+xml, opaque public ids) into packages/contracts and drop the local descriptors",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090"
+      ],
+      "owns": [
+        "packages/contracts/src/status-pages/**",
+        "packages/contracts/src/public/**",
+        "packages/contracts/src/common/endpoint.ts",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/modules/status/**",
+        "apps/api/src/modules/public/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "all additive",
+        "reviewed endpoint-table rows",
+        "contracts and api tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-270",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Durable status subscriber link tokens (found during T-090): token-hash columns on subscribers (migration) or a crypto keyring label for the link MAC, replacing STATUS_LINK_KEYS whose rotation breaks old unsubscribe links",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090"
+      ],
+      "owns": [
+        "packages/database/migrations/**",
+        "packages/database/src/models/ops/**",
+        "apps/api/src/modules/public/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration",
+        "old unsubscribe links survive key rotation",
+        "tests",
+        "from the T-090 review: confirm/unsubscribe links survive a slug rename (sign the org id, look the page up by org and page id)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-271",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status page subscriber delivery (found during T-090): the worker notifier delivers status updates and maintenance mails (24 h ahead) to confirmed subscribers via the status_email outbox kind; manage-subscription mail to an already subscribed address; telegram and webhook subscriptions",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-245"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/status/**",
+        "apps/api/src/modules/public/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "confirmed subscribers get updates",
+        "unconfirmed never",
+        "unsubscribe link in every mail",
+        "no enumeration",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-272",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status verify-domain probe outside the request transaction (found during T-090): use the T-202 probe steps and share one probe gate with the domains module",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-202"
+      ],
+      "owns": [
+        "apps/api/src/modules/status/**",
+        "apps/api/src/modules/domains/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no pooled connection held during the DNS look-up",
+        "one shared per-company/per-process cap",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-273",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web status editor reads domain_challenge from the page answer (found during T-090)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-269"
+      ],
+      "owns": [
+        "apps/web/src/features/status/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the domain panel shows the TXT challenge from StatusPage.domain_challenge",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-274",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status feed: days in the page time zone from check_results_1h and a cap on subscribers per page (found during T-090)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090"
+      ],
+      "owns": [
+        "apps/api/src/modules/public/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "day boundaries follow the page time zone",
+        "subscriber cap with a refusal",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-275",
+      "phase": 1,
+      "priority": "P2",
+      "title": "On-call storage follow-ups (found during the T-060 review): schedule_overrides.created_at defaults to clock_timestamp() so a later override under the schedule lock is strictly newer (migration); the worker reads the policy head FOR SHARE (or in one statement) so an incident copy never mixes version N with the steps of N+1; adminsInstead moves to core/oncall and both the API and the worker import it",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-060"
+      ],
+      "owns": [
+        "packages/database/migrations/**",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/escalation/resolver.ts",
+        "packages/core/src/oncall/**",
+        "apps/api/src/modules/oncall/rules.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration",
+        "worker policy copy test with a concurrent PATCH",
+        "one adminsInstead",
+        "api and worker tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-276",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Shared leave guard (found during the T-090 review): useLeaveGuard moves from apps/web/src/features/alerting to apps/web/src/app/public (T-064 has merged); the alerting pages import it from there",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/alerting/**",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/app/public/**"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "one useLeaveGuard in app/public used by alerting",
+        "no behaviour change",
+        "alerting tests green"
+      ],
+      "evidence": [
+        "merge ab50766; web alerting + app tests 499/499, web tsc 0, eslint 0, check-diff OK 8 files"
+      ],
+      "review": "reviewer a6eaf0989ae816192: ACCEPT, no findings; inline copies in policies, status and auth moved to T-286",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T01:44:53.807Z"
+    },
+    {
+      "id": "T-277",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Periodic re-verification of confirmed domains (found during the T-090 review): a company that lost a domain keeps the unique verified claim forever and the new owner gets 409; re-probe verified domains periodically and release a claim whose TXT proof is gone",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-202"
+      ],
+      "owns": [
+        "apps/worker/src/domains/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a verified domain whose proof disappeared for a grace period is released",
+        "the new owner can verify",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-278",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker integration test isolation (found during T-222): escalation.integration.ts leaves a triggered, due incident with an invalid policy in the slot, and the worker's escalation timer in worker.integration.ts (T-210) then reports escalation.invalid for it when both files run in one slot; also under machine load: scheduler.integration \"two instances claiming at the same time publish every slot exactly once\", notifier.integration \"two instances and every message published twice\" and sweep.integration \"walks every page in one tick\" failed once in a full run and passed alone",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/worker/src/escalation/escalation.integration.ts",
+        "apps/worker/src/integration/worker.integration.ts",
+        "apps/worker/src/integration/scheduler.integration.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts",
+        "apps/worker/src/agents/sweep.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the full worker integration suite passes in one slot in any file order",
+        "each file cleans up or scopes to its own company",
+        "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-279",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker engine opening races an environment archive (found during the T-233 review): the engine checks envPlace (engine.ts:275) before insertIncident takes the company lock, so an opening can land in an environment archived meanwhile; re-check the place under the company lock",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-222"
+      ],
+      "owns": [
+        "apps/worker/src/incidents/engine.ts",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/integration/incidents.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an opening that waited for an archive's company lock opens nothing in the archived environment",
+        "integration test with a side transaction"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-280",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web A5 invite screen follow-ups (found during the T-250 review): Referrer-Policy no-referrer on the A5 page so the token in its address never leaks as a referrer; show inviter_name; handle env_scope [] (an invite limited to archived environments) instead of reading it as no access",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-250"
+      ],
+      "owns": [
+        "apps/web/src/features/auth/**"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "the A5 page sets a no-referrer policy (meta or host header documented)",
+        "inviter shown when present",
+        "[] env_scope has its own text",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T02:17:47.231Z"
+    },
+    {
+      "id": "T-281",
+      "phase": 1,
+      "priority": "P2",
+      "title": "One in-flight limiter per process for RSS and pipeline routes (found during T-090): the foundation's InFlightLimiter instance is created in createRootModule and not exposed, so the public RSS edge uses its own instance and an address gets 16 RSS plus 16 pipeline requests in flight; expose the instance to modules and use it in the RSS edge",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-090"
+      ],
+      "owns": [
+        "apps/api/src/app/**",
+        "apps/api/src/modules/public/edge.ts",
+        "apps/api/src/modules/public/module.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "RSS and pipeline requests of one anonymous address share one cap",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-282",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Refresh race loser needs a second connection (found during T-231): POST /auth/refresh is a public route whose scopes.user stays open until the end of the request, and the reused-token branch calls attempts.endSession on a second connection; losers stall to the 30 s scope timeout and answer 503/500 instead of 401",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-231"
+      ],
+      "owns": [
+        "apps/api/src/modules/auth/auth.controller.ts",
+        "apps/api/src/modules/auth/attempts.ts",
+        "apps/api/src/modules/auth/sessions.ts",
+        "apps/api/src/modules/auth/security.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the loser ends the session through the connection the request already holds (no second acquire while one is held)",
+        "the 2-racer 30 s stall traced with pg_locks/pg_stat_activity and explained",
+        "a test with more racers than the pool (e.g. 12 on pool 8, and the pool-1 loser) gives exactly one 200 and all others 401 token_invalid",
+        "optional: Retry-After on 503 unavailable and lock timeouts mapped to 503 consistently",
+        "from the T-231 review: the pool-1 test drops (or marks as a pin) its retry-after null assertion, and closes the tight pool even when startAuthApi throws"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-283",
+      "phase": 1,
+      "priority": "P2",
+      "title": "T-242 review minors (found during T-242): API agents integration asserts the no_data row's error 'agent_offline' and payload; core offline.test pins the checks SQL with an exact equal instead of regexes; offline.ts comment says tsc in the apps guards the literal types; worker offline.test SILENT renamed/updated from the old 85 s; sweep.ts imports the SQL from @dozor/core/agents instead of the worker re-export; API agents README drops 'crashed API process not covered' (T-216 sweep covers it)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-242",
+        "T-266"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/agents.integration.ts",
+        "apps/api/src/modules/agents/README.md",
+        "packages/core/src/agents/offline.ts",
+        "packages/core/src/agents/offline.test.ts",
+        "apps/worker/src/agents/offline.ts",
+        "apps/worker/src/agents/offline.test.ts",
+        "apps/worker/src/agents/sweep.ts",
+        "apps/worker/src/agents/params.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "API integration asserts error and payload of the no_data row",
+        "exact SQL equality test",
+        "comments and README match the code",
+        "unit, tsc, eslint and agents integration green",
+        "from the T-246 review: the worker params graceMs doc says the stored last_seen_at is the database time of the write (it may lead or lag the last frame)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-284",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API on-call follow-ups (found during the T-060 review): an override/swap write whose range loaded a cut window (more than 2000 overrides) is refused with 409 instead of judging on the newest 2000; GET overrides lists ties in winning order (or the descriptor says so); oncall.http.test imports a shared helper from apps/api/test instead of ../slo/test-support.ts; partial-overlap refuseOutranked 409 test; README merges the two Restrictions bullets",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-060"
+      ],
+      "owns": [
+        "apps/api/src/modules/oncall/**",
+        "apps/api/test/**",
+        "apps/api/src/modules/slo/test-support.ts",
+        "apps/api/src/modules/slo/analytics.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a write on a truncated window answers 409 with a test",
+        "partial overlap 409 test",
+        "tie order documented or fixed",
+        "unit, tsc, eslint, oncall integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-285",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web onboarding follow-ups (found during the T-037 review round 2): the O2/O4 form unlocks when a later answer settles the outcome (setFrozen(outcome === 'maybe')), so an unknown outcome then 409 lets the user change the name; an O3 row locks after an unknown createService outcome so an edited row cannot create a second service; Skip warns or retries when a service has no check yet; the row Retry button moves out of the role=status span; Retry label/behaviour matches saving all waiting rows",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-037"
+      ],
+      "owns": [
+        "apps/web/src/features/onboarding/**"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "unknown outcome then 409 test: the name field is editable again",
+        "unknown createService then edit does not create a second service (test)",
+        "skip with a check-less service warns",
+        "a11y: the status region holds no button",
+        "web unit, tsc, eslint green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T02:17:47.862Z"
+    },
+    {
+      "id": "T-286",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web pages use the shared useLeaveGuard (found during T-276): policies/PolicyEditor.tsx, status/StatusPage.tsx (reads dirty directly, not through a ref, so a stale value may block or let go) and auth/SecurityPage.tsx call useBlocker inline; switch them to useLeaveGuard from app/public",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-276"
+      ],
+      "owns": [
+        "apps/web/src/features/policies/PolicyEditor.tsx",
+        "apps/web/src/features/status/StatusPage.tsx",
+        "apps/web/src/features/auth/SecurityPage.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no inline useBlocker left in features",
+        "leave dialogs behave as before (existing tests green), a test for StatusPage leaving right after a save",
+        "web unit, tsc, eslint green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-287",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker realtime events through the outbox (found during T-246): outbox kind 'realtime' (migration on outbox_kind_check), the worker outbox relay publishes it to the dozor.realtime exchange (routing key event.<org_id>, body {kind:'event', event}) that the API ws relay already consumes; topology declares the exchange; the worker vhost user may write it; the agent offline sweep writes agent.status offline in its judgement transaction",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-246",
+        "T-221"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-9*",
+        "packages/database/src/models/ops/recorded.ts",
+        "apps/worker/src/notifier/core/rows.ts",
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/relay.ts",
+        "apps/worker/src/notifier/core/topology.ts",
+        "apps/worker/src/amqp/topology.ts",
+        "apps/worker/src/agents/sweep.ts",
+        "apps/worker/src/agents/sweep.integration.ts",
+        "infra/dev/dev.compose.yml",
+        "infra/dev/db.sh"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a sweep judgement sends exactly one agent.status offline event of the same shape as the API's, iff the judgement commits",
+        "the panel receives it through the existing API ws relay (integration test across worker and API relay or a broker-level assertion)",
+        "migration up/down/up",
+        "broker permission documented for production",
+        "notify relay behaviour unchanged"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-288",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web uses the T-232 incident fields (found during T-232): escalate sends {expect_level: incident.escalation_level}; the incident page uses has_postmortem instead of GET /postmortem per view (T-237's useHasPostmortem goes away); a manual incident is marked as manual",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-232"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one press pages at most one level (stale level answers 200, the page shows the current level)",
+        "no postmortem GET on the incident page",
+        "manual incidents labelled (RU/EN keys)",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-289",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Mobile apps use the T-232 incident fields (found during T-232): iOS Core/Models/Incidents.swift, FakeDozorSource, Watch models, widgets bridge and Android IncidentModels/IncidentDomain decode escalation_level, manual, has_postmortem; the escalate call and push/watch ESCALATE actions send expect_level",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-232"
+      ],
+      "owns": [
+        "apps/ios/**/Incidents*",
+        "apps/ios/**/FakeDozorSource.swift",
+        "apps/ios/**/WatchModels.swift",
+        "apps/ios/**/AppExtrasBridge.swift",
+        "apps/ios/**/Tests/**",
+        "apps/android/**/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "models decode the new fields",
+        "escalate sends expect_level",
+        "fakes and tests updated (compile check on a Mac is the owner's manual step)"
       ],
       "evidence": [],
       "review": null,

@@ -19,6 +19,7 @@ function fakes(due: readonly string[], fire: (incidentId: string, attempt: numbe
   const pages: Page[] = [];
   const fired: string[] = [];
   const errors: string[] = [];
+  const warns: { event: string; fields: unknown }[] = [];
   const attempts = new Map<string, number>();
   const scope = (query: Scope<unknown>['query']): Scope<unknown> => ({ query }) as unknown as Scope<unknown>;
   const rows: Row[] = due.map((incident, i) => ({ org_id: ORG, id: incident, cursor_at: `2026-12-05 10:00:0${i}+00` }));
@@ -48,10 +49,10 @@ function fakes(due: readonly string[], fire: (incidentId: string, attempt: numbe
   };
   const logger: Logger = {
     info: () => undefined,
-    warn: () => undefined,
+    warn: (event, fields) => warns.push({ event, fields }),
     error: (event, _error, fields) => errors.push(`${event}:${String(fields?.['incidentId'])}`),
   };
-  return { pages, fired, errors, system, app, escalator, logger };
+  return { pages, fired, errors, warns, system, app, escalator, logger };
 }
 
 const sent: FireOutcome = { kind: 'sent', index: 1, sends: 'step', messages: 1 };
@@ -122,7 +123,7 @@ describe('EscalationTimer', () => {
     );
     const timer = new EscalationTimer({ ...f, now: () => 10_000, pageSize: 2, maxPerTick: 3 });
     await timer.tick();
-    await timer.tick();
+    // The idle decisions do not spend the budget of three: the healthy one behind five broken ones is reached in the first pass.
     expect(f.fired).toEqual([...broken, healthy]);
     // Five held incidents sort first, the bound is three: the healthy one still fires on every pass.
     f.fired.length = 0;
@@ -130,6 +131,29 @@ describe('EscalationTimer', () => {
     expect(f.fired).toEqual([healthy]);
     expect(await timer.tick()).toMatchObject({ fired: 1 });
     expect(f.fired).toEqual([healthy, healthy]);
+  });
+
+  it('more broken incidents than maxHeld: the forgotten ones are decided again, warned once per pass, and never spend the budget of the pass', async () => {
+    const broken = [1, 2, 3, 4].map(id);
+    const healthy = id(5);
+    const f = fakes([...broken, healthy], (incident) =>
+      Promise.resolve<FireOutcome>(incident === healthy ? sent : { kind: 'invalid', field: 'x' }),
+    );
+    const timer = new EscalationTimer({ ...f, now: () => 10_000, pageSize: 10, maxPerTick: 1, maxHeld: 2 });
+    // maxPerTick is one: four idle decisions come first and the healthy timer is still decided in the same pass.
+    expect(await timer.tick()).toMatchObject({ fired: 5, sent: 1 });
+    expect(f.warns).toEqual([{ event: 'escalation.held_overflow', fields: { held: 2, maxHeld: 2, forgotten: 2 } }]);
+    // The two forgotten ones (1 and 2) are decided again, the two held ones are left out by the query; one warning per pass again.
+    f.fired.length = 0;
+    expect(await timer.tick()).toMatchObject({ fired: 3, sent: 1 });
+    expect(f.fired).toEqual([id(1), id(2), healthy]);
+    expect(f.warns).toHaveLength(2);
+  });
+
+  it('no warning while the held incidents fit', async () => {
+    const f = fakes([1, 2].map(id), () => Promise.resolve<FireOutcome>({ kind: 'invalid', field: 'x' }));
+    await new EscalationTimer({ ...f, maxHeld: 2 }).tick();
+    expect(f.warns).toEqual([]);
   });
 
   it('reads at most maxPages pages in one pass', async () => {

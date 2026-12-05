@@ -227,7 +227,7 @@
 | T-312 | Push carries the escalation level (found during T-112): the APNs dozor block and the FCM data gain escalation_level (string in FCM), additive in contracts push; the mobile apps send it as expect_leve… | backend | T-304 | ⬜ TODO |  |  |
 | T-313 | Live Activity with the app closed (found during T-103): APNs liveactivity pushes (push-to-start on iOS 17.2+ via pushToStartTokenUpdates, update and end) from the worker push sender; the app register… | backend | T-103, T-304 | ⬜ TODO |  |  |
 | T-314 | Push token ownership: a token registered by a new user leaves the previous owner (found during T-103 review); DELETE /me/devices/{id} if Q-116(4) says unregister on sign-out | backend | T-305 | 🟡 IN_PROGRESS |  |  |
-| T-315 | Alerting channel secrets hygiene (found during T-061 review): webhook URLs masked for callers without channel manage rights, channel test reuses DENY_CIDRS, bot_token format checked on save | backend | T-061 | 🔍 IN_REVIEW |  |  |
+| T-315 | Alerting channel secrets hygiene (found during T-061 review): webhook URLs masked for callers without channel manage rights, channel test reuses DENY_CIDRS, bot_token format checked on save | backend | T-061 | ⚙️ CONFIGURED |  |  |
 | T-316 | Alerting minors (found during T-061 review) | backend | T-315 | ⬜ TODO |  |  |
 | T-317 | Apps refuse pages addressed to another account (found during T-103 round-2 review): check PushData recipient against the session owner on iOS and Android; iOS push minors | mobile | T-314, T-103, T-112 | ⬜ TODO |  |  |
 | T-318 | Agent results queue follow-ups (found during T-215 review): shared wire schema and queue constants in contracts, API waits for the first broker connect, bound docs, worker README deploy order and dea… | backend | T-215 | ⬜ TODO |  |  |

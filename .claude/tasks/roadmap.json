@@ -10882,7 +10882,7 @@
       "owns": [
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "GET /channels and GET /channels/{id} return a webhook config.url reduced to scheme+host+'/…' for callers without the integrations manage action (viewer, limited roles), full URL for managers",
         "the response shape stays the contract shape",

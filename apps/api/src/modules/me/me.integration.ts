@@ -1,5 +1,6 @@
 // POST /me/devices on the real database of a slot (test/vitest.integration.config.ts of the API).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { uuidv7 } from '@dozor/database/client';
 import { appDatabase } from '../../../test/support.ts';
 import type { ApiDatabase } from '../../app/index.ts';
 import { call, signedUp, startAuthApi, type TestAuthApi } from '../auth/integration-support.ts';
@@ -43,7 +44,7 @@ const pagedDevices = (userId: string) =>
   );
 const auditOf = (userId: string) =>
   database.user(userId, ({ models, transaction }) =>
-    models.AccountAuditLog.findAll({ where: { userId, action: 'me.devices.register' }, order: [['createdAt', 'ASC'], ['id', 'ASC']], transaction }),
+    models.AccountAuditLog.findAll({ where: { userId, action: 'me.devices.register' }, order: [['at', 'ASC'], ['id', 'ASC']], transaction }),
   );
 const claimsOf = (userId: string) => database.user(userId, (scope) => scope.query('SELECT count(*)::int AS n FROM device_claims'));
 /** A value of the `after` part of an audit diff. */
@@ -54,7 +55,7 @@ const afterValue = (diff: unknown, name: string): unknown => {
 /** A row written past the API, as rows of before T-314 could be: two accounts with the same token. */
 const plantDevice = (userId: string, platform: string, token: string) =>
   database.user(userId, (scope) =>
-    scope.query('INSERT INTO devices (user_id, id, platform, push_token, critical_allowed) VALUES ($1, gen_random_uuid(), $2, $3, false)', [userId, platform, token]),
+    scope.query('INSERT INTO devices (user_id, id, platform, push_token, critical_allowed) VALUES ($1, $2, $3, $4, false)', [userId, uuidv7(), platform, token]),
   );
 
 describe('POST /me/devices', () => {

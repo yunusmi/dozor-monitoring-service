@@ -9225,7 +9225,7 @@
         "apps/api/src/modules/agents/README.md",
         "apps/api/src/modules/agents/gateway.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the share is fixed by the connection cap (share = max(64 KiB, resumeBytes / maxConnections)), so joins and leaves cannot raise the bound (replaces: re-evaluate on join/leave)",
         "connection cap per process with a 1013/close answer and a test",

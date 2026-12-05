@@ -3,7 +3,7 @@
 // somebody else, a Telegram account that is not linked, and a role that may not ack.
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
-import type { INestApplication } from '@nestjs/common';
+import { Global, type INestApplication, Module } from '@nestjs/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -11,10 +11,10 @@ import { addMember, appDatabase, type Company, createCompany, createPerson, KEY,
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
-import { apiModule as ws } from '../ws/module.ts';
+import { REALTIME, type Realtime } from '../ws/module.ts';
 import { signCallback } from './callback.ts';
 import { telegramModule } from './module.ts';
-import { SECRET_HEADER } from './secret.ts';
+import { SECRET_HEADER, webhookSecretFor } from './secret.ts';
 
 const SECRET = 'dz_tg_integration_0123456789abcdefghijABCDEF';
 const KEYS = [Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 13 + 5) % 256))];
@@ -27,11 +27,30 @@ let app: INestApplication;
 let base: string;
 let logs: string[];
 let a: Company;
+let b: Company;
 let owner: Person;
 let engineer: Person;
+let twin: Person;
 let viewer: Person;
+let outsider: Person;
 let serviceId: string;
-const TG = { engineer: 7001, viewer: 7002, stranger: 7003 };
+const TG = { engineer: 7001, viewer: 7002, stranger: 7003, outsider: 7004, twins: 7005 };
+/** The channel of a company bot (INTERIM Q-11): the webhook path names it, its secret is derived from the master. */
+const COMPANY_BOT = uuidv7();
+
+/** Realtime events as published after COMMIT (the ws module's REALTIME, replaced by a spy that keeps them). */
+const published: { type: string; incidentId: unknown }[] = [];
+const spy: Realtime = {
+  publish: (hook, _scope, event) => hook.afterCommit(() => void published.push({ type: event.type, incidentId: (event.data as Record<string, unknown>)['incident_id'] })),
+  withCommit: () => Promise.reject(new Error('not used')),
+  publishCommitted: () => undefined,
+  accessChanged: () => undefined,
+  sessionEnded: () => undefined,
+};
+
+@Global()
+@Module({ providers: [{ provide: REALTIME, useValue: spy }], exports: [REALTIME] })
+class RealtimeSpy {}
 
 const q = (sql: string, values: unknown[] = []) => db.tenant(a.orgId, async ({ query }) => query(sql, values));
 
@@ -59,11 +78,15 @@ interface Press {
   readonly chat?: { id: number; type: string };
 }
 
-async function post(press: Press | null, headers: Record<string, string> = { [SECRET_HEADER]: SECRET }): Promise<{ status: number; body: Record<string, unknown> }> {
+async function post(
+  press: Press | null,
+  headers: Record<string, string> = { [SECRET_HEADER]: SECRET },
+  bot = 'shared',
+): Promise<{ status: number; body: Record<string, unknown> }> {
   const update = { update_id: Math.floor(Math.random() * 1e9), ...(press === null ? {} : {
     callback_query: { id: randomUUID().slice(0, 20), from: { id: press.from, is_bot: false, language_code: 'ru' }, message: { message_id: 1, chat: press.chat ?? { id: -100500, type: 'supergroup' } }, data: press.data },
   }) };
-  const response = await fetch(`${base}/api/v1/telegram/webhook/shared`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(update) });
+  const response = await fetch(`${base}/api/v1/telegram/webhook/${bot}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(update) });
   const text = await response.text();
   return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as Record<string, unknown>) };
 }
@@ -76,24 +99,34 @@ const state = async (id: string) => {
 };
 
 const chatButton = (incidentId: string, keys = KEYS) => signCallback(keys, { kind: 'chat', orgId: a.orgId, incidentId }, null);
+const eventsOf = (id: string) => published.filter((event) => event.incidentId === id).map((event) => event.type);
 
 beforeAll(async () => {
   db = appDatabase();
   owner = await createPerson(db);
   engineer = await createPerson(db);
+  twin = await createPerson(db);
   viewer = await createPerson(db);
+  outsider = await createPerson(db);
   a = await createCompany(db, owner);
+  b = await createCompany(db, outsider);
   await addMember(db, a, engineer, 'engineer');
+  await addMember(db, a, twin, 'engineer');
   await addMember(db, a, viewer, 'viewer');
   await link(engineer, TG.engineer);
   await link(viewer, TG.viewer);
+  // the owner of company B only, with a verified contact: a stranger to company A
+  await link(outsider, TG.outsider);
+  // one Telegram account on two accounts of company A
+  await link(owner, TG.twins);
+  await link(twin, TG.twins);
   serviceId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Service.create({ orgId, name: 'api', type: 'http' }, { transaction })).id);
   logs = [];
   app = await createApi({
     database: db,
     keyring: parseKeyring(KEY),
     logger: createLogger((_level, line) => logs.push(line)),
-    modules: [ws, telegramModule(() => ({ webhookSecret: SECRET, callbackKeys: KEYS }))],
+    modules: [{ name: 'realtime-spy', module: RealtimeSpy }, telegramModule(() => ({ webhookSecret: SECRET, callbackKeys: KEYS }))],
   });
   await app.listen(0, '127.0.0.1');
   base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
@@ -134,11 +167,50 @@ describe('Telegram webhook', () => {
     expect(after.events).toHaveLength(1);
     expect(after.events[0]).toMatchObject({ actor_id: engineer.userId, data: { source: 'telegram' } });
     expect(after.audit).toHaveLength(1);
-    expect(after.audit[0]).toMatchObject({ source: 'api', diff: expect.objectContaining({}) as unknown });
+    expect(after.audit[0]).toMatchObject({ source: 'api' });
     expect(JSON.stringify(after.audit[0]?.['diff'])).toContain('telegram');
+    expect(eventsOf(id)).toEqual(['incident.acked']);
     const again = await post({ data: chatButton(id), from: TG.engineer });
     expect(again.body).toMatchObject({ text: 'Инцидент уже взят' });
-    expect((await state(id)).events).toHaveLength(1);
+    const repeated = await state(id);
+    expect(repeated.events).toHaveLength(1);
+    // the repeat is audited as the web ack's repeat, and publishes no realtime event
+    expect(repeated.audit).toHaveLength(2);
+    expect(repeated.audit.map((row) => JSON.stringify(row['diff'])).filter((diff) => diff.includes('already_applied'))).toHaveLength(1);
+    expect(eventsOf(id)).toEqual(['incident.acked']);
+  });
+
+  it('a member of another company only, with a verified telegram contact, is not linked here: nothing changes, no audit', async () => {
+    // the control: in company B the contact is there and verified
+    const inB = await db.tenant(b.orgId, ({ query }) => query("SELECT 1 FROM user_contacts WHERE type = 'telegram' AND value = $1 AND verified_at IS NOT NULL", [String(TG.outsider)]));
+    expect(inB).toHaveLength(1);
+    const id = await newIncident();
+    const answer = await post({ data: chatButton(id), from: TG.outsider });
+    expect(answer.body).toMatchObject({ text: expect.stringContaining('не подключён') as unknown });
+    expect(await state(id)).toMatchObject({ status: 'triggered', ackedBy: null, events: [], audit: [] });
+    expect(eventsOf(id)).toEqual([]);
+  });
+
+  it('one Telegram account linked to two members of the company: ambiguous, nothing changes', async () => {
+    const id = await newIncident();
+    const answer = await post({ data: chatButton(id), from: TG.twins });
+    expect(answer.body).toMatchObject({ text: 'Этот Telegram подключён к нескольким аккаунтам Dozor' });
+    expect(await state(id)).toMatchObject({ status: 'triggered', ackedBy: null, events: [], audit: [] });
+  });
+
+  it('INTERIM Q-11, company bot path /webhook/<channel id>: only its derived secret opens it, and its button acks', async () => {
+    const id = await newIncident();
+    const derived = webhookSecretFor(SECRET, COMPANY_BOT);
+    const press = { data: chatButton(id), from: TG.engineer };
+    // the master secret does not open a company bot's path, the company bot's secret does not open the shared one
+    expect((await post(press, { [SECRET_HEADER]: SECRET }, COMPANY_BOT)).status).toBe(401);
+    expect((await post(press, { [SECRET_HEADER]: derived }, 'shared')).status).toBe(401);
+    expect((await post(press, { [SECRET_HEADER]: webhookSecretFor(SECRET, uuidv7()) }, COMPANY_BOT)).status).toBe(401);
+    expect(await state(id)).toMatchObject({ status: 'triggered', audit: [] });
+    const answer = await post(press, { [SECRET_HEADER]: derived }, COMPANY_BOT);
+    expect(answer).toMatchObject({ status: 200, body: { text: 'Принято: инцидент ваш' } });
+    expect(await state(id)).toMatchObject({ status: 'acknowledged', ackedBy: engineer.userId });
+    expect(eventsOf(id)).toEqual(['incident.acked']);
   });
 
   it('a personal button acks only as its person, only in that private chat', async () => {

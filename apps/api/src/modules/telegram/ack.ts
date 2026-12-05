@@ -90,19 +90,21 @@ export async function pressAck(deps: PressDeps, press: Press): Promise<PressResu
     if (!canChange(member, 'incidents.ack', { before: object, after: object }, envIds)) return 'forbidden';
     const decision = withSource(acknowledge(locked.incident, { at: deps.now.getTime(), actorId: userId }));
     const outcome = await applyDecision(query, orgId, decision, uuidv7);
-    if (outcome.kind === 'unchanged') return 'already';
     if (outcome.kind === 'refused') return 'resolved';
     if (outcome.kind === 'invalid') throw new FoundationError(`incident input is invalid: field=${outcome.field} orgId=${orgId} incidentId=${incidentId}`);
     const after = await readIncident(query, orgId, incidentId);
     if (after === null) throw new FoundationError('a locked incident is still there');
+    // a repeat is audited too, as the web ack does (incidents controller: `unchanged: already_applied`); it publishes nothing
+    const repeat = outcome.kind === 'unchanged';
     await deps.audit.recordIn(scope, {
       action: 'incidents.ack',
       objectType: 'incident',
       objectId: incidentId,
       envId: String(after['env_id']),
       before: incidentAudit(before),
-      after: { ...incidentAudit(after), via: 'telegram', user_id: userId },
+      after: { ...incidentAudit(after), via: 'telegram', user_id: userId, ...(repeat ? { unchanged: 'already_applied' } : {}) },
     });
+    if (repeat) return 'already';
     const data = { incident_id: incidentId, number: Number(after['number']), status: IncidentStatus.parse(after['status']), severity: Severity.parse(after['severity']) };
     deps.realtime.publish(deps.hook, scope, { type: 'incident.acked', org_id: orgId, env_id: String(after['env_id']), at: deps.now.toISOString(), data });
     return 'acked';

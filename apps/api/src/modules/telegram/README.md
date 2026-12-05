@@ -12,6 +12,8 @@
   the presser is the member whose verified telegram contact is `from.id`; then the same rules as `POST /incidents/{id}/ack`
   (company KEY SHARE, member share lock, incident FOR NO KEY UPDATE, `canChange`, core `acknowledge`, one UPDATE). The `acked`
   event carries `data.source = "telegram"` (the web timeline shows it). A forged, altered or foreign button changes nothing.
+- **Repeat press.** A press on an incident already acknowledged changes nothing and is audited like the web ack's repeat
+  (`incidents.ack` with `unchanged: "already_applied"`, empty diff otherwise); no realtime event is published.
 - **Answer.** `answerCallbackQuery` in the webhook answer itself (Telegram runs it for the bot of the webhook), so the API
   needs no bot token.
 - **Audit, INTERIM until T-152.** The request recorder of a public route writes actor `system`, source `api`; the diff names
@@ -20,8 +22,10 @@
 ## `GET /api/v1/telegram/problems` (X8 banner)
 
 Chats that refuse messages (written by the worker's Telegram sender), with `queued` and `expires_in_min` for
-`NoticeBanner kind="channel"`. **Needs the table `telegram_chat_problems`** (migration snippet in
-`apps/worker/src/notifier/telegram/README.md`); before it exists this route answers 500.
+`NoticeBanner kind="channel"`. **Not registered yet.** `problems.ts`, the descriptor and `TelegramProblemsController` are
+here, but `module.ts` does not list the controller: it reads the table `telegram_chat_problems`, which does not exist yet
+(migration snippet in `apps/worker/src/notifier/telegram/README.md`). T-300 owns `module.ts` from here on, adds the
+migration and registers the controller in the same change, so the route never answers 500 for a missing table.
 
 ## Variables (PROVISIONAL, Q-24)
 

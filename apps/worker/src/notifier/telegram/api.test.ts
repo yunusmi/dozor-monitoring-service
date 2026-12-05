@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callTelegram, chatProblemOf, readAnswer, TELEGRAM_API_ORIGIN, type TelegramFetch } from './api.ts';
+import { boundedText, callTelegram, chatProblemOf, readAnswer, TELEGRAM_API_ORIGIN, type TelegramFetch } from './api.ts';
 
 const TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ';
 
@@ -14,7 +14,7 @@ function fakeFetch(answer: (call: Call) => Promise<{ status: number; body: strin
     const call = { url, init };
     calls.push(call);
     const { status, body, headers = {} } = await answer(call);
-    return { status, headers: { get: (name) => headers[name.toLowerCase()] ?? null }, text: () => Promise.resolve(body) };
+    return new Response(body, { status, headers });
   };
   return { fetch, calls };
 }
@@ -65,6 +65,26 @@ describe('callTelegram', () => {
     expect(await callTelegram(html.fetch, TOKEN, 'sendMessage', {}, new AbortController().signal)).toMatchObject({ kind: 'error', status: 502, errorCode: null });
     const huge = fakeFetch(() => Promise.resolve({ status: 200, body: 'x'.repeat(70_000) }));
     expect(await callTelegram(huge.fetch, TOKEN, 'sendMessage', {}, new AbortController().signal)).toEqual({ kind: 'network', reason: 'answer_unreadable' });
+  });
+
+  it('stops reading an answer once it passes the bound: the rest of an endless stream is never pulled, the stream is cancelled', async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(1024).fill(120));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    expect(await boundedText(endless, 4096)).toBeNull();
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThanOrEqual(8);
+    expect(await boundedText(new Response('{"ok":true}').body)).toBe('{"ok":true}');
+    expect(await boundedText(new Response(new Uint8Array([0xff, 0xfe])).body)).toBeNull();
+    expect(await boundedText(null)).toBe('');
   });
 });
 

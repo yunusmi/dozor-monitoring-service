@@ -5,12 +5,14 @@ import { Inject, type MiddlewareConsumer, Module, type NestModule } from '@nestj
 import type { ApiModuleDefinition } from '../../app/index.ts';
 import { webhookGate } from './secret.ts';
 import { TELEGRAM_SETTINGS, type TelegramWebhookSettings, telegramSettingsFromEnv } from './settings.ts';
-import { TelegramProblemsController, TelegramWebhookController } from './telegram.controller.ts';
+import { TelegramWebhookController } from './telegram.controller.ts';
 
 /** The module with the given settings (tests pass their own); `apiModule` reads the environment. */
 export function telegramModule(settings: () => TelegramWebhookSettings = () => telegramSettingsFromEnv(process.env)): ApiModuleDefinition {
   @Module({
-    controllers: [TelegramWebhookController, TelegramProblemsController],
+    // TelegramProblemsController (GET /telegram/problems, X8) is registered by T-300 together with the table it reads
+    // (telegram_chat_problems); before that table exists the route could only answer 500.
+    controllers: [TelegramWebhookController],
     providers: [{ provide: TELEGRAM_SETTINGS, useFactory: settings }],
   })
   class TelegramModule implements NestModule {

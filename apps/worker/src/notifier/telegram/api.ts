@@ -9,11 +9,11 @@ export const TELEGRAM_TIMEOUT_MS = 15_000;
 /** An answer of the Bot API is small; a larger one is not read. */
 const MAX_ANSWER_BYTES = 64 * 1024;
 
-/** The part of fetch this client uses (tests inject a fake; production passes globalThis.fetch). */
+/** The part of fetch this client uses (tests inject a fake that answers a `Response`; production passes globalThis.fetch). */
 export type TelegramFetch = (
   url: string,
   init: { method: 'POST'; headers: Record<string, string>; body: string; signal: AbortSignal; redirect: 'error' },
-) => Promise<{ readonly status: number; readonly headers: { get(name: string): string | null }; text(): Promise<string> }>;
+) => Promise<Pick<Response, 'status' | 'headers' | 'body'>>;
 
 /** What Telegram answered, reduced to what decides the outcome. `description` is never logged. */
 export type TelegramResult =
@@ -67,10 +67,34 @@ export function readAnswer(status: number, text: string, retryAfter: string | nu
   };
 }
 
-/** The text of an answer, or null when it is longer than MAX_ANSWER_BYTES characters (the Bot API never sends such an answer). */
-async function boundedText(response: { text(): Promise<string> }): Promise<string | null> {
-  const text = await response.text();
-  return text.length > MAX_ANSWER_BYTES ? null : text;
+/**
+ * The UTF-8 text of an answer, read chunk by chunk; null as soon as more than MAX_ANSWER_BYTES arrived (the rest is never read, the
+ * stream is cancelled) or when the bytes are not UTF-8. The Bot API never sends such an answer.
+ */
+export async function boundedText(body: ReadableStream<Uint8Array> | null, maxBytes: number = MAX_ANSWER_BYTES): Promise<string | null> {
+  if (body === null) return '';
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+  } catch {
+    return null;
+  }
 }
 
 /** One call of the Bot API. Never throws: every failure is a result. */
@@ -102,7 +126,7 @@ export async function callTelegram(
   }
   let text: string | null;
   try {
-    text = await boundedText(response);
+    text = await boundedText(response.body);
   } catch {
     return { kind: 'network', reason: timeout.aborted ? 'timeout' : 'answer_unreadable' };
   }

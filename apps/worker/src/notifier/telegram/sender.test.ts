@@ -68,7 +68,7 @@ function setup(options: Setup = {}) {
   const answer = options.answer ?? { status: 200, body: { ok: true, result: { message_id: 1 } } };
   const fetch: TelegramFetch = (url, init) => {
     calls.push({ url, body: JSON.parse(init.body) as Record<string, unknown> });
-    return Promise.resolve({ status: answer.status, headers: { get: () => null }, text: () => Promise.resolve(JSON.stringify(answer.body)) });
+    return Promise.resolve(new Response(JSON.stringify(answer.body), { status: answer.status }));
   };
   const marks: { kind: 'mark' | 'clear'; channelId: string; problem?: string }[] = [];
   const store: ChatProblemStore = {

@@ -11088,6 +11088,31 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-322",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Services SSL/limits test minors (found during T-200 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-200"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/services.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an http:// address on an unconfirmed host (HTTP check on a cloud location, no SSL plan) is refused with domain_not_verified, so enforceReachLimits is tested in isolation",
+        "the 'SSL check itself is judged' test seeds its own checks (no test-order dependency)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

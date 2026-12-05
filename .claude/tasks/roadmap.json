@@ -7933,7 +7933,10 @@
         "apps/worker/src/integration/notifier-wiring.integration.ts",
         "apps/worker/src/integration/worker.integration.ts",
         "packages/database/src/models/ops/recorded.ts",
-        "apps/worker/src/notifier/core/params.ts"
+        "apps/worker/src/notifier/core/params.ts",
+        "apps/worker/src/runner/index.test.ts",
+        "apps/worker/src/checks/runner.integration.ts",
+        ".env.example"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

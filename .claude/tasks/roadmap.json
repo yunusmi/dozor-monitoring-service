@@ -9570,7 +9570,8 @@
       "status": "TODO",
       "acceptance": [
         "the full worker integration suite passes in one slot in any file order",
-        "each file cleans up or scopes to its own company"
+        "each file cleans up or scopes to its own company",
+        "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)"
       ],
       "evidence": [],
       "review": null,
@@ -9683,6 +9684,40 @@
         "a test with more racers than the pool (e.g. 12 on pool 8, and the pool-1 loser) gives exactly one 200 and all others 401 token_invalid",
         "optional: Retry-After on 503 unavailable and lock timeouts mapped to 503 consistently",
         "from the T-231 review: the pool-1 test drops (or marks as a pin) its retry-after null assertion, and closes the tight pool even when startAuthApi throws"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-283",
+      "phase": 1,
+      "priority": "P2",
+      "title": "T-242 review minors (found during T-242): API agents integration asserts the no_data row's error 'agent_offline' and payload; core offline.test pins the checks SQL with an exact equal instead of regexes; offline.ts comment says tsc in the apps guards the literal types; worker offline.test SILENT renamed/updated from the old 85 s; sweep.ts imports the SQL from @dozor/core/agents instead of the worker re-export; API agents README drops 'crashed API process not covered' (T-216 sweep covers it)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-242",
+        "T-266"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/agents.integration.ts",
+        "apps/api/src/modules/agents/README.md",
+        "packages/core/src/agents/offline.ts",
+        "packages/core/src/agents/offline.test.ts",
+        "apps/worker/src/agents/offline.ts",
+        "apps/worker/src/agents/offline.test.ts",
+        "apps/worker/src/agents/sweep.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "API integration asserts error and payload of the no_data row",
+        "exact SQL equality test",
+        "comments and README match the code",
+        "unit, tsc, eslint and agents integration green"
       ],
       "evidence": [],
       "review": null,

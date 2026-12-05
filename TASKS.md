@@ -195,6 +195,7 @@
 | T-280 | Web A5 invite screen follow-ups (found during the T-250 review): Referrer-Policy no-referrer on the A5 page so the token in its address never leaks as a referrer; show inviter_name; handle env_scope … | frontend | T-250 | ⬜ TODO |  |  |
 | T-281 | One in-flight limiter per process for RSS and pipeline routes (found during T-090): the foundation's InFlightLimiter instance is created in createRootModule and not exposed, so the public RSS edge us… | backend | T-090 | ⬜ TODO |  |  |
 | T-282 | Refresh race loser needs a second connection (found during T-231): POST /auth/refresh is a public route whose scopes.user stays open until the end of the request, and the reused-token branch calls at… | backend | T-231 | ⬜ TODO |  |  |
+| T-283 | T-242 review minors (found during T-242): API agents integration asserts the no_data row's error 'agent_offline' and payload; core offline.test pins the checks SQL with an exact equal instead of rege… | backend | T-242, T-266 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

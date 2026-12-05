@@ -413,6 +413,10 @@ describe('what blocks an archive (Q-65 (3))', () => {
 });
 
 describe('SSL checks that follow an address (T-200)', () => {
+  // example.com is a confirmed domain of the company: its hosts are not under the limits of unconfirmed domains (Q-06).
+  beforeAll(async () => {
+    await db.tenant(a.orgId, ({ models, transaction, orgId }) => models.DomainVerification.create({ orgId, domain: 'example.com', method: 'dns', challenge: 'c'.repeat(43), verifiedAt: new Date() }, { transaction }));
+  });
   const sslOf = (serviceId: string) =>
     db.tenant(a.orgId, async ({ models, transaction }) =>
       (await models.Check.findAll({ where: { serviceId, kind: 'ssl' }, order: [['createdAt', 'ASC'], ['id', 'ASC']], transaction })).map((c) => ({
@@ -431,9 +435,9 @@ describe('SSL checks that follow an address (T-200)', () => {
         id: c.id,
       })),
     );
-  const addHttp = (serviceId: string) =>
+  const addHttp = (serviceId: string, intervalS = 120) =>
     db.tenant(a.orgId, async ({ models, transaction, orgId }) =>
-      (await models.Check.create({ orgId, serviceId, kind: 'http', config: {}, intervalS: 120, timeoutMs: 7000, runFrom: ['fra', 'hel'], envIds: null, flapN: 3, flapM: 5, minLocations: 2 }, { transaction })).id,
+      (await models.Check.create({ orgId, serviceId, kind: 'http', config: {}, intervalS, timeoutMs: 7000, runFrom: ['fra', 'hel'], envIds: null, flapN: 3, flapM: 5, minLocations: 2 }, { transaction })).id,
     );
   const put = (serviceId: string, env: string, baseUrl: string | null, options: { user?: Person; token?: string; enabled?: boolean } = {}) =>
     call(`/services/${serviceId}/envs/${env}`, { method: 'PUT', body: { base_url: baseUrl, enabled: options.enabled ?? true }, ...(options.user === undefined ? {} : { user: options.user }), ...(options.token === undefined ? {} : { token: options.token }) });
@@ -527,6 +531,40 @@ describe('SSL checks that follow an address (T-200)', () => {
     expect(await sslOf(svc)).toEqual([]);
     const envs = Service.parse((await call(`/services/${svc}`)).body).envs;
     expect(envs.find((e) => e.env_id === devEnv)?.base_url).toBe('https://ssl-f2.example.com');
+  });
+
+  it('Q-06: an address on an unconfirmed domain is judged as a saved check is; at the company cap the change fails and nothing changes', async () => {
+    // The HTTP check reaches the new host from now on: an interval under the limit is refused (the same error as the checks module).
+    const fast = await newService('q06-fast', [inProd('q06-fast.example.com')]);
+    await addHttp(fast, 120);
+    const tooFast = await put(fast, devEnv, 'https://victim.unconfirmed.test');
+    expect(tooFast.body.error?.code).toBe('domain_not_verified');
+    expect(Service.parse((await call(`/services/${fast}`)).body).envs.map((e) => e.env_id)).toEqual([a.envId]);
+    // A confirmed domain passes with the same interval.
+    expect((await put(fast, devEnv, 'https://fine.example.com')).status).toBe(200);
+
+    // The company already has 21 checks of unconfirmed hosts: the cap of 20 is reached.
+    const full = await newService('q06-full', [inProd('q06-full.unconfirmed.test')]);
+    await db.tenant(a.orgId, ({ models, transaction, orgId }) =>
+      models.Check.bulkCreate(Array.from({ length: 21 }, (_, i) => ({ orgId, serviceId: full, kind: 'tcp' as const, config: { host: 'cap.unconfirmed.test', port: 2000 + i }, runFrom: ['fra'] })), { transaction }),
+    );
+    const slow = await newService('q06-slow', [inProd('q06-slow.example.com')]);
+    await addHttp(slow, 600);
+    const refused = await put(slow, devEnv, 'https://victim.unconfirmed.test');
+    expect(refused.body.error?.code).toBe('limit_reached');
+    expect(Service.parse((await call(`/services/${slow}`)).body).envs.map((e) => e.env_id)).toEqual([a.envId]);
+    expect(await sslOf(slow)).toEqual([]);
+    // A confirmed host of the same service is still allowed at the cap.
+    expect((await put(slow, devEnv, 'https://ok.example.com')).status).toBe(200);
+  });
+
+  it('Q-06: the SSL check itself is judged: an unchanged address that still lacks its SSL check fails at the cap and leaves nothing', async () => {
+    const svc = await newService('q06-ssl', [inProd('q06-ssl.unconfirmed.test')]);
+    await addHttp(svc, 600);
+    // The address is unchanged, so only the SSL check is planned; the company is over the cap (see the test above).
+    const refused = await put(svc, a.envId, 'https://q06-ssl.unconfirmed.test');
+    expect(refused.body.error?.code).toBe('limit_reached');
+    expect(await sslOf(svc)).toEqual([]);
   });
 });
 

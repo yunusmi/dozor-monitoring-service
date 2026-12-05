@@ -2,7 +2,7 @@
 // list is filtered by the environments in scope, one service goes through objectView and is a 404 when not visible, and only the
 // addresses of the environments in view are shown (Q-51). Changing (`services.manage`): canChange / tokenCanChange with the stored
 // service read and locked in the transaction of the change.
-import { Controller } from '@nestjs/common';
+import { Controller, Inject } from '@nestjs/common';
 import { findCycle, wouldCreateCycle, type DepEdge } from '@dozor/core/config';
 import {
   servicesCreate,
@@ -17,7 +17,8 @@ import { ApiError, Ctx, decodeCursor, FoundationError, keysetQuery, type Request
 import { assertMayChange, assertSees, changedService, envIdsOf, listScope, serviceView as seeService, tenantOf } from './access.ts';
 import { servicesUpdateDep } from './descriptors.ts';
 import { checkAddress } from './addresses.ts';
-import { addSslChecksFor } from './ssl-auto.ts';
+import { COUNT_SCAN_LIMIT } from '../checks/unverified.ts';
+import { addSslChecksFor, enforceReachLimits } from './ssl-auto.ts';
 import {
   checkEnvIdsOf,
   companyEnvIds,
@@ -47,6 +48,8 @@ function shown(ctx: RequestContext, service: StoredService, envIds: readonly str
 
 @Controller()
 export class ServicesController {
+  constructor(@Inject(COUNT_SCAN_LIMIT) private readonly scanLimit: number) {}
+
   @Route(servicesList)
   async list(@Ctx() ctx: RequestContext<typeof servicesList>): Promise<unknown> {
     const tenant = tenantOf(ctx);
@@ -160,8 +163,9 @@ export class ServicesController {
     const tenant = tenantOf(ctx);
     const { models, transaction, orgId } = tenant;
     const envId = ctx.params.env.toLowerCase();
-    // Parents of the inserts (the SSL checks reference the company): the company, then the environments, KEY SHARE (as checks.create).
-    await shareCompany(tenant);
+    // The limits of unconfirmed domains (Q-06) count the checks of the whole company: one change at a time per company (NO KEY UPDATE,
+    // which also covers the KEY SHARE the inserts need), then the environments, then the service (the order of checks.create).
+    await serialiseCompany(tenant);
     // KEY SHARE on the environments: the one named stays until the row that names it is written.
     const envIds = await companyEnvIds(tenant, true);
     const stored = assertSees(ctx, await loadService(tenant, ctx.params.id, 'change'), envIds);
@@ -181,7 +185,10 @@ export class ServicesController {
     const row = updated.envs.find((env) => env.envId === envId);
     if (row === undefined) throw new FoundationError('a service environment written in this transaction is missing');
     // A new https address: the SSL checks it needs (ssl-auto.ts), in this transaction, each audited as checks.sslAuto.
-    await addSslChecksFor(ctx, tenant, updated, envIds);
+    // The HTTP checks that now reach this address and the new SSL checks are judged by the limits of unconfirmed domains (Q-06); a
+    // refusal fails the whole change with the error of the checks module.
+    await enforceReachLimits(tenant, updated, envId, existing, envIds, this.scanLimit);
+    await addSslChecksFor(ctx, tenant, updated, envIds, this.scanLimit);
     await ctx.audit.record({
       action: 'services.setEnv',
       objectType: 'service',

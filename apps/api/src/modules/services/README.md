@@ -113,3 +113,10 @@ widened.
   (`minLocations` is capped at what is left); a template with no location left is skipped, and the address change still succeeds.
 - **Order.** `shareCompany` first (as `checks.create`), then the environments; per planned check authorisation comes before the limit,
   so a caller who may not manage checks never learns of it.
+- **Limits of unconfirmed domains (Q-06).** `PUT envs` takes `serialiseCompany` (NO KEY UPDATE on the company; then the environments, then
+  the service: the order of `checks.create`), because the count of the company's checks must not be passed by two requests at once.
+  Two things are judged with `enforceLimits` of the checks module: (1) every SSL check before it is created (as `addSslChecks` there),
+  (2) every HTTP check that runs in the environment, when its address is new, changed or switched on: the address is the host such a check
+  reaches, so the change moves it to a new host. An unchanged address is not judged again. **Decision:** a refusal (`domain_not_verified`,
+  `limit_reached`, the code of the checks module) fails the address change and rolls the whole transaction back, as `checks.create`.
+  `COUNT_SCAN_LIMIT` is provided by this module with the default of the checks module.

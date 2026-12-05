@@ -17,14 +17,19 @@ import { runEnvIdsOf } from '../checks/not-running.ts';
 import { plannedSslChecks, SSL_DEFAULTS } from '../checks/ssl.ts';
 import { loadAgents, loadCheck, loadChecksOf, type StoredCheck } from '../checks/store.ts';
 import { agentIdsOf, viaOf } from '../checks/validate.ts';
+import { enforceLimits } from '../checks/unverified.ts';
 import { checkAudit } from '../checks/view.ts';
-import type { StoredService, Tenant } from './store.ts';
+import type { StoredEnv, StoredService, Tenant } from './store.ts';
 
-/** Codes with which a caller is told it may not manage checks: the SSL checks are then left out, the address change stays. */
-const NOT_ALLOWED: ReadonlySet<string> = new Set(['env_scope_denied', 'forbidden', 'validation_failed']);
+/**
+ * Codes with which a caller is told it may not manage checks: the SSL checks are then left out, the address change stays.
+ * 'validation_failed' is here on purpose: for a token without checks:write assertMayChangeCheck ends with it (core refused, the
+ * caller is no member and not limited); the planned environments are always environments of the service, so it has no other cause here.
+ */
+const NOT_ALLOWED: ReadonlySet<string> = new Set(['env_scope_denied', 'validation_failed']);
 
 /** Creates the SSL checks the https addresses of `service` need (as stored now) and returns how many. */
-export async function addSslChecksFor(ctx: RequestContext, tenant: Tenant, service: StoredService, companyEnvIds: readonly string[]): Promise<number> {
+export async function addSslChecksFor(ctx: RequestContext, tenant: Tenant, service: StoredService, companyEnvIds: readonly string[], scan: number): Promise<number> {
   const { models, transaction, orgId } = tenant;
   const existing: StoredCheck[] = await loadChecksOf(tenant, [service.id]);
   let created = 0;
@@ -45,6 +50,8 @@ export async function addSslChecksFor(ctx: RequestContext, tenant: Tenant, servi
       }
       // After the authorisation: a caller who may not manage checks never learns of the limit.
       if (existing.length >= MAX_CHECKS_PER_SERVICE) throw new ApiError('limit_reached', `a service has at most ${String(MAX_CHECKS_PER_SERVICE)} checks`);
+      // The SSL check of an https host is a check of that host too: it counts and is judged as any other (Q-06), as in the checks module.
+      await enforceLimits(tenant, { kind: 'ssl', config: { host: plan.host }, runFrom, envIds: plan.envIds, intervalS: http.intervalS }, service, companyEnvIds, null, scan);
       const row = await models.Check.create(
         {
           orgId,
@@ -70,4 +77,19 @@ export async function addSslChecksFor(ctx: RequestContext, tenant: Tenant, servi
     }
   }
   return created;
+}
+
+/**
+ * The address of an environment is the host every HTTP check running there reaches (core hostsOf reads it from the service), so a new
+ * or changed address moves those checks to a new host: each is judged by the limits of unconfirmed domains as the checks module judges
+ * a saved check (Q-06). 'previous' is the stored row before the change (undefined: a new row). A refusal fails the whole change.
+ */
+export async function enforceReachLimits(tenant: Tenant, service: StoredService, envId: string, previous: StoredEnv | undefined, companyEnvIds: readonly string[], scan: number): Promise<void> {
+  const row = service.envs.find((env) => env.envId === envId);
+  if (row === undefined || row.baseUrl === null || !row.enabled) return;
+  if (previous !== undefined && previous.baseUrl === row.baseUrl && previous.enabled) return;
+  for (const check of await loadChecksOf(tenant, [service.id])) {
+    if (check.kind !== 'http' || !runEnvIdsOf(check, service, companyEnvIds).includes(envId)) continue;
+    await enforceLimits(tenant, check, service, companyEnvIds, check.id, scan);
+  }
 }

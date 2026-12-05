@@ -10125,7 +10125,7 @@
         "apps/worker/README.md",
         "apps/worker/src/worker.stop.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "producers stopped concurrently or the budget comment is a correct sum",
         "test of a stalled producer not delaying the others' stop",

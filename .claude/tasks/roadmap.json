@@ -644,6 +644,11 @@
       "id": "Q-118",
       "status": "open",
       "text": "Imports (T-084, Q3) interim choices, each a parameter in apps/api/src/modules/imports: (1) target environment = the company production environment (mockup: Перенести в production), no env_id in the contract - add an optional env_id and a selection list for T-085? (2) imported checks run from fra+hel, confirmed by both; (3) Uptime Kuma: only http/port/dns monitors, paused/inverted/TLS-ignoring/keyword/JSON-query/with headers-body-credentials/push/ping/group/db monitors skipped with a reason; (4) Prometheus/Grafana: only blackbox probes with an exact instance=/target= become HTTP checks, other PromQL stays in Prometheus; (5) PagerDuty: services become type server with no checks, only single-layer whole-day schedules, people matched by e-mail to existing members only (nobody invited); (6) limits: 500 read / 100 created per import, 1 MiB file, 4 MiB fetched, https only; (7) Prometheus rule YAML is refused (no YAML parser dependency) - add the yaml package (new dependency needs owner yes) or JSON only?"
+    },
+    {
+      "id": "Q-119",
+      "status": "open",
+      "text": "Terraform provider (T-094, Q2): a provider is written in Go with hashicorp/terraform-plugin-framework (new dependencies: Go toolchain + Go modules) and cannot be built or tested on this machine (no Go). OK to add it (terraform/ as a Go module, built and tested in CI or on your machine), or ship only the OpenAPI document now and the provider later?"
     }
   ],
   "tasks": [
@@ -3412,17 +3417,18 @@
         "packages/openapi/src/**",
         "terraform/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "resources of Q2",
-        "managed_by mark"
+        "managed_by mark",
+        "split by the orchestrator 2026-12-05: this run delivers the OpenAPI document generated from the zod contracts and the endpoint table (no new dependencies) plus the managed_by mark; the Go provider waits for Q-119"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T11:12:13.222Z"
     },
     {
       "id": "T-100",

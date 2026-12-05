@@ -10749,11 +10749,16 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-061"
+        "T-061",
+        "T-315",
+        "T-201"
       ],
       "owns": [
         "packages/contracts/src/alerting/**",
-        "packages/contracts/src/me/**"
+        "packages/contracts/src/me/**",
+        "apps/api/src/modules/alerting/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/all-endpoints.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

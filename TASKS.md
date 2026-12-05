@@ -238,6 +238,7 @@
 | T-323 | p95 ignores null latencies everywhere: services overview reader + results correction tests (found during T-201 review, data correctness) | backend | T-201, T-200 | ⬜ TODO |  |  |
 | T-324 | Terraform provider in Go (split from T-094; blocked by Q-119): resources from the OpenAPI x-dozor-terraform map, managed_by enforced by the API, GET /api/v1/openapi.json served | backend | T-094 | ⬜ TODO |  |  |
 | T-325 | OpenAPI minors (found during T-094 review): schema-fidelity test covers parameters and all responses, z.record body not dropped as empty, recursive-schema guard, regression test that subtrees differi… | backend | T-094 | ⬜ TODO |  |  |
+| T-326 | Notifier locale minors (found during T-264 review): Telegram buttons in the contact's language, English escalation_invalid wording, locale read folded into the push membership query and after cancelO… | backend | T-264 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

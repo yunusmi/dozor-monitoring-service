@@ -7999,7 +7999,7 @@
       "owns": [
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the step test compares a normalised dump (hash or diff) per step",
         "a column-only migration passes without an artificial catalog change",

@@ -3540,7 +3540,7 @@
         "apps/ios/Core/App/MainTabView.swift",
         "apps/ios/Features/Profile/ProfileViews.swift"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ack from a notification without opening the app"
       ],

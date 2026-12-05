@@ -3189,7 +3189,7 @@
       "owns": [
         "apps/web/src/features/imports/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "found, mapped, skipped shown before applying"
       ],
@@ -10984,10 +10984,10 @@
         "apps/worker/src/jobs/agent-consumer.ts",
         "apps/worker/src/jobs/agent-consumer.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "FIRST (data correctness, from the T-215 narrow review m1): a delivery of a closed channel must not pause the new subscription - in #handle skip #pause() when delivery.channel is not the subscribed channel or is closed, and call #resumeWhenEmpty() in the closed-channel branch; test: broker reconnect while an old-channel write fails with a lost connection leaves the new subscription consuming",
-        "AgentResult wire zod schema, queue name/arguments and size bound live in packages/contracts and both API and worker import them (handoff.integration stops importing worker sources)",
+        "AgentResult wire zod schema, queue name/arguments and size bound live in packages/contracts and both API and worker import them; handoff.integration takes the wire and topology from contracts and keeps its test-only import of the worker runtime classes (the only end-to-end gateway-to-engine test; amended by the orchestrator 2026-12-05)",
         "after an API restart results wait (bounded) for the first broker connect instead of 1011",
         "registry.ts and session.ts header bounds include unconfirmed bytes and updateGlobal counts them for fair share",
         "worker README topology: worker first on rollout, and a dead-letter replay runbook for dozor.agent.results.dead",
@@ -11022,6 +11022,59 @@
         "calls.ts passes the member re-read in step 3 or the comment is corrected",
         "README lists the schedule.changed realtime gap",
         "from the T-084 round-2 review: README states the import slot is per process (several replicas: two imports of one company may deadlock and one is rolled back whole); consider releasing the slot after commit or a DB-level per-company guard; wrapCreators marked internal or replaced by a provider override in the test; tls.test-support.ts moved to a shared test-support place when one exists"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-320",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent results minors (found during T-318 review): first-connect waiters of a session that already failed are not published; runbook precondition on the main queue length",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-318"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/handoff.ts",
+        "apps/api/src/modules/agents/handoff.test.ts",
+        "apps/worker/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "when a first-connect waiter times out, waiters queued after it for the same session fail too (no r2,r1,r2 reorder), with a test",
+        "the dead-letter replay runbook step 1 requires the main queue to be well below its 1M limit (reject-publish nacks the shovel)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-321",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web imports minors (found during T-085 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-085"
+      ],
+      "owns": [
+        "apps/web/src/features/imports/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "parseResult refuses negative or non-integer counts, with a test for {created:{a:-1}}",
+        "idempotency_in_progress / idempotency_conflict on an apply get their own wait-and-retry text (ru+en)",
+        "the apply row sits at the bottom as in the Q3 mockup"
       ],
       "evidence": [],
       "review": null,

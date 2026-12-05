@@ -8761,7 +8761,7 @@
         "apps/api/src/modules/orgs/**",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reviewed endpoint-table row",
         "no token in logs",

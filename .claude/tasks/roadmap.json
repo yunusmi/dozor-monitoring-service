@@ -8948,7 +8948,7 @@
         "EXPLAIN shows the index used by the engine read"
       ],
       "evidence": [],
-      "review": null,
+      "review": "implementer: migration 0003-70 (commit 6f1defe), up/down/up green, EXPLAIN uses an index-only scan; waits for T-221 to merge (it owns packages/database/src/models/ops/recorded.ts), then the orchestrator adds the 0003-70 checksum 8c395606419eb68ddec362dd5b0419f65281984d5b4dc05bf1fd415591d193bc to ops/recorded.ts and widens owns",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

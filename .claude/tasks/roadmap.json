@@ -639,6 +639,11 @@
       "id": "Q-117",
       "status": "open",
       "text": "Alerting channels (T-315): viewers and engineers of a company see the Telegram chat_id and the email addresses of notification channels in GET /channels. Webhook URLs are masked for them now (they are credentials). Should chat ids and addresses also be masked for callers without integrations.manage, or stay visible so the team knows where alerts go?"
+    },
+    {
+      "id": "Q-118",
+      "status": "open",
+      "text": "Imports (T-084, Q3) interim choices, each a parameter in apps/api/src/modules/imports: (1) target environment = the company production environment (mockup: Перенести в production), no env_id in the contract - add an optional env_id and a selection list for T-085? (2) imported checks run from fra+hel, confirmed by both; (3) Uptime Kuma: only http/port/dns monitors, paused/inverted/TLS-ignoring/keyword/JSON-query/with headers-body-credentials/push/ping/group/db monitors skipped with a reason; (4) Prometheus/Grafana: only blackbox probes with an exact instance=/target= become HTTP checks, other PromQL stays in Prometheus; (5) PagerDuty: services become type server with no checks, only single-layer whole-day schedules, people matched by e-mail to existing members only (nobody invited); (6) limits: 500 read / 100 created per import, 1 MiB file, 4 MiB fetched, https only; (7) Prometheus rule YAML is refused (no YAML parser dependency) - add the yaml package (new dependency needs owner yes) or JSON only?"
     }
   ],
   "tasks": [
@@ -3157,7 +3162,7 @@
       "owns": [
         "apps/api/src/modules/imports/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "dry run then apply",
         "file limits",

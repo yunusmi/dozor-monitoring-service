@@ -14,7 +14,7 @@ import { SecurityView } from './SecurityPage';
 import { SessionsView } from './SessionsPage';
 import { VerifyEmailView } from './VerifyEmailPage';
 import { renderProbe } from './auth.test-utils';
-import { createFakeAuthSource, type FakeAuthOptions } from './fake';
+import { FakeMfaRejected, createFakeAuthSource, type FakeAuthOptions } from './fake';
 import { PENDING_EMAIL_KEY, captureResetToken, clearPendingSignupPassword, dropResetToken, markOAuthPending, readPendingSignupPassword, rememberPendingEmail, rememberPendingSignupPassword } from './validation';
 import feature from './feature';
 
@@ -203,8 +203,8 @@ describe('sign-in and sign-up (O1)', () => {
 
     await pasteCode('111111');
     await screen.findByText(/Неверный код/);
-    // the number of attempts left is not parsed out of a message
-    expect(screen.queryByText(/Осталось/)).toBeNull();
+    // the tries left come from the response header, not from the message text
+    expect(screen.getByText(/Осталось 4 попытки\./)).toBeTruthy();
     for (const cell of screen.getAllByRole('textbox')) expect((cell as HTMLInputElement).value).toBe('');
 
     await pasteCode('482913');
@@ -243,10 +243,13 @@ describe('sign-in and sign-up (O1)', () => {
     expect(onExternalRedirect).toHaveBeenCalledWith('https://idp.test/github?next=');
   });
 
-  it('has no "remember" switch that would do nothing', async () => {
+  it('has one "remember" switch, off by default, in the sign-in card only', async () => {
     await renderProbe(<LoginView source={createFakeAuthSource()} />);
     await screen.findByRole('heading', { name: 'С возвращением' });
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    const boxes = screen.getAllByRole<HTMLInputElement>('checkbox');
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]?.checked).toBe(false);
+    expect(within(loginCard()).getByRole('checkbox', { name: 'Запомнить на 30 дней' })).toBe(boxes[0]);
   });
 
   it('OAuth sets the pending marker of the provider before leaving', async () => {
@@ -1118,5 +1121,112 @@ describe('reset link fragment and sign-up password (T-164)', () => {
     await screen.findByRole('heading', { name: 'Проверьте почту' });
     cleanup();
     expect(readPendingSignupPassword('you@company.ru')).toBeNull();
+  });
+});
+
+describe('the T-162 auth contract', () => {
+  it('sign-in sends remember: false by default and true once the box is ticked', async () => {
+    const source = createFakeAuthSource();
+    await renderProbe(<LoginView source={source} />);
+    fireEvent.click((await fillLogin()).getByRole('button', { name: 'Войти' }));
+    await waitFor(() => { expect(source.state.logins).toHaveLength(1); });
+    expect(source.state.logins[0]?.remember).toBe(false);
+    cleanup();
+
+    const second = createFakeAuthSource();
+    await renderProbe(<LoginView source={second} />);
+    const form = await fillLogin();
+    fireEvent.click(form.getByRole('checkbox', { name: 'Запомнить на 30 дней' }));
+    fireEvent.click(form.getByRole('button', { name: 'Войти' }));
+    await waitFor(() => { expect(second.state.logins).toHaveLength(1); });
+    expect(second.state.logins[0]?.remember).toBe(true);
+  });
+
+  it('the tries left after a wrong code come from the header: 1, 5 and 0 are shown in their plural form', async () => {
+    const left = { value: '1' };
+    const source = createFakeAuthSource({ mfaRequired: true });
+    source.submitMfa = () => Promise.reject(new FakeMfaRejected({ code: 'invalid_code', status: 400, message: 'invalid code' }, left.value));
+    await renderProbe(<LoginView source={source} />);
+    fireEvent.click((await fillLogin()).getByRole('button', { name: 'Войти' }));
+    await screen.findByRole('heading', { name: 'Код подтверждения' });
+    await pasteCode('111111');
+    await screen.findByText(/Осталась 1 попытка\./);
+    left.value = '5';
+    await pasteCode('111111');
+    await screen.findByText(/Осталось 5 попыток\./);
+    left.value = '0';
+    await pasteCode('111111');
+    await screen.findByText(/Осталось 0 попыток\./);
+  });
+
+  it.each(['abc', '', '-1', '4.5', '1e1', '99', '007', '3 4', '1000000'])('a malformed header %j shows no tries left', async (value) => {
+    const source = createFakeAuthSource({ mfaRequired: true });
+    source.submitMfa = () => Promise.reject(new FakeMfaRejected({ code: 'invalid_code', status: 400, message: 'invalid code' }, value));
+    await renderProbe(<LoginView source={source} />);
+    fireEvent.click((await fillLogin()).getByRole('button', { name: 'Войти' }));
+    await screen.findByRole('heading', { name: 'Код подтверждения' });
+    await pasteCode('111111');
+    await screen.findByText(/Неверный код/);
+    expect(screen.queryByText(/Осталось|Осталась/)).toBeNull();
+  });
+
+  it('a wrong code without the header (or on another error) shows no tries left', async () => {
+    const source = createFakeAuthSource({ mfaRequired: true });
+    source.submitMfa = () => Promise.reject(new ApiError({ code: 'invalid_code', status: 400, message: 'invalid code (3 attempts left)' }));
+    await renderProbe(<LoginView source={source} />);
+    fireEvent.click((await fillLogin()).getByRole('button', { name: 'Войти' }));
+    await screen.findByRole('heading', { name: 'Код подтверждения' });
+    await pasteCode('111111');
+    await screen.findByText(/Неверный код/);
+    expect(screen.queryByText(/Осталось|Осталась|3/)).toBeNull();
+  });
+
+  it('the backup code field shows the tries left too', async () => {
+    const source = createFakeAuthSource({ mfaRequired: true });
+    fireEvent.click((await (async () => { await renderProbe(<LoginView source={source} />); return fillLogin(); })()).getByRole('button', { name: 'Войти' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Войти резервным кодом' }));
+    fireEvent.change(input(/Резервный код/), { target: { value: 'WRONG-CODE' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Войти' }));
+    await screen.findByText(/Осталось 4 попытки\./);
+  });
+
+  async function callback(options: FakeAuthOptions, search = '') {
+    markOAuthPending('github');
+    const source = createFakeAuthSource(options);
+    const app = await renderProbe(<OAuthCallbackView source={source} provider="github" />, { path: `/probe?code=c&state=s${search}` });
+    await waitFor(() => { expect(source.state.calls.filter((c) => c.startsWith('oauth:'))).toHaveLength(1); });
+    return app;
+  }
+
+  it('the OAuth callback follows the safe `next` of its answer', async () => {
+    // the pages of the test app may drop a query they do not know, so the target given to the router is asserted, query included
+    const app = await callback({ oauthNext: '/incidents?tab=open', delayMs: 150 });
+    const navigate = vi.spyOn(app.app.router, 'navigate');
+    await waitFor(() => { expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ href: '/incidents?tab=open' })); });
+    await waitFor(() => { expect(path(app)).toBe('/incidents'); });
+  });
+
+  it('the `next` of the answer wins over the one of the address', async () => {
+    const app = await callback({ oauthNext: '/incidents' }, '&next=%2Fservices');
+    await waitFor(() => { expect(path(app)).toBe('/incidents'); });
+  });
+
+  it.each(['//evil.test/x', 'https://evil.test/', '/\\evil.test', '/ok\nx', 'javascript:alert(1)', 'incidents', '/.//evil.test'])('an unsafe `next` %j of the answer is ignored', async (next) => {
+    const app = await callback({ oauthNext: next });
+    await waitFor(() => { expect(path(app)).not.toBe('/probe'); });
+    expect(app.app.router.state.location.href).not.toContain('evil');
+    expect(path(app)).toBe('/');
+  });
+
+  it('an unsafe `next` of the answer falls back to the safe one of the address', async () => {
+    const app = await callback({ oauthNext: '//evil.test/x' }, '&next=%2Fservices');
+    await waitFor(() => { expect(path(app)).toBe('/services'); });
+  });
+
+  it('the `next` of the answer survives the second factor', async () => {
+    const app = await callback({ oauthNext: '/incidents', mfaRequired: true });
+    await screen.findByRole('heading', { name: 'Код подтверждения' });
+    await pasteCode('482913');
+    await waitFor(() => { expect(path(app)).toBe('/incidents'); });
   });
 });

@@ -1,0 +1,135 @@
+// Payloads of the outbox rows the notifier reads and writes. Every payload is read through these schemas: a row that does not match is
+// a defect of its writer and fails at once (never retried, logged), it is never guessed at.
+//
+//   kind notify, source incident       written by the incident engine (incidents/notifications.ts): fan-out to people and channels
+//   kind notify, source round_invalid  a round whose input is invalid (engine log incident.round_invalid): pages the company admins
+//   kind notify, source delivery       one email to one address (a child of a fan-out)
+//   kind webhook, source delivery      one webhook request to one channel (a child of a fan-out)
+//
+// Payloads hold keys; a child of an email channel also holds the address (the channel may change later, the message was meant for the
+// address it had). No payload is ever logged.
+import { z } from 'zod';
+
+const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+const epochMs = z.number().int().min(0).max(8.64e15);
+const severity = z.enum(['warning', 'critical']);
+const outboxId = z.string().regex(/^[1-9][0-9]{0,18}$/);
+
+/** `admins`: the escalation could not decide its timer (reason escalation_invalid); the admins of the environment are paged, not the plan. */
+export const AUDIENCES = ['step0', 'repeat', 'escalation', 'incident', 'recovery', 'admins'] as const;
+export type Audience = (typeof AUDIENCES)[number];
+
+/** The payload of incidents/notifications.ts (NotifyPayload). */
+export const IncidentNotifySchema = z.strictObject({
+  v: z.literal(1),
+  source: z.literal('incident'),
+  incidentId: uuid,
+  envId: uuid,
+  severity,
+  reason: z.string().min(1).max(64),
+  audience: z.enum(AUDIENCES),
+  index: z.number().int().min(0).max(1_000_000).optional(),
+});
+export type IncidentNotify = z.infer<typeof IncidentNotifySchema>;
+
+/**
+ * The one payload of an incident message for every writer (incident engine, escalation timer): built through the schema the notifier
+ * reads, so writer and reader cannot drift apart.
+ */
+export function incidentNotifyPayload(input: Omit<IncidentNotify, 'v' | 'source'>): IncidentNotify {
+  return IncidentNotifySchema.parse({ v: 1, source: 'incident', ...input });
+}
+
+/** A round whose input core could not judge: the check is not monitored until somebody fixes it. */
+export const RoundInvalidSchema = z.strictObject({
+  v: z.literal(1),
+  source: z.literal('round_invalid'),
+  checkId: uuid,
+  envId: uuid,
+  roundAt: epochMs,
+  /** The field core named (a path such as `incident.status`), never a value. */
+  field: z.string().min(1).max(200),
+});
+export type RoundInvalid = z.infer<typeof RoundInvalidSchema>;
+
+export const SubjectSchema = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('incident'),
+    incidentId: uuid,
+    envId: uuid,
+    severity,
+    reason: z.string().min(1).max(64),
+    audience: z.enum(AUDIENCES),
+  }),
+  z.strictObject({ type: z.literal('round_invalid'), checkId: uuid, envId: uuid, roundAt: epochMs, field: z.string().min(1).max(200) }),
+]);
+export type Subject = z.infer<typeof SubjectSchema>;
+
+/** Events of message_templates, and the one of a round_invalid page (built-in text only). */
+export const MESSAGE_EVENTS = ['warning', 'critical', 'escalation', 'recovery', 'round_invalid'] as const;
+export type MessageEvent = (typeof MESSAGE_EVENTS)[number];
+
+export const TargetSchema = z.discriminatedUnion('type', [
+  /** A channel of the company; `address` for an email channel (one of its addresses). */
+  z.strictObject({ type: z.literal('channel'), channelId: uuid, address: z.string().min(3).max(254).optional() }),
+  /** A personal contact of a member; read again at delivery (a contact removed or unverified meanwhile gets nothing). */
+  z.strictObject({ type: z.literal('contact'), userId: uuid, contactId: uuid }),
+]);
+export type Target = z.infer<typeof TargetSchema>;
+
+export const DELIVERY_CHANNELS = ['email', 'webhook'] as const;
+export type DeliveryChannel = (typeof DELIVERY_CHANNELS)[number];
+
+export const DeliverySchema = z.strictObject({
+  v: z.literal(1),
+  source: z.literal('delivery'),
+  /** The outbox row of the fan-out. */
+  parent: outboxId,
+  /** Unique among the children of one parent (core notificationDedupKey). */
+  key: z.string().min(1).max(1_000),
+  channel: z.enum(DELIVERY_CHANNELS),
+  event: z.enum(MESSAGE_EVENTS),
+  subject: SubjectSchema,
+  target: TargetSchema,
+  /** A later step of a personal rule: not sent when the incident was acknowledged or resolved meanwhile. */
+  cancelOnAck: z.boolean(),
+});
+export type Delivery = z.infer<typeof DeliverySchema>;
+
+export type Message =
+  | { readonly kind: 'incident'; readonly payload: IncidentNotify }
+  | { readonly kind: 'round_invalid'; readonly payload: RoundInvalid }
+  | { readonly kind: 'delivery'; readonly payload: Delivery };
+
+/** The message of a row, or null when kind and payload do not fit together. */
+export function readMessage(kind: string, payload: unknown): Message | null {
+  const source: unknown = typeof payload === 'object' && payload !== null ? Reflect.get(payload, 'source') : undefined;
+  if (kind === 'notify' && source === 'incident') {
+    const parsed = IncidentNotifySchema.safeParse(payload);
+    return parsed.success ? { kind: 'incident', payload: parsed.data } : null;
+  }
+  if (kind === 'notify' && source === 'round_invalid') {
+    const parsed = RoundInvalidSchema.safeParse(payload);
+    return parsed.success ? { kind: 'round_invalid', payload: parsed.data } : null;
+  }
+  if ((kind === 'notify' || kind === 'webhook') && source === 'delivery') {
+    const parsed = DeliverySchema.safeParse(payload);
+    // a webhook goes in a row of kind webhook, every other channel in a row of kind notify
+    if (!parsed.success || (parsed.data.channel === 'webhook') !== (kind === 'webhook')) return null;
+    return { kind: 'delivery', payload: parsed.data };
+  }
+  return null;
+}
+
+/** The outbox kind of a child. */
+export function kindOf(delivery: Delivery): 'notify' | 'webhook' {
+  return delivery.channel === 'webhook' ? 'webhook' : 'notify';
+}
+
+/**
+ * The payload that pages the company admins about a round with invalid input. The incident engine writes it with
+ * `INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)` in its own transaction (see README.md in this folder).
+ */
+export function roundInvalidPayload(input: Omit<RoundInvalid, 'v' | 'source'>): RoundInvalid {
+  return RoundInvalidSchema.parse({ v: 1, source: 'round_invalid', ...input });
+}

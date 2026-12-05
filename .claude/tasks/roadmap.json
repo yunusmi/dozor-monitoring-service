@@ -7307,9 +7307,10 @@
         "apps/api/src/modules/checks/probe.ts",
         "apps/api/src/modules/checks/checks.controller.ts",
         "apps/api/src/modules/checks/gate.ts",
-        "apps/api/src/modules/checks/README.md"
+        "apps/api/src/modules/checks/README.md",
+        "apps/api/src/modules/checks/checks.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no pooled connection or row lock is held while a probe runs",
         "a slow target cannot exhaust the pool",

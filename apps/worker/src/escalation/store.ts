@@ -4,20 +4,26 @@
 import type { Incident } from '@dozor/core/incidents';
 import { isUuid } from '@dozor/database/client';
 import { INCIDENT_COLUMNS, toIncident } from '../incidents/rows.ts';
+import { type IncidentNotify, incidentNotifyPayload } from '../notifier/core/payload.ts';
 import type { Query } from '../incidents/store.ts';
 
 /** The reason of the admins' message about a timer that cannot be decided, and the kind of its note event (the once-only mark). */
 export const INVALID_REASON = 'escalation_invalid';
 
-/** The outbox row to the admins about a timer that cannot be decided: keys only, like every notify payload. */
-export interface AdminsPayload {
-  readonly v: 1;
-  readonly source: 'incident';
-  readonly incidentId: string;
-  readonly envId: string;
-  readonly severity: 'warning' | 'critical';
-  readonly reason: typeof INVALID_REASON;
-  readonly audience: 'admins';
+/**
+ * The outbox row to the admins about a timer that cannot be decided: keys only, like every notify payload. It is built through the
+ * schema the notifier reads (IncidentNotifySchema), so a row the notifier would refuse is never written (it throws here, in the
+ * transaction, instead of failing later as unreadable with nobody paged).
+ */
+export function adminsPayload(incident: { readonly id: string; readonly envId: string; readonly severity: string }): IncidentNotify {
+  return incidentNotifyPayload({
+    incidentId: incident.id,
+    envId: incident.envId,
+    // A broken severity column still pages: as critical.
+    severity: incident.severity === 'warning' ? 'warning' : 'critical',
+    reason: INVALID_REASON,
+    audience: 'admins',
+  });
 }
 
 /** Whether the admins were already paged about a timer of this incident that cannot be decided (its note event). */
@@ -29,7 +35,7 @@ export async function invalidNoted(query: Query, orgId: string, incidentId: stri
   return rows.length > 0;
 }
 
-export async function insertOutbox(query: Query, orgId: string, payload: AdminsPayload): Promise<void> {
+export async function insertOutbox(query: Query, orgId: string, payload: IncidentNotify): Promise<void> {
   await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", [orgId, JSON.stringify(payload)]);
 }
 

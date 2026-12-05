@@ -633,7 +633,7 @@
     {
       "id": "Q-116",
       "status": "open",
-      "text": "Android critical alerts policy (T-112): (1) Android 14+ grants USE_FULL_SCREEN_INTENT by default only to calling/alarm apps; Play needs a declaration and may refuse an on-call pager, so D1 may fall back to a heads-up until the user allows it - accept? (2) the critical channel sounds on the alarm stream (rings on a phone set to vibrate) - keep or use the notification stream? (3) Ack/Escalate/Snooze work from the lock screen without unlocking (as the D1 mockup shows) - keep? (4) after sign-out the device stays registered and still receives pages (no unregister endpoint) - keep for on-call reliability, or unregister on sign-out? (5) D2 mockup third button is Note, the contract has Snooze - which? (6, from T-103 iOS) the same applies on iOS: actions run from the lock screen without unlocking, and pages keep arriving after sign-out until a DELETE /me/devices (or session-bound devices) exists. (7) The APNs environment (sandbox or production) of a device token is not in the registration request; the server cannot tell debug tokens from production ones - add a field or keep it per deployment?"
+      "text": "Android critical alerts policy (T-112): (1) Android 14+ grants USE_FULL_SCREEN_INTENT by default only to calling/alarm apps; Play needs a declaration and may refuse an on-call pager, so D1 may fall back to a heads-up until the user allows it - accept? (2) the critical channel sounds on the alarm stream (rings on a phone set to vibrate) - keep or use the notification stream? (3) Ack/Escalate/Snooze work from the lock screen without unlocking (as the D1 mockup shows) - keep? (4) after sign-out the device stays registered and still receives pages (no unregister endpoint) - keep for on-call reliability, or unregister on sign-out? (5) D2 mockup third button is Note, the contract has Snooze - which? (6, from T-103 iOS) the same applies on iOS: actions run from the lock screen without unlocking, and pages keep arriving after sign-out until a DELETE /me/devices (or session-bound devices) exists. (7) The APNs environment (sandbox or production) of a device token is not in the registration request; the server cannot tell debug tokens from production ones - add a field or keep it per deployment? Known risk until T-314/T-317 ship: after A signs out and B signs in on the same phone, new pages for A still arrive; B can act on them (with A`s token, or as B through the session fallback), and on another server A`s action token would be sent there. T-314 moves the token to the newest user and adds a recipient to the push; T-317 makes the apps refuse pages for another account."
     }
   ],
   "tasks": [
@@ -3540,7 +3540,7 @@
         "apps/ios/Core/App/MainTabView.swift",
         "apps/ios/Features/Profile/ProfileViews.swift"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "ack from a notification without opening the app"
       ],
@@ -10899,6 +10899,41 @@
         "a Telegram refusal in the channel test says the bot token was refused/unreachable, not 'not available yet'",
         "the telegram registration integration test really creates a channel with a refusing registrar (201, row, one alerting.telegram_webhook_not_registered log line) and covers a PATCH config change and that registration happens after COMMIT",
         "README sentence on locks fixed for PATCH /channels/{id}"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-317",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Apps refuse pages addressed to another account (found during T-103 round-2 review): check PushData recipient against the session owner on iOS and Android; iOS push minors",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-314",
+        "T-103",
+        "T-112"
+      ],
+      "owns": [
+        "apps/ios/Notifications/**",
+        "apps/ios/LiveActivity/**",
+        "apps/android/app/src/main/java/dev/dozor/alerts/**",
+        "apps/android/app/src/test/java/dev/dozor/alerts/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a page whose recipient differs from the signed-in user (or arrives with no recipient after T-314 ships) sends nothing and shows the sign-in notice on iOS and Android",
+        "tests for a page of the previous account arriving after the new registration",
+        "iOS README Owner guard / Pages after sign-out describe the real guarantee",
+        "iOS: each action try raced against the remaining deadline (or a transport with timeoutIntervalForResource = deadline)",
+        "retry key taken only from local notices (trigger is not UNPushNotificationTrigger)",
+        "clear delivered notices and Live Activities when the stored PushDeviceOwner differs from the new owner at sign-in",
+        "tapping a page of another account does not open it in the new session"
       ],
       "evidence": [],
       "review": null,

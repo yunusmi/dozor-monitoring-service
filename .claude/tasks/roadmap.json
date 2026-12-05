@@ -7659,7 +7659,9 @@
       ],
       "owns": [
         "apps/worker/src/incidents/notifications.ts",
-        "apps/worker/src/escalation/resolver.ts"
+        "apps/worker/src/escalation/resolver.ts",
+        "apps/worker/src/incidents/notifications.decision.test.ts",
+        "apps/worker/src/escalation/resolver.decision.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

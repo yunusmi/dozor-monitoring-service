@@ -8,12 +8,11 @@ alert, the D5 channels and the in-app setup card on the profile screen.
   401 `token_invalid` / `token_expired` or no answer. Escalation always carries `expect_level`, or goes through the one-use token alone.
 - `AlertNotifier.kt`, `AlertActionReceiver.kt`, `CriticalAlertActivity.kt`, `AlertSetupCard.kt`, `AlertSystem.kt`: the Android side.
 - `AlertsGraph.kt`: wiring (`AppContainer.alerts`), `PushEntry` for the push service, the session observer.
-- `IncidentLinks.kt`: "open this incident" from an alert; MainActivity offers it, the shell must take it (not wired in the shell yet).
+- `IncidentLinks.kt`: "open this incident" from an alert; MainActivity offers it, MainShell opens it once.
 
 ## Not wired yet
 - The FCM service: the firebase-messaging dependency waits for the owner (Q-115). `PushEntry.onMessage` / `onNewToken` are the
   entry points; nothing calls them until then, so no push is received and no device is registered.
-- `IncidentLinks.pending` is not read by `MainShell` yet: an alert tap opens the app, not the incident.
 
 ## Interim choices (owner decides in Q-116)
 Each is the current behaviour, kept until the owner answers.

@@ -46,7 +46,7 @@ extension PushPermissionSnapshot {
         case .ephemeral: authorization = .ephemeral
         @unknown default: authorization = .denied
         }
-        self.init(authorization: authorization, critical: Self.setting(settings.criticalAlertSetting), timeSensitive: Self.setting(settings.timeSensitiveSetting))
+        self.init(authorization: authorization, critical: PushPermissionSnapshot.setting(settings.criticalAlertSetting), timeSensitive: PushPermissionSnapshot.setting(settings.timeSensitiveSetting))
     }
 
     private static func setting(_ value: UNNotificationSetting) -> Setting {

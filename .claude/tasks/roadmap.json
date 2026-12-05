@@ -9947,7 +9947,9 @@
         "T-232"
       ],
       "owns": [
-        "apps/web/src/features/incidents/**"
+        "apps/web/src/features/incidents/**",
+        "apps/web/src/features/postmortem/fake.ts",
+        "apps/web/src/features/postmortem/*.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

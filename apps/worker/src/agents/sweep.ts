@@ -18,13 +18,8 @@ import { NO_GAP, type OpeningPolicy, openingPolicy } from '../incidents/policy.t
 import { INCIDENT_COLUMNS, toIncident } from '../incidents/rows.ts';
 import { IncidentStore } from '../incidents/store.ts';
 import type { Logger } from '../logger.ts';
+import { AGENT_CHECKS_SQL, AGENT_LOCK_SQL, AGENT_MARK_OFFLINE_SQL, AGENT_OFFLINE_TITLE, agentLocation, agentOpenIncidentsSql } from '@dozor/core/agents';
 import {
-  AGENT_CHECKS_SQL,
-  AGENT_LOCK_SQL,
-  AGENT_MARK_OFFLINE_SQL,
-  AGENT_OFFLINE_TITLE,
-  agentLocation,
-  agentOpenIncidentsSql,
   type AgentKey,
   agentRef,
   FIRST_KEY,
@@ -219,7 +214,7 @@ export class AgentOfflineSweep {
       await store.insertIncident({ incident: i, title: AGENT_OFFLINE_TITLE, policy });
       await store.appendEvents(i.id, env.events);
       await store.notify(
-        notificationsOf({ incidentId: i.id, envId: i.envId, severity: i.severity, events: env.events }, (reason) =>
+        notificationsOf({ incidentId: i.id, envId: i.envId, severity: i.severity, events: env.events, stamp: { planBase: i.planBase, at: true } }, (reason) =>
           this.#o.logger.warn('incident.unknown_notify_reason', { reason }),
         ),
       );

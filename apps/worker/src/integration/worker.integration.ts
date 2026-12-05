@@ -8,6 +8,9 @@ import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../config.ts';
 import { RunCapacityError } from '../jobs/consumer.ts';
+import { INTERIM_AGENT_OFFLINE_PARAMS } from '../agents/params.ts';
+import { AgentOfflineSweep } from '../agents/sweep.ts';
+import { agentLocation } from '../agents/offline.ts';
 import { EscalationTimer } from '../escalation/timer.ts';
 import { type Logger, silentLogger } from '../logger.ts';
 import { type CheckRunner, inProcessRunner } from '../runner/runner.ts';
@@ -185,7 +188,7 @@ describe('startWorker wiring (T-191)', () => {
   it('WORKER_SCHEDULER=off: no scheduler, no round sweep, no heartbeat sweep, no escalation timer', async () => {
     const worker = await startWorker(loadConfig(env({ WORKER_SCHEDULER: 'off' })), { logger: silentLogger, runner: null });
     try {
-      expect([worker.scheduler, worker.sweeper, worker.heartbeat, worker.escalation, worker.consumer, worker.notifier]).toEqual([null, null, null, null, null, null]);
+      expect([worker.scheduler, worker.sweeper, worker.heartbeat, worker.agentSweep, worker.escalation, worker.consumer, worker.notifier]).toEqual([null, null, null, null, null, null, null]);
     } finally {
       await worker.close(1_000);
     }
@@ -214,5 +217,65 @@ describe('startWorker wiring (T-191)', () => {
       await worker.close(1_000);
     }
     expect(runner.closed()).toBe(1);
+  });
+});
+
+/** An agent left online, silent for `silentS` seconds on the database clock, with one http check on it. */
+async function silentAgent(c: Company, silentS: number): Promise<string> {
+  const agentId = uuidv7();
+  await app.tenant(c.orgId, async ({ query }) => {
+    await query(
+      `INSERT INTO agents (org_id, id, name, token_hash, env_ids, last_seen_at, status)
+       VALUES ($1, $2, 'office', $3, $4::uuid[], now() - make_interval(secs => $5::float8), 'online')`,
+      [c.orgId, agentId, randomBytes(32), [c.envId], silentS],
+    );
+    await query(
+      `INSERT INTO checks (org_id, id, service_id, kind, config, interval_s, timeout_ms, run_from) VALUES ($1, $2, $3, 'http', $4, 30, 2000, $5)`,
+      [c.orgId, uuidv7(), c.serviceId, JSON.stringify({ method: 'GET', path: '/health' }), [agentLocation(agentId)]],
+    );
+  });
+  return agentId;
+}
+
+const agentRows = async (c: Company, agentId: string) =>
+  app.tenant(c.orgId, async ({ query }) => ({
+    status: (await query('SELECT status FROM agents WHERE org_id = $1 AND id = $2', [c.orgId, agentId]))[0]?.['status'],
+    incidents: Number((await query("SELECT count(*)::int AS n FROM incidents WHERE org_id = $1 AND kind = 'agent_offline'", [c.orgId]))[0]?.['n']),
+    noData: Number((await query("SELECT count(*)::int AS n FROM check_results_of_org WHERE org_id = $1 AND outcome = 'no_data'", [c.orgId]))[0]?.['n']),
+  }));
+
+describe('agent offline sweep wiring (T-241)', () => {
+  it('a started worker judges a silent agent offline; close() stops the sweep', async () => {
+    // agents of other tests or runs must not be judged by this worker's ticks
+    await system.system(async ({ query }) => query("UPDATE agents SET status = 'offline' WHERE status = 'online'"));
+    const errors: string[] = [];
+    const logger: Logger = { ...silentLogger, error: (event) => void errors.push(event) };
+    const ticks = vi.spyOn(AgentOfflineSweep.prototype, 'tick');
+    // the shortest params the sweep takes (lostAfterMs > 0, no grace); core still judges by the contract's 60 s, so the agent is silent for 90 s
+    const worker = await startWorker(loadConfig(env({ WORKER_SCHEDULER: 'on' })), {
+      logger,
+      runner: null,
+      agentSweepTickMs: 50,
+      agentOfflineParams: { ...INTERIM_AGENT_OFFLINE_PARAMS, lostAfterMs: 1_000, graceMs: 0 },
+    });
+    const c = await createCompany(app, 0);
+    try {
+      expect(worker.agentSweep).not.toBeNull();
+      const agentId = await silentAgent(c, 90);
+      await waitFor(async () => (await agentRows(c, agentId)).status === 'offline', 10_000, 'the offline judgement of the silent agent');
+      expect(await agentRows(c, agentId)).toEqual({ status: 'offline', incidents: 1, noData: 1 });
+    } finally {
+      await worker.close(1_000);
+    }
+    // stopped: no tick starts any more, and an agent silent now stays online
+    const after = ticks.mock.calls.length;
+    expect(after).toBeGreaterThan(0);
+    const left = await silentAgent(c, 90);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(ticks.mock.calls.length).toBe(after);
+    ticks.mockRestore();
+    expect(errors.filter((event) => event.startsWith('agent.') || event.startsWith('worker.'))).toEqual([]);
+    expect((await agentRows(c, left)).status).toBe('online');
+    await system.system(async ({ query }) => query("UPDATE agents SET status = 'offline' WHERE status = 'online'"));
   });
 });

@@ -74,8 +74,14 @@ export class FanoutHandler implements MessageHandler {
   async #incident(query: Query, row: TakenRow, payload: IncidentNotify): Promise<Plan | null> {
     const incident = await loadIncident(query, row.orgId, payload.incidentId);
     if (incident === null) return null;
-    const at = row.nowMs;
-    const index = stepIndexOf(payload, incident, this.#o.policy);
+    // T-212: who is on call is judged at the decision instant, not when the relay got to the row. A row written before T-212 has no
+    // `at`: it falls back to the row's created_at (the instant the decision was written), never to the time of sending.
+    const at = payload.at ?? row.createdAtMs;
+    // The plan base of the payload belongs to the index of the payload: it is used only where the index comes from the payload (step0, an
+    // escalation with its index). Every other audience follows the current level of the incident, so it reads the stored base too.
+    const fromPayload = payload.audience === 'step0' || (payload.audience === 'escalation' && payload.index !== undefined);
+    const planBase = fromPayload ? (payload.planBase ?? incident.planBase) : incident.planBase;
+    const index = stepIndexOf(payload, { ...incident, planBase }, this.#o.policy);
     const admins = await loadAdmins(query, row.orgId, incident.envId);
     const problems: string[] = [];
     let targets: Target[] | null = null;
@@ -85,7 +91,7 @@ export class FanoutHandler implements MessageHandler {
       targets = admins.map((userId): Target => ({ type: 'user', userId }));
     } else if (index !== null) {
       try {
-        targets = [...(lookupStep(incident.snapshot, index, { planBase: Math.min(incident.planBase, index) })?.targets ?? [])];
+        targets = [...(lookupStep(incident.snapshot, index, { planBase: Math.min(planBase, index) })?.targets ?? [])];
       } catch (error) {
         if (!(error instanceof OnCallError)) throw error;
         // A damaged copy of the policy never silences an incident: the admins are paged (Q-40) and the problem is reported.

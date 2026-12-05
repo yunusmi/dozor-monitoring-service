@@ -140,7 +140,7 @@ beforeAll(async () => {
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
     modules: [
-      { name: 'agents', module: defineAgentsModule({ engine }) },
+      { name: 'agents', module: defineAgentsModule({ engine, results: null }) },
       { name: 'test-auth', module: TestAuthModule, authenticators: [HeaderAuthenticator] },
     ],
   });
@@ -344,13 +344,19 @@ describe('agent unavailable', () => {
     const agent = { agentId: created.agent.id, orgId: a.orgId };
     await store.connected(agent, null);
     let release = 0;
+    let lockTaken: () => void = () => undefined;
+    const locked = new Promise<void>((resolve) => {
+      lockTaken = resolve;
+    });
     const holder = db.tenant(a.orgId, async ({ query }) => {
       await query('SELECT 1 FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [agent.orgId, agent.agentId]);
+      lockTaken();
       await new Promise((resolve) => setTimeout(resolve, 400));
       const [clock] = await query('SELECT clock_timestamp() AS at');
       release = (clock?.['at'] as Date).getTime();
     });
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // connected() starts only after the holder's lock is taken (a latch, not a guess of how long that takes)
+    await locked;
     const waiting = await store.connected(agent, null);
     await holder;
     expect(release).toBeGreaterThan(0);
@@ -377,7 +383,9 @@ describe('agent unavailable', () => {
     const outbox = await db.tenant(a.orgId, ({ query }) => query("SELECT payload FROM outbox WHERE kind = 'notify' AND payload->>'incidentId' = ANY ($1::text[])", [incidents.map((i) => String(i['id']))]));
     expect(outbox).toHaveLength(2);
     const noData = await results(a, checkId);
-    expect(noData.map((r) => [r['outcome'], r['round_at']])).toEqual([['no_data', null]]);
+    expect(noData.map((r) => [r['outcome'], r['round_at'], r['error'], r['payload']])).toEqual([
+      ['no_data', null, 'agent_offline', { v: 1, outcome: 'no_data', judges_target: false, subject: 'agent', code: 'agent_offline' }],
+    ]);
     const state = await store.connected(agent, '10.0.0.1');
     expect(state).toMatchObject({ wasOffline: true, closed: 2 });
     const after = await db.tenant(a.orgId, ({ query }) => query("SELECT status FROM incidents WHERE agent_id = $1", [created.agent.id]));

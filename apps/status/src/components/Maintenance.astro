@@ -1,0 +1,31 @@
+---
+// Upcoming maintenance (quiet: maintenance is planned, not a problem). Rendered only when there is some.
+import { t, type Locale } from '../i18n';
+import type { MaintenanceView } from '../lib/page-model';
+
+interface Props {
+  locale: Locale;
+  items: readonly MaintenanceView[];
+}
+
+const { locale, items } = Astro.props;
+---
+
+{
+  items.length > 0 && (
+    <section class="sp-section" aria-labelledby="maintenance-title">
+      <h2 id="maintenance-title" class="sp-section-title">
+        {t(locale, 'maintenance.title')}
+      </h2>
+      <ul class="sp-plain-list">
+        {items.map((item) => (
+          <li class="sp-maintenance">
+            <span class="sp-item-title">{item.title}</span>
+            <span class="sp-item-meta">{item.when}</span>
+            {item.message !== '' && <p class="sp-item-text">{item.message}</p>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}

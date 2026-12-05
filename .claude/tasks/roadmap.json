@@ -10993,7 +10993,7 @@
         "apps/worker/src/jobs/agent-consumer.ts",
         "apps/worker/src/jobs/agent-consumer.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "FIRST (data correctness, from the T-215 narrow review m1): a delivery of a closed channel must not pause the new subscription - in #handle skip #pause() when delivery.channel is not the subscribed channel or is closed, and call #resumeWhenEmpty() in the closed-channel branch; test: broker reconnect while an old-channel write fails with a lost connection leaves the new subscription consuming",
         "AgentResult wire zod schema, queue name/arguments and size bound live in packages/contracts and both API and worker import them; handoff.integration takes the wire and topology from contracts and keeps its test-only import of the worker runtime classes (the only end-to-end gateway-to-engine test; amended by the orchestrator 2026-12-05)",

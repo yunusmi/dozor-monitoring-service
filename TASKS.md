@@ -268,7 +268,7 @@
 | T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | ⚙️ CONFIGURED | merged; worker unit 175/175 after merging main (with T-171), typecheck 0, lint 0; full worker integration on t050 6 files 37/37; check-diff OK 15 files |  |
 | T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | ⚙️ CONFIGURED | after merging main: worker 296/296, tc and lint clean, escalation integration 15/15 on slot t051, check-diff OK 13 files; DECISIONS row with interim values |  |
 | T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | ⚙️ CONFIGURED | after merging main: worker 380/380, tc and lint clean, notifier integration 5/5 on slot t052 (two instances, expiry, clock step back, broker loss, engine to mail), https tests with a run-time self-si… |  |
-| T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | 🔍 IN_REVIEW |  |  |
+| T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⚙️ CONFIGURED |  |  |
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | 🔍 IN_REVIEW |  |  |
 | T-055 | API incidents | backend | T-025, T-012, T-051, T-147, T-144 | ⚙️ CONFIGURED | merged main d2f6adc: api 678/678, lint 0, tsc only the known copy.ts error (T-200); incidents integration 15/15 on dozor_t055; check-diff OK 10 files; rest of the module in T-232..T-235, T-237, T-239… |  |
 | T-056 | WebSocket gateway | backend | T-151 | ⚙️ CONFIGURED | security round 2 ACCEPT (a208ea289d2633cc1); adapted to T-151 in 554ee91; merged 24a37b3; api 236/236, tc/lint clean after main merge; check-diff OK 14 files |  |

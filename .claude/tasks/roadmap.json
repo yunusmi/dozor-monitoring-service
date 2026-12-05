@@ -10913,7 +10913,8 @@
       "acceptance": [
         "a Telegram refusal in the channel test says the bot token was refused/unreachable, not 'not available yet'",
         "the telegram registration integration test really creates a channel with a refusing registrar (201, row, one alerting.telegram_webhook_not_registered log line) and covers a PATCH config change and that registration happens after COMMIT",
-        "README sentence on locks fixed for PATCH /channels/{id}"
+        "README sentence on locks fixed for PATCH /channels/{id}",
+        "from the T-315 review: maskedUrl shows a host only for http:/https: (anything else becomes …) with a test like ftp://tok@host/; a comment that only config.url is masked; unit cases for IPv6 and very long input; an integration case for a token caller; confirm the idempotency replay runs after the role check (or a test that a downgraded admin replay does not return the full URL)"
       ],
       "evidence": [],
       "review": null,

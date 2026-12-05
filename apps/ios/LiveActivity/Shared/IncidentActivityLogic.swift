@@ -72,6 +72,19 @@ enum IncidentActivityLogic {
         return nil
     }
 
+    /// At most this many incidents are fetched when the app becomes active.
+    static let maxFetches: Int = 3
+
+    /// Running activities whose incident is not in the loaded list (ids in lower case), in start order, at most `maxFetches`.
+    static func idsToFetch(running: [String], loaded: Set<String>) -> [String] {
+        var out: [String] = []
+        for id: String in running where !loaded.contains(id) && !out.contains(id) {
+            out.append(id)
+            if out.count == maxFetches { break }
+        }
+        return out
+    }
+
     /// Ids of running activities to end so that one more fits: the oldest first. `running` is in start order.
     static func overflow(running: [String], adding: String) -> [String] {
         let others: [String] = running.filter { (id: String) -> Bool in id != adding }

@@ -38,13 +38,6 @@ final class PushSetupTests: XCTestCase {
         XCTAssertTrue(DeviceRegistrationLogic.needsRegistration(fingerprint: "f", last: future, now: now), "a clock moved back")
     }
 
-    func testTargetOfAnOwner() {
-        XCTAssertEqual(DeviceRegistrationLogic.targetStorage(owner: "cloud:ru|u1"), "cloud:ru")
-        XCTAssertEqual(DeviceRegistrationLogic.targetStorage(owner: "custom:https://mon.example.com:8443|0190c4f2-7a1b"), "custom:https://mon.example.com:8443")
-        XCTAssertNil(DeviceRegistrationLogic.targetStorage(owner: "nobar"))
-        XCTAssertNil(DeviceRegistrationLogic.targetStorage(owner: "|u1"))
-    }
-
     // MARK: M7 permissions
 
     private func snapshot(_ authorization: PushPermissionSnapshot.Authorization, critical: PushPermissionSnapshot.Setting) -> PushPermissionSnapshot {

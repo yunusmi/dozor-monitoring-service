@@ -38,12 +38,6 @@ enum DeviceRegistrationLogic {
         return SHA256.hash(data: Data(text.utf8)).map { (byte: UInt8) -> String in String(format: "%02x", byte) }.joined()
     }
 
-    /// `QueueOwner` is `<target storage>|<user id>`; the user id has no `|`, so the last one splits them.
-    static func targetStorage(owner: String) -> String? {
-        guard let bar: String.Index = owner.lastIndex(of: "|"), bar > owner.startIndex else { return nil }
-        return String(owner[owner.startIndex..<bar])
-    }
-
     static func needsRegistration(fingerprint: String, last: DeviceRegistrationRecord?, now: Date) -> Bool {
         guard let record: DeviceRegistrationRecord = last, record.fingerprint == fingerprint else { return true }
         let age: TimeInterval = now.timeIntervalSince(record.at)
@@ -120,22 +114,24 @@ final class PushRegistration {
         guard DeviceRegistrationLogic.needsRegistration(fingerprint: fingerprint, last: lastRecord(), now: Date()) else { return }
         let client: APIClient = APIClient(baseURL: baseURL, accessToken: { accessToken })
         let body: RegisterDeviceBody = RegisterDeviceBody(platform: "ios", pushToken: token, criticalAllowed: critical)
+        // Taken before the call: a push for this owner cannot exist before the server got the request.
+        let startedAt: Date = Date()
         do {
             try await client.sendVoid(.post, path: "/api/v1/me/devices", body: body, authorized: true)
             save(DeviceRegistrationRecord(fingerprint: fingerprint, at: Date()))
-            // The server that sends this phone its pushes: notification actions use it while the Keychain cannot be read.
-            if let storage: String = DeviceRegistrationLogic.targetStorage(owner: owner) {
-                defaults.set(storage, forKey: PushSessionResolver.pushTargetKey)
-            }
+            // Who the phone is registered for, and since when: notification actions act only for this owner (PushOwnerGuard).
+            let device: PushDeviceOwner = PushOwnerGuard.afterRegistration(previous: PushSessionResolver.deviceOwner(defaults), owner: owner, startedAt: startedAt)
+            PushSessionResolver.saveDeviceOwner(device, to: defaults)
         } catch {
             // Tried again on the next launch, activation or sign-in.
         }
     }
 
-    /// Sign-out: the next account registers afresh. The server-side device row stays (there is no DELETE /me/devices yet).
+    /// Sign-out: the next account registers afresh, and until it has, no notification can act (no device owner).
+    /// The server-side device row stays (there is no DELETE /me/devices yet, Q-116).
     func signedOut() {
         defaults.removeObject(forKey: PushRegistration.recordKey)
-        defaults.removeObject(forKey: PushSessionResolver.pushTargetKey)
+        defaults.removeObject(forKey: PushSessionResolver.deviceOwnerKey)
     }
 
     private func lastRecord() -> DeviceRegistrationRecord? {

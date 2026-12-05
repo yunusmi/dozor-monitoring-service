@@ -78,14 +78,15 @@ enum PushActionOutcome: Equatable, Sendable {
     /// The server applied it. The incident of the answer, if it could be read.
     case done(Incident?)
     /// No usable credential: the token was refused (used, expired, another incident) or absent, and there is no session.
-    /// Also when this phone is signed out: the app never acts for someone who left it.
+    /// Also when this phone is signed out (the app never acts for someone who left it), and when the notification belongs to
+    /// another account or server than the one the phone is registered for now (`PushOwnerGuard`).
     case signInNeeded
     /// The server refused it for good (409 the incident moved on, 403, 404, ...). The token, if sent, is used up.
     case refused(APIError)
     /// No answer that settles it (no network, timeout, 5xx, 429). It may or may not have been applied; a retry with the same
     /// Idempotency-Key is safe.
     case notSent(APIError)
-    /// The server of the session cannot be read yet (the phone has not been unlocked since it started).
+    /// The session cannot be read yet (the phone has not been unlocked since it started): nothing is sent.
     case unavailable
 }
 
@@ -151,15 +152,27 @@ enum PushNoticeLogic {
 }
 
 /// The Idempotency-Key of a notification action. A notice that offers a retry carries the key of the failed action, so the
-/// retry is the same logical action; any other press gets a new key.
+/// retry is the same logical action; any other press gets a new key. The key is read only from the app's own notices
+/// (marked `dozor_notice`): a remote push can never choose the key.
 enum PushActionKeys {
     static let retryKey: String = "dozor_retry"
+    /// The server's Idempotency-Key contract: 8 to 64 printable ASCII characters.
+    static let minLength: Int = 8
+    static let maxLength: Int = 64
 
     static func key(userInfo: [AnyHashable: Any], action: PushAction, make: () -> String = { UUID().uuidString }) -> String {
-        if let keys: [String: Any] = userInfo[retryKey] as? [String: Any], let key: String = keys[action.rawValue] as? String,
-           !key.isEmpty, key.count <= 64 {
-            return key
+        guard (userInfo[PushNotificationCoordinator.noticeKey] as? Bool) == true,
+              let keys: [String: Any] = userInfo[retryKey] as? [String: Any],
+              let key: String = keys[action.rawValue] as? String,
+              isValid(key) else {
+            return make()
         }
-        return make()
+        return key
+    }
+
+    static func isValid(_ key: String) -> Bool {
+        let bytes: String.UTF8View = key.utf8
+        guard bytes.count >= minLength, bytes.count <= maxLength else { return false }
+        return bytes.allSatisfy { (byte: UInt8) -> Bool in byte >= 0x21 && byte <= 0x7E }
     }
 }

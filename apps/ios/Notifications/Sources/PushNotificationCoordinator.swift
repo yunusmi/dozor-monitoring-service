@@ -17,9 +17,9 @@ extension Notification.Name {
 /// launch right after it, before any scene or view exists.
 final class PushNotificationCoordinator: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     static let shared: PushNotificationCoordinator = PushNotificationCoordinator(
-        performer: PushActionPerformer(transport: URLSessionTransport.shared, lookup: { () async -> PushSessionLookup in
-            if PushSessionResolver.isDemo { return .signedOut }
-            return await MainActor.run { PushSessionResolver.live() }
+        performer: PushActionPerformer(transport: URLSessionTransport.shared, lookup: { () async -> PushActionContext in
+            if PushSessionResolver.isDemo { return PushActionContext(session: .signedOut, registered: nil) }
+            return await MainActor.run { PushSessionResolver.liveContext() }
         })
     )
 
@@ -66,6 +66,24 @@ final class PushNotificationCoordinator: NSObject, UNUserNotificationCenterDeleg
         current.handle(url: url)
     }
 
+    /// The notification belongs to the account this phone is registered for now (see `PushOwnerGuard`). A page of a previous
+    /// account may still open the app, but it never starts a Live Activity.
+    @MainActor
+    private func isForCurrentAccount(deliveredAt: Date) -> Bool {
+        let context: PushActionContext = PushSessionResolver.liveContext()
+        guard case .signedIn(_, _, let owner) = context.session else { return false }
+        return PushOwnerGuard.allows(currentOwner: owner, registered: context.registered, deliveredAt: deliveredAt)
+    }
+
+    /// Sign-out, another account or another server: nothing of the previous session stays in Notification Centre, including
+    /// the retry notices (they carry its tokens and Idempotency-Keys).
+    @MainActor
+    static func clearForSessionChange() {
+        let center: UNUserNotificationCenter = UNUserNotificationCenter.current()
+        center.removeAllDeliveredNotifications()
+        center.removeAllPendingNotificationRequests()
+    }
+
     @MainActor
     private func announceChange(incidentID: String) {
         NotificationCenter.default.post(name: .dozorIncidentPushChanged, object: nil, userInfo: [PushNotificationCoordinator.incidentIDKey: incidentID])
@@ -86,8 +104,9 @@ final class PushNotificationCoordinator: NSObject, UNUserNotificationCenterDeleg
         }
         if let push: IncidentPush = PushPayloadParser.parse(userInfo) {
             let isNotice: Bool = userInfo[PushNotificationCoordinator.noticeKey] != nil
+            let deliveredAt: Date = notification.date
             Task { @MainActor in
-                if !isNotice { IncidentLiveActivities.shared.handle(push: push) }
+                if !isNotice && self.isForCurrentAccount(deliveredAt: deliveredAt) { IncidentLiveActivities.shared.handle(push: push) }
                 self.announceChange(incidentID: push.incidentID)
             }
         }
@@ -103,6 +122,7 @@ final class PushNotificationCoordinator: NSObject, UNUserNotificationCenterDeleg
         // Everything needed is read here, before any hop: the response object stays on this thread.
         let userInfo: [AnyHashable: Any] = response.notification.request.content.userInfo
         let actionID: String = response.actionIdentifier
+        let deliveredAt: Date = response.notification.date
         if PushTestAlert.isTest(userInfo) {
             Task { @MainActor in
                 NotificationCenter.default.post(name: .dozorTestAlertSeen, object: nil)
@@ -118,7 +138,7 @@ final class PushNotificationCoordinator: NSObject, UNUserNotificationCenterDeleg
             let isNotice: Bool = userInfo[PushNotificationCoordinator.noticeKey] != nil
             Task { @MainActor in
                 self.open(incidentID: push.incidentID)
-                if !isNotice { IncidentLiveActivities.shared.handle(push: push) }
+                if !isNotice && self.isForCurrentAccount(deliveredAt: deliveredAt) { IncidentLiveActivities.shared.handle(push: push) }
                 completionHandler()
             }
             return
@@ -132,7 +152,7 @@ final class PushNotificationCoordinator: NSObject, UNUserNotificationCenterDeleg
         let block: [String: String] = PushNoticeContent.stringBlock(userInfo)
         let performer: PushActionPerformer = self.performer
         Task {
-            let outcome: PushActionOutcome = await performer.perform(action, push: push, idempotencyKey: key)
+            let outcome: PushActionOutcome = await performer.perform(action, push: push, deliveredAt: deliveredAt, idempotencyKey: key)
             await self.finish(action: action, push: push, outcome: outcome, key: key, block: block)
             completionHandler()
         }

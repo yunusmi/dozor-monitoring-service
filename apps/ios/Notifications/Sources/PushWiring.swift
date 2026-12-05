@@ -1,13 +1,16 @@
 import SwiftUI
+import UIKit
 
 /// Session changes that matter to push. Called from RootView's `onChange(of: session.state)`.
 enum PushSessionEvents {
-    /// `nil` = signed out. A sign-out or an account switch forgets this phone's registration record and takes the previous
-    /// person's Live Activities off the lock screen; a sign-in registers the device for the new account.
+    /// `nil` = signed out. A sign-out or an account switch (a server change always goes through a sign-out) forgets this phone's
+    /// registration record, so the previous account's pages can no longer act (`PushOwnerGuard`), clears Notification Centre and
+    /// takes the previous person's Live Activities off the lock screen; a sign-in registers the device for the new account.
     @MainActor
     static func sessionChanged(oldUserID: String?, newUserID: String?) {
         if oldUserID != nil && oldUserID != newUserID {
             PushRegistration.shared.signedOut()
+            PushNotificationCoordinator.clearForSessionChange()
             IncidentLiveActivities.shared.endAll()
         }
         if newUserID != nil && newUserID != oldUserID {
@@ -28,6 +31,16 @@ struct PushIncidentSync: ViewModifier {
             }
             .onChange(of: store.incidents) { (_: [Incident], list: [Incident]) in
                 IncidentLiveActivities.shared.sync(with: list)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { (_: Notification) in
+                // Running activities of incidents outside the loaded list: read them, end the taken or resolved ones.
+                let source: DozorSource = store.source
+                let loaded: [Incident] = store.incidents
+                Task {
+                    await IncidentLiveActivities.shared.reconcile(loaded: loaded, fetch: { (id: String) async throws -> Incident in
+                        try await source.incident(id: id).incident
+                    })
+                }
             }
     }
 }

@@ -10,26 +10,37 @@ enum PushCredential: Equatable, Sendable {
 
 /// Runs a notification action without the app on screen (T-054):
 ///
-/// 1. With the action token of the push (`Authorization: Bearer dz_ack_...`). It works also when the session is unreadable
-///    (before the first unlock, the server is then the one the device registered with).
+/// 0. Only for the account this phone is registered for, and only for a notification delivered after that registration
+///    (`PushOwnerGuard`). A page of a previous account (or of another server) is never acted on. A phone where nobody is signed in,
+///    or whose Keychain cannot be read yet, never acts either.
+/// 1. With the action token of the push (`Authorization: Bearer dz_ack_...`).
 /// 2. A refused token (any 401: used, expired, another incident) falls back to the signed-in session, with the SAME
 ///    Idempotency-Key: if the first try was applied and only its answer got lost, the repeat is a no-op on the server.
 /// 3. A failure that may pass (no network, timeout, 5xx, 429) is repeated once with the same credential and key; then the
 ///    action is reported as not sent (no fallback: the server would answer the session the same way).
 /// 4. A definite refusal (403, 404, 409, ...) ends it. The server has used the token by then; there is nothing to fall back for.
 ///
-/// A phone where nobody is signed in never acts, even with a valid token: the person left this phone.
+/// Everything (tries, the pause, the fallback) fits in one deadline of 25 s: iOS gives a background action about 30 s.
 struct PushActionPerformer: Sendable {
+    /// Longest single try.
     static let defaultTimeout: TimeInterval = 10
+    /// The whole action, from the first try to the last answer.
+    static let defaultDeadline: TimeInterval = 25
+    /// A try is not started with less time than this left.
+    static let minTryTime: TimeInterval = 2
     static let maxTries: Int = 2
-    /// Pause before the repeat of a retryable failure. iOS gives a background action about 30 s in total.
-    static let retryPause: UInt64 = 1_500_000_000
+    /// Pause before the repeat of a retryable failure.
+    static let retryPause: TimeInterval = 1.5
 
     let transport: HTTPTransport
-    let lookup: @Sendable () async -> PushSessionLookup
+    let lookup: @Sendable () async -> PushActionContext
     var allowInsecureHTTP: Bool = BuildConfig.isDebug
     var timeout: TimeInterval = PushActionPerformer.defaultTimeout
-    var pause: @Sendable (UInt64) async -> Void = { (nanoseconds: UInt64) in try? await Task.sleep(nanoseconds: nanoseconds) }
+    var deadline: TimeInterval = PushActionPerformer.defaultDeadline
+    var clock: DozorClock = DozorClock.system
+    var pause: @Sendable (TimeInterval) async -> Void = { (seconds: TimeInterval) in
+        try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+    }
 
     /// The credentials to try, in order. Pure.
     static func credentials(push: IncidentPush, lookup: PushSessionLookup) -> [PushCredential] {
@@ -39,12 +50,23 @@ struct PushActionPerformer: Sendable {
         return list
     }
 
-    func perform(_ action: PushAction, push: IncidentPush, idempotencyKey: String) async -> PushActionOutcome {
-        let session: PushSessionLookup = await lookup()
-        if case .signedOut = session { return .signInNeeded }
-        guard let baseURL: URL = session.baseURL else { return .unavailable }
+    /// `deliveredAt` is `UNNotification.date` of the notification that was pressed.
+    func perform(_ action: PushAction, push: IncidentPush, deliveredAt: Date, idempotencyKey: String) async -> PushActionOutcome {
+        let context: PushActionContext = await lookup()
+        let baseURL: URL
+        let owner: String
+        switch context.session {
+        case .signedOut:
+            return .signInNeeded
+        case .unavailable:
+            return .unavailable
+        case .signedIn(let url, _, let current):
+            baseURL = url
+            owner = current
+        }
+        guard PushOwnerGuard.allows(currentOwner: owner, registered: context.registered, deliveredAt: deliveredAt) else { return .signInNeeded }
         let request: PushActionRequest = PushActionMapper.request(for: action, push: push)
-        let credentials: [PushCredential] = PushActionPerformer.credentials(push: push, lookup: session)
+        let credentials: [PushCredential] = PushActionPerformer.credentials(push: push, lookup: context.session)
         guard !credentials.isEmpty else { return .signInNeeded }
         let client: APIClient = APIClient(
             baseURL: baseURL,
@@ -54,8 +76,9 @@ struct PushActionPerformer: Sendable {
             timeout: timeout,
             clientHeader: "ios"
         )
+        let end: Date = clock.now().addingTimeInterval(deadline)
         for credential: PushCredential in credentials {
-            let result: Result<Data, APIError> = await sendWithRetry(client: client, request: request, credential: credential, key: idempotencyKey)
+            let result: Result<Data, APIError> = await sendWithRetry(client: client, request: request, credential: credential, key: idempotencyKey, end: end)
             switch result {
             case .success(let data):
                 // A 2xx is enough: an answer that cannot be read does not undo an applied action.
@@ -69,25 +92,31 @@ struct PushActionPerformer: Sendable {
         return .signInNeeded
     }
 
-    private func sendWithRetry(client: APIClient, request: PushActionRequest, credential: PushCredential, key: String) async -> Result<Data, APIError> {
+    /// Tries with one credential until success, a failure that is not retryable, `maxTries`, or the deadline.
+    /// Out of time before any try: `.timeout` (the action is reported as not sent).
+    private func sendWithRetry(client: APIClient, request: PushActionRequest, credential: PushCredential, key: String, end: Date) async -> Result<Data, APIError> {
         var tries: Int = 0
+        var last: Result<Data, APIError> = .failure(.timeout)
         while true {
+            let left: TimeInterval = end.timeIntervalSince(clock.now())
+            guard left >= PushActionPerformer.minTryTime else { return last }
             tries += 1
-            let result: Result<Data, APIError> = await send(client: client, request: request, credential: credential, key: key)
-            guard case .failure(let error) = result, error.isRetryable, tries < PushActionPerformer.maxTries else { return result }
+            last = await send(client: client, request: request, credential: credential, key: key, timeout: min(timeout, left))
+            guard case .failure(let error) = last, error.isRetryable, tries < PushActionPerformer.maxTries else { return last }
+            guard end.timeIntervalSince(clock.now()) >= PushActionPerformer.retryPause + PushActionPerformer.minTryTime else { return last }
             await pause(PushActionPerformer.retryPause)
         }
     }
 
     /// One HTTP try. Any 401 reads as `.unauthenticated` (the credential was refused). A refused SESSION token is announced like
     /// `APIClient` does, so a running `SessionManager` signs out; a refused action token is not (it says nothing about the session).
-    private func send(client: APIClient, request: PushActionRequest, credential: PushCredential, key: String) async -> Result<Data, APIError> {
+    private func send(client: APIClient, request: PushActionRequest, credential: PushCredential, key: String, timeout: TimeInterval) async -> Result<Data, APIError> {
         let bearer: String
         switch credential {
         case .actionToken(let token): bearer = token
         case .session(let token): bearer = token
         }
-        let urlRequest: URLRequest
+        var urlRequest: URLRequest
         do {
             urlRequest = try client.makeRequest(.post, path: request.path, body: request.body, authorized: true, idempotencyKey: key, token: bearer)
         } catch let error as APIError {
@@ -95,6 +124,7 @@ struct PushActionPerformer: Sendable {
         } catch {
             return .failure(.invalidURL)
         }
+        urlRequest.timeoutInterval = timeout
         let answer: (Data, HTTPURLResponse)
         do {
             answer = try await transport.send(urlRequest, maxBytes: client.maxResponseBytes)

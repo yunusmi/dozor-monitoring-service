@@ -55,6 +55,14 @@ final class IncidentActivityLogicTests: XCTestCase {
         XCTAssertEqual(IncidentActivityLogic.overflow(running: ["a", "b", "c"], adding: "b"), [], "the same incident is not counted twice")
     }
 
+    func testOnlyRunningIncidentsOutsideTheListAreFetchedAtMostThree() {
+        XCTAssertEqual(IncidentActivityLogic.idsToFetch(running: [], loaded: []), [])
+        XCTAssertEqual(IncidentActivityLogic.idsToFetch(running: ["a", "b"], loaded: ["a"]), ["b"])
+        XCTAssertEqual(IncidentActivityLogic.idsToFetch(running: ["a", "b", "c", "d"], loaded: []), ["a", "b", "c"])
+        XCTAssertEqual(IncidentActivityLogic.idsToFetch(running: ["a", "a", "b"], loaded: []), ["a", "b"], "one fetch per incident")
+        XCTAssertEqual(IncidentActivityLogic.idsToFetch(running: ["a", "b"], loaded: ["a", "b"]), [])
+    }
+
     func testContentStateUsesSnakeCaseAndUnixSeconds() throws {
         // The shape a future `liveactivity` push would carry in `content-state`.
         let json: String = #"{"status": "triggered", "escalate_at": 1800000252, "escalation_level": 2}"#

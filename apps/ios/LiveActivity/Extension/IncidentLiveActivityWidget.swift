@@ -41,6 +41,8 @@ struct IncidentLiveActivityWidget: Widget {
                             .font(LiveFont.inter(15, relativeTo: .body, weight: .medium))
                             .foregroundColor(LivePalette.text)
                             .lineLimit(2)
+                            // Hidden on a locked screen when the person turned on hiding of sensitive content.
+                            .privacySensitive()
                         LiveStatusLine(state: context.state, isStale: context.isStale)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -82,6 +84,7 @@ struct IncidentLockScreenView: View {
                 .font(LiveFont.inter(15, relativeTo: .body, weight: .medium))
                 .foregroundColor(LivePalette.text)
                 .lineLimit(2)
+                .privacySensitive()
             LiveStatusLine(state: state, isStale: isStale)
         }
         .padding(.horizontal, 16)

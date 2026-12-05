@@ -25,7 +25,9 @@ extension IncidentActivityAttributes {
 /// a push shown while the app is open, or the tap on a notification (started when the app becomes active). Updates and ends
 /// also run in the background, after a notification action. A list refresh only updates and ends, it never starts one.
 ///
-/// Remote updates (push type `liveactivity`) and push-to-start need server support that does not exist yet: `pushType` is nil.
+/// Without remote updates the app keeps the activities honest itself: every loaded list, every action answer, a push without an
+/// action token (nothing left to act on) and, when the app becomes active, a fetch of up to 3 running incidents that are not in
+/// the loaded list. Remote updates (push type `liveactivity`) and push-to-start are T-313: `pushType` is nil.
 @MainActor
 final class IncidentLiveActivities {
     static let shared: IncidentLiveActivities = IncidentLiveActivities()
@@ -60,9 +62,13 @@ final class IncidentLiveActivities {
         return running.first(where: { (activity: Activity<IncidentActivityAttributes>) -> Bool in activity.attributes.incidentID == id })
     }
 
-    /// A push for the incident: start (when allowed) or update its activity.
+    /// A push for the incident: start (when allowed) or update its activity. A push without an action token means there is
+    /// nothing left to act on (recovery, resolved): its activity ends.
     func handle(push: IncidentPush) {
-        guard let state: IncidentActivityAttributes.ContentState = IncidentActivityAttributes.ContentState(push: push) else { return }
+        guard let state: IncidentActivityAttributes.ContentState = IncidentActivityAttributes.ContentState(push: push) else {
+            end(incidentID: push.incidentID)
+            return
+        }
         let attributes: IncidentActivityAttributes = IncidentActivityAttributes(push: push)
         let now: Date = Date()
         let active: Bool = UIApplication.shared.applicationState == .active
@@ -92,6 +98,29 @@ final class IncidentLiveActivities {
                 apply(incident: incident)
             }
         }
+    }
+
+    /// The app became active: running activities whose incident is not in the loaded list (at most
+    /// `IncidentActivityLogic.maxFetches`) are read one by one. Taken or resolved ones end; an incident the server no longer shows
+    /// to this person (404, 403) ends too. Other failures leave the activity as it is.
+    func reconcile(loaded: [Incident], fetch: @escaping (String) async throws -> Incident) async {
+        let running: [String] = IncidentLiveActivities.running.map { (activity: Activity<IncidentActivityAttributes>) -> String in activity.attributes.incidentID }
+        let known: Set<String> = Set(loaded.map { (item: Incident) -> String in item.id.lowercased() })
+        for id: String in IncidentActivityLogic.idsToFetch(running: running, loaded: known) {
+            do {
+                apply(incident: try await fetch(id))
+            } catch let error as APIError {
+                if case .server(let status, _, _, _) = error, status == 404 || status == 403 { end(incidentID: id) }
+            } catch {
+                continue
+            }
+        }
+    }
+
+    /// Ends the incident's activity at once (no final state known).
+    func end(incidentID: String) {
+        guard let activity: Activity<IncidentActivityAttributes> = IncidentLiveActivities.activity(for: incidentID) else { return }
+        Task { await activity.end(nil, dismissalPolicy: .immediate) }
     }
 
     /// The action was taken but the answer could not be read: end the activity as taken.
@@ -137,9 +166,9 @@ final class IncidentLiveActivities {
             Task { await activity.update(next) }
         case .end(let state, let immediately):
             guard let activity: Activity<IncidentActivityAttributes> = IncidentLiveActivities.activity(for: attributes.incidentID) else { return }
-            let final: ActivityContent<IncidentActivityAttributes.ContentState> = ActivityContent(state: state, staleDate: nil)
+            let last: ActivityContent<IncidentActivityAttributes.ContentState> = ActivityContent(state: state, staleDate: nil)
             let policy: ActivityUIDismissalPolicy = immediately ? .immediate : .after(Date().addingTimeInterval(IncidentActivityLogic.takenLinger))
-            Task { await activity.end(final, dismissalPolicy: policy) }
+            Task { await activity.end(last, dismissalPolicy: policy) }
         }
     }
 

@@ -10405,7 +10405,8 @@
         "packages/contracts/src/all-endpoints.ts",
         "packages/crypto/src/**",
         "apps/api/src/modules/telegram/**",
-        "apps/worker/src/notifier/telegram/**"
+        "apps/worker/src/notifier/telegram/**",
+        "packages/core/src/notify/outbox.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -10413,7 +10414,9 @@
         "keyring rotation tested",
         "reviewed rows",
         "from the T-053 review (I3): company-bot webhook secrets derive from a key of their own (keyring label dozor/v1/mac/telegram-webhook), not from TELEGRAM_WEBHOOK_SECRET, which is sent as a header on every shared-bot update",
-        "from the T-053 review (I3): on a /webhook/<channelId> path the handler requires a telegram channel with that id in the callback's company (decoded.orgId); a mismatch is refused"
+        "from the T-053 review (I3): on a /webhook/<channelId> path the handler requires a telegram channel with that id in the callback's company (decoded.orgId); a mismatch is refused",
+        "from the T-053 round-2 review (N1): the company-bot integration test in telegram.integration.ts acks through a path whose channel id does not exist; once the path is bound, it uses a real telegram channel of company A and a mismatch test is added",
+        "from the T-053 review (M1): packages/core/src/notify/outbox.ts:224 says a removed bot is retryable false, while X8 retries a refused chat; align the comment (or the behaviour) and record which rule holds"
       ],
       "evidence": [],
       "review": null,
@@ -10595,6 +10598,35 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T05:24:58.747Z"
+    },
+    {
+      "id": "T-308",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invite page minors (found during the T-204 review): an old ?token= invite link shows an 'expired, ask for a new invitation' text like the reset page legacyQuery (new ru/en keys); remove the unused readTokenOnce from validation.ts",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-204"
+      ],
+      "owns": [
+        "apps/web/src/features/auth/InviteAcceptPage.tsx",
+        "apps/web/src/features/auth/messages.ts",
+        "apps/web/src/features/auth/validation.ts",
+        "apps/web/src/features/auth/auth.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "legacy link shows the expired text (test)",
+        "readTokenOnce gone",
+        "web tests, tsc, lint green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

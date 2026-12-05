@@ -12,13 +12,14 @@ import { startWorker } from './worker.ts';
 //                    the scheduler's claim (scope 10 s + confirms 5 s); the sweeps and the escalation timer (shorter)
 //   consumers  12 s  the grace of runs and deliveries (STOP_GRACE_MS), both consumers at once; after it they are aborted
 //   closing    18 s  in order: runner.close() 6 s (threads terminated, its database ended, its Redis QUIT 1 s), the mailer 5 s (its close
-//                    timeout; its sends are aborted by then), the broker 2 s, the databases and Redis 5 s
-// 55 s in total (T-293: raised from 45 s, which left no room for runner.close(); the estimates of the closing phase are ceilings
-// of the timeouts in the code, not measurements). Past it the process exits anyway: nothing is lost (claims and takes lapse, the relay
+//                    timeout; its sends are aborted by then), the broker 2 s, the databases and Redis 5 s (the worker's Redis QUIT 1 s)
+// 25 + 12 + 18 = 55 s in the worst case, and the hard limit is 60 s: 5 s of slack for what the estimates miss
+// (T-293: raised from 45 s, which left no room for runner.close(); T-298: from 55 s, which had no slack; the estimates of the closing
+// phase are ceilings of the timeouts in the code, not measurements). Past it the process exits anyway: nothing is lost (claims and takes lapse, the relay
 // claims again), at most a delivery is sent twice. The deployment's termination grace period must be longer than the hard limit
-// (for example 70 s).
+// (for example 75 s).
 const STOP_GRACE_MS = 12_000;
-const STOP_HARD_LIMIT_MS = 55_000;
+const STOP_HARD_LIMIT_MS = 60_000;
 
 const logger = createLogger();
 

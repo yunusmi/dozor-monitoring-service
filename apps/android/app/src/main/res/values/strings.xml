@@ -120,6 +120,7 @@
     <string name="age_hours">%1$d ч</string>
     <string name="age_days">%1$d дн</string>
     <string name="tag_you_lead">Вы ведёте</string>
+    <string name="tag_manual">Вручную</string>
     <string name="countdown_label">Эскалация через %1$s</string>
     <string name="countdown_due">Эскалация выполняется…</string>
     <string name="detail_escalated">Инцидент уже передан следующему уровню.</string>

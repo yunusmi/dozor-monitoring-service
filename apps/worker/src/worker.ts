@@ -26,6 +26,7 @@ import type { DeliveryChannel } from './notifier/core/payload.ts';
 import { EmailSender } from './notifier/email/email.ts';
 import { WebhookSender } from './notifier/webhook/webhook.ts';
 import { ResultWriter } from './results/writer.ts';
+import { closeStateRedis } from './runner/state-store.ts';
 import type { CheckRunner } from './runner/runner.ts';
 import { Scheduler } from './schedule/scheduler.ts';
 
@@ -181,9 +182,8 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         logger.warn('redis.error', { reason: error.name });
       });
       await redis.connect();
-      closers.push(async () => {
-        await redis.quit().catch(() => redis.disconnect());
-      });
+      // QUIT within a second, else the socket is closed (like the runner's state Redis): a hung connection must not eat the stop budget.
+      closers.push(() => closeStateRedis(redis));
       consumer = new RunConsumer({
         broker,
         locations: config.locations,

@@ -1,14 +1,33 @@
 // The status page editor (P1): list, create, change, the live preview, and the proof of the custom domain. Who: viewing is
 // `status_page.view` (shown to members limited to some environments), changes `status_page.manage` (engineer; the custom domain is an
-// admin field of the descriptor), the domain check `status_page.domain` (admin). Every change is audited in the request transaction.
+// admin field of the descriptor), the domain check `status_page.domain` (admin). Every change is audited in the request transaction
+// (the outcome of a domain look-up in the short transaction that writes it).
 import { Controller, Inject } from '@nestjs/common';
 import { DbError } from '@dozor/database/client';
 import { statusPagesVerifyDomain } from '@dozor/contracts/status-pages';
 import type { z } from 'zod';
-import { ApiError, Ctx, decodeCursor, FoundationError, type RequestContext, Route, toPage, tokenViewScope, viewScope } from '../../app/index.ts';
-import { afterLook, cooldownLeft, VERIFY_POLICY } from '../domains/policy.ts';
-import { type StoredDomain } from '../domains/store.ts';
-import { DOMAIN_VERIFIER, type DomainVerifier } from '../domains/verifier.ts';
+import {
+  ApiError,
+  type AuditRecorder,
+  callerOf,
+  Ctx,
+  decodeCursor,
+  detached,
+  FoundationError,
+  PROBE_SLOTS,
+  type ProbeCaps,
+  type ProbeEnd,
+  type ProbeSlots,
+  type RequestContext,
+  Route,
+  type SettleStep,
+  toPage,
+  tokenViewScope,
+  viewScope,
+} from '../../app/index.ts';
+import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from '../domains/policy.ts';
+import { loadDomain, type StoredDomain } from '../domains/store.ts';
+import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from '../domains/verifier.ts';
 import { PROBE_GATE, type ProbeGate } from '../domains/gate.ts';
 import { domainAudit } from '../domains/view.ts';
 import { companyEnvIds } from '../services/store.ts';
@@ -33,6 +52,9 @@ import {
   tenantOf,
   writeComponents,
 } from './store.ts';
+
+/** The action of the audit entry of step 3 of a look (step 1 records the endpoint id: the stamp). */
+const OUTCOME_ACTION = 'statusPages.verifyDomain.outcome';
 
 type PageAnswer = z.input<typeof StatusPageAnswer>;
 
@@ -91,6 +113,8 @@ export class StatusPagesController {
     @Inject(DOMAIN_VERIFIER) private readonly verifier: DomainVerifier,
     @Inject(PROBE_GATE) private readonly gate: ProbeGate,
     @Inject(PUBLIC_FEED) private readonly feed: PublicFeed,
+    @Inject(PROBE_SLOTS) private readonly slots: ProbeSlots,
+    @Inject(VERIFY_CAPS_OF) private readonly caps: ProbeCaps,
   ) {}
 
   @Route(statusPagesListAnswer)
@@ -150,10 +174,18 @@ export class StatusPagesController {
     return pageView(after, await domainsByName(tenant));
   }
 
+  /**
+   * In three steps (app/probe-steps.ts, T-202, like the domains module): (1) in the transaction of the request the page and its domain
+   * row are read, the row is made (audited) when missing, a domain a confirmed one covers is answered at once, otherwise the look is
+   * stamped on the row (`last_checked_at`: the cooldown for every other request) and audited, then committed; (2) the DNS look-up runs
+   * with no transaction, connection or row lock held, under the caps of the look-ups (VERIFY_CAPS_OF, shared with the domains module); (3) a second short
+   * transaction writes the outcome only when the page still names the same domain and the row is still there with the stamp of this
+   * look (settleLook): page or row gone is 404, the page's domain changed or the row looked at again meanwhile is 409, nothing written.
+   */
   @Route(statusPagesVerifyDomain)
   async verifyDomain(@Ctx() ctx: RequestContext<typeof statusPagesVerifyDomain>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    // The gate first, before any lock: a look-up holds the connection and the row for up to the probe time-out (domains/gate.ts).
+    // The gate first, before any lock (domains/gate.ts): a burst is refused at once (429), never queued.
     return this.gate.run(tenant.orgId, ctx.now, async (slot) => {
       const { models, transaction } = tenant;
       await shareCompany(tenant);
@@ -162,35 +194,64 @@ export class StatusPagesController {
       const domain = before.customDomain;
       if (domain === null) throw new ApiError('invalid_state', 'the page has no custom domain');
       // A page saved before its domain row existed (or whose row was deleted in the domains screen) gets one now.
-      const { row, created } = await ensureDomainRow(tenant, domain);
-      if (created) await ctx.audit.record({ objectType: 'domain', objectId: row.id, after: domainAudit(row) });
-      let verified: boolean;
-      let outcome: string;
-      if (coveredByConfirmed(await domainsByName(tenant), domain)) {
-        verified = true;
-        outcome = 'covered';
-      } else {
-        const wait = cooldownLeft(row, ctx.now, VERIFY_POLICY);
-        if (wait > 0) throw new ApiError('rate_limited', `the domain was looked at a moment ago, try again in ${String(wait)} seconds`, { headers: { 'retry-after': String(wait) } });
-        slot.claim(row.domain);
-        const look = await this.verifier.verify({ domain: row.domain, method: 'dns', challenge: row.challenge });
-        const next = afterLook(row, look, ctx.now, VERIFY_POLICY);
-        await models.DomainVerification.update({ verifiedAt: next.verifiedAt, lastCheckedAt: next.lastCheckedAt }, { where: { id: row.id }, transaction });
-        const changed = (await domainsByName(tenant)).get(domain);
-        if (changed === undefined) throw new FoundationError('a domain written in this transaction is missing');
-        await ctx.audit.record({ objectType: 'domain', objectId: row.id, before: domainAudit(row), after: { ...domainAudit(changed), outcome: look } });
-        verified = changed.verifiedAt !== null;
-        outcome = look;
-      }
-      // `unreachable` keeps what the page had; a proof found or gone moves the page with its domain row.
-      const pageVerifiedAt = outcome === 'unreachable' ? before.domainVerifiedAt : verified ? (before.domainVerifiedAt ?? ctx.now) : null;
-      if (pageVerifiedAt !== before.domainVerifiedAt) {
-        await guarded(tenant, () => updatePage(tenant, before.id, { domainVerifiedAt: pageVerifiedAt }));
-      }
-      const after = await reloadPage(tenant, before.id);
-      await ctx.audit.record({ objectType: 'status_page', objectId: after.id, before: pageAudit(before), after: { ...pageAudit(after), outcome } });
-      return { verified: after.domainVerifiedAt !== null, domain_verified_at: after.domainVerifiedAt?.toISOString() ?? null, challenge: challengeOf(row) };
+      const ensured = await ensureDomainRow(tenant, domain);
+      if (ensured.created) await ctx.audit.record({ objectType: 'domain', objectId: ensured.row.id, after: domainAudit(ensured.row) });
+      // Locked (company, page, then the row: the order of step 3), so the cooldown is read after any stamp another request committed.
+      const row = await loadDomain(tenant, ensured.row.id, 'check');
+      // The unlocked read of ensureDomainRow can lose to a DELETE of the domains screen committed before the lock is granted.
+      if (row === null) throw new ApiError('conflict', 'the domain was removed meanwhile, see the domains screen');
+      if (coveredByConfirmed(await domainsByName(tenant), domain)) return this.#movePage(tenant, ctx.audit, before, row, true, 'covered', ctx.now);
+      const wait = cooldownLeft(row, ctx.now, VERIFY_POLICY);
+      if (wait > 0) throw new ApiError('rate_limited', `the domain was looked at a moment ago, try again in ${String(wait)} seconds`, { headers: { 'retry-after': String(wait) } });
+      // A look the caps would refuse at the end of this step is refused before the cooldown of its name is counted.
+      this.slots.check(this.caps, tenant.orgId, callerOf(ctx.principal));
+      slot.claim(row.domain);
+      const stamp = ctx.now;
+      await models.DomainVerification.update({ lastCheckedAt: stamp }, { where: { id: row.id }, transaction });
+      const stamped = (await domainsByName(tenant)).get(domain);
+      if (stamped === undefined) throw new FoundationError('a domain written in this transaction is missing');
+      await ctx.audit.record({ objectType: 'domain', objectId: row.id, before: domainAudit(row), after: domainAudit(stamped) });
+      const request = { domain: row.domain, method: 'dns' as const, challenge: row.challenge };
+      return detached<VerifyOutcome>({
+        caps: this.caps,
+        probe: (signal) => this.verifier.verify(request, signal),
+        settle: { kind: 'transaction', run: (end, step) => this.#settleLook(ctx.params.id, domain, row.id, stamp, end, step) },
+      });
     });
+  }
+
+  /** Step 3 of a look (see verifyDomain): compare-and-set on the page's domain and the stamp of step 1; a look-up out of time is `unreachable`. */
+  async #settleLook(pageId: string, domain: string, rowId: string, stamp: Date, end: ProbeEnd<VerifyOutcome>, step: SettleStep): Promise<unknown> {
+    const look: VerifyOutcome = end.kind === 'done' ? end.value : 'unreachable';
+    const { tenant } = step;
+    await shareCompany(tenant);
+    const page = await loadPage(tenant, pageId, 'change');
+    if (page === null) throw pageNotFound();
+    if (page.customDomain !== domain) throw new ApiError('conflict', 'the domain of the page changed meanwhile, see the page');
+    const stored = await loadDomain(tenant, rowId, 'check');
+    if (stored === null || stored.domain !== domain) throw new ApiError('not_found', 'no such domain');
+    if (stored.lastCheckedAt === null || stored.lastCheckedAt.getTime() !== stamp.getTime()) {
+      throw new ApiError('conflict', 'the domain was looked at again meanwhile, see its latest look');
+    }
+    const next = afterLook(stored, look, stamp, VERIFY_POLICY);
+    const { models, transaction } = tenant;
+    const [count] = await models.DomainVerification.update({ verifiedAt: next.verifiedAt }, { where: { id: rowId, lastCheckedAt: stamp }, transaction });
+    if (count !== 1) throw new FoundationError('a locked domain row with the stamp of this look was not updated');
+    const changed = await loadDomain(tenant, rowId, 'none');
+    if (changed === null) throw new FoundationError('a domain written in this transaction is missing');
+    await step.audit.record({ action: OUTCOME_ACTION, objectType: 'domain', objectId: rowId, before: domainAudit(stored), after: { ...domainAudit(changed), outcome: look } });
+    return this.#movePage(tenant, step.audit, page, changed, changed.verifiedAt !== null, look, stamp);
+  }
+
+  /** `unreachable` keeps what the page had; a proof found or gone moves the page with its domain row. Writes, audits and answers. */
+  async #movePage(tenant: Tenant, audit: AuditRecorder, before: StoredPage, row: StoredDomain, verified: boolean, outcome: string, now: Date): Promise<unknown> {
+    const pageVerifiedAt = outcome === 'unreachable' ? before.domainVerifiedAt : verified ? (before.domainVerifiedAt ?? now) : null;
+    if (pageVerifiedAt !== before.domainVerifiedAt) {
+      await guarded(tenant, () => updatePage(tenant, before.id, { domainVerifiedAt: pageVerifiedAt }));
+    }
+    const after = await reloadPage(tenant, before.id);
+    await audit.record({ objectType: 'status_page', objectId: after.id, before: pageAudit(before), after: { ...pageAudit(after), outcome } });
+    return { verified: after.domainVerifiedAt !== null, domain_verified_at: after.domainVerifiedAt?.toISOString() ?? null, challenge: challengeOf(row) };
   }
 
   @Route(statusPagesPreview)

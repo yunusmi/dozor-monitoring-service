@@ -20,12 +20,14 @@ import { policiesSimulate } from './descriptors.ts';
 import {
   STALE_REFERENCE_CODES,
   adminsInstead,
+  capped,
   coreScheduleOf,
   coreTarget,
   corePolicy,
   departedOf,
   duplicateBinding,
   ignoredWarning,
+  instantOf,
   issueError,
   parseStoredTarget,
   policyAnswer,
@@ -35,6 +37,7 @@ import {
   storedTarget,
   storedTargets,
   targetAnswer,
+  truncatedWarning,
   warningAnswer,
   type PolicyInput,
 } from './rules.ts';
@@ -48,6 +51,8 @@ export const MAX_POLICIES = 200;
  * layer restriction (critical_only) mutes nobody, so the answer shows everyone who could be woken. A parameter, not a product rule.
  */
 export const SIMULATE_SEVERITY: Severity = 'critical';
+/** The warnings of one simulated step (`list(OnCallWarning, 100)` of the answer). */
+export const MAX_STEP_WARNINGS = 100;
 
 type Body = { readonly service_id: string | null; readonly check_kind: string | null; readonly severity: string | null };
 
@@ -130,7 +135,7 @@ export class PoliciesController {
     await viewed(ctx, this.store, t);
     const p = await this.store.findPolicy(t, ctx.params.id, 'none');
     if (p === null) throw notFound('escalation policy');
-    const startAt = ctx.body.start_at === undefined ? ctx.now.getTime() : Date.parse(ctx.body.start_at);
+    const startAt = ctx.body.start_at === undefined ? ctx.now.getTime() : instantOf(ctx.body.start_at, 'body.start_at');
     const severity = ctx.body.severity ?? SIMULATE_SEVERITY;
     const levels = inputOfStored(p);
     const refs = referencedIds(levels);
@@ -151,12 +156,15 @@ export class PoliciesController {
       if (error instanceof OnCallError) throw new ApiError('validation_failed', `not accepted: ${error.code}`, { field: 'body.start_at' });
       throw error;
     }
-    const schedules = await this.#schedules(t, refs.schedules, startAt, lastAt + 1);
+    const { schedules, truncated } = await this.#schedules(t, refs.schedules, startAt, lastAt + 1);
     const admins = await this.store.unlimitedAdmins(t, MAX_ADMINS + 1);
     const result = simulate(policy, startAt, options, { schedules, severity, onNobody: 'notify_admins', admins });
     return result.rows.map((row) => {
       const level = row.level - 1;
       const instead = allLeft[level] === true ? adminsInstead(admins, MAX_ADMINS) : null;
+      // a schedule of the step whose overrides were cut at MAX_OVERRIDES: its answer may be wrong, so the step says so
+      const cut = [...new Set((reachable[level] ?? []).filter((target) => target.type === 'schedule' && truncated.has(target.id)).map((target) => target.id))];
+      const warnings = [...(instead?.warnings ?? row.warnings).map(warningAnswer), ...cut.map((id) => truncatedWarning(id, MAX_OVERRIDES))];
       return {
         at: new Date(row.at).toISOString(),
         // the targets as stored, so that the answer compares with the plan of the stored policy (web R2 cross-check)
@@ -165,25 +173,34 @@ export class PoliciesController {
         level: row.level,
         offset_min: row.offsetMin,
         recipients: (instead?.recipients ?? row.recipients).map(recipientAnswer),
-        warnings: (instead?.warnings ?? row.warnings).map(warningAnswer),
+        warnings: warnings.slice(0, MAX_STEP_WARNINGS),
       };
     });
   }
 
-  /** The schedules the targets name as core reads them over [from, to); an unknown one is left out (core: unknown_schedule). */
-  async #schedules(t: Tenant, ids: readonly string[], from: number, to: number): Promise<Record<string, CoreSchedule>> {
+  /**
+   * The schedules the targets name as core reads them over [from, to); an unknown one is left out (core: unknown_schedule). `truncated`
+   * holds the schedules with more than MAX_OVERRIDES overrides in the range: only the newest MAX_OVERRIDES of each were read.
+   */
+  async #schedules(t: Tenant, ids: readonly string[], from: number, to: number): Promise<{ schedules: Record<string, CoreSchedule>; truncated: Set<string> }> {
     const out: Record<string, CoreSchedule> = {};
+    const truncated = new Set<string>();
     const recs = await this.store.schedulesAmong(t, ids);
-    if (recs.length === 0) return out;
-    const overrides = await this.store.overridesOfSchedules(t, recs.map((r) => r.id), new Date(from), new Date(to), MAX_OVERRIDES);
+    if (recs.length === 0) return { schedules: out, truncated };
+    const read = await this.store.overridesOfSchedules(t, recs.map((r) => r.id), new Date(from), new Date(to), MAX_OVERRIDES + 1);
     const members = await this.store.membersAmong(t, recs.flatMap((r) => r.layers.flatMap((l) => l.members)));
     for (const rec of recs) {
-      const converted = coreScheduleOf(rec, overrides.filter((o) => o.scheduleId === rec.id), departedOf(rec, members), { from, to });
+      const own = capped(read.filter((o) => o.scheduleId === rec.id), MAX_OVERRIDES);
+      if (own.truncated) {
+        truncated.add(rec.id);
+        this.logger.warn('oncall.overrides_truncated', { orgId: t.orgId, scheduleId: rec.id, limit: MAX_OVERRIDES });
+      }
+      const converted = coreScheduleOf(rec, own.rows, departedOf(rec, members), { from, to });
       const warning = ignoredWarning(converted);
       if (warning !== null) this.logger.warn('oncall.ignored_entries', { orgId: t.orgId, scheduleId: rec.id, paths: warning.paths });
       out[rec.id] = converted.schedule;
     }
-    return out;
+    return { schedules: out, truncated };
   }
 
   /** validatePolicy of core with the people, channels and schedules of the company; the first issue is the answer. */

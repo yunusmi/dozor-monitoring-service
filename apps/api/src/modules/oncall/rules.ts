@@ -39,13 +39,20 @@ export const SAME_PERSON_CHECK_DAYS = 120;
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** The one restriction shape the engine knows (core Restriction): exactly `type`, `from` and `to`, the times as text. */
-function shapedRestriction(item: unknown): Restriction | null {
+/**
+ * A stored restriction as the worker reads it (apps/worker escalation schedules.ts restrictionsOf): `type` critical_only with `from` and
+ * `to` as text; other keys are not looked at. Both sides must read a stored row alike, or the timeline and the page disagree.
+ */
+function readRestriction(item: unknown): Restriction | null {
   if (!isRecord(item)) return null;
-  const keys = Object.keys(item);
   const { type, from, to } = item;
-  if (keys.length !== 3 || type !== 'critical_only' || typeof from !== 'string' || typeof to !== 'string') return null;
+  if (type !== 'critical_only' || typeof from !== 'string' || typeof to !== 'string') return null;
   return { type: 'critical_only', from, to };
+}
+
+/** A restriction of a request: exactly `type`, `from` and `to`, so nothing unknown is ever stored. */
+function shapedRestriction(item: unknown): Restriction | null {
+  return isRecord(item) && Object.keys(item).length === 3 ? readRestriction(item) : null;
 }
 
 /** Stands in for a stored element of another shape, at its own index, so that core lists it under that path and never applies it. */
@@ -58,13 +65,17 @@ function restrictionsOf(stored: unknown, path: string, problems: string[]): Rest
     problems.push(`${path}.restrictions`);
     return undefined;
   }
-  return stored.map((item: unknown) => shapedRestriction(item) ?? UNUSABLE);
+  return stored.map((item: unknown) => readRestriction(item) ?? UNUSABLE);
 }
 
-/** core Override: an override of a swap carries the id core gives it (`swap:<request>`), so a second accept is seen as handled. */
+/**
+ * core Override with the row id, swaps too, exactly as the worker gives it (apps/worker escalation schedules.ts): of two overrides
+ * created at the same instant core lets the greater id win (Q-44), so both must see the same ids. A second accept of a swap is refused
+ * by the status of the request, not by this id.
+ */
 export function coreOverrideOf(o: OverrideRecord): CoreOverride {
   return {
-    id: o.kind === 'swap' && o.swapId !== null ? `swap:${o.swapId}` : o.id,
+    id: o.id,
     kind: o.kind,
     createdAt: o.createdAt.getTime(),
     userId: o.userId,
@@ -124,6 +135,33 @@ export function ignoredWarning(converted: CoreScheduleOf): IgnoredEntries | null
   return paths.length === 0 ? null : { code: 'ignored_entries', schedule_id: converted.schedule.id, paths };
 }
 
+/**
+ * An instant of the request as core takes it: a Timestamp of the contract may still lie before 1970 or after 9999 in UTC
+ * (`1970-01-01T00:00:00+01:00`); such a value is refused at its field, never computed or echoed.
+ */
+export function instantOf(text: string, field: string): number {
+  const ms = Date.parse(text);
+  if (!Number.isSafeInteger(ms) || ms < 0 || ms > MAX_INSTANT) throw new ApiError('validation_failed', 'the time is outside 1970..9999 (UTC)', { field });
+  return ms;
+}
+
+/** The warning when more overrides touch a question than core is given (the newest `limit` are, Q-44). */
+export function truncatedWarning(scheduleId: string, limit: number): OnCallWarningAnswer {
+  return { code: 'overrides_truncated', schedule_id: scheduleId, limit };
+}
+
+/** Overrides read with one row more than `limit`: the newest `limit` and whether there were more. */
+export function capped<T>(rows: readonly T[], limit: number): { readonly rows: readonly T[]; readonly truncated: boolean } {
+  return rows.length > limit ? { rows: rows.slice(0, limit), truncated: true } : { rows, truncated: false };
+}
+
+/** A timeline answer holds at most `max` segments per layer (the list of the contract); more is a range to ask in parts. */
+export function refuseLongTimeline(layers: readonly { readonly segments: readonly unknown[] }[], max: number): void {
+  if (layers.some((l) => l.segments.length > max)) {
+    throw new ApiError('validation_failed', `the range holds more than ${max} segments of a layer; ask a shorter one`, { field: 'query.to' });
+  }
+}
+
 // ---- answers of the contract ----------------------------------------------------------------------------------------------------
 
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -132,7 +170,7 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 function restrictionAnswer(stored: unknown): Record<string, string> | null {
   if (!Array.isArray(stored)) return null;
   for (const item of stored as unknown[]) {
-    const r = shapedRestriction(item);
+    const r = readRestriction(item);
     if (r !== null) return { type: r.type, from: r.from, to: r.to };
   }
   return null;

@@ -159,7 +159,7 @@ export interface OnCallStore {
   findSchedule(t: Tenant, id: string, lock: Lock): Promise<ScheduleRecord | null>;
   insertSchedule(t: Tenant, s: NewSchedule): Promise<void>;
   updateLayerMembers(t: Tenant, layerId: string, members: readonly string[]): Promise<void>;
-  /** Overrides of the schedule that touch [from, to), newest first (created_at, id), at most `limit`. */
+  /** Overrides of the schedule that touch [from, to), newest first (created_at DESC, id: the order of the worker), at most `limit`. */
   overridesIn(t: Tenant, scheduleId: string, from: Date, to: Date, limit: number): Promise<OverrideRecord[]>;
   /** Overrides of the schedule that end after `at`. */
   countOverridesEndingAfter(t: Tenant, scheduleId: string, at: Date): Promise<number>;
@@ -190,7 +190,7 @@ export interface OnCallStore {
   scheduleKinds(t: Tenant, ids: readonly string[]): Promise<Map<string, Set<'primary' | 'secondary'>>>;
   /** Schedules among `ids`, with their layers. */
   schedulesAmong(t: Tenant, ids: readonly string[]): Promise<ScheduleRecord[]>;
-  /** Overrides of the schedules among `ids` that touch [from, to), newest first, at most `limit` per call. */
+  /** Overrides of the schedules among `ids` that touch [from, to), newest first, at most `limit` of EACH schedule. */
   overridesOfSchedules(t: Tenant, ids: readonly string[], from: Date, to: Date, limit: number): Promise<OverrideRecord[]>;
   /** The ids among `ids` that are services of the company. */
   servicesAmong(t: Tenant, ids: readonly string[]): Promise<Set<string>>;
@@ -415,7 +415,7 @@ export function sqlOnCallStore(newId: () => string): OnCallStore {
       const rows = await t.query(
         `SELECT ${OVERRIDE_COLUMNS} FROM schedule_overrides
           WHERE org_id = $1 AND schedule_id = $2 AND ends_at > $3 AND starts_at < $4
-          ORDER BY created_at DESC, id DESC LIMIT $5`,
+          ORDER BY created_at DESC, id LIMIT $5`,
         [t.orgId, scheduleId, from, to, limit],
       );
       return rows.map(overrideOf);
@@ -570,10 +570,15 @@ export function sqlOnCallStore(newId: () => string): OnCallStore {
 
     async overridesOfSchedules(t, scheduleIds, from, to, limit) {
       if (scheduleIds.length === 0) return [];
+      // The newest `limit` of each schedule (the order of the worker), never `limit` shared by all of them.
       const rows = await t.query(
-        `SELECT ${OVERRIDE_COLUMNS} FROM schedule_overrides
-          WHERE org_id = $1 AND schedule_id = ANY ($2::uuid[]) AND ends_at > $3 AND starts_at < $4
-          ORDER BY created_at DESC, id DESC LIMIT $5`,
+        `SELECT ${OVERRIDE_COLUMNS} FROM (
+           SELECT ${OVERRIDE_COLUMNS}, row_number() OVER (PARTITION BY schedule_id ORDER BY created_at DESC, id) AS newest
+             FROM schedule_overrides
+            WHERE org_id = $1 AND schedule_id = ANY ($2::uuid[]) AND ends_at > $3 AND starts_at < $4
+         ) AS ranked
+          WHERE newest <= $5
+          ORDER BY schedule_id, created_at DESC, id`,
         [t.orgId, [...new Set(scheduleIds)], from, to, limit],
       );
       return rows.map(overrideOf);

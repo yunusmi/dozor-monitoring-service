@@ -13,6 +13,7 @@ import { createLogger } from '../../app/logger.ts';
 import { toClient } from '@dozor/contracts/common';
 import { Policy, SimulateResponse } from '@dozor/contracts/policies';
 import { apiModule } from './module.ts';
+import { sqlOnCallStore } from './store.ts';
 
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
@@ -483,6 +484,10 @@ describe('escalation policies and simulate', () => {
     const warning = (await call(`/api/v1/escalation-policies/${policyId}/simulate`, viewer, { method: 'POST', body: { start_at: iso(week(0)), severity: 'warning' } })).body as typeof steps;
     expect(warning[0]?.recipients[0]).toMatchObject({ user_id: e1.userId, muted: true });
     expect((await call(`/api/v1/escalation-policies/${policyId}/simulate`, bOwner, { method: 'POST', body: {}, org: b.orgId })).status).toBe(404);
+    // an instant before 1970 in UTC is no start: refused at its field, never echoed
+    const early = await call(`/api/v1/escalation-policies/${policyId}/simulate`, viewer, { method: 'POST', body: { start_at: '1970-01-01T00:00:00+01:00' } });
+    expect(errorOf(early)).toMatchObject({ code: 'validation_failed', field: 'body.start_at' });
+    expect(JSON.stringify(early.body)).not.toContain('1969');
   });
 
   it('nobody on call pages the admins of every environment with the fallback marker, never a limited admin; so does a step whose people left', async () => {
@@ -512,5 +517,120 @@ describe('escalation policies and simulate', () => {
     expect((await call('/api/v1/escalation-policies', bOwner, { method: 'POST', body, org: b.orgId })).status).toBe(201);
     expect(errorOf(await call('/api/v1/escalation-policies', bOwner, { method: 'POST', body, org: b.orgId }))['code']).toBe('limit_reached');
     expect(await db.tenant(b.orgId, (s) => s.query('SELECT count(*)::int AS n FROM escalation_policies'))).toEqual([{ n: 200 }]);
+  });
+});
+
+// Last: the policy and the crowded schedule made here must not change the counts of the tests above.
+describe('races, refusals and limits', () => {
+  const week = (n: number): number => monday + n * 7 * DAY;
+  const store = sqlOnCallStore(() => uuidv7());
+  let race = '';
+  let q40 = '';
+  let crowded = '';
+
+  const make = async (name: string, body: Record<string, unknown>): Promise<string> => {
+    const made = await call('/api/v1/schedules', e1, { method: 'POST', body: { ...body, name } });
+    expect(made.status).toBe(201);
+    return (made.body as { id: string }).id;
+  };
+  const ids = (count: number): string[] => Array.from({ length: count }, () => uuidv7());
+  const instants = (count: number, from: number, step: number): Date[] => Array.from({ length: count }, (_, i) => new Date(from + i * step));
+  /** `count` overrides starting a minute apart from `from`, all lasting until `from` + 3 days (so all of them cover one instant). */
+  const insertOverrides = (schedule: string, count: number, from: number, userId: string): Promise<unknown> =>
+    db.tenant(a.orgId, (s) =>
+      s.query(
+        `INSERT INTO schedule_overrides (org_id, id, schedule_id, kind, user_id, starts_at, ends_at, created_by)
+         SELECT $1, unnest($2::uuid[]), $3, 'manual', $4, unnest($5::timestamptz[]), $6, $4`,
+        [a.orgId, ids(count), schedule, userId, instants(count, from, 60_000), new Date(from + 3 * DAY)],
+      ),
+    );
+
+  beforeAll(async () => {
+    race = await make('Races', scheduleBody([e1.userId, e2.userId]));
+    const secondary = { kind: 'secondary', rotation_days: 7, members: [e2.userId, e1.userId], offset_days: 0, restrictions: null };
+    q40 = await make('Q-40 swaps', scheduleBody([e1.userId, e2.userId], { layers: [{ kind: 'primary', rotation_days: 7, members: [e1.userId, e2.userId], offset_days: 0, restrictions: null }, secondary] }));
+    crowded = await make('Crowded', scheduleBody([e1.userId, e2.userId]));
+  });
+
+  it('two accepts of one request at once: exactly one wins, one override, the other is already handled', async () => {
+    const made = await call(`/api/v1/schedules/${race}/swap-requests`, e1, { method: 'POST', body: { to_user_id: e2.userId, starts_at: iso(week(0) + DAY), ends_at: iso(week(0) + 2 * DAY) } });
+    expect(made.status).toBe(201);
+    const id = (made.body as { id: string }).id;
+    const answers = await Promise.all([1, 2].map(() => call(`/api/v1/swap-requests/${id}/accept`, e2, { method: 'POST' })));
+    expect(answers.map((x) => x.status).sort()).toEqual([200, 409]);
+    const refused = answers.find((x) => x.status !== 200);
+    expect(refused === undefined ? null : String(errorOf(refused)['message'])).toMatch(/^oncall\.swap\.already_handled/);
+    const rows = await db.tenant(a.orgId, (s) => s.query('SELECT id FROM schedule_overrides WHERE org_id = $1 AND swap_id = $2', [a.orgId, id]));
+    expect(rows).toHaveLength(1);
+  });
+
+  it('two overrides created at the same instant: the greater id wins (Q-44 as core and the worker), listed newest first then by id', async () => {
+    const [low, high] = [uuidv7(), uuidv7()].sort();
+    const from = week(2) + DAY;
+    await db.tenant(a.orgId, async (s) => {
+      for (const [id, user] of [[high, e2.userId], [low, owner.userId]] as const) {
+        await s.query(
+          'INSERT INTO schedule_overrides (org_id, id, schedule_id, kind, user_id, starts_at, ends_at, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+          [a.orgId, id, race, 'manual', user, new Date(from), new Date(from + DAY), owner.userId],
+        );
+      }
+    });
+    const t = (await call(`/api/v1/schedules/${race}/timeline?from=${iso(from)}&to=${iso(from + DAY)}`, viewer)).body as TimelineBody;
+    expect(t.layers[0]?.segments.map((x) => [x.user_id, x.source])).toEqual([[e2.userId, 'override']]);
+    const listed = await db.tenant(a.orgId, (s) => store.overridesIn(s, race, new Date(from), new Date(from + DAY), 10));
+    expect(listed.map((o) => o.id)).toEqual([low, high]);
+    expect(listed[0]?.createdAt.getTime()).toBe(listed[1]?.createdAt.getTime());
+  });
+
+  it('swap refusals: one person on both layers (Q-40), a recipient who left the company', async () => {
+    const both = await call(`/api/v1/schedules/${q40}/swap-requests`, e1, { method: 'POST', body: { to_user_id: e2.userId, starts_at: iso(week(0) + DAY), ends_at: iso(week(0) + 2 * DAY) } });
+    expect(String(errorOf(both)['message'])).toMatch(/^oncall\.swap\.same_person_both_layers/);
+    const gone = await createPerson(db);
+    await addMember(db, a, gone, 'engineer');
+    const schedule = await make('Gone', scheduleBody([e1.userId, gone.userId]));
+    await db.tenant(a.orgId, (s) => s.query('DELETE FROM memberships WHERE org_id = $1 AND user_id = $2', [a.orgId, gone.userId]));
+    const toGone = await call(`/api/v1/schedules/${schedule}/swap-requests`, e1, { method: 'POST', body: { to_user_id: gone.userId, starts_at: iso(week(0) + DAY), ends_at: iso(week(0) + 2 * DAY) } });
+    expect(String(errorOf(toGone)['message'])).toMatch(/^oncall\.swap\.recipient_unavailable/);
+  });
+
+  it('at most 200 pending requests of a schedule whose shift has not started', async () => {
+    await db.tenant(a.orgId, (s) =>
+      s.query(
+        `INSERT INTO swap_requests (org_id, id, schedule_id, from_user_id, to_user_id, starts_at, ends_at)
+         SELECT $1, unnest($2::uuid[]), $3, $4, $5, unnest($6::timestamptz[]), unnest($7::timestamptz[])`,
+        [a.orgId, ids(200), crowded, e1.userId, e2.userId, instants(200, week(4), 3_600_000), instants(200, week(4) + 1_800_000, 3_600_000)],
+      ),
+    );
+    const over = await call(`/api/v1/schedules/${crowded}/swap-requests`, e1, { method: 'POST', body: { to_user_id: e2.userId, starts_at: iso(week(0) + DAY), ends_at: iso(week(0) + 2 * DAY) } });
+    expect(errorOf(over)['code']).toBe('limit_reached');
+  });
+
+  it('more than 2000 overrides in the range: the newest 2000 of EACH schedule are read, the timeline and simulate say so', async () => {
+    await insertOverrides(crowded, 2001, week(0) + 2 * DAY, e2.userId);
+    await insertOverrides(race, 3, week(0) + 3 * DAY, e1.userId);
+    const range = `from=${iso(week(0))}&to=${iso(week(1))}`;
+    const t = (await call(`/api/v1/schedules/${crowded}/timeline?${range}`, viewer)).body as TimelineBody;
+    expect(t.warnings).toEqual([{ code: 'overrides_truncated', schedule_id: crowded, limit: 2000 }]);
+    expect(logs.some((line) => line.includes('oncall.overrides_truncated') && line.includes(crowded))).toBe(true);
+    const calm = (await call(`/api/v1/schedules/${race}/timeline?${range}`, viewer)).body as TimelineBody;
+    expect(calm.warnings).toEqual([]);
+    const both = await db.tenant(a.orgId, (s) => store.overridesOfSchedules(s, [crowded, race], new Date(week(0)), new Date(week(1)), 2));
+    expect(both.map((o) => o.scheduleId).sort()).toEqual([crowded, crowded, race, race].sort());
+    const made = await call('/api/v1/escalation-policies', e1, {
+      method: 'POST',
+      body: {
+        name: 'Crowded',
+        repeat_times: 0,
+        repeat_pause_min: 10,
+        steps: [{ delay_min: 0, targets: [{ type: 'schedule', id: crowded, layer: 'primary' }, { type: 'schedule', id: race, layer: 'primary' }] }],
+        bindings: [],
+      },
+    });
+    expect(made.status).toBe(201);
+    const steps = (await call(`/api/v1/escalation-policies/${(made.body as { id: string }).id}/simulate`, viewer, { method: 'POST', body: { start_at: iso(week(0) + 4 * DAY) } })).body as {
+      warnings: Record<string, unknown>[];
+    }[];
+    expect(steps[0]?.warnings).toContainEqual({ code: 'overrides_truncated', schedule_id: crowded, limit: 2000 });
+    expect(steps[0]?.warnings.filter((w) => w['code'] === 'overrides_truncated')).toHaveLength(1);
   });
 });

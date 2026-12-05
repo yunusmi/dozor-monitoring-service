@@ -2,7 +2,7 @@
 // packages/contracts/src/oncall and .../policies and drop this file. Every one is additive: a client of the contract keeps working
 // (an answer only gains fields, a strict body only gains an optional key).
 //
-// - `schedules.timeline`: the answer of the contract plus `warnings` (core ignored_entries, T-060 acceptance).
+// - `schedules.timeline`: the answer of the contract plus `warnings` (core ignored_entries, T-060 acceptance; overrides_truncated).
 // - `schedules.overrides.list`, `schedules.vacations`: what R1 needs to show vacation covers and count overrides (T-062 review).
 // - `schedules.layers.update`: the rotation order of one layer, which R1 already calls (apps/web features/oncall/source.ts).
 // - `policies.simulate`: the answer of the contract plus the recipients of every step with the fallback marker (T-124), the warnings
@@ -23,12 +23,14 @@ export const OnCallWarning = z.discriminatedUnion('code', [
   z.object({ code: z.literal('primary_equals_reserve'), schedule_id: RefId, user_id: RefId }),
   z.object({ code: z.literal('members_truncated'), schedule_id: RefId }),
   z.object({ code: z.literal('admins_truncated') }),
+  /** More overrides touch the question than core was given: the newest `limit` were (Q-44), older ones are not in the answer. */
+  z.object({ code: z.literal('overrides_truncated'), schedule_id: RefId, limit: z.int().min(1) }),
 ]);
 export type OnCallWarningAnswer = z.input<typeof OnCallWarning>;
 
 const IdParams = z.strictObject({ id: Uuid });
 
-/** TODO-contracts: `warnings` in the timeline answer; at most one per schedule today. */
+/** TODO-contracts: `warnings` in the timeline answer; today at most ignored_entries and overrides_truncated. */
 export const TimelineAnswer = Timeline.extend({ warnings: list(OnCallWarning, 10) });
 export const schedulesTimeline = defineEndpoint({
   ...NONE,

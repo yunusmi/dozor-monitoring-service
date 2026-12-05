@@ -1,18 +1,30 @@
 // Pure rules of the on-call module: stored rows to core and to the contract, request paths, swap refusals and outbox payloads.
 import { Schedule } from '@dozor/contracts/oncall';
-import { finalTimeline, ignoredEntries } from '@dozor/core/oncall';
+import {
+  criticalOnlyIntervals,
+  effectiveTimeline,
+  finalTimeline,
+  ignoredEntries,
+  sameInBothLayers,
+  timeline,
+  type Schedule as CoreSchedule,
+} from '@dozor/core/oncall';
 import { describe, expect, it } from 'vitest';
 import { ApiError, FoundationError } from '../../app/index.ts';
 import {
   adminsInstead,
+  capped,
   coreScheduleOf,
   departedOf,
   duplicateBinding,
   ignoredWarning,
+  instantOf,
   policyField,
+  refuseLongTimeline,
   requestField,
   scheduleAnswer,
   storedRestrictions,
+  truncatedWarning,
 } from './rules.ts';
 import type { OverrideRecord, ScheduleRecord } from './store.ts';
 import { SWAP_SOURCE, swapOutboxPayload, swapRefusal } from './swaps.ts';
@@ -51,11 +63,16 @@ describe('stored schedules to core', () => {
     ]);
   });
 
-  it('an override of a swap carries the id core gives it, so a second accept is "already handled"', () => {
-    const o: OverrideRecord = { id: id(300), scheduleId: rec.id, kind: 'swap', userId: B, startsAt: new Date(MONDAY), endsAt: new Date(MONDAY + DAY), createdBy: B, swapId: id(400), createdAt: new Date(5) };
-    const { schedule } = coreScheduleOf(rec, [o, { ...o, kind: 'manual', swapId: null, createdBy: null }], [], { from: MONDAY, to: MONDAY + DAY });
-    expect(schedule.overrides.map((x) => x.id)).toEqual([`swap:${id(400)}`, id(300)]);
-    expect(schedule.overrides[1]).not.toHaveProperty('createdBy');
+  it('every override carries its row id, swaps too (as the worker): of two created at the same instant the greater id wins', () => {
+    const swap: OverrideRecord = { id: id(301), scheduleId: rec.id, kind: 'swap', userId: B, startsAt: new Date(MONDAY), endsAt: new Date(MONDAY + DAY), createdBy: B, swapId: id(400), createdAt: new Date(5) };
+    const manual: OverrideRecord = { ...swap, id: id(300), kind: 'manual', userId: C, swapId: null, createdBy: null };
+    for (const order of [[swap, manual], [manual, swap]]) {
+      const { schedule } = coreScheduleOf(rec, order, [], { from: MONDAY, to: MONDAY + DAY });
+      expect(schedule.overrides.map((x) => x.id).sort()).toEqual([id(300), id(301)]);
+      expect(finalTimeline(schedule, MONDAY, MONDAY + DAY).map((seg) => seg.userId)).toEqual([B]);
+    }
+    const { schedule } = coreScheduleOf(rec, [manual], [], { from: MONDAY, to: MONDAY + DAY });
+    expect(schedule.overrides[0]).not.toHaveProperty('createdBy');
   });
 
   it('restrictions: an element of another shape keeps its index and is reported by core; a column that is not a list is reported too', () => {
@@ -74,6 +91,100 @@ describe('stored schedules to core', () => {
     expect(answer.layers[0]?.restrictions).toEqual({ type: 'critical_only', from: '22:00', to: '08:00' });
     expect(Schedule.safeParse(answer).success).toBe(true);
     expect(scheduleAnswer(rec).layers[0]?.restrictions).toBeNull();
+  });
+});
+
+/**
+ * The same stored rows as the API reads them (coreScheduleOf) and as the worker reads them (apps/worker escalation schedules.ts
+ * toCoreSchedule). apps/api cannot import apps/worker (package boundary), so the worker's result is written out here as a literal,
+ * by its rules: row ids for every override, createdBy only when it is text, a restriction element of another shape dropped (reported
+ * as a problem), the members who left on vacation over [at - 1 day, at + 1 day]. The API keeps a placeholder at the index of the
+ * dropped element instead; the engine must answer the same for both.
+ */
+describe('the API and the worker read a stored schedule alike (vector)', () => {
+  const D = id(4);
+  const AT = MONDAY + 2 * DAY + 12 * 3_600_000;
+  const FROM = AT - DAY;
+  const TO = AT + DAY;
+  const night = { type: 'critical_only', from: '22:00', to: '08:00', note: 'stored by an older writer' };
+  const stored: ScheduleRecord = {
+    ...rec,
+    samePersonBothLayers: false,
+    layers: [
+      { id: id(200), kind: 'primary', rotationDays: 7, members: [A, B, C], offsetDays: 0, restrictions: [night, { type: 'quiet' }] },
+      { id: id(201), kind: 'secondary', rotationDays: 1, members: [D, C, A], offsetDays: 2, restrictions: null },
+    ],
+  };
+  const T1 = MONDAY - 9 * DAY;
+  const overrides: OverrideRecord[] = [
+    { id: id(302), scheduleId: rec.id, kind: 'manual', userId: C, startsAt: new Date(AT), endsAt: new Date(AT + 3 * 3_600_000), createdBy: A, swapId: null, createdAt: new Date(T1 + 1) },
+    { id: id(301), scheduleId: rec.id, kind: 'swap', userId: B, startsAt: new Date(AT - 6 * 3_600_000), endsAt: new Date(AT + 6 * 3_600_000), createdBy: B, swapId: id(400), createdAt: new Date(T1) },
+    { id: id(300), scheduleId: rec.id, kind: 'manual', userId: A, startsAt: new Date(AT - 8 * 3_600_000), endsAt: new Date(AT + 2 * 3_600_000), createdBy: null, swapId: null, createdAt: new Date(T1) },
+  ];
+  // what toCoreSchedule gives for these rows with members {A, B, C} at AT
+  const worker: CoreSchedule = {
+    id: rec.id,
+    timezone: 'UTC',
+    handoffDow: 1,
+    handoffTime: '00:00:00',
+    anchorDate: '2030-01-07',
+    rules: { samePersonBothLayers: 'forbid' },
+    layers: [
+      { kind: 'primary', rotationDays: 7, members: [A, B, C], offsetDays: 0, restrictions: [{ type: 'critical_only', from: '22:00', to: '08:00' }] },
+      { kind: 'secondary', rotationDays: 1, members: [D, C, A], offsetDays: 2 },
+    ],
+    overrides: [
+      { id: id(302), kind: 'manual', createdAt: T1 + 1, userId: C, startsAt: AT, endsAt: AT + 3 * 3_600_000, createdBy: A },
+      { id: id(301), kind: 'swap', createdAt: T1, userId: B, startsAt: AT - 6 * 3_600_000, endsAt: AT + 6 * 3_600_000, createdBy: B },
+      { id: id(300), kind: 'manual', createdAt: T1, userId: A, startsAt: AT - 8 * 3_600_000, endsAt: AT + 2 * 3_600_000 },
+    ],
+    vacations: [{ userId: D, startsAt: FROM, endsAt: TO }],
+  };
+  const workerProblems = ['layers[0].restrictions[1]'];
+
+  it('the converted schedules differ only by the placeholder of the dropped element', () => {
+    const api = coreScheduleOf(stored, overrides, departedOf(stored, new Set([A, B, C])), { from: FROM, to: TO });
+    expect({ ...api.schedule, layers: api.schedule.layers.map((l) => ({ ...l, restrictions: (l.restrictions ?? []).filter((r) => r.from !== '' || r.to !== '') })) }).toEqual({
+      ...worker,
+      layers: worker.layers.map((l) => ({ ...l, restrictions: [...(l.restrictions ?? [])] })),
+    });
+    expect([...api.problems, ...ignoredEntries(api.schedule)]).toEqual(workerProblems);
+  });
+
+  it('the engine answers the same for both: timeline, critical-only windows, the same person on both layers', () => {
+    const api = coreScheduleOf(stored, overrides, departedOf(stored, new Set([A, B, C])), { from: FROM, to: TO }).schedule;
+    expect(timeline(api, FROM, TO)).toEqual(timeline(worker, FROM, TO));
+    for (const kind of ['primary', 'secondary'] as const) {
+      expect(effectiveTimeline(api, kind, FROM, TO)).toEqual(effectiveTimeline(worker, kind, FROM, TO));
+      expect(criticalOnlyIntervals(api, kind, FROM, TO)).toEqual(criticalOnlyIntervals(worker, kind, FROM, TO));
+    }
+    expect(sameInBothLayers(api, FROM, TO)).toEqual(sameInBothLayers(worker, FROM, TO));
+    // of the two overrides created at T1 the greater id (the swap) wins where the newest (C) does not cover
+    expect(finalTimeline(api, AT - 6 * 3_600_000, AT - 3_600_000).map((seg) => seg.userId)).toEqual([B]);
+    expect(criticalOnlyIntervals(api, 'primary', FROM, TO).length).toBeGreaterThan(0);
+  });
+});
+
+describe('limits of the answers', () => {
+  it('instants outside 1970..9999 (UTC) are refused at their field', () => {
+    expect(instantOf('2030-01-07T00:00:00Z', 'body.starts_at')).toBe(MONDAY);
+    expect(instantOf('1970-01-01T00:00:00Z', 'f')).toBe(0);
+    for (const text of ['1970-01-01T00:00:00+01:00', '9999-12-31T23:00:00-05:00', 'not a time']) {
+      expect(() => instantOf(text, 'query.from')).toThrow(expect.objectContaining({ code: 'validation_failed', field: 'query.from' }));
+    }
+  });
+
+  it('a list read one past its limit is cut and says so', () => {
+    expect(capped([1, 2, 3], 2)).toEqual({ rows: [1, 2], truncated: true });
+    expect(capped([1, 2], 2)).toEqual({ rows: [1, 2], truncated: false });
+    expect(truncatedWarning(rec.id, 2000)).toEqual({ code: 'overrides_truncated', schedule_id: rec.id, limit: 2000 });
+  });
+
+  it('a timeline with more segments in a layer than the answer holds is refused at query.to', () => {
+    // unreachable with today's bounds (731 days of 1-day rotations plus 2 x 2000 override cuts < 5000); checked with a small cap
+    const layers = [{ segments: [1, 2] }, { segments: [1, 2, 3] }];
+    expect(() => refuseLongTimeline(layers, 3)).not.toThrow();
+    expect(() => refuseLongTimeline(layers, 2)).toThrow(expect.objectContaining({ code: 'validation_failed', field: 'query.to' }));
   });
 });
 

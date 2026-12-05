@@ -22,19 +22,23 @@ import { uuidv7 } from '@dozor/database/client';
 import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
 import { REALTIME, type Realtime } from '../ws/publisher.ts';
 import { memberOf, notFound, tenantOf, viewed } from './access.ts';
-import { schedulesLayersUpdate, schedulesOverridesList, schedulesTimeline, schedulesVacations } from './descriptors.ts';
+import { type OnCallWarningAnswer, schedulesLayersUpdate, schedulesOverridesList, schedulesTimeline, schedulesVacations } from './descriptors.ts';
 import {
   SAME_PERSON_CHECK_DAYS,
+  capped,
   coreScheduleOf,
   departedOf,
   ignoredWarning,
+  instantOf,
   issueError,
   overrideItem,
+  refuseLongTimeline,
   requestField,
   scheduleAnswer,
   segmentAnswer,
   storedRestrictions,
   swapAnswer,
+  truncatedWarning,
   type CoreScheduleOf,
   type Window,
 } from './rules.ts';
@@ -55,7 +59,23 @@ interface Loaded {
   readonly rec: ScheduleRecord;
   readonly members: ReadonlySet<string>;
   readonly overrides: readonly OverrideRecord[];
+  /** More than MAX_OVERRIDES overrides touch the window: only the newest were read. */
+  readonly truncated: boolean;
   readonly converted: CoreScheduleOf;
+}
+
+/**
+ * Q-44 under concurrency: created_at is the start of the transaction, so a request that began earlier but got the schedule lock later
+ * stores an OLDER override than one committed meanwhile. After the insert the stored row decides: the person must now hold the whole
+ * range, else the request is refused (409, the transaction rolls back) and the client retries.
+ */
+function refuseOutranked(loaded: Loaded, stored: OverrideRecord): void {
+  const from = stored.startsAt.getTime();
+  const to = stored.endsAt.getTime();
+  const { schedule } = coreScheduleOf(loaded.rec, [...loaded.overrides, stored], departedOf(loaded.rec, loaded.members), { from, to });
+  if (!finalTimeline(schedule, from, to).every((seg) => seg.userId === stored.userId)) {
+    throw new ApiError('conflict', 'a concurrent override of this schedule is newer; try again');
+  }
 }
 
 function coreSwapOf(s: SwapRecord): CoreSwapRequest {
@@ -95,9 +115,9 @@ function timelineLayers(layers: readonly LayerRecord[], s: CoreSchedule, range: 
   }
 }
 
-/** A range of the contract (TimelineQuery, at most 731 days) to epoch ms. */
+/** A range of the contract (TimelineQuery, at most 731 days) to epoch ms, inside the instants core computes. */
 function rangeOf(query: { readonly from: string; readonly to: string }): Window {
-  return { from: Date.parse(query.from), to: Date.parse(query.to) };
+  return { from: instantOf(query.from, 'query.from'), to: instantOf(query.to, 'query.to') };
 }
 
 @Controller()
@@ -164,13 +184,11 @@ export class SchedulesController {
     const t = tenantOf(ctx);
     await viewed(ctx, this.store, t);
     const range = rangeOf(ctx.query);
-    const { rec, converted } = await this.#load(t, ctx.params.id, 'none', range);
-    const warning = this.#warn(t, converted);
-    const layers = timelineLayers(rec.layers, converted.schedule, range);
-    if (layers.some((l) => l.segments.length > MAX_SEGMENTS)) {
-      throw new ApiError('validation_failed', `the range holds more than ${MAX_SEGMENTS} segments of a layer; ask a shorter one`, { field: 'query.to' });
-    }
-    return { layers: layers.map((l) => ({ ...l, segments: l.segments.map(segmentAnswer) })), warnings: warning === null ? [] : [warning] };
+    const loaded = await this.#load(t, ctx.params.id, 'none', range);
+    const warnings = this.#warnings(t, loaded);
+    const layers = timelineLayers(loaded.rec.layers, loaded.converted.schedule, range);
+    refuseLongTimeline(layers, MAX_SEGMENTS);
+    return { layers: layers.map((l) => ({ ...l, segments: l.segments.map(segmentAnswer) })), warnings };
   }
 
   @Route(schedulesOverridesList)
@@ -231,8 +249,8 @@ export class SchedulesController {
     const t = tenantOf(ctx);
     const member = memberOf(ctx);
     const now = ctx.now.getTime();
-    const startsAt = Date.parse(ctx.body.starts_at);
-    const endsAt = Date.parse(ctx.body.ends_at);
+    const startsAt = instantOf(ctx.body.starts_at, 'body.starts_at');
+    const endsAt = instantOf(ctx.body.ends_at, 'body.ends_at');
     const userId = ctx.body.user_id;
     if (endsAt <= now) throw new ApiError('validation_failed', 'the range has ended already', { field: 'body.ends_at' });
     if (endsAt - startsAt > MAX_RANGE_MS) throw new ApiError('validation_failed', 'an override is at most 731 days long', { field: 'body.ends_at' });
@@ -242,7 +260,7 @@ export class SchedulesController {
       throw new ApiError('limit_reached', `a schedule has at most ${MAX_OVERRIDES} overrides that have not ended`);
     }
     const s = loaded.converted.schedule;
-    this.#warn(t, loaded.converted);
+    this.#warnings(t, loaded);
     // The same rules R1 applies before it sends (apps/web features/oncall model.ts checkOverride), decided here with the full data.
     if (scheduleConfigProblems(s).length > 0) throw new ApiError('invalid_state', 'the schedule cannot be computed');
     if (finalTimeline(s, startsAt, endsAt).every((seg) => seg.userId === userId)) {
@@ -261,6 +279,7 @@ export class SchedulesController {
       createdBy: member.userId,
       swapId: null,
     });
+    refuseOutranked(loaded, row);
     const item = overrideItem(row);
     await ctx.audit.record({ objectType: 'schedule_override', objectId: row.id, after: item });
     this.#changed(ctx, t, loaded.rec.id);
@@ -272,8 +291,8 @@ export class SchedulesController {
     const t = tenantOf(ctx);
     const member = memberOf(ctx);
     const now = ctx.now.getTime();
-    const startsAt = Date.parse(ctx.body.starts_at);
-    const endsAt = Date.parse(ctx.body.ends_at);
+    const startsAt = instantOf(ctx.body.starts_at, 'body.starts_at');
+    const endsAt = instantOf(ctx.body.ends_at, 'body.ends_at');
     const toUserId = ctx.body.to_user_id;
     // core refuses a range over 731 days before it computes anything; the data is read for the asked range only up to that length
     // The recipient is checked by core: listed in a layer (unknown_user) and not away (recipient_unavailable; who left the company is).
@@ -281,7 +300,7 @@ export class SchedulesController {
     if ((await this.store.countPendingSwaps(t, loaded.rec.id, ctx.now)) >= MAX_PENDING_SWAPS) {
       throw new ApiError('limit_reached', `a schedule has at most ${MAX_PENDING_SWAPS} pending swap requests`);
     }
-    this.#warn(t, loaded.converted);
+    this.#warnings(t, loaded);
     const existing = (await this.store.pendingSwaps(t, loaded.rec.id, ctx.now, new Date(startsAt), new Date(endsAt))).map(coreSwapOf);
     const id = uuidv7(now);
     const result = createSwapRequest(loaded.converted.schedule, { id, fromUserId: member.userId, toUserId, startsAt, endsAt }, existing, now);
@@ -304,7 +323,7 @@ export class SchedulesController {
     const loaded = await this.#load(t, first.scheduleId, 'no_key_update', { from: first.startsAt.getTime(), to: first.endsAt.getTime() });
     const request = await this.store.findSwap(t, ctx.params.id, 'no_key_update');
     if (request === null) throw notFound('swap request');
-    this.#warn(t, loaded.converted);
+    this.#warnings(t, loaded);
     const result = acceptSwap(loaded.converted.schedule, coreSwapOf(request), member.userId, now);
     if (!result.ok) throw swapRefusal(result.error);
     const accepted = await this.store.acceptSwap(t, request.id, ctx.now);
@@ -319,6 +338,7 @@ export class SchedulesController {
       createdBy: member.userId,
       swapId: request.id,
     });
+    refuseOutranked(loaded, override);
     // Both people of the swap are told (core: the requester and the recipient).
     for (const note of result.notify) await this.store.insertOutbox(t, swapOutboxPayload(note));
     const answer = swapAnswer(accepted);
@@ -336,17 +356,23 @@ export class SchedulesController {
     if (rec === null) throw notFound('schedule');
     const members = await this.store.membersAmong(t, [...rec.layers.flatMap((l) => l.members), ...alsoMembers]);
     const to = Math.max(window.to, window.from + 1);
-    const overrides = await this.store.overridesIn(t, id, new Date(window.from), new Date(to), MAX_OVERRIDES);
-    return { rec, members, overrides, converted: coreScheduleOf(rec, overrides, departedOf(rec, members), { from: window.from, to }) };
+    const { rows: overrides, truncated } = capped(await this.store.overridesIn(t, id, new Date(window.from), new Date(to), MAX_OVERRIDES + 1), MAX_OVERRIDES);
+    return { rec, members, overrides, truncated, converted: coreScheduleOf(rec, overrides, departedOf(rec, members), { from: window.from, to }) };
   }
 
-  /** The ignored_entries warning of core: logged (paths only, never values) and given to the caller. */
-  #warn(t: Tenant, converted: CoreScheduleOf) {
-    const warning = ignoredWarning(converted);
-    if (warning !== null) {
-      this.logger.warn('oncall.ignored_entries', { orgId: t.orgId, scheduleId: warning.schedule_id, paths: warning.paths });
+  /** The ignored_entries warning of core and the truncation of the overrides: logged (paths and counts, never values) and answered. */
+  #warnings(t: Tenant, loaded: Loaded): OnCallWarningAnswer[] {
+    const out: OnCallWarningAnswer[] = [];
+    const ignored = ignoredWarning(loaded.converted);
+    if (ignored !== null) {
+      this.logger.warn('oncall.ignored_entries', { orgId: t.orgId, scheduleId: ignored.schedule_id, paths: ignored.paths });
+      out.push(ignored);
     }
-    return warning;
+    if (loaded.truncated) {
+      this.logger.warn('oncall.overrides_truncated', { orgId: t.orgId, scheduleId: loaded.rec.id, limit: MAX_OVERRIDES });
+      out.push(truncatedWarning(loaded.rec.id, MAX_OVERRIDES));
+    }
+    return out;
   }
 
   /** `schedule.changed` for the realtime feed, sent only after the COMMIT of the request. */

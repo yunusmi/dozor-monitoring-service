@@ -26,8 +26,19 @@ when always comes from `@dozor/core/oncall`; this module reads and writes rows a
   (as the worker's escalation reads it); `GET .../vacations` lists them with `reason: left_company`.
 - Q-40: a new schedule, a new rotation order or an override that would put one person on both layers at once in the next 120 days is
   refused (409 invalid_state), as the web R1 checks it.
-- Overrides: newer wins (Q-44, `created_at` of the database). An override that changes nothing, one that has ended, one longer than 731
-  days or for a non-member is refused; at most 2000 overrides of a schedule that have not ended.
+- Overrides: newer wins (Q-44, `created_at` of the database; of two with the same instant the greater id, swaps included: the row id is
+  given to core as the worker gives it, read in the worker's order `created_at DESC, id`). An override that changes nothing, one that
+  has ended, one longer than 731 days or for a non-member is refused; at most 2000 overrides of a schedule that have not ended.
+- Q-44 under concurrency: `created_at` is the start of the transaction (`now()`), so a request that waited for the schedule lock can
+  store an override older than one committed meanwhile. After the insert (manual override and swap accept) the stored row is checked:
+  if it does not give the person the whole range, the request is refused with 409 `conflict` and rolls back; the client retries.
+  (`clock_timestamp()` in the database is T-275.)
+- Instants: every time of a request (override and swap ranges, timeline/overrides/vacations ranges, `start_at` of simulate) must lie in
+  1970..9999 UTC, the instants core computes; outside it is `validation_failed` at its field.
+- Truncation: at most 2000 overrides per schedule are read for a question (the newest). When there are more, the timeline and every
+  simulated step naming that schedule carry `overrides_truncated` (logged as `oncall.overrides_truncated`).
+- Restrictions are read from the database as the worker reads them (other keys of a stored element are not looked at); a request must
+  send exactly `{type, from, to}`.
 - Restrictions: the contract has one record per layer, stored as a list of `{type: 'critical_only', from, to}` (what the worker reads).
   A stored element of another shape is skipped by core and reported: `ignored_entries` is logged (`oncall.ignored_entries`, paths only)
   and returned in `warnings` of the timeline and the simulation.

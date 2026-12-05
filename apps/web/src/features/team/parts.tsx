@@ -10,6 +10,7 @@ import { useId, type FormEvent, type ReactNode } from 'react';
 import { isApiError, useSession } from '../../app/public';
 import { isKnownRole, type Denial } from './rules';
 import { messages, type TeamT } from './messages';
+import { retryAfterOf } from './retryAfter';
 import type { EnvScope } from './source';
 
 const ROLE_KEY = { owner: 'roleOwner', admin: 'roleAdmin', engineer: 'roleEngineer', viewer: 'roleViewer' } as const;
@@ -73,7 +74,13 @@ export function QueryState({ query, children }: { query: UseQueryResult<unknown>
   return <>{children}</>;
 }
 
+const WAIT_KEY = { seconds: 'waitSeconds', minutes: 'waitMinutes', hours: 'waitHours' } as const;
+
 export function actionErrorText(t: TeamT, error: unknown): string {
+  if (isApiError(error, 'rate_limited')) {
+    const wait = retryAfterOf(error);
+    return wait === null ? t('rateLimitedLater') : t('rateLimitedIn', { wait: t(WAIT_KEY[wait.unit], { count: wait.count }) });
+  }
   return isApiError(error, 'forbidden') ? t('actionForbidden') : t('actionFailed');
 }
 

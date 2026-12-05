@@ -40,7 +40,7 @@ deadline passed, so the sweep stops finding it. A round core cannot decide (`inv
 (or with the verdict `judgeRound` gave it): it takes no place in the window, later rounds go on, the sweep does not find it again. The
 round is marked `check_rounds.invalid` in the statement that stores its verdict, and the company admins are paged (outbox row, source
 `round_invalid`, T-220) once per run: only when the previous decided round of the check and environment is not marked. A valid round
-keeps the default mark and re-arms the page; a duplicate or stale round is never decided again and pages nothing.
+keeps the default mark and re-arms the page. In an archived environment or for a check outside its service (nobody can act there) no page goes and the round is not marked, so the check stays armed and the first invalid round after a restore pages; a duplicate or stale round is never decided again and pages nothing.
 
 ## Outbox payload (`kind = 'notify'`)
 

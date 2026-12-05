@@ -297,9 +297,11 @@ export class IncidentEngine {
         if (!inFuture(target.at, now)) await store.moveCursor(check.id, envId, cursor.lastRoundAt, target.at);
         // The page of the admins (T-220) goes once per run: when the previous decided round of the check was not invalid. It is written
         // after the verdict, in the same transaction (a conflict rolls it back; a duplicate round is stale and never gets here).
-        const turned = await store.storeInvalidVerdict(check.id, envId, target.at, judged?.status === 'judged' ? judged.verdict : 'blind');
-        // Nobody can act in an archived environment or on a check outside its service: the mark is stored, the page is not (as openings).
-        if (turned && openingRefusal(context.place) === null) {
+        // Nobody can act in an archived environment or on a check outside its service: no page and no mark (as openings), so the first
+        // invalid round after a restore pages.
+        const reachable = openingRefusal(context.place) === null;
+        const turned = await store.storeInvalidVerdict(check.id, envId, target.at, judged?.status === 'judged' ? judged.verdict : 'blind', reachable);
+        if (turned && reachable) {
           await store.notifyRoundInvalid(roundInvalidPayload({ checkId: check.id, envId, roundAt: target.at, field: fieldOf(decision.field) }));
           report.messages += 1;
         }

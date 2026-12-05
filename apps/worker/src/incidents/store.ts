@@ -617,16 +617,16 @@ export class IncidentStore {
   /**
    * storeVerdict for a round core could not judge (T-220): the verdict and the mark `invalid` in one statement, which also reads the mark
    * of the newest decided round before it (the primary key). True: the check was valid before (or is new), so the admins are paged now;
-   * false: it was invalid already, the page of the run was sent. A valid round keeps the default mark and re-arms the page.
+   * false: it was invalid already, the page of the run was sent. `mark` false (no page can go, nobody can act in the place) leaves the check armed. A valid round keeps the default mark and re-arms the page.
    */
-  async storeInvalidVerdict(checkId: string, envId: string, at: number, verdict: RoundVerdict): Promise<boolean> {
+  async storeInvalidVerdict(checkId: string, envId: string, at: number, verdict: RoundVerdict, mark = true): Promise<boolean> {
     const rows = await this.#query(
       `WITH prev AS (SELECT invalid FROM check_rounds WHERE org_id = $1 AND check_id = $2 AND env_id = $3 AND at < $4 AND verdict IS NOT NULL
                       ORDER BY at DESC LIMIT 1),
-            stored AS (UPDATE check_rounds SET verdict = $5, invalid = true
+            stored AS (UPDATE check_rounds SET verdict = $5, invalid = $6
                         WHERE org_id = $1 AND check_id = $2 AND env_id = $3 AND at = $4 AND verdict IS NULL RETURNING 1 AS stored)
        SELECT EXISTS (SELECT 1 FROM stored) AS stored, coalesce((SELECT invalid FROM prev), false) AS was_invalid`,
-      [this.#orgId, checkId, envId, date(at), verdict],
+      [this.#orgId, checkId, envId, date(at), verdict, mark],
     );
     if (rows[0]?.['stored'] !== true) throw new EngineConflict('verdict');
     return rows[0]['was_invalid'] !== true;

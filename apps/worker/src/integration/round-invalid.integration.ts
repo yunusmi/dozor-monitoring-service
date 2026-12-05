@@ -196,16 +196,26 @@ describe('round_invalid page', () => {
     }
   });
 
-  it('stores the mark but pages nobody in an archived environment', async () => {
+  it('pages nobody in an archived environment and leaves the check armed: the first invalid round after a restore pages', async () => {
     const c = await createCompany(app, 1, ['fra', 'hel']);
     await scheduleCheck(c);
     await q(c, 'UPDATE environments SET archived_at = now() WHERE id = $1', [c.envId]);
     const { checkId, round, invalidWriter } = scene(c);
+    const pages = async () => q(c, "SELECT 1 FROM outbox WHERE payload->>'source' = 'round_invalid'");
     await round(invalidWriter, 0, fail);
     await round(invalidWriter, 1, fail);
-    const marks = await q(c, 'SELECT invalid FROM check_rounds WHERE check_id = $1 ORDER BY at', [checkId]);
-    expect(marks).toEqual([{ invalid: true }, { invalid: true }]);
-    expect(await q(c, "SELECT 1 FROM outbox WHERE payload->>'source' = 'round_invalid'")).toHaveLength(0);
+    expect(await q(c, 'SELECT invalid FROM check_rounds WHERE check_id = $1 ORDER BY at', [checkId])).toEqual([{ invalid: false }, { invalid: false }]);
+    expect(await pages()).toHaveLength(0);
+    await q(c, 'UPDATE environments SET archived_at = NULL WHERE id = $1', [c.envId]);
+    await round(invalidWriter, 2, fail);
+    await round(invalidWriter, 3, fail);
+    expect(await pages()).toHaveLength(1);
+    expect(await q(c, 'SELECT invalid FROM check_rounds WHERE check_id = $1 ORDER BY at', [checkId])).toEqual([
+      { invalid: false },
+      { invalid: false },
+      { invalid: true },
+      { invalid: true },
+    ]);
   });
 });
 

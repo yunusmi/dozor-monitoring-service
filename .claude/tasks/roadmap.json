@@ -8690,7 +8690,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API clock skew cannot judge a live agent offline",
         "(moved to T-287) the panel learns about a sweep judgement without reload",

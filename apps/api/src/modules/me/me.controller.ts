@@ -2,12 +2,12 @@
 // of the account (app.user_id), every change writes account_audit_log in the same transaction.
 import type { ServerResponse } from 'node:http';
 import { Controller, Inject, Res } from '@nestjs/common';
-import { meGet, meMfaBackupCodes, meMfaDisable, meMfaEnable, meMfaSetup, mePairingCode, mePasswordChange, meSessionsList, meSessionsRevoke, meSessionsRevokeOthers, meUpdate } from '@dozor/contracts/me';
+import { meDevicesRegister, meGet, meMfaBackupCodes, meMfaDisable, meMfaEnable, meMfaSetup, mePairingCode, mePasswordChange, meSessionsList, meSessionsRevoke, meSessionsRevokeOthers, meUpdate } from '@dozor/contracts/me';
 import type { Keyring } from '@dozor/crypto/keyring';
 import type { PasswordHasher } from '@dozor/crypto/password';
 import { issueToken } from '@dozor/crypto/tokens';
 import { enrolTotp } from '@dozor/crypto/totp';
-import type { UserScope } from '@dozor/database/client';
+import { type UserScope, uuidv7 } from '@dozor/database/client';
 import { type ApiModels, ApiError, auditSnapshot, Ctx, KEYRING, type RequestContext, Route } from '../../app/index.ts';
 import { AttemptStore } from '../auth/attempts.ts';
 import { afterSuccess } from '../auth/http.ts';
@@ -25,6 +25,18 @@ function accountOf(ctx: RequestContext): { scope: UserScope<ApiModels>; sessionI
   if (ctx.account === null || principal.kind !== 'user') throw new ApiError('internal', 'an account route runs in the scope of the account');
   return { scope: ctx.account, sessionId: principal.sessionId, via: principal.via };
 }
+
+/**
+ * The token format per platform; the same rules as the worker push sender (apps/worker/src/notifier/push: apns.ts DEVICE_TOKEN,
+ * fcm.ts REGISTRATION_TOKEN), so a token that would only ever be "invalid" there is refused here.
+ */
+const PUSH_TOKEN: Readonly<Record<'ios' | 'android' | 'web', RegExp>> = {
+  ios: /^[0-9A-Fa-f]{16,200}$/,
+  android: /^[A-Za-z0-9_:\-.]{20,4096}$/,
+  web: /^[!-~]{1,4096}$/,
+};
+/** The sender reads at most 20 devices of a member; older rows beyond this are dropped on a new registration. */
+const DEVICES_KEPT = 20;
 
 const USER_FIELDS = ['id', 'email', 'name', 'locale', 'timezone', 'createdAt'] as const;
 
@@ -189,6 +201,47 @@ export class MeController {
     await models.BackupCode.destroy({ where: { userId }, transaction });
     await ctx.audit.record({ objectType: 'mfa', objectId: userId, after: { totp: 'disabled' } });
     return undefined;
+  }
+
+  // ---- push devices ----
+
+  /**
+   * Upsert by (user_id, push_token) in the scope of the account. Another person's row with the same token is out of reach of the
+   * scope (RLS `self`) and is never read or changed: it is a separate row of that person. The token is not echoed, audited or logged.
+   */
+  @Route(meDevicesRegister, { action: null })
+  async registerDevice(@Ctx() ctx: RequestContext<typeof meDevicesRegister>): Promise<unknown> {
+    const { scope } = accountOf(ctx);
+    const { userId } = scope;
+    const { platform, push_token: pushToken, critical_allowed: criticalAllowed } = ctx.body;
+    if (!PUSH_TOKEN[platform].test(pushToken)) throw new ApiError('validation_failed', `the push token is not valid for ${platform}`, { field: 'body.push_token' });
+    // The models of the API are the core ones, devices (ops) go by statements of the scope (sql-guard checked).
+    const [prior] = await scope.query('SELECT id, platform, critical_allowed FROM devices WHERE user_id = $1 AND push_token = $2 FOR UPDATE', [userId, pushToken]);
+    // The platform cannot be changed (no grant); the same token on two platforms is a client bug.
+    if (prior !== undefined && prior['platform'] !== platform) throw new ApiError('conflict', 'this push token is registered for another platform', { field: 'body.platform' });
+    const before = prior === undefined ? null : { platform: prior['platform'], critical_allowed: prior['critical_allowed'] };
+    const [saved] = await scope.query(
+      `INSERT INTO devices (user_id, id, platform, push_token, critical_allowed) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (user_id, push_token) DO UPDATE SET critical_allowed = EXCLUDED.critical_allowed, last_seen_at = $6
+       RETURNING id, platform, critical_allowed, last_seen_at`,
+      [userId, uuidv7(), platform, pushToken, criticalAllowed, ctx.now],
+    );
+    if (saved === undefined) throw new ApiError('internal', 'the device was not saved');
+    let dropped = 0;
+    if (prior === undefined) {
+      const old = await scope.query(
+        `DELETE FROM devices WHERE user_id = $1 AND id IN (SELECT id FROM devices WHERE user_id = $1 AND id <> $2 ORDER BY last_seen_at DESC, created_at DESC, id DESC OFFSET $3) RETURNING id`,
+        [userId, saved['id'], DEVICES_KEPT - 1],
+      );
+      dropped = old.length;
+    }
+    await ctx.audit.record({
+      objectType: 'device',
+      objectId: String(saved['id']),
+      before,
+      after: { platform, critical_allowed: criticalAllowed, ...(dropped > 0 ? { dropped_old: dropped } : {}) },
+    });
+    return { id: saved['id'], platform: saved['platform'], critical_allowed: saved['critical_allowed'], last_seen_at: new Date(saved['last_seen_at'] as string | Date).toISOString() };
   }
 
   // ---- pairing of the mobile app ----

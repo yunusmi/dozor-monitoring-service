@@ -212,7 +212,7 @@ export class ApiClient {
       // handler would write the old account's data into the new account's cache.
       if (epoch !== this.epoch) throw new AbortedError();
       if (!response.ok) {
-        const err = apiErrorFrom(response.status, parsed);
+        const err = apiErrorFrom(response.status, parsed, response.headers);
         if (response.status === 429) rateLimitWait.set(err, retryAfterMs(response.headers.get('retry-after')));
         if (response.status === 401 && err.code === 'unauthenticated' && options.skipUnauthenticatedHandler !== true) {
           this.fireUnauthenticated(epoch);
@@ -226,9 +226,9 @@ export class ApiClient {
         // (a parser may itself throw an ApiError, as the session bootstrap does).
         if (error instanceof ApiError) {
           if (!unsafe || error.mayHaveBeenApplied) throw error;
-          throw new ApiError({ code: error.code, status: error.status, message: error.message, field: error.field, rawCode: error.rawCode, mayHaveBeenApplied: true, cause: error });
+          throw new ApiError({ code: error.code, status: error.status, message: error.message, field: error.field, rawCode: error.rawCode, mayHaveBeenApplied: true, headers: error.headers, cause: error });
         }
-        throw new ApiError({ code: 'invalid_response', status: response.status, message: 'the answer did not match the contract', mayHaveBeenApplied: unsafe, cause: error });
+        throw new ApiError({ code: 'invalid_response', status: response.status, message: 'the answer did not match the contract', mayHaveBeenApplied: unsafe, headers: response.headers, cause: error });
       }
     } finally {
       clearTimeout(timer);
@@ -258,7 +258,7 @@ export class ApiClient {
       text = await readCapped(response, max);
     } catch (error) {
       if (error instanceof BodyTooLarge) {
-        throw new ApiError({ code: 'invalid_response', status: response.status, message: `the answer is larger than ${max} bytes`, mayHaveBeenApplied: unsafe });
+        throw new ApiError({ code: 'invalid_response', status: response.status, message: `the answer is larger than ${max} bytes`, mayHaveBeenApplied: unsafe, headers: response.headers });
       }
       throw this.classify(error, caller, own, timeoutMs, unsafe);
     }
@@ -267,7 +267,7 @@ export class ApiClient {
       return JSON.parse(text) as unknown;
     } catch {
       if (!response.ok) return undefined;
-      throw new ApiError({ code: 'invalid_response', status: response.status, message: 'response is not JSON', mayHaveBeenApplied: unsafe });
+      throw new ApiError({ code: 'invalid_response', status: response.status, message: 'response is not JSON', mayHaveBeenApplied: unsafe, headers: response.headers });
     }
   }
 

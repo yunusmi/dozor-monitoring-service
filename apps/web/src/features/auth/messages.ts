@@ -36,6 +36,7 @@ export const messages = defineMessages('auth', {
     loginKicker: 'Вход',
     loginHeading: 'С возвращением',
     emailLabel: 'Почта',
+    rememberLabel: 'Запомнить на 30 дней',
     forgotPasswordLink: 'Забыли пароль?',
     signInBtn: 'Войти',
     loginMfaHint: 'Если включена 2FA, следом попросим код из приложения.',
@@ -188,6 +189,12 @@ export const messages = defineMessages('auth', {
 
     errInvalidCredentials: 'Неверная почта или пароль.',
     errInvalidCode: 'Неверный код. Проверьте цифры и попробуйте снова.',
+    mfaAttemptsLeft: {
+      one: 'Осталась {count} попытка.',
+      few: 'Осталось {count} попытки.',
+      many: 'Осталось {count} попыток.',
+      other: 'Осталось {count} попытки.',
+    },
     errCodeExpired: 'Код истёк. Запросите новый или используйте повторную отправку.',
     errAccountLocked: 'Слишком много неудачных попыток. Доступ временно заблокирован на 15 минут.',
     errRateLimited: 'Слишком много запросов. Подождите немного и повторите.',
@@ -241,6 +248,7 @@ export const messages = defineMessages('auth', {
     loginKicker: 'Sign in',
     loginHeading: 'Welcome back',
     emailLabel: 'Email',
+    rememberLabel: 'Remember me for 30 days',
     forgotPasswordLink: 'Forgot password?',
     signInBtn: 'Sign in',
     loginMfaHint: 'If 2FA is enabled, we will ask for an authenticator code next.',
@@ -383,6 +391,10 @@ export const messages = defineMessages('auth', {
 
     errInvalidCredentials: 'Incorrect email or password.',
     errInvalidCode: 'Incorrect code. Check the digits and try again.',
+    mfaAttemptsLeft: {
+      one: '{count} try left.',
+      other: '{count} tries left.',
+    },
     errCodeExpired: 'The code has expired. Request a new one.',
     errAccountLocked: 'Too many failed attempts. Access is temporarily locked for 15 minutes.',
     errRateLimited: 'Too many requests. Please wait a moment and try again.',

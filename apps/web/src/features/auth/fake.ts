@@ -2,7 +2,8 @@ import { ApiError } from '../../app/public';
 // The one import outside app/public: the demo marker that the production build searches for (app/build/demo-guard.ts). The fake source
 // carries it, so a bundle that contains the fake always contains the marker and the build fails, instead of relying on tree-shaking.
 import { MARKER } from '../../app/demo/marker';
-import type { AuthSessionDevice, AuthSource, AuthUser, InvitePreview, MeProfile } from './source';
+import { ATTEMPTS_LEFT_HEADER } from './contract';
+import type { AuthSessionDevice, LoginPayload, AuthSource, AuthUser, InvitePreview, MeProfile } from './source';
 
 export interface FakeAuthOptions {
   readonly delayMs?: number;
@@ -13,6 +14,8 @@ export interface FakeAuthOptions {
   readonly validResetToken?: string;
   readonly validInviteToken?: string;
   readonly failWith?: () => Error | null;
+  /** The path the fake OAuth callback answers with (as the server's state would carry it); absent = no `next` in the answer. */
+  readonly oauthNext?: string;
 }
 
 const DEFAULT_USER: AuthUser = {
@@ -82,11 +85,20 @@ const SAMPLE_INVITE: InvitePreview = {
   expiresAt: '2026-12-09T14:00:00Z',
 };
 
+/** A wrong second factor as the real client reports it: the ApiError with the response headers (`x-dozor-attempts-left`). */
+export class FakeMfaRejected extends ApiError {
+  constructor(init: ConstructorParameters<typeof ApiError>[0], attemptsLeft: number | string) {
+    super({ ...init, headers: new Headers({ [ATTEMPTS_LEFT_HEADER]: String(attemptsLeft) }) });
+  }
+}
+
 export interface FakeAuthSource extends AuthSource {
   readonly state: {
     mfaRequired: boolean;
     mfaEnabled: boolean;
     mfaAttemptsLeft: number;
+    /** The bodies of the sign-in calls (the password included: a test double, never a real one). */
+    readonly logins: LoginPayload[];
     sessions: AuthSessionDevice[];
     readonly calls: string[];
   };
@@ -102,6 +114,7 @@ export function createFakeAuthSource(options: FakeAuthOptions = {}): FakeAuthSou
     mfaRequired: options.mfaRequired ?? false,
     mfaEnabled: options.mfaEnabled ?? false,
     mfaAttemptsLeft: 5,
+    logins: [],
     sessions: [...INITIAL_SESSIONS],
     calls: [],
   };
@@ -135,6 +148,7 @@ export function createFakeAuthSource(options: FakeAuthOptions = {}): FakeAuthSou
     },
     async login(payload, _key, signal) {
       state.calls.push(`login:${payload.email}`);
+      state.logins.push(payload);
       await pause(signal);
       if (state.mfaRequired) {
         return { kind: 'mfa', mfaTicket: 'fake-mfa-ticket' };
@@ -153,7 +167,8 @@ export function createFakeAuthSource(options: FakeAuthOptions = {}): FakeAuthSou
         if (state.mfaAttemptsLeft <= 0) {
           throw new ApiError({ code: 'account_locked', status: 423, message: 'account locked' });
         }
-        throw new ApiError({ code: 'invalid_code', status: 400, message: `invalid code (${state.mfaAttemptsLeft} attempts left)` });
+        // as the server does: the tries left travel in the response header, the body has no field for them
+        throw new FakeMfaRejected({ code: 'invalid_code', status: 400, message: 'invalid code' }, state.mfaAttemptsLeft);
       }
       state.mfaAttemptsLeft = 5;
       return DEFAULT_USER;
@@ -166,8 +181,9 @@ export function createFakeAuthSource(options: FakeAuthOptions = {}): FakeAuthSou
     async oauthCallback(provider, _payload, _key, signal) {
       state.calls.push(`oauth:${provider}`);
       await pause(signal);
-      if (state.mfaRequired) return { kind: 'mfa', mfaTicket: 'fake-mfa-ticket' };
-      return { kind: 'session', user: DEFAULT_USER };
+      const next = options.oauthNext === undefined ? {} : { next: options.oauthNext };
+      if (state.mfaRequired) return { kind: 'mfa', mfaTicket: 'fake-mfa-ticket', ...next };
+      return { kind: 'session', user: DEFAULT_USER, ...next };
     },
     async forgotPassword(email, _key, signal) {
       state.calls.push(`forgot:${email}`);
@@ -194,7 +210,7 @@ export function createFakeAuthSource(options: FakeAuthOptions = {}): FakeAuthSou
       if (token !== validInviteToken) {
         throw new ApiError({ code: 'token_invalid', status: 404, message: 'invite not found' });
       }
-      return { ...DEFAULT_USER, email: SAMPLE_INVITE.email, name: payload.name };
+      return { ...DEFAULT_USER, email: SAMPLE_INVITE.email, name: payload.name ?? null };
     },
     async getMe(signal): Promise<MeProfile> {
       state.calls.push('getMe');

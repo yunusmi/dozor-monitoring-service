@@ -8,13 +8,25 @@
 //
 // Messages are handled one after another, in order. What waits is bounded by count and by bytes: above PAUSE_BYTES the socket stops
 // reading (TCP pushes back on the agent) until the backlog is below RESUME_BYTES; above MAX_PENDING messages or MAX_PENDING_BYTES the
-// connection closes with 1013. A budget per minute (messages and bytes) bounds parsing and transactions over time. A connection without any frame for lostAfterMs (the agent beats every 15 s) is dropped; the agent is then judged offline
-// by its stored last_seen_at (store.markOffline) after the same time.
+// connection closes with 1013. The budget of the agent over time (budget.ts, kept per agent in the registry) bounds parsing and
+// transactions: an agent ahead of its rate is paused for the time its rate needs (250 ms to MAX_PAUSE_MS), so an agent replaying its
+// buffer after an outage is metered, never dropped (T-070 review 2 m1); only a debt of a whole burst closes with 1013. Above the
+// registry's global mark, a session pauses once its waiting frames reach the fair share (registry.fairShare, fixed: the low mark
+// divided by the connection cap) and reads again when its own queue has drained below half of it (T-218 review 2). A pause lasts
+// as long as the session's own store needs, and a quiet session (below the share) is never paused. The bytes of the process are
+// bounded as registry.ts says: pauseBytes + cap x (share + frame) + frame, about a quarter of the heap. A process holding
+// registry.maxConnections refuses the connection before the upgrade (gateway.ts, 503); start() ends one that raced past it with
+// terminate(), so the agent's first burst is never read. Every pause but those that wait
+// for the store is far below the agent's pong timeout (budget.ts AGENT_PONG_TIMEOUT_MS): a paused socket reads no ping.
+// A connection without any frame for lostAfterMs (the agent beats every 15 s) is dropped, paused or not; the agent is then judged
+// offline by its stored last_seen_at (store.markOffline) after the same time. last_seen_at is only ever the time of a real frame.
+import { CheckRunNow } from '@dozor/contracts/agent-protocol';
 import type { Logger } from '../../app/index.ts';
 import type { AgentParams } from './params.ts';
 import { decodeAgentMessage } from './protocol.ts';
-import { AGENT_CLOSE, type AgentRegistry, type LiveConnection } from './registry.ts';
-import type { AgentPrincipal, AgentStore, SeenOutcome, WriteOutcome } from './store.ts';
+import type { AgentBudget } from './budget.ts';
+import { AGENT_CLOSE, type AgentRegistry, type LiveConnection, type RunNowOutcome } from './registry.ts';
+import { type AgentPrincipal, type AgentStore, type BuiltSync, MAX_SYNC_BYTES, type SeenOutcome, type WriteOutcome } from './store.ts';
 
 /** The part of a ws WebSocket the session uses. */
 export interface AgentSocket {
@@ -42,10 +54,8 @@ export const PAUSE_BYTES = 8 * 1024 * 1024;
 export const RESUME_BYTES = 4 * 1024 * 1024;
 /** Bytes of waiting frames at which the connection is closed (1013): the agent did not respect the pause. */
 export const MAX_PENDING_BYTES = 16 * 1024 * 1024;
-/** Frames per minute: 20,000 results of the largest agent, its pings (one per 100 results) and heartbeats, with 20 % room. */
-export const MAX_PER_MINUTE = 25_000;
-/** Bytes per minute: the 20,000 results at 3 KiB on average, with room; a flood of 512 KiB frames hits this after 128 of them. */
-export const MAX_BYTES_PER_MINUTE = 64 * 1024 * 1024;
+/** run_now requests waiting on one connection at most; more are answered `busy` (the caller's endpoint limits its rate itself). */
+export const MAX_RUN_NOW_WAITING = 20;
 /** Heartbeats are written at most this often (the agent beats every 15 s). */
 const SEEN_EVERY_MS = 10_000;
 /** Dropped results are logged at most once per this interval, as counts. */
@@ -66,6 +76,11 @@ export interface SessionDeps {
   readonly onStatus?: (agent: AgentPrincipal, status: 'online' | 'offline', at: number) => void;
 }
 
+/** The id of a check of a built config.sync (its items passed the contract AgentCheck). */
+function idOf(check: unknown): string | null {
+  return typeof check === 'object' && check !== null && 'id' in check && typeof check.id === 'string' ? check.id.toLowerCase() : null;
+}
+
 function bytesOf(data: unknown): Buffer | null {
   if (Buffer.isBuffer(data)) return data;
   if (data instanceof ArrayBuffer) return Buffer.from(data);
@@ -75,13 +90,22 @@ function bytesOf(data: unknown): Buffer | null {
 
 export class AgentSession implements LiveConnection {
   private chain: Promise<void> = Promise.resolve();
+  /** Frames of the agent waiting (work of the server itself is not counted). */
   private pending = 0;
+  private runNowWaiting = 0;
   private pendingBytes = 0;
+  /** Reasons to stop reading: the own backlog, the budget over time, the process's backlog (globalPaused). */
+  private backlogPaused = false;
+  private budgetPaused = false;
+  private globalPaused = false;
+  /** Whether socket.pause() is in force. */
   private paused = false;
+  private budgetTimer: NodeJS.Timeout | null = null;
   private closed = false;
-  private windowStart = 0;
-  private windowCount = 0;
-  private windowBytes = 0;
+  private readonly budget: AgentBudget;
+  /** config.sync builds started, and the last one's result (run_now shares a build started after it was asked). */
+  private syncsStarted = 0;
+  private lastBuilt: { readonly seq: number; readonly result: BuiltSync | 'too_large' } | null = null;
   private readonly dropped = new Map<string, number>();
   private lastDropLog = 0;
   private lastFrame: number;
@@ -99,14 +123,27 @@ export class AgentSession implements LiveConnection {
     private readonly deps: SessionDeps,
   ) {
     this.lastFrame = deps.now();
+    this.budget = deps.registry.budgetOf(agent.agentId, this.lastFrame);
   }
 
   start(): void {
-    this.deps.registry.add(this.agent.agentId, this);
+    if (!this.deps.registry.add(this.agent.agentId, this)) {
+      // The process is full (registry.maxConnections), and the check of the upgrade was raced: nothing is read, stored or judged for
+      // this one. terminate(), not close(1013): the agent reads 1006 as any lost connection and retries after its backoff, and a
+      // close handshake would leave the socket reading the agent's first burst.
+      const now = this.deps.now();
+      const count = this.deps.registry.noteRefused(now);
+      if (count !== null) this.deps.logger.warn('agents.connections_refused', { count, max: this.deps.registry.maxConnections });
+      this.closed = true;
+      this.socket.terminate();
+      return;
+    }
     this.socket.on('message', (data, isBinary) => this.received(data, isBinary));
     this.socket.on('ping', (data) => this.pinged(data));
     this.socket.on('close', () => this.ended());
     this.armSilence();
+    // A process above its global mark accepts the connection but reads nothing of it until the backlog is down.
+    this.updatePause();
     this.enqueue(async () => {
       const at = this.deps.now();
       const state = await this.deps.store.connected(this.agent, this.ip, at);
@@ -117,16 +154,71 @@ export class AgentSession implements LiveConnection {
       this.lastSeenWrite = at;
       if (state.wasOffline) this.deps.onStatus?.(this.agent, 'online', at);
       await this.sync();
-    }, 0);
-    this.resync = setInterval(() => this.enqueue(() => this.sync(), 0), this.deps.params.resyncMs);
+    }, 0, false);
+    this.resync = setInterval(() => this.enqueue(async () => void (await this.sync()), 0, false), this.deps.params.resyncMs);
     this.resync.unref();
   }
 
   close(code: number, reason: string): void {
     if (this.closed) return;
     this.closed = true;
-    if (this.socket.readyState === OPEN) this.socket.close(code, reason);
-    else this.socket.terminate();
+    this.clearPauseTimers();
+    if (this.socket.readyState === OPEN) {
+      // m2: ws waits for the agent's close frame (30 s) and reads nothing of a paused socket: read again, so the code still reaches the
+      // agent and the agent's answer is read; frames after it are dropped by frame() (closed).
+      if (this.paused) {
+        this.paused = false;
+        this.socket.resume();
+      }
+      this.socket.close(code, reason);
+    } else {
+      this.socket.terminate();
+    }
+  }
+
+  pressureChanged(): void {
+    this.updatePause();
+  }
+
+  /**
+   * `check.run_now` of one check (commands.ts), in the order of the connection. The check must be in the config.sync of this agent as
+   * built now (the same statement, scope and contract checks as every sync): a new sync is sent first when it changed, so the agent
+   * knows the check it is asked to run. Requests waiting together share one build: a build started after a request was made is as
+   * fresh as one of its own.
+   */
+  async runNow(checkId: string): Promise<RunNowOutcome> {
+    const parsed = CheckRunNow.safeParse({ type: 'check.run_now', check_id: checkId });
+    if (!parsed.success) return 'not_assigned';
+    if (this.closed) return 'not_connected';
+    if (this.runNowWaiting >= MAX_RUN_NOW_WAITING) return 'busy';
+    this.runNowWaiting += 1;
+    const id = parsed.data.check_id.toLowerCase();
+    const askedAt = this.syncsStarted;
+    const box: { outcome: RunNowOutcome; failure: { readonly error: unknown } | null } = { outcome: 'not_connected', failure: null };
+    await this.queue(async () => {
+      try {
+        const shared = this.lastBuilt !== null && this.lastBuilt.seq > askedAt ? this.lastBuilt.result : null;
+        const built = shared ?? (await this.sync());
+        if (built === 'too_large') {
+          box.outcome = 'sync_too_large';
+          return;
+        }
+        if (built === 'gone' || this.closed || this.socket.readyState !== OPEN) return;
+        if (!built.message.checks.some((check) => idOf(check) === id)) {
+          box.outcome = 'not_assigned';
+          return;
+        }
+        this.socket.send(JSON.stringify({ type: 'check.run_now', check_id: id }));
+        box.outcome = 'sent';
+      } catch (error) {
+        // A failure of the caller's request: the connection and its acknowledgements are not concerned.
+        box.failure = { error };
+      } finally {
+        this.runNowWaiting -= 1;
+      }
+    }, 0, false);
+    if (box.failure !== null) throw box.failure.error;
+    return box.outcome;
   }
 
   /** Resolves when everything received so far has been handled (tests). */
@@ -140,6 +232,10 @@ export class AgentSession implements LiveConnection {
 
   private armSilence(): void {
     if (this.silence !== null) clearTimeout(this.silence);
+    this.silence = null;
+    // Counted also while paused: every pause but the own backlog's is far shorter than lostAfterMs, and a dead agent behind a paused
+    // socket must be dropped (and judged offline) as any other.
+    if (this.closed) return;
     this.silence = setTimeout(() => {
       this.deps.logger.warn('agents.connection_silent', { agentId: this.agent.agentId });
       this.socket.terminate();
@@ -156,36 +252,81 @@ export class AgentSession implements LiveConnection {
     return this.paused;
   }
 
-  /** Accounts one frame of `size` bytes; false when the connection was closed for it. */
+  /** The socket reads or not, by the three reasons. */
+  private updatePause(): void {
+    if (this.closed) return;
+    this.updateGlobal();
+    const want = this.backlogPaused || this.budgetPaused || this.globalPaused;
+    if (want === this.paused) return;
+    this.paused = want;
+    if (want) this.socket.pause();
+    else this.socket.resume();
+  }
+
+  /**
+   * The process's backlog (T-218 review 2): above the mark this session stops reading once its own waiting frames reach the fair
+   * share, and reads again once its own queue has drained below half of it (or the process is below its low mark). Tied to the own
+   * queue only: never a timer, so the process's backlog stays within the bound of registry.ts however long the overload lasts.
+   */
+  private updateGlobal(): void {
+    const registry = this.deps.registry;
+    if (!registry.overloaded) {
+      this.globalPaused = false;
+      return;
+    }
+    const share = registry.fairShare;
+    if (this.globalPaused) this.globalPaused = this.pendingBytes >= share / 2;
+    else this.globalPaused = this.pendingBytes >= share;
+  }
+
+  private clearPauseTimers(): void {
+    if (this.budgetTimer !== null) clearTimeout(this.budgetTimer);
+    this.budgetTimer = null;
+  }
+
+  /** Accounts one frame of `size` bytes; false when the connection was closed for it (or is closed). */
   private frame(size: number): boolean {
     if (this.closed) return false;
     const now = this.deps.now();
     this.lastFrame = now;
     this.armSilence();
-    if (now - this.windowStart >= 60_000) {
-      this.windowStart = now;
-      this.windowCount = 0;
-      this.windowBytes = 0;
-    }
-    this.windowCount += 1;
-    this.windowBytes += size;
-    const flooded = this.windowCount > MAX_PER_MINUTE || this.windowBytes > MAX_BYTES_PER_MINUTE;
+    const verdict = this.budget.take(size, now);
+    const flooded = verdict === 'hard';
     if (flooded || this.pending >= MAX_PENDING || this.pendingBytes + size > MAX_PENDING_BYTES) {
       this.deps.logger.warn('agents.too_many_messages', { agentId: this.agent.agentId, flooded });
       this.close(AGENT_CLOSE.tryLater, 'too many messages');
       return false;
     }
+    if (verdict > 0 && !this.budgetPaused) {
+      // Ahead of its rate (this frame is still handled): nothing more is read until the budget is back, MAX_PAUSE_MS at most.
+      this.budgetPaused = true;
+      this.budgetTimer = setTimeout(() => {
+        this.budgetTimer = null;
+        this.budgetPaused = false;
+        this.updatePause();
+      }, verdict);
+      this.budgetTimer.unref();
+      this.updatePause();
+    }
     return true;
   }
 
-  /** Queues `work`; `size` bytes of the frame it came from count as waiting until it is done. */
-  private enqueue(work: () => Promise<void>, size: number): void {
-    this.pending += 1;
+  /**
+   * Queues `work`; `size` bytes of the frame it came from count as waiting until it is done. `frame` false: work of the server itself
+   * (sync, run_now), never counted against the agent's MAX_PENDING.
+   */
+  private enqueue(work: () => Promise<void>, size: number, frame = true): void {
+    // The chain never rejects (its catch closes the connection), so nothing is lost by not waiting here.
+    void this.queue(work, size, frame);
+  }
+
+  /** enqueue() that resolves when `work` is done (never rejects). */
+  private queue(work: () => Promise<void>, size: number, frame = true): Promise<void> {
+    if (frame) this.pending += 1;
     this.pendingBytes += size;
-    if (!this.paused && this.pendingBytes > PAUSE_BYTES && !this.closed) {
-      this.paused = true;
-      this.socket.pause();
-    }
+    this.deps.registry.reserve(size);
+    if (!this.backlogPaused && this.pendingBytes > PAUSE_BYTES) this.backlogPaused = true;
+    this.updatePause();
     this.chain = this.chain
       .then(async () => {
         if (!this.closed) await work();
@@ -196,13 +337,13 @@ export class AgentSession implements LiveConnection {
         this.close(AGENT_CLOSE.serverError, 'server error');
       })
       .finally(() => {
-        this.pending -= 1;
+        if (frame) this.pending -= 1;
         this.pendingBytes -= size;
-        if (this.paused && this.pendingBytes < RESUME_BYTES) {
-          this.paused = false;
-          if (!this.closed) this.socket.resume();
-        }
+        this.deps.registry.release(size);
+        if (this.backlogPaused && this.pendingBytes < RESUME_BYTES) this.backlogPaused = false;
+        this.updatePause();
       });
+    return this.chain;
   }
 
   /** A result that was not stored (not assigned, out of time): counted, logged as counts at most once per interval. */
@@ -277,28 +418,36 @@ export class AgentSession implements LiveConnection {
     }, data.length);
   }
 
-  private async sync(): Promise<void> {
+  /** Builds config.sync and sends it when it changed; 'gone' when the agent was removed (closed 4401), 'too_large' when not sent. */
+  private async sync(): Promise<BuiltSync | 'gone' | 'too_large'> {
+    this.syncsStarted += 1;
+    const seq = this.syncsStarted;
     const built = await this.deps.store.configSync(this.agent);
     if (built === null) {
       this.close(AGENT_CLOSE.removed, 'removed');
-      return;
+      return 'gone';
     }
     if (built.skipped > 0) this.deps.logger.warn('agents.checks_skipped', { agentId: this.agent.agentId, count: built.skipped });
     const text = JSON.stringify(built.message);
-    if (text === this.lastSync) return;
-    if (Buffer.byteLength(text, 'utf8') > 16 * 1024 * 1024) {
-      // The agent would refuse it whole; it keeps its last configuration instead.
-      this.deps.logger.error('agents.sync_too_large', new RangeError('config.sync above 16 MiB'));
-      return;
+    if (text !== this.lastSync) {
+      if (Buffer.byteLength(text, 'utf8') > MAX_SYNC_BYTES) {
+        // The agent would refuse it whole; it keeps its last configuration instead (so nothing of this one may be asked of it).
+        this.deps.logger.error('agents.sync_too_large', new RangeError('config.sync above 16 MiB'));
+        this.lastBuilt = { seq, result: 'too_large' };
+        return 'too_large';
+      }
+      this.lastSync = text;
+      if (this.socket.readyState === OPEN) this.socket.send(text);
     }
-    this.lastSync = text;
-    if (this.socket.readyState === OPEN) this.socket.send(text);
+    this.lastBuilt = { seq, result: built };
+    return built;
   }
 
   private ended(): void {
     this.closed = true;
     if (this.silence !== null) clearTimeout(this.silence);
     if (this.resync !== null) clearInterval(this.resync);
+    this.clearPauseTimers();
     this.flushDropped(this.deps.now());
     this.deps.registry.remove(this.agent.agentId, this);
     // Judged offline once it has been silent longer than the threshold, by the stored last_seen_at (another connection keeps it fresh).

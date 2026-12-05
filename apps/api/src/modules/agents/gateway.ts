@@ -1,7 +1,7 @@
 // `wss://<region host>/agent` (API.md, contracts agent-protocol): the gateway of agents on the ws adapter of the API.
 //
 // - The token is checked BEFORE the upgrade (verifyClient): a missing or wrong token is answered 401 and no WebSocket is opened (the
-//   agent backs off on 401/403). The address limit of HTTP applies to every upgrade (429).
+//   agent backs off on 401/403). A full process (registry.maxConnections) answers 503 the same way. The address limit of HTTP applies to every upgrade (429).
 // - maxPayload 512 KiB: ws closes a connection with a larger frame (1009) before anything reads it. No compression.
 // - autoPong false: the pong is the acknowledgement of stored results (session.ts).
 // - The adapter of Nest reads every frame of a gateway's clients with JSON.parse (its default message parser), even for a gateway
@@ -37,7 +37,7 @@ export interface GatewayClient extends AgentSocket {
 }
 
 /** The adapter must not read frames of an agent (see the header): its 'message' registration is refused on this client only. */
-export function shieldFromAdapter(client: GatewayClient): void {
+export function shieldFromAdapter(client: Pick<GatewayClient, 'addEventListener'>): void {
   const original = client.addEventListener.bind(client);
   Object.defineProperty(client, 'addEventListener', {
     configurable: true,
@@ -82,6 +82,14 @@ export function defineAgentGateway(): Type<unknown> {
         return 503;
       }
       if (agent === null) return 401;
+      // A process that holds as many connections as it may (registry.maxConnections) opens no socket for one more: 503 before the
+      // upgrade, so nothing of the agent is read. The agent backs off on it as on any failed upgrade; one that has a connection here
+      // may replace it. session.start() checks again (the race between this answer and the upgrade).
+      if (this.registry.full(agent.agentId)) {
+        const count = this.registry.noteRefused(this.clock().getTime());
+        if (count !== null) this.logger.warn('agents.connections_refused', { count, max: this.registry.maxConnections });
+        return 503;
+      }
       if (this.limiters.caller.hit(`agent:${agent.agentId}`, this.clock().getTime()) !== null) return 429;
       principals.set(request, agent);
       return null;

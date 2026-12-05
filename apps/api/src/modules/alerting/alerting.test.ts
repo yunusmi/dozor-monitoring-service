@@ -1,0 +1,138 @@
+// Pure rules of the alerting module: routes, templates (normaliseTemplate), personal rules with the limits of Q-52, channel answers and
+// audit snapshots, the webhook test headers, and the Telegram webhook constants.
+import { verifyWebhook } from '@dozor/crypto/hmac';
+import { Secret } from '@dozor/crypto/redact';
+import { describe, expect, it } from 'vitest';
+import { ApiError } from '../../app/index.ts';
+import { splitUrl, testHeaders, TEST_ERRORS, webhookResult } from './channel-test.ts';
+import { channelAnswer, channelAudit, secretRefsOf, testPlace } from './channels.ts';
+import { normaliseTemplate, PERSONAL_LIMITS, requestedRoutes, routesAnswer, routesDiff, templateToStore, userRulesAnswer, userRulesToStore } from './documents.ts';
+import { TELEGRAM_ALLOWED_UPDATES, telegramWebhookPath } from './telegram.ts';
+
+const C1 = '0190a5b0-0000-7000-8000-000000000001';
+const C2 = '0190a5b0-0000-7000-8000-000000000002';
+
+function refusal(fn: () => unknown): { code: string; field: string | undefined } {
+  try {
+    fn();
+  } catch (error) {
+    if (error instanceof ApiError) return { code: error.code, field: error.field };
+    throw error;
+  }
+  throw new Error('not refused');
+}
+
+describe('routes', () => {
+  it('a repeated pair is refused with its index; ids are compared in lower case', () => {
+    expect(refusal(() => requestedRoutes([{ event: 'critical', channel_id: C1 }, { event: 'critical', channel_id: C1.toUpperCase() }]))).toEqual({ code: 'validation_failed', field: 'body.routes.1' });
+  });
+
+  it('only the difference is written; the answer is sorted', () => {
+    const stored = [{ event: 'warning', channelId: C1 }, { event: 'critical', channelId: C1 }];
+    const wanted = [{ event: 'critical', channelId: C1 }, { event: 'critical', channelId: C2 }];
+    expect(routesDiff(stored, wanted)).toEqual({ removed: [{ event: 'warning', channelId: C1 }], added: [{ event: 'critical', channelId: C2 }] });
+    expect(routesAnswer(wanted).routes.map((r) => r.channel_id)).toEqual([C1, C2]);
+  });
+});
+
+describe('templates', () => {
+  it('normaliseTemplate: CRLF and lone CR become LF (the cases of the worker, T-052)', () => {
+    expect(normaliseTemplate('a\r\nb\rc\nd')).toBe('a\nb\nc\nd');
+    expect(normaliseTemplate('\r\r\n')).toBe('\n\n');
+  });
+
+  it('stored normalised and only when core can render it; a webhook takes no template', () => {
+    expect(templateToStore('telegram', '{{env.name}}\r\nok')).toBe('{{env.name}}\nok');
+    expect(refusal(() => templateToStore('email', '{{nope}}'))).toEqual({ code: 'validation_failed', field: 'body.body' });
+    expect(refusal(() => templateToStore('webhook', 'x'))).toEqual({ code: 'validation_failed', field: 'params.channel' });
+  });
+});
+
+describe('personal rules (Q-52)', () => {
+  const rule = (steps: { channel: 'push' | 'telegram' | 'email'; delay_s: number }[], severity: 'warning' | 'critical' = 'critical') => ({ severity, steps, quiet_hours: null, only_on_shift: false });
+
+  it('the limits are those of the worker: 10 steps, 60 minutes', () => {
+    expect(PERSONAL_LIMITS).toEqual({ maxSteps: 10, maxDelayS: 3600 });
+  });
+
+  it('a delay over the limit is refused at its step; the limit itself passes', () => {
+    expect(refusal(() => userRulesToStore([rule([{ channel: 'push', delay_s: 0 }, { channel: 'email', delay_s: 3601 }])]))).toEqual({ code: 'validation_failed', field: 'body.rules.0.steps.1.delay_s' });
+    expect(userRulesToStore([rule([{ channel: 'email', delay_s: 3600 }])])).toHaveLength(1);
+  });
+
+  it('more than 10 steps, a repeated severity and an empty quiet window are refused', () => {
+    const eleven = Array.from({ length: 11 }, () => ({ channel: 'push' as const, delay_s: 0 }));
+    expect(refusal(() => userRulesToStore([rule(eleven)]))).toEqual({ code: 'validation_failed', field: 'body.rules.0.steps' });
+    expect(refusal(() => userRulesToStore([rule([{ channel: 'push', delay_s: 0 }]), rule([{ channel: 'push', delay_s: 0 }])]))).toEqual({ code: 'validation_failed', field: 'body.rules.1.severity' });
+    const quiet = { ...rule([{ channel: 'push', delay_s: 0 }]), quiet_hours: { from: '10:00', to: '10:00' } };
+    expect(refusal(() => userRulesToStore([quiet]))).toEqual({ code: 'validation_failed', field: 'body.rules.0.quiet_hours' });
+  });
+
+  it('stored as the worker reads it (delay_s, quiet hours with an optional zone) and answered critical first', () => {
+    const [stored] = userRulesToStore([{ ...rule([{ channel: 'push', delay_s: 5 }], 'warning'), quiet_hours: { from: '22:00', to: '07:00', timezone: 'Europe/Moscow' } }]);
+    expect(stored).toEqual({ severity: 'warning', steps: [{ channel: 'push', delay_s: 5 }], quietHours: { from: '22:00', to: '07:00', timezone: 'Europe/Moscow' }, onlyOnShift: false });
+    const answer = userRulesAnswer([
+      { severity: 'warning', steps: [{ channel: 'push', delay_s: 5 }], quietHours: null, onlyOnShift: true },
+      { severity: 'critical', steps: [{ channel: 'email', delay_s: 0 }], quietHours: { from: '22:00', to: '07:00' }, onlyOnShift: false },
+    ]);
+    expect(answer.rules.map((r) => (r as { severity: string }).severity)).toEqual(['critical', 'warning']);
+  });
+});
+
+describe('channels', () => {
+  const row = { id: C1, name: 'Hooks', type: 'webhook', enabled: true, createdAt: new Date(0), config: { url: 'https://hooks.example.com/T/B/token', hmac_secret: { secret: 'hook-key' } } };
+
+  it('the answer carries the config (references only); the audit snapshot carries neither the URL nor addresses', () => {
+    expect(channelAnswer(row)).toMatchObject({ id: C1, config: row.config, created_at: '1970-01-01T00:00:00.000Z' });
+    const audit = channelAudit(row);
+    expect(JSON.stringify(audit)).not.toContain('hooks.example.com');
+    expect(audit).toMatchObject({ secret_refs: { hmac_secret: 'hook-key' }, config_keys: ['hmac_secret', 'url'] });
+    expect(JSON.stringify(channelAudit({ ...row, type: 'email', config: { addresses: ['person@example.com'] } }))).not.toContain('person@');
+  });
+
+  it('references: hmac_secret and bot_token at the top level only', () => {
+    expect(secretRefsOf({ hmac_secret: { secret: 'a' }, bot_token: { secret: 'b' }, nested: { hmac_secret: { secret: 'c' } } }).map((r) => r.path)).toEqual([
+      'body.config.hmac_secret.secret',
+      'body.config.bot_token.secret',
+    ]);
+  });
+
+  it('a test uses the default value, else the first environment by id', () => {
+    expect(testPlace({ id: 'x', name: 'n', type: 'token', valueEnvIds: [C2, null] })).toBeNull();
+    expect(testPlace({ id: 'x', name: 'n', type: 'token', valueEnvIds: [C2, C1] })).toBe(C1);
+    expect(testPlace({ id: 'x', name: 'n', type: 'token', valueEnvIds: [] })).toBeUndefined();
+  });
+});
+
+describe('channel test', () => {
+  it('the headers of the worker scheme; the signature verifies over an empty body', () => {
+    const secret = new Secret('whsec-0123456789abcdef-long');
+    const now = 1_800_000_000_000;
+    const headers = testHeaders(secret, now, 'dozor-test-1');
+    expect(headers.map((h) => h.name)).toEqual(['X-Dozor-Event', 'X-Dozor-Delivery', 'X-Dozor-Signature']);
+    const signature = headers[2];
+    expect(signature?.secret).toBe(true);
+    const canonical = `dozor-webhook-v1
+${String(now / 1000)}
+dozor-test-1
+`;
+    expect(verifyWebhook({ header: signature?.value ?? '', canonical, secrets: [secret], nowSec: now / 1000, toleranceSec: 300 })).toBe(true);
+    expect(testHeaders(null, now, 'dozor-test-2').map((h) => h.name)).toEqual(['X-Dozor-Event', 'X-Dozor-Delivery']);
+  });
+
+  it('a URL is split for the checker; the outcome names a class, never the target', () => {
+    expect(splitUrl('https://h.example.com/a/b?x=1')).toEqual({ baseUrl: 'https://h.example.com', path: '/a/b?x=1' });
+    expect(splitUrl('not a url')).toBeNull();
+    expect(webhookResult('response', 204)).toEqual({ ok: true, error: null });
+    expect(webhookResult('response', 500)).toEqual({ ok: false, error: TEST_ERRORS.status });
+    expect(webhookResult('refused', null)).toEqual({ ok: false, error: TEST_ERRORS.refused });
+    expect(webhookResult('timeout', null)).toEqual({ ok: false, error: TEST_ERRORS.unreachable });
+  });
+});
+
+describe('telegram (T-053 interface)', () => {
+  it('the webhook path of a company bot and the updates it asks for', () => {
+    expect(telegramWebhookPath(C1.toUpperCase())).toBe(`/api/v1/telegram/webhook/${C1}`);
+    expect(TELEGRAM_ALLOWED_UPDATES).toEqual(['callback_query', 'message']);
+  });
+});

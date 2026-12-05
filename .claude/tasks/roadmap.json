@@ -8692,14 +8692,16 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "API clock skew cannot judge a live agent offline",
         "(moved to T-287) the panel learns about a sweep judgement without reload",
         "tests"
       ],
-      "evidence": [],
-      "review": "reviewer afaf46ccafc4093b3 round 1 CHANGES_REQUESTED: M1 incidents open on the DB clock but close on the process clock (stuck open after reconnect with the API clock behind); M2 re-judge heuristic compares DB and process time; m1 clock read before the lock; m2 seen/connected asymmetry on a future value; m3 stale comments; m4 tests",
+      "evidence": [
+        "merge 8c6a1a4; api unit 778/778, tsc only the known services/copy.ts(131) from main, eslint 0, agents integration 17/17 on dozor_t246/t246b (clock 1 h behind and ahead, lock-wait test), check-diff OK 7 files"
+      ],
+      "review": "reviewer afaf46ccafc4093b3: round 1 CHANGES_REQUESTED (incidents opened on the DB clock but closed on the process clock; re-judge mixed clocks), round 2 ACCEPT; minors in T-283 and T-287; the sweep realtime half moved to T-287",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

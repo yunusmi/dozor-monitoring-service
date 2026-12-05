@@ -239,6 +239,9 @@
 | T-324 | Terraform provider in Go (split from T-094; blocked by Q-119): resources from the OpenAPI x-dozor-terraform map, managed_by enforced by the API, GET /api/v1/openapi.json served | backend | T-094 | ⬜ TODO |  |  |
 | T-325 | OpenAPI minors (found during T-094 review): schema-fidelity test covers parameters and all responses, z.record body not dropped as empty, recursive-schema guard, regression test that subtrees differi… | backend | T-094 | ⬜ TODO |  |  |
 | T-326 | Notifier locale minors (found during T-264 review): Telegram buttons in the contact's language, English escalation_invalid wording, locale read folded into the push membership query and after cancelO… | backend | T-264 | ⬜ TODO |  |  |
+| T-327 | Wire the T-058 janitor into the worker (found during T-058): one instance runs Janitor with janitorDatabases, heartbeatRunsRetentionMs from Q-120 (interim 30 days), start and stop on shutdown | backend | T-058 | ⬜ TODO |  |  |
+| T-328 | Digest and shift reminders (split from T-058): digest at the company time and zone, shift reminder 24 h ahead, once per day/shift across two workers | backend | T-058, T-310 | ⬜ TODO |  |  |
+| T-329 | Retention grants (split from T-058): DELETE and narrow SELECT for dozor_system on sessions, refresh_tokens, password_reset_tokens, pairing_codes, email_codes; DELETE on deploys for dozor_app; audit s… | backend | T-058, T-220 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -291,7 +294,7 @@
 | T-055 | API incidents | backend | T-025, T-012, T-051, T-147, T-144 | ⚙️ CONFIGURED | merged main d2f6adc: api 678/678, lint 0, tsc only the known copy.ts error (T-200); incidents integration 15/15 on dozor_t055; check-diff OK 10 files; rest of the module in T-232..T-235, T-237, T-239… |  |
 | T-056 | WebSocket gateway | backend | T-151 | ⚙️ CONFIGURED | security round 2 ACCEPT (a208ea289d2633cc1); adapted to T-151 in 554ee91; merged 24a37b3; api 236/236, tc/lint clean after main merge; check-diff OK 14 files |  |
 | T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged; on main 28 web files, 628 tests, tsc clean, production build ok |  |
-| T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | 🟡 IN_PROGRESS |  |  |
+| T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | 🔍 IN_REVIEW |  |  |
 
 ## Phase 4 — On-call and settings
 
@@ -472,3 +475,5 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-117** Alerting channels (T-315): viewers and engineers of a company see the Telegram chat_id and the email addresses of notification channels in GET /channels. Webhook URLs are masked for them now (they are credentials). Should chat ids and addresses also be masked for callers without integrations.manage, or stay visible so the team knows where alerts go?
 - **Q-118** Imports (T-084, Q3) interim choices, each a parameter in apps/api/src/modules/imports: (1) target environment = the company production environment (mockup: Перенести в production), no env_id in the contract - add an optional env_id and a selection list for T-085? (2) imported checks run from fra+hel, confirmed by both; (3) Uptime Kuma: only http/port/dns monitors, paused/inverted/TLS-ignoring/key…
 - **Q-119** Terraform provider (T-094, Q2): a provider is written in Go with hashicorp/terraform-plugin-framework (new dependencies: Go toolchain + Go modules) and cannot be built or tested on this machine (no Go). OK to add it (terraform/ as a Go module, built and tested in CI or on your machine), or ship only the OpenAPI document now and the provider later?
+- **Q-120** Retention of heartbeat_runs (found during T-058): the spec gives no window. Interim: 30 days, the same as raw check results (Q-62), always keeping the newest signal of each event per check and open starts. Confirm or give the window.
+- **Q-121** Deletion rules not covered by Q-62/Q-65 (found during T-058): (1) company erase 7 days after deletion request - audit entries must stay, but some child tables cascade from orgs and others do not: keep audit rows with the org id, or move them to an archive? (2) account deletion - audit entries should carry a pseudonym, which needs an UPDATE path on audit_log: allowed? (3) archived environment afte…

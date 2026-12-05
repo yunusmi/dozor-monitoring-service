@@ -649,6 +649,16 @@
       "id": "Q-119",
       "status": "open",
       "text": "Terraform provider (T-094, Q2): a provider is written in Go with hashicorp/terraform-plugin-framework (new dependencies: Go toolchain + Go modules) and cannot be built or tested on this machine (no Go). OK to add it (terraform/ as a Go module, built and tested in CI or on your machine), or ship only the OpenAPI document now and the provider later?"
+    },
+    {
+      "id": "Q-120",
+      "status": "open",
+      "text": "Retention of heartbeat_runs (found during T-058): the spec gives no window. Interim: 30 days, the same as raw check results (Q-62), always keeping the newest signal of each event per check and open starts. Confirm or give the window."
+    },
+    {
+      "id": "Q-121",
+      "status": "open",
+      "text": "Deletion rules not covered by Q-62/Q-65 (found during T-058): (1) company erase 7 days after deletion request - audit entries must stay, but some child tables cascade from orgs and others do not: keep audit rows with the org id, or move them to an archive? (2) account deletion - audit entries should carry a pseudonym, which needs an UPDATE path on audit_log: allowed? (3) archived environment after 30 days: the 1h/1d aggregates can only be cleared by the owner role - a maintenance job, or leave them? (4) maintenance windows have no environment column - nothing to clear, or change the schema? (5) deleting the archived environment row would cascade-delete its incident history (incidents_env_fkey ON DELETE CASCADE) - keep the row forever, or keep incidents another way? Interim: the janitor never deletes environment rows, companies or accounts."
     }
   ],
   "tasks": [
@@ -2469,7 +2479,7 @@
       "owns": [
         "apps/worker/src/jobs/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "orphans closed after 7 days",
         "digest at configured time and timezone",
@@ -11257,6 +11267,98 @@
       "status": "TODO",
       "acceptance": [
         "each listed minor fixed with a test that fails without it"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-327",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Wire the T-058 janitor into the worker (found during T-058): one instance runs Janitor with janitorDatabases, heartbeatRunsRetentionMs from Q-120 (interim 30 days), start and stop on shutdown",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-058"
+      ],
+      "owns": [
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/worker.stop.test.ts",
+        "apps/worker/src/main.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the janitor runs on exactly one worker (or is safe on all, documented)",
+        "stop() awaited on shutdown within the stop budget",
+        "heartbeat window is an explicit setting with the Q-120 interim value"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-328",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Digest and shift reminders (split from T-058): digest at the company time and zone, shift reminder 24 h ahead, once per day/shift across two workers",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-058",
+        "T-310"
+      ],
+      "owns": [
+        "apps/worker/src/jobs/digest/**",
+        "apps/worker/src/notifier/digest/**",
+        "packages/database/migrations/0003-9*"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "digest settings from T-310 (GET/PUT /digest)",
+        "a notifier kind for digest and shift reminder",
+        "a dedup key (table or unique outbox key) so two workers send once",
+        "migration up/down/up",
+        "tests at the time boundary and across a DST change"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-329",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Retention grants (split from T-058): DELETE and narrow SELECT for dozor_system on sessions, refresh_tokens, password_reset_tokens, pairing_codes, email_codes; DELETE on deploys for dozor_app; audit source 'system' (Q-62 item 5); outbox pruning; janitor steps for them",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-058",
+        "T-220"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-6*",
+        "packages/database/src/models/core/access.ts",
+        "packages/database/src/models/ops/access.ts",
+        "apps/worker/src/jobs/janitor/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "migration up/down/up with catalog recorded",
+        "janitor deletes expired account tokens and archived-environment deploys at the boundary (tests)",
+        "the janitor writes audit rows with source system",
+        "delivered outbox rows older than the retention are pruned"
       ],
       "evidence": [],
       "review": null,

@@ -7310,7 +7310,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "apps/api/src/modules/checks/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reviewed endpoint table rows",
         "api uses the contract schemas",
@@ -7321,8 +7321,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T03:45:52.714Z"
     },
     {
       "id": "T-202",

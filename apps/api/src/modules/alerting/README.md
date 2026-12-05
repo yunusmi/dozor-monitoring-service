@@ -35,7 +35,14 @@ Every write locks the company row FOR NO KEY UPDATE first (store.ts), is audited
   sees the channel (once usage.ts counts it, below).
 - The audit log keeps id, name, type, enabled, the names of the referenced secrets and the keys of the config: no URL (it may carry a
   token), no chat id, no address.
-- The answer carries the whole config as the contract says, the webhook URL included (risk: a viewer reads it).
+- A webhook URL (Slack, Discord, Teams incoming webhooks) is a bearer credential. The answer keeps the contract shape, but `config.url`
+  is whole only for a caller who has `integrations.manage` (`can` of core RBAC on the member; a token or any non-member never does).
+  Everyone else (viewer, engineer) reads `scheme://host/…` (`maskedUrl`, channels.ts; user info, path, query and
+  fragment cut; anything that is not a URL shows `…`). Same rule in the list and in the answer of PATCH/POST (`channelAnswer(row, reveal)`);
+  the audit log never holds the URL. Other members of the config (chat id, addresses) are not masked (not asked; personal data, open).
+- A `bot_token` secret is refused on create and PATCH (`validation_failed`, field `body.config.bot_token.secret`) unless EVERY stored
+  value has the BotFather form (`BOT_TOKEN` of telegram.ts): otherwise setWebhook would fail silently after the commit.
+- The test of a webhook uses the deny list of the checks module (`DENY_CIDRS`, checks/probe.ts), not a copy.
 
 ### Test (INTERIM)
 

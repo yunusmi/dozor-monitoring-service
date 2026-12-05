@@ -427,6 +427,12 @@ describe('POST /checks/test', () => {
       const refused = await call('/checks/test', { method: 'POST', body });
       expect(refused.status).toBe(429);
       expect(refused.retryAfter).toBe(String(Math.ceil(TEST_PROBE_CAPS.timeoutMs / 1000)));
+      // What never probes is not held up by the caps: a heartbeat gets its answer, an agent location its own refusal.
+      const heartbeat = await call('/checks/test', { method: 'POST', body: { kind: 'heartbeat', config: { cron: '0 4 * * *', tz: 'UTC' }, env_id: a.envId } });
+      expect(heartbeat.status, JSON.stringify(heartbeat.body)).toBe(200);
+      expect(heartbeat.body).toMatchObject({ ok: true, assertions: [{ name: 'schedule', ok: true }] });
+      const agent = await call('/checks/test', { method: 'POST', body: { kind: 'tcp', config: { host: 'x.example.com', port: 1 }, env_id: a.envId, run_from: `agent:${randomUUID()}` } });
+      expect(agent.body.error?.code).toBe('invalid_state');
     } finally {
       lease.release();
     }

@@ -31,7 +31,6 @@ import type { DomainVerifier, VerifyOutcome, VerifyRequest } from './verifier.ts
 
 const USER_HEADER = 'x-test-user';
 
-
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
   readonly kind = 'session' as const;

@@ -456,8 +456,6 @@ export class ChecksController {
 
   private async runTestOf(ctx: RequestContext<typeof checksTestWithService>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    // A run the probe caps would refuse at the end of step 1 is refused now, before any secret is decrypted for it.
-    this.slots.check(TEST_PROBE_CAPS, tenant.orgId, callerOf(ctx.principal));
     const envIds = await companyEnvIds(tenant);
     const draft = ctx.body;
     const envId = draft.env_id.toLowerCase();
@@ -478,6 +476,9 @@ export class ChecksController {
     if (!runsFromTheCloud(draft.kind)) throw new ApiError('invalid_state', 'this kind of check cannot be tested from the cloud yet', { field: 'body.kind' });
     const timeoutMs = draft.timeout_ms ?? TEST_DEFAULT_TIMEOUT_MS;
     if (timeoutMs > TEST_MAX_TIMEOUT_MS) throw new ApiError('validation_failed', `a test runs at most ${String(TEST_MAX_TIMEOUT_MS)} ms`, { field: 'body.timeout_ms' });
+    // A run that will probe and that the probe caps would refuse at the end of step 1 is refused now, before any secret is read or
+    // decrypted for it. A heartbeat and the refusals above never probe and never wait for a slot.
+    this.slots.check(TEST_PROBE_CAPS, tenant.orgId, callerOf(ctx.principal));
 
     const config = checkAddresses(draft.kind, asJson(draft.config), 'cloud');
     let baseUrl: string | null = null;

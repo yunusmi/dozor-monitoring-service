@@ -204,7 +204,7 @@
 | T-289 | Mobile apps use the T-232 incident fields (found during T-232): iOS Core/Models/Incidents.swift, FakeDozorSource, Watch models, widgets bridge and Android IncidentModels/IncidentDomain decode escalat… | mobile | T-232 | 🟡 IN_PROGRESS |  |  |
 | T-290 | Endpoint-table fingerprint of optional bodies (found during the T-232 review): table-row.ts treats an optional request body as empty (escalate reads b-), so a later change to EscalateRequest is invis… | backend | T-232 | 🟡 IN_PROGRESS |  |  |
 | T-291 | Status page verify-domain looks up DNS outside the request transaction (found during the T-090 merge): status.controller.ts verifyDomain holds the page row and connection during verifier.verify; foll… | backend | T-090, T-202 | 🟡 IN_PROGRESS |  |  |
-| T-292 | Invite limits release unit test (found during the T-258 review): releasing a failed repeat letter from a company already counted for an address keeps that company's earlier cap slot | backend | T-258 | ⬜ TODO |  |  |
+| T-292 | Invite limits release unit test (found during the T-258 review): releasing a failed repeat letter from a company already counted for an address keeps that company's earlier cap slot | backend | T-258 | 🟡 IN_PROGRESS |  |  |
 | T-293 | Worker stop order follow-ups (found during the T-221 review): close() tells all producers to stop at once (settled together) so the 45 s STOP_HARD_LIMIT_MS budget holds, or the main.ts comment states… | backend | T-221 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation

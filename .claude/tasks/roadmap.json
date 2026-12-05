@@ -10057,7 +10057,7 @@
       "owns": [
         "apps/api/src/modules/orgs/orgs.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "unit test in orgs.test.ts pins that release of a repeat reservation keeps the earlier slot",
         "orgs unit green"
@@ -10066,8 +10066,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T03:29:43.072Z"
     },
     {
       "id": "T-293",

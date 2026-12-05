@@ -39,7 +39,7 @@ const MINUTE = 60_000;
 export function sampleIncidents(now: number): IncidentDetailRecord[] {
   const at = (msAgo: number): string => new Date(now - msAgo).toISOString();
   const event = (n: number, msAgo: number, type: string, data: Record<string, string | number | boolean | null | string[]>, actor: string | null = null): IncidentEventRecord => ({ id: uuid(2000 + n), at: at(msAgo), type, actor_id: actor, data });
-  const base = { env_id: ENV, root_check_id: CHECK_A, root_service_id: null, last_notified_at: null, policy_id: null, ai_summary: null };
+  const base = { escalation_level: 0, manual: false, has_postmortem: false, env_id: ENV, root_check_id: CHECK_A, root_service_id: null, last_notified_at: null, policy_id: null, ai_summary: null };
   return [
     {
       ...base, id: uuid(1), number: 147, severity: 'critical', status: 'triggered', title: 'gateway: /push-api/health отвечает 503',
@@ -114,7 +114,7 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
   const strip = (row: IncidentDetailRecord): IncidentRecord => {
     const incident: IncidentRecord = {
       id: row.id, number: row.number, env_id: row.env_id, root_check_id: row.root_check_id, root_service_id: row.root_service_id, severity: row.severity, status: row.status,
-      title: row.title, started_at: row.started_at, acked_at: row.acked_at, acked_by: row.acked_by, resolved_at: row.resolved_at, escalated: row.escalated,
+      title: row.title, started_at: row.started_at, acked_at: row.acked_at, acked_by: row.acked_by, resolved_at: row.resolved_at, escalated: row.escalated, escalation_level: row.escalation_level, manual: row.manual, has_postmortem: row.has_postmortem,
       last_notified_at: row.last_notified_at, policy_id: row.policy_id, escalate_at: row.escalate_at, ai_summary: row.ai_summary,
     };
     return incident;
@@ -212,7 +212,7 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
       next += 1;
       const created: IncidentDetailRecord = {
         id: uuid(4000 + next), number: 150 + next, env_id: body.env_id, root_check_id: null, root_service_id: body.service_id, severity: body.severity, status: 'triggered',
-        title: body.title, started_at: new Date(clock()).toISOString(), acked_at: null, acked_by: null, resolved_at: null, escalated: false, last_notified_at: null,
+        title: body.title, started_at: new Date(clock()).toISOString(), acked_at: null, acked_by: null, resolved_at: null, escalated: false, escalation_level: 0, manual: true, has_postmortem: false, last_notified_at: null,
         policy_id: null, escalate_at: null, ai_summary: null, events: [{ id: uuid(5000 + next), at: new Date(clock()).toISOString(), type: 'opened', actor_id: actor, data: {} }], events_next_cursor: null, alerts: [],
       };
       rows = [created, ...rows];

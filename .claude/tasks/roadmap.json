@@ -10002,14 +10002,16 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "an optional body is fingerprinted by its inner schema",
         "the escalate row updated",
         "a test that changing an optional body changes the row"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; contracts 277 tests, typecheck 0, lint 0, check-diff OK 3 files; rows changed: incidents.escalate b- -> b?40a22c6d, auth.logout b- -> b?1b5cfd9a"
+      ],
+      "review": "independent reviewer ACCEPT (minor: a default value alone does not change the row; readonly/pipe not peeled)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -10060,13 +10062,15 @@
       "owns": [
         "apps/api/src/modules/orgs/orgs.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "unit test in orgs.test.ts pins that release of a repeat reservation keeps the earlier slot",
         "orgs unit green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; api orgs unit 54, eslint 0, check-diff OK 1 file"
+      ],
+      "review": "independent reviewer ACCEPT",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

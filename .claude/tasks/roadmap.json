@@ -7787,7 +7787,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each item tested",
         "deleting an agent resolves its offline incidents with a recovery or cancel event per core",

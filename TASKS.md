@@ -216,8 +216,8 @@
 | T-301 | Telegram contracts and callback MAC in crypto (found during T-053): move apps/api/src/modules/telegram/descriptors.ts to packages/contracts/src/telegram with reviewed endpoint rows; sign/verify of ca… | backend | T-053, T-201 | ⬜ TODO |  |  |
 | T-302 | Link a Telegram account (found during T-053): POST /api/v1/me/telegram/link returns a t.me/<bot>?start=<signed code> link (user id, expiry, MAC); the webhook handles /start <code> and upserts the ver… | backend | T-053 | ⬜ TODO |  |  |
 | T-303 | Web X8 Telegram banner on the real API (found during T-053): features/states NoticeBanner kind=channel fed from GET /api/v1/telegram/problems (queued, expires_in_min) | frontend | T-300 | ⬜ TODO |  |  |
-| T-304 | Wire the push channel (found during T-054): push in DELIVERY_CHANNELS, NotifierConfig.push from pushConfigFromEnv, worker senders() builds createPushChannel and closes it, logPushStart, notifierInfo.… | backend | T-054, T-212, T-298 | 🔍 IN_REVIEW |  |  |
-| T-305 | POST /me/devices (found during T-054): the meDevicesRegister contract has no route, so no device can register for push; upsert on (user_id, push_token) in the user scope, account_audit_log row, token… | backend | T-054 | 🔍 IN_REVIEW |  |  |
+| T-304 | Wire the push channel (found during T-054): push in DELIVERY_CHANNELS, NotifierConfig.push from pushConfigFromEnv, worker senders() builds createPushChannel and closes it, logPushStart, notifierInfo.… | backend | T-054, T-212, T-298 | ⚙️ CONFIGURED |  |  |
+| T-305 | POST /me/devices (found during T-054): the meDevicesRegister contract has no route, so no device can register for push; upsert on (user_id, push_token) in the user scope, account_audit_log row, token… | backend | T-054 | ⚙️ CONFIGURED |  |  |
 | T-306 | Worker minors from the T-212 and T-298 reviews: fan-out test for the step0 payload planBase branch; notificationsOf reports a dropped out-of-range at or planBase (unknownReason or a warning); stop() … | backend | T-212, T-298 | ⬜ TODO |  |  |
 | T-307 | Status verify-domain minors (found during the T-291 review): a domain row deleted between ensureDomainRow and the locked re-read answers 409 conflict instead of 500 FoundationError; the lock-wait int… | backend | T-291 | ⚙️ CONFIGURED |  |  |
 | T-308 | Invite page minors (found during the T-204 review): an old ?token= invite link shows an 'expired, ask for a new invitation' text like the reset page legacyQuery (new ru/en keys); remove the unused re… | frontend | T-204 | ⬜ TODO |  |  |
@@ -229,6 +229,7 @@
 | T-314 | Push token ownership: a token registered by a new user leaves the previous owner (found during T-103 review); DELETE /me/devices/{id} if Q-116(4) says unregister on sign-out | backend | T-305 | ⬜ TODO |  |  |
 | T-315 | Alerting channel secrets hygiene (found during T-061 review): webhook URLs masked for callers without channel manage rights, channel test reuses DENY_CIDRS, bot_token format checked on save | backend | T-061 | ⬜ TODO |  |  |
 | T-316 | Alerting minors (found during T-061 review) | backend | T-315 | ⬜ TODO |  |  |
+| T-317 | Apps refuse pages addressed to another account (found during T-103 round-2 review): check PushData recipient against the session owner on iOS and Android; iOS push minors | mobile | T-314, T-103, T-112 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -288,7 +289,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | ⚙️ CONFIGURED | merge f6f2d6a; api unit 778/778, tsc only the known services/copy.ts(131) from main, eslint 0, oncall integration 26/26 on dozor_t060/t060b, check-diff OK 13 files |  |
-| T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052 | 🔍 IN_REVIEW |  |  |
+| T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052 | ⚙️ CONFIGURED |  |  |
 | T-062 | Web on-call R1 and override dialog | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-063 | Web escalation policy R2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 3 ACCEPT (a2a684e1c07fbadab) at 5b42835; merged f0cb817; policies 38/38, lint/typecheck clean; qa-live widths/themes deferred to the final QA pass |  |
 | T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-024 | ⚙️ CONFIGURED | n |  |
@@ -339,7 +340,7 @@
 | T-100 | iOS foundation: project, tokens, API client, auth, M1 | mobile | T-024 | ⚙️ CONFIGURED | merged; never compiled (no Xcode here): acceptance 'builds on macOS' is PENDING the owner's first Mac build |  |
 | T-101 | iOS alert B1, incident B2, incidents M2, offline queue | mobile | T-100 | ⚙️ CONFIGURED | merged; never compiled (no Xcode here): the owner's Mac build and tests are PENDING |  |
 | T-102 | iOS services M3-M4, on-call B3, M6, profile M5 | mobile | T-100, T-101, T-024 | ⚙️ CONFIGURED | final review ACCEPT (af4580322a43f8cf8) of cc10117+9a58778; merged ccc2d5c; check-diff OK 22 files; not compiled (no Xcode): PENDING the owner's Mac build |  |
-| T-103 | iOS critical alerts, actions, Live Activity, M7-M9 | mobile | T-101, T-054 | 🟡 IN_PROGRESS |  |  |
+| T-103 | iOS critical alerts, actions, Live Activity, M7-M9 | mobile | T-101, T-054 | ⚙️ CONFIGURED |  |  |
 | T-104 | iOS widgets M10, watch M11, iPad M12 | mobile | T-101 | ⚙️ CONFIGURED | review round 2 ACCEPT (a1f85bcee152dee08, d0b56b7); check-diff OK; merged 4b90749; wiring in T-136; build on the owner's Mac (manualCheck) |  |
 
 ## Phase 9 — Android

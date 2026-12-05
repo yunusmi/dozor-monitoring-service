@@ -1,0 +1,30 @@
+# XcodeGen include (T-103): unit tests of push parsing, the action -> request mapping, the token fallback, the device
+# registration rules, the M7/M8 logic and the Live Activity logic. Hosted by the app (`@testable import Dozor`), like DozorTests.
+# Included from apps/ios/project.yml with relative paths ON (the default), so `path:` values below are relative to apps/ios/Notifications.
+# The app code itself (Notifications/Sources, Notifications/Resources) is compiled into the Dozor target by project.yml.
+targets:
+  DozorNotificationsTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Tests
+      - path: ../LiveActivity/Tests
+    dependencies:
+      - target: Dozor
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dozor.app.notifications-tests
+        GENERATE_INFOPLIST_FILE: YES
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Dozor.app/Dozor"
+
+schemes:
+  DozorNotifications:
+    build:
+      targets:
+        DozorNotificationsTests: [test]
+    test:
+      config: Debug
+      targets:
+        - DozorNotificationsTests

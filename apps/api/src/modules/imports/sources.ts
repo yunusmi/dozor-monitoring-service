@@ -3,7 +3,7 @@ import type { IMPORT_SOURCES } from '@dozor/contracts/imports';
 import { fetchText, type FetchSettings } from './fetch.ts';
 import { discoverGrafana } from './grafana.ts';
 import { discoverKuma } from './kuma.ts';
-import { FETCH_LIMITS, FILE_LIMITS } from './limits.ts';
+import { FETCH_LIMITS, FILE_LIMITS, MAX_PLANNED } from './limits.ts';
 import { FormatError, type Json, parseExport } from './json.ts';
 import type { Discovery } from './model.ts';
 import { discoverPagerDuty, fetchPagerDuty } from './pagerduty.ts';
@@ -25,6 +25,14 @@ export function discoverFile(source: Source, file: string): Discovery {
 
 /** The discovery of the documents of a source (one upload, or the answers of a URL import). */
 export function discoverDocuments(source: Source, docs: readonly Json[]): Discovery {
+  const discovery = discoverBySource(source, docs);
+  if (discovery.services.length + discovery.schedules.length + discovery.policies.length > MAX_PLANNED) {
+    throw new FormatError('too_many_objects', `the export would create more than ${String(MAX_PLANNED)} objects at once: import it in parts`);
+  }
+  return discovery;
+}
+
+function discoverBySource(source: Source, docs: readonly Json[]): Discovery {
   switch (source) {
     case 'uptime-kuma':
       return discoverKuma(only(docs));

@@ -35,6 +35,13 @@ export const FETCH_LIMITS: ParseLimits = Object.freeze({ ...FILE_LIMITS, maxChar
  */
 export const MAX_OBJECTS = 500;
 
+/**
+ * Objects one import may create at most (services, schedules, policies; a service brings its checks). Every one goes through the
+ * create handlers in the ONE transaction of the request, which the database ends after 30 s (scopeTimeoutMs of app/config.ts), so
+ * an export that would create more is refused as a whole and imported in parts. INTERIM value; a background job would lift it.
+ */
+export const MAX_PLANNED = 100;
+
 /** A PromQL expression longer than this is not read (skipped with a reason): the patterns run on bounded text only. */
 export const MAX_EXPRESSION_CHARS = 10_000;
 

@@ -1,7 +1,7 @@
 // The parsers of every source: what is found, what is planned, what is skipped and why; malformed, huge and edge exports.
 import { describe, expect, it } from 'vitest';
 import { FormatError } from './json.ts';
-import { MAX_OBJECTS } from './limits.ts';
+import { MAX_OBJECTS, MAX_PLANNED } from './limits.ts';
 import { cleanName, intervalOf, timeoutOf } from './model.ts';
 import { localParts } from './pagerduty.ts';
 import { probesOf } from './promql.ts';
@@ -136,6 +136,10 @@ describe('Uptime Kuma', () => {
     expect(problem('uptime-kuma', '[]')).toBe('wrong_source');
     expect(problem('uptime-kuma', JSON.stringify({ monitorList: Array.from({ length: MAX_OBJECTS }, () => ({ type: 'ping' })) }))).toBe('ok');
     expect(problem('uptime-kuma', JSON.stringify({ monitorList: Array.from({ length: MAX_OBJECTS + 1 }, () => ({ type: 'ping' })) }))).toBe('too_many_objects');
+    // what would be CREATED is bounded on its own (one transaction of the request)
+    const ports = (n: number) => JSON.stringify({ monitorList: Array.from({ length: n }, (_, i) => ({ name: `m${String(i)}`, type: 'port', hostname: 'h.example.com', port: 1, active: true })) });
+    expect(problem('uptime-kuma', ports(MAX_PLANNED))).toBe('ok');
+    expect(problem('uptime-kuma', ports(MAX_PLANNED + 1))).toBe('too_many_objects');
   });
 });
 

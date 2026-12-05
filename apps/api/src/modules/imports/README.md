@@ -1,0 +1,46 @@
+# Imports module (T-084)
+
+`POST /api/v1/imports/{grafana|uptime-kuma|prometheus|pagerduty}` (dry run) and `.../apply` (API.md line 79, Q3). Body `{url?, token?, file?}`:
+an uploaded export (`file`) or a running system (`url` + `token`). Admins and owners only (`imports.manage`, reach company).
+
+## How it works
+
+| Step | Where |
+|---|---|
+| bounded JSON reader of an export (length, depth, values, string length, number-like strings before `JSON.parse`; own data only, no prototype keys) | `json.ts`, `limits.ts` |
+| parsers: what is found, planned and skipped with a reason | `kuma.ts`, `prometheus.ts`, `grafana.ts` (+ `promql.ts`), `pagerduty.ts`, `sources.ts` |
+| URL fetch: https only, address checked by `guardedAddress` of the checks module (cloud policy, every DNS answer, no second resolution), no redirects, byte limit, time-out | `fetch.ts` |
+| creation through the create handlers of services, checks, schedules and policies (all their rules, limits and audit entries) | `engine.ts`, `oncall.ts`, `calls.ts` |
+| routes; URL imports in the three steps of `app/probe-steps.ts` (fetch outside any transaction) | `imports.controller.ts` |
+
+- One planned service with its checks (or one schedule, one policy) is one savepoint: created whole or skipped with the reason of the
+  owning module (a name taken, `limit_reached`, `domain_not_verified`, an address rule...). Other errors fail the request.
+- A dry run runs exactly the apply inside a savepoint that is always rolled back: the preview is what an apply would do now.
+- Apply reads the export again (a file is sent again, a URL is fetched again); nothing of a preview is trusted.
+- Re-applying the same export creates nothing new: services that exist by name are skipped. An `Idempotency-Key` replays the answer.
+- The token goes only into the header of the fetch; it is not stored, logged, audited or answered. The audit of an apply holds the
+  source, the host of the URL and counts, never names or values of the export.
+- Errors never quote the export: a refused file gets one of a fixed set of messages at `body.file`; a refused, unknown or silent
+  address is one answer (`target_blocked`, `body.url`).
+
+## Product decisions (parameters, owner may change them)
+
+| Decision | Where |
+|---|---|
+| Target environment: the production environment (Q3 mockup "Перенести в production"; the contract has no environment field) | `engine.ts targetEnvironment` |
+| Imported checks run from `fra` + `hel`, confirmed by both (as the onboarding's first checks) | `model.ts IMPORT_RUN_FROM` |
+| Intervals clamped to 30 s..1 day; time-outs into the interval; probe intervals from PromQL are 60 s; thresholds of rules are not taken over | `model.ts`, `promql.ts` |
+| Uptime Kuma: one monitor = one service + one check; http/port/dns only; paused, inverted, TLS-ignoring, keyword/JSON-query, header/body/credential, push, ping, group, database and other monitors skipped; notifications and proxies skipped | `kuma.ts` |
+| Prometheus/Grafana: only blackbox probes named by an exact `instance`/`target` matcher become checks (one service per origin, one HTTP check per path; an SSL rule rides on the HTTP check of its https host); everything else stays in the source; recording rules and scrape targets are counted in one skip entry each | `promql.ts`, `prometheus.ts`, `grafana.ts` |
+| PagerDuty: a service becomes a service of type `server` without address or check; only one-layer, unrestricted, whole-day schedules; policies with schedule and user targets, bound to services of the same export; people matched by e-mail to members, nobody invited | `pagerduty.ts`, `oncall.ts` |
+| Limits: 500 objects read and at most 100 objects created per import (one request transaction, ended by the database after 30 s), 1 MiB file (foundation), 4 MiB per fetched answer, 10 s per request, 25 s per fetch, PagerDuty 5 pages per list and 50 schedules; fetch slots 1 per caller and company, 4 per process | `limits.ts`, `pagerduty.ts` |
+| Fetch over https only | `fetch.ts FETCH_SCHEMES` |
+
+## Gaps
+
+- YAML is not read (no YAML parser is a dependency of the API): Prometheus rules must be sent as JSON (`unsupported` otherwise).
+- Uptime Kuma has no URL import (no HTTP API for monitors); Grafana URL import reads alert rules only (no dashboards).
+- Reasons of skips are English texts of the server, not i18n keys.
+- An imported schedule sends no realtime `schedule.changed` event (the on-call handlers are built without the publisher).
+- The create logic of checks is reached through `ChecksController.create` (and the other controllers); an exported create function
+  in each owning module would be a cleaner seam.

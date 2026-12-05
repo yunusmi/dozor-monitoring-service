@@ -7671,7 +7671,9 @@
         "apps/worker/src/notifier/core/payload.decision.test.ts",
         "apps/worker/src/escalation/escalator.ts",
         "apps/worker/src/agents/sweep.ts",
-        "apps/worker/src/escalation/README.md"
+        "apps/worker/src/escalation/README.md",
+        "apps/worker/src/escalation/escalator.test.ts",
+        "apps/worker/src/escalation/escalation.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -9676,12 +9678,14 @@
       "owns": [
         "apps/worker/src/incidents/engine.ts",
         "apps/worker/src/incidents/store.ts",
-        "apps/worker/src/integration/incidents.integration.ts"
+        "apps/worker/src/integration/incidents.integration.ts",
+        "apps/worker/src/incidents/pure.test.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "an opening that waited for an archive's company lock opens nothing in the archived environment",
-        "integration test with a side transaction"
+        "integration test with a side transaction",
+        "from T-212: engine.ts about() passes stamp {planBase: incident.planBase} to notificationsOf (lines ~359 and ~442) so engine notify rows carry at and planBase; pure.test.ts expectations updated; decide whether recoveryOf is stamped"
       ],
       "evidence": [],
       "review": null,

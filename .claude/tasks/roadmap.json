@@ -8530,7 +8530,7 @@
         "apps/worker/src/integration/worker.integration.ts",
         "apps/worker/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "sweep started with the scheduler",
         "close() stops it before the DB closes",
@@ -8540,8 +8540,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T03:50:23.623Z"
     },
     {
       "id": "T-242",

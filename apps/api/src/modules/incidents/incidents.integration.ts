@@ -574,6 +574,33 @@ describe('POST /incidents: a manual opening is an opening of the engine (T-233)'
     expect(Number(next.body['number'])).toBe(Number((await rowOf(engine))['number']) + 1);
   });
 
+  it('an environment archived while the opening waits for the company lock: 409 invalid_state, nothing written (review of T-233)', async () => {
+    const envId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Environment.create({ orgId, name: 'Race', key: `race-${Date.now()}`, oncallEnabled: false }, { transaction })).id);
+    const held = gate();
+    const locked = gate();
+    // The archive of an environment (environments.controller remove): the company row FOR NO KEY UPDATE first; archived_at is set
+    // only after the opening is already waiting for that row, then committed.
+    const archiving = db
+      .tenant(a.orgId, async ({ query }) => {
+        await query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [a.orgId]);
+        locked.open();
+        await held.wait;
+        await query('UPDATE environments SET archived_at = now() WHERE org_id = $1 AND id = $2', [a.orgId, envId]);
+        return 'archived';
+      })
+      .catch((error: unknown) => (error instanceof Error ? error.name : 'failed'));
+    await locked.wait;
+    const opening = create({ env_id: envId, service_id: null });
+    await waitForLockWait();
+    held.open();
+    // The archive must win: an opening that waits for the company row holds nothing the archive needs.
+    expect(await archiving).toBe('archived');
+    const answer = await opening;
+    expect([answer.status, answer.body.error?.code]).toEqual([409, 'invalid_state']);
+    expect(await q('SELECT id FROM incidents WHERE org_id = $1 AND env_id = $2', [a.orgId, envId])).toEqual([]);
+    expect((await q("SELECT payload FROM outbox WHERE kind = 'notify'")).filter((r) => (r['payload'] as Record<string, unknown>)['envId'] === envId)).toEqual([]);
+  });
+
   it('isolation: only an environment the caller may change, of the service, live; refusals write nothing', async () => {
     const count = async () => Number((await q('SELECT count(*)::int AS n FROM incidents WHERE org_id = $1', [a.orgId]))[0]?.['n']);
     const before = await count();

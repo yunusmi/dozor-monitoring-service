@@ -56,8 +56,10 @@ Not built here: `/snooze`, `/status-page`, `/postmortem/draft` (see "Not done").
   IncidentNotifySchema; escalate_at = now + the wait after step 0. Kind `check` without root_check_id and opened_round_at (the
   table has no manual kind), no alert row, so no round closes it and it is never grouped into a dependency incident. It HAS a
   root_service_id, so it becomes a grouping root for alerts of the services that depend on its service, and it never closes on its
-  own: only a person's resolve ends it (listed under Q-107). The company row FOR NO KEY UPDATE is taken after the checks (environment
-  and service KEY SHARE, token SHARE), so a refused caller never makes the engine's openings wait. Refusals in the
+  own: only a person's resolve ends it (listed under Q-107). The company row FOR NO KEY UPDATE is taken FIRST, before every check: an
+  environment is archived under the same row (archived_at is a non-key update that KEY SHARE does not stop), so a check made before
+  the lock could open a paging incident in an environment archived meanwhile, which nobody could ack or resolve (integration test
+  "an environment archived while the opening waits"). The price: a refused caller also waits for the openings. Refusals in the
   order of POST /deploys: a service not seen 404, an environment outside a limited scope env_scope_denied, a missing environment
   validation_failed, an archived one invalid_state, an environment not of the service validation_failed, then core canChange /
   tokenCanChange (`incidents.create`, flow `create`). The title is audited by its length only.

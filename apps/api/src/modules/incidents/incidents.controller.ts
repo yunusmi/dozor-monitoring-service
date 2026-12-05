@@ -109,17 +109,18 @@ export class IncidentsController {
   async create(@Ctx() ctx: RequestContext<typeof incidentsCreate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const { orgId, query } = tenant;
+    // The company row FIRST, FOR NO KEY UPDATE: the number is max + 1 under it, as the engine takes it (DECISIONS 2026-12-05), and every
+    // check below reads after it. The archive of an environment takes the same row before it sets archived_at (a non-key update that the
+    // KEY SHARE of readNewPlace does not stop): checked before this lock, an environment archived meanwhile would get a paging incident
+    // nobody can ack or resolve (integration "an environment archived while the opening waits"). A refused caller waits for openings.
+    if (!(await serialiseOpenings(query, orgId))) throw new ApiError('not_found', 'no such company');
     const envIds = await companyEnvIds(tenant);
     assertScopeAlive(ctx, envIds);
     const envId = ctx.body.env_id.toLowerCase();
     const serviceId = ctx.body.service_id === null ? null : ctx.body.service_id.toLowerCase();
-    // The environment and the service KEY SHARE, the token and its creator SHARE: they stay as checked until COMMIT.
+    // The environment and the service KEY SHARE (the insert names the environment), the token and its creator SHARE.
     const place = await readNewPlace(query, orgId, envId, serviceId);
     const actorId = await assertMayCreate(ctx, place, envIds);
-    // Only then the company row FOR NO KEY UPDATE, so a refused caller never makes the openings of the engine wait; the number is
-    // max + 1 under it, as the engine takes it (DECISIONS 2026-12-05). No writer holds this lock and then wants one of the rows above
-    // in a mode KEY SHARE / SHARE refuses: environment and dependency writers take NO KEY UPDATE on them, deletions do not take it.
-    if (!(await serialiseOpenings(query, orgId))) throw new ApiError('not_found', 'no such company');
     const id = uuidv7();
     const opened = await openManual({
       query,

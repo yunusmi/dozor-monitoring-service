@@ -93,7 +93,7 @@ const ACME_DOMAIN = 'acme-corp.com';
 const ROUTE_NAMED: Readonly<Record<string, string>> = { 'subscribe.pages-corp.com': 'subscribe', 'subscription.pages-corp.com': 'subscription' };
 const PAGES = new Set(['acme', 'all-good', 'subscribe', 'subscription']);
 /** The server's read cache time in this suite (DOZOR_TEST_READ_TTL_MS), so a test can wait past it. */
-const TTL_MS = 2_000;
+const TTL_MS = 8_000;
 let names = 0;
 /** A name of page `acme` that no other test has used (the server's caches are per name). */
 const acmeHost = (): string => `n${String((names += 1))}-${String(Date.now())}.${ACME_DOMAIN}`;

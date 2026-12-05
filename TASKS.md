@@ -307,7 +307,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-090 | Status pages API, public API, badge, subscriptions, domain verification | backend | T-025, T-055, T-015, T-052 | ⚙️ CONFIGURED | merged fc60696; api unit 827/828 (modules.test 43 s load timeout, passes alone 3/3), tsc only the known copy.ts(131), eslint 0, status+public integration 12 passed, check-diff OK 21 files |  |
-| T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026, T-020 | 🟡 IN_PROGRESS |  |  |
+| T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026, T-020 | 🔍 IN_REVIEW |  |  |
 | T-092 | Web status page editor P1 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT; merged ea35815; main web: 906/906 tests, tsc 0, lint and build ok |  |
 | T-093 | Landing L1 and docs Q2 | frontend | T-026, T-020 | ⚙️ CONFIGURED | review R1-R3 fixed in 707d34c; merged c976e2a; check-diff OK 20 files; site tests 9/9 on main |  |
 | T-094 | Terraform provider and OpenAPI | implementer | T-032, T-055, T-060, T-061, T-080, T-090 | ⬜ TODO |  |  |
@@ -434,3 +434,5 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-109** Shift swaps (T-060 review): creating and accepting a swap needs schedules.manage (engineer of every environment). A viewer, or an engineer limited to some environments, can be in a rotation and be asked for a swap, but can never accept it, and cannot ask for one although the mobile M6 screen offers "обмен сменой". Should every person in a rotation be allowed to ask for and accept swaps of their o…
 - **Q-110** Invite preview (T-250, GET /invites/{token}, screen A5): (a) show the invited email in full or masked (a***@example.com)? Interim full, because A5 puts it into the read-only username field and checks the password against it, and whoever holds the link can accept anyway. (b) The A5 mockup shows "16 сервисов · 6 участников"; the preview leaves member and service counts out to keep the data minimal …
 - **Q-111** Agent connections per API process (T-266): to keep agent traffic under about a quarter of the heap, a process accepts at most heap / 8 MiB agent connections (256 for a 2 GiB heap, 512 for 4 GiB); agents above the cap are refused with HTTP 503 and retry with backoff, and an agent refused by every process is eventually judged offline (an agent-offline incident for the tenant). Size the fleet: how m…
+- **Q-112** Audit source of worker writes (T-177): the scope janitor in the worker writes audit rows with source api and actor_type system, because audit_log.source has no value for the worker. Add a worker or system source (migration), or keep api?
+- **Q-113** Secrets list and archived environments (T-177): interim ARCHIVED_VALUE_PLACES = hidden, so the secrets list does not show that a value exists in an archived environment. Should it show those places (read only) so a restore is predictable?

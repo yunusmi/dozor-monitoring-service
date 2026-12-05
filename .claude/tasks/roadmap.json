@@ -609,6 +609,16 @@
       "id": "Q-111",
       "status": "open",
       "text": "Agent connections per API process (T-266): to keep agent traffic under about a quarter of the heap, a process accepts at most heap / 8 MiB agent connections (256 for a 2 GiB heap, 512 for 4 GiB); agents above the cap are refused with HTTP 503 and retry with backoff, and an agent refused by every process is eventually judged offline (an agent-offline incident for the tenant). Size the fleet: how many agents per process and how many API processes, and should refusals page operators?"
+    },
+    {
+      "id": "Q-112",
+      "status": "open",
+      "text": "Audit source of worker writes (T-177): the scope janitor in the worker writes audit rows with source api and actor_type system, because audit_log.source has no value for the worker. Add a worker or system source (migration), or keep api?"
+    },
+    {
+      "id": "Q-113",
+      "status": "open",
+      "text": "Secrets list and archived environments (T-177): interim ARCHIVED_VALUE_PLACES = hidden, so the secrets list does not show that a value exists in an archived environment. Should it show those places (read only) so a restore is predictable?"
     }
   ],
   "tasks": [
@@ -3277,7 +3287,7 @@
         "apps/status/.env.example",
         "apps/status/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "server-rendered",
         "works without JS",

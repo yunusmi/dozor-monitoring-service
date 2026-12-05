@@ -39,6 +39,12 @@ export interface Notified {
   readonly envId: string;
   readonly severity: Severity;
   readonly events: readonly IncidentEventDraft[];
+  /**
+   * T-212: a writer that gives the plan base of the incident at the decision (core Incident.planBase) has its messages stamped with the
+   * decision instant (`at`, the instant of the "notified" event) and `planBase`. A writer that gives none (incidents/engine.ts until it
+   * is moved over) writes the payload as before and the fan-out falls back to the row's created_at and the stored plan base.
+   */
+  readonly stamp?: { readonly planBase: number };
 }
 
 /** The messages of one change. A reason this code does not know is sent to the current audience of the incident and reported. */
@@ -59,6 +65,8 @@ export function notificationsOf(change: Notified, unknownReason: (reason: string
       reason,
       audience: known ?? 'incident',
       ...(known === 'escalation' && typeof index === 'number' ? { index } : {}),
+      // A recovery message is not stamped (recoveryOf): it follows the routes, and the fan-out falls back to the row's created_at.
+      ...(change.stamp !== undefined && Number.isSafeInteger(event.at) && event.at >= 0 ? { at: event.at, planBase: change.stamp.planBase } : {}),
     });
   }
   return out;

@@ -29,6 +29,14 @@ export const IncidentNotifySchema = z.strictObject({
   reason: z.string().min(1).max(64),
   audience: z.enum(AUDIENCES),
   index: z.number().int().min(0).max(1_000_000).optional(),
+  /**
+   * T-212: the decision instant (epoch ms) that wrote the message: who is on call is resolved at it, not when the relay sends. Optional:
+   * a row written before T-212 has none and falls back to the outbox row's created_at. An old consumer rejects a payload that has it
+   * (strict schema), so readers are deployed first or all replicas together (escalation/README.md).
+   */
+  at: epochMs.optional(),
+  /** T-212: the plan base of the incident at the decision (core Incident.planBase, T-051); absent: the stored one is read. */
+  planBase: z.number().int().min(0).max(1_000_000).optional(),
 });
 export type IncidentNotify = z.infer<typeof IncidentNotifySchema>;
 

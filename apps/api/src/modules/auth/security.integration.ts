@@ -275,7 +275,7 @@ describe('refresh under load (T-231)', () => {
   // race of the rotation. The 503 has no Retry-After (only 429 has one) and does not consume the token.
   it('a refresh that finds no free connection answers 503 unavailable, keeps the token, and the same token works once there is room', async () => {
     const tight = createAppDatabase(
-      { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 1, acquireTimeoutMs: 200, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: 'dozor-api-it-t231' },
+      { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 1, acquireTimeoutMs: 1_500, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: 'dozor-api-it-t231' },
       defineCoreModels,
     );
     const small = await startAuthApi(tight);
@@ -284,7 +284,7 @@ describe('refresh under load (T-231)', () => {
       const login = await call(small, '/api/v1/auth/login', { method: 'POST', body: { email, password: PASSWORD }, client: 'ios', site: 'none' });
       const token = (login.body['tokens'] as { refresh_token: string }).refresh_token;
       const refresh = () => call(small, '/api/v1/auth/refresh', { method: 'POST', body: { refresh_token: token }, site: 'none' });
-      // The only connection of the pool is held, so the lookup of the refresh cannot get one within 200 ms.
+      // The only connection of the pool is held, so the lookup of the refresh cannot get one within the acquire time-out (1.5 s; long enough for the trailing work of the previous request to release the connection to the hold).
       const starved = await tight.user(userId, () => refresh());
       expect(starved.status).toBe(503);
       expect(starved.body.error?.code).toBe('unavailable');

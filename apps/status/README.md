@@ -1,0 +1,112 @@
+# apps/status: public status page (T-091)
+
+Astro 7 with `@astrojs/node` (standalone). Every page is rendered on the server from the public status API
+(`@dozor/contracts/public`, `apps/api/src/modules/public`). The page ships **no JavaScript**: forms and links only. The CSP has
+`default-src 'none'` and no script source, and a test checks that no `<script>` is shipped.
+Handoff screens: C1 (`Dozor - продукт.dc.html`), Q1 (`Dozor - платформа.dc.html`), EN5 (`Dozor - English.dc.html`), light theme
+(`Dozor - светлая тема.dc.html`).
+
+## Run
+
+```sh
+pnpm --filter @dozor/status dev             # astro dev
+pnpm --filter @dozor/status build           # dist/server/entry.mjs
+HOST=127.0.0.1 PORT=4321 STATUS_API_URL=http://localhost:3000 node dist/server/entry.mjs
+```
+
+## Routes
+
+| Path | What |
+|---|---|
+| `GET /<slug>` | C1: banners (open incidents with accent outline, running maintenance and "all operational" quiet), components with a 90-day bar, upcoming maintenance, past incidents, "Работает на Dozor". `Cache-Control: public, max-age=30`. |
+| `GET /<slug>/subscribe` | Q1 form (email + components), `?via=rss` shows the feed address, `?sent=1` shows "check your inbox". |
+| `POST /<slug>/subscribe` | Checks the form, calls `POST /public/v1/<slug>/subscribe` (double opt-in), then `303` to `?sent=1`; errors re-render the form. |
+| `GET /<slug>/subscription?confirm=<t>` / `?unsubscribe=<t>` | The links of the subscription mail: only a button (see below). |
+| `POST /<slug>/subscription` | The button: `action` + `token` in the body, then the API's `/subscriptions/confirm` or `/subscriptions/unsubscribe`. |
+| `GET /<slug>/feed.rss` | The API's RSS feed served through this app, so visitors never need the API's address. |
+| `/`, unknown paths | 404 page. |
+
+Language and theme live in the URL: `?lang=en` (Russian is the default), `?theme=light` (dark is the default). Every internal link and
+form keeps them (`src/lib/view-state.ts`). All strings are i18n keys (`src/i18n/ru.ts`, `src/i18n/en.ts`, EN5 tone).
+
+## GET never acts
+
+Mail scanners and link previews open the links of a mail with GET. So `GET /<slug>/subscription?...` **never calls the API**: it
+only shows a button. The button POSTs the token in the form body, and only that POST confirms or unsubscribes. The page sends
+`Cache-Control: no-store`, `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`. A broken link never reaches the API: no
+parameter, both parameters, an empty token, or a token longer than 300 characters. Tests: `src/app.test.ts`.
+
+## Settings (`.env.example`; no secrets)
+
+- `STATUS_API_URL` (PROVISIONAL, Q-24): origin of the API; default `http://localhost:3000`. Read at runtime from `process.env`, never
+  sent to the browser. A broken value is logged once when the server loads its middleware (`[status] configuration error: ...`),
+  then every page answers 503.
+- `STATUS_PUBLIC_URL` (PROVISIONAL, Q-24): public origin of this app, the same value the API uses for the mail links. Used for the
+  absolute RSS address on the subscribe page. If it is empty, the page prints a relative path. The request's own origin is never
+  printed: without `security.allowedDomains` Astro builds `Astro.url` from the server's address (localhost behind a proxy). Set it in
+  production.
+- `HOST`, `PORT`: the standalone server.
+- `DOZOR_TEST_READ_TTL_MS`: test hook. It is honoured only when `VITEST` is set, and can only shorten the read cache (1..30000 ms).
+  Production can never shorten the cache, the 404 time or the back-off.
+
+## API budget, caching and stale data
+
+Every visitor of every page reaches the API from this server's address. The API limits each address to 1200 requests a minute and
+16 at once (`apps/api/src/app/rate-limit.ts`), so **production must list this server in the API's `TRUSTED_PROXIES` (Q-24)**.
+Otherwise all visitors share one bucket, and the per-address subscribe limit too. Every read and write passes an address on as
+`X-Forwarded-For`, and the API reads it only from a trusted proxy. That address is the socket address Astro reports, not a header the
+visitor sent. **Behind a TLS proxy or a CDN, that socket address is the proxy's**, so the API still sees one address for all visitors.
+Then the proxy must pass the visitor's address through, and this server must take it from that proxy only (a trusted-proxy setting
+here, not done yet). Until then all visitors share one API budget.
+
+The read cache (`ReadCache` in `src/lib/api.ts`, per process):
+
+- A good answer is fresh for 30 s (the contract). An unknown page (404) is cached for 30 s too, in a bounded map of its own
+  (2000 entries), so made-up names can never push out a good answer or its stale fallback. The page reads the status first and the
+  components and incidents only when the page exists, so a made-up name costs one API read. The 404 page itself is `public, max-age=30` for the CDN.
+- Parallel misses of one path share one API request.
+- When a refresh fails (network, 5xx or 429), the last good answer is served for up to 10 minutes (`STALE_MS`), with the notice
+  "Данные могут запаздывать". The next attempt waits another 30 s. A 400 or 404 is never covered by stale data.
+- A page built from stale data, or with a part that failed (components or history), is `public, max-age=5`. A whole, fresh page is
+  `max-age=30`. An API failure with no snapshot gives 503 `no-store`.
+- Feeds have their own cache of 50 entries. A feed is cut off while it streams once it passes 2 MB.
+
+## Forms, origins and proxies
+
+- Astro refuses cross-site form POSTs (403; `security.checkOrigin`). It trusts `Sec-Fetch-Site`, which current browsers send. Only
+  when that header is missing does it compare `Origin` with `Astro.url`. Behind a TLS-terminating proxy that URL is the internal
+  `http://localhost...`, so an old browser without `Sec-Fetch-Site` (Safari before 16.4) gets a 403 on the forms. The fix is the
+  same as for custom domains, below.
+- When custom domains are added (T-294) with `security.allowedDomains`, Astro starts to read `X-Forwarded-Host` and
+  `X-Forwarded-Proto`. The proxy in front must **overwrite** these headers (and `X-Forwarded-For`), never pass on what the client
+  sent, and `allowedDomains` must list only our own hosts and the verified domains. Otherwise a visitor could choose the page's origin.
+
+## Interim choices (open, Q-108 unless noted)
+
+- Times are shown in UTC and labelled "UTC" (the API's days are UTC).
+- The banner title prefix is the overall page state ("Частичный сбой: …"): an incident has no severity of its own.
+- Maintenance days and banners are grey and quiet, not accent.
+- At most 20 past incidents are listed (`PAST_INCIDENTS_SHOWN`).
+- Uptime is cut, not rounded, to 2 decimals (99.999 shows as 99,99%).
+- Subscription channels: Email and RSS only, because the API answers 422 for Telegram and Webhook. The selected component ids are
+  always sent explicitly, because what `component_ids: []` means is undecided. If the component list cannot be loaded, the posted ids
+  that look like uuids (at most 100) are sent and the API checks them. If none were posted, the form answers 503. `[]` is sent only
+  for a page without components.
+- CSP `frame-ancestors 'none'`: the page cannot be embedded in an iframe.
+
+## Known gaps
+
+- **Custom domains (T-294)**: a request whose Host is a customer's domain is not routed yet. The public API has no lookup of a page by
+  its domain, so every page is served at `/<slug>` on any host.
+- **Page name (T-295)**: the public API publishes no page name, so the page shows its slug where C1 shows "Acme Status"
+  (`src/lib/page-name.ts`).
+- **Rate limits**: until this server is in the API's `TRUSTED_PROXIES` (Q-24), all visitors share one API bucket (see above).
+- **Old browsers behind a proxy**: form POSTs without `Sec-Fetch-Site` can get 403 until `allowedDomains` is set (T-294).
+- **Contract gaps**: the confirm, unsubscribe and RSS paths are not in `@dozor/contracts/public` yet (TODO-contract in apps/api).
+- Inter is not loaded (system fallback), as in apps/site.
+
+## Tests
+
+`pnpm --filter @dozor/status test`. `src/app.test.ts` builds the app with `astro.config.mjs` into `node_modules/.status-test-*`,
+starts the standalone server against a stub API and drives it with plain HTTP. It takes about 30 s. The unit tests cover the page
+model, the subscription flow, the read cache (stale, 404, coalescing, feed cap), settings and the i18n dictionaries.

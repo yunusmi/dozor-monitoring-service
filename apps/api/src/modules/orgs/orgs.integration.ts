@@ -42,7 +42,14 @@ class HeaderAuthenticator implements Authenticator {
 }
 
 const letters: InviteLetter[] = [];
-const capture = { deliver: (hook: CommitHook, letter: InviteLetter): void => hook.afterCommit(() => void letters.push(letter)) };
+/** `failDelivery` makes the handler throw after the letter was reserved: the request rolls back (T-258). */
+let failDelivery = false;
+const capture = {
+  deliver: (hook: CommitHook, letter: InviteLetter): void => {
+    if (failDelivery) throw new Error('delivery refused');
+    hook.afterCommit(() => void letters.push(letter));
+  },
+};
 const logs: string[] = [];
 
 /** The orgs module of `core` behind the stub authenticator. */
@@ -53,8 +60,8 @@ function withHeaderAuth(orgs: Type<unknown>): Type<unknown> {
 }
 
 const testCore = defineAuthCore({ settings: SETTINGS, mailer: { send: () => undefined } });
-/** Small enough to reach in a test: 6 letters a company a day, the real 60 s per address. */
-const TEST_LIMITS: InviteMailLimits = { cooldownMs: 60_000, dailyPerCompany: 6, windowMs: 24 * 3600 * 1000 };
+/** Small enough to reach in a test: 6 letters a company a day, 3 an address across companies, the real 60 s per address. */
+const TEST_LIMITS: InviteMailLimits = { cooldownMs: 60_000, dailyPerCompany: 6, dailyPerAddress: 3, windowMs: 24 * 3600 * 1000 };
 const CapturingOrgs = withHeaderAuth(defineOrgsModule(testCore, { delivery: capture, inviteLimits: TEST_LIMITS, previewEmail: 'full' }));
 /** The clock of the apps with the stub authenticator; `later` moves it past the cooldown of an address. */
 let offset = 0;
@@ -664,7 +671,6 @@ describe('invites', () => {
 
     const other = await team();
     const app = await sessionFor(person.userId, 'ios');
-    later(); // the cooldown of the address is across companies
     const byBearer = Invite.parse((await invite(other, other.admin, { email: person.email, role: 'engineer' })).body);
     expect((await acceptCall(tokenOf(byBearer.id).token.expose(), app)).status).toBe(200);
     expect(await roleOf(other.company, person.userId)).toBe('engineer');
@@ -818,6 +824,58 @@ describe('invites', () => {
     // The refused tries changed nothing: one invite, the resent one.
     const rows = await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.findAll({ where: { email: address }, transaction }));
     expect(rows.map((row) => row.id)).toEqual([created.id]);
+  });
+
+  it('invite mail limits (T-258): the cooldown is per company: company A neither blocks company B nor shows its invite in the 429', async () => {
+    const a = await team();
+    const b = await team();
+    const address = email();
+    expect((await invite(a, a.admin, { email: address, role: 'viewer' })).status).toBe(201);
+    const second = await invite(b, b.admin, { email: address, role: 'viewer' });
+    expect(second.status).toBe(201);
+    // Company A still waits for itself; the refusal has no hint of company B.
+    const refused = await invite(a, a.admin, { email: address, role: 'viewer' });
+    expect(errorOf(refused)).toMatchObject({ code: 'rate_limited' });
+    expect(JSON.stringify(refused.body)).toContain('just sent'); // the cooldown message, not the cap's
+  });
+
+  it('invite mail limits (T-258): a cap of distinct companies per address (TEST_LIMITS 3), 429 with Retry-After; another address is free', async () => {
+    const address = email();
+    for (let i = 0; i < TEST_LIMITS.dailyPerAddress; i += 1) {
+      const t = await team();
+      expect((await invite(t, t.admin, { email: address, role: 'viewer' })).status).toBe(201);
+    }
+    const last = await team();
+    const refused = await invite(last, last.admin, { email: address, role: 'viewer' });
+    expect(errorOf(refused)).toMatchObject({ code: 'rate_limited' });
+    expect((await invite(last, last.admin, { email: email(), role: 'viewer' })).status).toBe(201);
+  });
+
+  it('invite mail limits (T-258): a create or resend that fails and rolls back burns neither the cooldown nor the address cap; repeats of one company count once', async () => {
+    const t = await team();
+    const address = email();
+    failDelivery = true;
+    try {
+      expect((await invite(t, t.admin, { email: address, role: 'viewer' })).status).toBe(500);
+    } finally {
+      failDelivery = false;
+    }
+    const created = Invite.parse((await invite(t, t.admin, { email: address, role: 'viewer' })).body);
+    later();
+    failDelivery = true;
+    try {
+      expect((await call(`${t.org}/invites/${created.id}/resend`, t.admin, { method: 'POST', key: randomUUID() })).status).toBe(500);
+    } finally {
+      failDelivery = false;
+    }
+    expect((await call(`${t.org}/invites/${created.id}/resend`, t.admin, { method: 'POST', key: randomUUID() })).status).toBe(200);
+    // The failed tries left the cap alone and one company counts once: `t` (two letters) plus two more companies fill the cap of 3.
+    for (let i = 0; i < TEST_LIMITS.dailyPerAddress - 1; i += 1) {
+      const other = await team();
+      expect((await invite(other, other.admin, { email: address, role: 'viewer' })).status).toBe(201);
+    }
+    const over = await team();
+    expect(errorOf(await invite(over, over.admin, { email: address, role: 'viewer' }))).toMatchObject({ code: 'rate_limited' });
   });
 
   it('invite mail limits: the company budget of the day (TEST_LIMITS 6): the 6th letter goes, the 7th and a resend are 429', async () => {

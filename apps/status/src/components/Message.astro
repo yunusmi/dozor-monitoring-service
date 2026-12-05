@@ -1,0 +1,19 @@
+---
+// A short full-page message (not found, error, subscription result): title, text, and the slot for links or a form.
+interface Props {
+  title: string;
+  text: string;
+  /** A problem gets the accent outline; results and notices stay quiet. */
+  problem?: boolean;
+  /** Announce the message (a form result) to screen readers. */
+  live?: boolean;
+}
+
+const { title, text, problem = false, live = false } = Astro.props;
+---
+
+<div class:list={['dz-dialog', 'sp-card', problem && 'sp-card-problem']} role={live ? 'status' : undefined}>
+  <h1 class="dz-dialog-title">{title}</h1>
+  <p class="sp-card-text">{text}</p>
+  <slot />
+</div>

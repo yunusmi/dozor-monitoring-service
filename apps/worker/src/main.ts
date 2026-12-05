@@ -6,10 +6,19 @@ import { createLogger } from './logger.ts';
 import { checkRunner } from './runner/index.ts';
 import { startWorker } from './worker.ts';
 
-// The hard limit covers the whole stop: the scheduler's claim in progress (its scope timeout, 10 s), the grace of the runs (12 s) and
-// closing the connections. The deployment's termination grace period must be longer than the hard limit.
+// The hard limit covers the whole stop (worker.ts close()), worst case of each phase. The phases run one after another; inside the
+// first one every producer is told to stop at once (Promise.all), so only the longest of them counts, not their sum:
+//   producers  25 s  max of: the outbox relay's pass (database scope, notifier SCOPE_TIMEOUT_MS 20 s, then the publisher confirms, 5 s);
+//                    the scheduler's claim (scope 10 s + confirms 5 s); the sweeps and the escalation timer (shorter)
+//   consumers  12 s  the grace of runs and deliveries (STOP_GRACE_MS), both consumers at once; after it they are aborted
+//   closing    18 s  in order: runner.close() 6 s (threads terminated, its database ended, its Redis QUIT 1 s), the mailer 5 s (its close
+//                    timeout; its sends are aborted by then), the broker 2 s, the databases and Redis 5 s
+// 55 s in total (T-293: raised from 45 s, which left no room for runner.close(); the estimates of the closing phase are ceilings
+// of the timeouts in the code, not measurements). Past it the process exits anyway: nothing is lost (claims and takes lapse, the relay
+// claims again), at most a delivery is sent twice. The deployment's termination grace period must be longer than the hard limit
+// (for example 70 s).
 const STOP_GRACE_MS = 12_000;
-const STOP_HARD_LIMIT_MS = 28_000;
+const STOP_HARD_LIMIT_MS = 55_000;
 
 const logger = createLogger();
 

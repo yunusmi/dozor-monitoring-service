@@ -1,0 +1,24 @@
+---
+// Top of C1. An open incident: accent outline with glow (22px title, 14px neutral-300 body). Maintenance and "all operational" stay
+// quiet (no accent). The first banner is the page's summary, so it is a level-2 heading.
+import type { BannerView } from '../lib/page-model';
+
+interface Props {
+  banners: readonly BannerView[];
+}
+
+const { banners } = Astro.props;
+---
+
+<section class="sp-banners">
+  {
+    banners.map((banner) => (
+      <div class:list={['sp-banner', `sp-banner-${banner.kind}`, `sp-tone-${banner.tone}`]} data-state={banner.kind}>
+        {banner.kind === 'operational' && <span class="sp-dot" aria-hidden="true" />}
+        <h2 class="sp-banner-title">{banner.title}</h2>
+        {banner.body !== null && <p class="sp-banner-body">{banner.body}</p>}
+        {banner.meta !== null && <p class="sp-banner-meta">{banner.meta}</p>}
+      </div>
+    ))
+  }
+</section>

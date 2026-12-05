@@ -7345,7 +7345,8 @@
         "T-166"
       ],
       "owns": [
-        "apps/api/src/modules/services/**"
+        "apps/api/src/modules/services/**",
+        "apps/api/src/modules/imports/module.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

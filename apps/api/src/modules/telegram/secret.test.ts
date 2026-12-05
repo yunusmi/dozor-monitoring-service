@@ -6,7 +6,7 @@ import { TelegramSettingsError, telegramSettingsFromEnv } from './settings.ts';
 const MASTER = 'dz_tg_0123456789abcdefghijABCDEFGHIJ_-xyz';
 const CHANNEL = '01890000-0000-7000-8000-0000000000a1';
 
-function run(url: string, headers: Record<string, string | string[]>, master: string | null = MASTER) {
+function run(url: string, headers: Readonly<Record<string, string | readonly string[]>>, master: string | null = MASTER) {
   const out = { passed: false, status: 0, body: '' };
   const request = { url, headers } as unknown as IncomingMessage;
   const response = {

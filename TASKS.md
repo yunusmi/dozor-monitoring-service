@@ -206,7 +206,7 @@
 | T-291 | Status page verify-domain looks up DNS outside the request transaction (found during the T-090 merge): status.controller.ts verifyDomain holds the page row and connection during verifier.verify; foll… | backend | T-090, T-202 | ⚙️ CONFIGURED |  |  |
 | T-292 | Invite limits release unit test (found during the T-258 review): releasing a failed repeat letter from a company already counted for an address keeps that company's earlier cap slot | backend | T-258 | ⚙️ CONFIGURED | merged; api orgs unit 54, eslint 0, check-diff OK 1 file |  |
 | T-293 | Worker stop order follow-ups (found during the T-221 review): close() tells all producers to stop at once (settled together) so the 45 s STOP_HARD_LIMIT_MS budget holds, or the main.ts comment states… | backend | T-221 | ⚙️ CONFIGURED | merged; worker unit 443, tsc 0, eslint 0, integration worker+notifier-wiring 13, check-diff OK 4 files |  |
-| T-294 | Status page custom-domain routing (found during T-091): a public lookup from a verified custom domain to its page slug (for example GET /public/v1/domains/{host} -> {page}, only domain_verified_at se… | backend | T-090, T-091 | 🔍 IN_REVIEW |  |  |
+| T-294 | Status page custom-domain routing (found during T-091): a public lookup from a verified custom domain to its page slug (for example GET /public/v1/domains/{host} -> {page}, only domain_verified_at se… | backend | T-090, T-091 | 🟡 IN_PROGRESS |  |  |
 | T-295 | Public status answer carries the page name and display options (found during T-091): the /status answer of the public API gains the page name (later logo and options); apps/status shows it instead of… | backend | T-090, T-091 | ⬜ TODO |  |  |
 | T-296 | Maintenance and deploys readers skip archived environments (found during the T-177 review): apps/api/src/modules/maintenance/module.ts:28 and deploys/module.ts:51,127 treat an archived environment as… | backend | T-177 | ⬜ TODO |  |  |
 | T-297 | Web demo: a saved postmortem sets has_postmortem (found during T-288): postmortem useSource passes the incidents demo singleton to the postmortem fake; the postmortem sample incident (INC-143) exists… | frontend | T-288 | ⬜ TODO |  |  |
@@ -221,6 +221,7 @@
 | T-306 | Worker minors from the T-212 and T-298 reviews: fan-out test for the step0 payload planBase branch; notificationsOf reports a dropped out-of-range at or planBase (unknownReason or a warning); stop() … | backend | T-212, T-298 | ⬜ TODO |  |  |
 | T-307 | Status verify-domain minors (found during the T-291 review): a domain row deleted between ensureDomainRow and the locked re-read answers 409 conflict instead of 500 FoundationError; the lock-wait int… | backend | T-291 | ⚙️ CONFIGURED |  |  |
 | T-308 | Invite page minors (found during the T-204 review): an old ?token= invite link shows an 'expired, ask for a new invitation' text like the reset page legacyQuery (new ru/en keys); remove the unused re… | frontend | T-204 | ⬜ TODO |  |  |
+| T-309 | Status domain cache eviction (found during the T-294 review): the status controller's afterCommit calls DomainCache.evict for the old and new custom_domain when a page's domain is changed, verified o… | backend | T-294 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

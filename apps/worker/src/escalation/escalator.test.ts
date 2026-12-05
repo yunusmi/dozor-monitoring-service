@@ -120,7 +120,7 @@ describe('Escalator.fire (timer)', () => {
     expect(position(calls, 'UPDATE incidents')).toBeLessThan(position(calls, 'INSERT INTO outbox'));
     expect(position(calls, 'INSERT INTO incident_events')).toBeLessThan(position(calls, 'INSERT INTO outbox'));
     expect(outboxOf(calls)).toEqual([
-      { v: 1, source: 'incident', incidentId: INCIDENT, envId: expect.any(String) as unknown, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 1 },
+      { v: 1, source: 'incident', incidentId: INCIDENT, envId: expect.any(String) as unknown, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 1, at: T0 + 5 * MIN, planBase: 0 },
     ]);
   });
 

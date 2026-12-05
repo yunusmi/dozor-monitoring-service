@@ -584,6 +584,11 @@
       "id": "Q-106",
       "status": "open",
       "text": "On-call vacations (T-060): the spec says \"vacations from the calendar -> member skipped\", but there is no vacation data. Today a vacation means only \"a member listed in a layer who has left the company\". Which calendar is meant: dated vacation entries kept in Dozor per member (a new table and a profile/on-call screen), or an external calendar (iCal/Google/Outlook)? T-263 waits for this."
+    },
+    {
+      "id": "Q-107",
+      "status": "open",
+      "text": "Manual incident during a maintenance window that suppresses alerts (T-233): interim INTERIM_MANUAL_OPEN_PARAMS.whileMuted = notify (step 0 pages at once, later steps wait for the window to end). Alternative label follows the engine and BUSINESS_LOGIC 4.5, but nothing ever lifts the label of an incident without a check, so it stays silent until escalated by hand. Also confirm: a manual incident is stored as kind check without root_check_id/opened_round_at (no new kind, no migration), and bindings naming a check kind never bind it."
     }
   ],
   "tasks": [
@@ -8227,7 +8232,8 @@
         "additive contract change with reviewed endpoint-table rows",
         "the API passes expect_level to manualEscalate",
         "already_applied answers 200 with nothing sent",
-        "web and mobile fakes listed for follow-up"
+        "web and mobile fakes listed for follow-up",
+        "from T-233: Incident carries a manual flag (or kind) so the web can tell a manual incident apart"
       ],
       "evidence": [],
       "review": null,
@@ -8249,7 +8255,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "manual creation behaves like an engine opening (shared vectors with the worker)",
         "grouped incidents follow the spec on root resolve",
@@ -9122,6 +9128,34 @@
         "a recipient with users.locale=en gets English, others Russian",
         "tenant templates unchanged",
         "unit tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-265",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Core function for releasing an absorbed incident (found during T-233): export from packages/core/src/incidents the rule the API rebuilt in apps/api/src/modules/incidents/release.ts (decideRelease), and use it there",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-233"
+      ],
+      "owns": [
+        "packages/core/src/incidents/**",
+        "apps/api/src/modules/incidents/release.ts",
+        "apps/api/src/modules/incidents/release.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one definition used by the API",
+        "core vectors cover first_notice, muted stays absorbed, timer from own policy copy",
+        "api tests green"
       ],
       "evidence": [],
       "review": null,

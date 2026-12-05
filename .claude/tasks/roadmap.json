@@ -10121,7 +10121,7 @@
         "apps/worker/src/integration/notifier-wiring.integration.ts",
         "apps/worker/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "producers stopped concurrently or the budget comment is a correct sum",
         "test of a stalled producer not delaying the others' stop",
@@ -10133,8 +10133,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T04:18:23.256Z"
     },
     {
       "id": "T-294",

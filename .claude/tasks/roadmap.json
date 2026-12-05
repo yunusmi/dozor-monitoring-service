@@ -2308,7 +2308,7 @@
         "apps/worker/src/notifier/push/**",
         "apps/api/src/modules/push/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one-time token bound to incident and user",
         "no real sends in tests"
@@ -2451,7 +2451,8 @@
         "retention and deletion: expired sessions and tokens, companies after 7 days, accounts; the grants for them (Q-62)",
         "janitor: environments archived more than 30 days ago lose their check results, aggregates, per-environment secret values, deploys and maintenance windows (Q-65); audit entries stay",
         "check_rounds retention: rounds older than the results retention (or beyond max flap_m non-blind rounds per check/env) are deleted by the janitor (T-050 review I5)",
-        "heartbeat_runs retention: old runs pruned (dozor_app has DELETE), window per the spec or a parameter (found during T-074)"
+        "heartbeat_runs retention: old runs pruned (dozor_app has DELETE), window per the spec or a parameter (found during T-074)",
+        "from the T-177 review: deleting an archived environment row also strips its id from scopes (or runs only after the janitor cleaned them), so a row the janitor skipped under SKIP LOCKED leaves no dangling id"
       ],
       "evidence": [],
       "review": null,
@@ -2506,14 +2507,12 @@
       "deps": [
         "T-025",
         "T-014",
-        "T-052",
-        "T-053",
-        "T-054"
+        "T-052"
       ],
       "owns": [
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "threshold validation",
         "per-environment override",
@@ -2525,14 +2524,15 @@
         "alert rules PUT (rules.manage, environments reach): canChange over the union of env_ids before and after, all for a rule without env_ids (T-144 review)",
         "templates are saved through normaliseTemplate (apps/worker notifier core, T-052): CRLF/CR become LF on save",
         "from T-053: creating or testing a company-bot Telegram channel calls setWebhook with secret_token = webhookSecretFor(master, channelId) and the URL /api/v1/telegram/webhook/<channelId>",
-        "from the T-053 review (M3): setWebhook sends allowed_updates [callback_query, message]"
+        "from the T-053 review (M3): setWebhook sends allowed_updates [callback_query, message]",
+        "orchestrator 2026-12-05: started before T-053/T-054 merge; the Telegram setWebhook criteria are done after T-053 lands in main (the orchestrator merges main into the worktree); everything else does not wait"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T05:41:56.047Z"
     },
     {
       "id": "T-062",
@@ -7336,9 +7336,10 @@
         "apps/api/src/modules/checks/**",
         "apps/api/src/modules/domains/probe-steps.integration.ts",
         "packages/contracts/src/contract.test.ts",
-        "packages/contracts/src/actions.test.ts"
+        "packages/contracts/src/actions.test.ts",
+        "apps/web/src/features/heartbeat/heartbeat.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reviewed endpoint table rows",
         "api uses the contract schemas",
@@ -7348,7 +7349,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T03:45:52.714Z"
     },
@@ -7431,7 +7432,7 @@
         "apps/web/src/features/auth/InviteAcceptPage.tsx",
         "apps/web/src/features/auth/auth.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the invite token never appears in a query string, Referer or server log",
         "old ?token invite links handled like reset links (Q-88)",
@@ -7441,8 +7442,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T05:24:56.603Z"
     },
     {
       "id": "T-205",
@@ -7685,9 +7686,10 @@
         "apps/worker/src/escalation/README.md",
         "apps/worker/src/escalation/escalator.test.ts",
         "apps/worker/src/escalation/escalation.integration.ts",
-        "apps/worker/src/notifier/core/README.md"
+        "apps/worker/src/notifier/core/README.md",
+        "apps/worker/src/agents/sweep.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "near an on-call handoff the person paged is the one on call at the decision instant",
         "payload carries at and planBase",
@@ -7696,7 +7698,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T04:05:25.010Z"
     },
@@ -7777,7 +7779,7 @@
         "apps/worker/src/results/**",
         "apps/worker/src/jobs/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an agent result that fails opens an incident like a cloud result",
         "a pong still means durable (confirmed) storage",
@@ -7789,8 +7791,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T05:25:00.275Z"
     },
     {
       "id": "T-216",
@@ -8484,7 +8486,8 @@
         "the worker neither schedules checks nor opens incidents in an archived environment",
         "the T-177 janitor runs from worker.ts on the scheduler instance",
         "agent offline incidents (API markOffline and the worker sweep of T-216) are not opened in archived environments (found during T-216)",
-        "the agents API maps or prevents 23503 (agents_env_refs) when an update adds an archived environment (found during T-177)"
+        "the agents API maps or prevents 23503 (agents_env_refs) when an update adds an archived environment (found during T-177)",
+        "from the T-177 review: a member PATCH or invite create naming an archived environment answers 400 validation_failed on body.env_scope instead of the interim 409"
       ]
     },
     {
@@ -8638,7 +8641,7 @@
         "apps/web/src/app/router/pages.tsx",
         "apps/web/src/app/router/pages.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no company -> /onboarding",
         "a user with a company never lands there",
@@ -8648,8 +8651,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-05T05:24:57.622Z"
     },
     {
       "id": "T-244",
@@ -9669,7 +9672,8 @@
       "acceptance": [
         "the full worker integration suite passes in one slot in any file order",
         "each file cleans up or scopes to its own company",
-        "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)"
+        "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)",
+        "also under load (T-054 round 2): api src/modules/deploys/discovery.test.ts imports every module and hit its 60 s timeout (87 s alone); give module-importing tests a budget that holds under parallel runs, or share one import"
       ],
       "evidence": [],
       "review": null,
@@ -10086,7 +10090,7 @@
         "apps/api/src/modules/status/domain.ts",
         "apps/api/src/modules/status/module.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "no DNS look-up while a transaction or row lock is held",
         "cooldown and gate semantics unchanged",
@@ -10244,7 +10248,8 @@
       "acceptance": [
         "archived environments grant nothing in maintenance and deploys",
         "one RESTORE_MS in core",
-        "tests"
+        "tests",
+        "from the T-177 review: archive and restore write and compare archived_at on the database clock (now() in SQL), not ctx.now, so API/DB skew cannot strip scopes early"
       ],
       "evidence": [],
       "review": null,
@@ -10300,7 +10305,7 @@
         "apps/worker/src/schedule/scheduler.stop.test.ts",
         "apps/worker/src/worker.redis.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "stop during a multi-batch tick ends after the current batch (test)",
         "redis quit bounded (test)",
@@ -10563,6 +10568,33 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-307",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status verify-domain minors (found during the T-291 review): a domain row deleted between ensureDomainRow and the locked re-read answers 409 conflict instead of 500 FoundationError; the lock-wait integration test polls pg_stat_activity for a Lock wait instead of sleeping 500 ms",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-291"
+      ],
+      "owns": [
+        "apps/api/src/modules/status/status.controller.ts",
+        "apps/api/src/modules/status/status.integration.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "race answers 409 (test)",
+        "no fixed sleep in the lock test",
+        "api unit, lint, status integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T05:24:58.747Z"
     }
   ]
 }

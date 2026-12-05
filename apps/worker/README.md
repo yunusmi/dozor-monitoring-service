@@ -104,8 +104,8 @@ with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new varia
   then the run consumers and the delivery consumer together (one grace of 12 s for runs and deliveries, not two), then
   close the check runner (`runner.close()`: its threads and its database), the mailer, the broker and the databases. Every step runs
   even when an earlier one fails (each failure is logged under its own event, the first is thrown at the end as it is, also an
-  `undefined` rejection). Hard limit 55 s (`src/main.ts`: producers up to 25 s, the grace 12 s, closing up to 18 s); the termination
-  grace of the deployment must be longer (for example 70 s).
+  `undefined` rejection). Hard limit 60 s (`src/main.ts`: producers up to 25 s, the grace 12 s, closing up to 18 s: 55 s worst case plus 5 s of slack); the
+  termination grace of the deployment must be longer (for example 75 s). A stop during a multi-batch scheduler tick ends it after the batch in progress.
   Unacknowledged jobs and claims are delivered again, a row taken and not finished is claimed again when its take lapses. A start
   that fails stops what was started in the same order (the delivery consumer without grace) and closes the broker, the mailer, the
   runner and the databases, each in its own catch: one that fails does not skip the rest.

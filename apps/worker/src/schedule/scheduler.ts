@@ -105,6 +105,8 @@ export class Scheduler {
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<unknown> | null = null;
   #stopped = true;
+  /** Set by stop(): a tick in progress ends after its current step. Not `#stopped`, which is also true before start() (tick() is callable directly). */
+  #stopRequested = false;
 
   constructor(options: SchedulerOptions) {
     this.#db = options.db;
@@ -123,6 +125,7 @@ export class Scheduler {
   start(): void {
     if (!this.#stopped) return;
     this.#stopped = false;
+    this.#stopRequested = false;
     const loop = (): void => {
       if (this.#stopped) return;
       this.#running = this.tick()
@@ -150,6 +153,7 @@ export class Scheduler {
   /** Stops ticking and waits for the tick in progress (its transaction commits or rolls back). */
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#stopRequested = true;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
     await this.#running;
@@ -159,13 +163,15 @@ export class Scheduler {
   async tick(): Promise<TickReport> {
     let seeded = 0;
     const now = this.#now();
-    if (now - this.#lastSeedAt >= this.#seedEveryMs) {
+    if (!this.#stopRequested && now - this.#lastSeedAt >= this.#seedEveryMs) {
       seeded = await this.seed();
       this.#lastSeedAt = now;
     }
     let claimed = 0;
     let published = 0;
     for (let batch = 0; batch < this.#maxBatches; batch += 1) {
+      // A stop during a backlog pass ends it after the batch in progress (its transaction has committed), not after all of them.
+      if (this.#stopRequested) break;
       const result = await this.claimBatch();
       claimed += result.claimed;
       published += result.published;

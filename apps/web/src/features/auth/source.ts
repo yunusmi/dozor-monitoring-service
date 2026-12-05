@@ -5,8 +5,10 @@ import {
   CLIENT_MFA_ENABLE,
   CLIENT_MFA_REQUIRED,
   CLIENT_MFA_SETUP,
+  CLIENT_OAUTH_CALLBACK,
   CLIENT_SESSION,
   CLIENT_SESSIONS,
+  OAuthNext,
   type AcceptInvitePayload,
   type AuthProvider,
   type AuthSessionDevice,
@@ -59,42 +61,37 @@ export type {
  *    CLIENT DEFENCE: the client cannot see `state` (the redirect is made by the server), so before leaving it sets a sessionStorage
  *    marker `oauth_pending:<provider>` with a random nonce. The callback page exchanges the code automatically only when that marker is
  *    present, and clears it at once; without it the user is asked "Continue sign-in with <provider>?" and the exchange waits for a click.
+ *    `next` comes back in the answer of the callback (OAuthCallbackResponse); the client runs safeNextPath on it anyway and falls
+ *    back to the `?next=` of the callback address.
  *
  * 3. Invite preview before accepting (A5):
  *    GET /invites/{token}
- *    Response: 200 { org_name, email, role, env_scope, teams?, member_count?, service_count?, expires_at }
+ *    Response: 200 { org_name, email, role, env_scope, inviter_name (string|null), teams?, member_count?, service_count?, expires_at }
  *    (contracts/orgs only defines POST /invites/{token}/accept without a GET preview endpoint.)
  *
- * 4. "Remember for 30 days" on O1 sign-in:
- *    Mockup O1 has a "Запомнить на 30 дней" checkbox. LoginRequest in contracts/auth is strict({ email, password }) with no
- *    remember_me field, so the checkbox is NOT shown until the contract adds it (a switch that does nothing would be a lie).
+ * 4. Sign out current session (A6 / profile): POST /auth/logout -> 204 (contracts/auth authLogout).
  *
- * 5. Sign out current session (A6 / profile):
- *    POST /auth/logout -> 204 NoContent (contracts/auth currently has no logout endpoint).
- *
- * 6. Password reset (A2):
+ * 5. Password reset (A2):
  *    POST /auth/password/reset returns 204 NoContent (not SessionResponse), so after reset the UI prompts the user
  *    to sign in instead of silently creating a session.
- * 7. Attempts left on a wrong 2FA code: the contract has no field for it (only a message text, which is not data to parse), so the
- *    screen does not show "N attempts left". GAP for T-030: add `attempts_left` to the error body or the 400 of /auth/mfa.
- * 8. `next` after an OAuth sign-in: the server contract above keeps `next` in the server-side state, but this client reads `next`
- *    from the callback address (`/auth/oauth/{provider}/callback?...&next=`), as the login page and the guards use `?next=`.
- *    DISCREPANCY to settle in T-030: either the callback redirect re-adds a `next` the server has already checked with the safeNextPath
- *    rules, or the exchange answer returns it. The client runs safeNextPath on whatever it reads, either way.
- * 9. Backup codes are shown once, by the answer of POST /me/mfa/enable. If that answer is lost while the server applied it, 2FA is on and
+ * 6. Backup codes are shown once, by the answer of POST /me/mfa/enable. If that answer is lost while the server applied it, 2FA is on and
  *    the codes are gone, and the contract has no way to issue new ones. GAP for T-030: an endpoint to regenerate the backup codes.
  *    The security screen then says so (securityCodesLost).
  */
 
+/** `next`: the path the server kept for an OAuth callback (not yet checked here: the page runs safeNextPath on it). */
 export type LoginOutcome =
-  | { readonly kind: 'session'; readonly user: AuthUser }
-  | { readonly kind: 'mfa'; readonly mfaTicket: string };
+  | { readonly kind: 'session'; readonly user: AuthUser; readonly next?: string }
+  | { readonly kind: 'mfa'; readonly mfaTicket: string; readonly next?: string };
 
 export interface InvitePreview {
   readonly orgName: string;
   readonly email: string;
   readonly role: 'owner' | 'admin' | 'engineer' | 'viewer';
+  /** null = every environment; [] = limited to environments that no longer exist (archived); a list = those environments. */
   readonly envScope: readonly string[] | null;
+  /** The name of the person who invited; null when the server has none (the inviter was removed). */
+  readonly inviterName: string | null;
   readonly teams: readonly string[];
   readonly memberCount: number | null;
   readonly serviceCount: number | null;
@@ -131,6 +128,18 @@ function parseLoginOutcome(raw: unknown): LoginOutcome {
   return { kind: 'session', user: session.user };
 }
 
+/**
+ * The callback answer is the login answer plus an optional `next`. The server has already set the session cookie when it answers, so a
+ * `next` that does not fit the contract (longer than OAuthNext) is DROPPED, not a reason to fail the sign-in; every other field is
+ * still checked by parseLoginOutcome.
+ */
+function parseOAuthOutcome(raw: unknown): LoginOutcome {
+  const outcome = parseLoginOutcome(raw);
+  const next = CLIENT_OAUTH_CALLBACK.safeParse(raw);
+  const strict = next.success ? OAuthNext.safeParse(next.data.next) : null;
+  return strict?.success === true ? { ...outcome, next: strict.data } : outcome;
+}
+
 function parseSessionUser(raw: unknown): AuthUser {
   return CLIENT_SESSION.parse(raw).user;
 }
@@ -165,6 +174,7 @@ function parseInvitePreview(raw: unknown): InvitePreview {
     email: str(data['email'], 254),
     role,
     envScope: Array.isArray(scope) ? (scope as unknown[]).slice(0, 100).filter((e): e is string => typeof e === 'string') : null,
+    inviterName: typeof data['inviter_name'] === 'string' && data['inviter_name'].trim() !== '' ? data['inviter_name'].trim().slice(0, 120) : null,
     teams: Array.isArray(teams) ? (teams as unknown[]).slice(0, 20).filter((e): e is string => typeof e === 'string') : [],
     memberCount: count(data['member_count']),
     serviceCount: count(data['service_count']),
@@ -239,7 +249,7 @@ export function createHttpAuthSource(api: ReturnType<typeof useApi>, apiBase = '
         idempotencyKey,
         signal,
         skipUnauthenticatedHandler: true,
-        parse: parseLoginOutcome,
+        parse: parseOAuthOutcome,
       }),
     forgotPassword: (email, idempotencyKey, signal) =>
       api.request({

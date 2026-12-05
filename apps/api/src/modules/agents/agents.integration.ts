@@ -7,13 +7,15 @@ import { createRequire } from 'node:module';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { CreatedAgent } from '@dozor/contracts/agents';
 import { parseKeyring } from '@dozor/crypto/keyring';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
+import { AGENT_COMMANDS, type AgentCommands } from './commands.ts';
 import { defineAgentsModule } from './module.ts';
 import { INTERIM_AGENT_PARAMS } from './params.ts';
+import { roundOf } from './results.ts';
 import { AgentStore, type ResultEngine } from './store.ts';
 
 // The WebSocket client of the agent (apps/agent depends on ws; the API does not need it outside this test).
@@ -259,18 +261,113 @@ describe('the gateway', () => {
   });
 });
 
+/** The agent was last seen `ms` ago by the clock of the database (the only clock last_seen_at has). */
+async function silentFor(agent: { agentId: string; orgId: string }, ms: number): Promise<void> {
+  await db.tenant(agent.orgId, ({ query }) =>
+    query('UPDATE agents SET last_seen_at = statement_timestamp() - make_interval(secs => $3::double precision / 1000) WHERE org_id = $1 AND id = $2', [agent.orgId, agent.agentId, ms]),
+  );
+}
+
+/** last_seen_at as stored (epoch ms). */
+async function lastSeenOf(agent: { agentId: string; orgId: string }): Promise<number> {
+  const [row] = await db.tenant(agent.orgId, ({ query }) => query('SELECT last_seen_at FROM agents WHERE org_id = $1 AND id = $2', [agent.orgId, agent.agentId]));
+  const at = row?.['last_seen_at'];
+  if (!(at instanceof Date)) throw new RangeError('last_seen_at is not set');
+  return at.getTime();
+}
+
+/** How far the stored last_seen_at is from the database clock now (ms). */
+async function databaseSkew(agent: { agentId: string; orgId: string }): Promise<number> {
+  const [row] = await db.tenant(agent.orgId, ({ query }) =>
+    query('SELECT (extract(epoch FROM statement_timestamp() - last_seen_at) * 1000)::float8 AS skew FROM agents WHERE org_id = $1 AND id = $2', [agent.orgId, agent.agentId]),
+  );
+  return Number(row?.['skew']);
+}
+
 describe('agent unavailable', () => {
+  it.each([
+    ['an hour behind', -3_600_000],
+    ['an hour ahead', 3_600_000],
+  ])('the API clock %s: a full offline -> online cycle stores database time, resolves the incident after it started, and never judges a live agent offline (T-246)', async (_name, skew) => {
+    const created = await register(a, [a.envId], `skewed-${skew > 0 ? 'ahead' : 'behind'}`);
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    // Only the process clock is skewed: the store may not take a time from it.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + skew });
+    try {
+      const connected = await store.connected(agent, null);
+      expect(Math.abs(await databaseSkew(agent))).toBeLessThan(5_000);
+      expect(connected?.lastSeenAt).toBe(await lastSeenOf(agent));
+      expect((await store.seen(agent, 'v1')).outcome).toBe('seen');
+      expect(Math.abs(await databaseSkew(agent))).toBeLessThan(5_000);
+      expect(await store.markOffline(agent)).toMatchObject({ opened: 0, skipped: true });
+      await silentFor(agent, 61_000);
+      expect(await store.markOffline(agent)).toMatchObject({ opened: 1, skipped: false });
+      const [opened] = await db.tenant(a.orgId, ({ query }) => query('SELECT started_at FROM incidents WHERE agent_id = $1', [created.agent.id]));
+      expect(await store.connected(agent, null)).toMatchObject({ wasOffline: true, closed: 1 });
+      const [closed] = await db.tenant(a.orgId, ({ query }) => query('SELECT status, started_at, resolved_at FROM incidents WHERE agent_id = $1', [created.agent.id]));
+      expect(closed?.['status']).toBe('resolved');
+      const startedAt = opened?.['started_at'];
+      const resolvedAt = closed?.['resolved_at'];
+      if (!(startedAt instanceof Date) || !(resolvedAt instanceof Date)) throw new RangeError('incident times missing');
+      expect(resolvedAt.getTime()).toBeGreaterThanOrEqual(startedAt.getTime());
+      expect(resolvedAt.getTime() - startedAt.getTime()).toBeLessThan(60_000);
+      // the same by a late heartbeat
+      await silentFor(agent, 61_000);
+      expect((await store.markOffline(agent)).opened).toBe(1);
+      expect((await store.seen(agent)).outcome).toBe('back_online');
+      const rows = await db.tenant(a.orgId, ({ query }) => query('SELECT status, started_at, resolved_at FROM incidents WHERE agent_id = $1', [created.agent.id]));
+      expect(rows.map((r) => r['status'])).toEqual(['resolved', 'resolved']);
+      for (const row of rows) expect((row['resolved_at'] as Date).getTime()).toBeGreaterThanOrEqual((row['started_at'] as Date).getTime());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the threshold is 60 s of the database clock: 59 s is skipped with the time that is left, 60.1 s is offline', async () => {
+    const created = await register(a, [a.envId], 'boundary');
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    await store.connected(agent, null);
+    await silentFor(agent, 59_000);
+    const skipped = await store.markOffline(agent);
+    expect(skipped).toMatchObject({ opened: 0, skipped: true });
+    expect(skipped.retryInMs).toBeGreaterThan(0);
+    expect(skipped.retryInMs).toBeLessThanOrEqual(1_000);
+    await silentFor(agent, 60_100);
+    expect(await store.markOffline(agent)).toMatchObject({ opened: 1, skipped: false, retryInMs: null });
+  });
+
+  it('a connection that waits for the row lock of a judgement in flight stores the time after it, not the time it arrived (m5)', async () => {
+    const created = await register(a, [a.envId], 'lock-wait');
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    await store.connected(agent, null);
+    let release = 0;
+    const holder = db.tenant(a.orgId, async ({ query }) => {
+      await query('SELECT 1 FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [agent.orgId, agent.agentId]);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const [clock] = await query('SELECT clock_timestamp() AS at');
+      release = (clock?.['at'] as Date).getTime();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const waiting = await store.connected(agent, null);
+    await holder;
+    expect(release).toBeGreaterThan(0);
+    expect(waiting?.lastSeenAt).toBeGreaterThanOrEqual(release);
+  });
+
   it('silent longer than 60 s: offline, one incident per environment with the number lock, no_data for its checks; once only; back online closes it', async () => {
     const created = await register(a, [a.envId, secondEnv], 'offline');
     const checkId = await agentCheck(a, [created.agent.id], a.envId, `off-${randomUUID().slice(0, 6)}`);
     const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
     const agent = { agentId: created.agent.id, orgId: a.orgId };
-    const t0 = Date.now();
-    await store.connected(agent, '10.0.0.1', t0);
-    expect(await store.markOffline(agent, t0 + 60_000)).toEqual({ opened: 0, noData: 0, skipped: true, lastSeenAt: t0 });
-    const report = await store.markOffline(agent, t0 + 60_001);
-    expect(report).toEqual({ opened: 2, noData: 1, skipped: false, lastSeenAt: t0 });
-    expect((await store.markOffline(agent, t0 + 120_000)).skipped).toBe(true);
+    await store.connected(agent, '10.0.0.1');
+    expect(await store.markOffline(agent)).toMatchObject({ opened: 0, noData: 0, skipped: true });
+    await silentFor(agent, 60_100);
+    const stored = await lastSeenOf(agent);
+    expect(await store.markOffline(agent)).toEqual({ opened: 2, noData: 1, skipped: false, lastSeenAt: stored, retryInMs: null });
+    expect((await store.markOffline(agent)).skipped).toBe(true);
     const incidents = await db.tenant(a.orgId, ({ query }) =>
       query("SELECT id, number, env_id, status, severity FROM incidents WHERE agent_id = $1 AND kind = 'agent_offline' ORDER BY env_id", [created.agent.id]),
     );
@@ -281,8 +378,8 @@ describe('agent unavailable', () => {
     expect(outbox).toHaveLength(2);
     const noData = await results(a, checkId);
     expect(noData.map((r) => [r['outcome'], r['round_at']])).toEqual([['no_data', null]]);
-    const state = await store.connected(agent, '10.0.0.1', t0 + 130_000);
-    expect(state).toEqual({ wasOffline: true, closed: 2 });
+    const state = await store.connected(agent, '10.0.0.1');
+    expect(state).toMatchObject({ wasOffline: true, closed: 2 });
     const after = await db.tenant(a.orgId, ({ query }) => query("SELECT status FROM incidents WHERE agent_id = $1", [created.agent.id]));
     expect(after.map((r) => r['status'])).toEqual(['resolved', 'resolved']);
   });
@@ -291,16 +388,131 @@ describe('agent unavailable', () => {
     const created = await register(a, [a.envId], 'late-heartbeat');
     const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
     const agent = { agentId: created.agent.id, orgId: a.orgId };
-    const t0 = Date.now();
-    await store.connected(agent, null, t0);
-    expect((await store.markOffline(agent, t0 + 61_000)).opened).toBe(1);
-    expect(await store.seen(agent, t0 + 62_000)).toBe('back_online');
+    await store.connected(agent, null);
+    await silentFor(agent, 61_000);
+    expect((await store.markOffline(agent)).opened).toBe(1);
+    expect((await store.seen(agent)).outcome).toBe('back_online');
     const rows = await db.tenant(a.orgId, ({ query }) => query('SELECT status FROM incidents WHERE agent_id = $1', [created.agent.id]));
     expect(rows.map((r) => r['status'])).toEqual(['resolved']);
     const row = await db.tenant(a.orgId, ({ models, transaction }) => models.Agent.findOne({ where: { id: created.agent.id }, transaction }));
     expect(row?.status).toBe('online');
-    expect(await store.seen(agent, t0 + 63_000)).toBe('seen');
+    expect((await store.seen(agent)).outcome).toBe('seen');
     await call(`/api/v1/agents/${created.agent.id}`, { method: 'DELETE', user: owner.userId, org: a.orgId });
-    expect(await store.seen(agent, t0 + 64_000)).toBe('gone');
+    expect((await store.seen(agent)).outcome).toBe('gone');
+  });
+
+  it('removing an agent closes its open offline incidents through core (resolved, reason orphaned, by the person), with no recovery message', async () => {
+    const created = await register(a, [a.envId, secondEnv], 'removed-offline');
+    const keeper = await register(a, [a.envId], 'keeper');
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
+    for (const id of [created.agent.id, keeper.agent.id]) {
+      const agent = { agentId: id, orgId: a.orgId };
+      await store.connected(agent, null);
+      await silentFor(agent, 61_000);
+      await store.markOffline(agent);
+    }
+    const open = await db.tenant(a.orgId, ({ query }) => query("SELECT id FROM incidents WHERE agent_id = $1 AND status <> 'resolved'", [created.agent.id]));
+    expect(open).toHaveLength(2);
+    // one of them acknowledged by a person: it closes too
+    await db.tenant(a.orgId, ({ query }) => query("UPDATE incidents SET status = 'acknowledged', acked_at = now(), acked_by = $2 WHERE id = $1", [open[0]?.['id'], owner.userId]));
+    expect((await call(`/api/v1/agents/${created.agent.id}`, { method: 'DELETE', user: owner.userId, org: a.orgId })).status).toBe(204);
+    const ids = open.map((row) => String(row['id']));
+    const rows = await db.tenant(a.orgId, ({ query }) => query('SELECT status, resolved_at, escalate_at FROM incidents WHERE id = ANY ($1::uuid[])', [ids]));
+    expect(rows.map((r) => [r['status'], r['resolved_at'] instanceof Date, r['escalate_at']])).toEqual([
+      ['resolved', true, null],
+      ['resolved', true, null],
+    ]);
+    const events = await db.tenant(a.orgId, ({ query }) =>
+      query("SELECT incident_id, actor_id, data FROM incident_events WHERE incident_id = ANY ($1::uuid[]) AND type = 'resolved'", [ids]),
+    );
+    expect(events).toHaveLength(2);
+    for (const event of events) expect(event).toMatchObject({ actor_id: owner.userId, data: { reason: 'orphaned' } });
+    const recovery = await db.tenant(a.orgId, ({ query }) => query("SELECT 1 FROM outbox WHERE kind = 'notify' AND payload->>'reason' = 'recovery' AND payload->>'incidentId' = ANY ($1::text[])", [ids]));
+    expect(recovery).toHaveLength(0);
+    // the incident of another agent stays open
+    const others = await db.tenant(a.orgId, ({ query }) => query("SELECT status FROM incidents WHERE agent_id = $1", [keeper.agent.id]));
+    expect(others.map((r) => r['status'])).toEqual(['triggered']);
+  });
+});
+
+describe('T-218 follow-ups over a real WebSocket', () => {
+  it('DELETE closes the live socket of the agent with 4401 after the commit', async () => {
+    const created = await register(a, [a.envId], 'live-removed');
+    const client = await connect(created.token);
+    await waitFor(() => client.messages.length > 0);
+    expect((await call(`/api/v1/agents/${created.agent.id}`, { method: 'DELETE', user: owner.userId, org: a.orgId })).status).toBe(204);
+    expect(await client.closed).toBe(4401);
+  });
+
+  it("the adapter of Nest never JSON.parses an agent frame: the frame reaches only the bounded parser", async () => {
+    const created = await register(a, [a.envId], 'no-json-parse');
+    const client = await connect(created.token);
+    await waitFor(() => client.messages.length > 0);
+    const marker = `marker-${randomUUID()}`;
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      const pongs: number[] = [];
+      client.socket.on('pong', () => pongs.push(1));
+      // a frame valid for JSON.parse, refused by the bounded parser (a digits-only key): the connection ends with 1008
+      client.socket.send(`{"type":"heartbeat","${marker}":1,"1":2}`);
+      expect(await client.closed).toBe(1008);
+      expect(parse.mock.calls.some((args) => typeof args[0] === 'string' && args[0].includes(marker))).toBe(false);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('the same results sent over two connections at once (two processes) are stored once; another run of the round is kept outside it', async () => {
+    const created = await register(a, [a.envId], 'two-connections');
+    const checkId = await agentCheck(a, [created.agent.id], a.envId, `two-${randomUUID().slice(0, 6)}`);
+    const first = new AgentStore(db, INTERIM_AGENT_PARAMS, engine);
+    const second = new AgentStore(db, INTERIM_AGENT_PARAMS, engine);
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    const now = Date.now();
+    // a run, and a second run of the same round of the check's grid
+    const atMs = now - 120_000;
+    const round = roundOf(checkId, 30, atMs);
+    const at = new Date(atMs).toISOString();
+    const later = new Date(atMs === round ? round + 1 : round).toISOString();
+    const message = (when: string) => ({ type: 'result' as const, check_id: checkId, env_id: a.envId, ok: false, latency_ms: 5, error: 'refused', payload: { v: 1, at: when, outcome: 'fail', judges_target: true } });
+    const outcomes = await Promise.all([
+      first.writeResult(agent, message(at), now, 0),
+      second.writeResult(agent, message(at), now, 0),
+      first.writeResult(agent, message(at), now, 0),
+      second.writeResult(agent, message(at), now, 0),
+    ]);
+    expect(outcomes.filter((o) => o === 'written')).toHaveLength(1);
+    expect(outcomes.filter((o) => o === 'duplicate')).toHaveLength(3);
+    const extra = await Promise.all([first.writeResult(agent, message(later), now, 0), second.writeResult(agent, message(later), now, 0)]);
+    expect(extra.sort()).toEqual(['duplicate', 'extra_run']);
+    const stored = await results(a, checkId);
+    expect(stored).toHaveLength(2);
+    expect(stored.filter((r) => r['round_at'] === null)).toHaveLength(1);
+    expect(engine.calls.filter((c) => c.checkId === checkId)).toHaveLength(1);
+  });
+
+  it('check.run_now reaches only the agent the check belongs to, after a sync that contains it', async () => {
+    const mine = await register(a, [a.envId], 'run-now');
+    const other = await register(a, [a.envId], 'run-now-other');
+    const client = await connect(mine.token);
+    await waitFor(() => client.messages.length > 0);
+    const own = await agentCheck(a, [mine.agent.id], a.envId, `rn-${randomUUID().slice(0, 6)}`);
+    const othersOnly = await agentCheck(a, [other.agent.id], a.envId, `rno-${randomUUID().slice(0, 6)}`);
+    // (a check of another company cannot even name this agent: checks_agent_refs refuses it)
+    const foreignAgent = await register(b, [b.envId], 'run-now-foreign');
+    const foreign = await agentCheck(b, [foreignAgent.agent.id], b.envId, `rnf-${randomUUID().slice(0, 6)}`);
+    const commands = app.get<AgentCommands>(AGENT_COMMANDS);
+    expect(await commands.runNow(a.orgId, mine.agent.id, othersOnly)).toBe('not_assigned');
+    expect(await commands.runNow(a.orgId, mine.agent.id, foreign)).toBe('not_assigned');
+    expect(await commands.runNow(b.orgId, mine.agent.id, own)).toBe('not_connected');
+    expect(await commands.runNow(a.orgId, mine.agent.id, own)).toBe('sent');
+    await waitFor(() => client.messages.some((m) => (m as { type: string }).type === 'check.run_now'));
+    const types = client.messages.map((m) => (m as { type: string }).type);
+    // the new check came in a config.sync before the request to run it
+    const syncWithOwn = client.messages.findIndex((m) => (m as { type: string; checks?: { id: string }[] }).checks?.some((c) => c.id === own) === true);
+    expect(syncWithOwn).toBeGreaterThan(-1);
+    expect(syncWithOwn).toBeLessThan(types.indexOf('check.run_now'));
+    expect(client.messages.filter((m) => (m as { type: string }).type === 'check.run_now')).toEqual([{ type: 'check.run_now', check_id: own }]);
+    client.socket.close();
   });
 });

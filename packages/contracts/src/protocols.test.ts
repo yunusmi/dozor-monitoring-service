@@ -213,7 +213,7 @@ describe('push payloads', () => {
 describe('responses stay compatible with released mobile clients (additions are tolerated, requests are not)', () => {
   const incident = {
     id: ID, number: 147, env_id: ID, root_check_id: null, root_service_id: null, severity: 'critical', status: 'triggered', title: 'API down',
-    started_at: AT, acked_at: null, acked_by: null, resolved_at: null, escalated: false, last_notified_at: null, policy_id: null, escalate_at: null, ai_summary: null,
+    started_at: AT, acked_at: null, acked_by: null, resolved_at: null, escalated: false, escalation_level: 0, manual: false, has_postmortem: false, last_notified_at: null, policy_id: null, escalate_at: null, ai_summary: null,
   };
   it('incident: an added field and an added nested field are ignored', () => {
     expect(Incident.safeParse(incident).success).toBe(true);

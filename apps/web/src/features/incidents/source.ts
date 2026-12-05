@@ -1,4 +1,4 @@
-import type { useApi } from '../../app/public';
+import { isApiError, type useApi } from '../../app/public';
 import {
   parseDetail,
   parseEvent,
@@ -20,6 +20,8 @@ import {
  *      Resolved and all pages by the opaque `cursor`.
  *   2. `env` is the session's current environment; without one the list is the whole company (the server applies env_scope).
  *      `assignee` is a member id (the contract has `assignee`); `from` is an ISO time (the contract has `from`).
+ *      Q-101 (open owner question): what "assignee" means. The API's interim matches it, lower-cased, against `acked_by` (who acknowledged);
+ *      the web sends the lower-cased id the same way and the fake filters the same way. Change both with the answer to Q-101.
  *   3. NAMES. `acked_by` and `actor_id` are ids; the contract has no member names in an incident. The screen says "you" for the signed-in
  *      user and "a member" for anybody else, and the chain of levels (who was notified) comes only from event `data` (item 5). A
  *      members source (team feature) can supply names later.
@@ -45,8 +47,9 @@ import {
  *      400; the shell's badge takes a number only) when a next cursor exists. A `GET /incidents/count?status=` (or a `total` in the page) would make it exact.
  *  11. No endpoint for "was this summary useful" (thumbs of N2), snooze from the web (a push action), or the service of a manual
  *      incident (the form offers none: service_id = null). Members list for the "assignee" filter: only "me" is offered.
- *  12. POSTMORTEM LINK. `IncidentDetail` has no "has a postmortem" flag, so the link to /incidents/{id}/postmortem is shown when the incident is
- *      resolved, for every role (the postmortem route is viewer-readable). An open incident that already has a postmortem shows no link.
+ *  12. POSTMORTEM LINK. `IncidentDetail` has no "has a postmortem" flag; the only way to know is GET /incidents/{id}/postmortem, which answers
+ *      404 while there is none. The page asks once (no polling): 200 shows the link (any status, every role: the route is viewer-readable),
+ *      404 is "none" (no link, no error), any other failure also shows no link (a missing link is not worth a banner).
  */
 export const INCIDENTS_PATH = '/incidents';
 /** How often an open list and an open incident are re-read when no event arrives. */
@@ -84,6 +87,8 @@ export interface DetailRequest {
 export interface IncidentsSource {
   list(request: ListRequest): Promise<IncidentPage>;
   get(request: DetailRequest): Promise<IncidentDetailRecord>;
+  /** Whether the incident has a postmortem (item 12): GET of it answers 404 while none. */
+  hasPostmortem(id: string, signal: AbortSignal): Promise<boolean>;
   ack(id: string, idempotencyKey: string): Promise<IncidentRecord>;
   escalate(id: string, idempotencyKey: string): Promise<IncidentRecord>;
   resolve(id: string, idempotencyKey: string): Promise<IncidentRecord>;
@@ -122,7 +127,8 @@ export function createHttpIncidentsSource(api: ReturnType<typeof useApi>): Incid
   const path = (id: string, tail = ''): string => `${INCIDENTS_PATH}/${encodeURIComponent(id)}${tail}`;
   const filters = (r: ListRequest) => ({
     ...(r.envId === null ? {} : { env: r.envId }),
-    ...(r.assignee === null ? {} : { assignee: r.assignee }),
+    // Q-101: the API lower-cases it and matches acked_by
+    ...(r.assignee === null ? {} : { assignee: r.assignee.toLowerCase() }),
     ...(r.from === null ? {} : { from: r.from }),
   });
   const ask = (r: ListRequest, status: string | undefined, limit: number, cursor: string | null) =>
@@ -141,6 +147,15 @@ export function createHttpIncidentsSource(api: ReturnType<typeof useApi>): Incid
       return { items: page.items, nextCursor: page.next_cursor, partial: false };
     },
     get: (r) => api.request({ path: path(r.id), query: { events_limit: 200, ...(r.eventsCursor === null ? {} : { events_cursor: r.eventsCursor }) }, signal: r.signal, parse: detail }),
+    async hasPostmortem(id, signal) {
+      try {
+        await api.request({ path: path(id, '/postmortem'), signal, parse: (raw: unknown) => raw });
+        return true;
+      } catch (error) {
+        if (isApiError(error) && (error.status === 404 || error.code === 'not_found')) return false;
+        throw error;
+      }
+    },
     ack: (id, key) => post(id, '/ack', key, one, { source: 'web' }),
     escalate: (id, key) => post(id, '/escalate', key, one),
     resolve: (id, key) => post(id, '/resolve', key, one),

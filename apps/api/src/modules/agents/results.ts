@@ -103,5 +103,5 @@ export function roundOf(checkId: string, intervalS: number, at: number): number 
   return Math.floor((at - offset) / intervalMs) * intervalMs + offset;
 }
 
-/** The location of an agent in run_from and in results. */
-export const agentLocation = (agentId: string): string => `agent:${agentId}`;
+/** The location of an agent in run_from and in results (one definition, shared with the worker sweep: core agents). */
+export { agentLocation } from '@dozor/core/agents';

@@ -3,8 +3,11 @@
 import { Controller, Inject } from '@nestjs/common';
 import { agentsCreate, agentsDelete, agentsList } from '@dozor/contracts/agents';
 import { issueToken } from '@dozor/crypto/tokens';
-import { ApiError, Ctx, FoundationError, type RequestContext, Route } from '../../app/index.ts';
+import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
+import { AGENT_PARAMS } from './gateway.ts';
+import { AgentIncidentConflict, closeRemoved, type RemovedReport } from './incidents.ts';
 import { type AgentInstallSettings, installCommands } from './install.ts';
+import type { AgentParams } from './params.ts';
 import { AGENT_REGISTRY, type AgentRegistry } from './registry.ts';
 
 /** The contract lists at most this many agents, so a company has at most this many. */
@@ -47,6 +50,8 @@ export class AgentsController {
   constructor(
     @Inject(INSTALL_SETTINGS) private readonly install: AgentInstallSettings,
     @Inject(AGENT_REGISTRY) private readonly registry: AgentRegistry,
+    @Inject(AGENT_PARAMS) private readonly params: AgentParams,
+    @Inject(LOGGER) private readonly logger: Logger,
   ) {}
 
   @Route(agentsList)
@@ -79,9 +84,21 @@ export class AgentsController {
 
   @Route(agentsDelete)
   async remove(@Ctx() ctx: RequestContext<typeof agentsDelete>): Promise<undefined> {
-    const { models, transaction } = tenantOf(ctx);
+    const { models, transaction, orgId, query } = tenantOf(ctx);
     const row = await models.Agent.findOne({ where: { id: ctx.params.id }, attributes: ['id', 'name', 'envIds'], transaction, lock: transaction.LOCK.UPDATE });
     if (row === null) throw new ApiError('not_found', 'no such agent');
+    // Its open "agent unavailable" incidents close with it (core resolve, reason orphaned, no recovery message): with the row locked,
+    // no offline judgement or reconnection of the agent runs meanwhile (both lock the row first).
+    const actorId = ctx.principal.kind === 'user' ? ctx.principal.userId : null;
+    let report: RemovedReport;
+    try {
+      report = await closeRemoved(query, orgId, row.id, actorId, this.params);
+    } catch (error) {
+      // Not expected with the rows locked; if it happens it is a lost race, answered as one (409, try again), never a 500.
+      if (error instanceof AgentIncidentConflict) throw new ApiError('conflict', 'a concurrent change won, try again');
+      throw error;
+    }
+    if (report.corrupt > 0) this.logger.warn('agents.removed_incidents_unreadable', { agentId: row.id, count: report.corrupt });
     await models.Agent.destroy({ where: { id: row.id }, transaction });
     await ctx.audit.record({ objectType: 'agent', objectId: row.id, before: auditOf(row) });
     // A live connection of the agent ends after the COMMIT (its token is gone with the row).

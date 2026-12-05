@@ -10,6 +10,10 @@
 //      tokenViewScope; the answer is checked against the contract and stored for the key;
 //   6. COMMIT, then the callbacks of `ctx.afterCommit`, then the answer is sent. Any error rolls everything back, also the audit entry
 //      and the key, and drops the callbacks.
+// A handler that returns `detached(...)` (probe-steps.ts, T-202) takes a slot of its probe caps last in step 5 (a refusal rolls back);
+// after the COMMIT and the callbacks its probe runs with no transaction, then a second short transaction of the same company settles
+// it: the rights of the caller are read again first (#recheck), then the answer is checked against the contract and the
+// Idempotency-Key completed there. A route without a company scope cannot.
 // The answer leaves as a web `Response`: Nest sends its status and headers as they are (they win over @HttpCode), so a `Reply` with
 // another status of the descriptor, and the replay of a stored answer, keep their own status.
 import type { IncomingMessage } from 'node:http';
@@ -29,10 +33,11 @@ import { IdempotentCall, type IdempotencyOwner, notRepeatable, readIdempotencyKe
 import { ContractPipe, parseQuery, type RawInput, type ValidInput } from './input.ts';
 import { DEFAULT_BODY_LIMITS, readJsonBody } from './json-body.ts';
 import type { Logger } from './logger.ts';
+import { Detached, type Finish, type FirstStep, type Hold, probeInSteps, type ProbeSlots } from './probe-steps.ts';
 import { PublicScopes } from './public-scopes.ts';
 import { stateOf } from './request-state.ts';
 import type { RouteDefinition } from './route.ts';
-import { type ApiDatabase, type ApiModels, AUTHENTICATORS, CLOCK, type Clock, DATABASE, LOGGER } from './tokens.ts';
+import { type ApiDatabase, type ApiModels, AUTHENTICATORS, CLOCK, type Clock, DATABASE, LOGGER, PROBE_SLOTS } from './tokens.ts';
 
 /**
  * Q-46 (open): how a request on a path without `{org}` names its company. Until it is answered the client sends the id or the slug of
@@ -69,6 +74,35 @@ function actorOf(principal: Principal): AuditActor {
 }
 
 type TokenPrincipal = Extract<Principal, { readonly kind: 'token' }>;
+
+/** Who holds a probe slot (probe-steps.ts): the person (in any company), else the token, agent or path secret. */
+export function callerOf(principal: Principal): string {
+  switch (principal.kind) {
+    case 'user':
+    case 'action_token':
+      return `user:${principal.userId}`;
+    case 'token':
+      return `token:${principal.tokenId}`;
+    case 'agent':
+      return `agent:${principal.agentId}`;
+    case 'path_token':
+      return `path:${principal.objectId}`;
+    default:
+      return 'anonymous';
+  }
+}
+
+/** What step 3 of a detached probe needs from step 1. */
+interface Carry {
+  readonly orgId: string;
+  readonly person: string | null;
+  readonly principal: Principal;
+  readonly now: Date;
+  readonly key: string | undefined;
+  readonly hash: Buffer | null;
+}
+
+type Step1 = FirstStep<Carry, Outcome>;
 
 /** The person acting in a company, whose membership decides: a signed-in user or the person of an action token. */
 function personOf(principal: Principal): string | null {
@@ -188,6 +222,7 @@ export class RequestPipeline implements NestInterceptor {
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(LOGGER) private readonly logger: Logger,
     @Inject(AUTHENTICATORS) authenticators: readonly Authenticator[],
+    @Inject(PROBE_SLOTS) private readonly probes: ProbeSlots,
   ) {
     this.#tokens = authenticators.find((authenticator) => authenticator.kind === 'api_token');
   }
@@ -213,32 +248,106 @@ export class RequestPipeline implements NestInterceptor {
     const key = route.endpoint.idempotent ? readIdempotencyKey(request.headers['idempotency-key']) : undefined;
     const target = await this.#target(route, principal, input, request.headers[ORG_HEADER]);
     const commits = new CommitCallbacks();
+    const person = route.accountRows ? personOf(principal) : null;
 
-    const run = (scope: TenantScope<ApiModels> | UserScope<ApiModels> | null, scopes: PublicScopes | null = null): Promise<Outcome> =>
-      this.#inScope({
-        route,
-        principal,
-        now,
-        raw,
-        input,
-        key,
-        scope,
-        scopes,
-        next,
-        requestId: state.requestId,
-        commits,
-        setContext: (c) => (state.context = c),
-      });
-    let outcome: Outcome;
-    try {
-      outcome = await this.#commit(target, route.accountRows ? personOf(principal) : null, run, commits);
-    } catch (error) {
-      commits.discard();
-      throw error;
-    }
-    // Committed: what the handler left for afterwards runs now; its failure is logged, the answer stays the committed one.
-    commits.committed((error) => this.logger.error('request.after_commit_failed', error, summaryOf(request)));
+    const first = async (hold: Hold): Promise<Step1> => {
+      const run = (scope: TenantScope<ApiModels> | UserScope<ApiModels> | null, scopes: PublicScopes | null = null): Promise<Step1> =>
+        this.#inScope({
+          route,
+          principal,
+          now,
+          raw,
+          input,
+          key,
+          scope,
+          scopes,
+          next,
+          requestId: state.requestId,
+          commits,
+          person,
+          hold,
+          setContext: (c) => (state.context = c),
+        });
+      let begun: Step1;
+      try {
+        begun = await this.#commit(target, person, run, commits);
+      } catch (error) {
+        commits.discard();
+        throw error;
+      }
+      // Committed: what the handler left for afterwards runs now; its failure is logged, the answer stays the committed one.
+      commits.committed((error) => this.logger.error('request.after_commit_failed', error, summaryOf(request)));
+      return begun;
+    };
+    const outcome = await probeInSteps(this.probes, first, (finish, probe, carry) => this.#settle(route, finish, probe, carry), {
+      abandon: (carry) => this.#abandonKey(route, carry, (error) => this.logger.error('request.idempotency_abandon_failed', error, summaryOf(request))),
+    });
     return toResponse(outcome, principal.kind !== 'anonymous');
+  }
+
+  /**
+   * Step 2 or 3 of a detached probe failed after step 1 committed the Idempotency-Key unfinished: the key is forgotten in a short
+   * transaction, as a rollback forgets it for any failed request, so a repeat runs again. Its own failure is logged; the error of the
+   * request is what the caller gets.
+   */
+  async #abandonKey(route: RouteDefinition, carry: Carry, onError: (error: unknown) => void): Promise<void> {
+    const { key, hash } = carry;
+    if (key === undefined || hash === null) return;
+    try {
+      await this.database.tenant(carry.orgId, carry.person !== null ? { userId: carry.person } : {}, async (scope) => {
+        const owner = this.#owner(route, carry.principal, scope, null);
+        if (owner === null) throw new FoundationError('the key of a detached probe has no owner');
+        await new IdempotentCall(owner, key, route.endpoint.id, hash, carry.now).abandon();
+      });
+    } catch (error) {
+      onError(error);
+    }
+  }
+
+  /** Step 3 of a detached probe: a second short transaction of the company (or none), the answer checked, the key completed. */
+  async #settle(route: RouteDefinition, finish: Finish, probe: Detached, carry: Carry): Promise<Outcome> {
+    const { endpoint } = route;
+    const options = carry.person !== null ? { userId: carry.person } : {};
+    if (probe.settleIn === 'none') {
+      // Nothing is written, but the answer goes only to a caller who still may have it: a short transaction for the check alone.
+      await this.database.tenant(carry.orgId, options, (scope) => this.#recheck(scope, route, carry.principal));
+      return toOutcome(endpoint, await finish(null));
+    }
+    return this.database.tenant(carry.orgId, options, async (scope) => {
+      await this.#recheck(scope, route, carry.principal);
+      const audit = new AuditRecorder(endpoint.id, actorOf(carry.principal), scope);
+      const outcome = toOutcome(endpoint, await finish({ tenant: scope, audit, now: this.clock() }));
+      if (carry.key !== undefined && carry.hash !== null) {
+        const owner = this.#owner(route, carry.principal, scope, null);
+        if (owner === null) throw new FoundationError('the key of a detached probe has no owner');
+        await new IdempotentCall(owner, carry.key, endpoint.id, carry.hash, carry.now).complete(outcome.status, outcome.json, endpoint.storeResponse);
+      }
+      return outcome;
+    });
+  }
+
+  /**
+   * Step 3 of a detached probe begins with the rights of the caller read again, as step 1 read them: a member removed while the probe
+   * ran is `not_found` (the company is gone for them), a member whose role or environments no longer allow the action is refused like
+   * in step 1, a token is read again by its authenticator. The checks of objects (canChange of a check, a domain row) are the
+   * handler's: its settle reads its row again. Nothing is written when this throws.
+   */
+  async #recheck(tenant: TenantScope<ApiModels>, route: RouteDefinition, principal: Principal): Promise<void> {
+    const { endpoint, action } = route;
+    const now = principal.kind === 'token' ? await this.#rereadToken(tenant, principal, endpoint) : principal;
+    const person = personOf(now);
+    let member: Member | null = null;
+    if (person !== null) {
+      const stored = await loadMember(tenant, person, lockOf(endpoint));
+      if (stored === null) throw notFound();
+      member = { userId: stored.userId, role: stored.role, envScope: stored.envScope };
+    }
+    if (action === null) return;
+    if (member !== null) {
+      checkMember(member, action, needsCompanyEnvs(member, action) ? await companyEnvIdsOf(tenant) : undefined);
+    } else if (now.kind === 'token') {
+      if (now.envScope !== null && actionReach(action) === 'company') throw new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
+    } else throw new ApiError('forbidden', 'not allowed');
   }
 
   /**
@@ -248,10 +357,10 @@ export class RequestPipeline implements NestInterceptor {
   async #commit(
     target: Target,
     person: string | null,
-    run: (scope: TenantScope<ApiModels> | UserScope<ApiModels> | null, scopes?: PublicScopes | null) => Promise<Outcome>,
+    run: (scope: TenantScope<ApiModels> | UserScope<ApiModels> | null, scopes?: PublicScopes | null) => Promise<Step1>,
     commits: CommitCallbacks,
-  ): Promise<Outcome> {
-    let outcome: Outcome;
+  ): Promise<Step1> {
+    let outcome: Step1;
     switch (target.kind) {
       case 'tenant': {
         const options = person !== null ? { userId: person } : {};
@@ -335,8 +444,10 @@ export class RequestPipeline implements NestInterceptor {
     readonly next: CallHandler;
     readonly requestId: string;
     readonly commits: CommitCallbacks;
+    readonly person: string | null;
+    readonly hold: Hold;
     readonly setContext: (context: RequestContext) => void;
-  }): Promise<Outcome> {
+  }): Promise<Step1> {
     const { route, scope } = call;
     const { endpoint, action } = route;
     const tenant = scope !== null && 'orgId' in scope ? scope : null;
@@ -370,12 +481,14 @@ export class RequestPipeline implements NestInterceptor {
     enforceFieldRoles(endpoint, call.raw.body, member?.role ?? null);
 
     let idempotent: IdempotentCall | null = null;
+    let hash: Buffer | null = null;
     if (call.key !== undefined) {
       const owner = this.#owner(call.route, principal, tenant, account);
       if (owner !== null) {
-        idempotent = new IdempotentCall(owner, call.key, endpoint.id, requestHash(endpoint.id, hashedInput(call.input, tenant)), call.now);
+        hash = requestHash(endpoint.id, hashedInput(call.input, tenant));
+        idempotent = new IdempotentCall(owner, call.key, endpoint.id, hash, call.now);
         const stored = await idempotent.begin();
-        if (stored !== null) return replayOf(stored);
+        if (stored !== null) return { kind: 'answer', answer: replayOf(stored) };
       }
     }
 
@@ -398,14 +511,22 @@ export class RequestPipeline implements NestInterceptor {
     };
     call.setContext(context);
     const value: unknown = await lastValueFrom(call.next.handle(), { defaultValue: undefined });
-    const outcome = toOutcome(endpoint, value);
+    const outcome = value instanceof Detached ? null : toOutcome(endpoint, value);
     if (endpoint.audited && audit.count === 0) throw new FoundationError(`${endpoint.id} is audited and recorded no audit entry`);
     const viewer = limitedViewer(action, member, principal);
     if (viewer !== null && !wasViewScoped(viewer)) {
       throw new FoundationError(`${endpoint.id} answered a caller limited to some environments without viewScope or tokenViewScope`);
     }
+    if (value instanceof Detached) {
+      // Step 1 ends here: the slot is taken last (a refusal rolls the stamp and the audit entry back), the key stays open until step 3.
+      if (tenant === null) throw new FoundationError(`${endpoint.id}: a detached probe needs the scope of a company`);
+      if (idempotent !== null && value.settleIn === 'none') throw new FoundationError(`${endpoint.id}: an idempotent route settles its probe in a transaction`);
+      const lease = call.hold(value.caps, tenant.orgId, callerOf(principal));
+      return { kind: 'probe', detached: value, lease, carry: { orgId: tenant.orgId, person: call.person, principal, now: call.now, key: idempotent === null ? undefined : call.key, hash } };
+    }
+    if (outcome === null) throw new FoundationError('unreachable: an answer without an outcome');
     if (idempotent !== null) await idempotent.complete(outcome.status, outcome.json, endpoint.storeResponse);
-    return outcome;
+    return { kind: 'answer', answer: outcome };
   }
 
   /** The token of the request read again by its authenticator in the transaction of the request, then checked like the guard did. */

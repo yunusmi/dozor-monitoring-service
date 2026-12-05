@@ -9233,15 +9233,17 @@
         "apps/api/src/modules/agents/README.md",
         "apps/api/src/modules/agents/gateway.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the share is fixed by the connection cap (share = max(64 KiB, resumeBytes / maxConnections)), so joins and leaves cannot raise the bound (replaces: re-evaluate on join/leave)",
         "connection cap per process with a 1013/close answer and a test",
         "comments and README state the real bound",
         "test of joins during overload"
       ],
-      "evidence": [],
-      "review": "reviewer ae31d772bd50bdf23: CHANGES_REQUESTED - bound with share from the live count is about 1.4-1.7 GiB counted on a 2 GiB heap; adopt fixed share resumeBytes/cap with cap = heap/8 MiB (bound heap/4); refuse above the cap in verifyClient (503) before reading frames; aggregate refusal logs; document closed-session bytes; tests; capacity to Q-111",
+      "evidence": [
+        "merge 1cce1f4; api unit 721/721, tsc only the known services/copy.ts(131) from main, eslint 0, agents integration 13/13, check-diff OK 5 files"
+      ],
+      "review": "reviewer ae31d772bd50bdf23: round 1 CHANGES_REQUESTED (live-count share bound about 1.4-1.7 GiB on a 2 GiB heap), redesign to a fixed share with a connection cap and verifyClient 503 (a78edff), round 2 ACCEPT; two stale comments fixed by the orchestrator (6f8eedb); refusal-count log of the last burst documented as accepted; Q-111 open",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

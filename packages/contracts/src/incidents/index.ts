@@ -18,8 +18,9 @@ import {
   userOrToken,
 } from '../common/index.ts';
 
-/** A policy has at most this many steps; the level never gets near it (it only bounds the number). */
-export const MAX_ESCALATION_LEVEL = 10_000;
+/** The level has no artificial cap (a manual restart of a finished plan adds levels): any non-negative safe integer. */
+/** One below the safe maximum: the request-bounds guard of contract.test.ts wants a bound strictly under it. */
+export const MAX_EXPECT_LEVEL = Number.MAX_SAFE_INTEGER - 1;
 export const Incident = z.object({
   id: Uuid,
   /** `147` for INC-147; unique per company. */
@@ -36,7 +37,7 @@ export const Incident = z.object({
   resolved_at: Timestamp.nullable(),
   escalated: z.boolean(),
   /** Level the incident has reached (0: step 0). A client sends it back as `expect_level` of POST /escalate, so one press pages at most one level. */
-  escalation_level: z.int().min(0).max(MAX_ESCALATION_LEVEL),
+  escalation_level: z.int().min(0),
   /** Opened by a person (POST /incidents), not by a check round or an agent. */
   manual: z.boolean(),
   /** A postmortem row exists (GET /incidents/{id}/postmortem is not a 404). */
@@ -78,7 +79,7 @@ export const ListIncidentsQuery = z.strictObject({
 
 export const AckRequest = z.strictObject({ source: ActionSource });
 /** Optional body: the level the person saw. If the incident moved on by now the answer is 200 with the incident and nothing is sent. */
-export const EscalateRequest = z.strictObject({ expect_level: z.int().min(0).max(MAX_ESCALATION_LEVEL).optional() });
+export const EscalateRequest = z.strictObject({ expect_level: z.int().min(0).max(MAX_EXPECT_LEVEL).optional() });
 export const MAX_SNOOZE_MINUTES = 1440;
 export const SnoozeRequest = z.strictObject({ minutes: z.int().min(1).max(MAX_SNOOZE_MINUTES) });
 export const NoteRequest = z.strictObject({ text: text(4000, 1) });

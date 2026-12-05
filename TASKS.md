@@ -232,6 +232,7 @@
 | T-317 | Apps refuse pages addressed to another account (found during T-103 round-2 review): check PushData recipient against the session owner on iOS and Android; iOS push minors | mobile | T-314, T-103, T-112 | ⬜ TODO |  |  |
 | T-318 | Agent results queue follow-ups (found during T-215 review): shared wire schema and queue constants in contracts, API waits for the first broker connect, bound docs, worker README deploy order and dea… | backend | T-215 | 🔍 IN_REVIEW |  |  |
 | T-319 | Imports follow-ups (found during T-084 review): token out of the idempotency request hash, PagerDuty slow-account message, step 3 member re-read, an export seam per owning module | backend | T-084 | ⬜ TODO |  |  |
+| T-320 | Agent results minors (found during T-318 review): first-connect waiters of a session that already failed are not published; runbook precondition on the main queue length | backend | T-318 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

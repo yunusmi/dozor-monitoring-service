@@ -3162,7 +3162,7 @@
       "owns": [
         "apps/api/src/modules/imports/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "dry run then apply",
         "file limits",
@@ -3171,7 +3171,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T07:44:46.278Z"
     },
@@ -10999,6 +10999,34 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T09:24:39.947Z"
+    },
+    {
+      "id": "T-319",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Imports follow-ups (found during T-084 review): token out of the idempotency request hash, PagerDuty slow-account message, step 3 member re-read, an export seam per owning module",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-084"
+      ],
+      "owns": [
+        "apps/api/src/modules/imports/**",
+        "apps/api/src/app/idempotency.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the idempotency request_hash of imports routes excludes the token (or the README states it is hashed)",
+        "a slow PagerDuty account gets a timed-out message, not target_blocked",
+        "calls.ts passes the member re-read in step 3 or the comment is corrected",
+        "README lists the schedule.changed realtime gap"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

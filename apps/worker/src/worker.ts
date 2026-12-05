@@ -1,4 +1,4 @@
-// Composition of the worker process: scheduler, round sweep, heartbeat sweep and escalation timer (dozor_system finds the work, dozor_app does it in
+// Composition of the worker process: scheduler, round sweep, heartbeat sweep, agent offline sweep and escalation timer (dozor_system finds the work, dozor_app does it in
 // the scope of the company), run consumers (dozor_app) and the notifier (outbox relay and delivery consumer, T-052, wired by T-221) on one
 // reconnecting AMQP connection. The result writer runs the incident engine. startWorker owns the check runner it is given: it closes it after
 // the consumers stopped (and when the start fails).
@@ -12,6 +12,8 @@ import { Escalator } from './escalation/escalator.ts';
 import { type EscalationParams, INTERIM_ESCALATION_PARAMS } from './escalation/params.ts';
 import { EscalationTimer } from './escalation/timer.ts';
 import { IncidentEngine } from './incidents/engine.ts';
+import { type AgentOfflineParams, INTERIM_AGENT_OFFLINE_PARAMS } from './agents/params.ts';
+import { AgentOfflineSweep } from './agents/sweep.ts';
 import { HeartbeatSweep } from './checks/heartbeat/sweep.ts';
 import { RoundSweeper } from './incidents/sweep.ts';
 import { redisClaims } from './jobs/claims.ts';
@@ -48,6 +50,10 @@ export interface WorkerDeps {
   readonly sweepTickMs?: number;
   /** Tick of the heartbeat sweep (default 1 s). */
   readonly heartbeatTickMs?: number;
+  /** Tick of the agent offline sweep (default 5 s). */
+  readonly agentSweepTickMs?: number;
+  /** Parameters of the agent offline sweep (default INTERIM_AGENT_OFFLINE_PARAMS, agents/params.ts). */
+  readonly agentOfflineParams?: AgentOfflineParams;
   /** Tick of the escalation timer (default 5 s). */
   readonly escalationTickMs?: number;
   /** Answers of the open escalation questions (default INTERIM_ESCALATION_PARAMS, escalation/params.ts). */
@@ -67,6 +73,8 @@ export interface RunningWorker {
   readonly sweeper: RoundSweeper | null;
   /** Evaluates heartbeat checks; runs with the scheduler (WORKER_SCHEDULER). */
   readonly heartbeat: HeartbeatSweep | null;
+  /** Judges agents left online by a dead API process; runs with the scheduler (WORKER_SCHEDULER). */
+  readonly agentSweep: AgentOfflineSweep | null;
   /** Fires due escalation steps (incidents.escalate_at); runs with the scheduler (WORKER_SCHEDULER). */
   readonly escalation: EscalationTimer | null;
   readonly consumer: RunConsumer | null;
@@ -138,6 +146,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   let scheduler: Scheduler | null = null;
   let sweeper: RoundSweeper | null = null;
   let heartbeat: HeartbeatSweep | null = null;
+  let agentSweep: AgentOfflineSweep | null = null;
   let escalation: EscalationTimer | null = null;
   let consumer: RunConsumer | null = null;
   let notifier: RunningNotifier | null = null;
@@ -230,6 +239,15 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         ...(deps.heartbeatTickMs === undefined ? {} : { tickMs: deps.heartbeatTickMs }),
       });
       heartbeat.start();
+      // Like the others it needs no leader: the agent row lock makes two sweeps (or the API and a sweep) open the incidents once.
+      agentSweep = new AgentOfflineSweep({
+        system: system(),
+        app: app(),
+        logger,
+        params: deps.agentOfflineParams ?? INTERIM_AGENT_OFFLINE_PARAMS,
+        ...(deps.agentSweepTickMs === undefined ? {} : { tickMs: deps.agentSweepTickMs }),
+      });
+      agentSweep.start();
       // Several workers may sweep at once (row lock SKIP LOCKED, escalation/README.md), so it runs wherever the scheduler runs.
       escalation = new EscalationTimer({
         system: system(),
@@ -245,10 +263,11 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     await scheduler?.stop().catch(() => undefined);
     await sweeper?.stop().catch(() => undefined);
     await heartbeat?.stop().catch(() => undefined);
+    await agentSweep?.stop().catch(() => undefined);
     await escalation?.stop().catch(() => undefined);
     // relay, then the delivery consumer (nothing was taken yet or it ends at once), then the broker
     await notifier?.stop(0).catch(() => undefined);
-    await broker.close();
+    await broker.close().catch((closeError: unknown) => logger.error('worker.broker_close_failed', closeError));
     await closeMailer().catch((closeError: unknown) => logger.error('worker.mailer_close_failed', closeError));
     await closeRunner().catch((closeError: unknown) => logger.error('worker.runner_close_failed', closeError));
     for (const close of closers.reverse()) await close().catch(() => undefined);
@@ -259,7 +278,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   // Plain http for webhooks is an explicit choice of the deployment (the owner's, open question); it is said once at every start.
   if (config.notifier?.webhook?.schemes.includes('http:') === true) logger.warn('notifier.webhook_plain_http', {});
   logger.info('worker.started', { locations: config.locations, scheduler: config.scheduler, prefetch, notifier: notifierInfo });
-  const started = { scheduler, sweeper, heartbeat, escalation, consumer, notifier };
+  const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, consumer, notifier };
   let closing: Promise<void> | null = null;
   return {
     ...started,
@@ -277,14 +296,19 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
             logger.error(event, error);
           }
         };
-        await step('worker.scheduler_stop_failed', () => started.scheduler?.stop());
-        await step('worker.sweeper_stop_failed', () => started.sweeper?.stop());
-        await step('worker.heartbeat_stop_failed', () => started.heartbeat?.stop());
-        // waits for a pass in flight; before the consumers, the runner and the databases (closers) go
-        await step('worker.escalation_stop_failed', () => started.escalation?.stop());
-        // The relay claims nothing more (a row it claimed and published is taken by a consumer, here or elsewhere, or claimed again when
-        // its claim lapses); then both consumers stop at once, so the grace is spent once, not twice.
-        await step('worker.relay_stop_failed', () => started.notifier?.relay?.stop());
+        // All producers are told to stop at once and settled together: one that hangs never delays the stop of the others, and none keeps
+        // ticking (and starts a new pass) while another is awaited. The stop budget (main.ts) counts the longest of them, not the sum.
+        // A producer waits for the pass in flight; the relay claims nothing more (a row it claimed and published is taken by a consumer,
+        // here or elsewhere, or claimed again when its claim lapses).
+        await Promise.all([
+          step('worker.scheduler_stop_failed', () => started.scheduler?.stop()),
+          step('worker.sweeper_stop_failed', () => started.sweeper?.stop()),
+          step('worker.heartbeat_stop_failed', () => started.heartbeat?.stop()),
+          step('worker.agent_sweep_stop_failed', () => started.agentSweep?.stop()),
+          step('worker.escalation_stop_failed', () => started.escalation?.stop()),
+          step('worker.relay_stop_failed', () => started.notifier?.relay?.stop()),
+        ]);
+        // then both consumers stop at once, so the grace is spent once, not twice; before the runner and the databases (closers) go
         await step('worker.consumers_stop_failed', () => settleAll([started.consumer?.stop(graceMs), started.notifier?.consumer.stop(graceMs)]));
         // after the consumers: no run or send is started any more; a run still in a thread past the grace is ended with it
         await step('worker.runner_close_failed', closeRunner);
@@ -292,8 +316,8 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         await step('worker.broker_close_failed', () => broker.close());
         for (const close of closers.reverse()) await step('worker.close_failed', close);
         logger.info('worker.stopped', { failures: failures.length });
-        const [first] = failures;
-        if (first !== undefined) throw first instanceof Error ? first : new Error('worker stop failed');
+        // The length, not the value: a rejection with undefined is a failure too, thrown as it is.
+        if (failures.length > 0) throw failures[0];
       })();
       return closing;
     },

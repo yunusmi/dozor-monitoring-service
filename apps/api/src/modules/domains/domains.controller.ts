@@ -1,15 +1,16 @@
 // Domains whose ownership a company confirms (BUSINESS_LOGIC 12): list, start (a challenge for DNS TXT or a file), look now, forget.
 // Who: viewing is the company-level `view`; the changes are DOMAINS_MANAGE (descriptors.ts, open). A member limited to some
-// environments is refused centrally (both are company-wide). Every change is audited in the transaction of the request.
+// environments is refused centrally (both are company-wide). Every change is audited in the transaction of the request; the outcome of a
+// look in the short transaction that writes it (step 3 of app/probe-steps.ts).
 import { Controller, Inject } from '@nestjs/common';
-import { ApiError, Ctx, FoundationError, type RequestContext, Route } from '../../app/index.ts';
+import { ApiError, callerOf, Ctx, detached, FoundationError, PROBE_SLOTS, type ProbeCaps, type ProbeEnd, type ProbeSlots, type RequestContext, Route, type SettleStep } from '../../app/index.ts';
 import { newChallenge, TXT_PREFIX } from './challenge.ts';
 import { domainsCreate, domainsDelete, domainsList, domainsVerify, MAX_DOMAINS } from './descriptors.ts';
 import { PROBE_GATE, type ProbeGate } from './gate.ts';
 import { DOMAIN_RULES, MAX_DOMAIN_LENGTH, parseDomain } from './name.ts';
-import { afterLook, cooldownLeft, VERIFY_POLICY } from './policy.ts';
+import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from './policy.ts';
 import { loadDomain, loadDomains, serialiseCompany, shareCompany, type StoredDomain, type Tenant } from './store.ts';
-import { DOMAIN_VERIFIER, type DomainVerifier } from './verifier.ts';
+import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from './verifier.ts';
 import { domainAudit, domainView } from './view.ts';
 
 const notFound = (): ApiError => new ApiError('not_found', 'no such domain');
@@ -31,11 +32,36 @@ async function reload(tenant: Tenant, id: string): Promise<StoredDomain> {
   return row;
 }
 
+/** The action of the audit entry of step 3 (the outcome written); step 1 records `domains.verify` (the stamp of the look). */
+export const OUTCOME_ACTION = 'domains.verify.outcome';
+
+/**
+ * Step 3 of a look: compare-and-set on the stamp of step 1. A row deleted meanwhile is not found (nothing written); a row stamped
+ * again by a later look belongs to that look (409, nothing written). A look-up that ran out of time is `unreachable`.
+ */
+export async function settleLook(id: string, stamp: Date, end: ProbeEnd<VerifyOutcome>, step: SettleStep): Promise<unknown> {
+  const outcome: VerifyOutcome = end.kind === 'done' ? end.value : 'unreachable';
+  const { tenant } = step;
+  await shareCompany(tenant);
+  const row = await loadDomain(tenant, id, 'check');
+  if (row === null) throw notFound();
+  if (row.lastCheckedAt === null || row.lastCheckedAt.getTime() !== stamp.getTime()) throw new ApiError('conflict', 'the domain was looked at again meanwhile, see its latest look');
+  const next = afterLook(row, outcome, stamp, VERIFY_POLICY);
+  const { models, transaction } = tenant;
+  const [count] = await models.DomainVerification.update({ verifiedAt: next.verifiedAt }, { where: { id, lastCheckedAt: stamp }, transaction });
+  if (count !== 1) throw new FoundationError('a locked domain row with the stamp of this look was not updated');
+  const after = await reload(tenant, id);
+  await step.audit.record({ action: OUTCOME_ACTION, objectType: 'domain', objectId: id, before: domainAudit(row), after: { ...domainAudit(after), outcome } });
+  return { outcome, domain: domainView(after) };
+}
+
 @Controller()
 export class DomainsController {
   constructor(
     @Inject(DOMAIN_VERIFIER) private readonly verifier: DomainVerifier,
     @Inject(PROBE_GATE) private readonly gate: ProbeGate,
+    @Inject(PROBE_SLOTS) private readonly slots: ProbeSlots,
+    @Inject(VERIFY_CAPS_OF) private readonly caps: ProbeCaps,
   ) {}
 
   @Route(domainsList)
@@ -66,27 +92,39 @@ export class DomainsController {
     return domainView(created);
   }
 
+  /**
+   * In three steps (app/probe-steps.ts, T-202): (1) in the transaction of the request the look is stamped on the row (`last_checked_at`,
+   * which starts its cooldown for every other request at once) and audited, then committed; (2) the look-up runs with no transaction or
+   * connection held, under VERIFY_CAPS (`caps`, module.ts); (3) a second short transaction writes the outcome only when the row is still there with the
+   * stamp of this look (settleLook).
+   */
   @Route(domainsVerify)
   async verify(@Ctx() ctx: RequestContext<typeof domainsVerify>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    // The gate first, before any lock: a look-up holds the connection and the row for up to the probe time-out, so a burst is refused
-    // at once (429), never queued on the pool or on the row (gate.ts).
+    // The rate and the cooldown of the name first, before any lock: a burst is refused at once (429), never queued (gate.ts).
     return this.gate.run(tenant.orgId, ctx.now, async (slot) => {
-      // The company (the audit entry names it), then the row: one look at a time per domain across processes, the second sees the first.
+      // The company (the audit entry names it), then the row: one stamp at a time per domain across processes, the second sees the first.
       await shareCompany(tenant);
       const stored = await loadDomain(tenant, ctx.params.id, 'check');
       if (stored === null) throw notFound();
       const wait = cooldownLeft(stored, ctx.now, VERIFY_POLICY);
       if (wait > 0) throw new ApiError('rate_limited', `the domain was looked at a moment ago, try again in ${String(wait)} seconds`, { headers: { 'retry-after': String(wait) } });
+      // A look the caps would refuse at the end of this step is refused before the cooldown of its name is counted (in memory, not
+      // undone by the rollback of the refusal).
+      this.slots.check(this.caps, tenant.orgId, callerOf(ctx.principal));
       // The cooldown of the name: a domain deleted and created again is the same name for the target.
       slot.claim(stored.domain);
-      const outcome = await this.verifier.verify({ domain: stored.domain, method: stored.method, challenge: stored.challenge });
-      const next = afterLook(stored, outcome, ctx.now, VERIFY_POLICY);
+      const stamp = ctx.now;
       const { models, transaction } = tenant;
-      await models.DomainVerification.update({ verifiedAt: next.verifiedAt, lastCheckedAt: next.lastCheckedAt }, { where: { id: stored.id }, transaction });
-      const after = await reload(tenant, stored.id);
-      await ctx.audit.record({ objectType: 'domain', objectId: after.id, before: domainAudit(stored), after: { ...domainAudit(after), outcome } });
-      return { outcome, domain: domainView(after) };
+      await models.DomainVerification.update({ lastCheckedAt: stamp }, { where: { id: stored.id }, transaction });
+      const stamped = await reload(tenant, stored.id);
+      await ctx.audit.record({ objectType: 'domain', objectId: stored.id, before: domainAudit(stored), after: domainAudit(stamped) });
+      const request = { domain: stored.domain, method: stored.method, challenge: stored.challenge };
+      return detached<VerifyOutcome>({
+        caps: this.caps,
+        probe: (signal) => this.verifier.verify(request, signal),
+        settle: { kind: 'transaction', run: (end, step) => settleLook(stored.id, stamp, end, step) },
+      });
     });
   }
 

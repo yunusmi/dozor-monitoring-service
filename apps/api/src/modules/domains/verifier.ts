@@ -31,7 +31,8 @@ export interface VerifyRequest {
 }
 
 export interface DomainVerifier {
-  verify(request: VerifyRequest): Promise<VerifyOutcome>;
+  /** `signal`: aborted when the caps of the probe end it (app/probe-steps.ts); the look-up must stop then. */
+  verify(request: VerifyRequest, signal?: AbortSignal): Promise<VerifyOutcome>;
 }
 
 /** Injection token of the DomainVerifier (tests give their own). */
@@ -111,12 +112,13 @@ export class ProbeDomainVerifier implements DomainVerifier {
     });
   }
 
-  async verify(request: VerifyRequest): Promise<VerifyOutcome> {
-    return request.method === 'dns' ? this.#dns(request) : this.#file(request);
+  async verify(request: VerifyRequest, signal?: AbortSignal): Promise<VerifyOutcome> {
+    return request.method === 'dns' ? this.#dns(request, signal) : this.#file(request, signal);
   }
 
-  async #dns(request: VerifyRequest): Promise<VerifyOutcome> {
-    const signal = AbortSignal.timeout(this.#settings.timeoutMs);
+  async #dns(request: VerifyRequest, outer: AbortSignal | undefined): Promise<VerifyOutcome> {
+    const own = AbortSignal.timeout(this.#settings.timeoutMs);
+    const signal = outer === undefined ? own : AbortSignal.any([own, outer]);
     let records: readonly string[];
     try {
       records = await this.#settings.dns.query({ name: `${TXT_PREFIX}.${request.domain}`, type: 'TXT', server: null, timeoutMs: this.#settings.timeoutMs, signal });
@@ -128,11 +130,11 @@ export class ProbeDomainVerifier implements DomainVerifier {
     return txtMatches(records, request.challenge) ? 'verified' : 'not_found';
   }
 
-  async #file(request: VerifyRequest): Promise<VerifyOutcome> {
+  async #file(request: VerifyRequest, signal: AbortSignal | undefined): Promise<VerifyOutcome> {
     const result = await runHttpCheck(
       this.#env,
       { baseUrl: `https://${request.domain}`, method: 'GET', path: FILE_PATH, headers: [], expect: { status: 200 } },
-      { ...FILE_OPTIONS, timeoutMs: this.#settings.timeoutMs },
+      { ...FILE_OPTIONS, timeoutMs: this.#settings.timeoutMs, ...(signal === undefined ? {} : { signal }) },
     );
     return fileOutcome(result, request.challenge);
   }

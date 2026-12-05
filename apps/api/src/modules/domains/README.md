@@ -15,13 +15,17 @@ companies may confirm the same one, each with its own challenge).
 - Look-up (`verifier.ts`): SSRF-safe. DNS: a TXT query through a fresh c-ares resolver, only compared. File: the HTTP checker of
   `@dozor/checkers` with a public-only policy, port 443, https, no redirects, 1 KiB body, `hideForbiddenNames`; the answer is one word,
   never an address, status, body or error text. Tests: `module.ts` exports `domainsModule(verifier)`.
-- Gate (`gate.ts`): a look-up holds the connection of its request and a row lock for up to the probe time-out (the pipeline opened
-  the transaction already; moving the probe outside it is a foundation follow-up). So before any lock, per process: at most 2
-  look-ups at once, 1 per company, 10 per minute per company, and a cooldown per (company, domain name) that survives deleting and
-  creating the domain again. A refusal is 429 with Retry-After at once, never a queue. The numbers are in `VERIFY_POLICY`.
+- Three steps (T-202, `app/probe-steps.ts`): the request stamps the look on the row (`last_checked_at`, the start of its cooldown) and
+  audits it (`domains.verify`), then commits; the look-up runs with no transaction or connection held under `VERIFY_CAPS` (2 at once
+  per process, 1 per company, 1 per caller, 6 s); a second short transaction writes the outcome only when the row is still there with
+  the same stamp (`settleLook`: deleted -> 404, stamped again -> 409, nothing written) and audits it (`domains.verify.outcome`).
+- Gate (`gate.ts`): before any lock, per process: at most 2 stamps at once, 1 per company, 10 looks per minute per company, and a
+  cooldown per (company, domain name) that survives deleting and creating the domain again. The caps are checked before the name is
+  counted. A refusal is 429 with Retry-After at once, never a queue. The numbers are in `VERIFY_POLICY`.
 - Tests: `domains.test.ts` (names, SSRF of the look-up with fake DNS and dialer, limits), `gate.test.ts` (the gate, and the file
   look-up end to end through a real local TLS server with a test root: 200 -> checker -> preview -> verified),
-  `domains.integration.ts` (HTTP on a slot database, stand-in verifier).
+  `domains.integration.ts` (HTTP on a slot database, stand-in verifier), `probe-steps.integration.ts` (T-202: a pool of two
+  connections with blackhole look-ups, a deletion during a look-up, a failing look-up, and the checks probe path `testProbe`).
 - Limits (`limits.ts`): for the checks module (T-166): `enforceUnverifiedDomainLimits(tenant, {host, intervalSeconds,
   existingUnverifiedChecks})` in the transaction of a cloud check change; the count of the other unconfirmed checks is the caller's
   (`isHostVerified`).
@@ -30,5 +34,5 @@ Open questions as parameters (one place each): Q-06 limits `UNVERIFIED_DOMAIN_LI
 (no IDN; DNS covers subdomains, a file only its host); `VERIFY_POLICY` (cooldown 30 s, a proof that is gone revokes, 2 at once, 1 per company, 10 per minute per company);
 `PROBE_SETTINGS` (5 s, `denyCidrs` of Dozor itself empty until Q-24); `DOMAINS_MANAGE` (owner and admin); `MAX_DOMAINS` 100.
 
-Known gaps: the gate is per process (several API processes multiply its numbers; the row cooldown holds across them); the DNS TXT
+Known gaps: the gate and the caps are per process (several API processes multiply its numbers; the row cooldown holds across them); the DNS TXT
 look-up is tested with a fake transport only.

@@ -1,7 +1,7 @@
-// Test runs of checks (POST /checks/test) are bounded per process: a run holds the transaction of its request (a database connection)
-// for up to TEST_MAX_TIMEOUT_MS while it probes the network. At most one run per caller and a few per process; a refusal is 429
-// rate_limited with Retry-After, never a queue (a queue would hold the connection of the waiting request). T-202 moves the probe out of
-// the transaction; until then these limits keep the pool of a process from being drained by test runs.
+// Test runs of checks (POST /checks/test) are bounded per process. Since T-202 the probe runs outside the transaction of its request
+// (app/probe-steps.ts) under TEST_PROBE_CAPS of probe.ts (the same numbers per caller and process, and one per company): this gate
+// bounds only step 1, the work in the transaction before the probe. At most one run per caller and a few per process; a refusal is 429
+// rate_limited with Retry-After, never a queue (a queue would hold the connection of the waiting request).
 import { ApiError } from '../../app/index.ts';
 
 export interface TestRunLimits {

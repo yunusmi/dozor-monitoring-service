@@ -20,3 +20,5 @@ export const CLOCK = Symbol('dozor.clock');
 export const AUTHENTICATORS = Symbol('dozor.authenticators');
 /** `RequestLimiters` of ./auth.ts. */
 export const LIMITERS = Symbol('dozor.limiters');
+/** `ProbeSlots` of ./probe-steps.ts: the caps of the probes that run outside the transaction of their request (T-202). */
+export const PROBE_SLOTS = Symbol('dozor.probe-slots');

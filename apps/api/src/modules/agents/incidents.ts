@@ -186,7 +186,8 @@ export interface OfflineReport {
   readonly skipped: boolean;
   /**
    * The stored last_seen_at as read (epoch ms), null when the agent is gone, offline already or never seen. A skip with a value means
-   * "not silent long enough yet": the caller judges again at lastSeenAt + the threshold when that time is its own (session.ts).
+   * "not silent long enough yet": the caller does not re-judge at lastSeenAt + threshold (that time is by the database clock, not its
+   * own) but after retryInMs, which the database computed.
    */
   readonly lastSeenAt: number | null;
   /** On a skip with a lastSeenAt: ms until the threshold passes, by the clock of the database (when to judge again); else null. */

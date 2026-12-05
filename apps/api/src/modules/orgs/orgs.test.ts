@@ -17,7 +17,7 @@ import { environmentSetError, firstError, memberError } from './errors.ts';
 import { uniqueTeams } from './members.controller.ts';
 import { inviteSnapshot } from './invites.controller.ts';
 import { acceptThrottleKey } from './accept.controller.ts';
-import { addressKey, DEFAULT_INVITE_MAIL_LIMITS, InviteCooldown } from './invite-limits.ts';
+import { DEFAULT_INVITE_MAIL_LIMITS, InviteCooldown, inviteAddressKey } from './invite-limits.ts';
 import { inviteLink, type InviteLetter, renderInviteMail, UnconfiguredInviteDelivery } from './invite-delivery.ts';
 import { Secret } from '@dozor/crypto/redact';
 import { apiModule, orgsProviders, SHIPPED_PREVIEW_EMAIL } from './module.ts';
@@ -293,20 +293,68 @@ describe('the audit snapshot of an invite', () => {
 });
 
 describe('limits of invite letters (INTERIM, Q-104)', () => {
-  it('the defaults: the cooldown of sign-in mail, 100 a company within 24 hours', () => {
-    expect(DEFAULT_INVITE_MAIL_LIMITS).toEqual({ cooldownMs: 60_000, dailyPerCompany: 100, windowMs: 86_400_000 });
+  it('the defaults: the cooldown of sign-in mail, 100 a company and 10 an address within 24 hours', () => {
+    expect(DEFAULT_INVITE_MAIL_LIMITS).toEqual({ cooldownMs: 60_000, dailyPerCompany: 100, dailyPerAddress: 10, windowMs: 86_400_000 });
     expect(Object.isFrozen(DEFAULT_INVITE_MAIL_LIMITS)).toBe(true);
   });
 
-  it('one letter per normalised address per cooldown, exactly at the boundary the next one goes', () => {
-    const cooldown = new InviteCooldown(60_000);
-    expect(cooldown.take('a@example.invalid', 1_000)).toBe(0);
-    expect(cooldown.take(' A@Example.INVALID ', 1_001)).toBe(59_999);
-    expect(cooldown.take('a@example.invalid', 60_999)).toBe(1);
-    expect(cooldown.take('b@example.invalid', 60_999)).toBe(0);
-    expect(cooldown.take('a@example.invalid', 61_000)).toBe(0);
-    expect(cooldown.take('a@example.invalid', 61_000)).toBe(60_000);
-    expect(addressKey('a@example.invalid')).not.toContain('example');
+  const A = '0190a5b0-0000-7000-8000-0000000000a1';
+  const B = '0190a5b0-0000-7000-8000-0000000000b2';
+  const waitOf = (r: { wait: number }): number => r.wait;
+
+  it('one letter per normalised address per company per cooldown, exactly at the boundary the next one goes', () => {
+    const cooldown = new InviteCooldown(60_000, 100, 86_400_000);
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 1_000))).toBe(0);
+    expect(waitOf(cooldown.take(A, ' A@Example.INVALID ', 1_001))).toBe(59_999);
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 60_999))).toBe(1);
+    expect(waitOf(cooldown.take(A, 'b@example.invalid', 60_999))).toBe(0);
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 61_000))).toBe(0);
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 61_000))).toBe(60_000);
+    expect(inviteAddressKey('a@example.invalid')).not.toContain('example');
+  });
+
+  it('the cooldown of one company never delays another company (and the refusal names no other company)', () => {
+    const cooldown = new InviteCooldown(60_000, 100, 86_400_000);
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 1_000))).toBe(0);
+    expect(waitOf(cooldown.take(B, 'a@example.invalid', 1_001))).toBe(0);
+    expect(inviteAddressKey('a@example.invalid', A)).not.toBe(inviteAddressKey('a@example.invalid', B));
+  });
+
+  it('the cap counts distinct companies: one company never trips it for another, N distinct companies do; the wait is the whole window', () => {
+    const cooldown = new InviteCooldown(10, 3, 1_000);
+    for (let i = 0; i < 20; i += 1) expect(waitOf(cooldown.take(A, 'a@example.invalid', 100 + i * 20))).toBe(0);
+    expect(waitOf(cooldown.take(B, 'a@example.invalid', 600))).toBe(0);
+    expect(waitOf(cooldown.take('0190a5b0-0000-7000-8000-0000000000c3', 'a@example.invalid', 601))).toBe(0);
+    expect(cooldown.take('0190a5b0-0000-7000-8000-0000000000d4', 'a@example.invalid', 700)).toEqual({ ok: false, wait: 1_000, why: 'address_cap' });
+    expect(waitOf(cooldown.take(A, 'other@example.invalid', 700))).toBe(0);
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 701))).toBe(0); // a counted company is not refused by the cap
+    expect(waitOf(cooldown.take('0190a5b0-0000-7000-8000-0000000000d4', 'a@example.invalid', 1_200))).toBe(0); // A's slot aged out
+  });
+
+  it('a refused letter reserves nothing; a released reservation gives the cooldown and the cap slot back', () => {
+    const cooldown = new InviteCooldown(60_000, 1, 1_000_000);
+    const first = cooldown.take(A, 'a@example.invalid', 1_000);
+    if (!first.ok) throw new Error('expected a reservation');
+    expect(cooldown.take(B, 'a@example.invalid', 1_001)).toMatchObject({ why: 'address_cap' });
+    first.release();
+    first.release(); // twice is harmless
+    const again = cooldown.take(A, 'a@example.invalid', 1_002);
+    expect(again.wait).toBe(0);
+    // Parallel callers: the second is refused while the first is still reserved.
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 1_003))).toBeGreaterThan(0);
+  });
+
+  it('releasing a failed repeat from a company already counted keeps that company\'s earlier cap slot', () => {
+    const cooldown = new InviteCooldown(10, 3, 1_000);
+    const address = 'a@example.invalid';
+    expect(waitOf(cooldown.take(A, address, 0))).toBe(0); // A's letter is sent: its slot is counted
+    const repeat = cooldown.take(A, address, 100); // after the cooldown A takes again ...
+    if (!repeat.ok) throw new Error('expected a reservation');
+    repeat.release(); // ... and the send fails: the repeat is given back, A's earlier slot stays
+    expect(waitOf(cooldown.take(B, address, 200))).toBe(0);
+    expect(waitOf(cooldown.take('0190a5b0-0000-7000-8000-0000000000c3', address, 201))).toBe(0); // the cap (3) minus A's slot is now full
+    expect(cooldown.take('0190a5b0-0000-7000-8000-0000000000d4', address, 300)).toEqual({ ok: false, wait: 1_000, why: 'address_cap' });
+    expect(waitOf(cooldown.take(A, address, 400))).toBe(0); // A still holds its slot and is not refused
   });
 });
 

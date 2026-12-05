@@ -14,10 +14,14 @@ test('the title and the interim parameters are pinned (a change is a product dec
 test('the SQL text is pinned', () => {
   assert.equal(AGENT_LOCK_SQL, 'SELECT env_ids, last_seen_at, status FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE');
   assert.equal(AGENT_MARK_OFFLINE_SQL, "UPDATE agents SET status = 'offline' WHERE org_id = $1 AND id = $2");
-  assert.match(AGENT_CHECKS_SQL, /\$2 = ANY \(c\.run_from\) AND se\.env_id = ANY \(\$3::uuid\[\]\) AND \(c\.env_ids IS NULL OR se\.env_id = ANY \(c\.env_ids\)\)/);
-  assert.match(AGENT_CHECKS_SQL, /se\.enabled/);
-  assert.match(AGENT_CHECKS_SQL, /e\.archived_at IS NULL/);
-  assert.match(AGENT_CHECKS_SQL, /ORDER BY c\.id, se\.env_id$/);
+  assert.equal(
+    AGENT_CHECKS_SQL,
+    `SELECT c.id, c.service_id, se.env_id FROM checks c
+   JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.enabled
+   JOIN environments e ON e.org_id = se.org_id AND e.id = se.env_id AND e.archived_at IS NULL
+  WHERE c.org_id = $1 AND $2 = ANY (c.run_from) AND se.env_id = ANY ($3::uuid[]) AND (c.env_ids IS NULL OR se.env_id = ANY (c.env_ids))
+  ORDER BY c.id, se.env_id`,
+  );
 });
 
 test('the open incidents query: the lock is added only when asked', () => {

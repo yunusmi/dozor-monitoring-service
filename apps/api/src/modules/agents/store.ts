@@ -161,7 +161,11 @@ export class AgentStore {
    * A connection was accepted: online, seen now, its address; its offline incidents close (core decideAgentOnline). The time of it all
    * is the clock of the database, taken by the UPDATE after the agent row is locked (T-246): it is last_seen_at, the `seenAt` and `at`
    * of the closing, and the `lastSeenAt` returned for the session, so no clock of an API process meets the one that opened the incident.
-   * connected() and seen() both overwrite last_seen_at: under the row lock the statements are ordered, so the database time only grows.
+   * connected() and seen() both overwrite last_seen_at: under the row lock the statements are ordered, so the database time only grows
+   * (unless the database clock itself steps back: last_seen_at then moves back too, retryInMs becomes about 60 s plus the step, and no
+   * agent is judged offline falsely).
+   * last_seen_at and the closing time are taken after the lock only because FOR NO KEY UPDATE is a separate, earlier statement: merged
+   * into the UPDATE (or with a key column updated) statement_timestamp() would be the time before the lock wait, not after it.
    */
   async connected(agent: AgentPrincipal, ip: string | null): Promise<{ readonly wasOffline: boolean; readonly closed: number; readonly lastSeenAt: number } | null> {
     return this.db.tenant(agent.orgId, async ({ query }) => {

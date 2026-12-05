@@ -18,13 +18,8 @@ import { NO_GAP, type OpeningPolicy, openingPolicy } from '../incidents/policy.t
 import { INCIDENT_COLUMNS, toIncident } from '../incidents/rows.ts';
 import { IncidentStore } from '../incidents/store.ts';
 import type { Logger } from '../logger.ts';
+import { AGENT_CHECKS_SQL, AGENT_LOCK_SQL, AGENT_MARK_OFFLINE_SQL, AGENT_OFFLINE_TITLE, agentLocation, agentOpenIncidentsSql } from '@dozor/core/agents';
 import {
-  AGENT_CHECKS_SQL,
-  AGENT_LOCK_SQL,
-  AGENT_MARK_OFFLINE_SQL,
-  AGENT_OFFLINE_TITLE,
-  agentLocation,
-  agentOpenIncidentsSql,
   type AgentKey,
   agentRef,
   FIRST_KEY,

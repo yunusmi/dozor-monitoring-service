@@ -35,13 +35,13 @@ export function useIncidentActions(source: IncidentsSource, id: string) {
   const refresh = useCallback(() => client.invalidateQueries({ queryKey: queryKey(scope, 'incidents') }), [client, scope]);
 
   const run = useCallback(
-    async (kind: ActionKind): Promise<Outcome | null> => {
+    async (kind: ActionKind, expectLevel?: number): Promise<Outcome | null> => {
       if (running.current) return null;
       running.current = true;
       setBusy(kind);
       const holder = kind === 'ack' ? ack : kind === 'escalate' ? escalate : resolve;
       try {
-        const incident = await (kind === 'ack' ? source.ack(id, holder.key()) : kind === 'escalate' ? source.escalate(id, holder.key()) : source.resolve(id, holder.key()));
+        const incident = await (kind === 'ack' ? source.ack(id, holder.key()) : kind === 'escalate' ? source.escalate(id, holder.key(), expectLevel) : source.resolve(id, holder.key()));
         holder.settle();
         // the answer is the incident as it is now: show it at once, then read the events (they changed too)
         client.setQueryData<IncidentDetailRecord>(queryKey(scope, 'incidents', 'one', id), (old) => (old === undefined ? old : { ...old, ...incident }));

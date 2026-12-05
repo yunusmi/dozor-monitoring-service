@@ -21,6 +21,12 @@ const PROBES_AT_ONCE = 4;
 const problemText = (t: OnboardingT, p: RowProblem): string =>
   p === 'https' ? t('rowNeedHttps') : p === 'internal' ? t('rowInternal') : p === 'name' ? t('rowBadName') : p === 'duplicate' ? t('rowDuplicate') : t('rowBadUrl');
 
+const withoutId = (set: ReadonlySet<number>, id: number): ReadonlySet<number> => {
+  const next = new Set(set);
+  next.delete(id);
+  return next;
+};
+
 interface Saved {
   /** The path the check was planned for: a retry attaches THIS check to the saved service, never one for a path typed later. */
   readonly serviceId: string;
@@ -50,7 +56,10 @@ export function ServicesStep({
   const [results, setResults] = useState<ReadonlyMap<number, RowResult>>(new Map());
   const [saved, setSaved] = useState<ReadonlyMap<number, Saved>>(new Map());
   const [rowErrors, setRowErrors] = useState<ReadonlyMap<number, string>>(new Map());
+  // rows whose createService ended unknown: the service may exist, so the row stays as it was until a retry with the same key settles it
+  const [unsure, setUnsure] = useState<ReadonlySet<number>>(new Set());
   const [saving, setSaving] = useState(false);
+  const [skipAsked, setSkipAsked] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
   const aborter = useRef(new AbortController());
@@ -138,13 +147,17 @@ export function ServicesStep({
       const address = parseAddress(row.url);
       if (!address.ok) continue;
       const name = row.name.trim();
+      let creating = false;
       try {
         let entry = saved.get(row.id);
         if (entry === undefined) {
+          creating = true;
           const made = await source.createService(
             { name, type: 'http', envs: [{ env_id: productionId, base_url: address.value.baseUrl, enabled: true }] },
             keyFor(`service|${row.id}|${name}|${address.value.baseUrl}`),
           );
+          creating = false;
+          setUnsure((cur) => withoutId(cur, row.id));
           entry = { serviceId: made.id, path: address.value.path, checked: false };
           const current = entry;
           setSaved((cur) => new Map(cur).set(row.id, current));
@@ -159,6 +172,10 @@ export function ServicesStep({
       } catch (e) {
         failed = true;
         const outcome = outcomeOf(e);
+        if (creating) {
+          // unknown: keep the row locked; a definite answer settles it
+          setUnsure((cur) => (outcome === 'maybe' ? new Set(cur).add(row.id) : withoutId(cur, row.id)));
+        }
         errors.set(row.id, outcome === 'conflict' ? t('saveConflict') : t('saveFailedRow'));
         if (outcome === 'forbidden') setError(t('saveForbidden'));
         // a definite refusal ends that attempt: the next one is a new action
@@ -174,6 +191,19 @@ export function ServicesStep({
     onDone();
   };
 
+  // saveAll retries every row that waits, not one: the label says so
+  const retryButton = <Button variant="ghost" type="button" onClick={() => { void saveAll(); }}>{t('retryRow')}</Button>;
+
+  // Skip must not silently leave a service without its check (or one whose creation is unknown): the first press warns, the second leaves
+  const unfinished = rows.some((r) => (saved.get(r.id) !== undefined && saved.get(r.id)?.checked !== true) || unsure.has(r.id));
+  const skip = (): void => {
+    if (unfinished && !skipAsked) {
+      setSkipAsked(true);
+      return;
+    }
+    onSkip();
+  };
+
   const verdictCell = (row: ServiceRow): ReactNode => {
     const entry = saved.get(row.id);
     if (entry?.checked === true) return <span className="ob-res"><CheckCircle size={16} aria-hidden="true" />{t('savedRow')}</span>;
@@ -182,7 +212,10 @@ export function ServicesStep({
       return saving ? (
         <span className="ob-res" role="status"><CircleNotch size={16} aria-hidden="true" className="ob-spin" />{t('saving')}</span>
       ) : (
-        <span className="ob-res ob-res-bad" role="status"><Warning size={16} aria-hidden="true" />{t('checkNotSaved')}<Button variant="ghost" type="button" onClick={() => { void saveAll(); }}>{t('retryRow')}</Button></span>
+        <span className="ob-res ob-res-bad">
+          <span role="status"><Warning size={16} aria-hidden="true" />{t('checkNotSaved')}</span>
+          {retryButton}
+        </span>
       );
     }
     const r = currentVerdict(row, results.get(row.id));
@@ -192,7 +225,14 @@ export function ServicesStep({
       return <span className="ob-res ob-res-bad" role="status"><Warning size={16} aria-hidden="true" />{problemText(t, problem)}</span>;
     }
     const failedSave = rowErrors.get(row.id);
-    if (failedSave !== undefined) return <span className="ob-res ob-res-bad" role="status"><Warning size={16} aria-hidden="true" />{failedSave}</span>;
+    if (failedSave !== undefined) {
+      return (
+        <span className="ob-res ob-res-bad">
+          <span role="status"><Warning size={16} aria-hidden="true" />{failedSave}</span>
+          {unsure.has(row.id) && !saving && retryButton}
+        </span>
+      );
+    }
     switch (r.verdict) {
       case 'checking': return <span className="ob-res" role="status"><CircleNotch size={16} aria-hidden="true" className="ob-spin" />{t('answerChecking')}</span>;
       case 'ok': return <span className="ob-res"><CheckCircle size={16} aria-hidden="true" />{r.latencyMs === null ? t('answerOkNoTime') : t('answerOk', { ms: Math.round(r.latencyMs) })}</span>;
@@ -219,7 +259,7 @@ export function ServicesStep({
           <span>{t('colService')}</span><span>{t('colUrl')}</span><span>{t('colAnswer')}</span><span>{t('colSsl')}</span><span />
         </div>
         {rows.map((row, i) => {
-          const locked = saved.get(row.id) !== undefined;
+          const locked = saved.get(row.id) !== undefined || unsure.has(row.id);
           const shown = touched || row.url.trim() !== '';
           const problem = shown ? rowProblem(row, rows) : null;
           return (
@@ -259,11 +299,12 @@ export function ServicesStep({
         <span className="dz-text-muted">{rows.length >= MAX_SERVICES_AT_ONCE ? t('tooManyRows', { max: MAX_SERVICES_AT_ONCE }) : t('pasteHint')}</span>
       </div>
       {error !== null && <Banner tone="problem" announce="assertive" title={error} />}
+      {skipAsked && unfinished && <Banner tone="problem" announce="assertive" title={t('skipUnfinished')} />}
       <div className="ob-actions">
         <span className="ob-hint dz-text-muted" role="status">
           {asked ? `${t('checkSummary', { ok: okCount, total: pending.length + doneCount })} ${t('onlyOkSaved')}` : t('otherSources')}
         </span>
-        <Button type="button" variant="ghost" disabled={saving} onClick={onSkip}>{t('skip')}</Button>
+        <Button type="button" variant="ghost" disabled={saving} onClick={skip}>{t(skipAsked && unfinished ? 'skipAnyway' : 'skip')}</Button>
         <Button type="button" variant="secondary" disabled={saving || checking || productionId === null || rows.every((r) => rowProblem(r, rows) !== null)} onClick={() => { void checkAll(); }}>
           <Play size={14} aria-hidden="true" />{t('checkAll')}
         </Button>

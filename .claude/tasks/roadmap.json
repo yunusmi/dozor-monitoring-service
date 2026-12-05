@@ -3680,7 +3680,8 @@
         "apps/android/app/src/main/java/dev/dozor/AppContainer.kt",
         "apps/android/app/src/main/java/dev/dozor/DozorApplication.kt",
         "apps/android/app/src/main/java/dev/dozor/MainActivity.kt",
-        "apps/android/app/src/main/java/dev/dozor/profile/ProfileScreen.kt"
+        "apps/android/app/src/main/java/dev/dozor/profile/ProfileScreen.kt",
+        "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

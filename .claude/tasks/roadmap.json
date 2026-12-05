@@ -599,6 +599,11 @@
       "id": "Q-109",
       "status": "open",
       "text": "Shift swaps (T-060 review): creating and accepting a swap needs schedules.manage (engineer of every environment). A viewer, or an engineer limited to some environments, can be in a rotation and be asked for a swap, but can never accept it, and cannot ask for one although the mobile M6 screen offers \"обмен сменой\". Should every person in a rotation be allowed to ask for and accept swaps of their own shifts, or should create refuse when the recipient cannot accept?"
+    },
+    {
+      "id": "Q-110",
+      "status": "open",
+      "text": "Invite preview (T-250, GET /invites/{token}, screen A5): (a) show the invited email in full or masked (a***@example.com)? Interim full, because A5 puts it into the read-only username field and checks the password against it, and whoever holds the link can accept anyway. (b) The A5 mockup shows \"16 сервисов · 6 участников\"; the preview leaves member and service counts out to keep the data minimal (the web hides the line). Show them to an anonymous link holder or not?"
     }
   ],
   "tasks": [
@@ -8749,7 +8754,8 @@
       "owns": [
         "packages/contracts/src/orgs/**",
         "packages/contracts/src/endpoint-table.ts",
-        "apps/api/src/modules/orgs/**"
+        "apps/api/src/modules/orgs/**",
+        "packages/contracts/src/contract.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

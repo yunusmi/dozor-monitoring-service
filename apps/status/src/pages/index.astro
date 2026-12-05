@@ -1,6 +1,6 @@
 ---
-// The bare origin names no page: every status page lives at /<slug>. (On a customer's own domain the root would be that page, once
-// the API can find a page by its domain; see the T-091 report.)
+// The bare origin of this app names no page: every status page lives at /<slug>. On a customer's verified domain the middleware
+// rewrites `/` to that page before this route is reached (T-294, middleware.ts).
 import { PUBLIC_CACHE_SECONDS } from '@dozor/contracts/public';
 import Base from '../layouts/Base.astro';
 import Message from '../components/Message.astro';

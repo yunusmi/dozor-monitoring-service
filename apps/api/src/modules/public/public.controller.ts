@@ -9,6 +9,7 @@ import type { TenantScope } from '@dozor/database/client';
 import { ApiError, type ApiModels, CLOCK, type Clock, Ctx, FoundationError, type RequestContext, Route } from '../../app/index.ts';
 import type { RateLimiter } from '../../app/rate-limit.ts';
 import type { PublicSet } from './descriptors.ts';
+import { type DomainCache, normaliseHost } from './domains.ts';
 import { buildComponents, buildIncidents, buildStatus, PUBLIC_FEED, type PublicFeed } from './feed.ts';
 import { readLink, signLink } from './links.ts';
 import type { SubscriptionMailer } from './mail.ts';
@@ -21,6 +22,7 @@ export const SNAPSHOTS = Symbol('dozor.public.snapshots');
 export const PUBLIC_SETTINGS = Symbol('dozor.public.settings');
 export const SUBSCRIPTION_MAILER = Symbol('dozor.public.mailer');
 export const EMAIL_LIMITER = Symbol('dozor.public.email-limiter');
+export const DOMAINS = Symbol('dozor.public.domains');
 
 function readerOf(ctx: RequestContext): PageReader {
   const scopes = ctx.scopes;
@@ -61,6 +63,7 @@ export function publicController(set: PublicSet): Type<unknown> {
       @Inject(SUBSCRIPTION_MAILER) private readonly mailer: SubscriptionMailer,
       @Inject(EMAIL_LIMITER) private readonly emails: RateLimiter,
       @Inject(CLOCK) private readonly clock: Clock,
+      @Inject(DOMAINS) private readonly domains: DomainCache,
     ) {}
 
     @Route(set.status)
@@ -186,6 +189,18 @@ export function publicController(set: PublicSet): Type<unknown> {
         }
       });
       return { unsubscribed: true };
+    }
+
+    // Declared last on purpose: Express tries routes in the order they are bound, so `/domains/badge.svg` stays the badge of a page
+    // named `domains` (descriptors.ts). A name the rules refuse is the same 404 as an unknown or unverified one.
+    @Route(set.domain)
+    async domain(@Ctx() ctx: RequestContext<PublicSet['domain']>): Promise<unknown> {
+      const host = normaliseHost(ctx.params.host);
+      if (host === null) throw pageNotFound();
+      const scopes = ctx.scopes;
+      if (scopes === null) throw new FoundationError('a public route has request scopes');
+      const page = await this.domains.get((name, fn) => scopes.lookup('public', name, fn), host, ctx.now);
+      return { page };
     }
   }
   return PublicController;

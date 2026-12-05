@@ -624,6 +624,16 @@
       "id": "Q-114",
       "status": "open",
       "text": "Telegram shared bot and chat ownership (T-053 review I4): nothing proves a chat_id belongs to the company, so once channels can be saved, company A could point the shared Dozor bot at company B group or at any person who started the bot and post its own template text (links). Proposal: before a shared-bot channel is saved, the bot must be in the chat and a one-time code is confirmed from inside it (like T-302 for people). Agree, or another rule?"
+    },
+    {
+      "id": "Q-115",
+      "status": "open",
+      "text": "New dependency for Android push (T-112): com.google.firebase:firebase-messaging (via firebase-bom) plus the google-services plugin and google-services.json. Without it the app cannot receive FCM pushes; the alerts package is built behind an interface and needs only a 6-line service once approved. Approve? (iOS needs no new dependency.)"
+    },
+    {
+      "id": "Q-116",
+      "status": "open",
+      "text": "Android critical alerts policy (T-112): (1) Android 14+ grants USE_FULL_SCREEN_INTENT by default only to calling/alarm apps; Play needs a declaration and may refuse an on-call pager, so D1 may fall back to a heads-up until the user allows it - accept? (2) the critical channel sounds on the alarm stream (rings on a phone set to vibrate) - keep or use the notification stream? (3) Ack/Escalate/Snooze work from the lock screen without unlocking (as the D1 mockup shows) - keep? (4) after sign-out the device stays registered and still receives pages (no unregister endpoint) - keep for on-call reliability, or unregister on sign-out? (5) D2 mockup third button is Note, the contract has Snooze - which? (6, from T-103 iOS) the same applies on iOS: actions run from the lock screen without unlocking, and pages keep arriving after sign-out until a DELETE /me/devices (or session-bound devices) exists. (7) The APNs environment (sandbox or production) of a device token is not in the registration request; the server cannot tell debug tokens from production ones - add a field or keep it per deployment?"
     }
   ],
   "tasks": [
@@ -2512,7 +2522,7 @@
       "owns": [
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "threshold validation",
         "per-environment override",
@@ -3523,7 +3533,12 @@
       ],
       "owns": [
         "apps/ios/Notifications/**",
-        "apps/ios/LiveActivity/**"
+        "apps/ios/LiveActivity/**",
+        "apps/ios/project.yml",
+        "apps/ios/Core/Resources/Dozor.entitlements",
+        "apps/ios/Core/App/DozorApp.swift",
+        "apps/ios/Core/App/MainTabView.swift",
+        "apps/ios/Features/Profile/ProfileViews.swift"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -3532,7 +3547,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "mobile",
       "claimedAt": "2026-12-05T06:10:52.295Z"
     },
@@ -3657,7 +3672,16 @@
         "T-054"
       ],
       "owns": [
-        "apps/android/app/src/main/java/dev/dozor/alerts/**"
+        "apps/android/app/src/main/java/dev/dozor/alerts/**",
+        "apps/android/app/src/test/java/dev/dozor/alerts/**",
+        "apps/android/app/src/main/AndroidManifest.xml",
+        "apps/android/app/src/main/res/values/strings.xml",
+        "apps/android/app/src/main/res/values-en/strings.xml",
+        "apps/android/app/src/main/java/dev/dozor/AppContainer.kt",
+        "apps/android/app/src/main/java/dev/dozor/DozorApplication.kt",
+        "apps/android/app/src/main/java/dev/dozor/MainActivity.kt",
+        "apps/android/app/src/main/java/dev/dozor/profile/ProfileScreen.kt",
+        "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -3666,7 +3690,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "mobile",
       "claimedAt": "2026-12-05T06:10:53.149Z"
     },
@@ -7316,7 +7340,7 @@
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - M1 stale agent: location in the HTTP template makes the SSL insert fail checks_agent_refs -> address PUT 409 (regression); m2 limit checked before authorization; m3 rollback test cannot fail, mislabelled tests; m4 no shareCompany before insert; m5 duplicated SSL creation vs checks module (-> T-213); m6 re-created deleted auto SSL check (-> Q-97). Authorization, transaction, bounds sound.",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T20:38:17.380Z"
     },
@@ -7432,7 +7456,7 @@
         "apps/web/src/features/auth/InviteAcceptPage.tsx",
         "apps/web/src/features/auth/auth.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the invite token never appears in a query string, Referer or server log",
         "old ?token invite links handled like reset links (Q-88)",
@@ -8641,7 +8665,7 @@
         "apps/web/src/app/router/pages.tsx",
         "apps/web/src/app/router/pages.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "no company -> /onboarding",
         "a user with a company never lands there",
@@ -10191,7 +10215,7 @@
         "apps/status/README.md",
         "apps/status/.env.example"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "unverified or unknown host 404",
         "lookup answers only verified domains",
@@ -10427,7 +10451,8 @@
         "from the T-053 review (I3): company-bot webhook secrets derive from a key of their own (keyring label dozor/v1/mac/telegram-webhook), not from TELEGRAM_WEBHOOK_SECRET, which is sent as a header on every shared-bot update",
         "from the T-053 review (I3): on a /webhook/<channelId> path the handler requires a telegram channel with that id in the callback's company (decoded.orgId); a mismatch is refused",
         "from the T-053 round-2 review (N1): the company-bot integration test in telegram.integration.ts acks through a path whose channel id does not exist; once the path is bound, it uses a real telegram channel of company A and a mismatch test is added",
-        "from the T-053 review (M1): packages/core/src/notify/outbox.ts:224 says a removed bot is retryable false, while X8 retries a refused chat; align the comment (or the behaviour) and record which rule holds"
+        "from the T-053 review (M1): packages/core/src/notify/outbox.ts:224 says a removed bot is retryable false, while X8 retries a refused chat; align the comment (or the behaviour) and record which rule holds",
+        "from the T-061 review: two channels (maybe two companies) with the same bot token - the last setWebhook wins; once the path is bound to the company, refuse a bot token already used by another channel or document the rule"
       ],
       "evidence": [],
       "review": null,
@@ -10507,9 +10532,17 @@
         "apps/worker/src/config.ts",
         "apps/worker/src/worker.ts",
         "apps/worker/.env.example",
-        "packages/contracts/src/push/index.ts"
+        "packages/contracts/src/push/index.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/src/worker.stop.test.ts",
+        "apps/worker/src/integration/notifier-wiring.integration.ts",
+        "apps/worker/src/worker.push.test.ts",
+        "apps/worker/src/notifier/push/payload.test.ts",
+        "apps/worker/src/notifier/push/index.ts",
+        "apps/worker/src/notifier/push/README.md",
+        "apps/worker/src/notifier/push/payload.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a push delivery reaches PushSender in a worker with credentials (test)",
         "no credentials: push_off logged and no 60-minute retry loop (test)",
@@ -10536,7 +10569,7 @@
       "owns": [
         "apps/api/src/modules/me/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "register upserts per (user, token) (integration)",
         "another user's token row not touched",
@@ -10574,7 +10607,9 @@
         "step0 test fails if step0 is removed from the fromPayload check",
         "a dropped value is reported",
         "scheduler stop/start tests",
-        "worker unit, tsc, lint green"
+        "worker unit, tsc, lint green",
+        "from the T-304 review: a test where the start fails after createPushChannel and the APNs transport is closed exactly once",
+        "from the T-304 review: push_off cancellations are visible - a counter metric or a periodic warn, not only an info line per delivery"
       ],
       "evidence": [],
       "review": null,
@@ -10657,6 +10692,211 @@
       "acceptance": [
         "an edit is visible on the next domain look-up of the same process (test)",
         "api unit, lint, status integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-310",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alert rules and digest storage (found during T-061): migration alert_rules, alert_rule_overrides (FK environments, cascade) and digest_settings with RLS and grants (snippet in apps/api/src/modules/alerting/README.md), models and recorded hash; register RulesController in the alerting module with the SQL settings store and integration tests for GET/PUT /alert-rules and /digest; secrets usage.ts webhookUses reads the channels table via webhookChannelsSigningWith (T-033)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-061",
+        "T-256",
+        "T-177"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-6*",
+        "packages/database/src/models/ops/**",
+        "packages/database/README.md",
+        "apps/api/src/modules/alerting/module.ts",
+        "apps/api/src/modules/alerting/rules.integration.ts",
+        "apps/api/src/modules/secrets/usage.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration, up/down/up on a slot (database-migration skill)",
+        "RLS and grants like the other ops tables",
+        "recorded hash",
+        "/alert-rules and /digest answer from the tables (integration, including canChange and the per-environment override)",
+        "a secret named by a webhook channel counts as used",
+        "api and database checks green",
+        "from the T-061 review: override env_id values are lower-cased before comparing with database ids (rules.controller.ts rulesChange and live.includes), as requestedRoutes does"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-311",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alerting screens against the real API (found during T-061): contracts and endpoints the web screens use but the API lacks - GET/PUT /integrations (G4), GET /me/shift (T-066); personal notification rules usable by members limited to some environments (today 403 env_scope_denied because the contract action is company-wide view); channel test sends for telegram, email and push; a never-saved template returns the built-in default text instead of an empty body",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-061"
+      ],
+      "owns": [
+        "packages/contracts/src/alerting/**",
+        "packages/contracts/src/me/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each gap closed or recorded as an owner question",
+        "web T-064/T-066 screens work against the real API (qa-live later)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-312",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Push carries the escalation level (found during T-112): the APNs dozor block and the FCM data gain escalation_level (string in FCM), additive in contracts push; the mobile apps send it as expect_level and skip the GET before escalating",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-304"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/push/payload.ts",
+        "apps/worker/src/notifier/push/payload.test.ts",
+        "apps/worker/src/notifier/push/sender.ts",
+        "packages/contracts/src/push/index.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "level present on pages with a token (test)",
+        "contracts additive",
+        "worker checks green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-313",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Live Activity with the app closed (found during T-103): APNs liveactivity pushes (push-to-start on iOS 17.2+ via pushToStartTokenUpdates, update and end) from the worker push sender; the app registers its push-to-start and activity tokens",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-103",
+        "T-304"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/push/**",
+        "apps/ios/LiveActivity/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a critical incident starts the Live Activity on a locked phone (qa on a device)",
+        "updates and end on ack/resolve",
+        "tokens never logged"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-314",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Push token ownership: a token registered by a new user leaves the previous owner (found during T-103 review); DELETE /me/devices/{id} if Q-116(4) says unregister on sign-out",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-305"
+      ],
+      "owns": [
+        "apps/api/src/modules/me/**",
+        "packages/contracts/src/push/**",
+        "apps/worker/src/notifier/push/payload.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "POST /me/devices with a token already held by another user moves it to the caller (old row removed server-side, audited without the token)",
+        "after A signs out and B signs in on the same phone pages for A no longer reach that phone",
+        "integration test across two users",
+        "contract change only if Q-116(4) asks for DELETE",
+        "from the T-103/T-112 reviews: PushData carries the recipient user_id (additive, contracts + worker payload) so the apps can refuse the session fallback for a page addressed to another user",
+        "from the T-305 review (minors, same files): INSERT sets last_seen_at from the request clock like the update; the cap test asserts which rows survive and the dropped_old audit; an Idempotency-Key replay test; a per-user advisory lock before the trim; a comment tying the token regexes to apns.ts/fcm.ts"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-315",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alerting channel secrets hygiene (found during T-061 review): webhook URLs masked for callers without channel manage rights, channel test reuses DENY_CIDRS, bot_token format checked on save",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-061"
+      ],
+      "owns": [
+        "apps/api/src/modules/alerting/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "GET /channels and GET /channels/{id} return a webhook config.url reduced to scheme+host+'/…' for callers without the integrations manage action (viewer, limited roles), full URL for managers",
+        "the response shape stays the contract shape",
+        "integration test per role",
+        "channel-test.ts uses the same DENY_CIDRS as checks/probe.ts",
+        "a bot_token secret that does not match BOT_TOKEN is refused on channel save with a field error (not a silent registration failure)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-316",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alerting minors (found during T-061 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-315"
+      ],
+      "owns": [
+        "apps/api/src/modules/alerting/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a Telegram refusal in the channel test says the bot token was refused/unreachable, not 'not available yet'",
+        "the telegram registration integration test really creates a channel with a refusing registrar (201, row, one alerting.telegram_webhook_not_registered log line) and covers a PATCH config change and that registration happens after COMMIT",
+        "README sentence on locks fixed for PATCH /channels/{id}"
       ],
       "evidence": [],
       "review": null,

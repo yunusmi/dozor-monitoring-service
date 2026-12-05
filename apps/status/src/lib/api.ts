@@ -10,7 +10,7 @@
 //  - Reads and writes pass the visitor's address on as X-Forwarded-For (used by the API only from a trusted proxy).
 import { ErrorResponseTolerant, Slug } from '@dozor/contracts/common';
 import { PUBLIC_CACHE_SECONDS, publicComponents, publicIncidents, publicStatus, publicSubscribe } from '@dozor/contracts/public';
-import { apiBaseUrl, ConfigError, PUBLIC_API_PREFIX } from './config';
+import { apiBaseUrl, ConfigError, PUBLIC_API_PREFIX, publicOrigin } from './config';
 
 type Out<S> = S extends { _output: infer O } ? O : never;
 
@@ -293,6 +293,7 @@ const feedCache = new ReadCache(cacheTtlMs(), FEED_CACHE_ENTRIES);
 export function clearReadCache(): void {
   cache.clear();
   feedCache.clear();
+  domainCache.clear();
 }
 
 export function getStatus(slug: string, clientAddress: string | null): Promise<ApiResult<PublicStatus>> {
@@ -329,4 +330,150 @@ export function sendSubscriptionToken(
   clientAddress: string | null,
 ): Promise<ApiResult<null>> {
   return postJson(pathOf(`/public/v1/{page}/subscriptions/${action}`, slug), { token }, clientAddress);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Custom domains (T-294). A customer points its own name (CNAME, Q-67) at this server and proves it in the editor; a request whose
+// Host is such a name shows that page at `/`, `/subscribe`, `/subscription` and `/feed.rss` (middleware.ts). The Host header is the
+// one the visitor's browser sent (the proxy in front must pass it through unchanged); X-Forwarded-Host is never read, and the Host
+// never changes `Astro.url`: links on a custom host are host-relative (`pagePath`); the one absolute address (the RSS field) is built
+// from the verified name the API confirmed, never from the raw header (`pageUrl`).
+
+/**
+ * Hosts of this app itself (PROVISIONAL, Q-24/Q-67): STATUS_OWN_HOSTS, comma separated names (a port or a final dot is ignored);
+ * when empty, the host of STATUS_PUBLIC_URL. A request to one of them, to an IP address, to `localhost` or without a Host keeps the
+ * `/<slug>` routes. null (neither is set): custom domains are off and every host is served as before.
+ */
+export function ownHosts(env: Readonly<Record<string, string | undefined>> = process.env): ReadonlySet<string> | null {
+  const raw = (env['STATUS_OWN_HOSTS'] ?? '').trim();
+  const names = raw === '' ? [] : raw.split(',').map((item) => item.trim()).filter((item) => item !== '');
+  if (names.length === 0) {
+    const origin = publicOrigin(env);
+    if (origin !== null) names.push(new URL(origin).host);
+  }
+  const hosts = new Set<string>();
+  for (const name of names) {
+    const host = hostName(name);
+    if (host === null) console.error('[status] configuration error: STATUS_OWN_HOSTS has an entry that is not a host name; it is ignored');
+    else hosts.add(host);
+  }
+  return hosts.size === 0 ? null : hosts;
+}
+
+/** The longest Host value worth reading: a name of 253 letters, a final dot and a port. */
+const MAX_HOST_HEADER = 260;
+/** The form of a stored custom domain (DomainName of @dozor/contracts/status-pages, ASCII only until Q-67). */
+const DOMAIN_SHAPE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/** A Host value lower-cased, without the port and the final dot; null when it is not `name[:port]` (also a bracketed IPv6 address). */
+export function hostName(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined || raw.length === 0 || raw.length > MAX_HOST_HEADER) return null;
+  const match = /^([^:]+)(?::\d{1,5})?$/.exec(raw);
+  const name = match?.[1]?.toLowerCase().replace(/\.$/, '') ?? '';
+  return /^[a-z0-9.-]+$/.test(name) ? name : null;
+}
+
+/** `own`: the `/<slug>` routes as before. `custom`: a name that may be a customer's domain. `unknown`: never a page (404). */
+export type HostRoute = { readonly kind: 'own' } | { readonly kind: 'custom'; readonly host: string } | { readonly kind: 'unknown' };
+
+export function routeOfHost(raw: string | null, own: ReadonlySet<string> | null): HostRoute {
+  if (own === null || raw === null || raw === '') return { kind: 'own' };
+  // An address or `localhost` can never be a customer's domain: health checks and a local run keep working.
+  if (/^\[[0-9a-f:.]+\](?::\d{1,5})?$/i.test(raw)) return { kind: 'own' };
+  const host = hostName(raw);
+  if (host === null) return { kind: 'unknown' };
+  if (own.has(host) || host === 'localhost' || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return { kind: 'own' };
+  return DOMAIN_SHAPE.test(host) ? { kind: 'custom', host } : { kind: 'unknown' };
+}
+
+const CUSTOM_PATHS: Readonly<Record<string, string>> = { '/': '', '/subscribe': '/subscribe', '/subscription': '/subscription', '/feed.rss': '/feed.rss' };
+
+/**
+ * The route a path on the custom host of page `slug` is served by (`/subscribe` -> `/<slug>/subscribe`), or null (404). The page's own
+ * `/<slug>/...` paths are served too, so links that still carry the slug keep working; another page's slug never is.
+ */
+export function customHostPath(pathname: string, slug: string): string | null {
+  const path = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  // The slug-less meaning first: on the host of a page named `subscribe`, `/subscribe` is still the form.
+  const direct = CUSTOM_PATHS[path];
+  if (direct !== undefined) return `/${slug}${direct}`;
+  if (path === `/${slug}`) return path;
+  const rest = path.startsWith(`/${slug}/`) ? CUSTOM_PATHS[path.slice(slug.length + 1)] : undefined;
+  return rest === undefined || rest === '' ? null : `/${slug}${rest}`;
+}
+
+/** What the middleware found for a request on a custom host (Astro.locals keeps it across a rewrite: one object per request). */
+interface CustomHost {
+  readonly slug: string;
+  /** The verified name, normalised (lower case, no port, no final dot). */
+  readonly host: string;
+  /** Set once the request was rewritten to the slug route: the rewritten pass must not be routed again. */
+  rewritten: boolean;
+}
+
+const CUSTOM_HOST = Symbol.for('dozor.status.custom-host');
+
+function customHostOf(locals: object): CustomHost | null {
+  const value: unknown = Reflect.get(locals, CUSTOM_HOST);
+  return typeof value === 'object' && value !== null ? (value as CustomHost) : null;
+}
+
+/** Marks the request (Astro.locals) as served on the verified custom `host` of page `slug` (middleware.ts). */
+export function markCustomHost(locals: object, slug: string, host: string): void {
+  Reflect.set(locals, CUSTOM_HOST, { slug, host, rewritten: false } satisfies CustomHost);
+}
+
+/**
+ * Marks the request as rewritten to its slug route. In Astro 7 `context.rewrite()` runs the middleware again with the same locals; the
+ * second pass must go on as it is, or the page named `subscribe` would turn `/` into `/subscribe` and then into `/subscribe/subscribe`.
+ */
+export function markRewritten(locals: object): void {
+  const custom = customHostOf(locals);
+  if (custom !== null) custom.rewritten = true;
+}
+
+export function wasRewritten(locals: object): boolean {
+  return customHostOf(locals)?.rewritten === true;
+}
+
+/** The scheme of a custom domain's absolute addresses (Q-67: TLS assumed). */
+const CUSTOM_SCHEME = 'https:';
+
+type PageRest = '' | '/subscribe' | '/subscription' | '/feed.rss';
+
+/** A link to a route of page `slug`: `/<slug><rest>`, or `<rest>` (`/` for the page) on the page's own custom host. */
+export function pagePath(locals: object, slug: string, rest: PageRest = ''): string {
+  if (customHostOf(locals)?.slug === slug) return rest === '' ? '/' : rest;
+  return `/${slug}${rest}`;
+}
+
+/**
+ * An absolute address of a route of page `slug`: on its custom host the verified name over https plus `<rest>` (custom domains are assumed
+ * to be served with TLS, Q-67), else `<ownOrigin>/<slug><rest>`, relative when this app's origin is not configured.
+ */
+export function pageUrl(locals: object, slug: string, rest: PageRest, ownOrigin: string | null): string {
+  const custom = customHostOf(locals);
+  if (custom?.slug === slug) return `${CUSTOM_SCHEME}//${custom.host}${rest === '' ? '/' : rest}`;
+  return `${ownOrigin ?? ''}/${slug}${rest}`;
+}
+
+const domainPage: Parser<{ page: string }> = {
+  // TODO-contract: the answer schema lives in apps/api (public/descriptors.ts DomainAnswer) until it moves to @dozor/contracts/public.
+  safeParse(value: unknown) {
+    const page: unknown = typeof value === 'object' && value !== null ? Reflect.get(value, 'page') : undefined;
+    return typeof page === 'string' && isSlug(page) ? { success: true, data: { page } } : { success: false };
+  },
+};
+
+/**
+ * Its own cache: made-up Host values can only push out other host answers, never a page. No stale answers (staleMs 0): a domain can
+ * move from one company to another (unverified by one, verified by the next), so an old answer of a failing API could show one
+ * company's page on another's domain. A failure without a fresh answer is a failure (the middleware answers 503).
+ */
+const domainCache = new ReadCache(cacheTtlMs(), CACHE_ENTRIES, Date.now, 0);
+
+/** The page of a verified custom domain (`GET /public/v1/domains/{host}`); 404 for an unknown or unverified one. */
+export function getDomainPage(host: string, clientAddress: string | null): Promise<ApiResult<{ page: string }>> {
+  const path = `${PUBLIC_API_PREFIX}/domains/${encodeURIComponent(host)}`;
+  return domainCache.get(path, () => getJson(path, domainPage, clientAddress));
 }

@@ -224,6 +224,7 @@
 | T-309 | Status domain cache eviction (found during the T-294 review): the status controller's afterCommit calls DomainCache.evict for the old and new custom_domain when a page's domain is changed, verified o… | backend | T-294 | ⬜ TODO |  |  |
 | T-310 | Alert rules and digest storage (found during T-061): migration alert_rules, alert_rule_overrides (FK environments, cascade) and digest_settings with RLS and grants (snippet in apps/api/src/modules/al… | backend | T-061, T-256, T-177 | ⬜ TODO |  |  |
 | T-311 | Alerting screens against the real API (found during T-061): contracts and endpoints the web screens use but the API lacks - GET/PUT /integrations (G4), GET /me/shift (T-066); personal notification ru… | backend | T-061 | ⬜ TODO |  |  |
+| T-312 | Push carries the escalation level (found during T-112): the APNs dozor block and the FCM data gain escalation_level (string in FCM), additive in contracts push; the mobile apps send it as expect_leve… | backend | T-304 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

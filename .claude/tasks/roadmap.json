@@ -10744,6 +10744,35 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-312",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Push carries the escalation level (found during T-112): the APNs dozor block and the FCM data gain escalation_level (string in FCM), additive in contracts push; the mobile apps send it as expect_level and skip the GET before escalating",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-304"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/push/payload.ts",
+        "apps/worker/src/notifier/push/payload.test.ts",
+        "apps/worker/src/notifier/push/sender.ts",
+        "packages/contracts/src/push/index.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "level present on pages with a token (test)",
+        "contracts additive",
+        "worker checks green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

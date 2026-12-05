@@ -6565,9 +6565,10 @@
         "packages/database/src/models/core/access.ts",
         "packages/database/src/client/integration/constraints.integration.ts",
         "packages/database/src/models/core/access-loaders.ts",
-        "apps/api/src/modules/ws/access.test.ts"
+        "apps/api/src/modules/ws/access.test.ts",
+        "packages/database/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "tokens.controller, ws/access, slo, analytics and secrets ignore archived environments (a token cannot name only an archived environment)",
         "the accessChanged recheck after an archive drops subscriptions of the archived environment",
@@ -6579,7 +6580,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:27:18.521Z"
     },
@@ -10164,6 +10165,36 @@
       "acceptance": [
         "additive contract field with a reviewed table row",
         "status page header shows the name",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-296",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Maintenance and deploys readers skip archived environments (found during the T-177 review): apps/api/src/modules/maintenance/module.ts:28 and deploys/module.ts:51,127 treat an archived environment as live; RESTORE_MS moves to core so the API archive and the worker janitor share one constant",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-177"
+      ],
+      "owns": [
+        "apps/api/src/modules/maintenance/**",
+        "apps/api/src/modules/deploys/module.ts",
+        "apps/api/src/modules/services/archive.ts",
+        "apps/worker/src/janitor/scopes.ts",
+        "packages/core/src/environments/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "archived environments grant nothing in maintenance and deploys",
+        "one RESTORE_MS in core",
         "tests"
       ],
       "evidence": [],

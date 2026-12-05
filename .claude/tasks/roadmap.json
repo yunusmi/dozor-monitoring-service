@@ -7974,7 +7974,8 @@
         "packages/database/migrations/0003-8*",
         "packages/database/src/models/ops/results.ts",
         "packages/database/src/models/ops/access.ts",
-        "packages/database/src/models/ops/ops.integration.ts"
+        "packages/database/src/models/ops/ops.integration.ts",
+        "packages/database/src/models/ops/recorded.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -9063,7 +9064,7 @@
         "packages/database/migrations/0003-7*",
         "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reversible migration with catalog",
         "EXPLAIN shows the index used by the engine read"
@@ -10881,7 +10882,7 @@
       "owns": [
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "GET /channels and GET /channels/{id} return a webhook config.url reduced to scheme+host+'/…' for callers without the integrations manage action (viewer, limited roles), full URL for managers",
         "the response shape stays the contract shape",

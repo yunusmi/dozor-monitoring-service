@@ -114,8 +114,8 @@
 | T-197 | Admin data model (found during T-086): operator registry or Q-24 answer, operator_audit_log, aggregate-only cross-company read functions (no BYPASSRLS in the API), orgs.created_from_ip, abuse_flags t… | backend | T-086 | ⛔ BLOCKED |  | Q-98 and Q-24: needs a new DB role (dozor_operator), a definer role for FORCE-RLS tables, and catalog/area/infra changes outside its owns before any migration; no code written (implementer report 202… |
 | T-198 | Operator auth way and admin routes (found during T-086): operator principal kind in the API foundation and contracts AuthMethod, separate request target, routes for the Q5 list/KPIs, sign-up flags an… | backend | T-086, T-197 | ⬜ TODO |  |  |
 | T-199 | Unverified domain limits wired into checks (found during T-086): checks create/update call enforceUnverifiedDomainLimits and count the other unverified checks; decide agent checks exemption | backend | T-086, T-166 | ⚙️ CONFIGURED | after merging main: api 626/626, lint clean, checks integration 24/24 on dozor_t199, check-diff OK 6 files; api typecheck error only in services/copy.ts inherited from main (T-227, fixed in T-200) |  |
-| T-200 | Services module creates the auto SSL checks on address changes (found during T-166): POST /services and PUT /services/{id}/envs call plannedSslChecks from checks/ssl.ts | backend | T-166 | 🟡 IN_PROGRESS |  |  |
-| T-201 | Checks contract gaps (found during T-166): move the local TODO-contracts descriptors of checks into packages/contracts: POST /checks/test service_id and timeout_ms, GET /checks/{id}, GET /checks/not-… | backend | T-166 | 🟡 IN_PROGRESS |  |  |
+| T-200 | Services module creates the auto SSL checks on address changes (found during T-166): POST /services and PUT /services/{id}/envs call plannedSslChecks from checks/ssl.ts | backend | T-166 | 🔍 IN_REVIEW |  |  |
+| T-201 | Checks contract gaps (found during T-166): move the local TODO-contracts descriptors of checks into packages/contracts: POST /checks/test service_id and timeout_ms, GET /checks/{id}, GET /checks/not-… | backend | T-166 | 🔍 IN_REVIEW |  |  |
 | T-202 | Network probes outside the request transaction (found during the T-086 review): foundation helper runs step 1 (stamp, commit), the probe, then step 2 (write outcome if the row still exists); used by … | backend | T-086, T-166 | ⚙️ CONFIGURED | merge d048b9d; api unit 800/800, tsc only the known services/copy.ts(131) from main, eslint 0, domains + checks integration 50/50 on dozor_t202/t202b (the blackhole pool test made deterministic in 78… |  |
 | T-203 | Check test runs resolve through a public resolver; DENY_CIDRS filled before production (found during the T-166 review) | backend | T-166 | ⬜ TODO |  |  |
 | T-204 | Invite links carry the token in the URL fragment (found during T-164): invite mail builds /invite#token=..., InviteAcceptPage reads #token and strips it from history | backend | T-158, T-164 | ⚙️ CONFIGURED |  |  |
@@ -176,14 +176,14 @@
 | T-261 | On-call contracts gaps (found during T-060): move the TODO descriptors of apps/api/src/modules/oncall/descriptors.ts into packages/contracts (timeline warnings, overrides list, vacations, layers.upda… | backend | T-060, T-158 | ⬜ TODO |  |  |
 | T-262 | Swap request expiry sweeper (found during T-060): pending swap requests whose shift has started are marked expired by a worker sweep and the core expiry notification goes out | backend | T-060, T-260 | ⬜ TODO |  |  |
 | T-263 | Vacation calendar for on-call (found during T-060; blocked by Q-106): vacations as dated entries per member that the timeline, resolver and simulate skip | backend | T-060 | ⬜ TODO |  |  |
-| T-264 | Notifier text per recipient language (found during T-245): render.ts has one Russian-only HEAD/TAIL table and MessageFacts carries no locale; pick ru/en per recipient from users.locale (company defau… | backend | T-245 | ⬜ TODO |  |  |
+| T-264 | Notifier text per recipient language (found during T-245): render.ts has one Russian-only HEAD/TAIL table and MessageFacts carries no locale; pick ru/en per recipient from users.locale (company defau… | backend | T-245 | 🟡 IN_PROGRESS |  |  |
 | T-265 | Core function for releasing an absorbed incident (found during T-233): export from packages/core/src/incidents the rule the API rebuilt in apps/api/src/modules/incidents/release.ts (decideRelease), a… | backend | T-233 | ⬜ TODO |  |  |
 | T-266 | Agent gateway memory bound follow-ups (found during the T-218 review round 3): re-evaluate every session's global pause in registry add/remove while overloaded, cap connections per process (tied to t… | backend | T-218 | ⚙️ CONFIGURED | merge 1cce1f4; api unit 721/721, tsc only the known services/copy.ts(131) from main, eslint 0, agents integration 13/13, check-diff OK 5 files |  |
 | T-267 | Incident engine minors (found during the T-222 review round 2): guard INCIDENT_COLUMNS against expressions with commas (or build the NULL row without counting columns), and a writer test that a store… | backend | T-222 | ⬜ TODO |  |  |
 | T-268 | Incident status-page update POST /incidents/{id}/status-page (found during T-090): writes status_updates and an incident event so the T-057 button works and public incidents get updates | backend | T-090, T-233 | ⬜ TODO |  |  |
 | T-269 | Status pages and public API contracts (found during T-090): move the six local TODO-contracts (StatusPage.domain_challenge, preview, ComponentInput.id, confirm/unsubscribe, application/rss+xml, opaqu… | backend | T-090 | ⬜ TODO |  |  |
 | T-270 | Durable status subscriber link tokens (found during T-090): token-hash columns on subscribers (migration) or a crypto keyring label for the link MAC, replacing STATUS_LINK_KEYS whose rotation breaks … | backend | T-090 | ⬜ TODO |  |  |
-| T-271 | Status page subscriber delivery (found during T-090): the worker notifier delivers status updates and maintenance mails (24 h ahead) to confirmed subscribers via the status_email outbox kind; manage-… | backend | T-090, T-245 | ⬜ TODO |  |  |
+| T-271 | Status page subscriber delivery (found during T-090): the worker notifier delivers status updates and maintenance mails (24 h ahead) to confirmed subscribers via the status_email outbox kind; manage-… | backend | T-090, T-245 | 🟡 IN_PROGRESS |  |  |
 | T-272 | Status verify-domain probe outside the request transaction (found during T-090): use the T-202 probe steps and share one probe gate with the domains module | backend | T-090, T-202 | ⬜ TODO |  |  |
 | T-273 | Web status editor reads domain_challenge from the page answer (found during T-090) | frontend | T-090, T-269 | ⬜ TODO |  |  |
 | T-274 | Status feed: days in the page time zone from check_results_1h and a cap on subscribers per page (found during T-090) | backend | T-090 | ⬜ TODO |  |  |
@@ -230,9 +230,12 @@
 | T-315 | Alerting channel secrets hygiene (found during T-061 review): webhook URLs masked for callers without channel manage rights, channel test reuses DENY_CIDRS, bot_token format checked on save | backend | T-061 | ⚙️ CONFIGURED |  |  |
 | T-316 | Alerting minors (found during T-061 review) | backend | T-315 | ⬜ TODO |  |  |
 | T-317 | Apps refuse pages addressed to another account (found during T-103 round-2 review): check PushData recipient against the session owner on iOS and Android; iOS push minors | mobile | T-314, T-103, T-112 | ⬜ TODO |  |  |
-| T-318 | Agent results queue follow-ups (found during T-215 review): shared wire schema and queue constants in contracts, API waits for the first broker connect, bound docs, worker README deploy order and dea… | backend | T-215 | 🔍 IN_REVIEW |  |  |
+| T-318 | Agent results queue follow-ups (found during T-215 review): shared wire schema and queue constants in contracts, API waits for the first broker connect, bound docs, worker README deploy order and dea… | backend | T-215 | ⚙️ CONFIGURED |  |  |
 | T-319 | Imports follow-ups (found during T-084 review): token out of the idempotency request hash, PagerDuty slow-account message, step 3 member re-read, an export seam per owning module | backend | T-084 | ⬜ TODO |  |  |
 | T-320 | Agent results minors (found during T-318 review): first-connect waiters of a session that already failed are not published; runbook precondition on the main queue length | backend | T-318 | ⬜ TODO |  |  |
+| T-321 | Web imports minors (found during T-085 review) | frontend | T-085 | ⬜ TODO |  |  |
+| T-322 | Services SSL/limits test minors (found during T-200 review) | backend | T-200 | ⬜ TODO |  |  |
+| T-323 | p95 ignores null latencies everywhere: services overview reader + results correction tests (found during T-201 review, data correctness) | backend | T-201, T-200 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -322,7 +325,7 @@
 | T-082 | AI summary and postmortem draft | backend | T-055 | ⬜ TODO |  |  |
 | T-083 | Web postmortem N3 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a8ffac48ffba16992) at ebfb8c1; merged 29a12a6; postmortem 50/50, build OK, dist grep 0 hits; web lint/typecheck on main OK; full web suite on main has pre-existing failures tra… |  |
 | T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⚙️ CONFIGURED |  |  |
-| T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | 🟡 IN_PROGRESS |  |  |
+| T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | 🔍 IN_REVIEW |  |  |
 | T-086 | Anti-abuse, domain ownership, super-admin API and health Q4, Q5 | backend | T-031, T-032 | ⚙️ CONFIGURED | merged; api unit 554/554 after merging main (with T-030), typecheck 0, lint 0; domains+admin integration on t086 12/12; check-diff OK 21 files |  |
 | T-087 | Operator panel Q4, Q5 | frontend | T-086, T-026 | ⚙️ CONFIGURED | merged; admin tests 49/49, typecheck 0, lint 0; check-diff OK 18 files (worktree .claude/worktrees/T-087-panel) |  |
 
@@ -334,7 +337,7 @@
 | T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026, T-020 | ⚙️ CONFIGURED | merged; status tests 77, astro check 0 errors, lint 0, build passes, check-diff OK 37 files |  |
 | T-092 | Web status page editor P1 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT; merged ea35815; main web: 906/906 tests, tsc 0, lint and build ok |  |
 | T-093 | Landing L1 and docs Q2 | frontend | T-026, T-020 | ⚙️ CONFIGURED | review R1-R3 fixed in 707d34c; merged c976e2a; check-diff OK 20 files; site tests 9/9 on main |  |
-| T-094 | Terraform provider and OpenAPI | implementer | T-032, T-055, T-060, T-061, T-080, T-090 | ⬜ TODO |  |  |
+| T-094 | Terraform provider and OpenAPI | implementer | T-032, T-055, T-060, T-061, T-080, T-090 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 8 — iOS
 
@@ -352,7 +355,7 @@
 |---|---|---|---|---|---|---|
 | T-110 | Android foundation: Gradle, tokens, API client, auth | mobile | T-024 | ⚙️ CONFIGURED | merged; never compiled (no JDK here): Gradle sync, unit tests and assembleLiveRelease are PENDING the owner's Mac build |  |
 | T-111 | Android incidents D3, D4, offline queue | mobile | T-110 | ⚙️ CONFIGURED | d |  |
-| T-112 | Android critical alert D1, D2, channels D5 | mobile | T-110, T-054 | 🟡 IN_PROGRESS |  |  |
+| T-112 | Android critical alert D1, D2, channels D5 | mobile | T-110, T-054 | ⚙️ CONFIGURED |  |  |
 | T-113 | Android services, on-call, profile, widgets D6 | mobile | T-110, T-111, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a1e4a6c0a11c8d799, fb1b40f); merged cd68681; build on the owner's Mac pending (manualCheck) |  |
 
 ## Phase 10 — Launch
@@ -465,3 +468,4 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-116** Android critical alerts policy (T-112): (1) Android 14+ grants USE_FULL_SCREEN_INTENT by default only to calling/alarm apps; Play needs a declaration and may refuse an on-call pager, so D1 may fall back to a heads-up until the user allows it - accept? (2) the critical channel sounds on the alarm stream (rings on a phone set to vibrate) - keep or use the notification stream? (3) Ack/Escalate/Snooz…
 - **Q-117** Alerting channels (T-315): viewers and engineers of a company see the Telegram chat_id and the email addresses of notification channels in GET /channels. Webhook URLs are masked for them now (they are credentials). Should chat ids and addresses also be masked for callers without integrations.manage, or stay visible so the team knows where alerts go?
 - **Q-118** Imports (T-084, Q3) interim choices, each a parameter in apps/api/src/modules/imports: (1) target environment = the company production environment (mockup: Перенести в production), no env_id in the contract - add an optional env_id and a selection list for T-085? (2) imported checks run from fra+hel, confirmed by both; (3) Uptime Kuma: only http/port/dns monitors, paused/inverted/TLS-ignoring/key…
+- **Q-119** Terraform provider (T-094, Q2): a provider is written in Go with hashicorp/terraform-plugin-framework (new dependencies: Go toolchain + Go modules) and cannot be built or tested on this machine (no Go). OK to add it (terraform/ as a Go module, built and tested in CI or on your machine), or ship only the OpenAPI document now and the provider later?

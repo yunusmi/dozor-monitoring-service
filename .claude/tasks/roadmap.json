@@ -644,6 +644,11 @@
       "id": "Q-118",
       "status": "open",
       "text": "Imports (T-084, Q3) interim choices, each a parameter in apps/api/src/modules/imports: (1) target environment = the company production environment (mockup: Перенести в production), no env_id in the contract - add an optional env_id and a selection list for T-085? (2) imported checks run from fra+hel, confirmed by both; (3) Uptime Kuma: only http/port/dns monitors, paused/inverted/TLS-ignoring/keyword/JSON-query/with headers-body-credentials/push/ping/group/db monitors skipped with a reason; (4) Prometheus/Grafana: only blackbox probes with an exact instance=/target= become HTTP checks, other PromQL stays in Prometheus; (5) PagerDuty: services become type server with no checks, only single-layer whole-day schedules, people matched by e-mail to existing members only (nobody invited); (6) limits: 500 read / 100 created per import, 1 MiB file, 4 MiB fetched, https only; (7) Prometheus rule YAML is refused (no YAML parser dependency) - add the yaml package (new dependency needs owner yes) or JSON only?"
+    },
+    {
+      "id": "Q-119",
+      "status": "open",
+      "text": "Terraform provider (T-094, Q2): a provider is written in Go with hashicorp/terraform-plugin-framework (new dependencies: Go toolchain + Go modules) and cannot be built or tested on this machine (no Go). OK to add it (terraform/ as a Go module, built and tested in CI or on your machine), or ship only the OpenAPI document now and the provider later?"
     }
   ],
   "tasks": [
@@ -3189,7 +3194,7 @@
       "owns": [
         "apps/web/src/features/imports/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "found, mapped, skipped shown before applying"
       ],
@@ -3412,17 +3417,18 @@
         "packages/openapi/src/**",
         "terraform/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "resources of Q2",
-        "managed_by mark"
+        "managed_by mark",
+        "split by the orchestrator 2026-12-05: this run delivers the OpenAPI document generated from the zod contracts and the endpoint table (no new dependencies) plus the managed_by mark; the Go provider waits for Q-119"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T11:12:13.222Z"
     },
     {
       "id": "T-100",
@@ -3693,7 +3699,7 @@
         "apps/android/app/src/main/java/dev/dozor/profile/ProfileScreen.kt",
         "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "full-screen intent, DND bypass, notification actions"
       ],
@@ -7341,7 +7347,7 @@
       "owns": [
         "apps/api/src/modules/services/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a new https base_url on an environment creates one SSL check per host:port the service does not have, audited checks.sslAuto",
         "integration test",
@@ -7373,7 +7379,7 @@
         "packages/contracts/src/actions.test.ts",
         "apps/web/src/features/heartbeat/heartbeat.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reviewed endpoint table rows",
         "api uses the contract schemas",
@@ -9305,7 +9311,7 @@
         "apps/worker/src/notifier/core/fanout.ts",
         "apps/worker/src/notifier/core/fanout.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every built-in event has ru and en subject and text",
         "a recipient with users.locale=en gets English, others Russian",
@@ -9316,8 +9322,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T11:22:58.248Z"
     },
     {
       "id": "T-265",
@@ -9512,7 +9518,7 @@
         "apps/worker/src/notifier/status/**",
         "apps/api/src/modules/public/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "confirmed subscribers get updates",
         "unconfirmed never",
@@ -9524,8 +9530,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-05T11:22:57.487Z"
     },
     {
       "id": "T-272",
@@ -10957,7 +10963,10 @@
         "iOS: each action try raced against the remaining deadline (or a transport with timeoutIntervalForResource = deadline)",
         "retry key taken only from local notices (trigger is not UNPushNotificationTrigger)",
         "clear delivered notices and Live Activities when the stored PushDeviceOwner differs from the new owner at sign-in",
-        "tapping a page of another account does not open it in the new session"
+        "tapping a page of another account does not open it in the new session",
+        "Android T-112 minors: AlertActionReceiver comment about finishing in the queue inside 9 s made honest (session.perform is unbounded by design; do not wrap it in a timeout)",
+        "AlertsGraph restoreStarted is not set when restore() throws, so a Keystore error does not leave presses on SignInNeeded for the process lifetime",
+        "first Android build confirms fun interface TokenActionSender/DeviceRegistrar with a suspend method compiles, else plain interface"
       ],
       "evidence": [],
       "review": null,
@@ -10984,7 +10993,7 @@
         "apps/worker/src/jobs/agent-consumer.ts",
         "apps/worker/src/jobs/agent-consumer.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "FIRST (data correctness, from the T-215 narrow review m1): a delivery of a closed channel must not pause the new subscription - in #handle skip #pause() when delivery.channel is not the subscribed channel or is closed, and call #resumeWhenEmpty() in the closed-channel branch; test: broker reconnect while an old-channel write fails with a lost connection leaves the new subscription consuming",
         "AgentResult wire zod schema, queue name/arguments and size bound live in packages/contracts and both API and worker import them; handoff.integration takes the wire and topology from contracts and keeps its test-only import of the worker runtime classes (the only end-to-end gateway-to-engine test; amended by the orchestrator 2026-12-05)",
@@ -11049,6 +11058,88 @@
       "acceptance": [
         "when a first-connect waiter times out, waiters queued after it for the same session fail too (no r2,r1,r2 reorder), with a test",
         "the dead-letter replay runbook step 1 requires the main queue to be well below its 1M limit (reject-publish nacks the shovel)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-321",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web imports minors (found during T-085 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-085"
+      ],
+      "owns": [
+        "apps/web/src/features/imports/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "parseResult refuses negative or non-integer counts, with a test for {created:{a:-1}}",
+        "idempotency_in_progress / idempotency_conflict on an apply get their own wait-and-retry text (ru+en)",
+        "the apply row sits at the bottom as in the Q3 mockup"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-322",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Services SSL/limits test minors (found during T-200 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-200"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/services.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an http:// address on an unconfirmed host (HTTP check on a cloud location, no SSL plan) is refused with domain_not_verified, so enforceReachLimits is tested in isolation",
+        "the 'SSL check itself is judged' test seeds its own checks (no test-order dependency)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-323",
+      "phase": 1,
+      "priority": "P2",
+      "title": "p95 ignores null latencies everywhere: services overview reader + results correction tests (found during T-201 review, data correctness)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-201",
+        "T-200"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/overview.ts",
+        "apps/api/src/modules/services/overview.integration.ts",
+        "apps/api/src/modules/checks/results.ts",
+        "apps/api/src/modules/checks/checks.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "services overview p95 excludes null-latency (timeout/no_data) rows the same way checks results do, with a test where mostly-timeout traffic does not show ~95 ms",
+        "a mixed bucket test (19 null fail + 1 ok at 5000 ms in one hour -> p95 about 5000) fails without the correction",
+        "latency_count is read in the same statement as the histogram so newest-bucket races cannot inflate the excess",
+        "or alternatively filter nulls in the continuous aggregates via a migration if chosen (decision recorded)"
       ],
       "evidence": [],
       "review": null,

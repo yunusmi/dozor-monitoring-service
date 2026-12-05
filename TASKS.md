@@ -170,7 +170,7 @@
 | T-255 | Tenant scope costs fewer round trips (found during T-222): the database scope sends BEGIN+context in one round trip, verify with COMMIT, DISCARD ALL without waiting; about 3 of 8-11 round trips per e… | backend | T-222 | ⬜ TODO |  |  |
 | T-256 | Index for resolved check incidents (found during T-222): CREATE INDEX incidents_check_resolved_idx ON incidents (org_id, root_check_id, env_id, closed_round_at) WHERE kind = 'check' AND status = 'res… | backend | T-222 | ⬜ TODO |  |  |
 | T-257 | Catalog dump covers enum labels, sequences, function attributes, comments, domains and Timescale policies (found during the T-223 review): dumpCatalog in packages/database misses them, so a migration… | backend | T-223 | ⬜ TODO |  |  |
-| T-258 | Invite mail limits follow-ups (found during T-158 review): cooldown keyed by company+address so one company cannot block or reveal another's invites, plus a cross-company per-address cap; do not burn… | backend | T-158 | ⬜ TODO |  |  |
+| T-258 | Invite mail limits follow-ups (found during T-158 review): cooldown keyed by company+address so one company cannot block or reveal another's invites, plus a cross-company per-address cap; do not burn… | backend | T-158, T-250 | ⬜ TODO |  |  |
 | T-259 | Web team screen: show the invite 429 rate_limited answer with Retry-After (found during T-158 review) | frontend | T-158 | ⚙️ CONFIGURED | merge e4fc230; web vitest features/team+auth 233/233, web tsc 0 (fixes main red at auth/fake.ts(207)), eslint 0, check-diff OK 6 files |  |
 | T-260 | Notifier oncall_swap source (found during T-060): the worker notifier reads outbox rows {v:1, source:'oncall_swap', event:'oncall.swap.requested'\|'oncall.swap.accepted', userId, requestId, scheduleI… | backend | T-060, T-245 | ⬜ TODO |  |  |
 | T-261 | On-call contracts gaps (found during T-060): move the TODO descriptors of apps/api/src/modules/oncall/descriptors.ts into packages/contracts (timeline warnings, overrides list, vacations, layers.upda… | backend | T-060, T-158 | ⬜ TODO |  |  |
@@ -196,6 +196,7 @@
 | T-281 | One in-flight limiter per process for RSS and pipeline routes (found during T-090): the foundation's InFlightLimiter instance is created in createRootModule and not exposed, so the public RSS edge us… | backend | T-090 | ⬜ TODO |  |  |
 | T-282 | Refresh race loser needs a second connection (found during T-231): POST /auth/refresh is a public route whose scopes.user stays open until the end of the request, and the reused-token branch calls at… | backend | T-231 | ⬜ TODO |  |  |
 | T-283 | T-242 review minors (found during T-242): API agents integration asserts the no_data row's error 'agent_offline' and payload; core offline.test pins the checks SQL with an exact equal instead of rege… | backend | T-242, T-266 | ⬜ TODO |  |  |
+| T-284 | API on-call follow-ups (found during the T-060 review): an override/swap write whose range loaded a cut window (more than 2000 overrides) is refused with 409 instead of judging on the newest 2000; GE… | backend | T-060 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

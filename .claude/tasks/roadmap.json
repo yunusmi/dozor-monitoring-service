@@ -8985,7 +8985,8 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-158"
+        "T-158",
+        "T-250"
       ],
       "owns": [
         "apps/api/src/modules/orgs/**"
@@ -8996,7 +8997,8 @@
         "a looser per-address cap across companies (interim number, recorded under Q-104)",
         "a 409/rolled-back create or resend does not consume the cooldown",
         "orgs addressKey renamed to inviteAddressKey",
-        "unit + orgs integration tests"
+        "unit + orgs integration tests",
+        "from the T-250 review: orgs README says a header-less script behind the same NAT or IPv6 /64 can use up that key's preview/accept budget for 15 minutes (accepted limit as in T-158), and that browsers without Sec-Fetch-Site (Safari before 16.4) still get cross-site image loads counted; note for T-024/Q-10 that a web app and API on different origins would 403 every preview and accept"
       ],
       "evidence": [],
       "review": null,
@@ -9718,6 +9720,36 @@
         "exact SQL equality test",
         "comments and README match the code",
         "unit, tsc, eslint and agents integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-284",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API on-call follow-ups (found during the T-060 review): an override/swap write whose range loaded a cut window (more than 2000 overrides) is refused with 409 instead of judging on the newest 2000; GET overrides lists ties in winning order (or the descriptor says so); oncall.http.test imports a shared helper from apps/api/test instead of ../slo/test-support.ts; partial-overlap refuseOutranked 409 test; README merges the two Restrictions bullets",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-060"
+      ],
+      "owns": [
+        "apps/api/src/modules/oncall/**",
+        "apps/api/test/**",
+        "apps/api/src/modules/slo/test-support.ts",
+        "apps/api/src/modules/slo/analytics.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a write on a truncated window answers 409 with a test",
+        "partial overlap 409 test",
+        "tie order documented or fixed",
+        "unit, tsc, eslint, oncall integration green"
       ],
       "evidence": [],
       "review": null,

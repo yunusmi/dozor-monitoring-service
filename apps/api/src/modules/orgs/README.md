@@ -29,13 +29,13 @@ Invites:
   without SMTP the invite id is logged. No outbox kind for mail exists, so a failed letter is not retried (resend).
 - Letter limits (`invite-limits.ts`, INTERIM until Q-104; numbers in `DEFAULT_INVITE_MAIL_LIMITS`): create and resend send at most
   one letter per address per minute PER COMPANY (keyed by a hash of company id and normalised address, so company A neither blocks
-  nor reveals its invite to company B), at most 10 letters per address per 24 hours across all companies (its 429 says only that the
-  address got many letters; Retry-After is when the oldest ages out), and at most 100 letters per company within 24 hours (counted
+  nor reveals its invite to company B), letters to one address from at most 10 DISTINCT companies per 24 hours (each company counts once, so one company cannot
+  block the others; its 429 says only that the address got many letters and Retry-After is the whole 24 hours, no timing), and at most 100 letters per company within 24 hours (counted
   from the audit log, so across processes). The two address limits live in the memory of ONE process, like the other limits: N
   processes allow N times as much. They are reserved in one synchronous step at the check (two parallel creates for one address are
   limited) and given back when the handler fails and the request rolls back (409, failed insert or delivery), so a failed request
-  burns nothing. A failure of the COMMIT itself after a good handler is not given back (the cooldown of one minute stays). 429 with
-  Retry-After. Q-104 (the owner confirms the numbers): cooldown 60 s per company and address, 10 per address per day, 100 per company.
+  burns nothing. Anything that fails after the handler returned (the COMMIT, an answer failing the contract check, the audit check) rolls back without a refund: the cooldown of one minute stays. 429 with
+  Retry-After. Q-104 (the owner confirms the numbers): cooldown 60 s per company and address, 10 distinct companies per address per day, 100 letters per company.
 - Acceptance: the locked invite must still carry the hash of the presented token (a resend keeps the id, changes the hash).
   Refused tries are keyed by `addressKey(request.ip)` (of `app/`; the limiter of letters has `inviteAddressKey`): TRUSTED_PROXIES followed, IPv6 by its /64.
 - Preview (`GET /invites/{token}`): the same hash lookup, then `inviteOfToken` and `usableScope` of `accept.ts` without locks, so it

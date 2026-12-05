@@ -303,7 +303,7 @@ describe('limits of invite letters (INTERIM, Q-104)', () => {
   const waitOf = (r: { wait: number }): number => r.wait;
 
   it('one letter per normalised address per company per cooldown, exactly at the boundary the next one goes', () => {
-    const cooldown = new InviteCooldown(60_000);
+    const cooldown = new InviteCooldown(60_000, 100, 86_400_000);
     expect(waitOf(cooldown.take(A, 'a@example.invalid', 1_000))).toBe(0);
     expect(waitOf(cooldown.take(A, ' A@Example.INVALID ', 1_001))).toBe(59_999);
     expect(waitOf(cooldown.take(A, 'a@example.invalid', 60_999))).toBe(1);
@@ -314,19 +314,21 @@ describe('limits of invite letters (INTERIM, Q-104)', () => {
   });
 
   it('the cooldown of one company never delays another company (and the refusal names no other company)', () => {
-    const cooldown = new InviteCooldown(60_000);
+    const cooldown = new InviteCooldown(60_000, 100, 86_400_000);
     expect(waitOf(cooldown.take(A, 'a@example.invalid', 1_000))).toBe(0);
     expect(waitOf(cooldown.take(B, 'a@example.invalid', 1_001))).toBe(0);
     expect(inviteAddressKey('a@example.invalid', A)).not.toBe(inviteAddressKey('a@example.invalid', B));
   });
 
-  it('a cap per address across companies: the next letter waits until the oldest ages out', () => {
+  it('the cap counts distinct companies: one company never trips it for another, N distinct companies do; the wait is the whole window', () => {
     const cooldown = new InviteCooldown(10, 3, 1_000);
-    const orgs = [A, B, '0190a5b0-0000-7000-8000-0000000000c3'];
-    orgs.forEach((org, i) => expect(waitOf(cooldown.take(org, 'a@example.invalid', 100 + i))).toBe(0));
-    expect(cooldown.take(A, 'a@example.invalid', 500)).toEqual({ ok: false, wait: 600, why: 'address_cap' });
-    expect(waitOf(cooldown.take(A, 'other@example.invalid', 500))).toBe(0);
-    expect(waitOf(cooldown.take(A, 'a@example.invalid', 1_100))).toBe(0);
+    for (let i = 0; i < 20; i += 1) expect(waitOf(cooldown.take(A, 'a@example.invalid', 100 + i * 20))).toBe(0);
+    expect(waitOf(cooldown.take(B, 'a@example.invalid', 600))).toBe(0);
+    expect(waitOf(cooldown.take('0190a5b0-0000-7000-8000-0000000000c3', 'a@example.invalid', 601))).toBe(0);
+    expect(cooldown.take('0190a5b0-0000-7000-8000-0000000000d4', 'a@example.invalid', 700)).toEqual({ ok: false, wait: 1_000, why: 'address_cap' });
+    expect(waitOf(cooldown.take(A, 'other@example.invalid', 700))).toBe(0);
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 701))).toBe(0); // a counted company is not refused by the cap
+    expect(waitOf(cooldown.take('0190a5b0-0000-7000-8000-0000000000d4', 'a@example.invalid', 1_200))).toBe(0); // A's slot aged out
   });
 
   it('a refused letter reserves nothing; a released reservation gives the cooldown and the cap slot back', () => {

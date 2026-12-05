@@ -3,8 +3,9 @@
 //   - one letter per address per minute PER COMPANY, keyed by a hash of company id and normalised address (never the address itself):
 //     company A's letter neither delays company B's nor shows that A invited the address. In the memory of ONE process, like the other
 //     limits of the API: with N processes an address gets up to N letters a minute;
-//   - a looser cap per address across all companies (`dailyPerAddress` within `windowMs`), same memory, so one address cannot be
-//     flooded by many companies. Its 429 says only that the address got many letters, never which company or when;
+//   - a looser cap per address: `dailyPerAddress` distinct companies within `windowMs`, same memory, so one address cannot be
+//     flooded by many companies. Each company counts once per window, so filling it takes that many distinct companies; its 429 says only that the address got many
+//     letters, with the whole window as Retry-After (coarse: no timing of anyone's letter);
 //   - at most `dailyPerCompany` letters per company within any 24 hours, counted from the audit log of the company (create and
 //     resend entries), so it holds across processes and restarts. Invites are serialised on the company row, so the count is exact.
 // A refused letter is 429 `rate_limited` with Retry-After. The address limits are reserved at the check (one synchronous step, so two
@@ -55,26 +56,31 @@ export type LetterReservation =
   | { readonly ok: true; readonly wait: 0; readonly release: () => void }
   | { readonly ok: false; readonly wait: number; readonly why: 'cooldown' | 'address_cap' };
 
-/** One letter per address and company per `cooldownMs`, `dailyPerAddress` per address over all companies; bounded, oldest go first. */
+/** One letter per address and company per `cooldownMs`, `dailyPerAddress` distinct companies per address; bounded, oldest go first. */
 export class InviteCooldown {
   readonly #last = new Map<string, number>();
-  readonly #sent = new Map<string, number[]>();
+  /** Per address: the companies (by hashed key) that sent to it within the window, with the time of their first letter. */
+  readonly #sent = new Map<string, Map<string, number>>();
 
   constructor(
     private readonly cooldownMs: number,
-    private readonly perAddress: number = Number.POSITIVE_INFINITY,
-    private readonly windowMs: number = DEFAULT_INVITE_MAIL_LIMITS.windowMs,
+    private readonly perAddress: number,
+    private readonly windowMs: number,
   ) {}
 
-  /** Reserves a letter of `orgId` to `email` at `now`, or says how many ms to wait. Synchronous: parallel callers cannot both pass. */
+  /**
+   * Reserves a letter of `orgId` to `email` at `now`, or says how many ms to wait. Synchronous: parallel callers cannot both pass.
+   * The cap counts each COMPANY once per window (a company's own repeats are limited by its cooldown and daily budget), so filling it
+   * takes `perAddress` distinct companies and one company cannot block the others. Its wait is coarse: always the whole window.
+   */
   take(orgId: string, email: string, now: number): LetterReservation {
     const key = inviteAddressKey(email, orgId);
     const capKey = inviteAddressKey(email);
     const last = this.#last.get(key);
     if (last !== undefined && now - last < this.cooldownMs) return { ok: false, wait: last + this.cooldownMs - now, why: 'cooldown' };
-    const times = (this.#sent.get(capKey) ?? []).filter((at) => now - at < this.windowMs);
-    const oldest = times[0];
-    if (times.length >= this.perAddress && oldest !== undefined) return { ok: false, wait: Math.max(1, oldest + this.windowMs - now), why: 'address_cap' };
+    const live = new Map([...(this.#sent.get(capKey) ?? [])].filter(([, at]) => now - at < this.windowMs));
+    const counted = live.has(key);
+    if (!counted && live.size >= this.perAddress) return { ok: false, wait: this.windowMs, why: 'address_cap' };
 
     this.#last.delete(key);
     this.#sent.delete(capKey);
@@ -85,7 +91,8 @@ export class InviteCooldown {
       }
     }
     this.#last.set(key, now);
-    this.#sent.set(capKey, [...times, now]);
+    if (!counted) live.set(key, now);
+    this.#sent.set(capKey, live);
     let released = false;
     return {
       ok: true,
@@ -97,11 +104,10 @@ export class InviteCooldown {
           if (last === undefined) this.#last.delete(key);
           else this.#last.set(key, last);
         }
-        const rest = this.#sent.get(capKey);
-        const at = rest?.lastIndexOf(now) ?? -1;
-        if (rest !== undefined && at >= 0) {
-          rest.splice(at, 1);
-          if (rest.length === 0) this.#sent.delete(capKey);
+        const mine = this.#sent.get(capKey);
+        if (!counted && mine?.get(key) === now) {
+          mine.delete(key);
+          if (mine.size === 0) this.#sent.delete(capKey);
         }
       },
     };

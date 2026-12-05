@@ -10,6 +10,8 @@ import { reportError } from '../report';
 import { useServices, useSessionState } from '../services';
 import { ForbiddenError, SessionLoadError, SignedOutError, safeNextPath } from './guards';
 
+const ONBOARDING_PATH = '/onboarding';
+
 /** X8: the boundaries. They sit INSIDE the shell when a screen fails (the rest of the app keeps working). */
 
 // The wording and the look of both come from the one X8 screen (features/states/ErrorScreen); the app only picks which one.
@@ -19,7 +21,16 @@ export function NotFoundPage() {
 
 export function ForbiddenPage() {
   const state = useSessionState();
+  const router = useRouter();
+  const { registry } = useServices();
   const noCompany = state.status === 'authenticated' && state.company === null;
+  // An account without a company has nothing to open but the wizard (O2-O4): it creates or joins one there. Only when the app has
+  // the route; a user WITH a company is never sent there (a role denial stays a denial).
+  const wizard = registry.routes.find((r) => r.path === ONBOARDING_PATH && r.access.kind === 'signed-in');
+  const toWizard = noCompany && wizard !== undefined;
+  useEffect(() => {
+    if (toWizard) void router.navigate({ href: ONBOARDING_PATH, replace: true });
+  }, [toWizard, router]);
   return <ErrorScreen kind={noCompany ? 'noCompany' : 'forbidden'} />;
 }
 

@@ -8974,12 +8974,14 @@
         "T-158"
       ],
       "owns": [
-        "apps/web/src/features/team/**"
+        "apps/web/src/features/team/**",
+        "apps/web/src/features/auth/fake.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
         "create/resend/re-invite of the same address within 60 s shows a localized rate-limit message with the wait time (ru + en keys) instead of a generic error",
-        "component test with a 429 + Retry-After answer"
+        "component test with a 429 + Retry-After answer",
+        "red on main after the T-158 merge: web tsc fails at features/auth/fake.ts(207), acceptInvite returns name undefined where the contract says string|null; fixed so web tsc is clean"
       ],
       "evidence": [],
       "review": null,

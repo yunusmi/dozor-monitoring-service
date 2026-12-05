@@ -7,6 +7,14 @@
 // after later results of its check. The incident engine then ignores its round when a later round of the check was already decided, so
 // it never creates a round older than one it decided; the result itself is still stored.
 //
+// Across workers (review N4): the broker moves the single active consumer to another worker not only when a channel closes but also
+// when the active one cancels its subscription, as a pause (3 below) does, while the paused worker still holds its unacknowledged
+// messages. The other worker then writes later results of the same checks while the first one still holds earlier ones, which it
+// writes (or returns) when the database answers again: within one check, an earlier result may be written after a later one, by
+// either worker. The due-row lock keeps the two writers of a check apart, the writer's de-duplication keeps each run once, and the
+// engine ignores the late round as above. Rollout, the dead-letter replay and the outage that dead-letters ponged results:
+// apps/worker/README.md, "Agent results".
+//
 // A delivery is decided in this order:
 //  1. not a valid message (size, JSON, schema)        -> dead-letter queue (nack, no requeue), never retried
 //  2. written / duplicate / extra run / not assigned  -> ack (a redelivered message changes nothing: the writer de-duplicates)

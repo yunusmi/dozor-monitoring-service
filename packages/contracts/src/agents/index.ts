@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { AgentStatusValue, NONE, Name, NoContent, Timestamp, USER, Uuid, defineEndpoint, list, text } from '../common/index.ts';
 
+/** The agent result message between the API and the worker, its queue and bounds (T-318). */
+export * from './result-queue.ts';
+
 export const AgentStatus = AgentStatusValue;
 
 export const Agent = z.object({

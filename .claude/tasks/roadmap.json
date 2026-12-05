@@ -7889,13 +7889,18 @@
         "apps/worker/src/incidents/engine.ts",
         "apps/worker/src/incidents/store.ts",
         "apps/worker/src/integration/round-invalid.integration.ts",
-        "apps/worker/src/incidents/README.md"
+        "apps/worker/src/incidents/README.md",
+        "packages/database/migrations/0003-8*",
+        "packages/database/src/models/ops/results.ts",
+        "packages/database/src/models/ops/access.ts",
+        "packages/database/src/models/ops/ops.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
         "an invalid round pages the environment admins once through the real notifier (integration test)",
         "no page for a round that is only blind",
-        "a check whose rounds stay invalid pages once when it turns invalid, not on every round (interim; the previous verdict of the same check and environment decides)"
+        "a check whose rounds stay invalid pages once when it turns invalid, not on every round (interim; the previous verdict of the same check and environment decides)",
+        "migration check_rounds.invalid boolean NOT NULL DEFAULT false (UPDATE grant for dozor_app), up/down/up; the ops/recorded.ts checksum line is added by the orchestrator after T-221 merges"
       ],
       "evidence": [],
       "review": null,

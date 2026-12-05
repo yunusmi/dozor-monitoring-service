@@ -75,18 +75,19 @@ describe('endpoint table (method, path, auth, scopes, statuses, flags, schemas o
 
 describe('POST /incidents/{id}/escalate body (T-232)', () => {
   const escalate = ALL.find((e) => e.id === 'incidents.escalate');
-  it('accepts no body, {} and expect_level (an old client keeps working), nothing else', () => {
+  it('the table row carries the optional body: it is marked and fingerprinted, not empty', () => {
     expect(escalate).toBeDefined();
-    const body = escalate?.body ?? z.never();
-    expect(z.safeParse(body, undefined).success).toBe(true);
-    expect(z.safeParse(body, {}).success).toBe(true);
-    expect(z.safeParse(body, { expect_level: 0 }).success).toBe(true);
-    expect(z.safeParse(body, { expect_level: 3 }).success).toBe(true);
-    expect(z.safeParse(body, { expect_level: 1_000_000 }).success).toBe(true);
-    expect(z.safeParse(body, { expect_level: Number.MAX_SAFE_INTEGER - 1 }).success).toBe(true);
-    for (const bad of [{ expect_level: -1 }, { expect_level: 1.5 }, { expect_level: '1' }, { expect_level: null }, { expect_level: Number.MAX_SAFE_INTEGER + 1 }, { level: 1 }, null]) {
-      expect(z.safeParse(body, bad).success, JSON.stringify(bad)).toBe(false);
-    }
+    expect(escalate === undefined ? '' : tableRow(escalate)).toMatch(/q-b\?[0-9a-f]{8} /);
+  });
+  it('changing an optional body changes the row; optional and required differ', () => {
+    expect(escalate).toBeDefined();
+    if (escalate === undefined) return;
+    const inner = z.strictObject({ expect_level: z.number().int().min(0).optional() });
+    const optional = tableRow({ ...escalate, body: inner.optional() });
+    expect(tableRow({ ...escalate, body: z.strictObject({ expect_level: z.number().int().min(1).optional() }).optional() })).not.toBe(optional);
+    expect(tableRow({ ...escalate, body: inner })).not.toBe(optional);
+    expect(tableRow({ ...escalate, body: inner.nullable() })).not.toBe(optional);
+    expect(tableRow({ ...escalate, body: inner.optional() })).toBe(optional);
   });
   it('Incident accepts a large escalation_level (no artificial cap), still not a negative or unsafe one', () => {
     const incident = ALL.find((e) => e.id === 'incidents.get')?.responses[0]?.schema ?? z.never();

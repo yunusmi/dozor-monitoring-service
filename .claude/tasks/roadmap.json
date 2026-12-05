@@ -1964,7 +1964,7 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "prototype 2 behaviour: http:// rejected, next blocked until one check passes, agent can be skipped"
       ],
@@ -9750,6 +9750,34 @@
         "partial overlap 409 test",
         "tie order documented or fixed",
         "unit, tsc, eslint, oncall integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-285",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web onboarding follow-ups (found during the T-037 review round 2): the O2/O4 form unlocks when a later answer settles the outcome (setFrozen(outcome === 'maybe')), so an unknown outcome then 409 lets the user change the name; an O3 row locks after an unknown createService outcome so an edited row cannot create a second service; Skip warns or retries when a service has no check yet; the row Retry button moves out of the role=status span; Retry label/behaviour matches saving all waiting rows",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-037"
+      ],
+      "owns": [
+        "apps/web/src/features/onboarding/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "unknown outcome then 409 test: the name field is editable again",
+        "unknown createService then edit does not create a second service (test)",
+        "skip with a check-less service warns",
+        "a11y: the status region holds no button",
+        "web unit, tsc, eslint green"
       ],
       "evidence": [],
       "review": null,

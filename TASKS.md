@@ -197,6 +197,7 @@
 | T-282 | Refresh race loser needs a second connection (found during T-231): POST /auth/refresh is a public route whose scopes.user stays open until the end of the request, and the reused-token branch calls at… | backend | T-231 | ⬜ TODO |  |  |
 | T-283 | T-242 review minors (found during T-242): API agents integration asserts the no_data row's error 'agent_offline' and payload; core offline.test pins the checks SQL with an exact equal instead of rege… | backend | T-242, T-266 | ⬜ TODO |  |  |
 | T-284 | API on-call follow-ups (found during the T-060 review): an override/swap write whose range loaded a cut window (more than 2000 overrides) is refused with 409 instead of judging on the newest 2000; GE… | backend | T-060 | ⬜ TODO |  |  |
+| T-285 | Web onboarding follow-ups (found during the T-037 review round 2): the O2/O4 form unlocks when a later answer settles the outcome (setFrozen(outcome === 'maybe')), so an unknown outcome then 409 lets… | frontend | T-037 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -225,7 +226,7 @@
 | T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | ⚙️ CONFIGURED | 73228b8 (N1-N5) and 75b3afb (tests follow the merged contract, a tab in a header value refused as the contract does); merged ebf3356; 3155 checker tests on main | critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner |
 | T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, result writer (check runner split to T-171, relay to T-172) | backend | T-023, T-034, T-028, T-033, T-008 | ⚙️ CONFIGURED | review round 2 ACCEPT (a608304898a4cc064); after main merge worker unit 49/49, tc 0, lint 0, IT t035 12/12; check-diff OK 32 files; round-2 minors in T-181 |  |
 | T-036 | Web auth: O1, A1-A6 | gemini | T-027, T-024 | ⚙️ CONFIGURED | review round 3 ACCEPT (a20336278e9b50551) at 41be84c; merged 82487af; after main merge web 1442/1443 (overview poll test flaky under load, 32/32 alone), lint/tc/build clean; dist grep: only padelapp … |  |
-| T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | 🟡 IN_PROGRESS |  |  |
+| T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | 🔍 IN_REVIEW |  |  |
 | T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 8f6788f; on main 30 web files, 688 tests, tsc clean, build ok, dist grep of fake strings 0 |  |
 | T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a5626fa1a1c7a3f33) at 61d1a43; merged e6cc423; checks 95/95, build OK, dist grep 0 fake hits; web lint/typecheck on main OK; full web suite red only in T-138 areas |  |

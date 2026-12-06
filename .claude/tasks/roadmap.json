@@ -9572,7 +9572,7 @@
         "owns widened by the orchestrator 2026-12-05: the status module writes the status_email outbox rows when an update is published, the maintenance module or a notifier/status scheduler sends the 24 h reminders, the core consumer/relay route the status_email kind, worker.ts wires it; telegram and webhook subscriptions stay 422 unsupported unless Q-114 is answered (record it as not done)"
       ],
       "evidence": [],
-      "review": null,
+      "review": "2026-12-06 review stopped by the owner pause; the reviewer had found worker typecheck errors on the branch (main clean) - fix and rerun the review",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -10833,7 +10833,7 @@
         "split by the orchestrator 2026-12-05: this run delivers GET /me/shift, personal rules for env-limited members (interim action org.leave, T-332), the shared-bot test refused under Q-114, and the /integrations contract only (server after Q-122); test sends are T-333, built-in templates T-334, the only_on_shift mismatch T-335"
       ],
       "evidence": [],
-      "review": null,
+      "review": "2026-12-06 review stalled and stopped by the owner pause - rerun",
       "blockers": [
         "waits for T-315 (apps/api/src/modules/alerting/**) and T-201 (endpoint-table.ts); claimed by mistake before they finish"
       ],

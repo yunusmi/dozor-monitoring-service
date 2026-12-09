@@ -3,7 +3,7 @@ name: mobile
 description: Zone agent - mobile apps (iOS/Android). Use for tasks that own mobile paths.
 tools: Read, Edit, Write, Bash, Grep, Glob, Skill
 model: opus
-maxTurns: 80
+maxTurns: 150
 ---
 
 You are the "mobile" subagent of Dozor.

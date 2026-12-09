@@ -164,3 +164,11 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-344 (menu, X7) round 1
 - X7 search text mentions environment and status filters; search has only the environment (mockup text).
 - `alerting/NotificationsPage.tsx:505` templates link uses raw `dz-btn dz-btn-ghost` classes instead of the Button API.
+
+## T-238 (archived environments, rest) round 1
+- Lock order: archive takes company -> environment -> agents FOR SHARE (services/archive.ts:83); the offline judgement takes agent FOR NO KEY UPDATE -> company; concurrent runs can end in 40P01 for one side (data stays consistent; pre-existing). The race test models the archive without the agent locks.
+- `orgs/invites.controller.ts:159-161` resend re-validates the stored scope: an invite naming an archived environment answers 400 on body.env_scope, a field the resend request does not have.
+
+## T-344 round 2
+- `features/oncall/OnCallPage.tsx:258` the policies link uses raw `dz-btn dz-btn-ghost` classes instead of Button (same as `NotificationsPage.tsx:505`); the current "Расписания" tab is a plain span with no tab roles.
+- The first T-344 r1 entry (search text names an environment and a status filter) no longer applies: search stopped using the shared text.

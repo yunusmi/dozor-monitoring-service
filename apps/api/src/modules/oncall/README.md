@@ -15,6 +15,13 @@ when always comes from `@dozor/core/oncall`; this module reads and writes rows a
 | `POST /schedules/{id}/swap-requests`, `POST /swap-requests/{id}/accept` | schedules.manage | contracts | yes |
 | `GET/POST/PATCH /escalation-policies` | policies.view / .manage | contracts | yes |
 | `POST /escalation-policies/{id}/simulate` (+ recipients, warnings, `severity`) | policies.view | descriptors.ts | yes |
+| `GET /me/shift` (T-311) | schedules.view | contracts oncall `meShift` | yes |
+
+`GET /me/shift` (shift.ts, shift.controller.ts): `{on_shift, until}` of the caller only. On call = in a layer (primary or reserve) of
+any schedule of the company at the request instant, overrides applied (core `effectiveTimeline`), as the notifier's only_on_shift
+counts it; a member who left is on vacation as in the timeline (the notifier's onShiftNow does not apply that rule: a person covering for a
+departed member is on shift here). `until` joins the caller's stretches over every schedule and layer; null when the stretch reaches
+past SHIFT_HORIZON_MS (35 days, a parameter) or when off call. Overrides truncated at MAX_OVERRIDES are logged like the timeline.
 
 `descriptors.ts` holds TODO-contracts descriptors: they belong in packages/contracts and are additive.
 

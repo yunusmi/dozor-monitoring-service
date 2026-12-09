@@ -13,6 +13,7 @@ import { restorableUntil } from '@dozor/core/environments';
 import { loadHolders, markArchived, restorableIds, restoreArchived, resolveIncidents } from './archive.ts';
 import { environmentsArchived, environmentsDelete, environmentsRestore, environmentsUpdate } from './descriptors.ts';
 import { checkNewEnvironment, checkRename, deletionRefusal } from './environment-rules.ts';
+import { readSummaries } from './environments-summary.ts';
 import { checkEnvIdsOf, companyEnvIds, loadEnvironment, loadEnvironments, serialiseCompany, type StoredEnvironment, type Tenant } from './store.ts';
 import { environmentAudit, environmentView } from './view.ts';
 
@@ -33,9 +34,17 @@ export class EnvironmentsController {
     @Inject(REALTIME) private readonly realtime: Realtime,
   ) {}
 
+  /** The live environments, each with its summary (S1, T-350): one statement counts them all, in the transaction of the list. */
   @Route(environmentsList)
   async list(@Ctx() ctx: RequestContext<typeof environmentsList>): Promise<unknown> {
-    return (await loadEnvironments(tenantOf(ctx))).map(environmentView);
+    const tenant = tenantOf(ctx);
+    const envs = await loadEnvironments(tenant);
+    const summaries = await readSummaries(tenant, envs.map((env) => env.id));
+    return envs.map((env) => {
+      const summary = summaries.get(env.id.toLowerCase());
+      if (summary === undefined) throw new FoundationError('an environment of the list has no summary');
+      return { ...environmentView(env), summary };
+    });
   }
 
   /** Archived environments with the time a restore is possible until (Q-65), for the screen that offers the restore. */

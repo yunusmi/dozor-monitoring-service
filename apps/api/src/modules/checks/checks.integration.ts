@@ -568,6 +568,61 @@ describe('GET /checks/{id}/results (environment filtering)', () => {
     expect((await results(both, `?env=${a.envId}`, devOnly)).body.points).toEqual([]);
   });
 
+  it('K4 (T-350): raw points of an SSL check carry the certificate of their stored details, scoped as the points; other kinds have none', async () => {
+    const created = await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'ssl', config: { host: 'cert.example.com', port: 443, warn_days: 14, crit_days: 3 }, run_from: ['fra', 'hel'], min_locations: 1 } });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const ssl = created.body['id'] as string;
+    // valid_to half a day past a whole day count: the days left stay 20 for the next 12 hours of the run
+    const validTo = new Date(Date.now() + 20.5 * 86_400_000);
+    validTo.setUTCMilliseconds(0);
+    // the payload exactly as the worker writes a certificate reading (apps/worker/src/checks/result.ts toRunResult, `certificate`)
+    const certificate = (tls: string | null, leaf: Record<string, unknown> = {}) => ({
+      v: 1, kind: 'ssl', outcome: 'ok', judges_target: true, subject: null, code: null, params: {}, level: 'ok',
+      phases: { dns: 1, tcp: 2, tls: 3, ttfb: null },
+      assertions: [{ name: 'days_left', ok: true, level: 'ok', actual: 2 }],
+      details: {
+        days_left: 2, host_matches: true, trusted: true, tls_version: tls,
+        chain: [
+          { subject: 'CN=cert.example.com', issuer: "CN=R11, O=Let's Encrypt, C=US", valid_to: validTo.toISOString(), days_left: 2, self_signed: false, ...leaf },
+          { subject: "CN=R11, O=Let's Encrypt, C=US", issuer: 'CN=ISRG Root X1', valid_to: '2027-03-12T23:59:59.000Z', days_left: 90, self_signed: false },
+        ],
+      },
+    });
+    const at = (minute: number, envId: string, location: string, outcome: NewResult['outcome'], error: string | null, payload: NewResult['payload']): NewResult => ({
+      time: new Date(T0 + minute * 60_000), checkId: ssl, envId, location, roundAt: null, outcome, latencyMs: outcome === 'ok' ? 30 : null, status: null, error, payload,
+    });
+    await write([
+      at(20, a.envId, 'fra', 'ok', null, certificate('TLSv1.3')),
+      // a failure before the handshake stores no details: no certificate, never the one of an older point
+      at(21, a.envId, 'hel', 'fail', 'ECONNREFUSED', { v: 1, kind: 'ssl', outcome: 'fail', judges_target: true, subject: 'target', code: 'ECONNREFUSED', params: {} }),
+      // broken details: no reading at all, never a partial one
+      at(22, a.envId, 'fra', 'ok', null, certificate('TLSv1.3', { valid_to: 'soon' })),
+      // a runner no_data row: no payload details
+      at(23, a.envId, 'fra', 'no_data', 'agent offline', null),
+      at(24, devEnv, 'fra', 'fail', 'checks.ssl.warning', certificate(null, { issuer: '' })),
+    ]);
+    const page = await results(ssl);
+    expect(page.status, JSON.stringify(page.body)).toBe(200);
+    const certs = (page.body.points as (Point & { cert?: unknown })[]).map((p) => [p.env_id, p.location, p.cert]);
+    expect(certs).toEqual([
+      [devEnv, 'fra', { issuer: null, valid_to: validTo.toISOString(), days_left: 20, san: null, tls: null }],
+      [a.envId, 'fra', null],
+      [a.envId, 'fra', null],
+      [a.envId, 'hel', null],
+      [a.envId, 'fra', { issuer: "CN=R11, O=Let's Encrypt, C=US", valid_to: validTo.toISOString(), days_left: 20, san: null, tls: 'TLSv1.3' }],
+    ]);
+    // the stored days (2) never show: they were counted when the check ran
+    expect(JSON.stringify(page.body)).not.toMatch(/"days_left":2[,}]/);
+    // scoped exactly as the points: a dev-only member sees only the dev point and its certificate; env narrows
+    const limited = await results(ssl, '', devOnly);
+    expect((limited.body.points as (Point & { cert?: unknown })[]).map((p) => [p.env_id, (p.cert as { tls: unknown } | null)?.tls])).toEqual([[devEnv, null]]);
+    expect((await results(ssl, `?env=${a.envId}`, devOnly)).body.points).toEqual([]);
+    expect((await results(ssl, `?env=${devEnv}`)).body.points).toHaveLength(1);
+    // aggregates carry no certificate; a check of another kind has no cert key on its points
+    expect((await results(ssl, '?step=1h')).body.points.every((p) => !('cert' in p))).toBe(true);
+    expect((await results(both)).body.points.every((p) => !('cert' in p))).toBe(true);
+  });
+
   it('a check only shows the environments it has: a result of another one stays hidden; a check outside the scope is a 404', async () => {
     expect((await results(prodOnly)).body.points.map((p) => p.env_id)).toEqual([a.envId]);
     expect((await results(prodOnly, `?env=${devEnv}`)).body.points).toEqual([]);

@@ -9223,7 +9223,16 @@
         "apps/worker/src/config.ts",
         "apps/worker/src/config.test.ts",
         "apps/worker/README.md",
-        "apps/worker/.env.example"
+        "apps/worker/.env.example",
+        "apps/worker/src/jobs/janitor/**",
+        "apps/worker/src/notifier/core/index.ts",
+        "apps/worker/src/notifier/core/render.ts",
+        "apps/worker/src/notifier/core/render.test.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts",
+        "apps/worker/src/notifier/email/**",
+        "apps/worker/src/notifier/telegram/**",
+        "apps/worker/src/notifier/push/sender.ts",
+        "apps/worker/src/notifier/push/sender.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

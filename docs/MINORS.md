@@ -52,3 +52,6 @@ Each item: task it came from, where, what. Strike through when done.
 
 ## T-310 (storage packages 2-3)
 - DigestSetting.enabledAt is CreationOptional<Date | null> although the database requires it when enabled is true; document on the model or tighten the type.
+
+## T-342 (history and overview API)
+- Overview certificates capped at 10000 pairs without ORDER BY, so ssl_expiring undercounts unpredictably above the cap; open_incidents KPI capped at 1000 silently (older cap).

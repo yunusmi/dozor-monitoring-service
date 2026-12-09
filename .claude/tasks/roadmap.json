@@ -11823,7 +11823,7 @@
         "apps/api/src/modules/overview/**",
         "packages/contracts/src/actions.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "contracts for GET /services/{id}/history (incidents, deploys, check changes per the S3/K6 mockup) and GET /overview (A1 blocks) with endpoint-table rows",
         "routes served with tenant and environment scope (limited members see only their environments)",
@@ -11832,7 +11832,7 @@
         "contracts additive"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 hidden check changes read before the visibility filter (empty pages); I2 unindexed scans (audit deletions by service, incidents by root, maintenance windows) -> T-349 and a correct header; minors: deletion cap order, cause env check, SSL cap without order, day cells from current checks",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -12032,6 +12032,35 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T14:55:19.003Z"
+    },
+    {
+      "id": "T-349",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Indexes for the service history reads (found during the T-342 review): audit_log check deletions by service, incidents (org_id, root_service_id, started_at DESC, id DESC), maintenance_windows service_ids and starts_at",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-342"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-95-*",
+        "packages/database/src/models/core/recorded.ts",
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a reversible migration adds the indexes",
+        "EXPLAIN of the T-342 history statements uses them on a slot with data",
+        "catalog and migration tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

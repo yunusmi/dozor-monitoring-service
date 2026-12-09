@@ -7,6 +7,7 @@ import type { INestApplication } from '@nestjs/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import type { PasswordHasher } from '@dozor/crypto/password';
 import { issueToken } from '@dozor/crypto/tokens';
+import { enrolTotp } from '@dozor/crypto/totp';
 import { fromEnvScope } from '@dozor/database/models/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../../app/bootstrap.ts';
@@ -14,10 +15,12 @@ import { createLogger } from '../../app/logger.ts';
 import type { ApiDatabase } from '../../app/tokens.ts';
 import { appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { SETTINGS } from '../auth/integration-support.ts';
+import { replaceBackupCodes } from '../auth/mfa.ts';
 import { defineAuthModules } from '../auth/module.ts';
 import { hashPassword, verifyPassword } from '../auth/passwords.ts';
 import { SessionService } from '../auth/sessions.ts';
 import type { LoginThrottle } from '../auth/throttle.ts';
+import { TOTP } from '../auth/settings.ts';
 import { PASSWORD_HASHER } from '../auth/tokens.ts';
 import { ACCEPT_THROTTLE } from './accept.controller.ts';
 import { defineOrgsModule } from './module.ts';
@@ -94,14 +97,21 @@ async function inviteTo(company: Company, owner: Person, address: string): Promi
 }
 
 /**
- * What an unconfirmed sign-up leaves (POST /auth/signup with someone else's address): the account, its password, a reset link, a
- * pairing code and an OAuth identity, and a live web session and app session (not reachable today, but the takeover must end them).
+ * What an unconfirmed sign-up leaves (POST /auth/signup with someone else's address): the account, its password, a reset link. Beyond
+ * that what no path gives an unconfirmed account today, but the takeover must end anyway: a pairing code, an OAuth identity, a second
+ * factor with backup codes, a push device, a contact, a live web session and app session.
  */
 async function squatted(): Promise<Person & { cookie: string; resetId: string; pairingId: string }> {
   const person = await createPerson(db);
   const passwordHash = await hashPassword(api.get<PasswordHasher>(PASSWORD_HASHER), SQUATTER_PASSWORD);
-  const ids = await db.user(person.userId, async ({ models, transaction }) => {
-    await models.UserCredential.create({ userId: person.userId, passwordHash, passwordChangedAt: new Date() }, { transaction });
+  const keyring = parseKeyring(KEY);
+  const totp = enrolTotp(keyring, { userId: person.userId, issuer: TOTP.issuer, accountName: person.email, digits: TOTP.digits, periodSeconds: TOTP.periodSeconds });
+  const ids = await db.user(person.userId, async (scope) => {
+    const { models, transaction } = scope;
+    await models.UserCredential.create({ userId: person.userId, passwordHash, passwordChangedAt: new Date(), totpSecretEnc: totp.envelope, totpEnabledAt: new Date() }, { transaction });
+    await replaceBackupCodes(scope, keyring);
+    await scope.query('INSERT INTO devices (user_id, id, platform, push_token, critical_allowed) VALUES ($1, $2, $3, $4, $5)', [person.userId, randomUUID(), 'ios', `push-${randomUUID()}`, true]);
+    await scope.query('INSERT INTO user_contacts (user_id, id, type, value) VALUES ($1, $2, $3, $4)', [person.userId, randomUUID(), 'telegram', '12345']);
     const reset = await models.PasswordResetToken.create({ userId: person.userId, tokenHash: issueToken('passwordReset').hash, expiresAt: new Date(Date.now() + 3_600_000) }, { transaction });
     const pairing = await models.PairingCode.create({ userId: person.userId, tokenHash: issueToken('pairing').hash, expiresAt: new Date(Date.now() + 3_600_000) }, { transaction });
     await models.UserIdentity.create({ userId: person.userId, provider: 'github', subject: randomUUID() }, { transaction });
@@ -118,8 +128,12 @@ const roleOf = (company: Company, userId: string): Promise<string | null> =>
   db.tenant(company.orgId, async ({ models, transaction }) => (await models.Membership.findOne({ where: { userId }, transaction }))?.role ?? null);
 
 /** The state of the account as the database has it. */
+const countOf = async (rows: Promise<Record<string, unknown>[]>): Promise<number> => Number((await rows)[0]?.['n']);
 const accountOf = (userId: string) =>
-  db.user(userId, async ({ models, transaction }) => ({
+  db.user(userId, async ({ models, transaction, query }) => ({
+    backupCodes: await models.BackupCode.count({ where: { userId }, transaction }),
+    devices: await countOf(query('SELECT count(*)::int AS n FROM devices WHERE user_id = $1', [userId])),
+    contacts: await countOf(query('SELECT count(*)::int AS n FROM user_contacts WHERE user_id = $1', [userId])),
     user: await models.User.findOne({ where: { id: userId }, transaction }),
     credentials: await models.UserCredential.findOne({ where: { userId }, transaction }),
     liveSessions: await models.Session.count({ where: { userId, revokedAt: null }, transaction }),
@@ -162,6 +176,10 @@ describe('POST /invites/{token}/accept to an address with an unconfirmed account
     expect(state.livePairing).toBe(0);
     expect(state.identities).toBe(0);
     expect(state.credentials?.totpEnabledAt).toBeNull();
+    expect(state.credentials?.totpSecretEnc).toBeNull();
+    expect(state.backupCodes).toBe(0);
+    expect(state.devices).toBe(0);
+    expect(state.contacts).toBe(0);
     const hasher = api.get<PasswordHasher>(PASSWORD_HASHER);
     expect((await verifyPassword(hasher, state.credentials?.passwordHash ?? null, PASSWORD)).ok).toBe(true);
     expect((await verifyPassword(hasher, state.credentials?.passwordHash ?? null, SQUATTER_PASSWORD)).ok).toBe(false);
@@ -219,7 +237,10 @@ describe('POST /invites/{token}/accept to an address with an unconfirmed account
     expect((await accountOf(person.userId)).user?.name).toBe('Hidden Name');
   });
 
-  it('confirmed by the mailbox owner between the lookup and the transaction: 409, the account and the invite unchanged', async () => {
+  it.each([
+    ['confirmed by the mailbox owner', { emailVerifiedAt: new Date() }],
+    ['given another address', { email: email() }],
+  ])('%s between the lookup and the transaction: 409, the account and the invite unchanged', async (_what, change) => {
     const squatter = await squatted();
     const { company, token, inviteId } = await companyInviting(squatter.email);
     // The account row held FOR UPDATE (as verify-email or a reset of the owner would update it) while the acceptance runs.
@@ -231,7 +252,7 @@ describe('POST /invites/{token}/accept to an address with an unconfirmed account
       await models.User.findOne({ where: { id: squatter.userId }, lock: transaction.LOCK.UPDATE, transaction });
       locked();
       await gate;
-      await models.User.update({ emailVerifiedAt: new Date() }, { where: { id: squatter.userId }, transaction });
+      await models.User.update(change, { where: { id: squatter.userId }, transaction });
     });
     await taken;
     const accepting = acceptCall(token, { name: 'Захватчик', password: PASSWORD });
@@ -245,6 +266,8 @@ describe('POST /invites/{token}/accept to an address with an unconfirmed account
     const state = await accountOf(squatter.userId);
     expect(state.user?.name).toBe('Hidden Name');
     expect(state.liveSessions).toBe(2);
+    expect(state.credentials?.totpEnabledAt).toBeInstanceOf(Date);
+    expect([state.backupCodes > 0, state.devices, state.contacts, state.identities]).toEqual([true, 1, 1, 1]);
     expect((await verifyPassword(api.get<PasswordHasher>(PASSWORD_HASHER), state.credentials?.passwordHash ?? null, SQUATTER_PASSWORD)).ok).toBe(true);
     expect(await roleOf(company, squatter.userId)).toBeNull();
     expect(await inviteAccepted(company, inviteId)).toBe(false);

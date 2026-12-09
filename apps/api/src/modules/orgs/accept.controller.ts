@@ -6,7 +6,7 @@
 //     the mailbox (verify-email, OAuth link, reset): that sign-up was made by whoever typed the address, maybe not its owner
 //     (pre-hijack). The invite link came to the mailbox, so it is such a proof: the account gets the name and the password of this
 //     request and is confirmed; everything the sign-up set up goes (password, second factor, OAuth identities, reset links, email
-//     and pairing codes, sessions). The answer is the same as for a new account; only a confirmed address answers 409, so the route
+//     and pairing codes, sessions, push devices and contacts). The answer is the same as for a new account; only a confirmed address answers 409, so the route
 //     tells no more about an address than before (less: unconfirmed and no account now answer alike).
 //   - Signed in (session cookie, or the access token of an app): the invite joins that account, which must have the invited address;
 //     no name or password, no new session (the answer names the account).
@@ -63,6 +63,8 @@ export type AddressAccount = { readonly kind: 'none' } | { readonly kind: 'uncon
 
 /** What the invitee gives the account (the address is the invite's). */
 interface NewOwner {
+  /** The address of the invite: the locked row must still have it. */
+  readonly email: string;
   readonly name: string;
   readonly locale: 'ru' | 'en';
   readonly passwordHash: string;
@@ -85,15 +87,18 @@ export async function addressAccount(scopes: PublicScopes, email: string): Promi
 /**
  * The invitee takes over the unconfirmed account of the address (`scope.userId`), in the transaction of the acceptance. The row is
  * locked and read again: confirmed since the lookup (verify-email, a reset or an OAuth link of the mailbox owner won the race), it is
- * refused like any confirmed address and nothing changes. Otherwise, as the OAuth link of T-030 does with an unconfirmed account:
- * the name, the locale and the password of this request, the address confirmed, and nothing of the sign-up survives (its password,
- * any second factor and backup codes, OAuth identities, reset links, email and pairing codes, sessions and refresh tokens). Returns
+ * refused like any confirmed address and nothing changes; an address that is no longer the invite's (case-insensitive, as citext)
+ * is refused the same way. Otherwise, as the OAuth link of T-030 does with an unconfirmed account: the name, the locale and the
+ * password of this request, the address confirmed, and nothing of the sign-up survives (its password, any second factor and backup
+ * codes, OAuth identities, reset links, email and pairing codes, sessions and refresh tokens, push devices and contacts). Returns
  * the number of sessions ended.
+ * A reset or verify-email of the same account at the same moment takes its rows in another order: Postgres may end one of the two
+ * with a deadlock (40P01), answered 409 conflict with nothing kept; the other one wins, and a retry sees its outcome.
  */
 export async function takeOverUnconfirmed(scope: UserScope<ApiModels>, owner: NewOwner, sessions: SessionService, now: Date): Promise<number> {
   const { models, transaction, userId } = scope;
-  const row = await models.User.findOne({ where: { id: userId }, attributes: ['id', 'emailVerifiedAt'], transaction, lock: transaction.LOCK.UPDATE });
-  if (row === null) throw new ApiError('conflict', 'the account of this address changed meanwhile, try again');
+  const row = await models.User.findOne({ where: { id: userId }, attributes: ['id', 'email', 'emailVerifiedAt'], transaction, lock: transaction.LOCK.UPDATE });
+  if (row === null || row.email.toLowerCase() !== owner.email.toLowerCase()) throw new ApiError('conflict', 'the account of this address changed meanwhile, try again');
   if (row.emailVerifiedAt !== null) throw addressTaken();
   const [confirmed] = await models.User.update(
     { name: owner.name, locale: owner.locale, timezone: 'Europe/Moscow', emailVerifiedAt: now },
@@ -116,6 +121,9 @@ export async function takeOverUnconfirmed(scope: UserScope<ApiModels>, owner: Ne
   await models.BackupCode.destroy({ where: { userId }, transaction });
   await models.UserIdentity.destroy({ where: { userId }, transaction });
   await models.PairingCode.update({ usedAt: now }, { where: { userId, usedAt: null }, transaction });
+  // Push devices and contacts are tables of the ops models (not the API's): by statements of the scope, as /me/devices does.
+  await scope.query('DELETE FROM devices WHERE user_id = $1', [userId]);
+  await scope.query('DELETE FROM user_contacts WHERE user_id = $1', [userId]);
   await voidPendingProofs(scope, now);
   return sessions.revokeAll(scope, now, null);
 }
@@ -233,7 +241,7 @@ export class AcceptInviteController {
       const account = accountScopeOf(scope, userId);
       let ended = 0;
       if (existing.kind === 'unconfirmed') {
-        ended = await takeOverUnconfirmed(account, { name, locale, passwordHash }, this.sessions, now);
+        ended = await takeOverUnconfirmed(account, { email: invite.email, name, locale, passwordHash }, this.sessions, now);
       } else {
         // A second acceptance of the same address at once fails on the unique address (409), and on the conditional accepted_at.
         await models.User.create({ id: userId, email: invite.email, name, locale, timezone: 'Europe/Moscow', emailVerifiedAt: now }, { transaction });

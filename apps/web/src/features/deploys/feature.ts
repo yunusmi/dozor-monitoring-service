@@ -9,6 +9,6 @@ export default defineFeature({
   routes: [
     // seeing deploys and metrics is for every member (the server filters by environment scope); marking a deploy is gated inside the screen (`deploys.mark`).
     { id: 'deploys.service', path: '/services/$serviceId/deploys', access: { kind: 'role', minRole: 'viewer' }, title: messages.ref('pageTitleDeploys'), component: () => import('./DeploysPage') },
-    { id: 'metrics.service', path: '/services/$serviceId/metrics', access: { kind: 'role', minRole: 'viewer' }, title: messages.ref('pageTitleMetrics'), component: () => import('./MetricsPage') },
+    { id: 'deploys.metrics', path: '/services/$serviceId/metrics', access: { kind: 'role', minRole: 'viewer' }, title: messages.ref('pageTitleMetrics'), component: () => import('./MetricsPage') },
   ],
 });

@@ -403,16 +403,34 @@ describe('Broker isolated channels (T-287)', () => {
     await broker.close();
   });
 
-  it('goes down with a lost connection and comes back with the next one', async () => {
+  it('goes down with a lost connection and comes back with the next one, without a warning or a retry of its own', async () => {
     const declared = vi.fn(() => Promise.resolve());
-    const { broker, models } = setup(0, { realtime: declared });
+    const warned: string[] = [];
+    const models: FakeModel[] = [];
+    const broker = new Broker({
+      url: 'amqp://127.0.0.1',
+      logger: { ...silentLogger, warn: (event: string) => void warned.push(event) },
+      connectionName: 'test',
+      backoff: { initialMs: 1, maxMs: 4, factor: 2 },
+      connect: () => {
+        const model = new FakeModel();
+        models.push(model);
+        return Promise.resolve(model as unknown as ChannelModel);
+      },
+      isolated: { realtime: declared },
+    });
     await broker.start();
     models[0]!.lose();
+    await Promise.resolve();
+    expect(warned).toEqual(['amqp.connection_lost']);
     expect(broker.connectedOn('realtime')).toBe(false);
     await expect(broker.publishOn('realtime', [realtime])).rejects.toThrow(BrokerUnavailableError);
     await vi.waitFor(() => expect(broker.connectedOn('realtime')).toBe(true));
     expect(models).toHaveLength(2);
     expect(declared).toHaveBeenCalledTimes(2);
+    // opened once per connection: no retry of the first connection's channel ran beside the reconnect
+    expect(models[0]!.createConfirmChannel).toHaveBeenCalledTimes(2);
+    expect(warned).not.toContain('amqp.isolated_channel_closed');
     await broker.close();
   });
 
@@ -457,6 +475,7 @@ describe('Broker isolated channels (T-287)', () => {
     vi.useFakeTimers();
     try {
       models[0]!.channels[1]!.shut(new Error('ACCESS_REFUSED'));
+      await vi.advanceTimersByTimeAsync(0);
       expect(vi.getTimerCount()).toBe(1);
       await broker.close();
       expect(vi.getTimerCount()).toBe(0);

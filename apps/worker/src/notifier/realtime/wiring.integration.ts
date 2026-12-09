@@ -39,20 +39,27 @@ const env = (over: Record<string, string>) => ({
 function publishSpies() {
   const isolated = vi.spyOn(Broker.prototype, 'publishOn');
   const main = vi.spyOn(Broker.prototype, 'publish');
-  const realtimeOn = (calls: readonly (readonly unknown[])[], messagesAt: number): number =>
-    calls.flatMap((call) => call[messagesAt] as readonly OutgoingMessage[]).filter((m) => m.exchange === REALTIME_EXCHANGE).length;
+  const realtimeOn = (calls: readonly (readonly unknown[])[], messagesAt: number, routingKey?: string): number =>
+    calls
+      .flatMap((call) => call[messagesAt] as readonly OutgoingMessage[])
+      .filter((m) => m.exchange === REALTIME_EXCHANGE && (routingKey === undefined || m.routingKey === routingKey)).length;
   return {
-    isolated: () => realtimeOn(isolated.mock.calls.filter((call) => call[0] === REALTIME_CHANNEL), 1),
+    /** The realtime messages of the company `orgId` on the isolated channel (rows of other files may be published beside them). */
+    isolated: (orgId: string) => realtimeOn(isolated.mock.calls.filter((call) => call[0] === REALTIME_CHANNEL), 1, `event.${orgId}`),
+    /** Every realtime message on the main publisher: there must be none, of any company. */
     main: () => realtimeOn(main.mock.calls, 0),
   };
+}
+
+/** Earlier pending realtime rows of the slot are removed before a worker starts (dozor_system may delete realtime rows). */
+async function noPendingRealtime(): Promise<void> {
+  await system.system(async ({ query }) => query("DELETE FROM outbox WHERE status = 'pending' AND kind = 'realtime'"));
 }
 
 const AGENT = '01890000-0000-7000-8000-0000000000cd';
 
 /** Writes one committed realtime event and waits until an API-style queue (exclusive, bound to `#`) receives it. */
 async function drained(): Promise<{ readonly received: ConsumeMessage[]; readonly orgId: string }> {
-  // earlier pending realtime rows of the slot would be published first: remove them (dozor_system may delete realtime rows)
-  await system.system(async ({ query }) => query("DELETE FROM outbox WHERE status = 'pending' AND kind = 'realtime'"));
   const c = await createCompany(app, 0);
   const event = { type: 'agent.status', org_id: c.orgId, env_id: null, at: new Date().toISOString(), data: { agent_id: AGENT, status: 'offline' } } as const;
   const received: ConsumeMessage[] = [];
@@ -80,6 +87,7 @@ describe('realtime relay wiring (T-287)', () => {
     const started = vi.spyOn(RealtimeRelay.prototype, 'start');
     const stopped = vi.spyOn(RealtimeRelay.prototype, 'stop');
     const published = publishSpies();
+    await noPendingRealtime();
     const worker = await startWorker(loadConfig(env({ WORKER_NOTIFIER: 'off' })), { logger: memoryLogger(), runner: null, realtimeTickMs: 50 });
     try {
       expect(worker.notifier).toBeNull();
@@ -90,7 +98,7 @@ describe('realtime relay wiring (T-287)', () => {
       expect(received[0]?.fields.routingKey).toBe(`event.${orgId}`);
       expect(started).toHaveBeenCalledTimes(1);
       // through the isolated realtime channel, never the main publisher
-      expect(published.isolated()).toBe(1);
+      expect(published.isolated(orgId)).toBe(1);
       expect(published.main()).toBe(0);
     } finally {
       await worker.close(0);
@@ -101,6 +109,7 @@ describe('realtime relay wiring (T-287)', () => {
   it('with WORKER_NOTIFIER=on there is one realtime relay, not a second one beside the notify relay', async () => {
     const started = vi.spyOn(RealtimeRelay.prototype, 'start');
     const published = publishSpies();
+    await noPendingRealtime();
     const worker = await startWorker(loadConfig(env({ WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' })), {
       logger: memoryLogger(),
       runner: null,
@@ -110,10 +119,10 @@ describe('realtime relay wiring (T-287)', () => {
     try {
       expect(worker.notifier?.relay).not.toBeNull();
       expect(started).toHaveBeenCalledTimes(1);
-      const { received } = await drained();
+      const { received, orgId } = await drained();
       expect(received).toHaveLength(1);
       // published once, on the isolated channel: the notify relay publishes no realtime row on the main channel
-      expect(published.isolated()).toBe(1);
+      expect(published.isolated(orgId)).toBe(1);
       expect(published.main()).toBe(0);
     } finally {
       await worker.close(0);

@@ -296,9 +296,14 @@ export class Broker {
       // Closed by the broker (a refused publish or declaration) on a live connection: this channel alone comes back, after a backoff.
       opened.on('close', () => {
         if (isolated.channel === opened) isolated.channel = null;
-        if (this.#closed || this.#model !== model) return;
-        this.#options.logger.warn('amqp.isolated_channel_closed', { channel: isolated.name });
-        this.#scheduleIsolated(model, isolated);
+        // amqplib closes the channels of a closing connection first and announces the connection's close right after, in the same
+        // turn: decided a microtask later, a channel that went with its connection is neither warned about nor retried (the
+        // reconnect brings it back).
+        queueMicrotask(() => {
+          if (this.#closed || this.#model !== model) return;
+          this.#options.logger.warn('amqp.isolated_channel_closed', { channel: isolated.name });
+          this.#scheduleIsolated(model, isolated);
+        });
       });
       await isolated.setup(opened);
       if (this.#closed || this.#model !== model) {

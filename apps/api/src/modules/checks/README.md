@@ -8,16 +8,20 @@ run nowhere (Q-62). The web wiring is T-167.
 ```
 GET    /services/{id}/checks?env=            → Check[]                 checks.view (objects)
 POST   /services/{id}/checks {kind, config, ...} → 201 Check           checks.manage (engineer, or token checks:write)
-GET    /checks/{id}                          → Check                   checks.view (objects)                    TODO-contracts
+GET    /checks/{id}                          → Check                   checks.view (objects)
 PATCH  /checks/{id} {kind, ...}              → Check                   checks.manage
 DELETE /checks/{id}                          → 204                     checks.manage
 POST   /checks/test {kind, config, env_id, run_from, service_id?, timeout_ms?} → 200 TestCheckResponse
-                                                                       checks.test (engineer, people only)      TODO-contracts (service_id, timeout_ms)
+                                                                       checks.test (engineer, people only)
 GET    /checks/not-running                   → {items[{id, kind, name, service_id, service_name, reason}], truncated}
-                                                                       checks.view (objects)                    TODO-contracts
+                                                                       checks.view (objects)
 ```
 
-`GET /checks/{id}/results` (contract) is not built here.
+`GET /checks/{id}/results` (T-201): the environments in view of the check (objectView: the environments of the check and of its service,
+the scope of the caller, live ones only, so an archived environment grants nothing); `env` narrows further, one that is not in view gives an
+empty page. Without `step` raw points (check_results_of_org), newest first, with `outcome` (`ok`|`fail`|`no_data`); with `step` one
+point per bucket over the environments in view (1m: check_results_1m, no p95; 1h and 1d: histograms added up). Windows: raw and 1m up
+to 30 days (default 1 day), 1h up to 400 days (default 7), 1d up to 400 (default 30). Every endpoint of this module is in `@dozor/contracts/checks`.
 
 ## Rules
 
@@ -69,7 +73,7 @@ GET    /checks/not-running                   → {items[{id, kind, name, service
 ## Not done here
 
 - SSL checks when an address is changed in the services module (no HTTP check saved): services/ is not owned by T-166.
-- Tests through an agent; tests of kafka, k8s and node from the cloud; `GET /checks/{id}/results`.
+- Tests through an agent; tests of kafka, k8s and node from the cloud.
 
 ## Limits of unconfirmed domains (T-199, Q-06)
 

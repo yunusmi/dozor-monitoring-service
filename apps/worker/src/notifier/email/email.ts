@@ -11,7 +11,7 @@ import { uuidv7 } from '@dozor/database/client';
 import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
 import { emailAddresses } from '../core/audience.ts';
-import { loadChannel, loadContact, loadIncident, loadRoundPlace, loadTemplate } from '../core/load.ts';
+import { loadChannel, loadContact, loadIncident, loadRoundPlace, loadTemplate, loadUserLocale } from '../core/load.ts';
 import { SCOPE_TIMEOUT_MS } from '../core/params.ts';
 import type { Delivery } from '../core/payload.ts';
 import { emailTexts, type EmailTexts, type MessageFacts } from '../core/render.ts';
@@ -118,6 +118,8 @@ async function prepare(query: Query, orgId: string, delivery: Delivery): Promise
   const to = await address(query, orgId, delivery);
   if (to === null) return { status: 'cancel', reason: 'recipient_gone' };
   const timeZone = await orgTimeZone(query, orgId);
+  // only a person has a language; a company channel (an address list) has none and stays Russian
+  const locale = delivery.target.type === 'contact' ? await loadUserLocale(query, orgId, delivery.target.userId) : undefined;
   const { subject } = delivery;
   let facts: MessageFacts;
   if (subject.type === 'incident') {
@@ -133,6 +135,7 @@ async function prepare(query: Query, orgId: string, delivery: Delivery): Promise
       serviceName: incident.serviceName,
       startedAtMs: incident.startedAtMs,
       timeZone,
+      locale,
     };
   } else {
     const place = await loadRoundPlace(query, orgId, subject.checkId, subject.envId);
@@ -145,6 +148,7 @@ async function prepare(query: Query, orgId: string, delivery: Delivery): Promise
       serviceName: place.serviceName,
       startedAtMs: subject.roundAt,
       timeZone,
+      locale,
     };
   }
   // the pages with a built-in text only never read a tenant template

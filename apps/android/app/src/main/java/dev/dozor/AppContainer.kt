@@ -1,6 +1,7 @@
 package dev.dozor
 
 import android.content.Context
+import dev.dozor.alerts.AlertsGraph
 import dev.dozor.auth.AuthSource
 import dev.dozor.auth.SessionManager
 import dev.dozor.auth.SessionState
@@ -99,7 +100,16 @@ class AppContainer(context: Context) {
         SessionManager(
             authSource,
             tokenStore,
-            observer = CompositeSessionObserver(listOf(QueueSessionObserver(actionQueue, incidents), viewer, widgetStore)),
+            observer = CompositeSessionObserver(
+                listOf(QueueSessionObserver(actionQueue, incidents), viewer, widgetStore, alerts.sessionObserver),
+            ),
         )
     }
+
+    /**
+     * Critical alerts (T-112): pushes, their buttons and D1. A sign-out clears the shade; a sign-in registers the device.
+     * Built from the public parts of this container only, and reads the session lazily (inside lambdas), so it can sit in the
+     * session's observer list without a cycle.
+     */
+    val alerts: AlertsGraph by lazy { AlertsGraph.from(app, this) }
 }

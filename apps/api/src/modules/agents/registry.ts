@@ -4,9 +4,12 @@
 //
 // The registry also keeps the bytes of frames that wait to be handled in ALL sessions of the process (T-070 review 2 m3): one session
 // is bounded (session.ts, 8 MiB pause, 16 MiB hard cap), but a thousand agents replaying after an outage are not. Above the global
-// high-water mark (pauseBytes) a session stops reading once its own waiting frames reach the fair share, and reads again when its own
-// queue has drained below half of it, or the total is below the low mark (resumeBytes). A quiet agent (of any company) holding less
-// than the share is never paused, and a paused session always has queued work (the share is above zero), so it drains.
+// high-water mark (pauseBytes) a session stops reading once what it holds reaches the fair share, and reads again when that has
+// drained below half of it, or the total is below the low mark (resumeBytes). What a session holds: its own waiting frames and, with a
+// broker (T-215), its results handed to the broker and not confirmed yet (session.ts track, MAX_UNCONFIRMED_BYTES); both are reserved
+// here, and both count toward its share (T-318). A quiet agent (of any company) holding less than the share is never paused, and a
+// paused session always holds queued work or unconfirmed results (the share is above zero), so it drains: a confirm settles within
+// the handoff's confirm timeout (handoff.ts, 5 s).
 //
 // The bound (T-266). The share is FIXED, not divided by the live count: share = max(64 KiB, resumeBytes / maxConnections). A share
 // that follows the live count does not bound anything, because a pause stops reading and does not take back what a session holds:
@@ -17,8 +20,19 @@
 //
 // whatever the order of joins and leaves. maxConnectionsForHeap gives one connection per 8 MiB of heap, so share = 512 KiB = one
 // frame, and the bound is heap / 8 + heap / 8 + 512 KiB = heap / 4 + 512 KiB: 512 MiB + 512 KiB for a 2 GiB heap (256 connections),
-// 1 GiB + 512 KiB for 4 GiB (512 connections). A frame costs about two to three times its bytes once parsed and lives on the V8
-// heap while it is handled, so a quarter of the heap counted is the most the agents may hold; the rest is the process's own.
+// 1 GiB + 512 KiB for 4 GiB (512 connections).
+//
+// Unconfirmed results (T-215, T-318) come on top: per connection at most MAX_UNCONFIRMED_BYTES (256 KiB) plus one message (64 KiB),
+// and of the whole process the handoff's MAX_IN_FLIGHT_BYTES (16 MiB: it refuses a publish beyond it; a session releases a message
+// in the turn after the handoff settled it, a refused one at once, and a timed-out one while the handoff still counts it). So the
+// counted bytes stay below
+//
+//     pauseBytes + maxConnections x (share + frame) + frame + min(16 MiB, maxConnections x 320 KiB)
+//
+// heap / 4 + 512 KiB + 16 MiB at the heaps above. Counting them toward the share only makes a session pause earlier; the frames of a
+// session still stay below share + frame. A frame costs about two to three times its bytes once parsed and lives on the V8
+// heap while it is handled, so a quarter of the heap (and 16 MiB of unconfirmed messages) counted is the most the agents may hold;
+// the rest is the process's own.
 // A connection above the cap is refused before the upgrade (gateway.ts, 503) or, in a race, terminated at start() (session.ts).
 // Not in the bound: a closed or replaced session keeps its queued frames counted until its in-flight store call returns, which
 // the database bounds (acquire 5 s, then the scope's statement/lock timeouts of 30 s, query_timeout 35 s); the rest of its queue is

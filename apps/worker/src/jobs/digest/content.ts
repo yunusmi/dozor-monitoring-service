@@ -169,12 +169,16 @@ async function sslPairs(query: Query, orgId: string, envIds: ReadonlySet<string>
   return pairs;
 }
 
-/** $1 checks, $2 environments (pairs by position), $3 from, $4 to. The newest result of each pair that is not no_data. */
-const SSL_SQL = `SELECT p.i::int AS i, r.outcome, r.payload->>'level' AS level, r.payload #>> '{details,days_left}' AS days_left
-  FROM unnest($1::uuid[], $2::uuid[]) WITH ORDINALITY AS p (check_id, env_id, i)
+/**
+ * $1 checks, $2 environments, $3 their positions (pairs by position), $4 from, $5 to. The newest result of each pair that is not no_data.
+ * The pairs are three unnest in one select list (zipped), not a column alias list: the SQL guard of @dozor/database takes any name before
+ * "(" for a call and refuses it.
+ */
+export const SSL_SQL = `SELECT p.i, r.outcome, r.payload->>'level' AS level, r.payload #>> '{details,days_left}' AS days_left
+  FROM (SELECT unnest($1::uuid[]) AS check_id, unnest($2::uuid[]) AS env_id, unnest($3::integer[]) AS i) AS p
   LEFT JOIN LATERAL (
     SELECT outcome, payload FROM check_results_of_org
-     WHERE check_id = p.check_id AND env_id = p.env_id AND time > $3 AND time <= $4 AND outcome <> 'no_data'
+     WHERE check_id = p.check_id AND env_id = p.env_id AND time > $4 AND time <= $5 AND outcome <> 'no_data'
      ORDER BY time DESC LIMIT 1
   ) AS r ON true`;
 
@@ -208,7 +212,13 @@ async function sslSections(query: Query, orgId: string, envs: readonly Env[], no
   const out = new Map<string, SslSection>(envs.map((e) => [e.id, { total: 0, attention: 0, entries: [] }]));
   const pairs = await sslPairs(query, orgId, new Set(envs.map((e) => e.id)));
   if (pairs.length === 0) return out;
-  const rows = await query(SSL_SQL, [pairs.map((p) => p.checkId), pairs.map((p) => p.envId), new Date(nowMs - DIGEST_SSL_LOOKBACK_MS), new Date(nowMs)]);
+  const rows = await query(SSL_SQL, [
+    pairs.map((p) => p.checkId),
+    pairs.map((p) => p.envId),
+    pairs.map((_, i) => i + 1),
+    new Date(nowMs - DIGEST_SSL_LOOKBACK_MS),
+    new Date(nowMs),
+  ]);
   if (rows.length !== pairs.length) throw new ContentError('the SSL results do not match the checks');
   const attention = new Map<string, SslEntry[]>();
   const totals = new Map<string, number>();

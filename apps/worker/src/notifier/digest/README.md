@@ -1,0 +1,85 @@
+# Scheduled sends: digest, shift reminder, SLO burn (T-328)
+
+Producers only. They write `outbox` rows of kind `notify`; delivering them (reading the source, choosing recipients and channels,
+sending) is T-340. Until T-340 the notifier fails such a row as unreadable (fail closed), so nothing half-delivered goes out.
+
+| Source | Job | When | Once per (scheduled_sends key) | Recipients (resolved at send time by T-340) |
+|---|---|---|---|---|
+| `digest` | `jobs/digest` `DigestJob` | daily at `digest_settings.send_time` in its `timezone` | company and local date `YYYY-MM-DD` | channels routed to the event `digest` (DATA_MODEL `routes`), payload `audience: 'digest_route'` |
+| `shift_reminder` | `jobs/reminders` `ShiftReminderJob` | 24 h before a shift starts (BUSINESS_LOGIC 5) | `schedule:layer:person:start ms` | the person (`userId`), their own contacts and rules |
+| `slo_burn` | `jobs/slo-burn` `SloBurnJob` | x14 over 1 h, x6 over 6 h fire (BUSINESS_LOGIC 8, critical) | `slo:rule:bucket start ms` (bucket = the rule window on the epoch grid) | `BurnPolicy.audience` (open, below) |
+
+The warning rule (x1 over 3 days) is never sent alone: the digest carries it (`sloWarnings`), whatever its sections.
+
+## Once only
+
+`once.ts` `sendOnce` writes the `scheduled_sends` row and the outbox row in ONE statement
+(`INSERT ... ON CONFLICT DO NOTHING RETURNING`, then the outbox insert from what it returned), in the transaction of the company scope,
+after `FOR KEY SHARE` on the company row. A second worker, a restart or the next pass writes nothing. The integration test runs two
+workers on the same company at the same moment for all three.
+
+## The walk over the companies
+
+`walker.ts` `CompanyWalk`, like the maintenance sweep of the status pages: `dozor_system` lists `orgs.id` (it cannot read
+`digest_settings`, `schedules` or `slos`), each company is visited in its own scope as `dozor_app`. At most `orgsPerTick` (100)
+companies per tick (60 s), a cursor goes on after the last company reached, a tick starts no new company after `budgetMs` (30 s),
+`stop()` ends the pass after the current company. A company that fails is logged (`<job>.visit_failed`, orgId only) and retried at the
+next pass. Every decision uses the clock of the database (`SELECT now()`), never the process clock.
+
+## Payloads and texts (for T-340)
+
+`payload.ts`: strict zod schemas, built by `digestPayload`, `shiftReminderPayload`, `sloBurnPayload` and read by
+`readScheduledMessage(kind, payload)` (null for anything else). `render.ts`: `digestTexts(payload, locale)`,
+`shiftReminderTexts({reminder, scheduleName, timeZone, locale})`, `sloBurnTexts({burn, sloName, locale})` give `{subject, text}`,
+plain text, Russian unless the locale is exactly `en` (DECISIONS T-264; a company channel is Russian). The digest carries its content as of
+the slot (counts and names of the company, bounded); the reminder and the burn alert carry ids and numbers, so T-340 reads the schedule
+or SLO name, the person's locale and zone (`users.timezone`, as the swap notices) at send time, and skips a person who is no longer a member.
+
+## Open choices (parameters, never silent defaults)
+
+The jobs take them as required options; `INTERIM_*` in `params.ts` are what the composition passes until the owner answers.
+
+- `DigestPolicy.maxLateMs` (INTERIM 60 min): a digest whose slot passed longer ago (the worker was down) is skipped that day, as the
+  outbox expires messages older than 60 min (BUSINESS_LOGIC 6).
+- `DigestPolicy.sectionTypes` (INTERIM): services = `http`, `cron`; infrastructure = `postgres`, `redis`, `rabbitmq`, `kafka`, `k8s`;
+  server resources = `server`. A service is "down" while it has an open incident as root service in that environment.
+- `BurnPolicy.audience` (INTERIM `critical_route`; also `admins`): an SLO has no environment and no escalation policy, so "the on-call
+  person" is not defined for it.
+- `BurnPolicy.minEvents` (INTERIM 10, Q-37, the same as the web T-081): a window with fewer events never fires. The digest's SLO
+  warnings use it too.
+
+Fixed by the spec or by core: the rules (`DEFAULT_BURN_RULES`), the 24 h lead (`REMINDER_LEAD_MS`), DST handling of the slot (core
+`digestDue`: a time in a gap is the first valid time after it, in an overlap its first occurrence), reminders of a shift made less than
+24 h ahead go out at the next pass (core `reminderForNewShift` semantics).
+
+## Wiring into worker.ts (after T-260 merges; not done here)
+
+```ts
+import { DigestJob, INTERIM_BURN_POLICY, INTERIM_DIGEST_POLICY, ShiftReminderJob, SloBurnJob } from './notifier/digest/index.ts';
+
+// where the relay runs (one place is enough; every job is safe with several instances)
+const scheduled = [
+  new DigestJob({ system, app, logger, policy: INTERIM_DIGEST_POLICY, burnPolicy: INTERIM_BURN_POLICY }),
+  new ShiftReminderJob({ system, app, logger }),
+  new SloBurnJob({ system, app, logger, policy: INTERIM_BURN_POLICY }),
+];
+for (const job of scheduled) job.start();
+// on shutdown, before the databases close:
+await Promise.all(scheduled.map((job) => job.stop()));
+```
+
+`system` is the `SystemDatabase` (dozor_system) and `app` the `AppDatabase` (dozor_app) the notifier already gets (`SystemRunner`,
+`TenantRunner` of `notifier/core/rows.ts`). Each `stop()` waits for at most one company transaction.
+
+## Known gaps
+
+- A reminder whose shift start moves (an override edited) is a new shift and is reminded again.
+- Changing the time zone of the digest the same day may give a second digest under another local date.
+- The burn counts repeat the statement of the API budget (`apps/api/src/modules/slo/store.ts` `burnCounts`, every environment);
+  a change there must be made here too.
+- Retention of `scheduled_sends` (DELETE is granted) is a later task.
+
+## Tests
+
+- `pnpm --filter @dozor/worker exec vitest run src/notifier/digest src/jobs/digest src/jobs/reminders src/jobs/slo-burn`
+- `DOZOR_IT_SLOT=<slot> pnpm --filter @dozor/worker exec vitest run --config vitest.integration.config.ts src/jobs/digest/scheduled.integration.ts`

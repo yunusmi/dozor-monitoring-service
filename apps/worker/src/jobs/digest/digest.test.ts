@@ -6,7 +6,7 @@ import { fakeQuery, memoryLogger } from '../../notifier/core/fakes.test-support.
 import { SEND_ONCE_SQL } from '../../notifier/digest/once.ts';
 import { INTERIM_BURN_POLICY, INTERIM_DIGEST_POLICY } from '../../notifier/digest/params.ts';
 import { readScheduledMessage } from '../../notifier/digest/payload.ts';
-import { compareSsl, daysLeftOf, sectionTally, sslAttention } from './content.ts';
+import { compareSsl, daysLeftOf, sectionTally, SSL_SQL, sslAttention } from './content.ts';
 import { DigestJob, digestCompany } from './digest.ts';
 
 const ORG = '01890000-0000-7000-8000-000000000001';
@@ -48,7 +48,7 @@ function db(o: Db) {
       }
       if (sql.includes("c.kind = 'ssl'")) return [{ id: CHECK, service_id: SERVICE, env_ids: null, host: 'auth.example.test', service: 'auth' }];
       if (sql.includes('FROM service_envs WHERE')) return [{ service_id: SERVICE, env_id: ENV }, { service_id: SERVICE, env_id: ENV2 }];
-      if (sql.includes('unnest($1::uuid[], $2::uuid[])')) {
+      if (sql === SSL_SQL) {
         return [
           { i: 1, outcome: 'fail', level: 'warning', days_left: '9' },
           { i: 2, outcome: 'ok', level: 'ok', days_left: '80' },

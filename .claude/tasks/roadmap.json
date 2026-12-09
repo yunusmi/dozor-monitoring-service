@@ -10421,7 +10421,7 @@
         "apps/api/src/modules/deploys/deploys.integration.ts",
         "apps/api/src/modules/deploys/testing.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "archived environments grant nothing in maintenance and deploys",
         "one RESTORE_MS in core",
@@ -11959,7 +11959,7 @@
         "apps/api/src/modules/alerting/channels*.ts",
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "GET counters per channel over 24 h from the outbox and deliveries (bounded query, tenant scope)",
         "DELETE /channels/{id} admin only, audited, refuses or detaches a channel still used by routing or policies per DATA_MODEL",
@@ -11968,8 +11968,10 @@
         "web G3 shows counters, the delete button and the header test button",
         "unit and integration tests"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 delivery totals count status_email subscriber mails (no kind filter); minors test-all 4x concurrency comment, CTE materializes whole payloads, policy-create vs channel-delete race (worker cancels channel_gone), interim params to DECISIONS",
+      "evidence": [
+        "after main merge: contracts test, api typecheck/lint, api unit 70 files/1049, api integration channels+alerting 28/28 on dozor_t345a,b, web lint/typecheck/test 80 files/2082, check-diff 15 files in owns; gate GREEN (implementer)"
+      ],
+      "review": "round 2 APPROVED (opus reviewer, 496c8bb0); round 1 I1 status_email counted fixed",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

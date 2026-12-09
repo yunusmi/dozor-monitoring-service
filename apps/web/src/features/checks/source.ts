@@ -4,11 +4,13 @@ import {
   parseCreated,
   parseSecrets,
   parseServiceInfo,
+  parseStoredCheck,
   parseTestOutcome,
   type AgentInfo,
   type CreateBody,
   type SecretInfo,
   type ServiceInfo,
+  type StoredCheck,
   type TestOutcome,
 } from './contract';
 
@@ -29,7 +31,9 @@ import {
  *    screen holds a draft the person would lose. A 403 on the SERVICE read (nothing loaded yet) is the forbidden screen.
  *  - An unknown outcome of save (5xx, 408, `idempotency_in_progress`, `mayHaveBeenApplied`, network, timeout, unreadable 2xx) says "may already
  *    be saved", refreshes the checks and the service and keeps the key; only a definite 4xx answer is a refusal and renews the key.
- *  - There is no `GET /checks/{id}` in the contract, so this feature creates checks only; editing needs that endpoint.
+ *  - Editing reads the check with `GET /checks/{id}` and saves with `PATCH /checks/{id}` (idempotent by nature: no Idempotency-Key). The
+ *    contract has no version or ETag of a check, so an edit made elsewhere in between is not detected by the client: the server may
+ *    answer 409 `conflict`, which the form shows with a way to reload; otherwise the last save wins.
  */
 export interface CheckFormSource {
   service(id: string, signal: AbortSignal): Promise<ServiceInfo>;
@@ -39,6 +43,10 @@ export interface CheckFormSource {
   test(body: unknown, signal: AbortSignal): Promise<TestOutcome>;
   /** The Idempotency-Key belongs to the user action (kept across retries of it). */
   create(serviceId: string, body: CreateBody, idempotencyKey: string): Promise<{ readonly id: string }>;
+  /** A saved check (K1 in edit mode). */
+  check(id: string, signal: AbortSignal): Promise<StoredCheck>;
+  /** `PATCH /checks/{id}` with the body of `updateBody`. */
+  update(id: string, body: Readonly<Record<string, unknown>>): Promise<StoredCheck>;
 }
 
 const one = (id: string): string => encodeURIComponent(id);
@@ -57,5 +65,7 @@ export function createHttpCheckFormSource(api: ReturnType<typeof useApi>): Check
     test: (body, signal) => api.request({ method: 'POST', path: '/checks/test', body, idempotencyKey: api.newIdempotencyKey(), signal, parse: parseTestOutcome }),
     create: (serviceId, body, idempotencyKey) =>
       api.request({ method: 'POST', path: `/services/${one(serviceId)}/checks`, body, idempotencyKey, parse: parseCreated }),
+    check: (id, signal) => api.request({ path: `/checks/${one(id)}`, signal, parse: parseStoredCheck }),
+    update: (id, body) => api.request({ method: 'PATCH', path: `/checks/${one(id)}`, body, parse: parseStoredCheck }),
   };
 }

@@ -230,6 +230,8 @@ export class IncidentsController {
   @Route(incidentsStatusPage)
   async statusPage(@Ctx() ctx: RequestContext<typeof incidentsStatusPage>): Promise<unknown> {
     const tenant = tenantOf(ctx);
+    // A blank text would be published and mailed to every subscriber (the contract bounds only the length).
+    if (ctx.body.message.trim() === '') throw new ApiError('validation_failed', 'the message of a status page update must not be blank', { field: 'body.message' });
     const id = ctx.params.id.toLowerCase();
     if (!(await shareCompany(tenant.query, tenant.orgId))) throw incidentNotFound();
     const envIds = await companyEnvIds(tenant);

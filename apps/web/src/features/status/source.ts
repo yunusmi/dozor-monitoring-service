@@ -34,12 +34,19 @@ export interface OptionToggles {
 export const DEFAULT_TOGGLES: OptionToggles = { autoStatus: true, criticalTemplate: false, subscriptions: true, showResponseTime: false };
 const TOGGLE_KEYS = { autoStatus: 'auto_status', criticalTemplate: 'critical_template', subscriptions: 'subscriptions', showResponseTime: 'show_response_time' } as const;
 
+/**
+ * The switches as stored. `criticalTemplate` reads on only with a non-blank `critical_message`: a page saved before T-268 kept
+ * `critical_template: true` without a text (the server publishes nothing for it), so it is shown off; saving another field then does not
+ * stop on a missing template, and the next save writes it off, so a text added later never turns it on silently.
+ */
 export function readToggles(options: Readonly<Record<string, unknown>>): OptionToggles {
   const pick = (k: keyof OptionToggles): boolean => {
     const v = options[TOGGLE_KEYS[k]];
     return typeof v === 'boolean' ? v : DEFAULT_TOGGLES[k];
   };
-  return { autoStatus: pick('autoStatus'), criticalTemplate: pick('criticalTemplate'), subscriptions: pick('subscriptions'), showResponseTime: pick('showResponseTime') };
+  const text = options['critical_message'];
+  const hasText = typeof text === 'string' && text.trim() !== '';
+  return { autoStatus: pick('autoStatus'), criticalTemplate: pick('criticalTemplate') && hasText, subscriptions: pick('subscriptions'), showResponseTime: pick('showResponseTime') };
 }
 export function writeToggles(options: Readonly<Record<string, unknown>>, toggles: OptionToggles): Record<string, unknown> {
   const out: Record<string, unknown> = { ...options };

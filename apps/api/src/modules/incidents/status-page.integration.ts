@@ -219,6 +219,40 @@ describe('POST /incidents/{id}/status-page', () => {
     expect(await q(a, 'SELECT 1 FROM status_updates WHERE incident_id = $1', [id])).toHaveLength(0);
   });
 
+  it('a blank or whitespace-only message is refused on body.message; nothing is published or mailed', async () => {
+    const id = await newIncident(a);
+    for (const message of ['', '   ', '\n\t ']) {
+      const answer = await publish(id, { state: 'investigating', message });
+      expect([answer.status, answer.body.error?.code, answer.body.error?.field]).toEqual([400, 'validation_failed', 'body.message']);
+    }
+    expect(await q(a, 'SELECT 1 FROM status_updates WHERE incident_id = $1', [id])).toHaveLength(0);
+    expect(await q(a, 'SELECT 1 FROM incident_events WHERE incident_id = $1', [id])).toHaveLength(0);
+  });
+
+  it('an API token publishes for its creator; a creator demoted to viewer, a revoked token: refused, nothing written', async () => {
+    const creator = await createPerson(db);
+    await addMember(db, a, creator, 'admin');
+    const made = await call(`/api/v1/orgs/${a.orgId}/api-tokens`, { method: 'POST', user: creator, body: { name: 'CI', scopes: ['incidents:read', 'incidents:write'], env_scope: null, expires_at: null } });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const token = String(made.body['token']);
+    const tokenId = String(made.body['id']);
+    const ok = await publish(await newIncident(a), undefined, { token });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    expect(ok.body['actor_id']).toBe(tokenId);
+    await q(a, 'UPDATE memberships SET role = $3 WHERE org_id = $1 AND user_id = $2', [a.orgId, creator.userId, 'viewer']);
+    const demoted = await newIncident(a);
+    const refused = await publish(demoted, undefined, { token });
+    expect([refused.status, refused.body.error?.code]).toEqual([403, expect.stringMatching(/^(forbidden|insufficient_scope)$/)]);
+    expect(await q(a, 'SELECT 1 FROM status_updates WHERE incident_id = $1', [demoted])).toHaveLength(0);
+    expect(await q(a, 'SELECT 1 FROM incident_events WHERE incident_id = $1', [demoted])).toHaveLength(0);
+    // revoked (deleted by an admin of the company): the token no longer authenticates
+    await q(a, 'UPDATE memberships SET role = $3 WHERE org_id = $1 AND user_id = $2', [a.orgId, creator.userId, 'admin']);
+    expect((await call(`/api/v1/orgs/${a.orgId}/api-tokens/${tokenId}`, { method: 'DELETE', user: owner })).status).toBe(204);
+    const revoked = await newIncident(a);
+    expect((await publish(revoked, undefined, { token })).status).toBe(401);
+    expect(await q(a, 'SELECT 1 FROM status_updates WHERE incident_id = $1', [revoked])).toHaveLength(0);
+  });
+
   it('tenant scope: an incident of another company is a 404; a body outside the contract is a 400', async () => {
     const foreign = await newIncident(other, { service: null });
     expect((await publish(foreign)).status).toBe(404);

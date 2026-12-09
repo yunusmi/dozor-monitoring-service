@@ -508,6 +508,20 @@ describe('P1 source and draft logic', () => {
     expect(conflictFields({ ...draftFromPage(saved), template: 'mine' }, saved, theirs)).toEqual(['options']);
   });
 
+  it('T-268 review: a page saved earlier with the switch on and no text reads off; saving another field is not blocked and writes it off', () => {
+    const legacy = parsePage({ id: '8a7c1f0e-7a39-4d0a-9f6c-0a8d3f3b6c11', name: 'N', slug: 'abc', custom_domain: null, domain_verified_at: null, options: { critical_template: true }, components: [] }) as PageRow;
+    const draft = draftFromPage(legacy);
+    expect(draft.toggles.criticalTemplate).toBe(false);
+    expect(patchOf(draft, legacy)).toEqual({});
+    const renamed = { ...draft, name: 'New name' };
+    expect(isValid(validate(renamed))).toBe(true);
+    expect(patchOf(renamed, legacy)).toEqual({ name: 'New name' });
+    expect(patchOf({ ...draft, toggles: { ...draft.toggles, subscriptions: false } }, legacy).options).toMatchObject({ critical_template: false });
+    // a blank text reads off too; a text reads on
+    expect(readToggles({ critical_template: true, critical_message: '  ' }).criticalTemplate).toBe(false);
+    expect(readToggles({ critical_template: true, critical_message: 'x' }).criticalTemplate).toBe(true);
+  });
+
   it('a row that is not a status page is refused', () => {
     expect(parsePage({ id: 'nope' })).toBeNull();
     expect(validate({ ...draftFromPage(PAGE), slug: 'A', domain: 'x' }).slug).toBe('errorSlug');

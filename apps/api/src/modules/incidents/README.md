@@ -103,7 +103,7 @@ Not built here: `/postmortem/draft` (see "Not done").
   service in a suppressing window pages step 0 at once, as Q-89 `allow`; `label` would follow the engine, but no round ever lifts the
   label of an incident without a check); `checkKind: null` (a binding that names a check kind never binds a manual incident).
 - Action tokens: no authenticator exists yet (T-239). The integration test uses a test authenticator that produces the pipeline's
-  `action_token` principal; ack and escalate accept it, the other routes answer 401.
+  `action_token` principal; ack, escalate and snooze accept it (contract WRITE_OR_ACTION), the other routes answer 401.
 
 ## Not done
 

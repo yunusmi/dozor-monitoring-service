@@ -9009,14 +9009,18 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-218"
+        "T-218",
+        "T-346"
       ],
       "owns": [
-        "packages/database/migrations/0003-6*",
+        "packages/database/migrations/0003-96-*",
         "packages/database/src/models/**",
-        "apps/api/src/modules/agents/**"
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "apps/api/src/modules/agents/**",
+        "packages/contracts/src/agents/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration with catalog and RLS",
         "bounded (1000 per agent)",
@@ -9027,8 +9031,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:31:59.034Z"
     },
     {
       "id": "T-253",
@@ -12148,10 +12152,11 @@
       "model": "sonnet",
       "deps": [
         "T-342",
-        "T-177"
+        "T-177",
+        "T-252"
       ],
       "owns": [
-        "packages/database/migrations/0003-96-*",
+        "packages/database/migrations/0003-97-*",
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/models/ops/recorded.ts",
         "packages/database/src/client/integration/migrations.integration.ts"

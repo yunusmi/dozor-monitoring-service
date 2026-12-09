@@ -190,26 +190,43 @@ export class ReverifySweep {
   start(): void {
     if (!this.#stopped) return;
     this.#stopped = false;
-    this.#abort = new AbortController();
     this.#generation += 1;
     const generation = this.#generation;
     const live = (): boolean => !this.#stopped && generation === this.#generation;
     const loop = (): void => {
       if (!live() || this.#running !== null) return;
+      const signal = this.#abort.signal;
       const run: Promise<unknown> = this.tick()
-        .catch((error: unknown) => this.#o.logger.error('domains.reverify_tick_failed', error))
+        .catch((error: unknown) => {
+          // A tick ended by the stop is no failure.
+          if (!signal.aborted) this.#o.logger.error('domains.reverify_tick_failed', error);
+        })
         .finally(() => {
           if (this.#running === run) this.#running = null;
           if (live()) this.#timer = setTimeout(loop, this.#tickMs);
         });
       this.#running = run;
     };
+    // A new signal only once the tick of an earlier start has ended: that tick keeps the aborted one to its end.
+    const begin = (): void => {
+      if (!live()) return;
+      this.#abort = new AbortController();
+      loop();
+    };
     const previous = this.#running;
-    if (previous === null) loop();
-    else void previous.finally(() => setImmediate(loop));
+    if (previous === null) begin();
+    else void previous.finally(() => setImmediate(begin));
   }
 
-  /** Stops the timer, aborts a look in flight (its row is looked at again after the interval) and waits for the tick. */
+  /** The options of every scope: the stop cancels the statement in flight (the transaction rolls back). */
+  #scopeOptions(): { readonly timeoutMs: number; readonly signal: AbortSignal } {
+    return { timeoutMs: this.#timeoutMs, signal: this.#abort.signal };
+  }
+
+  /**
+   * Stops the timer, aborts the tick in flight (the statement in flight is cancelled, a look ends as no answer, no further company or
+   * row is started; a row stamped already is looked at again after the interval) and waits for the tick to end.
+   */
   async stop(): Promise<void> {
     this.#stopped = true;
     this.#abort.abort();
@@ -226,7 +243,7 @@ export class ReverifySweep {
 
   async #companyIds(): Promise<readonly string[]> {
     if (this.#o.companies !== undefined) return this.#o.companies(this.#cursor, this.#companies);
-    const rows = await this.#o.system.system(({ query }) => query(COMPANIES_SQL, [this.#cursor, this.#companies]), { timeoutMs: this.#timeoutMs });
+    const rows = await this.#o.system.system(({ query }) => query(COMPANIES_SQL, [this.#cursor, this.#companies]), this.#scopeOptions());
     return rows.map((row) => OrgRow.parse(row).id);
   }
 
@@ -251,6 +268,11 @@ export class ReverifySweep {
       try {
         pass = await this.companyPass(orgId, Math.min(budget, this.#perCompany));
       } catch (error) {
+        // Ended by the stop: no failure, the company is taken again on the next start.
+        if (signal.aborted) {
+          unfinished = true;
+          break;
+        }
         failed += 1;
         this.#o.logger.error('domains.reverify_due_failed', error, { orgId });
         this.#cursor = orgId;
@@ -262,6 +284,7 @@ export class ReverifySweep {
         if (signal.aborted) break;
         budget -= 1;
         const result = await this.reverifyLogged(orgId, id);
+        if (result === 'stopped') break;
         if (result === 'failed') failed += 1;
         else if (result.status === 'looked') {
           looked += 1;
@@ -286,7 +309,7 @@ export class ReverifySweep {
   /** Step 2 of the top of the file for one company: uncovered page claims released, then the due rows. */
   async companyPass(orgId: string, limit: number): Promise<{ due: string[]; pagesReleased: number }> {
     const before = new Date(this.#now() - this.#params.intervalMs);
-    const pass = await this.#o.app.tenant(orgId, { timeoutMs: this.#timeoutMs }, async (scope) => {
+    const pass = await this.#o.app.tenant(orgId, this.#scopeOptions(), async (scope) => {
       const pagesReleased = await this.#releaseUncovered(scope);
       const due = (await scope.query(DUE_SQL, [orgId, before, limit])).map((row) => IdRow.parse(row).id);
       return { due, pagesReleased };
@@ -321,10 +344,13 @@ export class ReverifySweep {
     return released;
   }
 
-  async reverifyLogged(orgId: string, id: string): Promise<LookResult | 'failed'> {
+  /** `stopped`: the stop cancelled it (no failure, nothing written by its cancelled transaction). */
+  async reverifyLogged(orgId: string, id: string): Promise<LookResult | 'failed' | 'stopped'> {
+    const signal = this.#abort.signal;
     try {
       return await this.reverify(orgId, id);
     } catch (error) {
+      if (signal.aborted) return 'stopped';
       this.#o.logger.error('domains.reverify_failed', error, { orgId, domainId: id });
       return 'failed';
     }
@@ -332,13 +358,13 @@ export class ReverifySweep {
 
   /** Stamp, look, settle one domain row (see the top of the file). */
   async reverify(orgId: string, id: string): Promise<LookResult> {
-    const stamped = await this.#o.app.tenant(orgId, { timeoutMs: this.#timeoutMs }, (scope) => this.#stamp(scope, id));
+    const stamped = await this.#o.app.tenant(orgId, this.#scopeOptions(), (scope) => this.#stamp(scope, id));
     if (stamped.kind === 'skipped') return { status: 'skipped', reason: stamped.reason };
     const { row, stamp } = stamped;
     const look = await this.#look({ domain: row.domain, method: row.method, challenge: row.challenge }, { orgId, domainId: id });
     // No answer: nothing to write, the stamp of step 3 stays and the row is looked at again after the interval.
     if (look === 'unreachable') return { status: 'looked', look, decision: 'keep', pagesReleased: 0 };
-    const result = await this.#o.app.tenant(orgId, { timeoutMs: this.#timeoutMs }, (scope) => this.#settle(scope, row, stamp, look));
+    const result = await this.#o.app.tenant(orgId, this.#scopeOptions(), (scope) => this.#settle(scope, row, stamp, look));
     if (result.status === 'looked' && result.decision === 'release') {
       this.#o.logger.info('domains.reverify_released', { orgId, domainId: id, pagesReleased: result.pagesReleased });
     }

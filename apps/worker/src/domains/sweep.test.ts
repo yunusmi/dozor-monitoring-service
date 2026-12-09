@@ -52,6 +52,41 @@ describe('ReverifySweep start and stop', () => {
     expect(ticks).toBe(after);
   });
 
+  it('stop() cancels the statement in flight through the scope signal, waits for the tick, and logs no failure for it', async () => {
+    const errors: string[] = [];
+    const log = { ...silentLogger, error: (event: string) => void errors.push(event) };
+    const signals: AbortSignal[] = [];
+    let entered = (): void => undefined;
+    const inFlight = new Promise<void>((resolve) => (entered = resolve));
+    const hanging = {
+      tenant: (_orgId: string, options: { signal?: AbortSignal }) => {
+        const signal = options.signal;
+        if (signal === undefined) return Promise.reject(new Error('no signal given'));
+        signals.push(signal);
+        entered();
+        // The statement ends only when it is cancelled, as the database client does (DbError cancelled).
+        return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true }));
+      },
+    } as unknown as AppDatabase<unknown>;
+    let ticks = 0;
+    const s = sweepWith({
+      app: hanging,
+      logger: log,
+      tickMs: 1,
+      companies: () => Promise.resolve((ticks += 1, ['00000000-0000-7000-8000-000000000001', '00000000-0000-7000-8000-000000000002'])),
+    });
+    s.start();
+    await inFlight;
+    await s.stop();
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(errors).toEqual([]);
+    // The cursor stays before the company that was cancelled; no tick after the stop.
+    expect(s.cursor).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(ticks).toBe(1);
+  });
+
   it('a second start while running does nothing', async () => {
     let ticks = 0;
     const s = sweepWith({ tickMs: 60_000, companies: () => Promise.resolve((ticks += 1, [])) });

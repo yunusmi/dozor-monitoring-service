@@ -12004,7 +12004,7 @@
       "owns": [
         "apps/web/src/features/status/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "P1 matches the mockup: editor and live preview side by side from the local draft",
         "draft vs published per the API (any missing API field is reported, not invented)",

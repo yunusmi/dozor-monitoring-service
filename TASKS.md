@@ -256,7 +256,7 @@
 | T-344 | Web menu per the spec and X7 empty states (coverage map package 4): Environments, Settings and All checks entries, extra items removed; empty states for incidents, agents, channels, search | frontend | T-337, T-338, T-341, T-343 | ⬜ TODO |  |  |
 | T-345 | Channels API gaps of the G3 mockup (found during T-341): delivery counters per channel for 24 h (queued, expired, errors), DELETE /channels/{id}, test alert to every channel; web G3 turns them on | backend | T-339, T-342, T-341 | 🟡 IN_PROGRESS |  |  |
 | T-346 | Narrow outbox_pending_idx to kind <> 'realtime' after the T-287 worker is deployed (found during the T-310 review) | backend | T-287, T-310 | ⬜ TODO |  |  |
-| T-347 | Web P1 status-page editor per the mockup (coverage map package 4): live preview from the draft without an assumed preview endpoint, draft and publish flow, domain challenge from the page answer (T-27… | frontend | T-268, T-090 | 🟡 IN_PROGRESS |  |  |
+| T-347 | Web P1 status-page editor per the mockup (coverage map package 4): live preview from the draft without an assumed preview endpoint, draft and publish flow, domain challenge from the page answer (T-27… | frontend | T-268, T-090 | 🔍 IN_REVIEW |  |  |
 | T-348 | Web K4 certificate fields on check rows and S1 environment rename/archive/restore per the mockups (coverage map package 4) | frontend | T-337 | 🟡 IN_PROGRESS |  |  |
 | T-349 | Indexes for the service history reads (found during the T-342 review): audit_log check deletions by service, incidents (org_id, root_service_id, started_at DESC, id DESC), maintenance_windows service… | backend | T-342, T-177 | ⬜ TODO |  |  |
 

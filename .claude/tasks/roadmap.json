@@ -6652,7 +6652,8 @@
         "a reversible migration 0003-04 grants UPDATE(env_scope) on invites and api_tokens to the role the janitor uses and fixes the env-refs trigger to ignore archived environments; catalog recorded; up/down/up on slot t177 (database-migration skill)",
         "a janitor module in apps/worker/src/janitor removes archived ids from env scopes 30 days after the archive (one statement per table, idempotent, bounded batch); wiring into worker.ts goes to T-238",
         "tests per reader",
-        "split: pipeline companyEnvIdsOf, app/access.ts, orgs/data.ts companyEnvIds, checks/deploys access, the worker scheduler and engine, and the janitor wiring are T-238"
+        "split: pipeline companyEnvIdsOf, app/access.ts, orgs/data.ts companyEnvIds, checks/deploys access, the worker scheduler and engine, and the janitor wiring are T-238",
+        "found during T-339: apps/api/src/modules/secrets/usage.ts webhookUses counts the webhook channels that sign with a secret (webhookChannelsSigningWith, alerting README section T-310), so replacing or deleting such a secret is checked"
       ],
       "evidence": [],
       "review": null,
@@ -10831,11 +10832,11 @@
         "T-256"
       ],
       "owns": [
-        "packages/database/migrations/0003-6*",
+        "packages/database/migrations/0003-9*",
         "packages/database/src/models/ops/**",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "migrations 0003-60.. reversible, up/down/up on a slot (database-migration skill); full migrations.integration green (orchestrator runs the long test)",
         "RLS (FORCE) and tenant policy on every new table, grants as narrow as the readers need (dozor_app; dozor_system only where a sweep lists companies)",
@@ -10844,9 +10845,9 @@
         "database unit and integration (constraints, rls, models) green"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): ACCEPT with minors on condition - I-1 0003-62 rebuilt the notify index so old code seq-scans (make it order-independent), I-2 numbers before applied 0003-70/80 (renumber 9x), I-3 rollback order note, trigger WHEN, quiet-window note, digest enabled/enabled_at check, owner-cascade and down-with-realtime tests",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T12:03:53.013Z"
     },
@@ -11663,7 +11664,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "A2 shows the dependency chain with the root cause marked per the mockup from existing API data (incident, services graph, check results), the last error (status, message, time) of the failing check, and people by name from the members list",
         "missing data degrades to a clear placeholder, never a crash",
@@ -11683,7 +11684,7 @@
       "id": "T-339",
       "phase": 1,
       "priority": "P2",
-      "title": "Alert rules in effect (coverage map package 2): GET/PUT /alert-rules and /digest served from the T-310 tables (RulesController registered), the incident engine reads the company defaults and the per-environment override instead of INTERIM_ENGINE_PARAMS, webhook secret usage counted (T-310 item)",
+      "title": "Alert rules in effect (coverage map package 2): GET/PUT /alert-rules and /digest served from the T-310 tables (RulesController registered), the incident engine reads the company defaults and the per-environment override instead of INTERIM_ENGINE_PARAMS",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
@@ -11692,7 +11693,8 @@
       "owns": [
         "apps/api/src/modules/alerting/**",
         "apps/worker/src/incidents/**",
-        "apps/worker/src/integration/alert-rules.integration.ts"
+        "apps/worker/src/integration/alert-rules.integration.ts",
+        "apps/worker/src/jobs/janitor/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -11705,9 +11707,9 @@
         "open questions Q-16 Q-27 Q-29 Q-31 Q-41 stay parameters"
       ],
       "evidence": [],
-      "review": "built in parallel with T-310 against its fixed schema; the orchestrator merges feat/T-310 into the branch for integration tests and merges T-310 first",
+      "review": "round 1 (opus): CHANGES_REQUESTED - B1 extra round trip per settle (fold rules into settleLoad), B2 lifecycle orphan_close_days/max_open_days not applied (janitor now in owns), I1 rules quorum above a check's locations blocks alerting (interim clamp, owner question), minors M1-M5",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T12:04:10.084Z"
     },

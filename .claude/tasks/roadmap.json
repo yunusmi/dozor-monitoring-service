@@ -11664,7 +11664,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "A2 shows the dependency chain with the root cause marked per the mockup from existing API data (incident, services graph, check results), the last error (status, message, time) of the failing check, and people by name from the members list",
         "missing data degrades to a clear placeholder, never a crash",
@@ -11674,9 +11674,9 @@
         "any API field that does not exist is reported, not invented"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - 1 token actors shown as former member, 2 limited members get a 403 card with retry and polling, 3 graph node state never served (record GAP, fake without state); minors wording, refetch on every check.result, last-error window, owner case",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T11:13:21.627Z"
     },

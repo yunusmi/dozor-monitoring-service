@@ -173,10 +173,24 @@ describe('S4: an HTTP endpoint', () => {
     expect(m.fake.calls.creates[1]!.key).not.toBe(m.fake.calls.creates[0]!.key);
   });
 
-  it('a refused save (403) is shown in place and the form stays', async () => {
-    await savedOnce({ fail: (c) => (c === 'create' ? new ApiError({ code: 'forbidden', status: 403, message: 'no' }) : null) });
+  it.each(['forbidden', 'env_scope_denied', 'insufficient_scope'] as const)('a refused save (403 %s) is shown in place and the form stays', async (code) => {
+    await savedOnce({ fail: (c) => (c === 'create' ? new ApiError({ code, status: 403, message: 'no' }) : null) });
     expect(await screen.findByText('У вас нет прав добавлять проверки этому сервису.')).toBeTruthy();
+    expect(screen.queryByText(/Сервер не принял проверку/)).toBeNull();
     expect(screen.getByLabelText('Путь от базового URL')).toBeTruthy();
+  });
+
+  it.each(['env_scope_denied', 'insufficient_scope'] as const)('a test refused for scope (%s) says "no rights"', async (code) => {
+    await mount({ fail: (c) => (c === 'test' ? new ApiError({ code, status: 403, message: 'no' }) : null) });
+    await field('Путь от базового URL');
+    fireEvent.click(testButton());
+    expect(await screen.findByText('У вас нет прав запускать проверки.')).toBeTruthy();
+  });
+
+  it('a service read refused for scope (env_scope_denied) is the forbidden screen, not a retry', async () => {
+    await mount({ fail: (c) => (c === 'service' ? new ApiError({ code: 'env_scope_denied', status: 403, message: 'no' }) : null) });
+    expect(await screen.findByRole('heading', { name: /доступ/i })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
   });
 
   it('a failed refresh of the service after a 503 save keeps the draft and the key', async () => {
@@ -297,7 +311,7 @@ describe('answers to the test request and the fieldsets', () => {
   });
 
   it('a field the server names is marked at its control', async () => {
-    await mount({ fail: (c) => (c === 'test' ? new ApiError({ code: 'validation_failed', status: 422, message: 'bad', field: 'config.path' }) : null) });
+    await mount({ fail: (c) => (c === 'test' ? new ApiError({ code: 'validation_failed', status: 422, message: 'bad', field: 'body.config.path' }) : null) });
     const path = await field('Путь от базового URL');
     fireEvent.click(testButton());
     expect(await screen.findByText('Сервер не принял это значение.')).toBeTruthy();

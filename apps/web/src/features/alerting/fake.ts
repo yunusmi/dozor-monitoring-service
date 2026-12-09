@@ -1,16 +1,28 @@
 // In-memory source for tests and demo mode (`vite --mode demo`). Loaded only through a dynamic import() from the pages; never in a production build.
-import { parseDigest, parseRules, parseTemplate, type RulesRecord } from './contract';
-import type { AlertingSource, ChannelView, IntegrationsRecord, RouteEntry } from './source';
+import { createChannelBodyIsValid, parseDigest, parseRules, parseTemplate, updateChannelBodyIsValid, type RulesRecord } from './contract';
+import { toChannelView, type AlertingSource, type ChannelView, type IntegrationsRecord, type RouteEntry, type SecretOption } from './source';
 
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
-export const FAKE_CHANNELS: readonly ChannelView[] = [
-  { id: uuid(1), name: 'Telegram alerts', type: 'telegram', enabled: true, detail: '-100200300' },
-  { id: uuid(2), name: 'Telegram critical', type: 'telegram', enabled: true, detail: '-100200300' },
-  { id: uuid(3), name: 'Push', type: 'push', enabled: true, detail: '' },
-  { id: uuid(4), name: 'Email', type: 'email', enabled: true, detail: 'ops@example.test' },
-  { id: uuid(5), name: 'Webhook', type: 'webhook', enabled: false, detail: 'hooks.example.test' },
+/** Channels as the API sends them (contract shape); the views are read through the same parser as the HTTP answers. */
+type RawChannel = { id: string; name: string; type: string; enabled: boolean; config: Record<string, unknown> };
+const RAW_CHANNELS: readonly RawChannel[] = [
+  { id: uuid(1), name: 'Telegram alerts', type: 'telegram', enabled: true, config: { chat_id: '-100200300', topic_id: 4, bot_token: { secret: 'tg-bot' } } },
+  { id: uuid(2), name: 'Telegram critical', type: 'telegram', enabled: true, config: { chat_id: '-100200300', topic_id: 7 } },
+  { id: uuid(3), name: 'Push', type: 'push', enabled: true, config: {} },
+  { id: uuid(4), name: 'Email', type: 'email', enabled: true, config: { addresses: ['ops@example.test'] } },
+  { id: uuid(5), name: 'Webhook', type: 'webhook', enabled: false, config: { url: 'https://hooks.example.test/dozor?token=FAKE', hmac_secret: { secret: 'hook-hmac' } } },
 ];
+
+export const FAKE_CHANNELS: readonly ChannelView[] = RAW_CHANNELS.map(toChannelView);
+
+export const FAKE_SECRETS: readonly SecretOption[] = [
+  { name: 'hook-hmac', type: 'password' },
+  { name: 'tg-bot', type: 'token' },
+];
+
+/** The sentence of the API for a test through the shared bot (apps/api channel-test.ts TEST_ERRORS.sharedBot). */
+const SHARED_BOT_ERROR = 'a test through the shared Dozor bot waits until the chat is confirmed as the company own';
 
 export function fakeRules(): RulesRecord {
   const rules = parseRules({
@@ -41,6 +53,11 @@ const DEFAULT_TEMPLATE = '{{env.name}}: {{service.name}}: {{check.title}} - {{ch
 export interface FakeOptions {
   /** Milliseconds of delay of every answer (demo: a little, so loading states are seen). */
   readonly delayMs?: number;
+  /**
+   * Offer `deleteChannel` (tests of the confirmed deletion). Off by default: the API has no DELETE yet, and the demo must not show a
+   * deletion the real app does not have.
+   */
+  readonly withDelete?: boolean;
 }
 
 export function createFakeAlertingSource(options: FakeOptions = {}): AlertingSource {
@@ -71,6 +88,15 @@ export function createFakeAlertingSource(options: FakeOptions = {}): AlertingSou
     return structuredClone(value);
   };
   const key = (event: string, channel: string): string => `${event}/${channel}`;
+  let channels: RawChannel[] = structuredClone([...RAW_CHANNELS]);
+  let nextId = 100;
+  const notFound = (): Error => new Error('fake: no such channel');
+  const deleteChannel = async (id: string): Promise<void> => {
+    if (!channels.some((c) => c.id === id)) throw notFound();
+    channels = channels.filter((c) => c.id !== id);
+    routes = routes.filter((r) => r.channelId !== id);
+    await later(null);
+  };
   return {
     getRules: () => later(rules),
     putRules: async (body) => {
@@ -79,8 +105,30 @@ export function createFakeAlertingSource(options: FakeOptions = {}): AlertingSou
       rules = next;
       return later(rules);
     },
-    listChannels: () => later(FAKE_CHANNELS),
-    testChannel: () => later({ ok: true }),
+    listChannels: () => later(channels.map(toChannelView)),
+    createChannel: async (body) => {
+      if (!createChannelBodyIsValid(body)) throw new TypeError('fake: the channel does not match the contract');
+      const row: RawChannel = { id: uuid(nextId++), name: body.name, type: body.type, enabled: body.enabled, config: structuredClone({ ...body.config }) };
+      channels.push(row);
+      return later(toChannelView(row));
+    },
+    updateChannel: async (id, body) => {
+      if (!updateChannelBodyIsValid(body)) throw new TypeError('fake: the change does not match the contract');
+      const row = channels.find((c) => c.id === id);
+      if (row === undefined) throw notFound();
+      if (row.type !== body.type) throw new TypeError('fake: the type of a channel cannot change');
+      if (body.name !== undefined) row.name = body.name;
+      if (body.enabled !== undefined) row.enabled = body.enabled;
+      if (body.config !== undefined) row.config = structuredClone({ ...body.config });
+      return later(toChannelView(row));
+    },
+    ...(options.withDelete === true ? { deleteChannel } : {}),
+    testChannel: (id) => {
+      const row = channels.find((c) => c.id === id);
+      const shared = row?.type === 'telegram' && row.config['bot_token'] === undefined;
+      return later(shared ? { ok: false, error: SHARED_BOT_ERROR } : { ok: true, error: null });
+    },
+    listSecretOptions: () => later(FAKE_SECRETS),
     getRoutes: () => later(routes),
     putRoutes: async (next) => {
       routes = [...next];

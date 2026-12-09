@@ -638,3 +638,40 @@ describe('escalation and the notifier', () => {
     }
   });
 });
+
+// ---- T-268: a snooze mutes the repeats to one person; the escalation goes on (BUSINESS_LOGIC 4) ----
+
+describe('escalation and a snooze', () => {
+  /** The timer's step of `id`, then its outbox row fanned out by the real fan-out (no broker): the people of the children. */
+  async function stepAndFanout(c: Company, id: string): Promise<string[]> {
+    await timer(() => T + 5 * MIN).tick();
+    const [parent] = await q(c, "SELECT id, payload, created_at FROM outbox WHERE kind = 'notify' AND payload->>'incidentId' = $1 AND payload->>'audience' = 'escalation'", [id]);
+    const message = readMessage('notify', parent?.['payload']);
+    const created = parent?.['created_at'];
+    if (message === null || message.kind !== 'incident' || !(created instanceof Date)) throw new Error('the timer wrote an escalation row');
+    const handler = new FanoutHandler({ app, logger: memoryLogger(), policy: notifierPolicy, senders: new Set(['email']), statusAuto: null });
+    const taken = { orgId: c.orgId, id: String(parent?.['id']), kind: 'notify', message, attempts: 0, maxAttempts: 5, createdAtMs: created.getTime(), dueAtMs: null, nowMs: Date.now() };
+    expect(await handler.handle(taken)).toEqual({ kind: 'sent' });
+    const children = await q(c, "SELECT payload FROM outbox WHERE payload->>'source' = 'delivery' AND payload->>'parent' = $1", [taken.id]);
+    return children.map((row) => String((row['payload'] as { target: { userId?: string } }).target.userId)).sort();
+  }
+
+  it('the next step names the snoozed person again: he is skipped, the other person is paged, the level moves on', async () => {
+    const c = await createCompany(app, 1);
+    const a = await memberWithEmail(c, 'engineer');
+    const b = await memberWithEmail(c, 'engineer');
+    const id = await insertIncident(c, { checkId: c.checkIds[0]!, snapshot: copy([[{ type: 'user', userId: a.userId }], [{ type: 'user', userId: a.userId }, { type: 'user', userId: b.userId }]]) });
+    await q(c, "INSERT INTO incident_snoozes (org_id, incident_id, user_id, until) VALUES ($1, $2, $3, now() + interval '30 minutes')", [c.orgId, id, a.userId]);
+    expect(await stepAndFanout(c, id)).toEqual([b.userId]);
+    expect((await stateOf(c, id)).level).toBe(1);
+  });
+
+  it('control: a snooze that has ended mutes nothing', async () => {
+    const c = await createCompany(app, 1);
+    const a = await memberWithEmail(c, 'engineer');
+    const b = await memberWithEmail(c, 'engineer');
+    const id = await insertIncident(c, { checkId: c.checkIds[0]!, snapshot: copy([[{ type: 'user', userId: a.userId }], [{ type: 'user', userId: a.userId }, { type: 'user', userId: b.userId }]]) });
+    await q(c, "INSERT INTO incident_snoozes (org_id, incident_id, user_id, until) VALUES ($1, $2, $3, now() - interval '1 minute')", [c.orgId, id, a.userId]);
+    expect(await stepAndFanout(c, id)).toEqual([a.userId, b.userId].sort());
+  });
+});

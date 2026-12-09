@@ -6,7 +6,7 @@ import { createFakeStatusPages, SAMPLE_PAGES, SAMPLE_PREVIEW, type FakeOptions }
 import { mount, type Who } from './harness.test-utils';
 import { StatusView, canManageDomain, canManagePage } from './StatusPage';
 import { domainState } from './domain';
-import { draftFromPage, patchOf, validate } from './draft';
+import { conflictFields, draftFromPage, isValid, patchOf, rebaseDraft, validate } from './draft';
 import { CNAME_TARGET, parsePage, parsePreview, readToggles, writeToggles, type PageRow } from './source';
 
 afterEach(() => {
@@ -471,11 +471,55 @@ describe('P1 source and draft logic', () => {
     const page = parsePage({ id: '8a7c1f0e-7a39-4d0a-9f6c-0a8d3f3b6c11', name: 'N', slug: 'abc', custom_domain: null, domain_verified_at: null, options: { theme: 'x', auto_status: false }, components: [] });
     expect(page).not.toBeNull();
     const row = page as PageRow;
-    expect(readToggles(row.options)).toEqual({ autoStatus: false, criticalTemplate: true, subscriptions: true, showResponseTime: false });
+    // T-268: the automatic update of a Critical incident is off when missing (the server's default)
+    expect(readToggles(row.options)).toEqual({ autoStatus: false, criticalTemplate: false, subscriptions: true, showResponseTime: false });
     const draft = draftFromPage(row);
     const patch = patchOf({ ...draft, toggles: { ...draft.toggles, showResponseTime: true } }, row);
-    expect(patch.options).toEqual({ theme: 'x', auto_status: false, critical_template: true, subscriptions: true, show_response_time: true });
+    expect(patch.options).toEqual({ theme: 'x', auto_status: false, critical_template: false, subscriptions: true, show_response_time: true });
     expect(writeToggles({}, draft.toggles)['auto_status']).toBe(false);
+  });
+
+  it('T-268: the template of the automatic Critical update is read, validated, written only when changed, and rebased like the toggles', () => {
+    const page = parsePage({ id: '8a7c1f0e-7a39-4d0a-9f6c-0a8d3f3b6c11', name: 'N', slug: 'abc', custom_domain: null, domain_verified_at: null, options: { theme: 'x' }, components: [] });
+    const row = page as PageRow;
+    const draft = draftFromPage(row);
+    expect(draft.template).toBe('');
+    expect(validate(draft).template).toBeUndefined();
+    // on without a text: refused (nothing would be published); a blank text too
+    const on = { ...draft, toggles: { ...draft.toggles, criticalTemplate: true } };
+    expect(validate(on).template).toBe('errorTemplateRequired');
+    expect(validate({ ...on, template: '   ' }).template).toBe('errorTemplateRequired');
+    expect(isValid(validate(on))).toBe(false);
+    // too long or with control characters: refused whatever the switch says (the server answers 422)
+    expect(validate({ ...draft, template: 'x'.repeat(4001) }).template).toBe('errorTemplateLong');
+    expect(validate({ ...on, template: 'a\u0000b' }).template).toBe('errorTemplateLong');
+    expect(validate({ ...on, template: 'x'.repeat(4000) }).template).toBeUndefined();
+    const ready = { ...on, template: 'Мы расследуем сбой.' };
+    expect(isValid(validate(ready))).toBe(true);
+    expect(patchOf(ready, row).options).toEqual({ theme: 'x', auto_status: true, critical_template: true, subscriptions: true, show_response_time: false, critical_message: 'Мы расследуем сбой.' });
+    // only the text changed: still an options patch; nothing changed: no patch, and an unchanged text is not written
+    const saved = parsePage({ ...JSON.parse(JSON.stringify({ id: row.id, name: 'N', slug: 'abc', custom_domain: null, domain_verified_at: null, components: [] })), options: { critical_template: true, critical_message: 'old' } }) as PageRow;
+    expect(patchOf({ ...draftFromPage(saved), template: 'new' }, saved).options).toMatchObject({ critical_message: 'new' });
+    expect(patchOf(draftFromPage(saved), saved).options).toBeUndefined();
+    expect(patchOf({ ...draftFromPage(saved), toggles: { ...draftFromPage(saved).toggles, subscriptions: false } }, saved).options).toMatchObject({ critical_message: 'old' });
+    // somebody else changed the text while I edited the switches: their text is kept; both edited it differently: a conflict on options
+    const theirs = { ...saved, options: { ...saved.options, critical_message: 'theirs' } };
+    expect(rebaseDraft(draftFromPage(saved), saved, theirs).template).toBe('theirs');
+    expect(conflictFields({ ...draftFromPage(saved), template: 'mine' }, saved, theirs)).toEqual(['options']);
+  });
+
+  it('T-268 review: a page saved earlier with the switch on and no text reads off; saving another field is not blocked and writes it off', () => {
+    const legacy = parsePage({ id: '8a7c1f0e-7a39-4d0a-9f6c-0a8d3f3b6c11', name: 'N', slug: 'abc', custom_domain: null, domain_verified_at: null, options: { critical_template: true }, components: [] }) as PageRow;
+    const draft = draftFromPage(legacy);
+    expect(draft.toggles.criticalTemplate).toBe(false);
+    expect(patchOf(draft, legacy)).toEqual({});
+    const renamed = { ...draft, name: 'New name' };
+    expect(isValid(validate(renamed))).toBe(true);
+    expect(patchOf(renamed, legacy)).toEqual({ name: 'New name' });
+    expect(patchOf({ ...draft, toggles: { ...draft.toggles, subscriptions: false } }, legacy).options).toMatchObject({ critical_template: false });
+    // a blank text reads off too; a text reads on
+    expect(readToggles({ critical_template: true, critical_message: '  ' }).criticalTemplate).toBe(false);
+    expect(readToggles({ critical_template: true, critical_message: 'x' }).criticalTemplate).toBe(true);
   });
 
   it('a row that is not a status page is refused', () => {

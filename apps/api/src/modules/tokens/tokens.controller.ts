@@ -6,6 +6,7 @@ import { orgsApiTokensCreate, orgsApiTokensList, orgsApiTokensRevoke } from '@do
 import { issueToken } from '@dozor/crypto/tokens';
 import { fromEnvScope, toEnvScope } from '@dozor/database/models/core';
 import { ApiError, Ctx, FoundationError, type RequestContext, Route } from '../../app/index.ts';
+import { archivedEnvIds, withoutArchived } from './access.ts';
 import { grantError, normaliseEnvScope, normaliseScopes, type StoredToken, tokenAudit, tokenKindFor, tokenView } from './rights.ts';
 
 /** The contract lists at most this many tokens, so a company has at most this many: the 501st is refused. */
@@ -47,9 +48,16 @@ function tenantOf(ctx: RequestContext): NonNullable<RequestContext['tenant']> {
 export class TokensController {
   @Route(orgsApiTokensList)
   async list(@Ctx() ctx: RequestContext<typeof orgsApiTokensList>): Promise<unknown> {
-    const { models, transaction } = tenantOf(ctx);
+    const tenant = tenantOf(ctx);
+    const { models, transaction } = tenant;
     const rows = await models.ApiToken.findAll({ attributes: [...LISTED], order: [['createdAt', 'DESC'], ['id', 'DESC']], limit: MAX_TOKENS, transaction });
-    return rows.map((row) => tokenView(stored(row)));
+    // An archived environment is hidden everywhere (Q-65): the list shows the environments the token can still use. The row keeps the
+    // ids, so a restore shows them again.
+    const archived = await archivedEnvIds(tenant);
+    return rows.map((row) => {
+      const token = stored(row);
+      return tokenView({ ...token, envScope: withoutArchived(token.envScope, archived) });
+    });
   }
 
   @Route(orgsApiTokensCreate)
@@ -69,9 +77,10 @@ export class TokensController {
     const scopes = normaliseScopes(ctx.body.scopes);
     const envScope = normaliseEnvScope(ctx.body.env_scope);
     const expiresAt = ctx.body.expires_at === null ? null : new Date(ctx.body.expires_at);
-    // The environments of the company, locked: none of those named can be deleted before the token is stored (the trigger of the
-    // table checks it as well).
-    const envs = await models.Environment.findAll({ attributes: ['id'], transaction, lock: transaction.LOCK.SHARE });
+    // The environments of the company that are not archived (Q-65: an archived one grants nothing, so a token cannot name it; an id of
+    // one is refused as unknown), locked: none of those named can be deleted before the token is stored (the trigger of the table
+    // checks both as well). An archive or a restore waits for the row of the company, which is held above.
+    const envs = await models.Environment.findAll({ attributes: ['id'], where: { archivedAt: null }, transaction, lock: transaction.LOCK.SHARE });
     const companyEnvIds = envs.map((env) => env.id);
     const refused = grantError(validateTokenGrant(creator, scopes, envScope, expiresAt?.getTime() ?? null, now, companyEnvIds));
     if (refused !== null) throw refused;

@@ -8,7 +8,7 @@ import { Name, Slug } from '@dozor/contracts/common';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isApiError, useActionKey } from '../../app/public';
 import { messages } from './messages';
-import type { PageRow, ServiceOption, StatusPagesSource } from './source';
+import { takenField, type PageRow, type ServiceOption, type StatusPagesSource } from './source';
 
 export interface ServicesLoad {
   readonly status: 'loading' | 'error' | 'ready';
@@ -103,7 +103,7 @@ export function CreateDialog({ source, onClose, onDone, onStale }: {
         if (maybe) onStale();
         if (!mounted.current) return;
         setBusy(false);
-        setFailed(isApiError(error) && error.code === 'conflict' ? 'failSlug' : isApiError(error) && error.code === 'forbidden' ? 'failForbidden' : maybe ? 'failMaybe' : 'fail');
+        setFailed(takenField(error) === 'slug' ? 'failSlug' : isApiError(error) && error.code === 'forbidden' ? 'failForbidden' : maybe ? 'failMaybe' : 'fail');
       },
     );
   };

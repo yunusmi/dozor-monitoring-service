@@ -161,7 +161,9 @@ export class DatabaseAccess implements AccessChecker {
         this.database.tenant(orgId.toLowerCase(), async (scope) => {
           const member = await loadMember(scope, caller.userId, 'none');
           if (member === null) return null;
-          const environments = await scope.models.Environment.findAll({ attributes: ['id'], transaction: scope.transaction });
+          // Archived environments are not environments of the company here (Q-65): nobody subscribes to one, and the recheck that the
+          // archive asks for (accessChanged, company-wide) drops the subscriptions that named it, also those of an unlimited member.
+          const environments = await scope.models.Environment.findAll({ attributes: ['id'], where: { archivedAt: null }, transaction: scope.transaction });
           return resolveSubscription(scope.orgId, member, environments.map((row) => row.id), envIds);
         }),
         options,

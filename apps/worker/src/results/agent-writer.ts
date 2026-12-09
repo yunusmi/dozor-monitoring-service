@@ -16,6 +16,7 @@
 //     there; when one is, this is a second run of the round (check.run_now): stored with round_at NULL, never given to the engine.
 //  5. The engine runs on it (roundPlan before the insert, afterStored after it). A conflict rolls everything back and runs the whole
 //     transaction again; anything else is thrown to the consumer, which retries and finally dead-letters the message.
+//  6. (T-287) A stored result (written or extra_run) writes its realtime events in the same transaction (realtime.ts).
 //
 // De-duplication needs no unique index: every writer of a check holds its due row while it looks and inserts, so two copies of the
 // same result are never inserted side by side.
@@ -25,13 +26,14 @@ import type { JsonObject } from '@dozor/database/models/core';
 import { insertResults, type NewResult } from '@dozor/database/models/ops';
 import { agentLocation } from '@dozor/core/agents';
 import { asConflict, retryOnConflict } from '../incidents/conflict.ts';
-import { IncidentEngine } from '../incidents/engine.ts';
+import { type EngineReport, IncidentEngine } from '../incidents/engine.ts';
 import { lockForResult, type Query, RESULT_LOOKBACK_MS, type ResultLock, type RoundToCreate, type StoredResult, storeResultOnce } from '../incidents/store.ts';
 import type { AgentResult } from '../jobs/agent-result.ts';
 import { MAX_PAYLOAD_BYTES } from '../jobs/agent-result.ts';
 import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
 import { gridAtOrBefore } from '../schedule/slots.ts';
+import { incidentsChanged, writeResultEvents } from './realtime.ts';
 
 export type AgentWriteOutcome =
   | 'written'
@@ -61,6 +63,8 @@ export interface AgentWriterOptions {
   readonly logger?: Logger;
   /** Processing clock of the engine (core/incidents `at`). */
   readonly now?: () => number;
+  /** Realtime events of each stored result (results/realtime.ts, T-287); default true. */
+  readonly realtime?: boolean;
 }
 
 /** Time the database has to answer the probe of `answers`. */
@@ -72,6 +76,7 @@ export class AgentResultWriter {
   readonly #engine: IncidentEngine | null;
   readonly #logger: Logger;
   readonly #now: () => number;
+  readonly #realtime: boolean;
 
   constructor(db: AppDatabase<unknown>, options: AgentWriterOptions = {}) {
     this.#db = db;
@@ -79,6 +84,7 @@ export class AgentResultWriter {
     this.#logger = options.logger ?? silentLogger;
     this.#engine = options.engine === undefined ? new IncidentEngine({ logger: this.#logger }) : options.engine;
     this.#now = options.now ?? Date.now;
+    this.#realtime = options.realtime ?? true;
   }
 
   /**
@@ -151,10 +157,16 @@ export class AgentResultWriter {
     }
     if (!stored.inserted) {
       // Another run of this round is stored (the same run was ruled out above): kept outside the round.
-      await insertResults(query, orgId, [{ ...row, roundAt: null }]);
+      const extra = { ...row, roundAt: null };
+      await insertResults(query, orgId, [extra]);
+      // A stored result like any other for the panel (a run_now shows), with no engine decision behind it.
+      if (this.#realtime) await writeResultEvents(query, this.#logger, { orgId, row: extra, serviceId: check.serviceId, incidentsChanged: false, decidedAt: now });
       return 'extra_run';
     }
-    await this.#afterStored(scope, lock, stored, plan !== null, { checkId: result.check_id, envId: result.env_id, roundAt }, now, engine);
+    const report = await this.#afterStored(scope, lock, stored, plan !== null, { checkId: result.check_id, envId: result.env_id, roundAt }, now, engine);
+    if (this.#realtime) {
+      await writeResultEvents(query, this.#logger, { orgId, row, serviceId: check.serviceId, incidentsChanged: incidentsChanged(report), decidedAt: now });
+    }
     return 'written';
   }
 
@@ -166,9 +178,9 @@ export class AgentResultWriter {
     result: { readonly checkId: string; readonly envId: string; readonly roundAt: number },
     now: number,
     engine: { failed: boolean },
-  ): Promise<void> {
+  ): Promise<EngineReport | undefined> {
     try {
-      await this.#engine?.afterStored(scope, { lock, stored, planned }, result, now);
+      return await this.#engine?.afterStored(scope, { lock, stored, planned }, result, now);
     } catch (error) {
       engine.failed = true;
       throw error;

@@ -64,3 +64,46 @@ Each item: task it came from, where, what. Strike through when done.
 - Cursors and the once-only problem log live in process memory: a restart starts from the first page and logs a problem once more.
 - T-342: no test pins the ascending order and the 5000 cap of deleted checks in history.
 - T-342: the hidden-changes integration test adds 5 PATCHes to a shared fixture and depends on test order.
+
+## T-347 (web P1 status editor)
+- The preview signature check never triggers in the running app (the signature is in the key and there is no placeholderData); fix the comment at Preview.tsx:59 or keep the notice with keepPreviousData.
+- The preview answer cannot say which services the server used; a focus refetch before the list refetch can show new states under the old signature briefly (needs the API to return component service ids).
+- The preview invalidation before the re-render refetches the key about to go inactive (one wasted request per publish or rebase).
+- The fake preview always returns SAMPLE_PREVIEW, so the final assertion of the moved-services tests proves the redraw, not the state.
+- T-347: the leave-guard focus test ("Stay is focused") failed once in the full web run under load and passes alone (74/74); same class as the onboarding focus flake.
+
+## T-348 (web K4 and S1)
+- Nothing pins that K1 passes the saved check's run_from to the certificate readings (the form fake ignores locations); assert it in the K1 test.
+- K4 reads 50 recent points per check; an older decisive level beyond them is not seen.
+
+## T-287 (worker realtime)
+- agent-writer.integration.ts roundStart() recomputes the 30 s grid on every call; a grid boundary passing mid-test skips a round (seen once as a flake). Compute the base once per test.
+- broker.ts: a publish on a channel already closing throws IllegalOperationError synchronously, so the scheduler logs tick_failed as an error instead of its outage warning (short window, existed before).
+- No unit test for a main-publisher publish in flight during a connection loss failing at once.
+
+## T-287 round 4 (review of 4d82b3cb)
+- `apps/worker/src/amqp/broker.test.ts`: the refusal-on-live-connection test checks retry and backoff but not that `amqp.isolated_channel_closed` is still logged; add a `warned` assertion.
+- `apps/worker/src/amqp/broker.ts` publisher close handler: same ordering issue as the isolated one (on connection loss `lost` is still false when the publisher channel closes, so `model.close()` is called during `toClosed`; on a blocked connection channels close twice). A one-microtask deferral would fix it.
+
+## T-343 (web history, overview, X8) round 1
+- `services/logic.ts:213` HISTORY_BATCH.want = 20 is documented as items per "show more", but `source.ts:262` asks for limit 50; align or fix the doc.
+- `HistoryTab.tsx:44` shows raw API setting names (`timeout_ms, expect`) for changed fields, untranslated.
+- `HistoryTab.tsx:56` "сегодня" uses the browser time zone while dates use the profile zone from useFormat; wrong near midnight if they differ.
+- Heading levels differ between the Deploys tab (h2) and the History tab (h3, no "История · gateway" heading from the mockup).
+- `Banners.tsx:46,49` NoticeBannerProps changed non-additively (secret dependents -> checks, agent checks nullable); re-exported via app/public.
+- `overview/source.ts` is on the contracts-boundary TO_MIGRATE list but gains new `@dozor/contracts/services` imports; belong in overview/contract.ts.
+- `overview/present.ts` KIND_LABEL and 11 kind* keys duplicate `services/present.tsx` kindLabelKey.
+- `DozorNotices.tsx:26` scope.orgId falls back to '' so a query can run with an empty org id.
+- API gaps for X8/A1 (not faked): no checks count per agent, secret used_by is ids not names, telegram/problems not registered, no Dozor version endpoint, no free-text A1 "where".
+
+## T-177 round 2 (archived environments)
+- `0003-95-archived-env-scopes.cjs:6` header says "more than 30 days"; code and README use 31.
+- `tokens.integration.ts` archived `lone` branch accepts 201 [] or 403; pin the actual status.
+- `tokens/access.ts` archivedEnvIds `.filter(row.archivedAt instanceof Date)` exists for another module's stub and fails open; the query already filters non-null, drop the filter and fix the stub.
+- archivedEnvIds implemented three times (tokens/access.ts, secrets/store.ts, slo/store.ts); `apps/worker/src/janitor` sits beside `apps/worker/src/jobs/janitor`.
+- janitor COMPANIES_SQL returns every company that ever archived an environment (rows are kept after purge), one tenant transaction each per pass; T-238 should size the run interval.
+
+## T-345 (channels API gaps) round 1
+- `oncall/policies.controller.ts:96-99` validates policy channels before lockCompany, so a create racing a channel DELETE can store a target that no longer exists; the worker cancels such deliveries (channel_gone). Fix: lock the company before validating.
+- `apps/api/src/modules/alerting/README.md` route table and Channels section do not list delivery-stats, DELETE and test-all yet.
+- `packages/openapi/src/terraform/index.ts`: dozor_channel still says "no delete yet"; map channels.delete.

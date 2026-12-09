@@ -1,3 +1,4 @@
+import { canRemoveEnvironment } from '@dozor/core/config';
 import { ApiError } from '../../app/public';
 import type { CopyPreviewRecord, CopyRequest, CreateRequest, EnvironmentRecord } from './contract';
 import type { EnvironmentRow, EnvironmentsSource } from './source';
@@ -26,6 +27,8 @@ export interface FakeOptions {
 }
 
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+/** Q-65: the restore window, as the API counts it. */
+const RESTORE_MS = 30 * 86_400_000;
 const STAMP = '2026-11-01T10:00:00.000Z';
 
 export const SAMPLE_ENVIRONMENTS: readonly EnvironmentRow[] = [
@@ -119,8 +122,11 @@ export function createFakeEnvironmentsSource(initial: readonly EnvironmentRow[] 
       calls.removes.push(id);
       await gate('remove');
       const row = sourceOf(id);
+      // like the API: production is never archived (409 invalid_state, field key)
+      if (!canRemoveEnvironment(row)) throw new ApiError({ code: 'invalid_state', status: 409, message: 'the production environment cannot be deleted', field: 'key' });
       rows = rows.filter((r) => r.id !== id);
-      archived = [{ ...row, archivedAt: new Date().toISOString() }, ...archived];
+      const now = Date.now();
+      archived = [{ ...row, archivedAt: new Date(now).toISOString(), restorableUntil: new Date(now + RESTORE_MS).toISOString() }, ...archived];
     },
     async listArchived() {
       await gate('archived');
@@ -130,10 +136,11 @@ export function createFakeEnvironmentsSource(initial: readonly EnvironmentRow[] 
       calls.restores.push(id);
       await gate('restore');
       const row = archived.find((r) => r.id === id);
-      if (row === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'the restore window is over' });
+      if (row === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'no such environment' });
+      // the 30-day window (409 invalid_state) is not counted here: the fixtures have fixed dates, a test brings the refusal through `fail`
       checkFree(row.name, row.key);
       archived = archived.filter((r) => r.id !== id);
-      rows = [...rows, { ...row, archivedAt: null }];
+      rows = [...rows, { ...row, archivedAt: null, restorableUntil: null }];
       return toRecord(row);
     },
     async previewCopy(sourceId, request): Promise<CopyPreviewRecord> {

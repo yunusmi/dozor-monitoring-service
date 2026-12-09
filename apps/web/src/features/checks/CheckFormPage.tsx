@@ -7,6 +7,8 @@ import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass'
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useActionKey, useApi, useSession } from '../../app/public';
 import { isForbidden } from '../services/useServices';
+import { daysFromTest, levelOfDays, thresholdsOf } from './cert';
+import { CertPanel } from './CertInfo';
 import { CommonFields, type AgentsState, type EnvOption } from './CommonFields';
 import { CHECK_KINDS, isKnownKind, type CheckKind, type StoredCheck, type TestOutcome } from './contract';
 import { KindFields, type SecretsState } from './Fields';
@@ -188,6 +190,13 @@ interface FormProps {
   /** The last refresh of the service failed; the data on screen is the last good one. */
   readonly stale: boolean;
   readonly onReload: () => void;
+}
+
+/** The host of a saved SSL check as K4 writes it: the bare host on 443, `host:port` otherwise (data, never translated). */
+export function sslTarget(config: Readonly<Record<string, unknown>>): string {
+  const host = typeof config['host'] === 'string' ? config['host'] : '';
+  const port = config['port'];
+  return typeof port === 'number' && port !== 443 ? `${host}:${String(port)}` : host;
 }
 
 function firstDraft(check: StoredCheck | null, service: FormProps['service'], timezone: string): Draft {
@@ -421,6 +430,9 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
   const preview = draft.kind === 'http' && baseUrl !== null ? t('testPreview', { method, url: `${baseUrl.replace(/\/+$/, '')}${(draft.values['path'] ?? '').trim()}` }) : null;
   const noAddress = draft.kind === 'http' && testEnv !== '' && baseUrl === null;
   const invalid = built.body === null;
+  // K4 of a test run: the days left come only inside an assertion name of the API (cert.ts); the level by the thresholds being edited
+  const testDays = draft.kind === 'ssl' && done !== null ? daysFromTest(done.outcome.assertions) : null;
+  const certDays = testDays === null ? null : { days: testDays, level: levelOfDays(testDays, built.body === null ? null : thresholdsOf(built.body.config)) };
   const panelState: TestState = testState.phase === 'done' && done !== null ? { phase: 'done', outcome: done.outcome, fresh } : testState.phase === 'done' ? { phase: 'idle' } : testState;
   let saveHint: string | null;
   if (editing) {
@@ -456,6 +468,17 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
       </div>
 
       {stale && <p className="chk-warn" role="status">{t('serviceStale')}</p>}
+      {check !== null && check.kind === 'ssl' && (
+        <CertPanel
+          source={source}
+          checkId={check.id}
+          target={sslTarget(check.config)}
+          envs={check.envIds === null ? envs : envs.filter((e) => check.envIds?.includes(e.id) === true)}
+          runFrom={check.runFrom}
+          thresholds={thresholdsOf(check.config)}
+          nowMs={nowMs}
+        />
+      )}
       {envs.length === 0 ? (
         <p className="chk-quiet" role="note">{t('noEnvs')}</p>
       ) : (
@@ -559,6 +582,7 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
             onSave={onSave}
             onCancel={() => { void navigate({ to: back }); }}
             notice={notice}
+            certDays={certDays}
           />
         </div>
       )}

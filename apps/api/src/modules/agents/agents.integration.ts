@@ -372,12 +372,15 @@ describe('agent unavailable', () => {
     expect(await store.markOffline(agent)).toMatchObject({ opened: 0, noData: 0, skipped: true });
     await silentFor(agent, 60_100);
     const stored = await lastSeenOf(agent);
-    expect(await store.markOffline(agent)).toEqual({ opened: 2, noData: 1, skipped: false, lastSeenAt: stored, retryInMs: null });
+    const report = await store.markOffline(agent);
+    expect(report).toEqual({ opened: 2, noData: 1, skipped: false, lastSeenAt: stored, retryInMs: null, judgedAt: expect.any(Number) as unknown });
     expect((await store.markOffline(agent)).skipped).toBe(true);
     const incidents = await db.tenant(a.orgId, ({ query }) =>
-      query("SELECT id, number, env_id, status, severity FROM incidents WHERE agent_id = $1 AND kind = 'agent_offline' ORDER BY env_id", [created.agent.id]),
+      query("SELECT id, number, env_id, status, severity, started_at FROM incidents WHERE agent_id = $1 AND kind = 'agent_offline' ORDER BY env_id", [created.agent.id]),
     );
     expect(incidents).toHaveLength(2);
+    // T-287: the judgement time the session sends in agent.status offline is the time stored in the incidents
+    expect(incidents.map((i) => (i['started_at'] instanceof Date ? i['started_at'].getTime() : null))).toEqual([report.judgedAt, report.judgedAt]);
     expect(new Set(incidents.map((i) => i['number'])).size).toBe(2);
     expect(incidents.every((i) => i['status'] === 'triggered')).toBe(true);
     const outbox = await db.tenant(a.orgId, ({ query }) => query("SELECT payload FROM outbox WHERE kind = 'notify' AND payload->>'incidentId' = ANY ($1::text[])", [incidents.map((i) => String(i['id']))]));

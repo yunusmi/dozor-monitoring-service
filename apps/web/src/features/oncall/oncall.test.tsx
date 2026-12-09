@@ -138,6 +138,21 @@ describe('source parsing', () => {
 });
 
 describe('R1 screen', () => {
+  it('the second tab of the mockup leads to R2 escalation policies (no menu entry of their own), for a viewer too, also without schedules', async () => {
+    await open({ role: 'viewer' });
+    expect(screen.getByRole('link', { name: 'Политики эскалации' }).getAttribute('href')).toBe('/settings/escalation');
+    cleanup();
+    const source = createFakeOnCallSource([], SAMPLE_PEOPLE, { now: clock });
+    await renderOnCall(source, OWNER, clock);
+    await screen.findByRole('heading', { name: 'Дежурства', level: 1 });
+    expect((await screen.findByRole('link', { name: 'Политики эскалации' })).getAttribute('href')).toBe('/settings/escalation');
+  });
+
+  it('the policies tab in English', async () => {
+    await open({ role: 'owner', locale: 'en' });
+    expect(screen.getByRole('link', { name: 'Escalation policies' })).toBeTruthy();
+  });
+
   it('shows four rows, the now line, the person on call and the schedule tags', async () => {
     await open();
     expect(screen.getByText('Europe/Moscow')).toBeTruthy();

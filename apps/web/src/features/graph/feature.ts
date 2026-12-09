@@ -1,4 +1,3 @@
-import { Graph } from '@phosphor-icons/react/dist/ssr/Graph';
 import { defineFeature } from '../../app/public';
 import { messages } from './messages';
 
@@ -12,5 +11,6 @@ export default defineFeature({
   id: 'graph',
   i18n: [messages],
   routes: [{ id: 'graph.env', path: GRAPH_PATH, access: { kind: 'role', minRole: 'viewer' }, title: messages.ref('title'), component: () => import('./GraphPage') }],
-  navigation: [{ id: 'graph.nav', section: 'product', label: messages.ref('nav'), icon: Graph, to: GRAPH_PATH, order: 25 }],
+  // Not in the menu: the handoff menu (README "Оболочки экранов") has no entry for it (T-344). Kept in the Ctrl+K palette.
+  commands: [{ id: 'graph.open', label: messages.ref('nav'), action: { kind: 'navigate', to: GRAPH_PATH } }],
 });

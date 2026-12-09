@@ -9825,13 +9825,15 @@
         "apps/worker/README.md",
         "apps/worker/src/worker.stop.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a verified domain whose proof disappeared for a grace period is released",
         "the new owner can verify",
         "integration test"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 APPROVED (opus); worker lint/typecheck clean, unit 1116/1116 (orchestrator); integration on fresh t277x/y: domains + janitor + worker.integration pass; notifier-wiring end-to-end fails identically on main and older commits (fresh-vhost startup race, diagnosed, T-354), not caused by T-277; check-diff OK 14 files"
+      ],
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 file rows of a lost host never released (every non-response is unreachable); I2 page claims with no confirmed row (API revoke/delete) never released",
       "blockers": [],
       "retries": 1,

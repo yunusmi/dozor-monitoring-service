@@ -28,6 +28,10 @@ the API: reads and writes are raw SQL with `org_id` (store.ts).
   domain, or the row was looked at again (another stamp): 409 `conflict`, nothing written; the stamp of step 1 stays, so the
   cooldown holds. A look-up that ran out of time is `unreachable`; one that throws fails the request (500) after step 1 committed.
 
+- Publishing an update (T-271, updates.ts): `publishStatusUpdate` writes the `status_updates` row and its `status_email` outbox row in the
+  caller's transaction; the worker mails it to the confirmed subscribers (apps/worker/src/notifier/status). No route here publishes yet:
+  POST /incidents/{id}/status-page (T-268) must publish through it.
+
 Known gaps: this module has its own `ProbeGate`, so a process may run the gate's numbers once for domains and once for status pages
 (the caps of the look-up itself are shared); a domain row with method `file` is looked up by DNS here and marked verified on that
 row; routing (CNAME to the pages host) is not checked (Q-67).

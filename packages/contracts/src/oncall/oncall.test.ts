@@ -14,3 +14,28 @@ describe('nobody reasons of a timeline segment', () => {
     expect(TimelineSegment.safeParse({ ...segment, nobody: 'on_strike' }).success).toBe(false);
   });
 });
+
+describe('GET /me/shift (T-311)', () => {
+  it('answers on_shift and a nullable until; a schedule-viewing route of the person', async () => {
+    const { MeShift, meShift } = await import('./index.ts');
+    expect(MeShift.safeParse({ on_shift: true, until: '2026-12-05T10:00:00Z' }).success).toBe(true);
+    expect(MeShift.safeParse({ on_shift: false, until: null }).success).toBe(true);
+    expect(MeShift.safeParse({ on_shift: 'yes', until: null }).success).toBe(false);
+    expect(MeShift.safeParse({ on_shift: true, until: 'soon' }).success).toBe(false);
+    expect([meShift.method, meShift.path, meShift.action, meShift.minRole, meShift.audited]).toEqual(['GET', '/api/v1/me/shift', 'schedules.view', 'viewer', false]);
+  });
+});
+
+describe('integrations of G4 (T-311, no server yet)', () => {
+  it('one item per known integration, a bounded history; unknown keys refused on the way in', async () => {
+    const { IntegrationsRequest, IntegrationsResponse } = await import('../alerting/index.ts');
+    const ok = { items: [{ id: 'prometheus', enabled: true }, { id: 'github', enabled: false }], alert_history_days: 30 };
+    expect(IntegrationsRequest.safeParse(ok).success).toBe(true);
+    expect(IntegrationsRequest.safeParse({ ...ok, items: [{ id: 'grafana', enabled: true }, { id: 'grafana', enabled: false }] }).success).toBe(false);
+    expect(IntegrationsRequest.safeParse({ ...ok, items: [{ id: 'datadog', enabled: true }] }).success).toBe(false);
+    expect(IntegrationsRequest.safeParse({ ...ok, alert_history_days: 0 }).success).toBe(false);
+    expect(IntegrationsRequest.safeParse({ ...ok, alert_history_days: 3651 }).success).toBe(false);
+    expect(IntegrationsRequest.safeParse({ ...ok, extra: 1 }).success).toBe(false);
+    expect(IntegrationsResponse.safeParse({ ...ok, extra: 1 }).success).toBe(true);
+  });
+});

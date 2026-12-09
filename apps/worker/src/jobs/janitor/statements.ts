@@ -1,0 +1,158 @@
+// The statements of the janitor (T-058), each ONE statement so that the rule and the delete see the same snapshot. Every delete:
+//  - is bounded: at most $limit rows, chosen in a CTE and locked FOR UPDATE SKIP LOCKED (backend rules: a row you delete takes FOR
+//    UPDATE). A row another transaction holds (a request, a second worker) is skipped and found again by a later pass, so two workers
+//    split the work instead of waiting for each other or deleting twice (heartbeat_runs: see its statement);
+//  - states its age rule against a cutoff passed in, computed from the clock of the database by the caller. The retention deletes
+//    (rounds, heartbeat runs, ack tokens, invites) use a strict `<`: a row exactly at the cutoff stays. Two rules are inclusive on
+//    purpose: ORPHANS_SQL (`<=`, exactly what core decideOrphanClosures closes: at - since >= orphanDays) and the archived
+//    environments (`<=`, "31 days or more", params.ts ARCHIVED_ENV_PURGE_AFTER_MS);
+//  - is idempotent: the DELETE checks the rule again on its own snapshot, and a second run finds nothing more to do. For rounds and
+//    heartbeat runs the DELETE re-checks only the age and the verdict, not the keep rules (60 newer decided rounds; a newer signal of
+//    the same event, a terminal signal after a start). That is safe because these conditions only become more true over time: what makes
+//    a row deletable is newer rows of its check, which keep being added, and the newest ones are never deletable themselves.
+// Nothing here reads or writes audit_log rows except the read of their times in ORPHANS_SQL.
+import { INCIDENT_COLUMNS } from '../../incidents/rows.ts';
+
+/** The clock of the database, cut to the precision of the columns (timestamptz(3)). */
+export const CLOCK_SQL = "SELECT date_trunc('milliseconds', statement_timestamp()) AS now_at";
+
+/** dozor_system: companies after the cursor $1 (NULL = from the first), $2 at most. */
+export const COMPANIES_SQL = 'SELECT id FROM orgs WHERE ($1::uuid IS NULL OR id > $1::uuid) ORDER BY id LIMIT $2';
+
+/** dozor_system: environments archived before $1, after the key ($2, $3) (NULLs = from the first), $4 at most. */
+export const ARCHIVED_ENVS_SQL = `SELECT org_id, id FROM environments
+  WHERE archived_at IS NOT NULL AND archived_at <= $1
+    AND ($2::uuid IS NULL OR (org_id, id) > ($2::uuid, $3::uuid))
+  ORDER BY org_id, id LIMIT $4`;
+
+/**
+ * The open incidents of company $1 whose check is gone: the row was deleted, or its service is switched off (or has no row) in the
+ * environment of the incident, or the check no longer runs there (env_ids). The same reading as the escalation timer
+ * (escalation/store.ts checkState) and the API (incidents/escalate.ts).
+ *
+ * The time of the deletion is not stored, so `orphaned_since` is the LAST SIGN of the check for this incident, whichever is newest:
+ * the start of the incident, its last failing round (last_alert_at), the round cursor of the check in the environment (a switched-off
+ * check keeps it), and the newest audit entry about the check or its service (the API writes one for a deletion, an edit of env_ids and
+ * a service change). Each of them is at or before the moment the check went away, and every newer one only moves the closing later.
+ * Only candidates at or past the cutoff $2 (= at - orphanCloseDays) are returned, at most $3, locked FOR NO KEY UPDATE SKIP LOCKED
+ * (the key does not change; an incident another transaction holds is taken by a later pass).
+ */
+export const ORPHANS_SQL = `SELECT ${INCIDENT_COLUMNS}, s.orphaned_since, rc.last_round_at
+    FROM incidents i
+    CROSS JOIN LATERAL (
+      SELECT (SELECT r.last_round_at FROM round_cursors r
+               WHERE r.org_id = i.org_id AND r.check_id = i.root_check_id AND r.env_id = i.env_id) AS last_round_at
+    ) rc
+    CROSS JOIN LATERAL (
+      SELECT greatest(
+               i.started_at,
+               i.last_alert_at,
+               rc.last_round_at,
+               (SELECT max(a.at) FROM audit_log a
+                 WHERE a.org_id = i.org_id AND a.object_type = 'check' AND a.object_id = i.root_check_id::text),
+               (SELECT max(a.at) FROM audit_log a
+                 WHERE a.org_id = i.org_id AND a.object_type = 'service' AND a.object_id = i.root_service_id::text)
+             ) AS orphaned_since
+    ) s
+   WHERE i.org_id = $1 AND i.status <> 'resolved' AND i.kind = 'check' AND i.root_check_id IS NOT NULL
+     AND NOT EXISTS (
+       SELECT 1 FROM checks c
+         JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.env_id = i.env_id AND se.enabled
+        WHERE c.org_id = i.org_id AND c.id = i.root_check_id AND (c.env_ids IS NULL OR i.env_id = ANY (c.env_ids)))
+     AND s.orphaned_since <= $2
+   ORDER BY i.id
+   LIMIT $3
+   FOR NO KEY UPDATE OF i SKIP LOCKED`;
+
+/**
+ * Decided rounds of company $1 older than $2 that have at least $3 newer decided rounds of their check and environment, at most $4.
+ * An undecided round is never deleted (the deadline sweep decides it), nor one ahead of the cursor. The candidates are found per round
+ * cursor (every decided round has one: a decision moves it) along the primary key, oldest first.
+ */
+export const PRUNE_ROUNDS_SQL = `WITH target AS (
+    SELECT r.check_id, r.env_id, r.at
+      FROM round_cursors c
+      CROSS JOIN LATERAL (
+        SELECT x.at FROM check_rounds x
+         WHERE x.org_id = c.org_id AND x.check_id = c.check_id AND x.env_id = c.env_id
+           AND x.at < $2 AND x.at <= c.last_round_at AND x.verdict IS NOT NULL
+           AND EXISTS (SELECT 1 FROM check_rounds n
+                        WHERE n.org_id = x.org_id AND n.check_id = x.check_id AND n.env_id = x.env_id
+                          AND n.at > x.at AND n.verdict IS NOT NULL
+                       OFFSET $3::integer - 1 LIMIT 1)
+         ORDER BY x.at
+         LIMIT $4) o
+      JOIN check_rounds r ON r.org_id = c.org_id AND r.check_id = c.check_id AND r.env_id = c.env_id AND r.at = o.at
+     WHERE c.org_id = $1
+     LIMIT $4
+     FOR UPDATE OF r SKIP LOCKED
+  )
+  DELETE FROM check_rounds d USING target t
+   WHERE d.org_id = $1 AND d.check_id = t.check_id AND d.env_id = t.env_id AND d.at = t.at
+     AND d.verdict IS NOT NULL AND d.at < $2
+  RETURNING 1 AS deleted`;
+
+/**
+ * Heartbeat signals of company $1 older than $2, at most $3. What heartbeat/sweep.ts reads is kept whatever its age: the newest signal
+ * of each event per check (a newer one of the same event must exist), and every start that no ping, finish or fail follows (the first
+ * start of the run in progress). Found per heartbeat check along heartbeat_runs_check_idx, oldest first.
+ * The one statement without SKIP LOCKED: a row lock needs an UPDATE right, and dozor_app has none on heartbeat_runs (S I D). The DELETE
+ * locks its rows itself; a second worker deleting the same row waits for the first, finds it gone and deletes nothing, so nothing is done
+ * twice (the waits are as short as one bounded statement). Signals are only ever inserted and deleted, so no request waits for it.
+ */
+export const PRUNE_HEARTBEAT_RUNS_SQL = `WITH target AS (
+    SELECT h.id
+      FROM checks c
+      CROSS JOIN LATERAL (
+        SELECT x.id FROM heartbeat_runs x
+         WHERE x.org_id = c.org_id AND x.check_id = c.id AND x.at < $2
+           AND EXISTS (SELECT 1 FROM heartbeat_runs n
+                        WHERE n.org_id = x.org_id AND n.check_id = x.check_id AND n.event = x.event AND n.at > x.at)
+           AND (x.event <> 'start' OR EXISTS (SELECT 1 FROM heartbeat_runs n
+                        WHERE n.org_id = x.org_id AND n.check_id = x.check_id AND n.event IN ('ping', 'finish', 'fail') AND n.at > x.at))
+         ORDER BY x.at
+         LIMIT $3) o
+      JOIN heartbeat_runs h ON h.org_id = c.org_id AND h.id = o.id
+     WHERE c.org_id = $1 AND c.kind = 'heartbeat'
+     LIMIT $3
+  )
+  DELETE FROM heartbeat_runs d USING target t WHERE d.org_id = $1 AND d.id = t.id AND d.at < $2
+  RETURNING 1 AS deleted`;
+
+/** Ack tokens of company $1 that expired, or were used, before $2; at most $3. */
+export const PRUNE_ACK_TOKENS_SQL = `WITH target AS (
+    SELECT id FROM ack_tokens
+     WHERE org_id = $1 AND (expires_at < $2 OR used_at < $2)
+     ORDER BY expires_at, id
+     LIMIT $3
+     FOR UPDATE SKIP LOCKED
+  )
+  DELETE FROM ack_tokens d USING target t WHERE d.org_id = $1 AND d.id = t.id AND (d.expires_at < $2 OR d.used_at < $2)
+  RETURNING 1 AS deleted`;
+
+/** Invites of company $1 that expired, or were accepted, before $2; at most $3. */
+export const PRUNE_INVITES_SQL = `WITH target AS (
+    SELECT id FROM invites
+     WHERE org_id = $1 AND (expires_at < $2 OR accepted_at < $2)
+     ORDER BY expires_at, id
+     LIMIT $3
+     FOR UPDATE SKIP LOCKED
+  )
+  DELETE FROM invites d USING target t WHERE d.org_id = $1 AND d.id = t.id AND (d.expires_at < $2 OR d.accepted_at < $2)
+  RETURNING 1 AS deleted`;
+
+/**
+ * Environment $2 of company $1, only while it is archived at or before $3, locked FOR SHARE SKIP LOCKED: a restore (UPDATE of archived_at)
+ * waits for the purge that holds it, and a purge never starts on an environment a restore holds. Read under the lock, so a restore that
+ * committed first leaves nothing to find.
+ */
+export const LOCK_ARCHIVED_ENV_SQL = `SELECT id FROM environments
+  WHERE org_id = $1 AND id = $2 AND archived_at IS NOT NULL AND archived_at <= $3
+  FOR SHARE SKIP LOCKED`;
+
+/** Per-environment secret values of environment $2 of company $1, at most $3 (run only after LOCK_ARCHIVED_ENV_SQL found it). */
+export const PURGE_SECRET_VALUES_SQL = `WITH target AS (
+    SELECT id FROM secret_values WHERE org_id = $1 AND env_id = $2 ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED
+  )
+  DELETE FROM secret_values d USING target t WHERE d.org_id = $1 AND d.id = t.id AND d.env_id = $2
+  RETURNING 1 AS deleted`;

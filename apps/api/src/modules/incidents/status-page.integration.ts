@@ -86,13 +86,27 @@ async function call(path: string, o: { method?: string; body?: unknown; user?: P
 
 const q = (c: Company, sql: string, values: unknown[] = []) => db.tenant(c.orgId, async ({ query }) => query(sql, values));
 
+const COPY = { policyId: 'p-it', version: 1, repeatTimes: 0, repeatPauseMin: 15, levels: [{ delayMin: 5, targets: [{ type: 'user', userId: uuidv7() }] }] };
+
 async function newIncident(c: Company, o: { env?: string; service?: string | null; status?: string } = {}): Promise<string> {
   const id = uuidv7();
   await q(
     c,
-    `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, status, title, started_at, opened_round_at, resolved_at)
-     VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'check', $3, $4, $5, 'critical', $6, 'gateway', now(), now(), $7)`,
-    [c.orgId, id, o.env ?? c.envId, uuidv7(), o.service === undefined ? shown : o.service, o.status ?? 'triggered', o.status === 'resolved' ? new Date() : null],
+    `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, status, title, started_at, opened_round_at,
+       resolved_at, escalate_at, last_step_at, last_notified_at, escalation_level, escalation_policy_snapshot)
+     VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'check', $3, $4, $5, 'critical', $6, 'gateway', now(), now(),
+       $7, $8, now(), now(), 0, $9::jsonb)`,
+    [
+      c.orgId,
+      id,
+      o.env ?? c.envId,
+      uuidv7(),
+      o.service === undefined ? shown : o.service,
+      o.status ?? 'triggered',
+      o.status === 'resolved' ? new Date() : null,
+      o.status === 'resolved' ? null : new Date(Date.now() + 5 * 60_000),
+      JSON.stringify(COPY),
+    ],
   );
   return id;
 }

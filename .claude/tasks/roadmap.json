@@ -11969,7 +11969,7 @@
         "apps/web/src/features/oncall/messages.ts",
         "apps/web/src/features/oncall/oncall.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "menu sections, order and entries match the handoff",
         "X7 empty states per the mockup",
@@ -11977,7 +11977,9 @@
         "tests",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 APPROVED (opus, after confirm of 40dc69d3); web lint+typecheck green; full web 2168/2168; check-diff OK 37 files"
+      ],
       "review": "round 2 confirm (opus): APPROVED - the three search tests restored (40dc69d3); minors in MINORS",
       "blockers": [],
       "retries": 2,

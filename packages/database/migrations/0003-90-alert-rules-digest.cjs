@@ -2,7 +2,8 @@
 // Alert rules and the daily digest of a company (T-310, the tables of apps/api/src/modules/alerting/README.md "T-310"; API T-061).
 // - alert_rules: the company defaults, one document of the contracts `alerting` rules per company.
 // - alert_rule_overrides: the rules of one environment; the environment takes its override along.
-// - digest_settings: one row per company; enabled_at is when the digest was last switched on (core digestDue counts the slots after it).
+// - digest_settings: one row per company; enabled_at is when the digest was last switched on (core digestDue counts the slots after it),
+//   NULL exactly while it is off (digest_settings_enabled_check).
 // The API writes all three in the scope of the company (INSERT ... ON CONFLICT DO UPDATE); the incident engine reads the rules there too.
 // Nothing reads them across companies yet: a digest sweep that lists companies needs a grant for dozor_system of its own (later task).
 const { NOW, idList, migration, rls, tenantPolicy } = require('../config/migration.cjs');
@@ -34,7 +35,8 @@ module.exports = migration(__filename, {
        sections text[] NOT NULL CONSTRAINT digest_settings_sections_check
          CHECK (${idList('sections', 20)} AND NOT jsonb_path_exists(to_jsonb(sections), ${SECTIONS})),
        enabled_at timestamptz(3), updated_at ${NOW},
-       CONSTRAINT digest_settings_pkey PRIMARY KEY (org_id));
+       CONSTRAINT digest_settings_pkey PRIMARY KEY (org_id),
+       CONSTRAINT digest_settings_enabled_check CHECK (enabled = (enabled_at IS NOT NULL)));
      CREATE TRIGGER digest_settings_touch BEFORE UPDATE ON public.digest_settings FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
      ${rls('digest_settings')} ${tenantPolicy('digest_settings')}
      GRANT SELECT, INSERT (org_id, enabled, send_time, timezone, sections, enabled_at), UPDATE (enabled, send_time, timezone, sections, enabled_at)

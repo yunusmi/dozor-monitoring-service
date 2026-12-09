@@ -6,10 +6,12 @@
 //  2. judge: each agent in the scope of its company (dozor_app, RLS), in ONE transaction, exactly as the API does: the agent row locked
 //     FOR NO KEY UPDATE and judged again (status and last_seen_at under the lock), then marked offline, one incident per environment
 //     (core decideAgentOffline; the company row locked FOR NO KEY UPDATE for the incident number inside IncidentStore.insertIncident),
-//     and one no_data result per check and environment of the agent.
+//     and one no_data result per check and environment of the agent, and (T-287) one realtime `agent.status offline` outbox row for the
+//     panel (notifier/realtime), so the event exists exactly when the judgement commits.
 // The API and every worker instance take the same agent row lock first and re-read the status under it: whoever comes second finds the
 // agent offline and does nothing, so there is never a second incident (the unique index one_open_per_agent is the last guard).
 // Every agent is judged on its own: a throw is logged and the others go on; the agent stays online and is judged again next tick.
+import type { WsServerEvent } from '@dozor/contracts/ws';
 import { uuidv7, type AppDatabase, type Scope, type SystemDatabase } from '@dozor/database/client';
 import { insertResults, MAX_RESULTS_PER_INSERT, type NewResult } from '@dozor/database/models/ops';
 import { z } from 'zod';
@@ -18,6 +20,7 @@ import { NO_GAP, type OpeningPolicy, openingPolicy } from '../incidents/policy.t
 import { INCIDENT_COLUMNS, toIncident } from '../incidents/rows.ts';
 import { IncidentStore } from '../incidents/store.ts';
 import type { Logger } from '../logger.ts';
+import { writeRealtimeHints } from '../notifier/realtime/write.ts';
 import { AGENT_CHECKS_SQL, AGENT_LOCK_SQL, AGENT_MARK_OFFLINE_SQL, AGENT_OFFLINE_TITLE, agentLocation, agentOpenIncidentsSql } from '@dozor/core/agents';
 import {
   type AgentKey,
@@ -65,6 +68,14 @@ export interface AgentSweepReport {
 const CLOCK_SQL = "SELECT date_trunc('milliseconds', statement_timestamp()) AS now_at";
 
 type Query = Scope<unknown>['query'];
+
+/**
+ * The realtime event of an offline judgement, the shape the API sends for its own (apps/api agents/module.ts AGENT_STATUS): company-wide
+ * (env_id null), `at` the time of the judgement.
+ */
+export function agentOfflineEvent(agent: AgentKey, at: number): WsServerEvent {
+  return { type: 'agent.status', org_id: agent.orgId, env_id: null, at: new Date(at).toISOString(), data: { agent_id: agent.id, status: 'offline' } };
+}
 
 /**
  * The no_data results of an agent, in statements of at most MAX_RESULTS_PER_INSERT rows (resultsInsert refuses more): an agent with
@@ -222,6 +233,9 @@ export class AgentOfflineSweep {
     }
     const results = noDataResults(agent.id, checks, now);
     await writeResults(query, agent.orgId, results);
+    // T-287: the panel hears of it through the outbox, in this transaction: exactly one event per judgement, and only if it commits.
+    // The time is the judgement's (the database clock, as stored in the incidents and the no_data results).
+    await writeRealtimeHints(query, agent.orgId, [agentOfflineEvent(agent, now)], this.#o.logger);
     return { status: 'offline', opened, noData: results.length };
   }
 }

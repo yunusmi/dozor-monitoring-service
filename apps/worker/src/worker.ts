@@ -7,6 +7,7 @@ import { type AppDatabase, createAppDatabase, createSystemDatabase, type SystemD
 import { createMailer, type Mailer, type MailerConfig } from '@dozor/mailer/mailer';
 import { Redis } from 'ioredis';
 import { Broker } from './amqp/broker.ts';
+import { assertRealtimeTopology, REALTIME_CHANNEL } from './amqp/topology.ts';
 import type { NotifierConfig, WorkerConfig } from './config.ts';
 import { Escalator } from './escalation/escalator.ts';
 import { type EscalationParams, INTERIM_ESCALATION_PARAMS } from './escalation/params.ts';
@@ -30,6 +31,7 @@ import { EmailSender } from './notifier/email/email.ts';
 import { createPushChannel, logPushStart, type PushChannel, type PushDeps, pushEnabled } from './notifier/push/index.ts';
 import { StatusMailSender } from './notifier/status/mail.ts';
 import { WebhookSender } from './notifier/webhook/webhook.ts';
+import { RealtimeRelay, realtimePublisher } from './notifier/realtime/relay.ts';
 import { SwapExpirySweep } from './oncall/expiry.ts';
 import { AgentResultWriter } from './results/agent-writer.ts';
 import { ResultWriter } from './results/writer.ts';
@@ -70,6 +72,8 @@ export interface WorkerDeps {
   readonly notifierPolicy?: NotifierPolicy;
   /** Tick of the outbox relay (default 1 s, notifier/core/params.ts RELAY_TICK_MS). */
   readonly relayTickMs?: number;
+  /** Tick of the realtime relay (default 500 ms, notifier/realtime/relay.ts REALTIME_TICK_MS). */
+  readonly realtimeTickMs?: number;
   /** Makes the mailer of the email sender from the validated SMTP config (default createMailer of @dozor/mailer). Closed by the worker. */
   readonly mailer?: (config: MailerConfig) => WorkerMailer;
   /** Resolver of webhook target names (default the c-ares transport of the checkers: no hosts file, no search domains). */
@@ -114,6 +118,11 @@ export interface RunningWorker {
   readonly agentResults: AgentResultConsumer;
   /** The outbox relay and the delivery consumer (WORKER_NOTIFIER). */
   readonly notifier: RunningNotifier | null;
+  /**
+   * Publishes the realtime outbox rows to the panel (T-287) on the broker's isolated realtime channel. Every instance runs it, whatever
+   * WORKER_NOTIFIER says: every instance writes such rows (results, offline judgements), and the claim is shared (SKIP LOCKED).
+   */
+  readonly realtime: RealtimeRelay;
   readonly broker: Broker;
   /**
    * Graceful stop: no new claims or deliveries, runs and deliveries in progress finish within `graceMs` (default 12 s), then the runner
@@ -204,7 +213,8 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   }
   if (prefetch < config.prefetch)
     logger.warn('worker.prefetch_capped', { prefetch, wanted: config.prefetch, locations: config.locations.length, runnerThreads: deps.runnerThreads });
-  const broker = new Broker({ url: config.amqpUrl, logger, connectionName: 'dozor-worker' });
+  // The realtime exchange is declared and published on a channel of its own: a refusal there never costs the runs or the pages.
+  const broker = new Broker({ url: config.amqpUrl, logger, connectionName: 'dozor-worker', isolated: { [REALTIME_CHANNEL]: assertRealtimeTopology } });
   const closers: (() => Promise<void>)[] = [];
   let scheduler: Scheduler | null = null;
   let sweeper: RoundSweeper | null = null;
@@ -216,6 +226,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   let consumer: RunConsumer | null = null;
   let agentResults: AgentResultConsumer | null = null;
   let notifier: RunningNotifier | null = null;
+  let realtime: RealtimeRelay | null = null;
   let mailer: WorkerMailer | null = null;
   let pushChannel: PushChannel | null = null;
   const engine = new IncidentEngine({ logger });
@@ -297,6 +308,14 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
       });
     }
     await broker.start();
+    // On every instance (not only WORKER_NOTIFIER=on): the realtime rows are written everywhere, so they are drained everywhere.
+    realtime = new RealtimeRelay({
+      system: system(),
+      broker: realtimePublisher(broker),
+      logger,
+      ...(deps.realtimeTickMs === undefined ? {} : { tickMs: deps.realtimeTickMs }),
+    });
+    realtime.start();
     if (config.scheduler) {
       scheduler = new Scheduler({
         db: system(),
@@ -371,6 +390,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     await escalation?.stop().catch(() => undefined);
     await swapExpiry?.stop().catch(() => undefined);
     await janitor?.stop().catch(() => undefined);
+    await realtime?.stop().catch(() => undefined);
     // relay, then the delivery consumer (nothing was taken yet or it ends at once), then the broker
     await notifier?.stop(0).catch(() => undefined);
     await agentResults?.stop(0).catch(() => undefined);
@@ -398,7 +418,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   // The janitor's windows are said at every start: the heartbeat window is an interim answer (Q-120), never a silent default.
   const janitorInfo = janitor === null ? null : (config.janitor ?? null);
   logger.info('worker.started', { locations: config.locations, scheduler: config.scheduler, prefetch, notifier: notifierInfo, janitor: janitorInfo });
-  const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, swapExpiry, janitor, consumer, agentResults, notifier };
+  const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, swapExpiry, janitor, consumer, agentResults, notifier, realtime };
   let closing: Promise<void> | null = null;
   return {
     ...started,
@@ -429,6 +449,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
           step('worker.swap_expiry_stop_failed', () => started.swapExpiry?.stop()),
           step('worker.janitor_stop_failed', () => started.janitor?.stop()),
           step('worker.relay_stop_failed', () => started.notifier?.relay?.stop()),
+          step('worker.realtime_stop_failed', () => started.realtime.stop()),
           step('worker.status_sweep_stop_failed', () => started.notifier?.sweep?.stop()),
         ]);
         // then the consumers stop at once, so the grace is spent once, not three times; before the runner and the databases (closers) go

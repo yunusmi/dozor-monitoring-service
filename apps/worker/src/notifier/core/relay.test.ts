@@ -122,4 +122,8 @@ describe('OutboxRelay.tick', () => {
     expect((await t.relay.tick()).skipped).toBe(1);
     expect(t.updates()).toEqual([]);
   });
+
+  it('never polls realtime rows (T-287): they have their own claim, a burst of them cannot fill the batch of pages', () => {
+    expect(POLL_SQL).toContain("status = 'pending' AND kind <> 'realtime'");
+  });
 });

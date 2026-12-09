@@ -93,9 +93,11 @@ The in-process bus (`bus.ts`) brings events produced in this API process to the 
 T-172) brings in what other processes publish, and (T-188, point 5) sends out what this process commits:
 
 1. The worker writes check results, incidents and escalations with an **outbox row in the same transaction** (event JSON, org_id).
-2. The outbox relay of the worker publishes committed rows to the RabbitMQ topic exchange **`dozor.realtime`** (durable), persistent
-   messages. Routing keys: `event.<org_id>`, `access.<org_id>`, `session`. **No worker publisher exists yet** (T-035 publishes only
-   on `dozor.run*`): the names, routing keys and the body below are defined here, for the worker task that writes the publisher.
+2. The outbox relay of the worker publishes committed rows to the RabbitMQ topic exchange **`dozor.realtime`** (durable).
+   Routing keys: `event.<org_id>`, `access.<org_id>`, `session`. **The worker publisher** (T-287,
+   `apps/worker/src/notifier/realtime/relay.ts`, README beside it) publishes outbox rows of kind `realtime` as `event.<org_id>`
+   only, **non-persistent with `expiration` 60 s** (a panel event older than a minute is worth nothing; rows older than that are
+   dropped unsent), with publisher confirms; the names, routing keys and the body below are its contract.
 3. Every API instance runs a `RealtimeRelay`: an exclusive, auto-delete, server-named queue bound to `#`, consumed with manual ack
    (prefetch 200), each message passed to the in-process bus. The relay starts with the application (in the background, it never
    blocks the start), reconnects with backoff (250 ms .. 30 s, jittered) and declares everything again on every connection, and

@@ -1,5 +1,5 @@
 // G1 as data: the rows of the list, their filter groups, order, target text, interval, locations and state. Pure functions, no React.
-import { evaluateSsl } from '@dozor/core/checks';
+import { certView, thresholdsOf, type CertView, type LatestResult } from './cert';
 import { CLOUD_REGIONS } from './contract';
 import type { AllChecksItem } from './allSource';
 
@@ -59,6 +59,8 @@ export interface Row {
   readonly state: RowState;
   /** SSL: days until the certificate the check last saw expires (negative: expired); null when there is no reading. */
   readonly sslDaysLeft: number | null;
+  /** SSL: what K4 shows on the row; null for every other kind. */
+  readonly cert: CertView | null;
 }
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
@@ -125,35 +127,26 @@ export function fromOf(kind: string, runFrom: readonly string[]): FromText {
 
 /**
  * The state of the dot. The last run decides ("down" is a failure, "up" healthy); an SSL check also by its certificate (core decides the
- * level with the thresholds of the check). Nothing known is "none" (a dim ring), never healthy.
+ * level with the thresholds of the check) or, without a `cert` reading, by its newest result (K4, cert.ts). Nothing known is "none"
+ * (a dim ring), never healthy.
  */
-export function stateOf(item: AllChecksItem, nowMs: number): { state: RowState; sslDaysLeft: number | null } {
+export function stateOf(item: AllChecksItem, nowMs: number, latest: LatestResult | null = null): { state: RowState; sslDaysLeft: number | null; cert: CertView | null } {
   const { check } = item;
   const recent = check.stats?.recent ?? [];
   const last = recent[recent.length - 1];
-  let sslLevel: 'ok' | 'warning' | 'critical' | null = null;
-  let sslDaysLeft: number | null = null;
-  const warn = check.config['warn_days'];
-  const crit = check.config['crit_days'];
-  if (check.kind === 'ssl' && check.cert !== null && typeof warn === 'number' && typeof crit === 'number') {
-    const expires = Date.parse(check.cert.expiresAt);
-    const evaluation = evaluateSsl(expires, nowMs, { warning: warn, critical: crit });
-    // an unreadable date is no reading, never a healthy certificate
-    if (evaluation.level !== 'no_data' && Number.isFinite(evaluation.daysLeft)) {
-      sslLevel = evaluation.level;
-      sslDaysLeft = evaluation.daysLeft;
-    }
-  }
-  if (last === 'down' || sslLevel === 'critical') return { state: 'down', sslDaysLeft };
-  if (sslLevel === 'warning') return { state: 'warning', sslDaysLeft };
-  if (last === 'up' || sslLevel === 'ok') return { state: 'up', sslDaysLeft };
-  return { state: 'none', sslDaysLeft };
+  const cert = check.kind === 'ssl' ? certView(check.cert, thresholdsOf(check.config), latest, nowMs) : null;
+  const sslLevel = cert === null || cert.source === 'none' ? null : cert.level;
+  const sslDaysLeft = cert?.source === 'cert' ? cert.daysLeft : null;
+  if (last === 'down' || sslLevel === 'critical' || sslLevel === 'failed') return { state: 'down', sslDaysLeft, cert };
+  if (sslLevel === 'warning') return { state: 'warning', sslDaysLeft, cert };
+  if (last === 'up' || sslLevel === 'ok') return { state: 'up', sslDaysLeft, cert };
+  return { state: 'none', sslDaysLeft, cert };
 }
 
-export function toRows(items: readonly AllChecksItem[], nowMs: number): Row[] {
+export function toRows(items: readonly AllChecksItem[], nowMs: number, latest: ReadonlyMap<string, LatestResult | null> = new Map()): Row[] {
   return items.map((item) => {
     const { service, check } = item;
-    const { state, sslDaysLeft } = stateOf(item, nowMs);
+    const { state, sslDaysLeft, cert } = stateOf(item, nowMs, latest.get(check.id) ?? null);
     return {
       id: check.id,
       serviceId: service.id,
@@ -165,6 +158,7 @@ export function toRows(items: readonly AllChecksItem[], nowMs: number): Row[] {
       from: fromOf(check.kind, check.runFrom),
       state,
       sslDaysLeft,
+      cert,
     };
   });
 }

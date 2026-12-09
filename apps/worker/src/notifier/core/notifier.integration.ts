@@ -369,7 +369,8 @@ describe('notifier and the incident engine', () => {
     });
     const n = await instance('notifier-it-fanout', { email, fanout: new FanoutHandler({ app, logger, policy, senders: new Set(['email']) }) });
     try {
-      const rows = async () => app.tenant(c.orgId, async ({ query }) => query('SELECT id, status, payload FROM outbox ORDER BY id'));
+      // not the realtime rows of the results: a worker's realtime relay drains them, never this OutboxRelay (T-287)
+      const rows = async () => app.tenant(c.orgId, async ({ query }) => query("SELECT id, status, payload FROM outbox WHERE kind <> 'realtime' ORDER BY id"));
       await waitFor(async () => {
         const all = await rows();
         return all.length === 3 && all.every((row) => row['status'] === 'sent');

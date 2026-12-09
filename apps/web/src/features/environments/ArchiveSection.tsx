@@ -8,17 +8,22 @@ import { queryKey, useFormat } from '../../app/public';
 import { messages } from './messages';
 import type { EnvironmentRecord } from './contract';
 import type { EnvironmentRow, EnvironmentsSource } from './source';
-import { readServerProblem, useArchivedList, useEnvironmentsScope, useRefreshEnvironments, type ServerProblem } from './useEnvironments';
+import { forbiddenText, readServerProblem, useArchivedList, useEnvironmentsScope, useRefreshEnvironments, type ServerProblem } from './useEnvironments';
 
 /** Q-65: the restore window after archiving. */
 export const RESTORE_DAYS = 30;
 const DAY_MS = 86_400_000;
 
-/** The moment (date and time) up to which an archived environment can be restored, or null when the archive time is unknown (then no date is promised). */
+/**
+ * The moment (date and time) up to which an archived environment can be restored: the server's `restorable_until`, else 30 days after
+ * the archive time; never later than those 30 days when both are known (Q-65 promises no more). null when nothing readable is known.
+ */
 export function restoreDeadline(row: EnvironmentRow): Date | null {
-  if (row.archivedAt === null) return null;
-  const at = Date.parse(row.archivedAt);
-  return Number.isNaN(at) ? null : new Date(at + RESTORE_DAYS * DAY_MS);
+  const at = row.archivedAt === null ? Number.NaN : Date.parse(row.archivedAt);
+  const counted = Number.isNaN(at) ? Number.NaN : at + RESTORE_DAYS * DAY_MS;
+  const told = row.restorableUntil === undefined || row.restorableUntil === null ? Number.NaN : Date.parse(row.restorableUntil);
+  if (Number.isNaN(told)) return Number.isNaN(counted) ? null : new Date(counted);
+  return new Date(Number.isNaN(counted) ? told : Math.min(told, counted));
 }
 
 const yearOf = (zone: string, at: Date): string => new Intl.DateTimeFormat('en', { timeZone: zone, year: 'numeric' }).format(at);
@@ -27,6 +32,19 @@ const yearOf = (zone: string, at: Date): string => new Intl.DateTimeFormat('en',
 export function formatRestoreDeadline(f: { timeZone: string; date: (value: Date, options?: Intl.DateTimeFormatOptions) => string }, deadline: Date, now: Date = new Date()): string {
   const withYear = yearOf(f.timeZone, deadline) !== yearOf(f.timeZone, now);
   return f.date(deadline, { day: 'numeric', month: 'short', ...(withYear ? { year: 'numeric' as const } : {}), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+}
+
+/** What a failed restore says; every answer of the API has its own words (409 invalid_state, limit_reached, 403 env_scope_denied). */
+function restoreProblemText(problem: ServerProblem, t: ReturnType<typeof messages.useT>): string {
+  switch (problem.kind) {
+    case 'conflict': return t('restoreTakenText');
+    case 'gone': return t('restoreGoneText');
+    case 'state': return t('restoreExpiredText');
+    case 'limit': return t('limitText');
+    case 'forbidden': return forbiddenText(problem, t);
+    case 'unknown': return t('maybeSavedText');
+    default: return t('saveFailedText');
+  }
 }
 
 export interface ArchiveSectionProps {
@@ -60,8 +78,8 @@ export function ArchiveSection({ source, onRestored }: ArchiveSectionProps) {
     onError: async (error) => {
       const next = readServerProblem(error);
       setProblem(next);
-      // unknown outcome or a vanished row: look at the server again instead of guessing
-      if (next.kind === 'unknown' || next.kind === 'gone') await refresh();
+      // unknown outcome, a vanished row or a window that is over: look at the server again instead of guessing
+      if (next.kind === 'unknown' || next.kind === 'gone' || next.kind === 'state') await refresh();
     },
     onSettled: () => { setBusyId(null); },
   });
@@ -77,7 +95,7 @@ export function ArchiveSection({ source, onRestored }: ArchiveSectionProps) {
   const rows = list.data;
   if (rows.length === 0) return null;
 
-  const problemText = problem === null ? null : problem.kind === 'conflict' ? t('restoreTakenText') : problem.kind === 'gone' ? t('restoreGoneText') : problem.kind === 'forbidden' ? t('forbiddenText') : problem.kind === 'unknown' ? t('maybeSavedText') : t('saveFailedText');
+  const problemText = problem === null ? null : restoreProblemText(problem, t);
   const problemTitle = problem?.kind === 'unknown' ? t('maybeSavedTitle') : t('restoreFailedTitle');
 
   return (

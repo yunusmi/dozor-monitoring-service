@@ -10100,7 +10100,11 @@
         "apps/api/src/modules/agents/incidents.ts",
         "apps/api/src/modules/agents/session.test.ts",
         "apps/api/src/modules/agents/agents.integration.ts",
-        "apps/api/src/modules/ws/README.md"
+        "apps/api/src/modules/ws/README.md",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/notifier/core/index.ts",
+        "apps/worker/src/amqp/broker.ts",
+        "apps/worker/src/amqp/broker.test.ts"
       ],
       "status": "CHANGES_REQUESTED",
       "acceptance": [

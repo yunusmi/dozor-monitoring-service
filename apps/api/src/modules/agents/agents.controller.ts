@@ -3,6 +3,7 @@
 import { Controller, Inject } from '@nestjs/common';
 import { agentsCreate, agentsDelete, agentsList } from '@dozor/contracts/agents';
 import { issueToken } from '@dozor/crypto/tokens';
+import { DbError } from '@dozor/database/client';
 import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
 import { AGENT_PARAMS } from './gateway.ts';
 import { AgentIncidentConflict, closeRemoved, type RemovedReport } from './incidents.ts';
@@ -40,7 +41,38 @@ export function agentView(row: AgentRow) {
 
 const auditOf = (row: Pick<AgentRow, 'id' | 'name' | 'envIds'>) => ({ id: row.id, name: row.name, env_ids: [...row.envIds] });
 
-function tenantOf(ctx: RequestContext): NonNullable<RequestContext['tenant']> {
+/** The constraint of the trigger check_env_refs on agents (migration 0003-95): an added environment unknown, repeated or archived. */
+export const AGENT_ENV_REFS = 'agents_env_refs';
+
+/**
+ * A write of env_ids that the database refused because an environment is unknown or archived (23503 agents_env_refs, T-238) is the
+ * same client error as the check before it (400 validation_failed on env_ids), never the generic 409 of a foreign key: the check reads
+ * the environments under a share lock, so this is the guard behind it. Any other error goes through unchanged.
+ */
+export function unknownEnvOf(error: unknown): unknown {
+  if (error instanceof DbError && error.code === 'foreign_key_violation' && error.constraint === AGENT_ENV_REFS) {
+    return new ApiError('validation_failed', 'an environment does not exist', { field: 'env_ids' });
+  }
+  return error;
+}
+
+type Tenant = NonNullable<RequestContext['tenant']>;
+
+/**
+ * Inserts the agent row in a savepoint: inside the scope a model call rejects with the error of Sequelize, which becomes a DbError only
+ * at the boundary of the scope or of a savepoint (as deploys/link.ts). A refusal of the trigger (agents_env_refs) is then the 400 of
+ * the check before it (unknownEnvOf); any other error goes through.
+ */
+export async function insertAgent(
+  tenant: Pick<Tenant, 'models' | 'transaction' | 'savepoint'>,
+  values: { readonly orgId: string; readonly name: string; readonly tokenHash: Buffer; readonly envIds: string[] },
+): Promise<InstanceType<Tenant['models']['Agent']>> {
+  return tenant.savepoint(() => tenant.models.Agent.create({ ...values }, { transaction: tenant.transaction })).catch((error: unknown) => {
+    throw unknownEnvOf(error);
+  });
+}
+
+function tenantOf(ctx: RequestContext): Tenant {
   if (ctx.tenant === null) throw new FoundationError('a company route runs in a tenant scope');
   return ctx.tenant;
 }
@@ -75,7 +107,7 @@ export class AgentsController {
       throw new ApiError('validation_failed', 'an environment does not exist', { field: 'env_ids' });
     }
     const issued = issueToken('agent');
-    const row = await models.Agent.create({ orgId, name: ctx.body.name, tokenHash: issued.hash, envIds }, { transaction });
+    const row = await insertAgent(tenantOf(ctx), { orgId, name: ctx.body.name, tokenHash: issued.hash, envIds });
     const stored: AgentRow = { id: row.id, name: row.name, version: null, envIds, lastSeenAt: null, ip: null, status: 'offline' };
     await ctx.audit.record({ objectType: 'agent', objectId: row.id, after: auditOf(stored) });
     // The only answer with the token (storeResponse false in the contract).

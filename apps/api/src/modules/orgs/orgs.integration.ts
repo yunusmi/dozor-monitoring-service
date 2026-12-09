@@ -315,6 +315,28 @@ describe('members', () => {
     expect(await roleOf(t.company, t.owner.userId)).toBe('owner');
   });
 
+  it('T-238: a scope that adds an archived environment is 400 validation_failed on body.env_scope (member PATCH and invite), not the 409 of the trigger', async () => {
+    const t = await team();
+    const path = (p: Person) => `${t.org}/members/${p.userId}`;
+    // Before the archive the engineer gets staging next to production.
+    const before = await call(path(t.engineer), t.admin, { method: 'PATCH', body: { env_scope: [t.company.envId, t.staging] } });
+    expect(before.status, JSON.stringify(before.body)).toBe(200);
+    await db.tenant(t.company.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt: new Date() }, { where: { id: t.staging }, transaction }));
+    const refused = { code: 'validation_failed', field: 'body.env_scope' };
+    expect(errorOf(await call(path(t.viewer), t.admin, { method: 'PATCH', body: { env_scope: [t.staging] } }))).toEqual(refused);
+    expect(errorOf(await call(path(t.viewer), t.admin, { method: 'PATCH', body: { env_scope: [t.company.envId, t.staging] } }))).toEqual(refused);
+    expect(errorOf(await call(`${t.org}/invites`, t.admin, { method: 'POST', body: { email: `${randomUUID().slice(0, 8)}@example.invalid`, role: 'viewer', env_scope: [t.staging] }, key: randomUUID() }))).toEqual(refused);
+    expect(errorOf(await call(`${t.org}/invites`, t.admin, { method: 'POST', body: { email: `${randomUUID().slice(0, 8)}@example.invalid`, role: 'viewer', env_scope: [t.company.envId, t.staging] }, key: randomUUID() }))).toEqual(refused);
+    // Nothing was written: the viewer is still of every environment.
+    const viewer = await db.tenant(t.company.orgId, ({ models, transaction }) => models.Membership.findOne({ where: { userId: t.viewer.userId }, transaction }));
+    expect(viewer?.scopeKind).toBe('all');
+    // An archived environment the member already has may stay (a restore brings it back, as the database trigger allows).
+    const kept = await call(path(t.engineer), t.admin, { method: 'PATCH', body: { role: 'viewer', env_scope: [t.company.envId, t.staging] } });
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+    // A live environment is still accepted.
+    expect((await call(path(t.viewer), t.admin, { method: 'PATCH', body: { env_scope: [t.company.envId] } })).status).toBe(200);
+  });
+
   it('remove: admin removes others, not owners, not themselves; tokens and invites of the removed lose their sender', async () => {
     const t = await team();
     expect((await call(`${t.org}/invites`, t.engineer, { method: 'POST', body: { email: 'x@example.invalid', role: 'viewer' }, key: randomUUID() })).status).toBe(403);

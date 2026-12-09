@@ -2484,7 +2484,7 @@
       "owns": [
         "apps/worker/src/jobs/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "orphans closed after 7 days",
         "digest at configured time and timezone",

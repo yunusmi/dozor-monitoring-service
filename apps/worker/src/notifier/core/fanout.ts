@@ -3,7 +3,10 @@
 // Children carry the parent id and a key unique among its children; a fan-out that runs again (its result was lost) writes only the
 // children that are missing, so a parent never makes two copies of one delivery.
 import { lookupStep, OnCallError, onCallAt, type Recipient, resolveTargets, type Schedule, type Target } from '@dozor/core/oncall';
+import { uuidv7 } from '@dozor/database/client';
 import type { Logger } from '../../logger.ts';
+import { publishAutoUpdates, triggers } from '../status/auto.ts';
+import { AUTO_UPDATE_PARAMS, type AutoUpdateParams } from '../status/params.ts';
 import { ADMINS_PAGE_INTERIM_Q103, type AdminsPagePolicy, type NotifierPolicy, type Plan, planAdminPage, planIncident } from './audience.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from './consumer.ts';
 import { loadAdmins, loadChannels, loadIncident, loadPeople, loadRoutes, loadSchedules } from './load.ts';
@@ -19,6 +22,36 @@ export interface FanoutOptions {
   readonly senders: ReadonlySet<DeliveryChannel>;
   /** INTERIM Q-103 (open): how the admins page of a broken policy copy is sent. Default ADMINS_PAGE_INTERIM_Q103. */
   readonly adminsPage?: AdminsPagePolicy;
+  /** OPEN (T-268): which messages a snooze mutes. Default SNOOZE_INTERIM. */
+  readonly snooze?: SnoozePolicy;
+  /** The automatic status page update of a Critical incident (T-268, ../status/auto.ts); null: never written. Default AUTO_UPDATE_PARAMS. */
+  readonly statusAuto?: AutoUpdateParams | null;
+  /** Ids of the rows the automatic update writes (tests give a sequence). Default uuidv7. */
+  readonly newId?: () => string;
+}
+
+/**
+ * A snooze (POST /incidents/{id}/snooze, T-268, BUSINESS_LOGIC 4) mutes the REPEATS of an incident to the person who snoozed it, until
+ * its end time; it never stops the escalation: the timer, its steps and every other person go on. OPEN: which messages are repeats.
+ */
+export interface SnoozePolicy {
+  /**
+   * The audiences a snoozed person is left out of. INTERIM: `repeat` (the repeats of the cooldown) and `escalation` (the next steps and
+   * the repeated cycles of the plan, when they name that person again). Never muted: `step0` (the first notice), `incident` (a
+   * severity raise: news, not a repeat), `recovery` (the end) and `admins` (a broken policy copy: a page for the admins).
+   */
+  readonly mutes: readonly Audience[];
+}
+
+export const SNOOZE_INTERIM: SnoozePolicy = Object.freeze({ mutes: Object.freeze(['repeat', 'escalation'] as const) });
+
+/**
+ * The people who snoozed this incident and are still snoozed now (the clock of the database, the clock the API wrote the end with).
+ * A row whose end has passed means "not snoozed" (incident_snoozes, T-310). Bounded by the people of the company.
+ */
+export async function snoozedPeople(query: Query, orgId: string, incidentId: string): Promise<Set<string>> {
+  const rows = await query('SELECT user_id FROM incident_snoozes WHERE org_id = $1 AND incident_id = $2 AND until > now()', [orgId, incidentId]);
+  return new Set(rows.map((row) => row['user_id']).filter((id): id is string => typeof id === 'string'));
 }
 
 /** The template event of an audience; `admins` has its own event with a built-in text (escalation_invalid). */
@@ -59,16 +92,31 @@ export class FanoutHandler implements MessageHandler {
   async handle(row: TakenRow): Promise<DeliveryOutcome> {
     const { message } = row;
     if (message.kind === 'delivery') return { kind: 'failed', reason: 'not_a_fanout' };
-    return this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, async ({ query }) => {
+    const outcome = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, async ({ query }) => {
       const plan =
         message.kind === 'incident' ? await this.#incident(query, row, message.payload) : await this.#roundInvalid(query, row, message.payload);
-      if (plan === null) return { kind: 'cancelled', reason: 'incident_gone' };
+      if (plan === null) return { kind: 'cancelled' as const, reason: 'incident_gone' };
       const where = { orgId: row.orgId, outboxId: row.id, kind: message.kind };
       if (plan.problems.length > 0) this.#o.logger.warn('notifier.fanout_problems', { ...where, problems: plan.problems });
       const written = await writeChildren(query, row, plan);
       this.#o.logger.info('notifier.fanout', { ...where, deliveries: plan.deliveries.length, written });
-      return { kind: 'sent' };
+      return { kind: 'sent' as const };
     });
+    // The people are paged (committed) before the status page is touched: a status page problem never holds back a page. A failure here
+    // throws (retry): the run again writes no child twice (by key) and no update twice (once per incident and page, auto.ts).
+    if (outcome.kind === 'sent' && message.kind === 'incident') await this.#statusAuto(row, message.payload);
+    return outcome;
+  }
+
+  async #statusAuto(row: TakenRow, payload: IncidentNotify): Promise<void> {
+    const params = this.#o.statusAuto === undefined ? AUTO_UPDATE_PARAMS : this.#o.statusAuto;
+    if (params === null || !triggers(payload, params)) return;
+    const outcome = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) =>
+      publishAutoUpdates(query, row.orgId, payload, this.#o.newId ?? uuidv7, params),
+    );
+    const where = { orgId: row.orgId, outboxId: row.id, incidentId: payload.incidentId };
+    if (outcome.kind === 'skipped') this.#o.logger.info('notifier.status_auto_skipped', { ...where, reason: outcome.reason });
+    if (outcome.kind === 'done') this.#o.logger.info('notifier.status_auto', { ...where, pages: outcome.written.length, problems: outcome.problems });
   }
 
   async #incident(query: Query, row: TakenRow, payload: IncidentNotify): Promise<Plan | null> {
@@ -120,7 +168,10 @@ export class FanoutHandler implements MessageHandler {
     const schedules = await loadSchedules(query, row.orgId, at);
     const recipients: Recipient[] =
       targets === null ? [] : [...resolveTargets(targets, at, { schedules, severity, onNobody: 'notify_admins', admins }).recipients];
-    const userIds = recipients.flatMap((r) => (r.type === 'user' ? [r.userId] : []));
+    // T-268: a person who snoozed the incident hears no repeat of it until the snooze ends (the escalation itself goes on).
+    const muted = (this.#o.snooze ?? SNOOZE_INTERIM).mutes.includes(payload.audience);
+    const snoozed = muted ? await snoozedPeople(query, row.orgId, payload.incidentId) : new Set<string>();
+    const userIds = recipients.flatMap((r) => (r.type === 'user' && !snoozed.has(r.userId) ? [r.userId] : []));
     const plan = planIncident({
       orgId: row.orgId,
       parentId: row.id,
@@ -143,6 +194,7 @@ export class FanoutHandler implements MessageHandler {
       onShift: onShiftNow(schedules, at),
       senders: this.#o.senders,
       policy: this.#o.policy,
+      snoozed,
     });
     return { deliveries: plan.deliveries, problems: [...problems, ...plan.problems] };
   }

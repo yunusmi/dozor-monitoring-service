@@ -7,6 +7,22 @@ export const MAX_COMPONENTS = 100;
 export const Component = z.object({ id: Uuid, name: Name, position: z.int().min(0), service_ids: list(Uuid, 1000) });
 export const ComponentInput = z.strictObject({ name: Name, service_ids: z.array(Uuid).max(1000) });
 
+/** The longest automatic message: the bound of a status update (IncidentStatusPageRequest.message, the column). */
+export const MAX_CRITICAL_MESSAGE = 4000;
+/**
+ * The keys of `options` the server reads (T-268); `options` stays a free object and every other key is kept as it is. A key that is
+ * present must have its type (the API answers 422 on `body.options.<key>` otherwise).
+ *  - `critical_template` (BUSINESS_LOGIC 7): when a Critical incident opens on a service the page shows, the worker publishes ONE update
+ *    (state `investigating`) per incident and page with the text `critical_message`. Off when missing (off by default). The on-call
+ *    person edits it afterwards by publishing the next update of the incident (POST /incidents/{id}/status-page).
+ *  - `critical_message`: the text of that update, as it is (no placeholders). Missing or blank: nothing is published (reported).
+ */
+export const StatusPageServerOptions = z.object({
+  critical_template: z.boolean().optional(),
+  critical_message: text(MAX_CRITICAL_MESSAGE).optional(),
+});
+export type StatusPageServerOptions = z.infer<typeof StatusPageServerOptions>;
+
 export const StatusPage = z.object({
   id: Uuid,
   name: Name,

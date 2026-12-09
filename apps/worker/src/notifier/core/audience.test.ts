@@ -104,6 +104,28 @@ describe('planIncident', () => {
     expect(plan.problems).toContain('notifier.person_no_rule');
   });
 
+  it('T-268: a snoozed person gets nothing and is reported; the company channels and the other people are paged as before', () => {
+    const OTHER = '01890000-0000-7000-8000-0000000000b2';
+    const OTHER_CONTACT = '01890000-0000-7000-8000-0000000000c2';
+    const other = person({ userId: OTHER, contacts: [{ id: OTHER_CONTACT, type: 'email', value: 'other@example.test', verifiedAtMs: AT - 1000 }] });
+    const both = { recipients: [user, { ...user, userId: OTHER }], people: new Map([[USER, person()], [OTHER, other]]) };
+    const contactsOf = (plan: ReturnType<typeof planIncident>) => plan.deliveries.flatMap((d) => (d.payload.target.type === 'contact' ? [d.payload.target.userId] : []));
+    const channelsOf = (plan: ReturnType<typeof planIncident>) => plan.deliveries.filter((d) => d.payload.target.type === 'channel').length;
+    const all = planIncident(input(both));
+    expect(contactsOf(all)).toEqual([USER, OTHER]);
+    const snoozed = planIncident(input({ ...both, snoozed: new Set([USER]) }));
+    expect(contactsOf(snoozed)).toEqual([OTHER]);
+    expect(channelsOf(snoozed)).toBe(channelsOf(all));
+    expect(snoozed.problems).toContain('notifier.person_snoozed');
+    // an empty set and a set of somebody else change nothing
+    expect(contactsOf(planIncident(input({ ...both, snoozed: new Set() })))).toEqual([USER, OTHER]);
+    expect(planIncident(input({ ...both, snoozed: new Set() })).problems).not.toContain('notifier.person_snoozed');
+    // the only person of the step snoozed: the routes of the company still get the message
+    const alone = planIncident(input({ snoozed: new Set([USER]) }));
+    expect(contactsOf(alone)).toEqual([]);
+    expect(channelsOf(alone)).toBe(3);
+  });
+
   it('nothing to route is reported as no_channel', () => {
     const plan = planIncident(input({ routes: [], recipients: [], stepTargets: null }));
     expect(plan.deliveries).toEqual([]);

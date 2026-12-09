@@ -4,7 +4,7 @@
 // (the outcome of a domain look-up in the short transaction that writes it).
 import { Controller, Inject } from '@nestjs/common';
 import { DbError } from '@dozor/database/client';
-import { statusPagesVerifyDomain } from '@dozor/contracts/status-pages';
+import { StatusPageServerOptions, statusPagesVerifyDomain } from '@dozor/contracts/status-pages';
 import type { z } from 'zod';
 import {
   ApiError,
@@ -97,9 +97,15 @@ async function guarded<T>(tenant: Tenant, write: () => Promise<T>): Promise<T> {
   }
 }
 
-function readOptions(options: unknown): Record<string, unknown> {
+export function readOptions(options: unknown): Record<string, unknown> {
   if (typeof options !== 'object' || options === null || Array.isArray(options)) {
     throw new ApiError('validation_failed', 'options must be an object', { field: 'body.options' });
+  }
+  // The keys the server reads (T-268: the automatic update on a Critical incident) must have their types; every other key is kept.
+  const known = StatusPageServerOptions.safeParse(options);
+  if (!known.success) {
+    const key = known.error.issues[0]?.path[0];
+    throw new ApiError('validation_failed', 'an option has the wrong type or length', { field: typeof key === 'string' ? `body.options.${key}` : 'body.options' });
   }
   return { ...(options as Record<string, unknown>) };
 }

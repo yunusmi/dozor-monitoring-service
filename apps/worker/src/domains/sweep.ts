@@ -42,7 +42,7 @@ export const SHARE_COMPANY_SQL = 'SELECT id FROM orgs WHERE id = $1 FOR KEY SHAR
 
 /** The confirmed pages $1 whose domain is $2 or ($3) a name below it ($4 = '.' || $2, $5 its length). */
 export const COVERED_PAGES_SQL = `SELECT id, custom_domain, domain_verified_at FROM status_pages
-  WHERE org_id = $1 AND domain_verified_at IS NOT NULL AND (custom_domain = $2 OR ($3 AND right(custom_domain, $5) = $4))
+  WHERE org_id = $1 AND domain_verified_at IS NOT NULL AND (custom_domain = $2 OR ($3::boolean AND right(custom_domain, $5::int) = $4))
   ORDER BY id FOR NO KEY UPDATE`;
 
 /** The latest streak entry of row $2 ($3 the actions); `since` is null in entries that carry none. */

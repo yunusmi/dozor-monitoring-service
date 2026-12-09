@@ -166,6 +166,20 @@ describe('CheckLoader', () => {
     });
     await expect(loader().prepare(jobOf(c, uuidv7(), 'tcp'), never)).resolves.toMatchObject({ result: { error: 'check_not_runnable (reason=deleted)' } });
   });
+
+  it('T-238: a job published before its environment was archived is not run, and runs again after a restore', async () => {
+    const c = await createCompany(app, 0);
+    const tcp = await addCheck(c, 'tcp', { host: 'example.com', port: 443 });
+    const setArchived = (archived: boolean) =>
+      app.tenant(c.orgId, async ({ query }) => query(`UPDATE environments SET archived_at = ${archived ? 'now()' : 'NULL'} WHERE id = $1`, [c.envId]));
+    await setArchived(true);
+    await expect(loader().prepare(jobOf(c, tcp, 'tcp'), never)).resolves.toMatchObject({
+      kind: 'result',
+      result: { outcome: 'no_data', error: 'check_not_runnable (reason=environment)' },
+    });
+    await setArchived(false);
+    await expect(loader().prepare(jobOf(c, tcp, 'tcp'), never)).resolves.toMatchObject({ kind: 'task' });
+  });
 });
 
 describe('a worker with WORKER_LOCATIONS and the isolated runner', () => {

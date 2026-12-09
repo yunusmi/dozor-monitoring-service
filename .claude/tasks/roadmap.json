@@ -9077,13 +9077,15 @@
         "apps/api/src/modules/orgs/accept.integration.ts",
         "apps/api/src/modules/orgs/orgs.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "consistent with T-030 verify-email precedence",
         "test",
         "no enumeration"
       ],
-      "evidence": [],
+      "evidence": [
+        "security review round 1 APPROVED (opus) + confirm of eb16eb9b APPROVED; api lint/typecheck/unit green (agent 1086); orchestrator: orgs + auth integration 77/77 on fresh dozor_t254x,y; check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

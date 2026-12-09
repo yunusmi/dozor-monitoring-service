@@ -11616,7 +11616,7 @@
         "apps/worker/src/notifier/oncall/planner.test.ts",
         "apps/worker/src/notifier/core/fanout.decision.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one definition of on shift across notifier, escalation and /me/shift",
         "a test with a departed member and a cover person",

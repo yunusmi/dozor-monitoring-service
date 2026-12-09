@@ -27,9 +27,14 @@ export function memberOf(ctx: RequestContext): Member {
   return ctx.member;
 }
 
-/** Every environment of the company now (the policy shows only this company). */
+/**
+ * Every live environment of the company now (the policy shows only this company). An archived one is left out in SQL (Q-65, T-238):
+ * a member PATCH or an invite that adds it to a scope is refused by core as an unknown environment (400 validation_failed on
+ * body.env_scope) before the database trigger (check_env_refs, 23503) would refuse the write. An id the member already has stays
+ * allowed (core `unknownEnvs` checks the added ones only, as the trigger does), so a restore brings it back.
+ */
 export async function companyEnvIds(scope: ModelScope): Promise<string[]> {
-  const rows = await scope.models.Environment.findAll({ attributes: ['id'], order: [['id', 'ASC']], transaction: scope.transaction });
+  const rows = await scope.models.Environment.findAll({ attributes: ['id'], where: { archivedAt: null }, order: [['id', 'ASC']], transaction: scope.transaction });
   return rows.map((row) => row.id);
 }
 

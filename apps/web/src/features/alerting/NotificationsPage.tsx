@@ -8,7 +8,8 @@ import { Input } from '@dozor/ui/input';
 import { Tag } from '@dozor/ui/tag';
 import { Toggle } from '@dozor/ui/toggle';
 import { backoffMs, DIGEST_SECTIONS, NOTIFY_EVENTS, SPEC_OUTBOX_POLICY, validateDigestSettings } from '@dozor/core/notify';
-import { BellRinging } from '@phosphor-icons/react/dist/ssr/BellRinging';
+import { BellSimpleSlash } from '@phosphor-icons/react/dist/ssr/BellSimpleSlash';
+import { ChatText } from '@phosphor-icons/react/dist/ssr/ChatText';
 import { DeviceMobile } from '@phosphor-icons/react/dist/ssr/DeviceMobile';
 import { EnvelopeSimple } from '@phosphor-icons/react/dist/ssr/EnvelopeSimple';
 import { PaperPlaneTilt } from '@phosphor-icons/react/dist/ssr/PaperPlaneTilt';
@@ -20,6 +21,7 @@ import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
 import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { WebhooksLogo } from '@phosphor-icons/react/dist/ssr/WebhooksLogo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ApiError, isAbort, queryKey, useLeaveGuard, useSession } from '../../app/public';
 import { ChannelDialog, type ChannelDialogMode } from './ChannelDialog';
@@ -143,11 +145,13 @@ function ChannelsCard({ source, canEdit, channels, stats, testAll, notice, setNo
   return (
     <Card kicker={t('kChannels')} className="al-card">
       {channels.length === 0 ? (
+        // X7: nowhere to send alerts, and the one next step (adding a channel) for who may take it
         <EmptyState
-          icon={<BellRinging size={30} />}
+          icon={<BellSimpleSlash size={30} />}
+          titleLevel={2}
           title={t('noChannelsTitle')}
           description={t('noChannelsText')}
-          {...(canEdit ? { action: <Button variant="primary" icon={<Plus size={16} />} onClick={onAdd}>{t('addChannelLabel')}</Button> } : {})}
+          {...(canEdit ? { action: <Button variant="secondary" onClick={onAdd}>{t('noChannelsCta')}</Button> } : {})}
         />
       ) : (
         <ul className="al-list" aria-label={t('kChannels')}>
@@ -496,14 +500,18 @@ export function NotificationsView({ source }: { source: AlertingSource }) {
   return (
     <div className="al-page">
       <PageHead title={t('notifTitle')} lead={t('notifLead')}>
-        {canEdit && channels.isSuccess && list.length > 0 && (
-          <span className="al-head-actions">
-            {list.some((c) => c.enabled) && (
-              <Button variant="ghost" icon={<PaperPlaneTilt size={16} />} aria-label={t('testAllLabel')} loading={testEvery.isPending} onClick={() => { setNotice(''); setTestAll(null); testEvery.mutate(); }}>{t('test')}</Button>
-            )}
-            <Button variant="primary" icon={<Plus size={16} />} aria-label={t('addChannelLabel')} onClick={add}>{t('addChannel')}</Button>
-          </span>
-        )}
+        <span className="al-head-actions">
+          {/* N5 has no entry of the settings menu (README: G1-G4 only): the templates of these messages are reached from here */}
+          <Link to="/settings/templates" className="dz-btn dz-btn-ghost"><ChatText size={16} aria-hidden="true" />{t('tplNav')}</Link>
+          {canEdit && channels.isSuccess && list.length > 0 && (
+            <>
+              {list.some((c) => c.enabled) && (
+                <Button variant="ghost" icon={<PaperPlaneTilt size={16} />} aria-label={t('testAllLabel')} loading={testEvery.isPending} onClick={() => { setNotice(''); setTestAll(null); testEvery.mutate(); }}>{t('test')}</Button>
+              )}
+              <Button variant="primary" icon={<Plus size={16} />} aria-label={t('addChannelLabel')} onClick={add}>{t('addChannel')}</Button>
+            </>
+          )}
+        </span>
       </PageHead>
       {!canEdit && <p className="al-quiet">{t('readOnlyNote')}</p>}
       {channels.isPending ? <Loading /> : channels.isError ? <LoadFailure error={channels.error} onRetry={() => { void channels.refetch(); }} /> : (

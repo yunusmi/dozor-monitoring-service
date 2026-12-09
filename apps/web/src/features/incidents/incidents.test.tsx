@@ -304,6 +304,83 @@ describe('I1: the list', () => {
     expect(await screen.findByRole('heading', { name: 'Открытых инцидентов нет' })).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
   });
+  describe('X7: nothing open', () => {
+    const DAY = 86_400_000;
+    const MIN = 60_000;
+    /** Only resolved incidents: the newest START is not the latest resolution (the list is sorted by start). */
+    function resolvedOnly(): IncidentDetailRecord[] {
+      const [a, b] = sampleIncidents(T0).filter((r) => r.status === 'resolved');
+      if (a === undefined || b === undefined) throw new Error('fixture');
+      return [
+        { ...a, started_at: new Date(T0 - 3 * DAY).toISOString(), resolved_at: new Date(T0 - 2 * DAY).toISOString() },
+        { ...b, started_at: new Date(T0 - 5 * DAY).toISOString(), resolved_at: new Date(T0 - 5 * DAY + 22 * MIN).toISOString() },
+      ];
+    }
+    const relRu = (days: number) => new Intl.RelativeTimeFormat('ru', { numeric: 'auto' }).format(-days, 'day');
+    const emptyOf = async (name: string) => {
+      const section = (await screen.findByRole('heading', { level: 2, name })).closest('section');
+      if (section === null) throw new Error('no empty state');
+      return section;
+    };
+
+    it('says "all works", when and how fast the last incident was resolved, and its one step opens the history', async () => {
+      const source = fakeOf({}, resolvedOnly());
+      await openList(source, VIEWER);
+      const empty = await emptyOf('Открытых инцидентов нет');
+      expect(empty.textContent).toContain('Всё работает.');
+      await waitFor(() => { expect(empty.textContent).toContain(`Последний инцидент закрыт ${relRu(2)} за 1 д 0 ч.`); });
+      // a resolved-view page was asked only because nothing was open
+      expect(source.calls.lists.some((r) => r.view === 'resolved')).toBe(true);
+      fireEvent.click(within(empty).getByRole('button', { name: 'История инцидентов' }));
+      expect(await screen.findByRole('table', { name: 'Инциденты' })).toBeTruthy();
+      expect(screen.getByRole('radio', { name: 'Решённые' })).toHaveProperty('checked', true);
+    });
+
+    it('the latest RESOLUTION wins over the latest start, and a broken or future time is not a candidate', async () => {
+      const rows = resolvedOnly();
+      const [a, b] = rows;
+      if (a === undefined || b === undefined) throw new Error('fixture');
+      // `a` started later (first in the list) but was resolved 2 days ago; `late` started earlier and was resolved yesterday after 3 days
+      const late = { ...b, started_at: new Date(T0 - 4 * DAY).toISOString(), resolved_at: new Date(T0 - DAY).toISOString() };
+      const broken = { ...a, id: uuid(501), number: 501, resolved_at: 'nonsense' };
+      const future = { ...a, id: uuid(502), number: 502, resolved_at: new Date(T0 + DAY).toISOString() };
+      await openList(fakeOf({}, [a, late, broken, future]));
+      const empty = await emptyOf('Открытых инцидентов нет');
+      await waitFor(() => { expect(empty.textContent).toContain(`Последний инцидент закрыт ${relRu(1)} за 3 д 0 ч.`); });
+    });
+
+    it('nothing resolved in the period: only "all works", no invented line', async () => {
+      const source = fakeOf({}, []);
+      await openList(source);
+      const empty = await emptyOf('Открытых инцидентов нет');
+      await waitFor(() => { expect(source.calls.lists.some((r) => r.view === 'resolved')).toBe(true); });
+      expect(empty.textContent).toContain('Всё работает.');
+      expect(empty.textContent).not.toContain('Последний инцидент');
+    });
+
+    it('a filter that hides everything is not X7 and asks nothing more', async () => {
+      const source = fakeOf({}, resolvedOnly());
+      await openList(source);
+      await emptyOf('Открытых инцидентов нет');
+      fireEvent.change(screen.getByRole('combobox', { name: 'Ведёт' }), { target: { value: 'me' } });
+      const before = source.calls.lists.filter((r) => r.view === 'resolved').length;
+      expect(await screen.findByText('Измените фильтры или период.')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'История инцидентов' })).toBeNull();
+      expect(source.calls.lists.filter((r) => r.view === 'resolved').length).toBe(before);
+    });
+
+    it('in English', async () => {
+      await openList(fakeOf({}, resolvedOnly()), { role: 'owner', locale: 'en' });
+      const empty = await emptyOf('No open incidents');
+      await waitFor(() => { expect(empty.textContent).toContain('The last incident was resolved 2 days ago in 1 d 0 h.'); });
+      expect(within(empty).getByRole('button', { name: 'Incident history' })).toBeTruthy();
+    });
+
+    it('the list links to the analytics (I2 is in this section of the mockups, not in the menu)', async () => {
+      await openList();
+      expect((await screen.findByRole('link', { name: 'Аналитика' })).getAttribute('href')).toBe('/analytics');
+    });
+  });
   it('403 is the forbidden screen and is not retried; a refusal offers a manual retry', async () => {
     const forbidden = fakeOf({ fail: () => new ApiError({ code: 'forbidden', status: 403, message: 'no' }) });
     await openList(forbidden);

@@ -1,5 +1,3 @@
-import { Devices } from '@phosphor-icons/react/dist/ssr/Devices';
-import { ShieldCheck } from '@phosphor-icons/react/dist/ssr/ShieldCheck';
 import { defineFeature } from '../../app/public';
 import { messages } from './messages';
 
@@ -80,10 +78,8 @@ export default defineFeature({
       component: () => import('./SessionsPage'),
     },
   ],
-  navigation: [
-    { id: 'auth.nav-security', section: 'settings', label: messages.ref('securityTitle'), icon: ShieldCheck, to: '/settings/security', order: 95 },
-    { id: 'auth.nav-sessions', section: 'settings', label: messages.ref('sessionsTitle'), icon: Devices, to: '/settings/sessions', order: 96 },
-  ],
+  // Not in the settings menu: the handoff menu has no entry for A3-A6 (X1 shows the sign-in method in the profile). Reached by the
+  // commands below and by the links between the two pages.
   commands: [
     {
       id: 'auth.open-security',

@@ -163,6 +163,50 @@ describe('announcements (live region) and the three states', () => {
   });
 });
 
+describe('X7: nothing found', () => {
+  const emptyOf = async (name: string) => {
+    const section = (await screen.findByRole('heading', { level: 2, name })).closest('section');
+    if (section === null) throw new Error('no empty state');
+    return section;
+  };
+
+  it('the title of the mockup and a true hint, with NO cross-environment "reset the filters" (a hit cannot carry its environment yet, Q-46)', async () => {
+    const source = createFakeSearchSource([]);
+    const { input } = await mountBox(OWNER, source);
+    type(input, 'billing');
+    const empty = await emptyOf('Ничего не нашлось');
+    expect(empty.textContent).toContain('Попробуйте другое название или проверьте окружение: поиск идёт только в выбранном.');
+    expect(within(empty).queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Сбросить фильтры' })).toBeNull();
+    // every request stays in the chosen environment
+    expect(source.calls.length).toBeGreaterThan(0);
+    expect(source.calls.every((c) => c.envId !== null)).toBe(true);
+  });
+
+  it('no X7 while searching, on a failure, or with results', async () => {
+    const { input } = await mountBox(OWNER, createFakeSearchSource(SAMPLE_HITS, { delayMs: 30 }));
+    type(input, 'zzz');
+    expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+    await emptyOf('Ничего не нашлось');
+    type(input, 'gateway');
+    await waitFor(() => { expect(live().textContent).toMatch(/Найдено/); });
+    expect(screen.queryByRole('heading', { level: 2, name: 'Ничего не нашлось' })).toBeNull();
+    cleanup();
+    const failing = await mountBox(OWNER, createFakeSearchSource([], { fail: () => new Error('down') }));
+    type(failing.input, 'zzz');
+    expect(await screen.findByText('Поиск не сработал')).toBeTruthy();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Ничего не нашлось' })).toBeNull();
+  });
+
+  it('in English', async () => {
+    const { input } = await mountBox({ role: 'owner', locale: 'en' }, createFakeSearchSource([]));
+    type(input, 'zzz');
+    const empty = await emptyOf('Nothing found');
+    expect(empty.textContent).toContain('Try another name, or check the environment: search covers the selected one only.');
+    expect(within(empty).queryByRole('button')).toBeNull();
+  });
+});
+
 describe('role-aware actions', () => {
   it('a viewer is offered no action that changes things; an engineer is', async () => {
     const viewer = await mountBox({ role: 'viewer' });

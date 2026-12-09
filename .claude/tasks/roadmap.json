@@ -8530,7 +8530,7 @@
     {
       "id": "T-238",
       "title": "Archived environments, rest (split from T-177): pipeline companyEnvIdsOf and app/access.ts, orgs/data.ts companyEnvIds (member PATCH and invite cannot name only an archived environment), checks and deploys access, the worker scheduler does not schedule and the engine does not open incidents in an archived environment, janitor wired into worker.ts",
-      "status": "CHANGES_REQUESTED",
+      "status": "CONFIGURED",
       "agent": "backend",
       "deps": [
         "T-177",
@@ -8580,7 +8580,11 @@
       ],
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T20:49:30.662Z",
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 agents 23503 mapping never matches (no savepoint); I2 scope janitor stop waits for a whole run (breaks the 25 s producer budget); I3 no test fails without the pipeline live filter; m4 oncall store reads archived environments"
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 agents 23503 mapping never matches (no savepoint); I2 scope janitor stop waits for a whole run (breaks the 25 s producer budget); I3 no test fails without the pipeline live filter; m4 oncall store reads archived environments",
+      "retries": 1,
+      "evidence": [
+        "review round 2 APPROVED (opus); api+worker lint/typecheck/unit green (agent: 1086, 1070); orchestrator on fresh slots: api integration agents/checks/oncall/orgs/services 173/173 (dozor_t238x,y), worker janitor/sweep/runner/scheduler 31/31 (t238w); check-diff OK 26 files"
+      ]
     },
     {
       "id": "T-239",
@@ -8760,7 +8764,7 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "O3 shows the http status and time",
         "discovery card fed by the API when an endpoint exists (backend task first)",
@@ -8770,8 +8774,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:53:18.763Z"
     },
     {
       "id": "T-245",
@@ -9068,9 +9072,10 @@
       "owns": [
         "apps/api/src/modules/orgs/accept.controller.ts",
         "apps/api/src/modules/orgs/accept.ts",
-        "apps/api/src/modules/orgs/accept.integration.ts"
+        "apps/api/src/modules/orgs/accept.integration.ts",
+        "apps/api/src/modules/orgs/orgs.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "consistent with T-030 verify-email precedence",
         "test",
@@ -9564,7 +9569,7 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/public/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "all additive",
         "reviewed endpoint-table rows",
@@ -9574,8 +9579,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:53:19.079Z"
     },
     {
       "id": "T-270",
@@ -9803,16 +9808,21 @@
         "T-202"
       ],
       "owns": [
-        "apps/worker/src/domains/**"
+        "apps/worker/src/domains/**",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/README.md",
+        "apps/worker/src/worker.stop.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "a verified domain whose proof disappeared for a grace period is released",
         "the new owner can verify",
         "integration test"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 file rows of a lost host never released (every non-response is unreachable); I2 page claims with no confirmed row (API revoke/delete) never released",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
@@ -9950,7 +9960,7 @@
         "apps/api/src/modules/auth/sessions.ts",
         "apps/api/src/modules/auth/security.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "the loser ends the session through the connection the request already holds (no second acquire while one is held)",
         "the 2-racer 30 s stall traced with pg_locks/pg_stat_activity and explained",
@@ -9958,7 +9968,9 @@
         "optional: Retry-After on 503 unavailable and lock timeouts mapped to 503 consistently",
         "from the T-231 review: the pool-1 test drops (or marks as a pin) its retry-after null assertion, and closes the tight pool even when startAuthApi throws"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus); api lint/typecheck/unit green (agent 1071); orchestrator: auth integration (security + auth) 38/38 on fresh dozor_t282x,y; check-diff OK 4 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -11969,7 +11981,7 @@
         "apps/web/src/features/oncall/messages.ts",
         "apps/web/src/features/oncall/oncall.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "menu sections, order and entries match the handoff",
         "X7 empty states per the mockup",
@@ -11977,7 +11989,9 @@
         "tests",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 APPROVED (opus, after confirm of 40dc69d3); web lint+typecheck green; full web 2168/2168; check-diff OK 37 files"
+      ],
       "review": "round 2 confirm (opus): APPROVED - the three search tests restored (40dc69d3); minors in MINORS",
       "blockers": [],
       "retries": 2,
@@ -12234,7 +12248,7 @@
         "apps/agent/src/results/map.test.ts",
         "apps/web/src/features/services/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "alt_names stored bounded (MAX_CERT_SAN) by worker and agent",
         "the API serves san with no API change",
@@ -12245,8 +12259,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:35:03.175Z"
     }
   ]
 }

@@ -19,6 +19,9 @@ const h = vi.hoisted(() => {
     scopeLatch: null as Promise<void> | null,
     scopeAborted: false,
     scopeFail: null as Error | null,
+    /** The domain re-verification (T-277): its options and the settings of its probe. */
+    reverifyOptions: [] as unknown[],
+    probeSettings: [] as unknown[],
   };
   const producer = (name: string) =>
     class {
@@ -87,6 +90,23 @@ vi.mock('./janitor/scopes.ts', () => ({
     }
   },
 }));
+vi.mock('./domains/sweep.ts', () => {
+  const Base = h.producer('reverify');
+  return {
+    ReverifySweep: class extends Base {
+      constructor(options: unknown) {
+        super();
+        h.state.reverifyOptions.push(options);
+      }
+    },
+  };
+});
+vi.mock('./domains/probe.ts', () => ({
+  productionProofProbe: (settings: unknown) => {
+    h.state.probeSettings.push(settings);
+    return { look: () => Promise.resolve('unreachable') };
+  },
+}));
 vi.mock('./notifier/email/email.ts', () => ({ EmailSender: class {} }));
 vi.mock('./notifier/core/index.ts', () => ({
   startNotifier: () => ({
@@ -127,6 +147,7 @@ const config = {
   prefetch: 4,
   notifier: { email: { mailer: {}, messageIdDomain: 'notify.example' }, webhook: null, push: { apns: null, fcm: null } },
   janitor: { heartbeatRunsRetentionMs: 30 * 86_400_000, companiesPerTick: 250 },
+  domainReverify: { intervalMs: 6 * 3_600_000, graceMs: 72 * 3_600_000, denyCidrs: ['203.0.113.0/24'] },
 } as unknown as WorkerConfig;
 
 function logger(): Logger & { readonly errors: string[] } {
@@ -161,9 +182,11 @@ beforeEach(() => {
   h.state.scopeLatch = null;
   h.state.scopeAborted = false;
   h.state.scopeFail = null;
+  h.state.reverifyOptions.length = 0;
+  h.state.probeSettings.length = 0;
 });
 
-const PRODUCERS = ['scheduler.stop', 'sweeper.stop', 'heartbeat.stop', 'agentSweep.stop', 'escalation.stop', 'swapExpiry.stop', 'janitor.stop', 'relay.stop'];
+const PRODUCERS = ['scheduler.stop', 'sweeper.stop', 'heartbeat.stop', 'agentSweep.stop', 'escalation.stop', 'swapExpiry.stop', 'janitor.stop', 'reverify.stop', 'relay.stop'];
 
 describe('worker close(): producers', () => {
   it('a producer whose stop() hangs does not delay the stop calls of the others; consumers wait for it', async () => {
@@ -394,5 +417,55 @@ describe('ScopeJanitorTimer', () => {
       expect(() => new ScopeJanitorTimer({ run: () => Promise.resolve() }, logger(), tick)).toThrow(RangeError);
     }
     expect(SCOPE_JANITOR_TICK_MS).toBe(60_000);
+  });
+});
+
+describe('the domain re-verification (T-277)', () => {
+  it('runs with the scheduler with the interval, the grace and the deny list of the configuration', async () => {
+    const worker = await startWorker(config, deps(logger()));
+    expect(worker.domainReverify).not.toBeNull();
+    expect(h.state.reverifyOptions).toHaveLength(1);
+    expect(h.state.reverifyOptions[0]).toMatchObject({ params: { intervalMs: 6 * 3_600_000, graceMs: 72 * 3_600_000 } });
+    expect(h.state.probeSettings).toEqual([{ denyCidrs: ['203.0.113.0/24'] }]);
+    await worker.close(10);
+    expect(h.state.calls).toContain('reverify.stop');
+  });
+
+  it('none without its configuration (WORKER_SCHEDULER=off, or a configuration built before T-277) or without the scheduler', async () => {
+    for (const variant of [{ ...config, domainReverify: null }, { ...config, domainReverify: undefined }, { ...config, scheduler: false }]) {
+      h.state.calls.length = 0;
+      const worker = await startWorker(variant as WorkerConfig, deps(logger()));
+      expect(worker.domainReverify).toBeNull();
+      await worker.close(10);
+      expect(h.state.calls).not.toContain('reverify.stop');
+    }
+    expect(h.state.reverifyOptions).toEqual([]);
+  });
+
+  it('close() stops it with the other producers and waits for its stop before the consumers, the databases and the broker', async () => {
+    let release = (): void => undefined;
+    h.state.hangs = 'reverify';
+    h.state.latch = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const worker = await startWorker(config, deps(logger()));
+    const closing = worker.close(10);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect([...h.state.calls].sort()).toEqual([...PRODUCERS].sort());
+    expect(h.state.calls).not.toContain('consumer.stop');
+    release();
+    await closing;
+    expect(h.state.calls.indexOf('reverify.stop')).toBeLessThan(h.state.calls.indexOf('consumer.stop'));
+    expect(h.state.calls.at(-1)).toBe('app.close');
+  });
+
+  it('a stop that fails is logged under its own event; the rest still closes', async () => {
+    h.state.hasStopFail.add('reverify');
+    h.state.stopFails['reverify'] = new Error('reverify down');
+    const log = logger();
+    const worker = await startWorker(config, deps(log));
+    await expect(worker.close(10)).rejects.toThrow('reverify down');
+    expect(log.errors).toEqual(['worker.domain_reverify_stop_failed']);
+    expect(h.state.calls).toEqual(expect.arrayContaining(['consumer.stop', 'broker.close', 'app.close']));
   });
 });

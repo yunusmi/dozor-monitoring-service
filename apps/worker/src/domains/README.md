@@ -23,9 +23,11 @@ that revokes; re-judging existing checks is T-213.
 Open questions: the two values of `params.ts`; Q-24: a file-confirmed host that now resolves only to denied addresses (private, or
 Dozor's own, e.g. a CNAME to the Dozor pages host) stays `unreachable` and is never released; the audit source of worker jobs.
 
-Wiring (not in this directory): `apps/worker/src/worker.ts` starts `new ReverifySweep({ system, app, logger, probe:
-productionProofProbe({ denyCidrs }) })` with the scheduler (`WORKER_SCHEDULER=on`) and stops it with the other producers;
-`apps/worker/src/config.ts` may read the two parameters and the deny list.
+Wiring: `apps/worker/src/worker.ts` starts `ReverifySweep` with `productionProofProbe({ denyCidrs })` on the scheduler instance
+(`config.domainReverify`, read by `config.ts` from `DOMAIN_REVERIFY_INTERVAL_HOURS`, `DOMAIN_REVERIFY_GRACE_HOURS`,
+`DOMAIN_REVERIFY_DENY_CIDRS`; see apps/worker/README.md) and stops it with the other producers. The stop aborts the tick in flight: every
+scope gets the sweep's signal (the statement is cancelled) and so does the look-up. The first tick comes `firstTickMs` (default a tick)
+after the start.
 
 Tests: `decide.test.ts`, `probe.test.ts` (fake DNS and dialer, no network), `sweep.test.ts` (start and stop),
 `reverify.integration.ts` (slot database, only its own companies).

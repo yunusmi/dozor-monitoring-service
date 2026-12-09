@@ -1,5 +1,5 @@
 import type { AppDatabase, SystemDatabase } from '@dozor/database/client';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { silentLogger } from '../logger.ts';
 import { ReverifySweep, type ReverifySweepOptions } from './sweep.ts';
 
@@ -8,7 +8,7 @@ const system = { system: () => Promise.reject(new Error('not in this test')) } a
 const app = { tenant: () => Promise.reject(new Error('not in this test')) } as unknown as AppDatabase<unknown>;
 const probe = { look: () => Promise.resolve('unreachable' as const) };
 
-const sweepWith = (overrides: Partial<ReverifySweepOptions>): ReverifySweep => new ReverifySweep({ system, app, logger: silentLogger, probe, ...overrides });
+const sweepWith = (overrides: Partial<ReverifySweepOptions>): ReverifySweep => new ReverifySweep({ system, app, logger: silentLogger, probe, firstTickMs: 0, ...overrides });
 
 const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
@@ -98,9 +98,34 @@ describe('ReverifySweep start and stop', () => {
   });
 
   it('refuses bounds that are not positive integers', () => {
+    expect(() => sweepWith({ firstTickMs: -1 })).toThrow(RangeError);
     for (const key of ['tickMs', 'companiesPerTick', 'looksPerTick', 'looksPerCompany', 'scopeTimeoutMs'] as const) {
       for (const value of [0, -1, 1.5, Number.NaN]) expect(() => sweepWith({ [key]: value })).toThrow(RangeError);
     }
     expect(() => sweepWith({ params: { intervalMs: 1, graceMs: 0 } })).toThrow(RangeError);
+  });
+});
+
+describe('ReverifySweep first tick', () => {
+  it('by default the first tick comes one tick after the start, and a stop before it means no tick at all', async () => {
+    vi.useFakeTimers();
+    try {
+      let ticks = 0;
+      const companies = (): Promise<readonly string[]> => Promise.resolve((ticks += 1, []));
+      const s = new ReverifySweep({ system, app, logger: silentLogger, probe, tickMs: 1_000, companies });
+      s.start();
+      await vi.advanceTimersByTimeAsync(999);
+      expect(ticks).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(ticks).toBe(1);
+      await s.stop();
+      const early = new ReverifySweep({ system, app, logger: silentLogger, probe, tickMs: 1_000, companies });
+      early.start();
+      await early.stop();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(ticks).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

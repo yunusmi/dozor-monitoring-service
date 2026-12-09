@@ -98,8 +98,13 @@ export interface ReverifySweepOptions {
   readonly params?: ReverifyParams;
   /** Milliseconds since the epoch; default Date.now (the API stamps its looks with the time of its process as well). */
   readonly clock?: () => number;
-  /** Default 60 s. */
+  /** Pause after a tick. Default 60 s. */
   readonly tickMs?: number;
+  /**
+   * The first tick after a start; default `tickMs`. Nothing here is urgent: a deploy that restarts every worker does not send a burst
+   * of look-ups at once, and a short-lived process (a test of the worker's wiring) looks at no domain. 0: at once.
+   */
+  readonly firstTickMs?: number;
   /** Companies read per tick (one short transaction each). Default 100. */
   readonly companiesPerTick?: number;
   /** Looks per tick, one after another. Default 20. */
@@ -156,6 +161,7 @@ export class ReverifySweep {
   readonly #params: ReverifyParams;
   readonly #clock: () => number;
   readonly #tickMs: number;
+  readonly #firstTickMs: number;
   readonly #companies: number;
   readonly #looks: number;
   readonly #perCompany: number;
@@ -173,6 +179,9 @@ export class ReverifySweep {
     this.#params = validParams(options.params ?? INTERIM_REVERIFY_PARAMS);
     this.#clock = options.clock ?? Date.now;
     this.#tickMs = positive('tickMs', options.tickMs ?? 60_000);
+    const first = options.firstTickMs ?? this.#tickMs;
+    if (!Number.isSafeInteger(first) || first < 0) throw new RangeError('domain reverify: firstTickMs must be a non-negative integer');
+    this.#firstTickMs = first;
     this.#companies = positive('companiesPerTick', options.companiesPerTick ?? 100);
     this.#looks = positive('looksPerTick', options.looksPerTick ?? 20);
     this.#perCompany = positive('looksPerCompany', options.looksPerCompany ?? 5);
@@ -211,7 +220,8 @@ export class ReverifySweep {
     const begin = (): void => {
       if (!live()) return;
       this.#abort = new AbortController();
-      loop();
+      if (this.#firstTickMs === 0) loop();
+      else this.#timer = setTimeout(loop, this.#firstTickMs);
     };
     const previous = this.#running;
     if (previous === null) begin();

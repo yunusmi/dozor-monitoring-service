@@ -12,7 +12,7 @@ import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { apiModule as secretsModule } from '../secrets/module.ts';
-import type { ChannelTester, TestRequest } from './channel-test.ts';
+import { type ChannelTester, TEST_ERRORS, type TestRequest } from './channel-test.ts';
 import { alertingModule } from './module.ts';
 import { webhookChannelsSigningWith } from './store.ts';
 import { webhookAllowed } from '../telegram/secret.ts';
@@ -240,6 +240,12 @@ describe('channels', () => {
     const shared = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Shared', config: { chat_id: '-100300' } } });
     expect(shared.status).toBe(201);
     expect(registered).toHaveLength(2);
+    // Q-114 interim (T-311): a test of a shared-bot channel sends nothing anywhere
+    tests.length = 0;
+    const sharedTest = await call(`/api/v1/channels/${shared.body['id'] as string}/test`, owner, { method: 'POST' });
+    expect(sharedTest.body).toEqual({ ok: false, error: TEST_ERRORS.sharedBot });
+    expect(tests).toEqual([]);
+    expect(registered).toHaveLength(2);
     const lines = logs.join('\n');
     expect(lines).not.toContain(BOT_TOKEN);
     expect(lines).not.toContain(String(secretToken));
@@ -326,5 +332,23 @@ describe('personal notification rules', () => {
     const cleared = await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [] } });
     expect(cleared.body).toEqual({ rules: [] });
     expect(await audits('user_rules')).toBe(2);
+  });
+
+  it('a member limited to some environments keeps personal rules too (T-311), and reads only their own', async () => {
+    const put = await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [rule(30)] } });
+    expect(put.status).toBe(200);
+    const empty = await call('/api/v1/me/notification-rules', limited);
+    expect(empty).toEqual({ status: 200, body: { rules: [] } });
+    const mine = await call('/api/v1/me/notification-rules', limited, { method: 'PUT', body: { rules: [rule(120, 'warning')] } });
+    expect(mine).toEqual({ status: 200, body: { rules: [rule(120, 'warning')] } });
+    expect((await call('/api/v1/me/notification-rules', limited)).body).toEqual({ rules: [rule(120, 'warning')] });
+    // the rules of the viewer are untouched and never shown to the limited member
+    expect((await call('/api/v1/me/notification-rules', viewer)).body).toEqual({ rules: [rule(30)] });
+    const rows = await db.tenant(a.orgId, (s) => s.query('SELECT user_id FROM user_rules WHERE user_id = $1', [limited.userId]));
+    expect(rows).toHaveLength(1);
+    const audit = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { objectType: 'user_rules', objectId: limited.userId }, transaction }));
+    expect(audit).toBe(1);
+    // company-wide reading is still closed to them
+    expect(errorOf(await call('/api/v1/routes', limited))['code']).toBe('env_scope_denied');
   });
 });

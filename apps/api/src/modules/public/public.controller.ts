@@ -12,7 +12,7 @@ import type { PublicSet } from './descriptors.ts';
 import { type DomainCache, normaliseHost } from './domains.ts';
 import { buildComponents, buildIncidents, buildStatus, PUBLIC_FEED, type PublicFeed } from './feed.ts';
 import { readLink, signLink } from './links.ts';
-import type { SubscriptionMailer } from './mail.ts';
+import type { AnySubscriptionMail, SubscriptionMailer } from './mail.ts';
 import { type PageReader, pageNotFound, type SnapshotCache } from './pages.ts';
 import { renderBadge } from './render.ts';
 import { dateOrNull, object, type Row, str } from './rows.ts';
@@ -109,7 +109,7 @@ export function publicController(set: PublicSet): Type<unknown> {
       const wanted = [...new Set(body.component_ids.map((id) => id.toLowerCase()))];
       const scopes = ctx.scopes;
       if (scopes === null) throw new FoundationError('a public route has request scopes');
-      const pending = await scopes.tenant(page.orgId, {}, async (tenant) => {
+      const subscriber = await scopes.tenant(page.orgId, {}, async (tenant): Promise<{ readonly id: string; readonly mail: 'confirm' | 'manage' }> => {
         const { models, transaction, orgId } = tenant;
         const known = await tenant.query('SELECT id FROM status_components WHERE org_id = $1 AND page_id = $2', [orgId, page.id]);
         const ids = new Set(known.map((c) => str(c, 'id')));
@@ -127,23 +127,27 @@ export function publicController(set: PublicSet): Type<unknown> {
         );
         if (row === undefined) throw new FoundationError('a subscriber written in this transaction is missing');
         const id = str(row, 'id');
-        // Confirmed and not stopped: nothing changes and nothing is sent (the answer is the same, nobody learns who subscribed).
-        if (dateOrNull(row, 'confirmed_at') !== null && dateOrNull(row, 'unsubscribed_at') === null) return null;
+        // Confirmed and not stopped (T-271): nothing changes (an unconfirmed request never changes a confirmed choice), the address gets
+        // the manage mail (its unsubscribe link). The answer and the number of mails are the same as for a new address, so nobody learns
+        // from the API whether an address is subscribed.
+        if (dateOrNull(row, 'confirmed_at') !== null && dateOrNull(row, 'unsubscribed_at') === null) return { id, mail: 'manage' };
         // Pending: the newest choice of components wins. Stopped: unconfirmed again until the new link is opened.
         await tenant.query(
           `UPDATE subscribers SET component_ids = $3::uuid[], confirmed_at = CASE WHEN unsubscribed_at IS NULL THEN confirmed_at ELSE NULL END
             WHERE org_id = $1 AND id = $2`,
           [orgId, id, wanted],
         );
-        return id;
+        return { id, mail: 'confirm' };
       });
-      if (pending !== null) {
-        const issuedAt = Math.floor(ctx.now.getTime() / 1000);
-        const link = (purpose: 'confirm' | 'unsubscribe'): string =>
-          `${publicUrl}/${encodeURIComponent(ctx.params.page)}/subscription?${purpose}=${signLink(linkKeys, { purpose, pageId: page.id, subscriberId: pending, issuedAt })}`;
-        const mail = { to: email, pageName: page.name, confirmUrl: link('confirm'), unsubscribeUrl: link('unsubscribe') };
-        ctx.afterCommit(() => this.mailer.send(mail));
-      }
+      const issuedAt = Math.floor(ctx.now.getTime() / 1000);
+      const pageUrl = `${publicUrl}/${encodeURIComponent(ctx.params.page)}`;
+      const link = (purpose: 'confirm' | 'unsubscribe'): string =>
+        `${pageUrl}/subscription?${purpose}=${signLink(linkKeys, { purpose, pageId: page.id, subscriberId: subscriber.id, issuedAt })}`;
+      const mail: AnySubscriptionMail =
+        subscriber.mail === 'manage'
+          ? { kind: 'manage', to: email, pageName: page.name, pageUrl, unsubscribeUrl: link('unsubscribe') }
+          : { kind: 'confirm', to: email, pageName: page.name, confirmUrl: link('confirm'), unsubscribeUrl: link('unsubscribe') };
+      ctx.afterCommit(() => this.mailer.send(mail));
       return { accepted: true };
     }
 

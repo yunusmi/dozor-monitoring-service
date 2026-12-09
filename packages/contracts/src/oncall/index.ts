@@ -92,6 +92,15 @@ export const SwapRequest = z.object({
 
 const IdParams = z.strictObject({ id: Uuid });
 
+/**
+ * "Am I on call now" of the person of the request in this company (T-311, web T-066 and the desktop alerts of the shell): on call in a
+ * layer (primary or reserve) of any schedule of the company right now, overrides applied, as the notifier's only_on_shift reads it
+ * (except members who left the company: here they count as on vacation, the notifier does not yet, T-335).
+ * `until`: the end of the continuous stretch of on-call time that holds now, over every schedule and layer; null when the person is
+ * not on call, or when the stretch reaches past the horizon the server looks at (the client asks again, it polls).
+ */
+export const MeShift = z.object({ on_shift: z.boolean(), until: Timestamp.nullable() });
+
 /** Schedules */
 export const schedulesList = defineEndpoint({ ...NONE, id: 'schedules.list', action: 'schedules.view', method: 'GET', path: '/api/v1/schedules', auth: USER, response: list(Schedule, 200), summary: 'Schedules' });
 
@@ -110,4 +119,10 @@ export const schedulesSwapRequestsCreate = defineEndpoint({ ...NONE, id: 'schedu
 /** Accept a swap request */
 export const swapRequestsAccept = defineEndpoint({ ...NONE, id: 'swapRequests.accept', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/swap-requests/{id}/accept', auth: USER, params: IdParams, response: SwapRequest, status: 200, summary: 'Accept a swap request' });
 
-export const endpoints = [schedulesList, schedulesCreate, schedulesTimeline, schedulesOverridesCreate, schedulesSwapRequestsCreate, swapRequestsAccept] as const;
+/**
+ * Whether the person of the request is on call now (MeShift). Schedules are company-wide objects every member may view (Q-51 (3)),
+ * also one limited to some environments: `schedules.view`, reach `shown`. Only the caller's own state is answered, never who else is.
+ */
+export const meShift = defineEndpoint({ ...NONE, id: 'me.shift', action: 'schedules.view', method: 'GET', path: '/api/v1/me/shift', auth: USER, response: MeShift, summary: 'Whether I am on call now' });
+
+export const endpoints = [schedulesList, schedulesCreate, schedulesTimeline, schedulesOverridesCreate, schedulesSwapRequestsCreate, swapRequestsAccept, meShift] as const;

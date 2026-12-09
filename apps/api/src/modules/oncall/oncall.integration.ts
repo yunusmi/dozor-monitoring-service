@@ -634,3 +634,39 @@ describe('races, refusals and limits', () => {
     expect(steps[0]?.warnings.filter((w) => w['code'] === 'overrides_truncated')).toHaveLength(1);
   });
 });
+
+describe('GET /me/shift (T-311)', () => {
+  it('the caller alone: on call by the rotation, replaced by an override, a limited member covering; other companies see nothing', async () => {
+    const cOwner = await createPerson(db);
+    const c = await createCompany(db, cOwner);
+    const [p1, p2, lim] = await Promise.all([createPerson(db), createPerson(db), createPerson(db)]);
+    await addMember(db, c, p1, 'engineer');
+    await addMember(db, c, p2, 'viewer');
+    await addMember(db, c, lim, 'viewer', [c.envId]);
+    const shift = async (who: Person, org = c.orgId): Promise<{ status: number; body: unknown }> => call('/api/v1/me/shift', who, { org });
+    // no schedule yet: nobody is on call
+    expect(await shift(p1)).toEqual({ status: 200, body: { on_shift: false, until: null } });
+    const now = Date.now();
+    const day = Math.floor(now / DAY);
+    const lastMonday = (day - ((day - 4 + 7) % 7)) * DAY; // 1970-01-01 was a Thursday
+    const created = await call('/api/v1/schedules', cOwner, { method: 'POST', org: c.orgId, body: scheduleBody([p1.userId], { anchor_date: iso(lastMonday).slice(0, 10) }) });
+    expect(created.status).toBe(201);
+    // one person in the rotation: one stretch past the horizon, its end unknown
+    expect(await shift(p1)).toEqual({ status: 200, body: { on_shift: true, until: null } });
+    expect((await shift(p2)).body).toEqual({ on_shift: false, until: null });
+    // a limited member may ask (schedules are company-wide objects it may view, Q-51), and is off call
+    expect(await shift(lim)).toEqual({ status: 200, body: { on_shift: false, until: null } });
+    const ends = Math.ceil((now + 2 * 3_600_000) / 1000) * 1000;
+    const override = await call(`/api/v1/schedules/${(created.body as { id: string }).id}/overrides`, cOwner, {
+      method: 'POST',
+      org: c.orgId,
+      body: { user_id: lim.userId, starts_at: iso(now - 3_600_000), ends_at: iso(ends) },
+    });
+    expect(override.status).toBe(201);
+    expect(await shift(lim)).toEqual({ status: 200, body: { on_shift: true, until: iso(ends) } });
+    expect((await shift(p1)).body).toEqual({ on_shift: false, until: null });
+    // a person of another company is no member of this one
+    expect((await shift(bOwner)).status).toBe(404);
+    expect((await shift(bOwner, b.orgId)).body).toEqual({ on_shift: false, until: null });
+  });
+});

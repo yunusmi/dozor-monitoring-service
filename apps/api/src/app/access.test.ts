@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 // Test support of the contracts package: every REST endpoint in one list (production code has no shared registry).
 import { endpoints as allEndpoints } from '../../../../packages/contracts/src/all-endpoints.ts';
-import { bodyKeys, checkAuthRoles, checkFieldRoles, checkMember, checkRouteAccess, enforceFieldRoles, roleOfAction } from './access.ts';
+import { bodyKeys, checkAuthRoles, checkFieldRoles, checkMember, checkRouteAccess, enforceFieldRoles, needsCompanyEnvs, roleOfAction } from './access.ts';
 import { ApiError } from './errors.ts';
 
 const body = z.strictObject({ name: z.string(), custom_domain: z.string().nullable().optional() });
@@ -153,5 +153,54 @@ describe('member against action', () => {
     expect(codeOf(() => checkMember({ role: 'admin', envScope: [] }, 'secrets.manage'))).toBe('env_scope_denied');
     // The role comes first: a viewer limited to environments is `forbidden`, not `env_scope_denied`.
     expect(codeOf(() => checkMember({ role: 'viewer', envScope: ['e1'] }, 'services.manage'))).toBe('forbidden');
+  });
+
+  describe('archived environments grant nothing (Q-65, T-238): companyEnvIds are the live environments of the company', () => {
+    const codeOf = (fn: () => void): string => {
+      try {
+        fn();
+      } catch (error) {
+        return error instanceof ApiError ? error.code : 'other';
+      }
+      return 'none';
+    };
+    // e1 archived: the pipeline (companyEnvIdsOf) reads e2 and e3 only.
+    const live = ['e2', 'e3'];
+
+    it('the pipeline reads the live environments for every limited member of an environment, shown or objects action', () => {
+      for (const action of ['services.manage', 'incidents.ack', 'deploys.mark', 'checks.test', 'services.view', 'slo.view'] as const) {
+        expect(needsCompanyEnvs({ role: 'engineer', envScope: ['e1'] }, action)).toBe(true);
+      }
+      // Nothing to read: a member of every environment, a company-wide or self action, a route without an action.
+      expect(needsCompanyEnvs({ role: 'engineer', envScope: null }, 'services.manage')).toBe(false);
+      expect(needsCompanyEnvs({ role: 'admin', envScope: ['e1'] }, 'secrets.manage')).toBe(false);
+      expect(needsCompanyEnvs({ role: 'viewer', envScope: ['e1'] }, 'org.leave')).toBe(false);
+      expect(needsCompanyEnvs({ role: 'viewer', envScope: ['e1'] }, null)).toBe(false);
+    });
+
+    it('a member limited to archived environments only is refused every environment action, never widened', () => {
+      expect(codeOf(() => checkMember({ role: 'engineer', envScope: ['e1'] }, 'services.manage', live))).toBe('env_scope_denied');
+      expect(codeOf(() => checkMember({ role: 'engineer', envScope: ['e1'] }, 'deploys.mark', live))).toBe('env_scope_denied');
+      // And every viewing route (core with the live environments).
+      expect(codeOf(() => checkMember({ role: 'viewer', envScope: ['e1'] }, 'services.view', live))).toBe('env_scope_denied');
+      // An archived environment next to a live one: the live one carries the action.
+      expect(codeOf(() => checkMember({ role: 'engineer', envScope: ['e1', 'e2'] }, 'services.manage', live))).toBe('none');
+      expect(codeOf(() => checkMember({ role: 'viewer', envScope: ['e1', 'e2'] }, 'services.view', live))).toBe('none');
+      // A company with no live environment at all: nobody limited passes.
+      expect(codeOf(() => checkMember({ role: 'engineer', envScope: ['e1', 'e2'] }, 'services.manage', []))).toBe('env_scope_denied');
+      // A member of every environment is not limited by archives here (the handler filters the objects).
+      expect(codeOf(() => checkMember({ role: 'engineer', envScope: null }, 'services.manage', []))).toBe('none');
+    });
+
+    it('a malformed scope with the live environments still fails closed', () => {
+      const sparse: string[] = [];
+      sparse[1] = 'e2';
+      expect(codeOf(() => checkMember({ role: 'engineer', envScope: sparse }, 'services.manage', live))).toBe('env_scope_denied');
+      expect(codeOf(() => checkMember({ role: 'engineer', envScope: ['e2', ''] }, 'services.manage', live))).toBe('env_scope_denied');
+      const notAList: unknown = 'e2';
+      expect(codeOf(() => checkMember({ role: 'engineer', envScope: notAList as readonly string[] }, 'services.manage', live))).toBe('env_scope_denied');
+      // A limited owner stays refused.
+      expect(codeOf(() => checkMember({ role: 'owner', envScope: ['e2'] }, 'services.manage', live))).toBe('env_scope_denied');
+    });
   });
 });

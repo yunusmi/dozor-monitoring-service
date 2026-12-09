@@ -5,6 +5,8 @@
 //
 // The relay publishes to the default exchange: a publish can never close the publisher channel with an unknown exchange, even right
 // after a reconnect before the queue is declared again (an unroutable message is dropped, the claim brings it back).
+// The queue is declared with the broker's topology (amqp/topology.ts assertTopology), before the broker counts as connected, and again by
+// the delivery consumer: the relay's first claims after a start or a reconnect are never dropped for want of the queue (T-354).
 // Queue arguments are fixed: a queue declared again with other arguments closes the channel, so a change needs a new queue name.
 import type { Channel } from 'amqplib';
 import { z } from 'zod';

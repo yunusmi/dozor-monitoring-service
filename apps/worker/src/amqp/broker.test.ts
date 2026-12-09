@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { ChannelModel } from 'amqplib';
 import { describe, expect, it, vi } from 'vitest';
 import { silentLogger } from '../logger.ts';
+import { DELIVER_QUEUE } from '../notifier/core/topology.ts';
 import { Broker, type BrokerOptions, BrokerUnavailableError, CONNECT_TIMEOUT_MS, withHeartbeat } from './broker.ts';
 
 type Confirm = (error: Error | null) => void;
@@ -16,7 +17,10 @@ function fakeChannel(model: FakeModel) {
     refuse: false,
     unconfirmed: [] as Confirm[],
     assertExchange: () => Promise.resolve({}),
-    assertQueue: () => Promise.resolve({}),
+    assertQueue: (queue: string) => {
+      model.declared.push({ queue, connected: model.probe() });
+      return Promise.resolve({});
+    },
     bindQueue: () => Promise.resolve({}),
     publish: (
       _exchange: string,
@@ -59,6 +63,9 @@ function fakeChannel(model: FakeModel) {
 /** A connection whose first channel is the publisher; every further one (isolated channels) is kept in `channels`. */
 class FakeModel extends EventEmitter {
   readonly published: string[] = [];
+  /** Every queue declared on a channel of this connection, and whether the broker counted as connected at that moment (`probe`). */
+  readonly declared: { queue: string; connected: boolean }[] = [];
+  probe: () => boolean = () => false;
   nack = false;
   readonly channels: ReturnType<typeof fakeChannel>[] = [];
   get channel(): ReturnType<typeof fakeChannel> {
@@ -91,6 +98,7 @@ function setup(failures = 0, isolated?: BrokerOptions['isolated']) {
       return Promise.reject(new Error('ECONNREFUSED'));
     }
     const model = new FakeModel();
+    model.probe = () => broker.connected;
     models.push(model);
     return Promise.resolve(model as unknown as ChannelModel);
   });
@@ -134,6 +142,27 @@ describe('Broker', () => {
     expect(ran).toHaveBeenCalledTimes(2);
     await broker.publish([message]);
     expect(models[1]?.published).toEqual(['fra']);
+    await broker.close();
+  });
+
+  it('declares the notifier queue before it counts as connected, on every connect (T-354)', async () => {
+    const { broker, models } = setup();
+    // what a setup (the delivery consumer) finds declared when it starts: the relay may already publish by then
+    const seen: string[][] = [];
+    broker.onConnect(() => {
+      seen.push(models.at(-1)!.declared.map((d) => d.queue));
+      return Promise.resolve();
+    });
+    await broker.start();
+    models[0]?.lose();
+    await vi.waitFor(() => expect(broker.connected).toBe(true));
+    expect(models).toHaveLength(2);
+    for (const model of models) {
+      const notify = model.declared.filter((d) => d.queue === DELIVER_QUEUE);
+      expect(notify).toEqual([{ queue: DELIVER_QUEUE, connected: false }]);
+    }
+    expect(seen).toHaveLength(2);
+    for (const queues of seen) expect(queues).toContain(DELIVER_QUEUE);
     await broker.close();
   });
 

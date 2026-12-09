@@ -21,8 +21,12 @@
 //                                                       no arguments): either side may come first. Declared and published on a channel of
 //                                                       its own (REALTIME_CHANNEL, assertRealtimeTopology), never with the rest: a missing
 //                                                       permission on it closes only that channel (amqp/broker.ts, isolated channels).
+//
+//   dozor.notify.deliver (default exchange)          -> declared here as well (notifier/core/topology.ts assertNotifierTopology), not only
+//                                                       by the delivery consumer: it exists before the broker counts as connected.
 import type { Channel } from 'amqplib';
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
+import { assertNotifierTopology } from '../notifier/core/topology.ts';
 
 export const RUN_EXCHANGE = 'dozor.run';
 export const RETRY_EXCHANGE = 'dozor.run.retry';
@@ -92,8 +96,13 @@ export async function assertRealtimeTopology(channel: Channel): Promise<void> {
 /**
  * Declares everything but the realtime exchange (assertRealtimeTopology, on its own channel); idempotent. Queues of every cloud region
  * exist even without a consumer, so a run is never unroutable.
+ *
+ * The notifier's queue too (T-354): the broker runs this before it sets its publisher (`connected`), and the outbox relay publishes as
+ * soon as it is connected, possibly before the delivery consumer's setup declared the queue. On a vhost without it those first claims
+ * would be confirmed but unroutable, dropped, and sent only when their claim runs out (60 s late).
  */
 export async function assertTopology(channel: Channel): Promise<void> {
+  await assertNotifierTopology(channel);
   await channel.assertExchange(RUN_EXCHANGE, 'direct', { durable: true });
   await channel.assertExchange(RETRY_EXCHANGE, 'headers', { durable: true });
   await channel.assertExchange(DEAD_EXCHANGE, 'fanout', { durable: true });

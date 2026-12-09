@@ -649,6 +649,21 @@
       "id": "Q-119",
       "status": "open",
       "text": "Terraform provider (T-094, Q2): a provider is written in Go with hashicorp/terraform-plugin-framework (new dependencies: Go toolchain + Go modules) and cannot be built or tested on this machine (no Go). OK to add it (terraform/ as a Go module, built and tested in CI or on your machine), or ship only the OpenAPI document now and the provider later?"
+    },
+    {
+      "id": "Q-120",
+      "status": "open",
+      "text": "Retention of heartbeat_runs (found during T-058): the spec gives no window. Interim: 30 days, the same as raw check results (Q-62), always keeping the newest signal of each event per check and open starts. Confirm or give the window."
+    },
+    {
+      "id": "Q-121",
+      "status": "open",
+      "text": "Deletion rules not covered by Q-62/Q-65 (found during T-058): (1) company erase 7 days after deletion request - audit entries must stay, but some child tables cascade from orgs and others do not: keep audit rows with the org id, or move them to an archive? (2) account deletion - audit entries should carry a pseudonym, which needs an UPDATE path on audit_log: allowed? (3) archived environment after 30 days: the 1h/1d aggregates can only be cleared by the owner role - a maintenance job, or leave them? (4) maintenance windows have no environment column - nothing to clear, or change the schema? (5) deleting the archived environment row would cascade-delete its incident history (incidents_env_fkey ON DELETE CASCADE) - keep the row forever, or keep incidents another way? Interim: the janitor never deletes environment rows, companies or accounts."
+    },
+    {
+      "id": "Q-122",
+      "status": "open",
+      "text": "Integrations screen G4 (found during T-311): the mockup shows switches for Prometheus, Grafana, OpenTelemetry and GitHub and an alert history days field. None of these integrations exists in the product yet. What does each switch do (Grafana also needs a URL and a key in the mockup)? Is alert_history_days the same as the Q-62 retention or a separate setting? Interim: the contract GET/PUT /integrations exists, the server answers 404, the web screen stays on its fake source."
     }
   ],
   "tasks": [
@@ -2469,7 +2484,7 @@
       "owns": [
         "apps/worker/src/jobs/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "orphans closed after 7 days",
         "digest at configured time and timezone",
@@ -2477,7 +2492,8 @@
         "janitor: environments archived more than 30 days ago lose their check results, aggregates, per-environment secret values, deploys and maintenance windows (Q-65); audit entries stay",
         "check_rounds retention: rounds older than the results retention (or beyond max flap_m non-blind rounds per check/env) are deleted by the janitor (T-050 review I5)",
         "heartbeat_runs retention: old runs pruned (dozor_app has DELETE), window per the spec or a parameter (found during T-074)",
-        "from the T-177 review: deleting an archived environment row also strips its id from scopes (or runs only after the janitor cleaned them), so a row the janitor skipped under SKIP LOCKED leaves no dangling id"
+        "from the T-177 review: deleting an archived environment row also strips its id from scopes (or runs only after the janitor cleaned them), so a row the janitor skipped under SKIP LOCKED leaves no dangling id",
+        "split by the orchestrator 2026-12-05: this run delivers the janitor module (orphans, check_rounds, heartbeat_runs, ack_tokens and invites, archived-environment secret values) without wiring; wiring is T-327, digest and shift reminders T-328, grants for sessions/account tokens/deploys/audit source T-329, company/account/environment-row deletion waits for Q-121"
       ],
       "evidence": [],
       "review": null,
@@ -9436,7 +9452,8 @@
       "model": "sonnet",
       "deps": [
         "T-090",
-        "T-233"
+        "T-233",
+        "T-271"
       ],
       "owns": [
         "apps/api/src/modules/incidents/**"
@@ -9447,7 +9464,8 @@
         "status_updates row and incident event in one transaction",
         "tenant and env scope",
         "integration test",
-        "the public feed shows the update"
+        "the public feed shows the update",
+        "found during T-271: the route publishes through apps/api/src/modules/status/updates.ts publishStatusUpdate (status_updates row and its status_email outbox row in one transaction), so subscribers get the mail"
       ],
       "evidence": [],
       "review": null,
@@ -9544,7 +9562,7 @@
         "apps/worker/src/config.ts",
         "apps/worker/src/config.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "confirmed subscribers get updates",
         "unconfirmed never",
@@ -9554,7 +9572,7 @@
         "owns widened by the orchestrator 2026-12-05: the status module writes the status_email outbox rows when an update is published, the maintenance module or a notifier/status scheduler sends the 24 h reminders, the core consumer/relay route the status_email kind, worker.ts wires it; telegram and webhook subscriptions stay 422 unsupported unless Q-114 is answered (record it as not done)"
       ],
       "evidence": [],
-      "review": null,
+      "review": "2026-12-06 review stopped by the owner pause; the reviewer had found worker typecheck errors on the branch (main clean) - fix and rerun the review",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -10807,14 +10825,15 @@
         "apps/api/src/modules/oncall/**",
         "packages/contracts/src/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each gap closed or recorded as an owner question",
         "web T-064/T-066 screens work against the real API (qa-live later)",
-        "owns widened 2026-12-05: GET /me/shift lives in the oncall module (apps/api/src/modules/me is T-314s); telegram test sends follow Q-114 (record, do not decide)"
+        "owns widened 2026-12-05: GET /me/shift lives in the oncall module (apps/api/src/modules/me is T-314s); telegram test sends follow Q-114 (record, do not decide)",
+        "split by the orchestrator 2026-12-05: this run delivers GET /me/shift, personal rules for env-limited members (interim action org.leave, T-332), the shared-bot test refused under Q-114, and the /integrations contract only (server after Q-122); test sends are T-333, built-in templates T-334, the only_on_shift mismatch T-335"
       ],
       "evidence": [],
-      "review": null,
+      "review": "2026-12-06 review stalled and stopped by the owner pause - rerun",
       "blockers": [
         "waits for T-315 (apps/api/src/modules/alerting/**) and T-201 (endpoint-table.ts); claimed by mistake before they finish"
       ],
@@ -11257,6 +11276,265 @@
       "status": "TODO",
       "acceptance": [
         "each listed minor fixed with a test that fails without it"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-327",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Wire the T-058 janitor into the worker (found during T-058): one instance runs Janitor with janitorDatabases, heartbeatRunsRetentionMs from Q-120 (interim 30 days), start and stop on shutdown",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-058"
+      ],
+      "owns": [
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/worker.stop.test.ts",
+        "apps/worker/src/main.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the janitor runs on exactly one worker (or is safe on all, documented)",
+        "stop() awaited on shutdown within the stop budget",
+        "heartbeat window is an explicit setting with the Q-120 interim value",
+        "from the T-058 review m2: the janitor throughput is sized for many companies (a time budget per tick instead of a fixed 100 companies), so a company with many check environments cannot grow check_rounds without bound"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-328",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Digest and shift reminders (split from T-058): digest at the company time and zone, shift reminder 24 h ahead, once per day/shift across two workers",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-058",
+        "T-310"
+      ],
+      "owns": [
+        "apps/worker/src/jobs/digest/**",
+        "apps/worker/src/notifier/digest/**",
+        "packages/database/migrations/0003-9*"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "digest settings from T-310 (GET/PUT /digest)",
+        "a notifier kind for digest and shift reminder",
+        "a dedup key (table or unique outbox key) so two workers send once",
+        "migration up/down/up",
+        "tests at the time boundary and across a DST change"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-329",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Retention grants (split from T-058): DELETE and narrow SELECT for dozor_system on sessions, refresh_tokens, password_reset_tokens, pairing_codes, email_codes; DELETE on deploys for dozor_app; audit source 'system' (Q-62 item 5); outbox pruning; janitor steps for them",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-058",
+        "T-220"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-6*",
+        "packages/database/src/models/core/access.ts",
+        "packages/database/src/models/ops/access.ts",
+        "apps/worker/src/jobs/janitor/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "migration up/down/up with catalog recorded",
+        "janitor deletes expired account tokens and archived-environment deploys at the boundary (tests)",
+        "the janitor writes audit rows with source system",
+        "delivered outbox rows older than the retention are pruned"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-330",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Janitor minors (found during T-058 review): heartbeat prune not quadratic for start-only jobs, purged archived environments not revisited every pass, a page of corrupt incidents does not block later ones, stop mid-tick keeps the company cursor, missing tests (orphan env_ids exclusion, round ahead of cursor, two workers on heartbeat_runs, newest fail kept, resolved incident ignored), integration tick test scoped to its own companies, orphan re-enable race documented",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-058"
+      ],
+      "owns": [
+        "apps/worker/src/jobs/janitor/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each listed minor fixed or documented with a test that fails without the fix"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-331",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Heartbeat sweep and the rest agree on a service without service_envs rows (found during T-058 review): checks/heartbeat/sweep.ts treats it as present in every environment, escalation checkState, api escalate.ts and the janitor treat it as gone; pin one rule with a test so the janitor never closes a live heartbeat incident",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-058"
+      ],
+      "owns": [
+        "apps/worker/src/checks/heartbeat/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one rule across sweep, escalation and janitor",
+        "a test fails if the sweep and the janitor disagree"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-332",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Dedicated core action for personal settings with reach self (found during T-311): GET/PUT /me/notification-rules stop naming org.leave",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-311"
+      ],
+      "owns": [
+        "packages/core/src/access/**",
+        "packages/contracts/src/me/**",
+        "packages/contracts/src/endpoint-table.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a personal-settings action with reach self in core",
+        "both descriptors use it",
+        "endpoint-table rows and fingerprints updated",
+        "a limited member can use it, nobody reaches another person's rules"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-333",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Channel test sends (split from T-311): company Telegram bot sends a fixed text to the saved chat; email only to addresses equal to a current member's verified sign-in email, with a per-channel cooldown; push through an outbox channel_test source sent by the worker",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-311",
+        "T-271"
+      ],
+      "owns": [
+        "apps/api/src/modules/alerting/channel-test.ts",
+        "apps/api/src/modules/alerting/telegram.ts",
+        "apps/api/src/modules/alerting/alerting.integration.ts",
+        "apps/worker/src/notifier/channel-test/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no test reaches a target the caller could not save",
+        "shared bot stays refused until Q-114",
+        "cooldown tested",
+        "no secret or address logged"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-334",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Built-in notification templates shared by worker and API (split from T-311): default templates per event, channel and locale in packages/core/notify; the worker renders its built-in text from them; GET of a never-saved template returns the default in the caller's locale",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-311"
+      ],
+      "owns": [
+        "packages/core/src/notify/**",
+        "apps/worker/src/notifier/core/render.ts",
+        "apps/worker/src/notifier/core/render.test.ts",
+        "apps/api/src/modules/alerting/templates.ts",
+        "apps/api/src/modules/alerting/templates.controller.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one source of the built-in texts",
+        "worker output unchanged for ru and en (snapshot tests)",
+        "the API returns the default with updated_at null"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-335",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alerting only_on_shift and /me/shift agree on members who left (found during T-311): the notifier's onShiftNow does not treat a departed member as on vacation like the timeline, escalation and /me/shift do, so the person covering is on shift on screen but not for only_on_shift rules",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-311"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/audience.ts",
+        "apps/worker/src/notifier/core/audience.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one definition of on shift across notifier, escalation and /me/shift",
+        "a test with a departed member and a cover person",
+        "data correctness: nobody covering misses only_on_shift pages"
       ],
       "evidence": [],
       "review": null,

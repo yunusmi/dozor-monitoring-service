@@ -175,6 +175,8 @@ export interface SettleLoad {
   readonly undecided: { at: number; deadlineAt: number }[];
   /** IncidentStore.history up to the first undecided round with the limit asked for; empty when nothing is undecided. */
   readonly history: Round[];
+  /** The alert rules of the company and the environment with their row versions (rules-cache.ts). */
+  readonly rules: RulesRead;
 }
 
 /** What a decided round reads besides its history (IncidentStore.decisionContext). */
@@ -342,8 +344,11 @@ export class IncidentStore {
   /**
    * undecided(limit) and history(first undecided, historyLimit) in one round trip (T-222). The results of the rounds that are not
    * decided are bounded like history() bounds them: from the oldest open round minus the lookback to the newest plus its span.
+   * The same statement reads the alert rules (T-339, part 'r'): the company defaults and the override of the environment (T-310 tables,
+   * SELECT of dozor_app) with their row versions (`xmin`, a new one for every committed INSERT or UPDATE, so for every change of the
+   * rules); a document is sent only when its version is not the `known` one (rules-cache.ts). No round trip of its own.
    */
-  async settleLoad(checkId: string, envId: string, limit: number, historyLimit: number): Promise<SettleLoad> {
+  async settleLoad(checkId: string, envId: string, limit: number, historyLimit: number, known: KnownStamps | null): Promise<SettleLoad> {
     const rows = await this.#query(
       `WITH u AS (SELECT at, deadline_at FROM check_rounds
                    WHERE org_id = $1 AND check_id = $2 AND env_id = $3 AND verdict IS NULL ORDER BY at LIMIT $4),
@@ -355,17 +360,38 @@ export class IncidentStore {
               CASE WHEN h.verdict IS NULL THEN
                 (SELECT json_agg(json_build_object('location', r.location, 'outcome', r.outcome))
                    FROM check_results_of_org r, b
-                  WHERE r.check_id = $2 AND r.env_id = $3 AND r.round_at = h.at AND r.time >= b.lo AND r.time <= b.hi) END AS results
+                  WHERE r.check_id = $2 AND r.env_id = $3 AND r.round_at = h.at AND r.time >= b.lo AND r.time <= b.hi) END AS results,
+              NULL::text AS d_stamp, NULL::jsonb AS d_doc, NULL::text AS o_stamp, NULL::jsonb AS o_doc
          FROM h
        UNION ALL
-       SELECT 'u', u.at, u.deadline_at, NULL, NULL, NULL FROM u
+       SELECT 'r', NULL, NULL, NULL, NULL, NULL,
+              d.xmin::text, CASE WHEN d.xmin::text IS DISTINCT FROM $8::text THEN d.defaults END,
+              o.xmin::text, CASE WHEN o.xmin::text IS DISTINCT FROM $9::text THEN o.rules END
+         FROM (SELECT 1 AS one) AS one
+         LEFT JOIN alert_rules d ON d.org_id = $1
+         LEFT JOIN alert_rule_overrides o ON o.org_id = $1 AND o.env_id = $3
+       UNION ALL
+       SELECT 'u', u.at, u.deadline_at, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM u
        ORDER BY 1, 2`,
-      [this.#orgId, checkId, envId, limit, historyLimit, RESULT_LOOKBACK_MS, MAX_ROUND_SPAN_MS + RESULT_LOOKBACK_MS],
+      [
+        this.#orgId,
+        checkId,
+        envId,
+        limit,
+        historyLimit,
+        RESULT_LOOKBACK_MS,
+        MAX_ROUND_SPAN_MS + RESULT_LOOKBACK_MS,
+        known?.defaults ?? null,
+        known?.override ?? null,
+      ],
     );
     const undecided: SettleLoad['undecided'] = [];
     const history: Round[] = [];
+    const doc = (stamp: unknown, value: unknown): StoredRulesDoc => ({ stamp: typeof stamp === 'string' ? stamp : null, doc: value ?? undefined });
+    let rules: RulesRead = { defaults: { stamp: null, doc: undefined }, override: { stamp: null, doc: undefined } };
     for (const row of rows) {
       if (row['part'] === 'u') undecided.push({ at: ms(row['at']) ?? Number.NaN, deadlineAt: ms(row['deadline_at']) ?? Number.NaN });
+      else if (row['part'] === 'r') rules = { defaults: doc(row['d_stamp'], row['d_doc']), override: doc(row['o_stamp'], row['o_doc']) };
       else {
         const found: unknown = row['results'];
         const results: LocationResult[] = Array.isArray(found)
@@ -374,7 +400,7 @@ export class IncidentStore {
         history.push(toRound(row, results));
       }
     }
-    return { undecided, history };
+    return { undecided, history, rules };
   }
 
   /**
@@ -470,25 +496,6 @@ export class IncidentStore {
     );
     const row = rows[0] ?? {};
     return { lastRoundAt: ms(row['last_round_at']), closedRoundAt: ms(row['closed_round_at']) };
-  }
-
-  /**
-   * The alert rules of the company and of the environment (T-310 tables, SELECT of dozor_app) with their row versions (`xmin`, a new
-   * one for every committed INSERT or UPDATE, so for every change of the rules): a document is sent only when its version is not the
-   * `known` one (rules-cache.ts). One round trip, two primary key lookups.
-   */
-  async alertRules(envId: string, known: KnownStamps | null): Promise<RulesRead> {
-    const rows = await this.#query(
-      `SELECT d.xmin::text AS d_stamp, CASE WHEN d.xmin::text IS DISTINCT FROM $3::text THEN d.defaults END AS d_doc,
-              o.xmin::text AS o_stamp, CASE WHEN o.xmin::text IS DISTINCT FROM $4::text THEN o.rules END AS o_doc
-         FROM (SELECT 1 AS one) AS one
-         LEFT JOIN alert_rules d ON d.org_id = $1
-         LEFT JOIN alert_rule_overrides o ON o.org_id = $1 AND o.env_id = $2`,
-      [this.#orgId, envId, known?.defaults ?? null, known?.override ?? null],
-    );
-    const row = rows[0] ?? {};
-    const doc = (stamp: unknown, value: unknown): StoredRulesDoc => ({ stamp: typeof stamp === 'string' ? stamp : null, doc: value ?? undefined });
-    return { defaults: doc(row['d_stamp'], row['d_doc']), override: doc(row['o_stamp'], row['o_doc']) };
   }
 
   /** Creates the round once; a round that exists already keeps what it froze. */

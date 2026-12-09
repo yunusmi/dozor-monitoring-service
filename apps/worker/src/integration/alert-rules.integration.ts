@@ -3,7 +3,9 @@
 // never set is the interim one; a change applies from the next round although the engine caches the rules; an unusable stored
 // document gives the interim rules and is logged without its content.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { uuidv7 } from '@dozor/database/client';
 import { IncidentEngine } from '../incidents/engine.ts';
+import { IncidentStore } from '../incidents/store.ts';
 import type { RunJob } from '../jobs/job.ts';
 import { createLogger, silentLogger } from '../logger.ts';
 import { ResultWriter } from '../results/writer.ts';
@@ -158,5 +160,46 @@ describe('alert rules in the incident engine', () => {
     expect(unusable[0]).toContain('"part":"override"');
     expect(unusable[0]).toContain('"field":"flap_n"');
     expect(lines.join('\n')).not.toContain(MARK);
+  });
+
+  it('a company quorum above the locations of a check is clamped (interim): the two-location check still opens; logged once', async () => {
+    const c = await company();
+    await setDefaults(c, { min_locations: 3 });
+    const lines: string[] = [];
+    const w = writer(createLogger((_level, line) => lines.push(line)));
+    await round(w, c, 0, { fra: fail, hel: fail });
+    await round(w, c, 1, { fra: fail, hel: fail });
+    expect(await verdicts(c)).toEqual(['fail', 'fail']);
+    expect(await opened(c)).toBe(1);
+    const clamped = lines.filter((l) => l.includes('incident.quorum_clamped'));
+    expect(clamped).toHaveLength(1);
+    expect(clamped[0]).toContain('"rules":3');
+    expect(clamped[0]).toContain('"used":2');
+    expect(lines.some((l) => l.includes('incident.quorum_misconfigured'))).toBe(false);
+  });
+
+  it('the settle statement does not send again a document whose version is known (review M4)', async () => {
+    const c = await company();
+    await setDefaults(c, { flap_m: 5 });
+    await setOverride(c, c.envId, { flap_n: 3 });
+    const load = (known: { defaults: string | null; override: string | null } | null) =>
+      app.tenant(c.orgId, ({ query }) => new IncidentStore(query, c.orgId, uuidv7).settleLoad(c.checkIds[0] ?? '', c.envId, 1, 1, known));
+    const first = (await load(null)).rules;
+    expect(first.defaults).toMatchObject({ doc: { flap_m: 5 } });
+    expect(first.override).toMatchObject({ doc: { flap_n: 3 } });
+    expect(typeof first.defaults.stamp).toBe('string');
+    // both known: neither travels
+    const known = { defaults: first.defaults.stamp, override: first.override.stamp };
+    const again = (await load(known)).rules;
+    expect(again).toEqual({ defaults: { stamp: known.defaults, doc: undefined }, override: { stamp: known.override, doc: undefined } });
+    // the defaults changed: only they travel, with a new version
+    await setDefaults(c, { flap_m: 6 });
+    const changed = (await load(known)).rules;
+    expect(changed.defaults.stamp).not.toBe(known.defaults);
+    expect(changed.defaults.doc).toEqual({ flap_m: 6 });
+    expect(changed.override).toEqual({ stamp: known.override, doc: undefined });
+    // the override removed: no version, no document
+    await q(c, 'DELETE FROM alert_rule_overrides WHERE org_id = $1', [c.orgId]);
+    expect((await load(known)).rules.override).toEqual({ stamp: null, doc: undefined });
   });
 });

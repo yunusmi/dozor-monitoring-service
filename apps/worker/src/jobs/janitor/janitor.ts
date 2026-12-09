@@ -2,7 +2,8 @@
 // other sweeps of the worker, dozor_system finds the companies (orgs.id) and the archived environments (environments: org_id, id,
 // archived_at) of all companies, and dozor_app does every change in the scope of ONE company:
 //   per company, in this order, each step its own short transaction, repeated while it comes back full (at most `stepsPerTask` times):
-//     1. orphaned incidents closed (tasks.ts closeOrphans, BUSINESS_LOGIC 4: 7 days);
+//     1. orphaned incidents closed (tasks.ts closeOrphans, BUSINESS_LOGIC 4: 7 days, or orphan_close_days of the alert rules of the
+//        incident's environment, T-339), then incidents open longer than max_open_days of their environment (closeOverAge; null: never);
 //     2. decided check_rounds past the results retention (keeping the newest the engine may read);
 //     3. heartbeat_runs past their window (keeping what the heartbeat sweep reads);
 //     4. ack tokens and invites ended more than 90 days ago (Q-62);
@@ -24,6 +25,9 @@ import { checkJanitorParams, type JanitorParams } from './params.ts';
 import { ARCHIVED_ENVS_SQL, CLOCK_SQL, COMPANIES_SQL } from './statements.ts';
 import {
   closeOrphans,
+  closeOverAge,
+  type CompanyLifecycle,
+  companyLifecycle,
   MAX_ROWS_PER_STATEMENT,
   pruneAckTokens,
   pruneHeartbeatRuns,
@@ -75,13 +79,15 @@ export interface JanitorOptions {
   readonly newId?: () => string;
 }
 
-export type Task = 'orphans' | 'rounds' | 'heartbeat_runs' | 'ack_tokens' | 'invites' | 'archived_env';
+export type Task = 'orphans' | 'max_open' | 'rounds' | 'heartbeat_runs' | 'ack_tokens' | 'invites' | 'archived_env';
 
 export interface JanitorReport {
   readonly companies: number;
   readonly environments: number;
   readonly orphansClosed: number;
   readonly orphansCorrupt: number;
+  /** Incidents closed for their age (max_open_days of the alert rules, T-339). */
+  readonly overAgeClosed: number;
   readonly rounds: number;
   readonly heartbeatRuns: number;
   readonly ackTokens: number;
@@ -172,6 +178,7 @@ export class Janitor {
       environments: 0,
       orphansClosed: 0,
       orphansCorrupt: 0,
+      overAgeClosed: 0,
       rounds: 0,
       heartbeatRuns: 0,
       ackTokens: 0,
@@ -213,7 +220,7 @@ export class Janitor {
 
     // A stop asked for while the companies ran: the archived environments wait for the next start (the stop budget, worker.ts).
     if (this.#stopRequested) {
-      if (c.failed > 0 || c.orphansClosed > 0) this.#logger.info('janitor.tick', { ...c });
+      if (c.failed > 0 || c.orphansClosed > 0 || c.overAgeClosed > 0) this.#logger.info('janitor.tick', { ...c });
       return c;
     }
     const after = this.#envCursor;
@@ -240,8 +247,15 @@ export class Janitor {
         { envId: env.id },
       );
     }
-    if (c.failed > 0 || c.orphansClosed > 0 || c.secretValues > 0) this.#logger.info('janitor.tick', { ...c });
+    if (c.failed > 0 || c.orphansClosed > 0 || c.overAgeClosed > 0 || c.secretValues > 0) this.#logger.info('janitor.tick', { ...c });
     return c;
+  }
+
+  /** The lifecycle rules of the company in this transaction; unusable documents logged by part and field (never content). */
+  async #lifecycle(query: Query, orgId: string, p: JanitorParams): Promise<CompanyLifecycle> {
+    const lifecycle = await companyLifecycle(query, orgId, p.orphanCloseDays);
+    for (const problem of lifecycle.problems) this.#logger.warn('janitor.alert_rules_unusable', { orgId, ...problem });
+    return lifecycle;
   }
 
   #within(): boolean {
@@ -263,9 +277,11 @@ export class Janitor {
       'orphans',
       async (query) => {
         const at = ClockRow.parse((await query(CLOCK_SQL))[0]).now_at.getTime();
+        const lifecycle = await this.#lifecycle(query, orgId, p);
         return closeOrphans(query, orgId, {
           at,
-          orphanDays: p.orphanCloseDays,
+          orphanDays: lifecycle.fallback.orphanDays,
+          envDays: new Map([...lifecycle.byEnv].map(([env, l]) => [env, l.orphanDays])),
           ackOnResolve: p.ackOnResolve,
           limit: this.#rows,
           newId: this.#newId,
@@ -276,6 +292,29 @@ export class Janitor {
         c.orphansCorrupt += step.corruptIds.length;
         if (step.corruptIds.length > 0) this.#logger.warn('janitor.orphan_corrupt', { orgId, incidentIds: step.corruptIds });
         // A page of corrupt rows only would come back the same: the next pass looks again.
+        return step.read === this.#rows && step.closed > 0;
+      },
+    );
+    await this.#repeat(
+      c,
+      orgId,
+      'max_open',
+      async (query) => {
+        const at = ClockRow.parse((await query(CLOCK_SQL))[0]).now_at.getTime();
+        const lifecycle = await this.#lifecycle(query, orgId, p);
+        return closeOverAge(query, orgId, {
+          at,
+          maxOpenDays: lifecycle.fallback.maxOpenDays,
+          envMaxOpenDays: new Map([...lifecycle.byEnv].map(([env, l]) => [env, l.maxOpenDays])),
+          ackOnResolve: p.ackOnResolve,
+          limit: this.#rows,
+          newId: this.#newId,
+        });
+      },
+      (step) => {
+        c.overAgeClosed += step.closed;
+        c.orphansCorrupt += step.corruptIds.length;
+        if (step.corruptIds.length > 0) this.#logger.warn('janitor.orphan_corrupt', { orgId, incidentIds: step.corruptIds });
         return step.read === this.#rows && step.closed > 0;
       },
     );

@@ -1,7 +1,8 @@
-// The alert rules of the engine, read per settle with a bounded cache (T-339). Every settle (a stored result, a round sweep) asks the
-// database, in its own transaction, for the row versions (`xmin`) of the company defaults and of the override of the environment; a
-// document travels and is parsed again only when its version differs from the cached one. So a committed change of the rules applies
-// from the next round that is settled after it, in every worker process, and a cached entry is never used against a newer row.
+// The alert rules of the engine with a bounded cache (T-339). Every settle (a stored result, a round sweep) sends the row versions
+// (`xmin`) the cache knows for the company defaults and the override of the environment WITH its settle statement (store.ts settleLoad,
+// in the transaction of the result writer or of the sweep, no round trip of its own); a document comes back and is parsed again only
+// when its version differs from the cached one. So a committed change of the rules applies from the next round settled after it, in
+// every worker process, and a cached entry is never used against a newer row.
 //
 // Bounds: at most `maxEntries` (company, environment) entries, least recently used dropped first; an entry is dropped `ttlMs` after it
 // was loaded whatever the versions say (the documents are read again), so nothing of the cache outlives a short TTL even if a version
@@ -15,7 +16,7 @@ export interface StoredRulesDoc {
   readonly doc: unknown;
 }
 
-/** One read of IncidentStore.alertRules. */
+/** What the settle statement read of the rules. */
 export interface RulesRead {
   readonly defaults: StoredRulesDoc;
   readonly override: StoredRulesDoc;
@@ -54,7 +55,19 @@ export interface RulesLookup {
   readonly rules: AlertRules;
   /** Set when a stored document was parsed again in this lookup and is unusable (the rules are then the interim ones). */
   readonly problem: RulesProblem | null;
+  /** The row versions the rules come from: a new value whenever a stored document changed (or a row came or went). */
+  readonly version: string;
 }
+
+/** One lookup between RulesCache.begin and RulesCache.finish: the stamps to send with the read. */
+export interface RulesTicket {
+  readonly key: string;
+  readonly now: number;
+  readonly entry: Entry | undefined;
+  readonly known: KnownStamps | null;
+}
+
+const versionOf = (defaults: string | null, override: string | null): string => `${defaults ?? '-'}/${override ?? '-'}`;
 
 export class RulesCache {
   readonly #entries = new Map<string, Entry>();
@@ -72,20 +85,34 @@ export class RulesCache {
     return this.#entries.size;
   }
 
-  /** The effective rules of (company, environment): the cached entry when the stored versions are the cached ones, else parsed again. */
+  /** begin, the read, finish. */
   async lookup(orgId: string, envId: string, read: ReadRules): Promise<RulesLookup> {
+    const ticket = this.begin(orgId, envId);
+    return this.finish(ticket, await read(ticket.known));
+  }
+
+  /** The stamps to send with the read of (company, environment); an entry past its TTL is dropped (nothing is known). */
+  begin(orgId: string, envId: string): RulesTicket {
     const key = `${orgId}/${envId}`;
     const now = this.#clock();
-    let cached = this.#entries.get(key);
-    if (cached !== undefined) {
+    let entry = this.#entries.get(key);
+    if (entry !== undefined && !(now - entry.loadedAt < this.#ttlMs)) {
       this.#entries.delete(key);
-      if (!(now - cached.loadedAt < this.#ttlMs)) cached = undefined;
+      entry = undefined;
     }
-    const got = await read(cached === undefined ? null : { defaults: cached.defaultsStamp, override: cached.overrideStamp });
+    return { key, now, entry, known: entry === undefined ? null : { defaults: entry.defaultsStamp, override: entry.overrideStamp } };
+  }
+
+  /** The effective rules from what the read returned for `ticket`: the cached entry when the versions are the cached ones. */
+  finish(ticket: RulesTicket, got: RulesRead): RulesLookup {
+    const cached = ticket.entry;
+    const version = versionOf(got.defaults.stamp, got.override.stamp);
+    // Least recently used first: an entry used now goes to the end of the map.
+    this.#entries.delete(ticket.key);
     if (cached !== undefined && got.defaults.stamp === cached.defaultsStamp && got.override.stamp === cached.overrideStamp) {
       // Both versions are the cached ones: the entry keeps its load time (the TTL counts from the load of the documents).
-      this.#entries.set(key, cached);
-      return { rules: cached.rules, problem: null };
+      this.#entries.set(ticket.key, cached);
+      return { rules: cached.rules, problem: null, version };
     }
     // A document whose version is the cached one is not sent again (store.ts): its parsed part is reused; any other is parsed.
     let parsed = false;
@@ -98,13 +125,20 @@ export class RulesCache {
     const defaults = partOf(got.defaults, cached?.defaultsStamp, cached?.defaults);
     const override = partOf(got.override, cached?.overrideStamp, cached?.override);
     const resolved = resolveRules(defaults, override);
-    this.#entries.set(key, { loadedAt: now, defaultsStamp: got.defaults.stamp, overrideStamp: got.override.stamp, defaults, override, rules: resolved.rules });
+    this.#entries.set(ticket.key, {
+      loadedAt: ticket.now,
+      defaultsStamp: got.defaults.stamp,
+      overrideStamp: got.override.stamp,
+      defaults,
+      override,
+      rules: resolved.rules,
+    });
     while (this.#entries.size > this.#maxEntries) {
       const oldest = this.#entries.keys().next();
       if (oldest.done === true) break;
       this.#entries.delete(oldest.value);
     }
-    return { rules: resolved.rules, problem: parsed ? resolved.problem : null };
+    return { rules: resolved.rules, problem: parsed ? resolved.problem : null, version };
   }
 }
 

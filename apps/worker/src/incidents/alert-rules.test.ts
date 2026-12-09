@@ -2,6 +2,7 @@
 // defaults with the override of an environment, fail closed to the interim rules, the check's own columns, the cooldowns, and what the
 // engine changes (nothing but the flapping pair, the quorum and the cooldowns).
 import { AlertRulesRequest } from '@dozor/contracts/alerting';
+import { THRESHOLD_METRICS } from '@dozor/core/checks';
 import { decideRepeatNotification, type Incident } from '@dozor/core/incidents';
 import { describe, expect, it } from 'vitest';
 import {
@@ -9,15 +10,18 @@ import {
   CHECK_COLUMN_DEFAULTS,
   CHECK_COLUMN_MODES,
   type CheckColumnsVsRules,
+  clampQuorum,
   cooldownsMs,
   effectiveColumns,
+  QUORUM_ABOVE_LOCATIONS_MODES,
+  type QuorumAboveLocations,
   INTERIM_ALERT_RULES,
   parseRulesPart,
   type ParsedPart,
   resolveRules,
   RULE_BOUNDS,
 } from './alert-rules.ts';
-import { applyAlertRules } from './engine.ts';
+import { applyAlertRules, countedLocations } from './engine.ts';
 import { INTERIM_ENGINE_PARAMS } from './params.ts';
 
 /** The interim rules as a stored document (snake case, the contract's shape). */
@@ -115,15 +119,16 @@ describe('parseRulesPart: a stored document read field by field', () => {
     expect(t([])).toBe('thresholds');
     expect(t(null)).toBe('thresholds');
     const metrics = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`m${String(i)}`, { warning: 1, critical: 2 }]));
-    expect(t({ node: metrics(RULE_BOUNDS.metricsPerKind) })).toBeNull();
     expect(t({ node: metrics(RULE_BOUNDS.metricsPerKind + 1) })).toBe('thresholds');
-    expect(t({ node: { ['x'.repeat(RULE_BOUNDS.metricName)]: { warning: 1, critical: 2 } } })).toBeNull();
+    // every metric of core is a name the engine takes, under any known kind; any other name fails closed (review M5)
+    expect(t({ node: Object.fromEntries(THRESHOLD_METRICS.map((m) => [m, { warning: 1, critical: 2 }])) })).toBeNull();
+    expect(t({ node: { temperature: { warning: 1, critical: 2 } } })).toBe('thresholds');
+    expect(t({ node: { Disk: { warning: 1, critical: 2 } } })).toBe('thresholds');
     expect(t({ node: { ['x'.repeat(RULE_BOUNDS.metricName + 1)]: { warning: 1, critical: 2 } } })).toBe('thresholds');
-    // a key "__proto__" (JSON.parse makes it an own key) stays a metric, it never becomes a prototype
-    const proto = ok(JSON.parse('{"thresholds": {"node": {"__proto__": {"warning": 1, "critical": 2}}}}'));
-    const node = proto.part.thresholds?.['node'];
-    expect(node === undefined ? null : Object.getPrototypeOf(node)).toBe(Object.prototype);
-    expect(node === undefined ? [] : Object.keys(node)).toEqual(['__proto__']);
+    // a key "__proto__" (JSON.parse makes it an own key) is not a metric: refused, and nothing became a prototype on the way
+    expect(fieldOf(JSON.parse('{"thresholds": {"node": {"__proto__": {"warning": 1, "critical": 2}}}}'))).toBe('thresholds');
+    expect(fieldOf(JSON.parse('{"thresholds": {"__proto__": {"disk": {"warning": 1, "critical": 2}}}}'))).toBe('thresholds');
+    expect(Object.getPrototypeOf({})).toBe(Object.prototype);
   });
 
   it('the bounds are the contract\'s: the contract accepts a value exactly when the engine does', () => {
@@ -142,6 +147,14 @@ describe('parseRulesPart: a stored document read field by field', () => {
       const doc = { ...interimDoc(), flap_n: n, flap_m: 20 };
       expect([n, parseRulesPart(doc).ok]).toEqual([n, AlertRulesRequest.safeParse({ defaults: doc, overrides: [] }).success]);
     }
+    // metric keys: the contract bounds them at 100 characters (boundedRecord), like RULE_BOUNDS.metricName; a longer one is refused by
+    // both, a known name of any length within it by neither
+    expect(RULE_BOUNDS.metricName).toBe(100);
+    const keyed = (key: string) => ({ ...interimDoc(), thresholds: { node: { [key]: { warning: 1, critical: 2 } } } });
+    expect(AlertRulesRequest.safeParse({ defaults: keyed('x'.repeat(100)), overrides: [] }).success).toBe(true);
+    expect(AlertRulesRequest.safeParse({ defaults: keyed('x'.repeat(101)), overrides: [] }).success).toBe(false);
+    expect(parseRulesPart(keyed('x'.repeat(101))).ok).toBe(false);
+    for (const m of THRESHOLD_METRICS) expect([m, parseRulesPart(keyed(m)).ok]).toEqual([m, AlertRulesRequest.safeParse({ defaults: keyed(m), overrides: [] }).success]);
     for (const level of [-1, 0, 1_000_000_000, 1_000_000_001]) {
       const doc = { ...interimDoc(), thresholds: { node: { disk: { warning: level, critical: null } } } };
       expect([level, parseRulesPart(doc).ok]).toEqual([level, AlertRulesRequest.safeParse({ defaults: doc, overrides: [] }).success]);
@@ -200,25 +213,25 @@ describe('effectiveColumns: the check\'s own columns against the rules (OPEN, pa
   });
 
   it('rules: the rules always; check: the columns always', () => {
-    expect(effectiveColumns({ flapN: 1, flapM: 1, minLocations: 1 }, rules, 'rules')).toEqual({ flapN: 4, flapM: 6, minLocations: 3 });
-    expect(effectiveColumns({ flapN: 1, flapM: 1, minLocations: 1 }, rules, 'check')).toEqual({ flapN: 1, flapM: 1, minLocations: 1 });
+    expect(effectiveColumns({ flapN: 1, flapM: 1, minLocations: 1 }, rules, 'rules')).toEqual({ flapN: 4, flapM: 6, minLocations: 3, quorumFromRules: true });
+    expect(effectiveColumns({ flapN: 1, flapM: 1, minLocations: 1 }, rules, 'check')).toEqual({ flapN: 1, flapM: 1, minLocations: 1, quorumFromRules: false });
   });
 
   it('check_when_changed: columns at their defaults follow the rules', () => {
-    expect(effectiveColumns(atDefaults, rules, 'check_when_changed')).toEqual({ flapN: 4, flapM: 6, minLocations: 3 });
+    expect(effectiveColumns(atDefaults, rules, 'check_when_changed')).toEqual({ flapN: 4, flapM: 6, minLocations: 3, quorumFromRules: true });
   });
 
   it('check_when_changed: one changed flap column takes the pair from the check (never 3 of 2)', () => {
-    expect(effectiveColumns({ ...atDefaults, flapN: 3 }, { ...rules, flapN: 1, flapM: 2 }, 'check_when_changed')).toEqual({ flapN: 3, flapM: 3, minLocations: 3 });
-    expect(effectiveColumns({ ...atDefaults, flapM: 5 }, rules, 'check_when_changed')).toEqual({ flapN: 2, flapM: 5, minLocations: 3 });
+    expect(effectiveColumns({ ...atDefaults, flapN: 3 }, { ...rules, flapN: 1, flapM: 2 }, 'check_when_changed')).toEqual({ flapN: 3, flapM: 3, minLocations: 3, quorumFromRules: true });
+    expect(effectiveColumns({ ...atDefaults, flapM: 5 }, rules, 'check_when_changed')).toEqual({ flapN: 2, flapM: 5, minLocations: 3, quorumFromRules: true });
   });
 
   it('check_when_changed: min_locations on its own (a one-location check keeps its 1)', () => {
-    expect(effectiveColumns({ ...atDefaults, minLocations: 1 }, rules, 'check_when_changed')).toEqual({ flapN: 4, flapM: 6, minLocations: 1 });
+    expect(effectiveColumns({ ...atDefaults, minLocations: 1 }, rules, 'check_when_changed')).toEqual({ flapN: 4, flapM: 6, minLocations: 1, quorumFromRules: false });
   });
 
   it('a mode outside the type falls back to the check (what the engine did before the rules)', () => {
-    expect(effectiveColumns({ flapN: 1, flapM: 1, minLocations: 1 }, rules, 'bogus' as CheckColumnsVsRules)).toEqual({ flapN: 1, flapM: 1, minLocations: 1 });
+    expect(effectiveColumns({ flapN: 1, flapM: 1, minLocations: 1 }, rules, 'bogus' as CheckColumnsVsRules)).toEqual({ flapN: 1, flapM: 1, minLocations: 1, quorumFromRules: false });
   });
 });
 
@@ -252,10 +265,67 @@ describe('cooldownsMs', () => {
       openedRoundAt: 0,
       closedRoundAt: null,
     };
-    const params = applyAlertRules(CHECK_COLUMN_DEFAULTS, INTERIM_ENGINE_PARAMS, { ...INTERIM_ALERT_RULES, cooldownCriticalMin: 0 }).params;
+    const params = applyAlertRules(httpCheck, INTERIM_ENGINE_PARAMS, { ...INTERIM_ALERT_RULES, cooldownCriticalMin: 0 }).params;
     const repeat = (at: number) => decideRepeatNotification(incident, { at, mute: { windows: [], serviceIds: [], suppressWhen: params.suppressWhen }, root: null, checkDeleted: false, checkNoData: false, params: params.repeat });
     expect(repeat(1_001).status).toBe('notify');
     expect(repeat(1_000).status).toBe('skip');
+  });
+});
+
+/** A check with its columns at the DATA_MODEL defaults, run from two clouds. */
+const httpCheck = { kind: 'http', runFrom: ['fra', 'hel'], ...CHECK_COLUMN_DEFAULTS };
+
+describe('quorum above the locations of a check (review I1, params.rules.quorumAboveLocations)', () => {
+  const AGENT = 'agent:0190a1b2-c3d4-7e5f-8a9b-0000000000a9';
+  const rules = (minLocations: number): AlertRules => ({ ...INTERIM_ALERT_RULES, minLocations });
+  const withMode = (quorumAboveLocations: QuorumAboveLocations) => ({ ...INTERIM_ENGINE_PARAMS, rules: { ...INTERIM_ENGINE_PARAMS.rules, quorumAboveLocations } });
+
+  it('interim clamp; the modes are explicit', () => {
+    expect(INTERIM_ENGINE_PARAMS.rules.quorumAboveLocations).toBe('clamp');
+    expect(QUORUM_ABOVE_LOCATIONS_MODES).toEqual(['clamp', 'block']);
+  });
+
+  it('clamp: a rules quorum above the locations is lowered to them; exactly at them or below is kept', () => {
+    expect(applyAlertRules(httpCheck, INTERIM_ENGINE_PARAMS, rules(3))).toMatchObject({ check: { minLocations: 2 }, clamped: true });
+    expect(applyAlertRules(httpCheck, INTERIM_ENGINE_PARAMS, rules(2))).toMatchObject({ check: { minLocations: 2 }, clamped: false });
+    expect(applyAlertRules(httpCheck, INTERIM_ENGINE_PARAMS, rules(1))).toMatchObject({ check: { minLocations: 1 }, clamped: false });
+    expect(applyAlertRules({ ...httpCheck, runFrom: ['fra', 'hel', 'msk'] }, INTERIM_ENGINE_PARAMS, rules(10))).toMatchObject({ check: { minLocations: 3 }, clamped: true });
+  });
+
+  it('block: as set', () => {
+    expect(applyAlertRules(httpCheck, withMode('block'), rules(3))).toMatchObject({ check: { minLocations: 3 }, clamped: false });
+  });
+
+  it('a quorum the check carries itself is never clamped (Q-20 as before the rules)', () => {
+    const own = { ...httpCheck, runFrom: ['fra'], minLocations: 3 };
+    expect(applyAlertRules(own, INTERIM_ENGINE_PARAMS, rules(1))).toMatchObject({ check: { minLocations: 3 }, clamped: false });
+    const rulesMode = { ...INTERIM_ENGINE_PARAMS, rules: { ...INTERIM_ENGINE_PARAMS.rules, checkColumns: 'check' as const } };
+    expect(applyAlertRules(own, rulesMode, rules(5))).toMatchObject({ check: { minLocations: 3 }, clamped: false });
+  });
+
+  it('the locations counted: clouds alone next to agents (Q-41 interim), agents alone, a heartbeat has one, none clamps nothing', () => {
+    expect(countedLocations({ kind: 'http', runFrom: ['fra', AGENT] }, INTERIM_ENGINE_PARAMS)).toBe(1);
+    expect(countedLocations({ kind: 'http', runFrom: ['fra', AGENT] }, { quorum: { ...INTERIM_ENGINE_PARAMS.quorum, agentWithClouds: 'counts_as_location' } })).toBe(2);
+    expect(countedLocations({ kind: 'postgres', runFrom: [AGENT] }, INTERIM_ENGINE_PARAMS)).toBe(1);
+    expect(countedLocations({ kind: 'heartbeat', runFrom: [] }, INTERIM_ENGINE_PARAMS)).toBe(1);
+    const heartbeat = { kind: 'heartbeat', runFrom: [], flapN: 2, flapM: 3, minLocations: 2 };
+    expect(applyAlertRules(heartbeat, INTERIM_ENGINE_PARAMS, rules(2))).toMatchObject({ check: { minLocations: 1 }, clamped: true });
+    expect(applyAlertRules({ ...httpCheck, runFrom: [] }, INTERIM_ENGINE_PARAMS, rules(3))).toMatchObject({ check: { minLocations: 3 }, clamped: false });
+  });
+
+  it('clampQuorum refuses nothing odd: a location count that is not a positive integer clamps nothing', () => {
+    const columns = { flapN: 2, flapM: 3, minLocations: 3, quorumFromRules: true };
+    for (const locations of [0, -1, 1.5, Number.NaN]) expect(clampQuorum(columns, locations, 'clamp')).toEqual({ minLocations: 3, clamped: false });
+    expect(clampQuorum(columns, 2, 'bogus' as QuorumAboveLocations)).toEqual({ minLocations: 3, clamped: false });
+  });
+});
+
+describe('resolveRules with the caller\'s interim values (the janitor)', () => {
+  it('a field never set takes the given interim value; a set one wins', () => {
+    const interim = { ...INTERIM_ALERT_RULES, orphanCloseDays: 9 };
+    expect(resolveRules(null, null, interim).rules.orphanCloseDays).toBe(9);
+    expect(resolveRules(ok({ orphan_close_days: 3 }), null, interim).rules.orphanCloseDays).toBe(3);
+    expect(resolveRules({ ok: false, field: 'x' }, null, interim).rules).toBe(interim);
   });
 });
 
@@ -263,15 +333,16 @@ describe('applyAlertRules: what the rules change in the engine', () => {
   const rules: AlertRules = { ...INTERIM_ALERT_RULES, flapN: 3, flapM: 5, minLocations: 1, cooldownWarningMin: 60, cooldownCriticalMin: 2 };
 
   it('the flapping pair, the quorum and the cooldowns; the check keeps everything else', () => {
-    const check = { id: 'c', kind: 'http', ...CHECK_COLUMN_DEFAULTS };
+    const check = { id: 'c', ...httpCheck };
     const applied = applyAlertRules(check, INTERIM_ENGINE_PARAMS, rules);
-    expect(applied.check).toEqual({ id: 'c', kind: 'http', flapN: 3, flapM: 5, minLocations: 1 });
+    expect(applied.check).toEqual({ id: 'c', ...httpCheck, flapN: 3, flapM: 5, minLocations: 1 });
+    expect(applied.clamped).toBe(false);
     expect(applied.params.repeat.cooldownMs).toEqual({ warning: 3_600_000, critical: 120_000 });
-    expect(check).toEqual({ id: 'c', kind: 'http', ...CHECK_COLUMN_DEFAULTS });
+    expect(check).toEqual({ id: 'c', ...httpCheck });
   });
 
   it('the open questions stay parameters of the engine: Q-16, Q-27, Q-29, Q-31, Q-41 and the rest are untouched', () => {
-    const p = applyAlertRules(CHECK_COLUMN_DEFAULTS, INTERIM_ENGINE_PARAMS, rules).params;
+    const p = applyAlertRules(httpCheck, INTERIM_ENGINE_PARAMS, rules).params;
     expect(p.round).toBe(INTERIM_ENGINE_PARAMS.round); // Q-16 severityRaise, Q-27 windowAfterClose, Q-29, Q-31 recoveryForMaintenance, Q-41
     expect(p.quorum).toBe(INTERIM_ENGINE_PARAMS.quorum); // Q-41 agentWithClouds, Q-55
     expect(p.lift).toBe(INTERIM_ENGINE_PARAMS.lift); // Q-29

@@ -14,6 +14,7 @@
 //
 // No I/O here; the cache and the read are in rules-cache.ts and store.ts.
 import { CHECK_KINDS } from '@dozor/contracts/common';
+import { THRESHOLD_METRICS } from '@dozor/core/checks';
 import type { Severity } from '@dozor/core/incidents';
 
 export interface ThresholdPair {
@@ -71,8 +72,8 @@ export const RULE_BOUNDS = Object.freeze({
   maxOpenDays: [1, 3650],
   level: [0, 1_000_000_000],
   metricsPerKind: 20,
-  /** A metric name is a record key of the contract; the engine takes at most this many characters (a key is never logged). */
-  metricName: 64,
+  /** A metric name is a record key of the contract (boundedRecord: 1..100 characters); it is also one of core THRESHOLD_METRICS. */
+  metricName: 100,
 } as const);
 
 /** Where a stored document is unusable: the part and the top-level field (a fixed name, never content). */
@@ -87,6 +88,7 @@ type Bounds = readonly [number, number];
 const isInt = (value: unknown, [min, max]: Bounds): value is number => typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const KINDS: ReadonlySet<string> = new Set(CHECK_KINDS);
+const METRICS: ReadonlySet<string> = new Set(THRESHOLD_METRICS);
 
 /** The integer fields of a document: stored name, engine name, range. */
 const INT_FIELDS = [
@@ -102,7 +104,10 @@ function level(value: unknown): value is number | null {
   return value === null || (typeof value === 'number' && Number.isFinite(value) && value >= RULE_BOUNDS.level[0] && value <= RULE_BOUNDS.level[1]);
 }
 
-/** Thresholds as the contract allows them, or null. Bounded: known kinds only, RULE_BOUNDS.metricsPerKind metrics per kind. */
+/**
+ * Thresholds as the contract allows them, or null. Bounded: known kinds only, RULE_BOUNDS.metricsPerKind metrics per kind, metric names
+ * of core THRESHOLD_METRICS only (the API refuses any other name on save; a stored one is unusable, fail closed like any bad field).
+ */
 function thresholdsOf(value: unknown): Thresholds | null {
   if (!isRecord(value)) return null;
   const out: Record<string, Record<string, ThresholdPair>> = {};
@@ -112,7 +117,7 @@ function thresholdsOf(value: unknown): Thresholds | null {
     if (entries.length > RULE_BOUNDS.metricsPerKind) return null;
     const pairs: [string, ThresholdPair][] = [];
     for (const [metric, pair] of entries) {
-      if (metric.length === 0 || metric.length > RULE_BOUNDS.metricName || !isRecord(pair)) return null;
+      if (metric.length === 0 || metric.length > RULE_BOUNDS.metricName || !METRICS.has(metric) || !isRecord(pair)) return null;
       const { warning, critical } = pair;
       if (!level(warning) || !level(critical)) return null;
       pairs.push([metric, Object.freeze({ warning, critical })]);
@@ -163,15 +168,20 @@ export function mergeThresholds(base: Thresholds, top: Thresholds | undefined): 
 /**
  * The effective rules of an environment: INTERIM, then the company defaults, then the override of the environment, field by field; the
  * thresholds of the defaults replace the interim ones as a whole (what the company saved is its list), the override's metrics go on
- * top. `null` = no row. Any unusable part, or an effective flap_n above flap_m, gives the interim rules and the problem.
+ * top. `null` = no row. Any unusable part, or an effective flap_n above flap_m, gives the interim rules and the problem. `interim` is
+ * INTERIM_ALERT_RULES unless the caller has its own answered fallback (the janitor's orphanCloseDays).
  */
-export function resolveRules(defaults: ParsedPart | null, override: ParsedPart | null): { readonly rules: AlertRules; readonly problem: RulesProblem | null } {
-  if (defaults !== null && !defaults.ok) return { rules: INTERIM_ALERT_RULES, problem: { part: 'defaults', field: defaults.field } };
-  if (override !== null && !override.ok) return { rules: INTERIM_ALERT_RULES, problem: { part: 'override', field: override.field } };
+export function resolveRules(
+  defaults: ParsedPart | null,
+  override: ParsedPart | null,
+  interim: AlertRules = INTERIM_ALERT_RULES,
+): { readonly rules: AlertRules; readonly problem: RulesProblem | null } {
+  if (defaults !== null && !defaults.ok) return { rules: interim, problem: { part: 'defaults', field: defaults.field } };
+  if (override !== null && !override.ok) return { rules: interim, problem: { part: 'override', field: override.field } };
   const base = defaults?.part ?? {};
   const top = override?.part ?? {};
   /** The override's value, else the defaults', else the interim one (`null` of max_open_days is a value). */
-  const pick = <K extends keyof AlertRules>(key: K): AlertRules[K] => top[key] ?? base[key] ?? INTERIM_ALERT_RULES[key];
+  const pick = <K extends keyof AlertRules>(key: K): AlertRules[K] => top[key] ?? base[key] ?? interim[key];
   const rules: AlertRules = {
     flapN: pick('flapN'),
     flapM: pick('flapM'),
@@ -179,10 +189,10 @@ export function resolveRules(defaults: ParsedPart | null, override: ParsedPart |
     cooldownWarningMin: pick('cooldownWarningMin'),
     cooldownCriticalMin: pick('cooldownCriticalMin'),
     orphanCloseDays: pick('orphanCloseDays'),
-    maxOpenDays: top.maxOpenDays !== undefined ? top.maxOpenDays : base.maxOpenDays !== undefined ? base.maxOpenDays : INTERIM_ALERT_RULES.maxOpenDays,
-    thresholds: mergeThresholds(base.thresholds ?? INTERIM_ALERT_RULES.thresholds, top.thresholds),
+    maxOpenDays: top.maxOpenDays !== undefined ? top.maxOpenDays : base.maxOpenDays !== undefined ? base.maxOpenDays : interim.maxOpenDays,
+    thresholds: mergeThresholds(base.thresholds ?? interim.thresholds, top.thresholds),
   };
-  if (rules.flapN > rules.flapM) return { rules: INTERIM_ALERT_RULES, problem: { part: 'effective', field: 'flap_n' } };
+  if (rules.flapN > rules.flapM) return { rules: interim, problem: { part: 'effective', field: 'flap_n' } };
   return { rules: Object.freeze(rules), problem: null };
 }
 
@@ -209,26 +219,55 @@ export interface CheckColumns {
   readonly minLocations: number;
 }
 
+/** effectiveColumns: the values, and whether min_locations came from the rules (only a rules quorum is clamped, see clampQuorum). */
+export interface EffectiveColumns extends CheckColumns {
+  readonly quorumFromRules: boolean;
+}
+
 /** The flapping pair and the quorum the engine uses for a check in an environment with `rules`. */
-export function effectiveColumns(check: CheckColumns, rules: AlertRules, mode: CheckColumnsVsRules): CheckColumns {
+export function effectiveColumns(check: CheckColumns, rules: AlertRules, mode: CheckColumnsVsRules): EffectiveColumns {
   switch (mode) {
     case 'check':
-      return { flapN: check.flapN, flapM: check.flapM, minLocations: check.minLocations };
+      return { flapN: check.flapN, flapM: check.flapM, minLocations: check.minLocations, quorumFromRules: false };
     case 'rules':
-      return { flapN: rules.flapN, flapM: rules.flapM, minLocations: rules.minLocations };
+      return { flapN: rules.flapN, flapM: rules.flapM, minLocations: rules.minLocations, quorumFromRules: true };
     case 'check_when_changed': {
       const d = CHECK_COLUMN_DEFAULTS;
       const ownPair = check.flapN !== d.flapN || check.flapM !== d.flapM;
+      const ownQuorum = check.minLocations !== d.minLocations;
       return {
         flapN: ownPair ? check.flapN : rules.flapN,
         flapM: ownPair ? check.flapM : rules.flapM,
-        minLocations: check.minLocations !== d.minLocations ? check.minLocations : rules.minLocations,
+        minLocations: ownQuorum ? check.minLocations : rules.minLocations,
+        quorumFromRules: !ownQuorum,
       };
     }
     default:
       // A mode outside the type (a broken params object): the check, which is what the engine did before the rules.
-      return { flapN: check.flapN, flapM: check.flapM, minLocations: check.minLocations };
+      return { flapN: check.flapN, flapM: check.flapM, minLocations: check.minLocations, quorumFromRules: false };
   }
+}
+
+/**
+ * INTERIM (T-339 review I1, owner question next to Q-20): a company-wide min_locations above the locations a check can count would make
+ * that check never confirm a failure (core quorum, underProvisioned 'block'): one setting of the company would silence it.
+ *  - `clamp`: a quorum that came from the RULES is lowered to the locations the check counts (at least 1);
+ *  - `block`: as set (core blocks and the engine logs incident.quorum_misconfigured).
+ * A min_locations the check itself carries is never clamped (that is Q-20 as it was before the rules).
+ */
+export type QuorumAboveLocations = 'clamp' | 'block';
+export const QUORUM_ABOVE_LOCATIONS_MODES: readonly QuorumAboveLocations[] = ['clamp', 'block'];
+
+/** The quorum after the clamp; `clamped` when it was lowered. `locations`: what the check counts (engine.ts countedLocations). */
+export function clampQuorum(
+  columns: EffectiveColumns,
+  locations: number,
+  mode: QuorumAboveLocations,
+): { readonly minLocations: number; readonly clamped: boolean } {
+  if (mode !== 'clamp' || !columns.quorumFromRules || !Number.isSafeInteger(locations) || locations < 1 || columns.minLocations <= locations) {
+    return { minLocations: columns.minLocations, clamped: false };
+  }
+  return { minLocations: locations, clamped: true };
 }
 
 const MINUTE_MS = 60_000;

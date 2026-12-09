@@ -6,13 +6,15 @@
 // `repeat.cooldownMs` below are then only the fallback of the interim rules (alert-rules.ts INTERIM_ALERT_RULES has the same 15 / 5 min).
 // Everything else here stays a parameter of the engine: the rules never change an open question.
 import type { FlapWindow, LiftParams, QuorumParams, RepeatParams, RoundParams, SuppressWhen } from '@dozor/core/incidents';
-import type { CheckColumnsVsRules } from './alert-rules.ts';
+import type { CheckColumnsVsRules, QuorumAboveLocations } from './alert-rules.ts';
 
 export interface RulesParams {
   /** OPEN (T-339): the check's own flap_n / flap_m / min_locations against the company rules, see alert-rules.ts. */
   readonly checkColumns: CheckColumnsVsRules;
   /** A cooldown of 0 minutes (the contract allows it) as core takes it: a positive number of ms, see alert-rules.ts cooldownsMs. */
   readonly zeroCooldownMs: number;
+  /** INTERIM (owner question next to Q-20): a rules quorum above the locations a check counts, see alert-rules.ts clampQuorum. */
+  readonly quorumAboveLocations: QuorumAboveLocations;
 }
 
 export interface EngineParams {
@@ -83,6 +85,9 @@ export const INTERIM_ENGINE_PARAMS: EngineParams = Object.freeze({
     checkColumns: 'check_when_changed' as const,
     // "No cooldown" (0 min): a repeat may go with every failing round.
     zeroCooldownMs: 1,
+    // INTERIM (T-339 review I1): one company-wide min_locations must not silence a check that runs from fewer locations; logged once
+    // per check and rules version as incident.quorum_clamped.
+    quorumAboveLocations: 'clamp' as const,
   }),
   // Q-29 open.
   lift: Object.freeze({ onWindowEnd: 'lift_and_notify' as const }),

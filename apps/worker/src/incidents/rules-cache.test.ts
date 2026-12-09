@@ -40,7 +40,7 @@ describe('RulesCache', () => {
   it('nothing stored: the interim rules', async () => {
     const rows = new FakeRows();
     const cache = new RulesCache();
-    expect(await cache.lookup(ORG, ENV, rows.read)).toEqual({ rules: INTERIM_ALERT_RULES, problem: null });
+    expect(await cache.lookup(ORG, ENV, rows.read)).toEqual({ rules: INTERIM_ALERT_RULES, problem: null, version: '-/-' });
     expect(rows.asked).toEqual([null]);
   });
 
@@ -140,20 +140,49 @@ describe('RulesCache', () => {
     const cache = new RulesCache();
     rows.setDefaults({ flap_m: 5 });
     rows.setOverride({ flap_n: 'three' });
-    expect(await cache.lookup(ORG, ENV, rows.read)).toEqual({ rules: INTERIM_ALERT_RULES, problem: { part: 'override', field: 'flap_n' } });
-    expect(await cache.lookup(ORG, ENV, rows.read)).toEqual({ rules: INTERIM_ALERT_RULES, problem: null });
+    expect(await cache.lookup(ORG, ENV, rows.read)).toMatchObject({ rules: INTERIM_ALERT_RULES, problem: { part: 'override', field: 'flap_n' } });
+    expect(await cache.lookup(ORG, ENV, rows.read)).toMatchObject({ rules: INTERIM_ALERT_RULES, problem: null });
     // Fixed: applies at the next lookup.
     rows.setOverride({ flap_n: 3 });
-    expect(await cache.lookup(ORG, ENV, rows.read)).toEqual({ rules: { ...INTERIM_ALERT_RULES, flapN: 3, flapM: 5 }, problem: null });
+    expect(await cache.lookup(ORG, ENV, rows.read)).toMatchObject({ rules: { ...INTERIM_ALERT_RULES, flapN: 3, flapM: 5 }, problem: null });
     // A stored document that is not an object.
     rows.setDefaults([1, 2]);
     expect((await cache.lookup(ORG, ENV, rows.read)).problem).toEqual({ part: 'defaults', field: '(document)' });
   });
 
+  it('version: the same while the rows stay, a new one when a row changes, comes or goes (re-arms the warnings, review M3)', async () => {
+    const rows = new FakeRows();
+    const cache = new RulesCache();
+    const v0 = (await cache.lookup(ORG, ENV, rows.read)).version;
+    rows.setDefaults({ flap_m: 5 });
+    const v1 = (await cache.lookup(ORG, ENV, rows.read)).version;
+    expect((await cache.lookup(ORG, ENV, rows.read)).version).toBe(v1);
+    rows.setOverride({ flap_n: 3 });
+    const v2 = (await cache.lookup(ORG, ENV, rows.read)).version;
+    rows.override = null;
+    const v3 = (await cache.lookup(ORG, ENV, rows.read)).version;
+    expect(new Set([v0, v1, v2])).toHaveProperty('size', 3);
+    expect(v3).toBe(v1);
+  });
+
+  it('begin and finish around a statement of the caller: begin gives the stamps to send, finish takes what came back', async () => {
+    const rows = new FakeRows();
+    const cache = new RulesCache();
+    rows.setDefaults({ min_locations: 3 });
+    const first = cache.begin(ORG, ENV);
+    expect(first.known).toBeNull();
+    expect(cache.finish(first, await rows.read(first.known)).rules.minLocations).toBe(3);
+    const second = cache.begin(ORG, ENV);
+    expect(second.known).toEqual({ defaults: rows.defaults?.stamp, override: null });
+    const got = await rows.read(second.known);
+    expect(got.defaults.doc).toBeUndefined();
+    expect(cache.finish(second, got).rules.minLocations).toBe(3);
+  });
+
   it('a version the cache knows but whose document never arrived is not trusted (fail closed)', async () => {
     const cache = new RulesCache();
     const read = (): Promise<RulesRead> => Promise.resolve({ defaults: { stamp: '7', doc: undefined }, override: { stamp: null, doc: undefined } });
-    expect(await cache.lookup(ORG, ENV, read)).toEqual({ rules: INTERIM_ALERT_RULES, problem: { part: 'defaults', field: '(document)' } });
+    expect(await cache.lookup(ORG, ENV, read)).toMatchObject({ rules: INTERIM_ALERT_RULES, problem: { part: 'defaults', field: '(document)' } });
   });
 
   it('a failed read leaves nothing behind and is thrown to the caller (the transaction is retried)', async () => {

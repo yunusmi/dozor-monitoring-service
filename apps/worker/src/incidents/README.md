@@ -46,28 +46,36 @@ keeps the default mark and re-arms the page. In an archived environment or for a
 
 ## Alert rules (T-339)
 
-Every settle (a stored result, a round sweep) reads, in its own transaction, the rules of the check's environment: `alert_rules.defaults`
+Every settle (a stored result, a round sweep) reads the rules of the check's environment in its settle statement (`settleLoad`, part
+`r`: no round trip of its own, in the transaction of the result writer or of the sweep): `alert_rules.defaults`
 of the company with `alert_rule_overrides.rules` of the environment on top, field by field; a field the company never set is the
 INTERIM value (`INTERIM_ALERT_RULES`, the same as the API's `INTERIM_RULES`: 2 of 3, two locations, 15 / 5 min, 7 days, no age limit,
 the DATA_MODEL thresholds). The thresholds of the defaults replace the interim list; the override's metrics go on top.
 
-- **In effect:** flap_n / flap_m (the window and the history read), min_locations (the quorum), cooldown_warning_min /
+- **In effect:** flap_n / flap_m (the window; the statement reads the history up to 3 x the largest flap any rules can ask for, or the
+  check's own, and the engine cuts it to the effective window), min_locations (the quorum), cooldown_warning_min /
   cooldown_critical_min (the repeats). A cooldown of 0 min ("no cooldown") is `params.rules.zeroCooldownMs` (1 ms: a repeat may go
   with every failing round), because core needs a positive cooldown.
 - **The check's own columns** (`checks.flap_n/flap_m/min_locations`, DATA_MODEL defaults 2 / 3 / 2) against the rules is an OPEN question
   (`params.rules.checkColumns`): `rules`, `check`, or INTERIM `check_when_changed` (a column changed from its default wins; the flap
   pair is one unit, so it always comes from one validated source; min_locations on its own, so a one-location check keeps its 1).
+- **Quorum above the locations** (INTERIM, owner question next to Q-20, `params.rules.quorumAboveLocations`): `clamp` lowers a
+  min_locations that came from the RULES to the locations the check counts (`countedLocations`: one for a heartbeat, clouds alone
+  next to agents under Q-41), so one company-wide setting never silences a check; logged once per check, environment and rules version
+  as `incident.quorum_clamped`. `block` keeps it as set. A min_locations the check carries itself is never clamped.
+  `incident.quorum_misconfigured` is also given once per check, environment and rules version (a change of the rules re-arms it).
 - **Open questions stay parameters:** the rules change nothing of `round`, `quorum` (other than min_locations), `flapWindow`, `lift`,
   `suppressWhen` (Q-04, Q-16, Q-27, Q-29, Q-31, Q-41, Q-55).
 - **Fail closed:** a stored document that is not an object, a known field of the wrong type or out of the contract's range, or an
   effective flap_n above flap_m gives the INTERIM rules for the whole environment (never a mix), logged at error level as
   `incident.alert_rules_unusable` with org, env, part (`defaults`/`override`/`effective`) and the top-level field name only. Unknown
   fields are ignored.
-- **Fresh and bounded:** the read sends the row versions (`xmin`) the cache knows; a document travels and is parsed only when its row
+- **Fresh and bounded:** the settle statement sends the row versions (`xmin`) the cache knows; a document travels and is parsed only when its row
   changed, so a committed change applies from the next round settled after it, in every process. At most 10 000 (company,
   environment) entries (LRU); an entry is reloaded 30 s after it was loaded whatever the versions say (`RulesCacheOptions`).
-- **Not read yet (outside this directory):** orphan_close_days and max_open_days (the janitor, jobs/janitor, still uses its own 7 days
-  and has no age limit) and the thresholds (the result evaluation; Q-25 open). `resolveRules` gives them for that follow-up.
+- **Lifecycle:** orphan_close_days and max_open_days are applied by the janitor per environment (jobs/janitor, `companyLifecycle`, the
+  same resolution). **Not read yet:** the thresholds (the result evaluation, outside this directory; Q-25 open). Metric names other than
+  core `THRESHOLD_METRICS` make a document unusable.
 
 ## Outbox payload (`kind = 'notify'`)
 

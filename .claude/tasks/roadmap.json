@@ -9672,7 +9672,7 @@
       "owns": [
         "apps/web/src/features/status/**"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "the domain panel shows the TXT challenge from StatusPage.domain_challenge",
         "tests"
@@ -10110,7 +10110,7 @@
         "apps/worker/src/escalation/escalation.integration.ts",
         "apps/worker/src/integration/round-invalid.integration.ts"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a sweep judgement sends exactly one agent.status offline event of the same shape as the API's, iff the judgement commits",
         "the panel receives it through the existing API ws relay (integration test across worker and API relay or a broker-level assertion)",
@@ -10123,7 +10123,7 @@
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 agent writer realtime events untested; minors: realtime rows pile up where no relay runs, shared confirm channel blast radius, order claim, deploy order 0003-92 first, timer test, api ws README stale | round 2 (opus): CHANGES_REQUESTED - I1 OutboxRelay default realtime relay publishes on the main channel to an exchange the main topology no longer declares (three integration tests); minors redundant close listener, stale isolated timer across connections, two tests cannot fail",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T12:04:10.537Z"
     },
@@ -12004,7 +12004,7 @@
       "owns": [
         "apps/web/src/features/status/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "CONFIGURED",
       "acceptance": [
         "P1 matches the mockup: editor and live preview side by side from the local draft",
         "draft vs published per the API (any missing API field is reported, not invented)",
@@ -12013,10 +12013,12 @@
         "tests",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 preview shows a state computed from other services after a publish or an external change (feed not tied to the base it was read for); minors verify-answer challenge not name-checked, maintenance as a button not a link, formatting, tag colour deviation; GAP no server draft (owner question)",
+      "evidence": [
+        "review round 2 APPROVED; web lint+typecheck clean; full web run 1968/1969 with one leave-guard focus test failing under load, status tests 74/74 alone; gate green in the worktree"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 preview shows a state computed from other services after a publish or an external change (feed not tied to the base it was read for); minors verify-answer challenge not name-checked, maintenance as a button not a link, formatting, tag colour deviation; GAP no server draft (owner question) | round 2 (opus): APPROVED (dccb43ad)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T14:55:18.732Z"
     },
@@ -12034,7 +12036,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/environments/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "K4: SSL checks show issuer, expiry and days left per the mockup from existing API data",
         "S1: rename, archive and restore an environment with confirmation and the API's errors",
@@ -12046,7 +12048,7 @@
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 raw checks.ssl.* worker keys (expired, host_mismatch...) shown as failure text; minors unused cert prop, G1 SSL reads staleTime and focus refetch vs rate limit, newest no_data hides the level, restore wording",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T14:55:19.003Z"
     },

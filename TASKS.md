@@ -183,7 +183,6 @@
 | T-270 | Durable status subscriber link tokens (found during T-090): token-hash columns on subscribers (migration) or a crypto keyring label for the link MAC, replacing STATUS_LINK_KEYS whose rotation breaks … | backend | T-090 | ⬜ TODO |  |  |
 | T-271 | Status page subscriber delivery (found during T-090): the worker notifier delivers status updates and maintenance mails (24 h ahead) to confirmed subscribers via the status_email outbox kind; manage-… | backend | T-090, T-245 | ⚙️ CONFIGURED | review ACCEPT with minors (I-1 fixed by the orchestrator with a stop test that fails without the guard); worker unit 717, tsc 0, lint 0; worker notifier+status integration green, notifier-wiring 9/9 … |  |
 | T-272 | Status verify-domain probe outside the request transaction (found during T-090): use the T-202 probe steps and share one probe gate with the domains module | backend | T-090, T-202 | ⬜ TODO |  |  |
-| T-273 | Web status editor reads domain_challenge from the page answer (found during T-090) | frontend | T-090, T-269 | ⬜ TODO |  |  |
 | T-274 | Status feed: days in the page time zone from check_results_1h and a cap on subscribers per page (found during T-090) | backend | T-090 | ⬜ TODO |  |  |
 | T-275 | On-call storage follow-ups (found during the T-060 review): schedule_overrides.created_at defaults to clock_timestamp() so a later override under the schedule lock is strictly newer (migration); the … | backend | T-060 | ⬜ TODO |  |  |
 | T-276 | Shared leave guard (found during the T-090 review): useLeaveGuard moves from apps/web/src/features/alerting to apps/web/src/app/public (T-064 has merged); the alerting pages import it from there | frontend |  | ⚙️ CONFIGURED | merge ab50766; web alerting + app tests 499/499, web tsc 0, eslint 0, check-diff OK 8 files |  |
@@ -197,7 +196,7 @@
 | T-284 | API on-call follow-ups (found during the T-060 review): an override/swap write whose range loaded a cut window (more than 2000 overrides) is refused with 409 instead of judging on the newest 2000; GE… | backend | T-060 | ⬜ TODO |  |  |
 | T-285 | Web onboarding follow-ups (found during the T-037 review round 2): the O2/O4 form unlocks when a later answer settles the outcome (setFrozen(outcome === 'maybe')), so an unknown outcome then 409 lets… | frontend | T-037 | ⚙️ CONFIGURED | merge c0a29a9; web onboarding tests 51/51, web tsc 0, eslint 0, check-diff OK 6 files |  |
 | T-286 | Web pages use the shared useLeaveGuard (found during T-276): policies/PolicyEditor.tsx, status/StatusPage.tsx (reads dirty directly, not through a ref, so a stale value may block or let go) and auth/… | frontend | T-276 | ⚙️ CONFIGURED | merge d6f5c15; web policies + status + auth tests 221/221, web tsc 0, eslint 0, check-diff OK 4 files |  |
-| T-287 | Worker realtime events through the outbox (coverage map package 2): outbox kind realtime (migration in T-310), the relay publishes it to dozor.realtime (routing key event.<org_id>) that the API ws re… | backend | T-246, T-221 | ♻️ CHANGES_REQUESTED |  |  |
+| T-287 | Worker realtime events through the outbox (coverage map package 2): outbox kind realtime (migration in T-310), the relay publishes it to dozor.realtime (routing key event.<org_id>) that the API ws re… | backend | T-246, T-221 | 🔍 IN_REVIEW |  |  |
 | T-288 | Web uses the T-232 incident fields (found during T-232): escalate sends {expect_level: incident.escalation_level}; the incident page uses has_postmortem instead of GET /postmortem per view (T-237's u… | frontend | T-232 | ⚙️ CONFIGURED | merged; web tsc 0, eslint 0, incidents+postmortem+overview+oncall 200 tests; implementer full web suite 1632; check-diff OK 11 files |  |
 | T-289 | Mobile apps use the T-232 incident fields (found during T-232): iOS Core/Models/Incidents.swift, FakeDozorSource, Watch models, widgets bridge and Android IncidentModels/IncidentDomain decode escalat… | mobile | T-232 | ⚙️ CONFIGURED |  |  |
 | T-290 | Endpoint-table fingerprint of optional bodies (found during the T-232 review): table-row.ts treats an optional request body as empty (escalate reads b-), so a later change to EscalateRequest is invis… | backend | T-232 | ⚙️ CONFIGURED | merged; contracts 277 tests, typecheck 0, lint 0, check-diff OK 3 files; rows changed: incidents.escalate b- -> b?40a22c6d, auth.logout b- -> b?1b5cfd9a |  |
@@ -256,8 +255,8 @@
 | T-344 | Web menu per the spec and X7 empty states (coverage map package 4): Environments, Settings and All checks entries, extra items removed; empty states for incidents, agents, channels, search | frontend | T-337, T-338, T-341, T-343 | ⬜ TODO |  |  |
 | T-345 | Channels API gaps of the G3 mockup (found during T-341): delivery counters per channel for 24 h (queued, expired, errors), DELETE /channels/{id}, test alert to every channel; web G3 turns them on | backend | T-339, T-342, T-341 | 🟡 IN_PROGRESS |  |  |
 | T-346 | Narrow outbox_pending_idx to kind <> 'realtime' after the T-287 worker is deployed (found during the T-310 review) | backend | T-287, T-310 | ⬜ TODO |  |  |
-| T-347 | Web P1 status-page editor per the mockup (coverage map package 4): live preview from the draft without an assumed preview endpoint, draft and publish flow, domain challenge from the page answer (T-27… | frontend | T-268, T-090 | ♻️ CHANGES_REQUESTED |  |  |
-| T-348 | Web K4 certificate fields on check rows and S1 environment rename/archive/restore per the mockups (coverage map package 4) | frontend | T-337 | ♻️ CHANGES_REQUESTED |  |  |
+| T-347 | Web P1 status-page editor per the mockup (coverage map package 4): live preview from the draft without an assumed preview endpoint, draft and publish flow, domain challenge from the page answer (T-27… | frontend | T-268, T-090 | ⚙️ CONFIGURED | review round 2 APPROVED; web lint+typecheck clean; full web run 1968/1969 with one leave-guard focus test failing under load, status tests 74/74 alone; gate green in the worktree |  |
+| T-348 | Web K4 certificate fields on check rows and S1 environment rename/archive/restore per the mockups (coverage map package 4) | frontend | T-337 | 🔍 IN_REVIEW |  |  |
 | T-349 | Indexes for the service history reads (found during the T-342 review): audit_log check deletions by service, incidents (org_id, root_service_id, started_at DESC, id DESC), maintenance_windows service… | backend | T-342, T-177 | ⬜ TODO |  |  |
 | T-350 | API for K4 and S1 (found during T-348): certificate fields (issuer, valid_to, days_left, SAN, TLS version) on SSL check rows or results from the stored result details, and the environment summary (se… | backend | T-348, T-345 | ⬜ TODO |  |  |
 
@@ -390,7 +389,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production images, compose, backups, runbook (deploy is run by the owner) | implementer | T-120, T-121 | ⬜ TODO |  |  |
 
-Closed: 11 — `tasks.mjs render --scope all`
+Closed: 12 — `tasks.mjs render --scope all`
 
 ## Open questions
 

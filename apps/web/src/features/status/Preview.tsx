@@ -1,11 +1,24 @@
 import { Button } from '@dozor/ui/button';
 import { UptimeBars, type UptimeDay, type UptimeState } from '@dozor/ui/uptime-bars';
 import { useFormat } from '../../app/public';
-import type { Draft } from './draft';
+import type { Draft, DraftComponent } from './draft';
 import { messages } from './messages';
-import type { PreviewComponent, PreviewFeed, PreviewState } from './source';
+import type { PageRow, PreviewComponent, PreviewFeed, PreviewState } from './source';
 
-export type PreviewLoad = { readonly kind: 'loading' } | { readonly kind: 'error'; readonly retry: () => void } | { readonly kind: 'ready'; readonly feed: PreviewFeed };
+/** A preview answer with the signature of the saved components it was asked for (componentsSignature of that base page). */
+export interface ReadFeed {
+  readonly feed: PreviewFeed;
+  readonly base: string;
+}
+export type PreviewLoad = { readonly kind: 'loading' } | { readonly kind: 'error'; readonly retry: () => void } | { readonly kind: 'ready'; readonly read: ReadFeed };
+
+/**
+ * What the server computes the live state from: the saved components with their sets of services (sorted, without repeats). A feed read
+ * for another signature was computed from other services and is not used.
+ */
+export function componentsSignature(page: Pick<PageRow, 'components'>): string {
+  return JSON.stringify(page.components.map((c) => [c.id, [...new Set(c.serviceIds)].sort()]));
+}
 
 const BAR: Record<PreviewState, UptimeState> = { operational: 'up', degraded: 'degraded', partial_outage: 'down', major_outage: 'down', maintenance: 'none', unknown: 'none' };
 const STATE_KEY = {
@@ -18,13 +31,35 @@ const STATE_KEY = {
 } as const;
 
 /**
+ * The live state of a component of the draft. The server computes it for the SAVED component from the SAVED services, so it is used only
+ * when the feed was read for exactly this saved page (its signature: an answer kept from before a publish or a change elsewhere is not)
+ * and the draft component is that saved component with the same services; a new component, or one whose services changed in the draft,
+ * has no state until it is published (never the state of other services). null: no state to show.
+ */
+export function liveStateOf(component: DraftComponent, saved: PageRow, read: ReadFeed | null): PreviewComponent | null {
+  if (read === null || read.base !== componentsSignature(saved)) return null;
+  const feed = read.feed;
+  const was = saved.components.find((c) => c.id === component.key);
+  if (was === undefined) return null;
+  // the same SET of services (the order does not matter, a repeated id does not count twice)
+  const before = new Set(was.serviceIds);
+  const now = new Set(component.serviceIds);
+  const same = before.size === now.size && [...before].every((s) => now.has(s));
+  return same ? (feed.components.get(component.key) ?? null) : null;
+}
+
+/**
  * The live preview of the public page, drawn from the draft in the editor. EVERY string (page title, component names, notice and incident
  * updates) goes in as a React text node: never as HTML, and nothing is loaded from another origin (no iframe, no image of the customer).
  */
-export function Preview({ draft, load }: { draft: Draft; load: PreviewLoad }) {
+export function Preview({ draft, saved, load }: { draft: Draft; saved: PageRow; load: PreviewLoad }) {
   const t = messages.useT();
   const format = useFormat();
-  const feed = load.kind === 'ready' ? load.feed : null;
+  const read = load.kind === 'ready' ? load.read : null;
+  // the notice and the incidents belong to the page, not to its components: they are shown from any answer of this page
+  const feed = read?.feed ?? null;
+  // a feed of this very saved page: a component without state then really waits for a publish (an older answer is being refreshed)
+  const current = read !== null && read.base === componentsSignature(saved);
   const title = draft.name.trim() === '' ? t('previewUntitled') : draft.name.trim();
   const domain = draft.domain.trim();
   const where = domain === '' ? t('previewSlugHost', { slug: draft.slug }) : domain;
@@ -56,15 +91,18 @@ export function Preview({ draft, load }: { draft: Draft; load: PreviewLoad }) {
         ) : (
           <ul className="status-comps" aria-label={t('previewComponents')}>
             {draft.components.map((c) => {
-              const data: PreviewComponent | undefined = feed?.components.get(c.key);
+              const data = liveStateOf(c, saved, read);
               const name = c.name.trim() === '' ? t('componentUnnamed') : c.name.trim();
               const days: UptimeDay[] = (data?.days ?? []).map((d) => ({ state: BAR[d] }));
-              const bad = data !== undefined && data.state !== 'operational';
+              const bad = data !== null && data.state !== 'operational';
+              // the feed was read, but this component has no state of its own yet: it gets one once the draft is published
+              const later = current && data === null;
               return (
                 <li key={c.key} className="status-comp">
                   <div className="status-comp-line">
                     <span>{name}</span>
                     {bad && <span className="status-comp-state" data-state={data.state}>{t(STATE_KEY[data.state])}</span>}
+                    {later && <span className="status-comp-meta dz-text-muted">{t('previewAfterPublish')}</span>}
                     {draft.toggles.showResponseTime && data?.responseMs != null && <span className="status-comp-meta dz-text-muted">{t('previewResponse', { ms: format.number(data.responseMs) })}</span>}
                     <span className="status-comp-meta">{data?.uptime == null ? '' : `${format.number(data.uptime, { maximumFractionDigits: 2 })}%`}</span>
                   </div>

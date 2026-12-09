@@ -11676,7 +11676,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "A2 shows the dependency chain with the root cause marked per the mockup from existing API data (incident, services graph, check results), the last error (status, message, time) of the failing check, and people by name from the members list",
         "missing data degrades to a clear placeholder, never a crash",

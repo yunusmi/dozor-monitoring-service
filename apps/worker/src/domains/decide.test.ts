@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { covers, decide, REVERIFY_ACTIONS, streakOf } from './decide.ts';
+import { API_OUTCOME_ACTIONS, covers, decide, REVERIFY_ACTIONS, streakOf } from './decide.ts';
 import { INTERIM_REVERIFY_PARAMS, validParams } from './params.ts';
 
 const H = 60 * 60 * 1000;
@@ -16,6 +16,11 @@ describe('streakOf', () => {
     expect(streakOf(undefined, CONFIRMED)).toEqual(none);
     expect(streakOf({ action: REVERIFY_ACTIONS.restored, since: null }, CONFIRMED)).toEqual(none);
     expect(streakOf({ action: REVERIFY_ACTIONS.released, since: new Date(T0).toISOString() }, CONFIRMED)).toEqual(none);
+  });
+
+  it('an API look that found the proof (the SQL picks only outcome verified) ends a streak', () => {
+    for (const action of API_OUTCOME_ACTIONS) expect(streakOf({ action, since: null }, CONFIRMED)).toEqual(none);
+    expect(API_OUTCOME_ACTIONS).toEqual(['domains.verify.outcome', 'statusPages.verifyDomain.outcome']);
   });
 
   it('a missing entry opens a streak since its time', () => {

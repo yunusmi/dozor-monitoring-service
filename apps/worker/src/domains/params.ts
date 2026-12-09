@@ -11,7 +11,10 @@ export interface ReverifyParams {
   /**
    * INTERIM (not in the spec): a confirmation is released only after its proof was definitely gone (`not_found`) at a look and is still
    * definitely gone at a look at least this long after the first one, with no look in between that found it. A look with no usable answer
-   * (`unreachable`: SERVFAIL, time-out, refused, a 5xx) never counts as gone and never ends the wait.
+   * (`unreachable`: SERVFAIL, time-out, refused, a 5xx) never counts as gone and never ends the wait; a look of the API that found the
+   * proof (`domains.verify.outcome`, `statusPages.verifyDomain.outcome` with outcome `verified`) ends it.
+   * OPEN (Q-24): a file-confirmed host that now resolves only to denied addresses (private, or Dozor's own, e.g. a CNAME to the Dozor
+   * pages host) is `unreachable` for ever, so that confirmation is never released (probe.ts).
    */
   readonly graceMs: number;
 }

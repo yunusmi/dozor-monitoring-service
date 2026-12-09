@@ -8,7 +8,11 @@
 // a confirmation it holds, so it fails closed toward keeping it: only an answer that really says "the proof is not there" is
 // `not_found`. For DNS that is NXDOMAIN or NODATA (ENOTFOUND, ENODATA) or an answer without the value; every other DNS error (SERVFAIL,
 // time-out, refused, a malformed answer) is `unreachable`. For the file it is an answer of the domain's server with a status that is
-// not a server failure; no answer at all, a 5xx, 408 or 429 is `unreachable`.
+// not a server failure, or (review of T-277) a host that no longer exists: when the HTTP check got no answer, a separate look-up of
+// the host's A and AAAA records through the same injectable resolver (only asked, never connected to, so outside the connect policy)
+// that says NXDOMAIN, or NODATA for both, is `not_found`. Any address at all, any other DNS error, an aborted look, a refused
+// connection, a time-out or a TLS failure is `unreachable`. OPEN (Q-24): a host that now resolves only to denied addresses (private,
+// or Dozor's own, e.g. a CNAME to the Dozor pages host) stays `unreachable`, so its file confirmation is never released.
 // The outcome is one of three words: no error text, address, status or body of the target reaches the caller or the log.
 import {
   createNetworkPolicy,
@@ -149,7 +153,32 @@ export class DomainProofProbe implements ProofProbe {
       { baseUrl: `https://${request.domain}`, method: 'GET', path: FILE_PATH, headers: [], expect: { status: 200 } },
       { ...FILE_OPTIONS, timeoutMs: this.#settings.timeoutMs, ...(signal === undefined ? {} : { signal }) },
     );
-    return fileOutcome(result, request.challenge);
+    const outcome = fileOutcome(result, request.challenge);
+    if (result.kind === 'response' || outcome !== 'unreachable') return outcome;
+    return this.#hostGone(request.domain, signal);
+  }
+
+  /** `not_found` when the host itself definitely does not exist (NXDOMAIN, or NODATA for both A and AAAA); else `unreachable`. */
+  async #hostGone(host: string, outer: AbortSignal | undefined): Promise<ProofOutcome> {
+    if (outer?.aborted === true) return 'unreachable';
+    const own = AbortSignal.timeout(this.#settings.timeoutMs);
+    const signal = outer === undefined ? own : AbortSignal.any([own, outer]);
+    const ask = async (type: 'A' | 'AAAA'): Promise<'nxdomain' | 'nodata' | 'other'> => {
+      try {
+        const records: unknown = await this.#settings.dns.query({ name: host, type, server: null, timeoutMs: this.#settings.timeoutMs, signal });
+        return Array.isArray(records) && records.length === 0 ? 'nodata' : 'other';
+      } catch (error) {
+        const code = codeOf(error);
+        return code === 'ENOTFOUND' ? 'nxdomain' : code === 'ENODATA' ? 'nodata' : 'other';
+      }
+    };
+    const a = await ask('A');
+    if (signal.aborted) return 'unreachable';
+    if (a === 'nxdomain') return 'not_found';
+    if (a !== 'nodata') return 'unreachable';
+    const aaaa = await ask('AAAA');
+    if (signal.aborted) return 'unreachable';
+    return aaaa === 'nxdomain' || aaaa === 'nodata' ? 'not_found' : 'unreachable';
   }
 }
 

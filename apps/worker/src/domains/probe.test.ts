@@ -146,6 +146,35 @@ describe('file proof', () => {
     }
   });
 
+  it('a host that no longer exists (NXDOMAIN, or NODATA for A and AAAA) is definitely gone, without a connection', async () => {
+    for (const answers of [{ 'A example.com': 'ENOTFOUND' }, {}, { 'A example.com': [], 'AAAA example.com': 'ENODATA' }, { 'A example.com': 'ENODATA', 'AAAA example.com': 'ENOTFOUND' }]) {
+      const { probe, seen } = probeWith(answers);
+      expect(await probe.look(fileLook)).toBe('not_found');
+      expect(seen.dials).toEqual([]);
+      expect(seen.queries.some((query) => query.type === 'TXT')).toBe(false);
+    }
+  });
+
+  it('a host lookup that fails otherwise, or answers half, or any address at all is no answer', async () => {
+    for (const answers of [
+      { 'A example.com': 'ESERVFAIL' },
+      { 'A example.com': 'ETIMEOUT' },
+      { 'A example.com': 'EREFUSED' },
+      { 'A example.com': 'THROW_PLAIN' },
+      { 'A example.com': 'ENODATA', 'AAAA example.com': 'ESERVFAIL' },
+      { 'A example.com': 'ENODATA', 'AAAA example.com': ['fd00::1'] },
+      { 'A example.com': ['10.0.0.5'] },
+    ]) {
+      expect(await probeWith(answers).probe.look(fileLook)).toBe('unreachable');
+    }
+  });
+
+  it('an aborted file look is no answer even for a host that does not exist', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    expect(await probeWith({ 'A example.com': 'ENOTFOUND' }).probe.look(fileLook, controller.signal)).toBe('unreachable');
+  });
+
   it('a public address is dialled on port 443 only; a refused connection is no answer; denyCidrs are never dialled', async () => {
     const open = probeWith({ 'A example.com': ['93.184.216.34'] });
     expect(await open.probe.look(fileLook)).toBe('unreachable');

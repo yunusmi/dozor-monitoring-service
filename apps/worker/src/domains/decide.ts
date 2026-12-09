@@ -2,8 +2,8 @@
 //
 // The wait for a proof that is gone (a "streak") is kept in the audit log of the company, not in a column: the first look that finds the
 // proof definitely gone writes `domains.reverify.missing` with the time (`proof_missing_since`); a later look that finds it again writes
-// `domains.reverify.restored`; the release writes `domains.reverify.released`. The latest of these three entries of the domain row says
-// whether a streak is open and since when. So the state survives restarts and is the same for every worker, and every change of it is
+// `domains.reverify.restored`; the release writes `domains.reverify.released`. The latest of these three entries of the domain row, or
+// of an API look that found the proof (API_OUTCOME_ACTIONS with outcome `verified`), says whether a streak is open and since when. So the state survives restarts and is the same for every worker, and every change of it is
 // audited anyway.
 //
 // Fail closed toward keeping the confirmation:
@@ -20,6 +20,12 @@ export const REVERIFY_ACTIONS = Object.freeze({
 });
 
 export const STREAK_ACTIONS: readonly string[] = Object.freeze([REVERIFY_ACTIONS.missing, REVERIFY_ACTIONS.restored, REVERIFY_ACTIONS.released]);
+
+/**
+ * The outcome entries of a look of the API (apps/api domains.controller.ts and status.controller.ts OUTCOME_ACTION, object `domain`,
+ * `after.outcome`). One with outcome `verified` ends a streak like `restored`: the proof was there after the streak began.
+ */
+export const API_OUTCOME_ACTIONS: readonly string[] = Object.freeze(['domains.verify.outcome', 'statusPages.verifyDomain.outcome']);
 
 export type Look = 'verified' | 'not_found' | 'unreachable';
 

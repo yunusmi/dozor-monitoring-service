@@ -3,23 +3,28 @@
 // got 409. This sweep looks at every confirmed domain again every `intervalMs` and releases a confirmation whose proof stayed
 // definitely gone for `graceMs` (params.ts, INTERIM; decide.ts for the rules). No leader, like the other sweeps of the worker:
 //  1. companies: dozor_system pages through the company ids (orgs.id is all it may read), a cursor over passes like the janitor;
-//  2. due: in the scope of each company (dozor_app, RLS) the confirmed rows whose last look (`last_checked_at`, of the API or of this
-//     sweep) is older than the interval, oldest first, at most `looksPerCompany`;
+//  2. company pass (one short transaction, dozor_app, RLS): page claims that no confirmed domain of the company covers any more (the API
+//     revoked the row after a look that found the proof gone, or DELETE /domains/{id} removed it; both leave the page's
+//     domain_verified_at) are released at once: there is no proof left to wait for. Then the confirmed rows whose last look
+//     (`last_checked_at`, of the API or of this sweep) is older than the interval, oldest first, at most `looksPerCompany`;
 //  3. stamp (short transaction): the row FOR NO KEY UPDATE SKIP LOCKED, judged due again under the lock, `last_checked_at` = now. A
 //     second worker finds it locked or freshly stamped and leaves it; the API's cooldown counts from it as from its own looks;
 //  4. look: the proof (probe.ts) with no transaction or connection held;
-//  5. settle (short transaction), only for an answer (`verified`, `not_found`): the company FOR KEY SHARE, for `not_found` the status
-//     pages the row covers FOR NO KEY UPDATE (id order), then the row FOR NO KEY UPDATE: the lock order of the API's verify-domain
-//     (company, page, row). The outcome is written only when the row still carries the stamp of step 3 and is still confirmed (an API
-//     look meanwhile wins). A release clears `verified_at` of the row and `domain_verified_at` of every page it covered that no other
-//     confirmed domain of the company covers, so the unique claim on the name is free. Every change is audited (actor `system`).
+//  5. settle (short transaction), only for an answer (`verified`, `not_found`): the outcome is written only when the row still carries
+//     the stamp of step 3 and is still confirmed (an API look meanwhile wins). A release clears `verified_at` of the row and
+//     `domain_verified_at` of every page it covered that no other confirmed domain of the company covers, so the unique claim on the
+//     name is free. Every change is audited (actor `system`).
+// Lock order everywhere (steps 2 and 5): the company FOR KEY SHARE, the pages FOR NO KEY UPDATE in id order, then ALL domain rows of the
+// company FOR NO KEY UPDATE in id order: the order of the API's verify-domain (company, page, row), which holds one row; the API's other
+// writers of a domain row hold no page. Locking all rows (at most MAX_DOMAINS, 100) makes "covered by another confirmed domain" read
+// the latest committed rows, and two settles of the same company cannot deadlock.
 // What a release does NOT do: cloud checks of hosts below the domain keep running as they are. The limits of unconfirmed domains
 // (BUSINESS_LOGIC 12, Q-06) are judged by the API when a check is saved (domains/limits.ts), exactly as after an API look that finds
 // the proof gone (VERIFY_POLICY.onProofGone `revoke`); re-judging existing checks when a confirmation ends is T-213 (API side).
 import { uuidv7, type AppDatabase, type SystemDatabase, type TenantScope } from '@dozor/database/client';
 import { z } from 'zod';
 import type { Logger } from '../logger.ts';
-import { type ConfirmedDomain, covers, COVERAGE, type Decision, decide, REVERIFY_ACTIONS, STREAK_ACTIONS, streakOf } from './decide.ts';
+import { API_OUTCOME_ACTIONS, type ConfirmedDomain, covers, COVERAGE, type Decision, decide, REVERIFY_ACTIONS, STREAK_ACTIONS, streakOf } from './decide.ts';
 import { INTERIM_REVERIFY_PARAMS, type ReverifyParams, validParams } from './params.ts';
 import type { ProofOutcome, ProofProbe, ProofRequest } from './probe.ts';
 
@@ -36,7 +41,8 @@ export const DUE_SQL = `SELECT id FROM domain_verifications
 
 const ROW_COLUMNS = 'id, domain, method, challenge, verified_at, last_checked_at';
 export const STAMP_LOCK_SQL = `SELECT ${ROW_COLUMNS} FROM domain_verifications WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE SKIP LOCKED`;
-export const SETTLE_LOCK_SQL = `SELECT ${ROW_COLUMNS} FROM domain_verifications WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE`;
+/** Every domain row of the company, locked in id order (see the lock order above). */
+export const ROWS_LOCK_SQL = `SELECT ${ROW_COLUMNS} FROM domain_verifications WHERE org_id = $1 ORDER BY id FOR NO KEY UPDATE`;
 export const STAMP_SQL = 'UPDATE domain_verifications SET last_checked_at = $3 WHERE org_id = $1 AND id = $2';
 export const SHARE_COMPANY_SQL = 'SELECT id FROM orgs WHERE id = $1 FOR KEY SHARE';
 
@@ -44,10 +50,19 @@ export const SHARE_COMPANY_SQL = 'SELECT id FROM orgs WHERE id = $1 FOR KEY SHAR
 export const COVERED_PAGES_SQL = `SELECT id, custom_domain, domain_verified_at FROM status_pages
   WHERE org_id = $1 AND domain_verified_at IS NOT NULL AND (custom_domain = $2 OR ($3::boolean AND right(custom_domain, $5::int) = $4))
   ORDER BY id FOR NO KEY UPDATE`;
+/** The confirmed pages of company $1, no lock. */
+export const CONFIRMED_PAGES_SQL = 'SELECT id, custom_domain, domain_verified_at FROM status_pages WHERE org_id = $1 AND domain_verified_at IS NOT NULL ORDER BY id';
+/** Pages $2 of company $1 still confirmed, locked in id order. */
+export const LOCK_PAGES_SQL = `SELECT id, custom_domain, domain_verified_at FROM status_pages
+  WHERE org_id = $1 AND id = ANY ($2::uuid[]) AND domain_verified_at IS NOT NULL ORDER BY id FOR NO KEY UPDATE`;
 
-/** The latest streak entry of row $2 ($3 the actions); `since` is null in entries that carry none. */
+/**
+ * The latest entry of row $2 that opens or ends a streak: ours ($3), or an API look ($4) that found the proof. `since` is null in
+ * entries that carry none.
+ */
 export const STREAK_SQL = `SELECT action, diff -> 'after' ->> 'proof_missing_since' AS since FROM audit_log
-  WHERE org_id = $1 AND object_type = 'domain' AND object_id = $2 AND action = ANY ($3::text[])
+  WHERE org_id = $1 AND object_type = 'domain' AND object_id = $2
+    AND (action = ANY ($3::text[]) OR (action = ANY ($4::text[]) AND diff -> 'after' ->> 'outcome' = 'verified'))
   ORDER BY at DESC, id DESC LIMIT 1`;
 
 export const RELEASE_SQL = 'UPDATE domain_verifications SET verified_at = NULL WHERE org_id = $1 AND id = $2 AND last_checked_at = $3 RETURNING id';
@@ -68,8 +83,11 @@ const DomainRow = z.object({
 });
 type DomainRow = z.infer<typeof DomainRow>;
 const PageRow = z.object({ id: z.uuid(), custom_domain: z.string(), domain_verified_at: z.date() });
+type PageRow = z.infer<typeof PageRow>;
 const ConfirmedRow = z.object({ domain: z.string(), method: z.enum(['dns', 'file']) });
 const StreakRow = z.object({ action: z.string(), since: z.string().nullable() });
+
+type Query = TenantScope<unknown>['query'];
 
 export interface ReverifySweepOptions {
   readonly system: SystemDatabase<unknown>;
@@ -89,6 +107,8 @@ export interface ReverifySweepOptions {
   /** Looks of one company per pass, so one company with many domains does not starve the others. Default 5. */
   readonly looksPerCompany?: number;
   readonly scopeTimeoutMs?: number;
+  /** The company ids after `after`, in id order, at most `limit`. Default: dozor_system reads orgs (tests narrow it to their companies). */
+  readonly companies?: (after: string | null, limit: number) => Promise<readonly string[]>;
 }
 
 export type LookResult =
@@ -98,8 +118,13 @@ export type LookResult =
 
 export interface ReverifyReport {
   readonly companies: number;
+  /** Looks that got an answer or none (`unreachable` included). */
   readonly looked: number;
+  /** Looks without a usable answer. */
+  readonly unreachable: number;
   readonly released: number;
+  /** Page claims released: with a released domain, or because no confirmed domain covered them any more. */
+  readonly pagesReleased: number;
   readonly failed: number;
   /** The pass over all companies is complete; the next tick starts from the first company again. */
   readonly wrapped: boolean;
@@ -111,6 +136,20 @@ const positive = (name: string, value: number): number => {
 };
 
 const iso = (ms: number): string => new Date(ms).toISOString();
+
+const audit = (query: Query, orgId: string, action: string, objectType: string, objectId: string, diff: Record<string, unknown>): Promise<unknown> =>
+  query(AUDIT_SQL, [orgId, uuidv7(), action, objectType, objectId, JSON.stringify(diff), AUDIT_SOURCE]);
+
+/** Clears the claim of a locked, confirmed page and audits it. */
+async function releasePage(query: Query, orgId: string, page: PageRow, after: Record<string, unknown>): Promise<void> {
+  await query(RELEASE_PAGE_SQL, [orgId, page.id]);
+  await audit(query, orgId, PAGE_RELEASED_ACTION, 'status_page', page.id, {
+    before: { custom_domain: page.custom_domain, domain_verified_at: iso(page.domain_verified_at.getTime()) },
+    after: { custom_domain: page.custom_domain, domain_verified_at: null, ...after },
+  });
+}
+
+const confirmedOf = (rows: readonly DomainRow[]): ConfirmedDomain[] => rows.filter((row) => row.verified_at !== null).map((row) => ({ domain: row.domain, method: row.method }));
 
 export class ReverifySweep {
   readonly #o: ReverifySweepOptions;
@@ -125,6 +164,8 @@ export class ReverifySweep {
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<unknown> | null = null;
   #stopped = true;
+  /** Each start gets its own number: a loop of an earlier start never schedules itself again. */
+  #generation = 0;
   #abort = new AbortController();
 
   constructor(options: ReverifySweepOptions) {
@@ -142,21 +183,30 @@ export class ReverifySweep {
     return this.#cursor;
   }
 
-  /** Ticks every `tickMs` until `stop`; a failed tick is logged and the next one tries again. */
+  /**
+   * Ticks every `tickMs` until `stop`; a failed tick is logged and the next one tries again. A start while the tick of an earlier start
+   * is still in flight (a stop not awaited) begins after that tick: never two ticks at once.
+   */
   start(): void {
     if (!this.#stopped) return;
     this.#stopped = false;
     this.#abort = new AbortController();
+    this.#generation += 1;
+    const generation = this.#generation;
+    const live = (): boolean => !this.#stopped && generation === this.#generation;
     const loop = (): void => {
-      if (this.#stopped) return;
-      this.#running = this.tick()
+      if (!live() || this.#running !== null) return;
+      const run: Promise<unknown> = this.tick()
         .catch((error: unknown) => this.#o.logger.error('domains.reverify_tick_failed', error))
         .finally(() => {
-          this.#running = null;
-          if (!this.#stopped) this.#timer = setTimeout(loop, this.#tickMs);
+          if (this.#running === run) this.#running = null;
+          if (live()) this.#timer = setTimeout(loop, this.#tickMs);
         });
+      this.#running = run;
     };
-    loop();
+    const previous = this.#running;
+    if (previous === null) loop();
+    else void previous.finally(() => setImmediate(loop));
   }
 
   /** Stops the timer, aborts a look in flight (its row is looked at again after the interval) and waits for the tick. */
@@ -174,24 +224,32 @@ export class ReverifySweep {
     return now;
   }
 
+  async #companyIds(): Promise<readonly string[]> {
+    if (this.#o.companies !== undefined) return this.#o.companies(this.#cursor, this.#companies);
+    const rows = await this.#o.system.system(({ query }) => query(COMPANIES_SQL, [this.#cursor, this.#companies]), { timeoutMs: this.#timeoutMs });
+    return rows.map((row) => OrgRow.parse(row).id);
+  }
+
   /** One bounded pass: at most `companiesPerTick` companies and `looksPerTick` looks. */
   async tick(): Promise<ReverifyReport> {
-    const rows = await this.#o.system.system(({ query }) => query(COMPANIES_SQL, [this.#cursor, this.#companies]), { timeoutMs: this.#timeoutMs });
-    const orgIds = rows.map((row) => OrgRow.parse(row).id);
+    const orgIds = (await this.#companyIds()).map((id) => z.uuid().parse(id));
+    const signal = this.#abort.signal;
     let budget = this.#looks;
     let companies = 0;
     let looked = 0;
+    let unreachable = 0;
     let released = 0;
+    let pagesReleased = 0;
     let failed = 0;
     let unfinished = false;
     for (const orgId of orgIds) {
-      if (budget <= 0 || this.#abort.signal.aborted) {
+      if (budget <= 0 || signal.aborted) {
         unfinished = true;
         break;
       }
-      let due: string[];
+      let pass: { due: string[]; pagesReleased: number };
       try {
-        due = await this.due(orgId, Math.min(budget, this.#perCompany));
+        pass = await this.companyPass(orgId, Math.min(budget, this.#perCompany));
       } catch (error) {
         failed += 1;
         this.#o.logger.error('domains.reverify_due_failed', error, { orgId });
@@ -199,17 +257,20 @@ export class ReverifySweep {
         continue;
       }
       companies += 1;
-      for (const id of due) {
-        if (this.#abort.signal.aborted) break;
+      pagesReleased += pass.pagesReleased;
+      for (const id of pass.due) {
+        if (signal.aborted) break;
         budget -= 1;
         const result = await this.reverifyLogged(orgId, id);
         if (result === 'failed') failed += 1;
         else if (result.status === 'looked') {
           looked += 1;
+          if (result.look === 'unreachable') unreachable += 1;
           if (result.decision === 'release') released += 1;
+          pagesReleased += result.pagesReleased;
         }
       }
-      if (this.#abort.signal.aborted) {
+      if (signal.aborted) {
         unfinished = true;
         break;
       }
@@ -217,16 +278,47 @@ export class ReverifySweep {
     }
     const wrapped = !unfinished && orgIds.length < this.#companies;
     if (wrapped) this.#cursor = null;
-    const report = { companies, looked, released, failed, wrapped };
-    if (released > 0 || failed > 0) this.#o.logger.info('domains.reverify_pass', report);
+    const report = { companies, looked, unreachable, released, pagesReleased, failed, wrapped };
+    if (released > 0 || pagesReleased > 0 || failed > 0) this.#o.logger.info('domains.reverify_pass', report);
     return report;
   }
 
-  /** The confirmed rows of a company whose last look is at least the interval old, oldest first. */
-  async due(orgId: string, limit: number): Promise<string[]> {
+  /** Step 2 of the top of the file for one company: uncovered page claims released, then the due rows. */
+  async companyPass(orgId: string, limit: number): Promise<{ due: string[]; pagesReleased: number }> {
     const before = new Date(this.#now() - this.#params.intervalMs);
-    const rows = await this.#o.app.tenant(orgId, { timeoutMs: this.#timeoutMs }, ({ query }) => query(DUE_SQL, [orgId, before, limit]));
-    return rows.map((row) => IdRow.parse(row).id);
+    const pass = await this.#o.app.tenant(orgId, { timeoutMs: this.#timeoutMs }, async (scope) => {
+      const pagesReleased = await this.#releaseUncovered(scope);
+      const due = (await scope.query(DUE_SQL, [orgId, before, limit])).map((row) => IdRow.parse(row).id);
+      return { due, pagesReleased };
+    });
+    if (pass.pagesReleased > 0) this.#o.logger.info('domains.reverify_uncovered_pages_released', { orgId, pagesReleased: pass.pagesReleased });
+    return pass;
+  }
+
+  /** The confirmed rows of a company whose last look is at least the interval old, oldest first (and step 2's page claims). */
+  async due(orgId: string, limit: number): Promise<string[]> {
+    return (await this.companyPass(orgId, limit)).due;
+  }
+
+  /** Page claims no confirmed domain of the company covers: a plain read first, the locks only when there is one. */
+  async #releaseUncovered(scope: TenantScope<unknown>): Promise<number> {
+    const { query, orgId } = scope;
+    const pages = (await query(CONFIRMED_PAGES_SQL, [orgId])).map((row) => PageRow.parse(row));
+    if (pages.length === 0) return 0;
+    const confirmed: ConfirmedDomain[] = (await query(CONFIRMED_SQL, [orgId])).map((row) => ConfirmedRow.parse(row));
+    const candidates = pages.filter((page) => !confirmed.some((domain) => covers(domain, page.custom_domain)));
+    if (candidates.length === 0) return 0;
+    await query(SHARE_COMPANY_SQL, [orgId]);
+    const locked = (await query(LOCK_PAGES_SQL, [orgId, candidates.map((page) => page.id)])).map((row) => PageRow.parse(row));
+    const rows = (await query(ROWS_LOCK_SQL, [orgId])).map((row) => DomainRow.parse(row));
+    const confirmedNow = confirmedOf(rows);
+    let released = 0;
+    for (const page of locked) {
+      if (confirmedNow.some((domain) => covers(domain, page.custom_domain))) continue;
+      await releasePage(query, orgId, page, { reason: 'no_confirmed_domain' });
+      released += 1;
+    }
+    return released;
   }
 
   async reverifyLogged(orgId: string, id: string): Promise<LookResult | 'failed'> {
@@ -286,27 +378,25 @@ export class ReverifySweep {
             PageRow.parse(page),
           )
         : [];
-    const [raw] = await query(SETTLE_LOCK_SQL, [orgId, before.id]);
-    if (raw === undefined) return { status: 'superseded', reason: 'gone' };
-    const row = DomainRow.parse(raw);
+    const rows = (await query(ROWS_LOCK_SQL, [orgId])).map((entry) => DomainRow.parse(entry));
+    const row = rows.find((entry) => entry.id === before.id);
+    if (row === undefined) return { status: 'superseded', reason: 'gone' };
     if (row.last_checked_at === null || row.last_checked_at.getTime() !== stamp.getTime()) return { status: 'superseded', reason: 'looked_again' };
     if (row.verified_at === null) return { status: 'superseded', reason: 'not_confirmed' };
-    const [latest] = (await query(STREAK_SQL, [orgId, row.id, STREAK_ACTIONS])).map((entry) => StreakRow.parse(entry));
+    const [latest] = (await query(STREAK_SQL, [orgId, row.id, STREAK_ACTIONS, API_OUTCOME_ACTIONS])).map((entry) => StreakRow.parse(entry));
     const decision = decide(look, streakOf(latest, row.verified_at), stamp.getTime(), this.#params.graceMs);
-    const audit = (action: string, objectType: string, objectId: string, diff: Record<string, unknown>): Promise<unknown> =>
-      query(AUDIT_SQL, [orgId, uuidv7(), action, objectType, objectId, JSON.stringify(diff), AUDIT_SOURCE]);
     let pagesReleased = 0;
     switch (decision.kind) {
       case 'keep':
         break;
       case 'missing':
-        await audit(REVERIFY_ACTIONS.missing, 'domain', row.id, {
+        await audit(query, orgId, REVERIFY_ACTIONS.missing, 'domain', row.id, {
           before: { verified_at: iso(row.verified_at.getTime()), proof: 'present' },
           after: { verified_at: iso(row.verified_at.getTime()), proof: 'missing', proof_missing_since: iso(decision.since), grace_ms: this.#params.graceMs },
         });
         break;
       case 'restored':
-        await audit(REVERIFY_ACTIONS.restored, 'domain', row.id, {
+        await audit(query, orgId, REVERIFY_ACTIONS.restored, 'domain', row.id, {
           before: { proof: 'missing', proof_missing_since: iso(decision.since) },
           after: { proof: 'present' },
         });
@@ -314,19 +404,15 @@ export class ReverifySweep {
       case 'release': {
         // The row is locked with this stamp: the update cannot miss it; if it did, the whole settle rolls back.
         if ((await query(RELEASE_SQL, [orgId, row.id, stamp])).length !== 1) throw new Error('domain reverify: a locked row with the stamp of this look was not released');
-        await audit(REVERIFY_ACTIONS.released, 'domain', row.id, {
+        await audit(query, orgId, REVERIFY_ACTIONS.released, 'domain', row.id, {
           before: { domain: row.domain, method: row.method, verified_at: iso(row.verified_at.getTime()), proof_missing_since: iso(decision.since) },
           after: { domain: row.domain, method: row.method, verified_at: null, proof_missing_since: iso(decision.since), released_at: iso(stamp.getTime()) },
         });
-        const confirmed: ConfirmedDomain[] = (await query(CONFIRMED_SQL, [orgId])).map((entry) => ConfirmedRow.parse(entry));
+        const others = confirmedOf(rows.filter((entry) => entry.id !== row.id));
         for (const page of pages) {
           if (!covers(row, page.custom_domain)) continue;
-          if (confirmed.some((other) => covers(other, page.custom_domain))) continue;
-          await query(RELEASE_PAGE_SQL, [orgId, page.id]);
-          await audit(PAGE_RELEASED_ACTION, 'status_page', page.id, {
-            before: { custom_domain: page.custom_domain, domain_verified_at: iso(page.domain_verified_at.getTime()) },
-            after: { custom_domain: page.custom_domain, domain_verified_at: null, domain_id: row.id },
-          });
+          if (others.some((other) => covers(other, page.custom_domain))) continue;
+          await releasePage(query, orgId, page, { domain_id: row.id, reason: 'proof_gone' });
           pagesReleased += 1;
         }
         break;

@@ -2,7 +2,7 @@ import { type CreationOptional, type InferAttributes, type InferCreationAttribut
 import { filled, json, type JsonObject, requiredFlag, text, texts, timeOrNull, uuidPk } from './columns.ts';
 import type { SCHEDULED_SEND_KINDS } from './values.ts';
 
-// Alert rules, the digest and once-only sends (T-310, migrations 0003-60 and 0003-63).
+// Alert rules, the digest and once-only sends (T-310, migrations 0003-90 and 0003-93).
 
 export function defineAlertRule(sequelize: Sequelize) {
   /** The company defaults: one document of the contracts `alerting` rules, at most 64 KiB. */
@@ -34,7 +34,7 @@ export function defineAlertRuleOverride(sequelize: Sequelize) {
 }
 
 export function defineDigestSetting(sequelize: Sequelize) {
-  /** The daily digest of a company. `sendTime` is 'HH:MM' in `timezone`; `enabledAt` is when it was last switched on. */
+  /** The daily digest of a company. `sendTime` is 'HH:MM' in `timezone`; `enabledAt` is when it was last switched on, null exactly while it is off. */
   class DigestSetting extends Model<InferAttributes<DigestSetting>, InferCreationAttributes<DigestSetting>> {
     declare orgId: string;
     declare enabled: boolean;

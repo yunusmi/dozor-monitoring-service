@@ -316,8 +316,9 @@ describe('rotation: drag and drop with a keyboard alternative', () => {
     const source = await open();
     // Anna and "You" trade weeks in the primary layer; the reserve lags a week and would hit the same person
     fireEvent.click(screen.getAllByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' })[0] as HTMLElement);
-    expect(await screen.findByText(/один человек окажется и в основном, и в резервном/)).toBeTruthy();
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить порядок' }).disabled).toBe(true);
+    // the screen saw every override (fake) and, once read, the vacations ahead: then it is sure and blocks
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить порядок' }).disabled).toBe(true));
+    expect(screen.getByText(/^С таким порядком один человек окажется и в основном, и в резервном/)).toBeTruthy();
     expect(source.calls).not.toContain('reorder');
   });
 

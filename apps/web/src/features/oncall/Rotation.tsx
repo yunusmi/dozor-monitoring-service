@@ -12,8 +12,11 @@ export interface RotationProps {
   readonly nameOf: (id: string) => string;
   readonly hint: string;
   readonly canEdit: boolean;
-  /** Why the current draft cannot be saved (already translated), or null. */
-  readonly problem: string | null;
+  /**
+   * What is wrong with the current draft (already translated), or null. `blocking`: the screen is sure (it saw every override and
+   * vacation the check needs) and Save is disabled; otherwise it is a warning, Save stays enabled and the server decides.
+   */
+  readonly problem: { readonly text: string; readonly blocking: boolean } | null;
   readonly busy: boolean;
   readonly onDraft: (members: readonly string[] | null) => void;
   /** Resolves true when the order was saved. */
@@ -138,11 +141,11 @@ export function Rotation({ heading, members, nameOf, hint, canEdit, problem, bus
       <p role="status" className="dz-sr-only">{announce}</p>
       {replaced && canEdit && <p role="alert" className="oncall-problem">{t('orderReplaced')}</p>}
       {dirty && canEdit && <span className="oncall-quiet">{t('rotationNow')}</span>}
-      {problem !== null && dirty && <p role="alert" className="oncall-problem">{problem}</p>}
+      {problem !== null && dirty && <p role="alert" className="oncall-problem">{problem.text}</p>}
       {canEdit && dirty && (
         <div className="oncall-rotation-actions">
           <Button variant="ghost" onClick={reset} disabled={busy}>{t('resetOrder')}</Button>
-          <Button variant="primary" onClick={() => { void save(); }} loading={busy} disabled={problem !== null}>{t('saveOrder')}</Button>
+          <Button variant="primary" onClick={() => { void save(); }} loading={busy} disabled={problem?.blocking === true}>{t('saveOrder')}</Button>
         </div>
       )}
     </div>

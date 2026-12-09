@@ -103,6 +103,8 @@ describe('the refusals of a reorder', () => {
     expect(reorderFailureKey(api('invalid_state', 409, 'body.members'))).toEqual({ key: 'orderRefusedSamePerson', refresh: true });
     expect(reorderFailureKey(api('validation_failed', 400, 'body.members[2]'))).toEqual({ key: 'orderUnknownMember', refresh: true });
     expect(reorderFailureKey(api('validation_failed', 400, 'body'))).toEqual({ key: 'orderValidation', refresh: false });
+    // only an indexed member is a person: the list itself (too long, empty) or a validator path is not
+    for (const field of ['body.members', 'body.members.2', 'body.membersX']) expect(reorderFailureKey(api('validation_failed', 400, field))).toEqual({ key: 'orderValidation', refresh: false });
     expect(reorderFailureKey(api('validation_failed', 400))).toEqual({ key: 'orderValidation', refresh: false });
     expect(reorderFailureKey(api('not_found', 404))).toEqual({ key: 'orderGone', refresh: true });
     expect(reorderFailureKey(api('not_found', 404, 'params.kind'))).toEqual({ key: 'orderGone', refresh: true });
@@ -175,7 +177,7 @@ describe('vacations on the screen (fake source)', () => {
     expect(await within(restrictionsCard()).findByText('Не удалось загрузить отпуска.')).toBeTruthy();
     expect(screen.getByRole('list', { name: 'Итог' })).toBeTruthy();
     fail = false;
-    fireEvent.click(within(restrictionsCard()).getByRole('button', { name: 'Повторить' }));
+    fireEvent.click(within(restrictionsCard()).getByRole('button', { name: 'Загрузить отпуска ещё раз' }));
     expect(await within(restrictionsCard()).findByRole('list', { name: 'Отпуска в эти 14 дней' })).toBeTruthy();
     expect(within(restrictionsCard()).queryByText('Не удалось загрузить отпуска.')).toBeNull();
   });
@@ -191,6 +193,8 @@ describe('vacations on the screen (fake source)', () => {
   it('a viewer reads the list; only an editor also reads the vacations ahead (for the order check)', async () => {
     const viewer = await openFake([SCHEDULE], {}, { role: 'viewer' });
     await within(restrictionsCard()).findByText('В эти 14 дней отпусков нет.');
+    // give a disabled read every chance to start: it must not
+    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(viewer.calls.filter((c) => c === 'vacations')).toHaveLength(1);
     cleanup();
     const owner = await openFake([SCHEDULE]);
@@ -223,13 +227,74 @@ describe('reordering (fake source)', () => {
     await screen.findByText('Порядок ротации сохранён.', { selector: 'p' });
   });
 
-  it('without the vacations (their read failed) the same order is refused by the screen, nothing is sent', async () => {
-    const source = await openFakeWithoutWindowVacations([pair], { vacations: [away], fail: (a) => (a === 'vacations' ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) });
-    await within(restrictionsCard()).findByText('Не удалось загрузить отпуска.');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Сдвинуть Неизвестный участник раньше' })[0] as HTMLElement);
-    expect(await screen.findByText(/один человек окажется и в основном, и в резервном/)).toBeTruthy();
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить порядок' }).disabled).toBe(true);
-    expect(source.calls).not.toContain('reorder');
+  /** The pair schedule as the HTTP source gives it: no window vacations; `ahead` answers the 120-day read, `complete` the window. */
+  async function openPair(ahead: 'ok' | 'fail' | 'never', complete = true, options: FakeOptions = {}) {
+    const inner = createFakeOnCallSource([pair], SAMPLE_PEOPLE, { now: clock, vacations: [away], ...options });
+    let aheadFails = ahead === 'fail';
+    const source = {
+      ...inner,
+      window: async (...a: Parameters<typeof inner.window>) => ({ ...(await inner.window(...a)), vacations: [], complete }),
+      vacations: (...a: Parameters<typeof inner.vacations>) => {
+        const [, from, to] = a;
+        if (to - from <= 30 * DAY) return inner.vacations(...a);
+        if (ahead === 'never') return new Promise<never>(() => undefined);
+        return aheadFails ? Promise.reject(new ApiError({ code: 'forbidden', status: 403, message: 'x' })) : inner.vacations(...a);
+      },
+    };
+    await renderOnCall(source, OWNER, clock);
+    await screen.findByRole('list', { name: 'Итог' });
+    return { inner, heal: () => { aheadFails = false; } };
+  }
+  const moveGhostEarlier = async () => {
+    fireEvent.click((await screen.findAllByRole('button', { name: /^Сдвинуть (Бывший|Неизвестный) участник раньше$/ }))[0] as HTMLElement);
+  };
+
+  it('the 120-day read failed: the screen only warns, Save stays enabled and the server decides', async () => {
+    const { inner } = await openPair('fail');
+    expect(await within(restrictionsCard()).findByText(/Не удалось загрузить отпуска на 120 дней вперёд/)).toBeTruthy();
+    // the shown window was read: its list is still there
+    expect(within(restrictionsCard()).getByRole('list', { name: 'Отпуска в эти 14 дней' })).toBeTruthy();
+    await moveGhostEarlier();
+    expect(await screen.findByText(/Похоже, с таким порядком один человек окажется/)).toBeTruthy();
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить порядок' });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(inner.calls).toContain('reorder'));
+    expect(inner.state().schedules[0]?.layers[0]?.members).toEqual([ghost, 'u-you']);
+  });
+
+  it('the 120-day read failed: Retry reads both again and the error goes', async () => {
+    const { inner, heal } = await openPair('fail');
+    await within(restrictionsCard()).findByText(/Не удалось загрузить отпуска на 120 дней вперёд/);
+    const before = inner.calls.filter((c) => c === 'vacations').length;
+    heal();
+    fireEvent.click(within(restrictionsCard()).getByRole('button', { name: 'Загрузить отпуска ещё раз' }));
+    await waitFor(() => expect(within(restrictionsCard()).queryByText(/Не удалось загрузить отпуска на 120 дней вперёд/)).toBeNull());
+    // the window read was asked again too; the ahead one went through the wrapper (not counted by the fake while it failed)
+    expect(inner.calls.filter((c) => c === 'vacations').length).toBeGreaterThanOrEqual(before + 2);
+  });
+
+  it('the 120-day read has not arrived yet: a warning, not a block', async () => {
+    const { inner } = await openPair('never');
+    await moveGhostEarlier();
+    expect(await screen.findByText(/Похоже, с таким порядком/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить порядок' }));
+    await waitFor(() => expect(inner.calls).toContain('reorder'));
+  });
+
+  it('a window whose overrides are not complete (HTTP) never blocks on Q-40, even with every vacation read', async () => {
+    // the sample schedule: Anna later in the primary layer meets the reserve, a real Q-40 problem by what the screen knows
+    const inner = createFakeOnCallSource([SCHEDULE], SAMPLE_PEOPLE, { now: clock });
+    const source = { ...inner, window: async (...a: Parameters<typeof inner.window>) => ({ ...(await inner.window(...a)), complete: false }) };
+    await renderOnCall(source, OWNER, clock);
+    await screen.findByRole('list', { name: 'Итог' });
+    await waitFor(() => expect(inner.calls.filter((c) => c === 'vacations')).toHaveLength(2));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' })[0] as HTMLElement);
+    expect(await screen.findByText(/Похоже, с таким порядком/)).toBeTruthy();
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить порядок' });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(inner.calls).toContain('reorder'));
   });
 
   it('a refused save keeps the draft, shows the reason and reads the data again', async () => {

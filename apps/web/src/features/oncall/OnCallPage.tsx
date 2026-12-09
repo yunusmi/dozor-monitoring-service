@@ -53,7 +53,7 @@ export function reorderFailureKey(error: unknown): ReorderFailure {
       case 'invalid_state':
         return { key: 'orderRefusedSamePerson', refresh: true };
       case 'validation_failed':
-        return error.field?.startsWith('body.members') === true ? { key: 'orderUnknownMember', refresh: true } : { key: 'orderValidation', refresh: false };
+        return error.field?.startsWith('body.members[') === true ? { key: 'orderUnknownMember', refresh: true } : { key: 'orderValidation', refresh: false };
       case 'not_found':
         return { key: 'orderGone', refresh: true };
       case 'conflict':
@@ -82,7 +82,11 @@ const retryable = (count: number, error: unknown): boolean => !isAbort(error) &&
 interface VacationListProps {
   /** Undefined while loading. */
   readonly rows: readonly VacationItem[] | undefined;
+  /** The read of the shown window failed. */
   readonly failed: boolean;
+  /** The read of the next ORDER_CHECK_DAYS (the order check of an editor) failed. */
+  readonly aheadFailed: boolean;
+  /** Reads again whatever failed (both reads). */
   readonly onRetry: () => void;
   /** The shown days: [from, to). */
   readonly from: number;
@@ -92,23 +96,30 @@ interface VacationListProps {
 }
 
 /** The vacations of `GET .../vacations` that touch the shown days, under the "vacations skip the shift" line of the mockup. */
-function VacationList({ rows, failed, onRetry, from, to, describe }: VacationListProps) {
+function VacationList({ rows, failed, aheadFailed, onRetry, from, to, describe }: VacationListProps) {
   const t = messages.useT();
-  if (failed) {
-    return (
-      <div className="oncall-vacations-state">
-        <span className="oncall-problem">{t('vacationsFailed')}</span>
-        <Button variant="ghost" onClick={onRetry}>{t('vacationsRetry')}</Button>
-      </div>
+  const failure = (text: string) => (
+    <div className="oncall-vacations-state">
+      <span role="alert" className="oncall-problem">{text}</span>
+      <Button variant="ghost" aria-label={t('vacationsRetryLabel')} onClick={onRetry}>{t('vacationsRetry')}</Button>
+    </div>
+  );
+  if (failed) return failure(t('vacationsFailed'));
+  let body;
+  if (rows === undefined) body = <span role="status" className="oncall-quiet">{t('vacationsLoading')}</span>;
+  else {
+    const shown = rows.filter((v) => v.startsAt < to && from < v.endsAt);
+    body = shown.length === 0 ? <span className="oncall-quiet">{t('vacationsNone')}</span> : (
+      <ul className="oncall-vacations" aria-label={t('vacationsLabel')}>
+        {shown.map((v, i) => <li key={`${v.userId}:${String(v.startsAt)}:${String(i)}`}>{describe(v, v.startsAt <= from && v.endsAt >= to)}</li>)}
+      </ul>
     );
   }
-  if (rows === undefined) return <span className="oncall-quiet">{t('vacationsLoading')}</span>;
-  const shown = rows.filter((v) => v.startsAt < to && from < v.endsAt);
-  if (shown.length === 0) return <span className="oncall-quiet">{t('vacationsNone')}</span>;
   return (
-    <ul className="oncall-vacations" aria-label={t('vacationsLabel')}>
-      {shown.map((v, i) => <li key={`${v.userId}:${String(v.startsAt)}:${String(i)}`}>{describe(v, v.startsAt <= from && v.endsAt >= to)}</li>)}
-    </ul>
+    <>
+      {body}
+      {aheadFailed && failure(t('vacationsAheadFailed'))}
+    </>
   );
 }
 
@@ -166,7 +177,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
   const windowKey = queryKey(scope, 'oncall', 'window', rowId, String(winFrom), String(winTo));
   const win = useQuery({ queryKey: windowKey, queryFn: ({ signal }) => source.window(rowId, winFrom, winTo, signal), enabled: row !== undefined && grid !== null, retry: retryable });
   // Vacations of the shown window (the list and the planned rows) and, for an editor, of the next ORDER_CHECK_DAYS (the Q-40 check of
-  // a new order looks that far ahead, the server too). A failed read leaves the board as it is: the checks then know no vacations.
+  // a new order looks that far ahead, the server too). A failed read leaves the board as it is; the order check then only warns.
   const vac = useQuery({
     queryKey: queryKey(scope, 'oncall', 'vacations', rowId, String(winFrom), String(winTo)),
     queryFn: ({ signal }) => source.vacations(rowId, winFrom, winTo, signal),
@@ -176,11 +187,14 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
   const checkFrom = Math.floor(clock / HOUR) * HOUR;
   // one hour more: the check runs from the clock itself, which is up to an hour past checkFrom
   const checkTo = checkFrom + ORDER_CHECK_DAYS * DAY + HOUR;
+  const aheadPrefix = queryKey(scope, 'oncall', 'vacations', rowId);
   const checkVac = useQuery({
-    queryKey: queryKey(scope, 'oncall', 'vacations', rowId, String(checkFrom), String(checkTo)),
+    queryKey: [...aheadPrefix, String(checkFrom), String(checkTo)],
     queryFn: ({ signal }) => source.vacations(rowId, checkFrom, checkTo, signal),
     enabled: row !== undefined && canEdit,
     retry: retryable,
+    // the key moves every hour: the read of the previous hour of the SAME schedule stands in until the new one arrives
+    placeholderData: (previous, query) => (query !== undefined && aheadPrefix.every((part, i) => query.queryKey[i] === part) ? previous : undefined),
   });
 
   const refresh = (): void => { void client.invalidateQueries({ queryKey: queryKey(scope, 'oncall') }); };
@@ -292,7 +306,12 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
         const draft = drafts[layer.kind];
         if (draft === undefined) return null;
         const p = orderProblem(row, win.data?.overrides ?? [], [...(win.data?.vacations ?? []), ...(checkVac.data ?? [])], layer.kind, draft, clock);
-        return p === null ? null : t(p === 'samePerson' ? 'orderSamePerson' : 'orderInvalid');
+        if (p === null) return null;
+        // a broken schedule is broken whatever the data; Q-40 blocks only when the screen saw every override and the vacations ahead,
+        // otherwise it warns and the server decides (its 409 invalid_state has its own text)
+        if (p === 'invalidSchedule') return { text: t('orderInvalid'), blocking: true };
+        const sure = checkVac.isSuccess && win.data?.complete === true;
+        return { text: t(sure ? 'orderSamePerson' : 'orderSamePersonMaybe'), blocking: sure };
       })()}
       onDraft={(members) => { setDrafts((d) => ({ ...d, [layer.kind]: members ?? undefined })); }}
       onSave={(members) => reorder(layer.kind, members)}
@@ -416,7 +435,11 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
             <VacationList
               rows={vac.data}
               failed={vac.isError}
-              onRetry={() => { void vac.refetch(); }}
+              aheadFailed={checkVac.isError}
+              onRetry={() => {
+                void vac.refetch();
+                if (canEdit) void checkVac.refetch();
+              }}
               from={gridFrom(grid)}
               to={gridTo(grid)}
               describe={(v, whole) => t('vacationItem', {

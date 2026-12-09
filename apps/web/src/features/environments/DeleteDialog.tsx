@@ -19,7 +19,8 @@ type Failure = { kind: 'in-use'; agents: boolean; scopes: boolean } | ServerProb
 
 /**
  * Q-65: "deleting" an environment ARCHIVES it for 30 days. The dialog says what happens at once, what can be restored and when the data
- * is erased. An alertdialog: the focus starts on "Cancel", the safe choice. A 409 names what still depends on the environment.
+ * is erased. An alertdialog: the focus starts on "Cancel", the safe choice. A 409 `conflict` names what still depends on the
+ * environment; a 409 `invalid_state` is the production rule (the company's mandatory, so never the last, environment).
  */
 export function DeleteDialog({ source, target, onClose, onDone }: DeleteDialogProps) {
   const t = messages.useT();
@@ -80,7 +81,12 @@ export function DeleteDialog({ source, target, onClose, onDone }: DeleteDialogPr
           </ul>
         </Banner>
       )}
-      {problem !== null && problem.kind !== 'in-use' && (
+      {problem?.kind === 'state' && (
+        <Banner tone="notice" icon={<Warning size={20} />} title={t('blockedTitle')} announce="assertive">
+          {t('productionText')}
+        </Banner>
+      )}
+      {problem !== null && problem.kind !== 'in-use' && problem.kind !== 'state' && (
         <Banner tone="notice" icon={<Warning size={20} />} title={failureText(problem, t).title} announce="assertive">
           {failureText(problem, t).text}
         </Banner>

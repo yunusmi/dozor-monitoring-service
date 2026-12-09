@@ -1,18 +1,21 @@
 import { ApiError } from '../../app/public';
 import type { AllChecksSource, ListedCheck, ServiceRef } from './allSource';
+import type { LatestResult } from './cert';
 import { FAKE_SERVICE } from './fake';
 
-export type FakeListCall = 'services' | 'checks';
+export type FakeListCall = 'services' | 'checks' | 'latest';
 
 export interface FakeListOptions {
   /** Called before every call; return an Error to fail it. */
   fail?: (call: FakeListCall, serviceId?: string) => Error | null;
   services?: readonly ServiceRef[];
   checks?: Readonly<Record<string, readonly ListedCheck[]>>;
+  /** K4: the newest result of a check (default: none in the window). */
+  latest?: (checkId: string, envId: string) => LatestResult | null;
 }
 
 export interface FakeAllChecks extends AllChecksSource {
-  readonly calls: { services: string[]; checks: { serviceId: string; envId: string }[] };
+  readonly calls: { services: string[]; checks: { serviceId: string; envId: string }[]; latest: { checkId: string; envId: string; locations: readonly string[] }[] };
 }
 
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -64,11 +67,16 @@ export function sampleListedChecks(now: Date = new Date()): Record<string, Liste
 
 /** Stand-in for the API of G1 (tests, demo mode). */
 export function createFakeAllChecksSource(options: FakeListOptions = {}): FakeAllChecks {
-  const calls: FakeAllChecks['calls'] = { services: [], checks: [] };
+  const calls: FakeAllChecks['calls'] = { services: [], checks: [], latest: [] };
   const services = options.services ?? SAMPLE_SERVICES;
   const checks = options.checks ?? sampleListedChecks();
   return {
     calls,
+    latest(checkId, envId, _signal, locations) {
+      calls.latest.push({ checkId, envId, locations });
+      const failure = options.fail?.('latest', checkId) ?? null;
+      return failure === null ? Promise.resolve(options.latest?.(checkId, envId) ?? null) : Promise.reject(failure);
+    },
     services(envId) {
       calls.services.push(envId);
       const failure = options.fail?.('services') ?? null;

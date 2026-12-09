@@ -94,7 +94,7 @@ export function ServiceView({ source, deploys, serviceId, now }: { source: Servi
         items={[
           { id: 'endpoints', label: t('tabEndpoints'), panel: <EndpointsTab source={source} serviceId={service.id} envId={envId} mayAdd={mayChange} /> },
           { id: 'deps', label: t('tabDeps'), panel: <DepsTab source={source} service={service} /> },
-          { id: 'ssl', label: t('tabSsl'), panel: <SslTab source={source} serviceId={service.id} envId={envId} now={clock} mayChange={mayChange} /> },
+          { id: 'ssl', label: t('tabSsl'), panel: <SslTab source={source} serviceId={service.id} envId={envId} mayChange={mayChange} /> },
           { id: 'deploys', label: t('tabDeploys'), panel: <DeploysList source={deploys} serviceId={service.id} name={service.name} /> },
           { id: 'history', label: t('tabHistory'), panel: <HistoryTab source={source} serviceId={service.id} envId={envId} now={clock} /> },
         ]}

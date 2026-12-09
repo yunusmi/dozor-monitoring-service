@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useApi, useSession } from '../../app/public';
+import { createHttpLatestResultSource } from '../checks/allSource';
 import { createHttpServicesSource, type ServicesSource } from './source';
 
 /** Demo mode (`vite --mode demo`) has no API: it brings the fake source. A production build never reaches that branch (the constant is false, the import is dropped). */
@@ -22,7 +23,8 @@ function demoSource(envs: readonly { readonly id: string; readonly key: string }
 export function useServicesSource(): ServicesSource | null {
   const api = useApi();
   const { company } = useSession();
-  const http = useMemo(() => createHttpServicesSource(api), [api]);
+  // K4 reads the certificates from the results of the checks, the same read as G1 and K1 (features/checks)
+  const http = useMemo((): ServicesSource => ({ ...createHttpServicesSource(api), ...createHttpLatestResultSource(api) }), [api]);
   const [demo, setDemo] = useState<ServicesSource | null>(null);
   const envs = company?.environments;
   useEffect(() => {

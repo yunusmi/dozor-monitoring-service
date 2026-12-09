@@ -68,5 +68,28 @@ export const alertRulesGet = defineEndpoint({ ...NONE, id: 'alertRules.get', act
 /** Replace the alert rules */
 export const alertRulesPut = defineEndpoint({ ...NONE, id: 'alertRules.put', action: 'rules.manage', minRole: 'engineer', method: 'PUT', path: '/api/v1/alert-rules', auth: USER, body: AlertRulesRequest, response: AlertRulesResponse, summary: 'Replace the alert rules' });
 
-export const endpoints = [alertRulesGet, alertRulesPut] as const;
+// ---- integrations of G4 (T-311) ----
+// The switches of the integrations block of G4 and how long the alert history is kept, as the web G4 screen reads and sends them
+// (apps/web features/alerting source.ts). NO SERVER YET: there is no table to keep them (a migration, T-311 report), and none of the
+// four integrations exists in the product, so what a switch does is an open question for the owner. The descriptors fix the shape.
+
+/** The integrations of the G4 mockup: Prometheus /metrics export, Grafana annotations, OpenTelemetry export, GitHub deploys. */
+export const INTEGRATION_IDS = ['prometheus', 'grafana', 'opentelemetry', 'github'] as const;
+export const IntegrationId = z.enum(INTEGRATION_IDS);
+/** Days the alert history is kept. The lower bound of org settings (>= 1, Q-62); the upper one is a technical bound of 10 years. */
+export const AlertHistoryDays = z.int().min(1).max(3650);
+export const IntegrationItem = (m: Mode) => obj(m, { id: IntegrationId, enabled: z.boolean() });
+export const Integrations = (m: Mode) =>
+  obj(m, { items: z.array(IntegrationItem(m)).max(INTEGRATION_IDS.length), alert_history_days: AlertHistoryDays }).check(
+    z.refine((r) => new Set(r.items.map((i) => i.id)).size === r.items.length, { message: 'one item per integration', path: ['items'] }),
+  );
+export const IntegrationsRequest = Integrations('req');
+export const IntegrationsResponse = Integrations('res');
+
+/** Switches of the integrations and the alert history (G4); not served yet (no table, see above) */
+export const integrationsGet = defineEndpoint({ ...NONE, id: 'integrations.get', action: 'view', method: 'GET', path: '/api/v1/integrations', auth: USER, response: IntegrationsResponse, summary: 'Integrations and alert history' });
+/** Replace the switches of the integrations and the alert history; not served yet (no table, see above) */
+export const integrationsPut = defineEndpoint({ ...NONE, id: 'integrations.put', action: 'integrations.manage', minRole: 'admin', method: 'PUT', path: '/api/v1/integrations', auth: USER, body: IntegrationsRequest, response: IntegrationsResponse, summary: 'Replace integrations and alert history' });
+
+export const endpoints = [alertRulesGet, alertRulesPut, integrationsGet, integrationsPut] as const;
 

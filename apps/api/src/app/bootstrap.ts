@@ -30,6 +30,7 @@ import { ApiError, clientErrorBeforeRouting, FoundationError, mapError } from '.
 import { createLogger, type Logger } from './logger.ts';
 import { type ApiModuleDefinition, discoverModules, ModuleDiscoveryError } from './modules.ts';
 import { RequestPipeline } from './pipeline.ts';
+import { ProbeSlots } from './probe-steps.ts';
 import {
   ADDRESS_LIMIT,
   addressKey,
@@ -42,7 +43,7 @@ import {
 } from './rate-limit.ts';
 import { stateOf } from './request-state.ts';
 import { checkRoutes, type RouteDefinition, routesOfModule } from './route.ts';
-import { type ApiDatabase, AUTHENTICATORS, CLOCK, type Clock, DATABASE, KEYRING, LIMITERS, LOGGER } from './tokens.ts';
+import { type ApiDatabase, AUTHENTICATORS, CLOCK, type Clock, DATABASE, KEYRING, LIMITERS, LOGGER, PROBE_SLOTS } from './tokens.ts';
 
 export interface ApiDependencies {
   readonly database: ApiDatabase;
@@ -60,6 +61,8 @@ export interface ApiDependencies {
    * absent: the address of the socket, whatever the request says.
    */
   readonly trustedProxies?: readonly string[];
+  /** The slots of the probes outside the transaction (probe-steps.ts); tests pass their own to look at them. One per process. */
+  readonly probes?: ProbeSlots;
 }
 
 /** Nest's own messages: errors and warnings through the redacting logger, the rest (route lists) dropped. */
@@ -204,9 +207,10 @@ export function createRootModule(
       { provide: LOGGER, useValue: deps.logger },
       { provide: CLOCK, useValue: clock },
       { provide: LIMITERS, useValue: limiters },
+      { provide: PROBE_SLOTS, useValue: deps.probes ?? new ProbeSlots() },
       { provide: AUTHENTICATORS, useFactory: (...found: unknown[]) => found, inject: authenticatorTokens },
     ],
-    exports: [DATABASE, KEYRING, LOGGER, CLOCK, LIMITERS, AUTHENTICATORS],
+    exports: [DATABASE, KEYRING, LOGGER, CLOCK, LIMITERS, AUTHENTICATORS, PROBE_SLOTS],
   };
   return {
     module: ApiRootModule,

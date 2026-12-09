@@ -203,6 +203,17 @@ describe('WebhookSender', () => {
     expect(verifyWebhook({ header: got.headers['x-dozor-signature'], canonical: canonical.ok ? canonical.canonical : '', secrets: [new Secret(`${SECRET}x`)], nowSec: Math.floor(NOW / 1000), toleranceSec: 300 })).toBe(false);
   });
 
+  it('the event of the delivery is the X-Dozor-Event header and the body event, also escalation_invalid', async () => {
+    received.length = 0;
+    status = 200;
+    const { sender: s } = sender(null);
+    const message = row.message;
+    if (message.kind !== 'delivery') throw new Error('expected a delivery row');
+    await s.handle({ ...row, message: { kind: 'delivery', payload: { ...message.payload, event: 'escalation_invalid' } } }, signal);
+    expect(received[0]?.headers['x-dozor-event']).toBe('escalation_invalid');
+    expect((JSON.parse(received[0]?.body ?? '{}') as { event: string }).event).toBe('escalation_invalid');
+  });
+
   it('a channel without a secret is sent unsigned', async () => {
     received.length = 0;
     const { sender: s } = sender(null);

@@ -1,12 +1,18 @@
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { inspect } from 'node:util';
+import { createNetworkPolicy, NetworkPolicy, parseIp } from '@dozor/checkers/cloud';
 import { describe, expect, it } from 'vitest';
-import { ConfigError, loadConfig } from './config.ts';
+import { CLOUD_POLICY } from './checks/rules.ts';
+import { ConfigError, HEARTBEAT_RUNS_DAYS_INTERIM_Q120, loadConfig } from './config.ts';
 
 const base = {
   DATABASE_URL: 'postgresql://dozor_app:secret-app@127.0.0.1:54329/dozor',
   DATABASE_SYSTEM_URL: 'postgresql://dozor_system:secret-system@127.0.0.1:54329/dozor',
   AMQP_URL: 'amqp://user:secret-rabbit@127.0.0.1:56729/vhost',
   REDIS_URL: 'redis://:secret-redis@127.0.0.1:63799',
+  WORKER_NOTIFIER: 'off',
 };
 
 const KEY = `k1:active:${randomBytes(32).toString('base64')}`;
@@ -101,5 +107,314 @@ describe('ENCRYPTION_KEY', () => {
   it('the configuration does not carry the key (the runner parses it itself)', () => {
     const config = loadConfig({ ...base, WORKER_LOCATIONS: 'fra', ENCRYPTION_KEY: KEY });
     expect(JSON.stringify(config)).not.toContain(KEY.slice('k1:active:'.length));
+  });
+});
+
+// ---- the notifier (T-221) ----
+
+const PASSWORD = 'smtp-secret-pa55word';
+
+const smtp = {
+  NOTIFIER_MESSAGE_ID_DOMAIN: 'notify.dozor.example',
+  SMTP_HOST: 'smtp.example.com',
+  SMTP_PORT: '587',
+  SMTP_TLS: 'starttls',
+  SMTP_USER: 'mailer',
+  SMTP_PASSWORD: PASSWORD,
+  SMTP_FROM: 'alerts@dozor.example',
+};
+
+const emailOnly = { ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'on', NOTIFIER_WEBHOOK: 'off', ...smtp };
+const webhookOnly = { ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'on', ENCRYPTION_KEY: KEY };
+
+describe('WORKER_NOTIFIER', () => {
+  it('is required: missing or empty stops the start, there is no default', () => {
+    for (const value of [undefined, '']) {
+      expect(failure({ ...base, WORKER_NOTIFIER: value })).toBe('WORKER_NOTIFIER: not set (on or off, there is no default)');
+    }
+  });
+
+  it('off: no notifier, and nothing of it is required or read', () => {
+    expect(loadConfig(base).notifier).toBeNull();
+    expect(loadConfig({ ...base, WORKER_NOTIFIER: 'off', NOTIFIER_EMAIL: 'on', SMTP_HOST: '' }).notifier).toBeNull();
+    expect(loadConfig({ ...base, WORKER_NOTIFIER: 'off', NOTIFIER_WEBHOOK: 'on', NOTIFIER_WEBHOOK_PORTS: 'nonsense' }).notifier).toBeNull();
+  });
+
+  it('on: NOTIFIER_EMAIL and NOTIFIER_WEBHOOK must be stated, there is no default', () => {
+    expect(failure({ ...base, WORKER_NOTIFIER: 'on', NOTIFIER_WEBHOOK: 'off' })).toBe('NOTIFIER_EMAIL: not set (required with WORKER_NOTIFIER=on)');
+    expect(failure({ ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off' })).toBe('NOTIFIER_WEBHOOK: not set (required with WORKER_NOTIFIER=on)');
+    expect(failure({ ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: '', NOTIFIER_WEBHOOK: 'off' })).toBe(
+      'NOTIFIER_EMAIL: not set (required with WORKER_NOTIFIER=on)',
+    );
+  });
+
+  it('switches are exactly on or off', () => {
+    for (const [name, value] of [
+      ['WORKER_NOTIFIER', 'yes'],
+      ['WORKER_NOTIFIER', 'ON'],
+      ['NOTIFIER_EMAIL', 'true'],
+      ['NOTIFIER_WEBHOOK', ' on'],
+    ] as const) {
+      const env = { ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off', [name]: value };
+      expect(failure(env)).toBe(`${name}: must be on or off`);
+    }
+  });
+
+  it('on with both senders off: the relay and the fan-out run, no sender, no SMTP and no key needed', () => {
+    const config = loadConfig({ ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' });
+    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null }, statusLinks: null });
+  });
+});
+
+describe('SMTP (NOTIFIER_EMAIL=on)', () => {
+  it('reads host, port, TLS, auth, sender and the Message-ID domain', () => {
+    const email = loadConfig(emailOnly).notifier?.email;
+    expect(email?.messageIdDomain).toBe('notify.dozor.example');
+    expect(email?.mailer).toMatchObject({ host: 'smtp.example.com', port: 587, tlsMode: 'starttls', from: 'alerts@dozor.example', clientName: 'notify.dozor.example' });
+    expect(email?.mailer.auth?.user).toBe('mailer');
+    expect(email?.mailer.auth?.password.reveal()).toBe(PASSWORD);
+    expect(email?.mailer.timeouts.totalTimeoutMs).toBe(60_000);
+    expect(email?.mailer.limits.maxBodyBytes).toBe(100_000);
+  });
+
+  it('a missing SMTP host is refused only when email is on', () => {
+    expect(failure({ ...emailOnly, SMTP_HOST: undefined })).toBe('SMTP_HOST: not set (required with NOTIFIER_EMAIL=on)');
+    expect(failure({ ...emailOnly, SMTP_HOST: '  ' })).toBe('SMTP_HOST: not set (required with NOTIFIER_EMAIL=on)');
+    expect(loadConfig({ ...emailOnly, NOTIFIER_EMAIL: 'off', SMTP_HOST: undefined }).notifier?.email).toBeNull();
+  });
+
+  it('every required variable is named when missing', () => {
+    for (const name of ['NOTIFIER_MESSAGE_ID_DOMAIN', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_TLS', 'SMTP_FROM'] as const) {
+      expect(failure({ ...emailOnly, [name]: undefined })).toBe(`${name}: not set (required with NOTIFIER_EMAIL=on)`);
+    }
+  });
+
+  it('without auth: neither user nor password', () => {
+    const config = loadConfig({ ...emailOnly, SMTP_USER: undefined, SMTP_PASSWORD: undefined });
+    expect(config.notifier?.email?.mailer.auth).toBeUndefined();
+  });
+
+  it('user and password come together', () => {
+    const message = 'SMTP_USER: SMTP_USER and SMTP_PASSWORD are set together or not at all';
+    expect(failure({ ...emailOnly, SMTP_PASSWORD: undefined })).toBe(message);
+    expect(failure({ ...emailOnly, SMTP_USER: '' })).toBe(message);
+  });
+
+  it('plain-loopback is for a loopback IP only; a remote host needs tls or starttls', () => {
+    expect(loadConfig({ ...emailOnly, SMTP_TLS: 'plain-loopback', SMTP_HOST: '127.0.0.1', SMTP_PORT: '10259' }).notifier?.email?.mailer.tlsMode).toBe('plain-loopback');
+    expect(failure({ ...emailOnly, SMTP_TLS: 'plain-loopback' })).toBe('SMTP_TLS: invalid');
+    expect(failure({ ...emailOnly, SMTP_TLS: 'none' })).toBe('SMTP_TLS: must be one of tls, starttls, plain-loopback');
+    expect(loadConfig({ ...emailOnly, SMTP_TLS: 'tls', SMTP_PORT: '465' }).notifier?.email?.mailer.tlsMode).toBe('tls');
+  });
+
+  it('refuses a malformed port, host, sender or EHLO name by the variable', () => {
+    for (const [change, message] of [
+      [{ SMTP_PORT: '0' }, 'SMTP_PORT: must be 1..65535'],
+      [{ SMTP_PORT: '65536' }, 'SMTP_PORT: must be 1..65535'],
+      [{ SMTP_PORT: '25x' }, 'SMTP_PORT: must be 1..65535'],
+      [{ SMTP_PORT: '-1' }, 'SMTP_PORT: must be 1..65535'],
+      [{ SMTP_HOST: 'smtp example' }, 'SMTP_HOST: invalid'],
+      [{ SMTP_FROM: 'Alerts <alerts@dozor.example>' }, 'SMTP_FROM: invalid'],
+      [{ SMTP_CLIENT_NAME: 'ehlo name' }, 'SMTP_CLIENT_NAME: invalid'],
+    ] as const) {
+      expect(failure({ ...emailOnly, ...change })).toBe(message);
+    }
+  });
+
+  it('the Message-ID domain is a host name of at least two labels', () => {
+    for (const value of ['localhost', 'notify..example', '-x.example', 'a.b/c', '10.0.0.1', `${'a'.repeat(118)}.com`, 'notify.example.']) {
+      expect(failure({ ...emailOnly, NOTIFIER_MESSAGE_ID_DOMAIN: value })).toBe('NOTIFIER_MESSAGE_ID_DOMAIN: must be a host name such as notify.example.com');
+    }
+    expect(loadConfig({ ...emailOnly, NOTIFIER_MESSAGE_ID_DOMAIN: 'Mail.Dozor.Example' }).notifier?.email?.messageIdDomain).toBe('mail.dozor.example');
+  });
+
+  it('SMTP_CLIENT_NAME overrides the EHLO name', () => {
+    expect(loadConfig({ ...emailOnly, SMTP_CLIENT_NAME: 'worker-1.dozor.example' }).notifier?.email?.mailer.clientName).toBe('worker-1.dozor.example');
+  });
+
+  it('the password never appears in an error, in the JSON or in the inspected configuration', () => {
+    for (const password of [`${PASSWORD}\u0001`, `${PASSWORD}${'x'.repeat(600)}`]) {
+      const message = failure({ ...emailOnly, SMTP_PASSWORD: password });
+      expect(message).toBe('SMTP_PASSWORD: invalid');
+      expect(message).not.toContain(PASSWORD);
+    }
+    // other refusals with the password set do not carry it either
+    expect(failure({ ...emailOnly, SMTP_HOST: 'bad host' })).not.toContain(PASSWORD);
+    const config = loadConfig(emailOnly);
+    expect(JSON.stringify(config)).not.toContain(PASSWORD);
+    expect(String(config.notifier?.email?.mailer.auth?.password)).not.toContain(PASSWORD);
+  });
+});
+
+describe('webhooks (NOTIFIER_WEBHOOK=on)', () => {
+  it('defaults: https only, the policy of the cloud checks (public addresses, its ports and deny list)', () => {
+    const webhook = loadConfig(webhookOnly).notifier?.webhook;
+    expect(webhook?.schemes).toEqual(['https:']);
+    expect(webhook?.policy).toEqual({ addresses: CLOUD_POLICY.addresses, denyCidrs: [...CLOUD_POLICY.denyCidrs], ports: CLOUD_POLICY.ports });
+    expect(webhook?.policy.addresses).toEqual({ kind: 'public_only' });
+  });
+
+  it('the policy refuses private and denied addresses and ports outside the list', () => {
+    const webhook = loadConfig({ ...webhookOnly, NOTIFIER_WEBHOOK_PORTS: '443, 8000-8100', NOTIFIER_WEBHOOK_DENY_CIDRS: '203.0.113.0/24, 2001:db8::/32' }).notifier?.webhook;
+    expect(webhook?.policy.ports).toEqual([443, [8000, 8100]]);
+    const policy = createNetworkPolicy(webhook!.policy);
+    const ip = (text: string) => parseIp(text)!;
+    expect(NetworkPolicy.allowsAddress(policy, ip('93.184.216.34'))).toBe(true);
+    for (const forbidden of ['10.0.0.1', '127.0.0.1', '169.254.169.254', '192.168.1.1', '203.0.113.9', '::1']) {
+      expect(NetworkPolicy.allowsAddress(policy, ip(forbidden))).toBe(false);
+    }
+    expect([443, 8000, 8100].map((port) => NetworkPolicy.allowsPort(policy, port))).toEqual([true, true, true]);
+    expect([80, 7999, 8101].map((port) => NetworkPolicy.allowsPort(policy, port))).toEqual([false, false, false]);
+  });
+
+  it('plain http only when listed; any is accepted for the ports', () => {
+    expect(loadConfig({ ...webhookOnly, NOTIFIER_WEBHOOK_SCHEMES: 'https,http,https' }).notifier?.webhook?.schemes).toEqual(['https:', 'http:']);
+    expect(failure({ ...webhookOnly, NOTIFIER_WEBHOOK_SCHEMES: 'http' })).toBe('NOTIFIER_WEBHOOK_SCHEMES: must include https');
+    expect(failure({ ...webhookOnly, NOTIFIER_WEBHOOK_SCHEMES: 'http,http' })).toBe('NOTIFIER_WEBHOOK_SCHEMES: must include https');
+    expect(loadConfig({ ...webhookOnly, NOTIFIER_WEBHOOK_PORTS: 'any' }).notifier?.webhook?.policy.ports).toBe('any');
+  });
+
+  it('refuses malformed schemes, ports and CIDRs by the variable', () => {
+    for (const [change, message] of [
+      [{ NOTIFIER_WEBHOOK_SCHEMES: 'ftp' }, 'NOTIFIER_WEBHOOK_SCHEMES: allowed are https and http'],
+      [{ NOTIFIER_WEBHOOK_SCHEMES: 'https:' }, 'NOTIFIER_WEBHOOK_SCHEMES: allowed are https and http'],
+      [{ NOTIFIER_WEBHOOK_SCHEMES: 'https,' }, 'NOTIFIER_WEBHOOK_SCHEMES: empty item'],
+      [{ NOTIFIER_WEBHOOK_PORTS: '0' }, 'NOTIFIER_WEBHOOK_PORTS: ports are 1..65535'],
+      [{ NOTIFIER_WEBHOOK_PORTS: '65536' }, 'NOTIFIER_WEBHOOK_PORTS: ports are 1..65535'],
+      [{ NOTIFIER_WEBHOOK_PORTS: '443,https' }, 'NOTIFIER_WEBHOOK_PORTS: ports are 1..65535'],
+      [{ NOTIFIER_WEBHOOK_PORTS: '1.5' }, 'NOTIFIER_WEBHOOK_PORTS: ports are 1..65535'],
+      [{ NOTIFIER_WEBHOOK_PORTS: '9000-8000' }, 'NOTIFIER_WEBHOOK_PORTS: a range goes from the lower port to the higher one'],
+      [{ NOTIFIER_WEBHOOK_PORTS: '443,,8443' }, 'NOTIFIER_WEBHOOK_PORTS: empty item'],
+      [{ NOTIFIER_WEBHOOK_DENY_CIDRS: '10.0.0.0' }, 'NOTIFIER_WEBHOOK_DENY_CIDRS: not a CIDR (address/prefix)'],
+      [{ NOTIFIER_WEBHOOK_DENY_CIDRS: '10.0.0.0/33' }, 'NOTIFIER_WEBHOOK_DENY_CIDRS: not a CIDR (address/prefix)'],
+    ] as const) {
+      expect(failure({ ...webhookOnly, ...change })).toBe(message);
+    }
+  });
+
+  it('bounds the lists in length and items', () => {
+    expect(failure({ ...webhookOnly, NOTIFIER_WEBHOOK_DENY_CIDRS: Array.from({ length: 257 }, (_, n) => `10.${n >> 8}.${n & 255}.0/24`).join(',') })).toBe(
+      'NOTIFIER_WEBHOOK_DENY_CIDRS: more than 256 items',
+    );
+    expect(failure({ ...webhookOnly, NOTIFIER_WEBHOOK_PORTS: '443,'.repeat(1100) })).toBe('NOTIFIER_WEBHOOK_PORTS: longer than 4096 characters');
+  });
+
+  it('needs ENCRYPTION_KEY (HMAC secrets of webhook channels); the configuration shows key ids, never key material', () => {
+    expect(failure({ ...webhookOnly, ENCRYPTION_KEY: undefined })).toBe('ENCRYPTION_KEY: missing (required with NOTIFIER_WEBHOOK=on)');
+    expect(failure({ ...webhookOnly, WORKER_LOCATIONS: 'fra', ENCRYPTION_KEY: ' ' })).toBe(
+      'ENCRYPTION_KEY: missing (required with WORKER_LOCATIONS or NOTIFIER_WEBHOOK=on)',
+    );
+    const config = loadConfig(webhookOnly);
+    expect(config.notifier?.webhook?.keyring.activeKeyId).toBe('k1');
+    expect(JSON.stringify(config)).not.toContain(KEY.slice('k1:active:'.length));
+    expect(inspect(config, { depth: 10 })).not.toContain(KEY.slice('k1:active:'.length));
+  });
+
+  it('webhook off: no key needed and the webhook variables are not read', () => {
+    const config = loadConfig({ ...emailOnly, NOTIFIER_WEBHOOK_PORTS: 'nonsense' });
+    expect(config.notifier?.webhook).toBeNull();
+  });
+
+  it('both senders on', () => {
+    const config = loadConfig({ ...emailOnly, NOTIFIER_WEBHOOK: 'on', ENCRYPTION_KEY: KEY });
+    expect(config.notifier?.email).not.toBeNull();
+    expect(config.notifier?.webhook).not.toBeNull();
+  });
+});
+
+describe('the root .env.example', () => {
+  it('its WORKER_* and NOTIFIER_* values load: the notifier runs without senders', () => {
+    const text = readFileSync(join(import.meta.dirname, '..', '..', '..', '.env.example'), 'utf8');
+    const values = Object.fromEntries(
+      text
+        .split(/\r?\n/)
+        .map((line) => /^((?:WORKER|NOTIFIER)_[A-Z_]+)=(.*)$/.exec(line))
+        .filter((match) => match !== null)
+        .map((match) => [match[1] ?? '', match[2] ?? '']),
+    );
+    expect(values).toMatchObject({ WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' });
+    // the key of the file is a placeholder: a real one stands in for it
+    const config = loadConfig({ ...base, ...values, ENCRYPTION_KEY: KEY });
+    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null }, statusLinks: null });
+  });
+});
+
+describe('push (T-304, PROVISIONAL Q-17/Q-24)', () => {
+  const on = { ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' };
+
+  it('no APNS_* and no FCM_SERVICE_ACCOUNT is not an error: both providers off', () => {
+    expect(loadConfig(on).notifier?.push).toEqual({ apns: null, fcm: null });
+  });
+
+  it('the push variables are not read with WORKER_NOTIFIER=off', () => {
+    expect(loadConfig({ ...base, WORKER_NOTIFIER: 'off', APNS_KEY_ID: 'nonsense' }).notifier).toBeNull();
+  });
+
+  it('a bad variable is a ConfigError that names the variable and never the value', () => {
+    const secret = 'sup3r-secret-value';
+    for (const [env, name] of [
+      [{ APNS_KEY_ID: 'KEY1234567', APNS_TEAM_ID: 'TEAM123456', APNS_BUNDLE_ID: 'dev.dozor.app', APNS_PRIVATE_KEY: secret }, 'APNS_PRIVATE_KEY'],
+      [{ APNS_KEY_ID: secret }, 'APNS_TEAM_ID'],
+      [{ FCM_SERVICE_ACCOUNT: `{"x":"${secret}"` }, 'FCM_SERVICE_ACCOUNT'],
+      [{ APNS_ENVIRONMENT: secret }, 'APNS_ENVIRONMENT'],
+    ] as const) {
+      const message = failure({ ...on, ...env });
+      expect(message).toContain(name);
+      expect(message).not.toContain(secret);
+    }
+  });
+});
+
+describe('status page mail (T-271)', () => {
+  const keyA = randomBytes(32).toString('base64');
+  const keyB = randomBytes(40).toString('base64');
+
+  it('both set with email on: the keys and the origin; neither: off; email off: never read', () => {
+    const on = loadConfig({ ...emailOnly, STATUS_LINK_KEYS: `${keyA}, ${keyB}`, STATUS_PUBLIC_URL: 'https://status.example.com/x/' });
+    expect(on.notifier?.statusLinks?.publicUrl).toBe('https://status.example.com');
+    expect(on.notifier?.statusLinks?.keys.map((key) => key.length)).toEqual([32, 40]);
+    expect(loadConfig(emailOnly).notifier?.statusLinks).toBeNull();
+    expect(loadConfig({ ...webhookOnly, STATUS_LINK_KEYS: 'short', STATUS_PUBLIC_URL: 'ftp://x' }).notifier?.statusLinks).toBeNull();
+  });
+
+  it('one without the other, a short key, a plain http host: start errors that never show the value', () => {
+    expect(failure({ ...emailOnly, STATUS_LINK_KEYS: keyA })).toMatch(/^STATUS_PUBLIC_URL: not set/);
+    expect(failure({ ...emailOnly, STATUS_PUBLIC_URL: 'https://status.example.com' })).toMatch(/^STATUS_LINK_KEYS: not set/);
+    const short = randomBytes(16).toString('base64');
+    const shortError = failure({ ...emailOnly, STATUS_LINK_KEYS: short, STATUS_PUBLIC_URL: 'https://status.example.com' });
+    expect(shortError).toMatch(/^STATUS_LINK_KEYS: /);
+    expect(shortError).not.toContain(short);
+    const plain = failure({ ...emailOnly, STATUS_LINK_KEYS: keyA, STATUS_PUBLIC_URL: 'http://status.secret-host.example' });
+    expect(plain).toMatch(/^STATUS_PUBLIC_URL: /);
+    expect(plain).not.toContain('secret-host');
+    expect(loadConfig({ ...emailOnly, STATUS_LINK_KEYS: keyA, STATUS_PUBLIC_URL: 'http://127.0.0.1:4321' }).notifier?.statusLinks?.publicUrl).toBe('http://127.0.0.1:4321');
+  });
+});
+
+describe('janitor (T-260)', () => {
+  const DAY = 86_400_000;
+
+  it('runs with the scheduler; the heartbeat window is the Q-120 interim 30 days and the companies per tick 100 unless set', () => {
+    expect(loadConfig(base).janitor).toEqual({ heartbeatRunsRetentionMs: 30 * DAY, companiesPerTick: 100 });
+    expect(HEARTBEAT_RUNS_DAYS_INTERIM_Q120).toBe(30);
+    expect(loadConfig({ ...base, WORKER_SCHEDULER: 'off' }).janitor).toBeNull();
+  });
+
+  it('reads both settings, bounds included', () => {
+    const config = loadConfig({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: '7', JANITOR_COMPANIES_PER_TICK: '2500' });
+    expect(config.janitor).toEqual({ heartbeatRunsRetentionMs: 7 * DAY, companiesPerTick: 2500 });
+    expect(loadConfig({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: '1', JANITOR_COMPANIES_PER_TICK: '1' }).janitor).toEqual({ heartbeatRunsRetentionMs: DAY, companiesPerTick: 1 });
+    expect(loadConfig({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: '3650', JANITOR_COMPANIES_PER_TICK: '10000' }).janitor).toEqual({
+      heartbeatRunsRetentionMs: 3650 * DAY,
+      companiesPerTick: 10_000,
+    });
+  });
+
+  it('refuses a malformed or out of range value, also with the scheduler off (a typo never waits for the next deploy)', () => {
+    for (const value of ['0', '3651', '-1', '1.5', '30d', ' 30', 'NaN', '1e3', '0x10']) {
+      expect(failure({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: value })).toBe('JANITOR_HEARTBEAT_RUNS_DAYS: must be 1..3650');
+      expect(failure({ ...base, WORKER_SCHEDULER: 'off', JANITOR_HEARTBEAT_RUNS_DAYS: value })).toBe('JANITOR_HEARTBEAT_RUNS_DAYS: must be 1..3650');
+    }
+    for (const value of ['0', '10001', 'all']) expect(failure({ ...base, JANITOR_COMPANIES_PER_TICK: value })).toBe('JANITOR_COMPANIES_PER_TICK: must be 1..10000');
   });
 });

@@ -42,12 +42,13 @@ import { runPostgres } from '@dozor/checkers/postgres';
 import { runRabbit } from '@dozor/checkers/rabbitmq';
 import { runRedis } from '@dozor/checkers/redis';
 import type { z } from 'zod';
-import type { TestCheckResponse } from '@dozor/contracts/checks';
+import type { TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
 import type { Secret as Hidden } from '@dozor/crypto/redact';
+import { type Detached, detached, type ProbeCaps } from '../../app/index.ts';
 import { SECRET_IN_HEADER } from '../secrets/header-rule.ts';
-import type { TestCheckRequestWithService } from './descriptors.ts';
+import { TEST_RUN_LIMITS } from './gate.ts';
 
-export type TestDraft = z.output<typeof TestCheckRequestWithService>;
+export type TestDraft = z.output<typeof TestCheckRequest>;
 
 export type TestAnswer = z.output<typeof TestCheckResponse>;
 
@@ -80,8 +81,8 @@ export function cloudProbeTools(): ProbeTools {
 /** The contract default of timeout_ms. */
 export const TEST_DEFAULT_TIMEOUT_MS = 5000;
 /**
- * The longest test a person may ask for. Q-87 (open, interim value): 10 s while the run holds the request and its transaction (a
- * database connection; gate.ts bounds how many at once); the final bound comes with T-202, which moves the probe out of the transaction.
+ * The longest test a person may ask for. Q-87 (open, INTERIM value): 10 s. Through `testProbe` the run holds no transaction or
+ * connection while it waits (T-202); the bound stays until Q-87 is answered.
  */
 export const TEST_MAX_TIMEOUT_MS = 10_000;
 /** What the contract lets the answer carry. */
@@ -312,4 +313,39 @@ export async function runTest(tools: ProbeTools, run: Run): Promise<TestAnswer> 
     default:
       return { ok: false, status: null, latency_ms: null, phases: NO_PHASES, body_preview: null, assertions: [], error: 'unsupported' };
   }
+}
+
+/** What the caps of a test run add to its own time-out before they abort a run that did not end by itself. */
+export const TEST_CAPS_GRACE_MS = 2_000;
+
+/**
+ * The caps of test runs outside the transaction of their request (app/probe-steps.ts, T-202): the numbers of gate.ts (1 per caller,
+ * 2 per process) and a cap per company, so that the callers of one company cannot take every slot of the process. Q-87 (open):
+ * `perCompany: 1` is an INTERIM value, like the 10 s of TEST_MAX_TIMEOUT_MS.
+ */
+export const TEST_PROBE_CAPS: ProbeCaps = Object.freeze({
+  name: 'checks.test',
+  perProcess: TEST_RUN_LIMITS.perProcess,
+  perCompany: 1,
+  perCaller: TEST_RUN_LIMITS.perCaller,
+  timeoutMs: TEST_MAX_TIMEOUT_MS + TEST_CAPS_GRACE_MS,
+});
+
+/** The answer of a run the caps had to stop (it did not end by its own time-out). */
+export function timedOutAnswer(): TestAnswer {
+  return { ok: false, status: null, latency_ms: null, phases: NO_PHASES, body_preview: null, assertions: [], error: 'timeout' };
+}
+
+/**
+ * The run of POST /checks/test outside the transaction of its request: the handler returns this as its answer, after its audit entry
+ * (a run that sends secrets): the pipeline commits that entry, then runs the probe with no transaction or connection held. Nothing is
+ * written afterwards (a draft has no row), so it settles without a transaction.
+ */
+export function testProbe(tools: ProbeTools, run: Omit<Run, 'signal'>): Detached {
+  if (!Number.isSafeInteger(run.timeoutMs) || run.timeoutMs < 1 || run.timeoutMs > TEST_MAX_TIMEOUT_MS) throw new RangeError('timeoutMs of a test run is out of range');
+  return detached<TestAnswer>({
+    caps: { ...TEST_PROBE_CAPS, timeoutMs: run.timeoutMs + TEST_CAPS_GRACE_MS },
+    probe: (signal) => runTest(tools, { ...run, signal }),
+    settle: { kind: 'none', run: (end) => (end.kind === 'done' ? end.value : timedOutAnswer()) },
+  });
 }

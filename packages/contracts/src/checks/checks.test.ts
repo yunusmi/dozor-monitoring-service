@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { z } from 'zod';
 import { CHECK_KINDS } from '../common/index.ts';
-import { CONFIGS, Check, CheckSpec, CreateCheckRequest, HttpPath, TestCheckRequest, UpdateCheckRequest } from './index.ts';
+import { CONFIGS, Check, CheckSpec, CreateCheckRequest, HttpPath, NotRunningResponse, TestCheckRequest, UpdateCheckRequest, checksGet, checksNotRunning } from './index.ts';
 
 const ID = '018f3b5e-7c1a-7b2c-8d3e-4f5a6b7c8d9e';
 const common = { run_from: ['fra', 'hel'] };
@@ -300,5 +300,37 @@ describe('stored check (response)', () => {
   it('still fails on a broken known field', () => {
     expect(Check.safeParse({ ...stored, kind: 'ftp' }).success).toBe(false);
     expect(Check.safeParse({ ...stored, created_at: '2026-12-01' }).success).toBe(false);
+  });
+});
+
+describe('test run with a service and a timeout (additive)', () => {
+  const body = { kind: 'http', config: sample('http'), env_id: ID, run_from: 'fra' };
+  it('keeps a body without service_id and timeout_ms valid', () => {
+    expect(TestCheckRequest.safeParse(body).success).toBe(true);
+  });
+  it('takes service_id and timeout_ms, for a heartbeat only the service', () => {
+    expect(TestCheckRequest.parse({ ...body, service_id: ID, timeout_ms: 3000 })).toMatchObject({ service_id: ID, timeout_ms: 3000 });
+    expect(TestCheckRequest.safeParse({ ...body, service_id: 'x' }).success).toBe(false);
+    expect(TestCheckRequest.safeParse({ ...body, timeout_ms: 0 }).success).toBe(false);
+    expect(TestCheckRequest.safeParse({ ...body, timeout_ms: 600_001 }).success).toBe(false);
+    expect(TestCheckRequest.safeParse({ kind: 'heartbeat', config: sample('heartbeat'), env_id: ID, service_id: ID }).success).toBe(true);
+  });
+  it('does not default the timeout (the server says 5000 ms)', () => {
+    expect(TestCheckRequest.parse(body)).not.toHaveProperty('timeout_ms');
+  });
+});
+
+describe('one check and the checks that run nowhere', () => {
+  it('GET /checks/{id} answers a stored check; not-running is a distinct path', () => {
+    expect(checksGet.path).toBe('/api/v1/checks/{id}');
+    expect(checksGet.response).toBe(Check);
+    expect(checksNotRunning.path).toBe('/api/v1/checks/not-running');
+    expect(checksNotRunning.minRole).toBe('viewer');
+  });
+  const item = { id: ID, kind: 'http', name: 'GET /health', service_id: ID, service_name: 'api', reason: 'no_environments' };
+  it('parses {items, truncated} and refuses an unknown reason', () => {
+    expect(NotRunningResponse.safeParse({ items: [item], truncated: false }).success).toBe(true);
+    expect(NotRunningResponse.safeParse({ items: [{ ...item, reason: 'paused' }], truncated: false }).success).toBe(false);
+    expect(NotRunningResponse.safeParse({ items: [] }).success).toBe(false);
   });
 });

@@ -123,12 +123,12 @@ export async function copyChecks(tenant: Tenant, sources: readonly CopySource[],
  */
 export async function copySecretValues(tenant: Tenant, keyring: Keyring, logger: Logger, sourceEnvId: string, newEnvId: string): Promise<number> {
   const { models, transaction } = tenant;
-  const rows = await models.SecretValue.findAll({ attributes: ['secretId'], where: { envId: sourceEnvId }, order: [['secretId', 'ASC']], transaction });
+  const rows = await models.SecretValue.findAll({ attributes: ['secretId', 'notAfter'], where: { envId: sourceEnvId }, order: [['secretId', 'ASC']], transaction });
   let copied = 0;
   for (const row of rows) {
     const plain = (await readValues(tenant, keyring, logger, row.secretId, [sourceEnvId])).get(sourceEnvId);
     if (plain === undefined || plain === null) continue;
-    await writeValue(tenant, keyring, row.secretId, newEnvId, plain.expose());
+    await writeValue(tenant, keyring, row.secretId, newEnvId, plain.expose(), row.notAfter);
     copied += 1;
   }
   return copied;

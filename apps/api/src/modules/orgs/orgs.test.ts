@@ -12,10 +12,16 @@ import { ApiError, FoundationError } from '../../app/errors.ts';
 import { createLogger } from '../../app/logger.ts';
 import type { ApiDatabase } from '../../app/tokens.ts';
 import type { RequestContext } from '../../app/context.ts';
-import { announceAccessChange, type CommitHook } from './access-changes.ts';
+import { accessChangesProvider, announceAccessChange, type CommitHook, NoAccessChanges } from './access-changes.ts';
 import { environmentSetError, firstError, memberError } from './errors.ts';
 import { uniqueTeams } from './members.controller.ts';
-import { apiModule } from './module.ts';
+import { inviteSnapshot } from './invites.controller.ts';
+import { acceptThrottleKey } from './accept.controller.ts';
+import { DEFAULT_INVITE_MAIL_LIMITS, InviteCooldown, inviteAddressKey } from './invite-limits.ts';
+import { inviteLink, type InviteLetter, renderInviteMail, UnconfiguredInviteDelivery } from './invite-delivery.ts';
+import { Secret } from '@dozor/crypto/redact';
+import { apiModule, orgsProviders, SHIPPED_PREVIEW_EMAIL } from './module.ts';
+import { maskEmail, type PreviewEmail } from './preview.ts';
 import { FALLBACK_SLUG, randomSlug, randomSuffix, RANDOM_ATTEMPTS, SLUG_ATTEMPTS, withFreeSlug } from './slug.ts';
 
 describe('routes', () => {
@@ -26,12 +32,19 @@ describe('routes', () => {
       'orgs.create': { action: null, newOrg: true },
       'orgs.get': { action: 'view', newOrg: false },
       'orgs.update': { action: 'org.settings', newOrg: false },
-      'orgs.leave': { action: 'view', newOrg: false },
+      'orgs.leave': { action: 'org.leave', newOrg: false },
       'orgs.members.list': { action: 'view', newOrg: false },
       'orgs.members.update': { action: 'roles.manage', newOrg: false },
       'orgs.members.remove': { action: 'members.manage', newOrg: false },
       'orgs.invites.create': { action: 'members.manage', newOrg: false },
+      'orgs.invites.list': { action: 'members.manage', newOrg: false },
+      'orgs.invites.resend': { action: 'members.manage', newOrg: false },
+      'orgs.invites.revoke': { action: 'members.manage', newOrg: false },
+      'invites.accept': { action: null, newOrg: false },
+      'invites.preview': { action: null, newOrg: false },
     });
+    // T-144: no route names an action of its own any more, the descriptor carries it.
+    expect(routes.filter((route) => route.routeAction !== undefined).map((route) => route.endpoint.id)).toEqual([]);
   });
 });
 
@@ -99,10 +112,11 @@ describe('access changes for live connections (T-056)', () => {
     expect(sent).toEqual([`${ORG_ID}/${USER_ID}`]);
   });
 
-  it('without a commit hook (the foundation today): nothing is announced', () => {
-    const calls: unknown[] = [];
-    announceAccessChange({ accessChanged: (...args: unknown[]) => void calls.push(args) }, {} as RequestContext, ORG_ID, USER_ID);
-    expect(calls).toEqual([]);
+  it('ACCESS_CHANGES is REALTIME when the application has it, else nothing is told', () => {
+    const realtime = { accessChanged: () => undefined };
+    const factory = accessChangesProvider as { useFactory: (realtime: unknown) => unknown };
+    expect(factory.useFactory(realtime)).toBe(realtime);
+    expect(factory.useFactory(undefined)).toBeInstanceOf(NoAccessChanges);
   });
 });
 
@@ -199,10 +213,255 @@ describe('HTTP without a session authenticator', () => {
     ['PATCH', '/api/v1/orgs/acme/members/0190a5b0-0000-7000-8000-000000000001'],
     ['DELETE', '/api/v1/orgs/acme/members/0190a5b0-0000-7000-8000-000000000001'],
     ['POST', '/api/v1/orgs/acme/invites'],
+    ['GET', '/api/v1/orgs/acme/invites'],
+    ['POST', '/api/v1/orgs/acme/invites/0190a5b0-0000-7000-8000-000000000001/resend'],
+    ['DELETE', '/api/v1/orgs/acme/invites/0190a5b0-0000-7000-8000-000000000001'],
   ])('%s %s answers 401 and touches no database', async (method, path) => {
     const response = await fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json' }, ...(method === 'GET' ? {} : { body: '{}' }) });
     expect(response.status).toBe(401);
     expect(((await response.json()) as { error: { code: string } }).error.code).toBe('unauthenticated');
     expect(touched).toEqual([]);
+  });
+
+  it('accept with a token that is not an invite token: token_invalid before any database work; refused tries are counted (429)', async () => {
+    const accept = (token: string) =>
+      fetch(`${base}/api/v1/invites/${token}/accept`, { method: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }, body: '{}' });
+    for (const token of ['nope', 'dz_at_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'dz_inv_short']) {
+      const response = await accept(token);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe('token_invalid');
+    }
+    expect(touched).toEqual([]);
+    // Five refused tries from one address lock it: the sixth and the seventh are 429 with Retry-After.
+    await accept('nope');
+    await accept('nope');
+    const limited = await accept('nope');
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(((await limited.json()) as { error: { code: string } }).error.code).toBe('rate_limited');
+    expect(touched).toEqual([]);
+  });
+});
+
+describe('the invite letter', () => {
+  const letter = (locale: 'ru' | 'en'): InviteLetter => ({
+    inviteId: '0190a5b0-0000-7000-8000-0000000000bb',
+    email: 'new@example.invalid',
+    expiresAt: new Date('2026-12-12T10:00:00Z'),
+    invitedBy: '0190a5b0-0000-7000-8000-000000000001',
+    orgName: 'Acme',
+    locale,
+    token: new Secret('dz_inv_abc+/='),
+  });
+
+  it('the link of the web app with the token encoded; without PUBLIC_URL the token itself; Russian first', () => {
+    expect(inviteLink('https://app.dozor.dev', 'dz_inv_a+b')).toBe('https://app.dozor.dev/invites/accept#token=dz_inv_a%2Bb');
+    expect(inviteLink(null, 'x')).toBeNull();
+    const ru = renderInviteMail(letter('ru'), 'https://app.dozor.dev');
+    expect(ru.subject).toBe('Приглашение в Dozor');
+    expect(ru.text).toContain('«Acme»');
+    expect(ru.text).toContain('https://app.dozor.dev/invites/accept#token=dz_inv_abc%2B%2F%3D');
+    expect(ru.text).toContain('2026-12-12');
+    const en = renderInviteMail(letter('en'), null);
+    expect(en.subject).toBe('Invitation to Dozor');
+    expect(en.text).toContain('Invite code: dz_inv_abc+/=');
+    // The company name stays in the body: a subject never carries text of a company.
+    expect(`${ru.subject}${en.subject}`).not.toContain('Acme');
+  });
+
+  it('leaves only after the commit; without SMTP the id is logged, never the address or the token', () => {
+    const logged: string[] = [];
+    const logger = { info: () => undefined, warn: (event: string, fields?: unknown) => void logged.push(`${event} ${JSON.stringify(fields)}`), error: () => undefined };
+    const pending: (() => void)[] = [];
+    new UnconfiguredInviteDelivery(logger).deliver({ afterCommit: (callback) => void pending.push(callback) }, letter('ru'));
+    expect(logged).toEqual([]);
+    for (const callback of pending) callback();
+    expect(logged).toEqual(['orgs.invite_mail_not_configured {"invite_id":"0190a5b0-0000-7000-8000-0000000000bb"}']);
+    expect(logged.join()).not.toMatch(/example\.invalid|dz_inv_/);
+  });
+});
+
+describe('the audit snapshot of an invite', () => {
+  it('keeps no address, token or hash (PII policy, Q-62 4)', () => {
+    const row = {
+      id: '0190a5b0-0000-7000-8000-0000000000bb', orgId: '0190a5b0-0000-7000-8000-0000000000aa', email: 'person@example.invalid', role: 'viewer',
+      scopeKind: 'all', envScope: [], invitedBy: null, tokenHash: Buffer.alloc(32, 7), expiresAt: new Date(0), acceptedAt: null, createdAt: new Date(0),
+    } as unknown as Parameters<typeof inviteSnapshot>[0];
+    const snapshot = inviteSnapshot(row);
+    expect(Object.keys(snapshot).sort()).toEqual(['env_scope', 'expires_at', 'id', 'invited_by', 'role']);
+    expect(JSON.stringify(snapshot)).not.toMatch(/example\.invalid|0707/);
+  });
+});
+
+describe('limits of invite letters (INTERIM, Q-104)', () => {
+  it('the defaults: the cooldown of sign-in mail, 100 a company and 10 an address within 24 hours', () => {
+    expect(DEFAULT_INVITE_MAIL_LIMITS).toEqual({ cooldownMs: 60_000, dailyPerCompany: 100, dailyPerAddress: 10, windowMs: 86_400_000 });
+    expect(Object.isFrozen(DEFAULT_INVITE_MAIL_LIMITS)).toBe(true);
+  });
+
+  const A = '0190a5b0-0000-7000-8000-0000000000a1';
+  const B = '0190a5b0-0000-7000-8000-0000000000b2';
+  const waitOf = (r: { wait: number }): number => r.wait;
+
+  it('one letter per normalised address per company per cooldown, exactly at the boundary the next one goes', () => {
+    const cooldown = new InviteCooldown(60_000, 100, 86_400_000);
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 1_000))).toBe(0);
+    expect(waitOf(cooldown.take(A, ' A@Example.INVALID ', 1_001))).toBe(59_999);
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 60_999))).toBe(1);
+    expect(waitOf(cooldown.take(A, 'b@example.invalid', 60_999))).toBe(0);
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 61_000))).toBe(0);
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 61_000))).toBe(60_000);
+    expect(inviteAddressKey('a@example.invalid')).not.toContain('example');
+  });
+
+  it('the cooldown of one company never delays another company (and the refusal names no other company)', () => {
+    const cooldown = new InviteCooldown(60_000, 100, 86_400_000);
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 1_000))).toBe(0);
+    expect(waitOf(cooldown.take(B, 'a@example.invalid', 1_001))).toBe(0);
+    expect(inviteAddressKey('a@example.invalid', A)).not.toBe(inviteAddressKey('a@example.invalid', B));
+  });
+
+  it('the cap counts distinct companies: one company never trips it for another, N distinct companies do; the wait is the whole window', () => {
+    const cooldown = new InviteCooldown(10, 3, 1_000);
+    for (let i = 0; i < 20; i += 1) expect(waitOf(cooldown.take(A, 'a@example.invalid', 100 + i * 20))).toBe(0);
+    expect(waitOf(cooldown.take(B, 'a@example.invalid', 600))).toBe(0);
+    expect(waitOf(cooldown.take('0190a5b0-0000-7000-8000-0000000000c3', 'a@example.invalid', 601))).toBe(0);
+    expect(cooldown.take('0190a5b0-0000-7000-8000-0000000000d4', 'a@example.invalid', 700)).toEqual({ ok: false, wait: 1_000, why: 'address_cap' });
+    expect(waitOf(cooldown.take(A, 'other@example.invalid', 700))).toBe(0);
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 701))).toBe(0); // a counted company is not refused by the cap
+    expect(waitOf(cooldown.take('0190a5b0-0000-7000-8000-0000000000d4', 'a@example.invalid', 1_200))).toBe(0); // A's slot aged out
+  });
+
+  it('a refused letter reserves nothing; a released reservation gives the cooldown and the cap slot back', () => {
+    const cooldown = new InviteCooldown(60_000, 1, 1_000_000);
+    const first = cooldown.take(A, 'a@example.invalid', 1_000);
+    if (!first.ok) throw new Error('expected a reservation');
+    expect(cooldown.take(B, 'a@example.invalid', 1_001)).toMatchObject({ why: 'address_cap' });
+    first.release();
+    first.release(); // twice is harmless
+    const again = cooldown.take(A, 'a@example.invalid', 1_002);
+    expect(again.wait).toBe(0);
+    // Parallel callers: the second is refused while the first is still reserved.
+    expect(waitOf(cooldown.take(A, 'a@example.invalid', 1_003))).toBeGreaterThan(0);
+  });
+
+  it('releasing a failed repeat from a company already counted keeps that company\'s earlier cap slot', () => {
+    const cooldown = new InviteCooldown(10, 3, 1_000);
+    const address = 'a@example.invalid';
+    expect(waitOf(cooldown.take(A, address, 0))).toBe(0); // A's letter is sent: its slot is counted
+    const repeat = cooldown.take(A, address, 100); // after the cooldown A takes again ...
+    if (!repeat.ok) throw new Error('expected a reservation');
+    repeat.release(); // ... and the send fails: the repeat is given back, A's earlier slot stays
+    expect(waitOf(cooldown.take(B, address, 200))).toBe(0);
+    expect(waitOf(cooldown.take('0190a5b0-0000-7000-8000-0000000000c3', address, 201))).toBe(0); // the cap (3) minus A's slot is now full
+    expect(cooldown.take('0190a5b0-0000-7000-8000-0000000000d4', address, 300)).toEqual({ ok: false, wait: 1_000, why: 'address_cap' });
+    expect(waitOf(cooldown.take(A, address, 400))).toBe(0); // A still holds its slot and is not refused
+  });
+});
+
+describe('the key of refused acceptances', () => {
+  const request = (ip: string | undefined, remote: string) => ({ ip, socket: { remoteAddress: remote } }) as unknown as Parameters<typeof acceptThrottleKey>[0];
+
+  it('the address Express gives (trusted proxies followed), else the socket; IPv6 by its /64', () => {
+    expect(acceptThrottleKey(request('203.0.113.7', '127.0.0.1'))).toBe('invite-accept:203.0.113.7');
+    expect(acceptThrottleKey(request(undefined, '198.51.100.1'))).toBe('invite-accept:198.51.100.1');
+    expect(acceptThrottleKey(request('2001:db8:1:2::1', '127.0.0.1'))).toBe(acceptThrottleKey(request('2001:db8:1:2:ffff:ffff:ffff:fffe', '127.0.0.1')));
+    expect(acceptThrottleKey(request('2001:db8:1:2::1', '127.0.0.1'))).not.toBe(acceptThrottleKey(request('2001:db8:1:3::1', '127.0.0.1')));
+    expect(acceptThrottleKey(request('::ffff:192.0.2.1', '127.0.0.1'))).toBe('invite-accept:192.0.2.1');
+  });
+});
+
+describe('the invite preview (T-250)', () => {
+  it('a masked address keeps the first character and the domain; nothing that is not an address is shown', () => {
+    expect(maskEmail('anna@example.com')).toBe('a***@example.com');
+    expect(maskEmail('Ёлка@пример.рф')).toBe('Ё***@пример.рф');
+    // A character outside the BMP is one character, not half of a surrogate pair.
+    expect(maskEmail('😀x@example.com')).toBe('😀***@example.com');
+    expect(maskEmail('"a@b"@example.com')).toBe('"***@example.com');
+    expect(maskEmail('a@example.com')).toBe('a***@example.com');
+    for (const odd of ['', 'no-at', '@example.com']) expect(maskEmail(odd)).toBe('***');
+    expect(maskEmail('anna.smith@example.com')).not.toContain('nna');
+  });
+
+  it('the address mode is given explicitly; anything but full or masked refuses to start', () => {
+    expect(SHIPPED_PREVIEW_EMAIL).toBe('full');
+    for (const mode of ['full', 'masked'] as const) expect(orgsProviders({ previewEmail: mode })).toContainEqual(expect.objectContaining({ useValue: mode }));
+    for (const bad of ['partial', '', undefined]) {
+      expect(() => orgsProviders({ previewEmail: bad as PreviewEmail })).toThrow(/previewEmail/);
+    }
+  });
+
+  describe('HTTP without a database', () => {
+    let app: INestApplication;
+    let base = '';
+    const touched: string[] = [];
+    const lines: string[] = [];
+    const refuse = (name: string) => (): Promise<never> => {
+      touched.push(name);
+      return Promise.reject(new Error('no database'));
+    };
+    const database = { models: {}, tenant: refuse('tenant'), user: refuse('user'), lookup: refuse('lookup'), close: () => Promise.resolve() } as unknown as ApiDatabase;
+
+    beforeAll(async () => {
+      app = await createApi({
+        database,
+        keyring: parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`),
+        logger: createLogger((_level, line) => void lines.push(line)),
+        modules: [apiModule],
+        limits: { address: { limit: 1000, windowMs: 60_000 }, caller: { limit: 1000, windowMs: 60_000 } },
+      });
+      await app.listen(0, '127.0.0.1');
+      base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
+    });
+    afterAll(async () => {
+      await app.close();
+    });
+
+    const preview = (token: string) => fetch(`${base}/api/v1/invites/${encodeURIComponent(token)}`);
+    const accept = (token: string) =>
+      fetch(`${base}/api/v1/invites/${encodeURIComponent(token)}/accept`, { method: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }, body: '{}' });
+
+    it('cross-site previews and acceptances are refused (403) before the counter: they lock nobody out', async () => {
+      for (const headers of [{ 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' }, { origin: 'https://evil.example' }]) {
+        for (let i = 0; i < 6; i += 1) {
+          const response = await fetch(`${base}/api/v1/invites/junk`, { headers });
+          expect(response.status).toBe(403);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(((await response.json()) as { error: { code: string } }).error.code).toBe('forbidden');
+          const accepted = await fetch(`${base}/api/v1/invites/junk/accept`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{}' });
+          expect(accepted.status).toBe(403);
+        }
+      }
+      expect(touched).toEqual([]);
+      // Not counted: the next test reaches its lock only at its own fifth refused try.
+    });
+
+    it('a token that is not an invite token: token_invalid, not cached, before any database work; preview and accept share one budget', async () => {
+      const tokens = ['nope', 'dz_at_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'dz_inv_short'];
+      const bodies: string[] = [];
+      for (const token of tokens) {
+        const response = await preview(token);
+        expect(response.status).toBe(401);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        bodies.push(await response.text());
+      }
+      expect(new Set(bodies).size).toBe(1);
+      expect(JSON.parse(bodies[0] ?? '')).toEqual({ error: { code: 'token_invalid', message: 'the invite is not valid' } });
+      // The answer of accept to the same token is the same body: one answer for an unusable link on both routes.
+      expect(await (await accept('nope')).text()).toBe(bodies[0]);
+      expect(touched).toEqual([]);
+      // 3 refused previews + 1 refused acceptance + 1 more preview: the fifth locks the address for BOTH routes.
+      expect((await preview('nope')).status).toBe(401);
+      const lockedPreview = await preview('nope');
+      expect(lockedPreview.status).toBe(429);
+      expect(Number(lockedPreview.headers.get('retry-after'))).toBeGreaterThan(0);
+      expect(lockedPreview.headers.get('cache-control')).toBe('no-store');
+      expect(((await lockedPreview.json()) as { error: { code: string } }).error.code).toBe('rate_limited');
+      expect((await accept('nope')).status).toBe(429);
+      expect(touched).toEqual([]);
+    });
+
+    it('no token in the logs', () => {
+      expect(lines.join('\n')).not.toMatch(/dz_inv_|dz_at_a|nope/);
+    });
   });
 });

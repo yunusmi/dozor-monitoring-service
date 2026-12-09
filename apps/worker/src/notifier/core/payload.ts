@@ -5,6 +5,7 @@
 //   kind notify, source round_invalid  a round whose input is invalid (engine log incident.round_invalid): pages the company admins
 //   kind notify, source delivery       one email to one address (a child of a fan-out)
 //   kind webhook, source delivery      one webhook request to one channel (a child of a fan-out)
+//   kind notify, source oncall_swap    a notice of an on-call swap to one person (T-260): schema and builder only, not read yet (below)
 //
 // Payloads hold keys; a child of an email channel also holds the address (the channel may change later, the message was meant for the
 // address it had). No payload is ever logged.
@@ -15,8 +16,16 @@ const epochMs = z.number().int().min(0).max(8.64e15);
 const severity = z.enum(['warning', 'critical']);
 const outboxId = z.string().regex(/^[1-9][0-9]{0,18}$/);
 
-export const AUDIENCES = ['step0', 'repeat', 'escalation', 'incident', 'recovery'] as const;
+/** `admins`: the escalation could not decide its timer (reason escalation_invalid); the admins of the environment are paged, not the plan. */
+export const AUDIENCES = ['step0', 'repeat', 'escalation', 'incident', 'recovery', 'admins'] as const;
 export type Audience = (typeof AUDIENCES)[number];
+
+/** T-212: the plausible range of a decision instant (epoch ms), 2020-01-01 .. 2100-01-01; the writer uses the same bound (isDecisionAt). */
+export const DECISION_AT_MIN = Date.UTC(2020, 0, 1);
+export const DECISION_AT_MAX = Date.UTC(2100, 0, 1);
+export const isDecisionAt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= DECISION_AT_MIN && v <= DECISION_AT_MAX;
+export const PLAN_BASE_MAX = 1_000_000;
+export const isPlanBase = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= PLAN_BASE_MAX;
 
 /** The payload of incidents/notifications.ts (NotifyPayload). */
 export const IncidentNotifySchema = z.strictObject({
@@ -28,8 +37,24 @@ export const IncidentNotifySchema = z.strictObject({
   reason: z.string().min(1).max(64),
   audience: z.enum(AUDIENCES),
   index: z.number().int().min(0).max(1_000_000).optional(),
+  /**
+   * T-212: the decision instant (epoch ms) that wrote the message: who is on call is resolved at it, not when the relay sends. Optional:
+   * a row written before T-212 has none and falls back to the outbox row's created_at. An old consumer rejects a payload that has it
+   * (strict schema); see the deploy note in escalation/README.md.
+   */
+  at: z.number().int().min(DECISION_AT_MIN).max(DECISION_AT_MAX).optional(),
+  /** T-212: the plan base of the incident at the decision (core Incident.planBase, T-051); absent: the stored one is read. */
+  planBase: z.number().int().min(0).max(PLAN_BASE_MAX).optional(),
 });
 export type IncidentNotify = z.infer<typeof IncidentNotifySchema>;
+
+/**
+ * The one payload of an incident message for every writer (incident engine, escalation timer): built through the schema the notifier
+ * reads, so writer and reader cannot drift apart.
+ */
+export function incidentNotifyPayload(input: Omit<IncidentNotify, 'v' | 'source'>): IncidentNotify {
+  return IncidentNotifySchema.parse({ v: 1, source: 'incident', ...input });
+}
 
 /** A round whose input core could not judge: the check is not monitored until somebody fixes it. */
 export const RoundInvalidSchema = z.strictObject({
@@ -56,8 +81,11 @@ export const SubjectSchema = z.discriminatedUnion('type', [
 ]);
 export type Subject = z.infer<typeof SubjectSchema>;
 
-/** Events of message_templates, and the one of a round_invalid page (built-in text only). */
-export const MESSAGE_EVENTS = ['warning', 'critical', 'escalation', 'recovery', 'round_invalid'] as const;
+/**
+ * Events of message_templates, and two pages with a built-in text only (no tenant template, no company channel): `round_invalid` (a
+ * round core cannot judge) and `escalation_invalid` (the escalation policy copy of an incident is broken and its timer has stopped).
+ */
+export const MESSAGE_EVENTS = ['warning', 'critical', 'escalation', 'recovery', 'round_invalid', 'escalation_invalid'] as const;
 export type MessageEvent = (typeof MESSAGE_EVENTS)[number];
 
 export const TargetSchema = z.discriminatedUnion('type', [
@@ -68,7 +96,7 @@ export const TargetSchema = z.discriminatedUnion('type', [
 ]);
 export type Target = z.infer<typeof TargetSchema>;
 
-export const DELIVERY_CHANNELS = ['email', 'webhook'] as const;
+export const DELIVERY_CHANNELS = ['email', 'webhook', 'push'] as const;
 export type DeliveryChannel = (typeof DELIVERY_CHANNELS)[number];
 
 export const DeliverySchema = z.strictObject({
@@ -110,6 +138,55 @@ export function readMessage(kind: string, payload: unknown): Message | null {
     return { kind: 'delivery', payload: parsed.data };
   }
   return null;
+}
+
+/**
+ * The notices of on-call swaps (core/oncall swap.ts SwapNotification): one row of kind notify per person, written by the API (request,
+ * accept; apps/api/src/modules/oncall/swaps.ts) and by the expiry sweep of the worker (src/oncall). Ids and instants only.
+ * Who is told is core's rule, checked here so a row never addresses somebody outside the swap: requested and cancelled go to the person
+ * asked, declined and expired to the person who asked, accepted to both (one row each).
+ * NOT DELIVERED YET (T-260): readMessage does not read this source, so such a row still fails as unreadable (fail closed). Delivering it
+ * needs a swap subject in the senders (email, push, telegram) and in the fan-out, which are outside the owns of T-260 (see its report).
+ */
+export const SWAP_EVENTS = ['oncall.swap.requested', 'oncall.swap.accepted', 'oncall.swap.declined', 'oncall.swap.cancelled', 'oncall.swap.expired'] as const;
+export type SwapEvent = (typeof SWAP_EVENTS)[number];
+
+/** The person of the swap a notice of `event` goes to; `accepted` goes to both. */
+const SWAP_ADDRESSEE: Readonly<Record<SwapEvent, 'from' | 'to' | 'both'>> = {
+  'oncall.swap.requested': 'to',
+  'oncall.swap.accepted': 'both',
+  'oncall.swap.declined': 'from',
+  'oncall.swap.cancelled': 'to',
+  'oncall.swap.expired': 'from',
+};
+
+export const OncallSwapSchema = z
+  .strictObject({
+    v: z.literal(1),
+    source: z.literal('oncall_swap'),
+    event: z.enum(SWAP_EVENTS),
+    /** The person told. */
+    userId: uuid,
+    requestId: uuid,
+    scheduleId: uuid,
+    fromUserId: uuid,
+    toUserId: uuid,
+    startsAt: epochMs,
+    endsAt: epochMs,
+  })
+  .refine((p) => p.endsAt > p.startsAt && p.fromUserId !== p.toUserId, { message: 'not a swap' })
+  .refine(
+    (p) => {
+      const to = SWAP_ADDRESSEE[p.event];
+      return (to !== 'to' && p.userId === p.fromUserId) || (to !== 'from' && p.userId === p.toUserId);
+    },
+    { message: 'the notice is not for this person' },
+  );
+export type OncallSwap = z.infer<typeof OncallSwapSchema>;
+
+/** The payload of one swap notice, built through the schema the notifier will read (writer and reader cannot drift apart). */
+export function oncallSwapPayload(input: Omit<OncallSwap, 'v' | 'source'>): OncallSwap {
+  return OncallSwapSchema.parse({ v: 1, source: 'oncall_swap', ...input });
 }
 
 /** The outbox kind of a child. */

@@ -1,0 +1,28 @@
+# XcodeGen include (T-103): the Live Activity extension of an open incident (M9).
+# Included from apps/ios/project.yml with relative paths ON (the default), so `path:` values below are relative to apps/ios/LiveActivity.
+# Build settings are NOT rewritten by XcodeGen: INFOPLIST_FILE is relative to apps/ios (the project dir).
+# A separate extension (not a fourth widget in DozorWidgets) keeps T-103 inside its own directories; merging it into the
+# DozorWidgets bundle later is one line in Widgets/Extension/DozorWidgets.swift plus the Shared/Extension/Resources paths.
+targets:
+  DozorLiveActivity:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Extension
+      # Attributes and pure logic, shared with the app (project.yml adds LiveActivity/Shared to the Dozor target too).
+      - path: Shared
+      - path: Resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dozor.app.liveactivity
+        PRODUCT_NAME: DozorLiveActivity
+        INFOPLIST_FILE: LiveActivity/Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        ENABLE_PREVIEWS: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"

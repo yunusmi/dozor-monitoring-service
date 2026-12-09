@@ -9,6 +9,7 @@ import {
   NewPassword,
   PASSWORD_MAX_LENGTH,
   SixDigitCode,
+  BackupCode,
   NoContent,
   obj,
   Name,
@@ -49,7 +50,7 @@ export const SessionInfo = z.object({
 
 export const MfaSetupResponse = z.object({ otpauth_url: text(2048, 1), secret: text(128, 1) });
 export const MfaEnableRequest = z.strictObject({ code: SixDigitCode });
-export const MfaEnableResponse = z.object({ backup_codes: list(text(32, 6), 20) });
+export const MfaEnableResponse = z.object({ backup_codes: list(BackupCode, 20) });
 
 export const DEVICE_PLATFORMS = ['ios', 'android', 'web'] as const;
 export const DevicePlatform = z.enum(DEVICE_PLATFORMS);
@@ -70,7 +71,7 @@ export const Device = z.object({
 export const PairingCode = z.object({ qr_payload: text(4096, 1), expires_at: Timestamp.optional() });
 
 /** A current TOTP code or a backup code confirms a change of the second factor. */
-export const SecondFactorProof = z.union([z.strictObject({ code: SixDigitCode }), z.strictObject({ backup_code: text(32, 6) })]);
+export const SecondFactorProof = z.union([z.strictObject({ code: SixDigitCode }), z.strictObject({ backup_code: BackupCode })]);
 export const ChangePasswordRequest = z.strictObject({ current_password: text(PASSWORD_MAX_LENGTH, 1), password: NewPassword });
 
 // ---- personal notification rules (GET/PUT /me/notification-rules): DATA_MODEL user_rules ----
@@ -128,10 +129,15 @@ export const meMfaDisable = defineEndpoint({ ...NONE, id: 'me.mfa.disable', minR
 /**
  * Personal notification rules. They are rules of a MEMBER (`user_rules` has `org_id`, BUSINESS_LOGIC 6), so the
  * level is `viewer` (a membership is checked), not `user`.
+ *
+ * The action is one of reach `self` of core (T-311): the rows are the member's own (the handler reads and writes only
+ * `user_id` = the caller) and name no object of the company, so a member limited to some environments may keep them too;
+ * nothing of another person is shown. INTERIM: core has one `self` action, `org.leave` (viewer, "about the subject's own
+ * membership"), so both routes name it until core gets an action of its own for personal settings (follow-up of T-311).
  */
-export const meNotificationRulesGet = defineEndpoint({ ...NONE, id: 'me.notificationRules.get', action: 'view', minRole: 'viewer', method: 'GET', path: '/api/v1/me/notification-rules', auth: USER, response: UserRulesResponse, summary: 'Personal notification rules' });
+export const meNotificationRulesGet = defineEndpoint({ ...NONE, id: 'me.notificationRules.get', action: 'org.leave', minRole: 'viewer', method: 'GET', path: '/api/v1/me/notification-rules', auth: USER, response: UserRulesResponse, summary: 'Personal notification rules' });
 
 /** Replace personal notification rules */
-export const meNotificationRulesPut = defineEndpoint({ ...NONE, id: 'me.notificationRules.put', action: 'view', minRole: 'viewer', method: 'PUT', path: '/api/v1/me/notification-rules', auth: USER, body: UserRulesBody, response: UserRulesResponse, summary: 'Replace personal notification rules' });
+export const meNotificationRulesPut = defineEndpoint({ ...NONE, id: 'me.notificationRules.put', action: 'org.leave', minRole: 'viewer', method: 'PUT', path: '/api/v1/me/notification-rules', auth: USER, body: UserRulesBody, response: UserRulesResponse, summary: 'Replace personal notification rules' });
 
 export const endpoints = [meGet, meUpdate, meSessionsList, meSessionsRevoke, meMfaSetup, meMfaEnable, meDevicesRegister, mePairingCode, meNotificationRulesGet, meNotificationRulesPut, meSessionsRevokeOthers, mePasswordChange, meMfaBackupCodes, meMfaDisable] as const;

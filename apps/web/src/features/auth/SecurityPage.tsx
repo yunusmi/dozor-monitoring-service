@@ -13,10 +13,10 @@ import { Key } from '@phosphor-icons/react/dist/ssr/Key';
 import { ShieldCheck } from '@phosphor-icons/react/dist/ssr/ShieldCheck';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useBlocker } from '@tanstack/react-router';
+import { Link } from '@tanstack/react-router';
 import { create } from 'qrcode';
-import { useMemo, useRef, useState, type FormEvent } from 'react';
-import { ErrorScreen, isApiError, queryKey, useActionKey, useSessionState, type QueryScope } from '../../app/public';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { ErrorScreen, isApiError, queryKey, useActionKey, useLeaveGuard, useSessionState, type QueryScope } from '../../app/public';
 import { messages } from './messages';
 import type { AuthSource, MfaSetupData } from './source';
 import { useAuthSource } from './useAuthSource';
@@ -71,11 +71,16 @@ export function SecurityView({ source }: { readonly source: AuthSource }) {
 
   // The backup codes are shown once: leaving (a link, back, closing the tab) asks first.
   const showingCodes = backupCodes !== null;
-  useBlocker({
-    shouldBlockFn: () => !window.confirm(t('backupLeaveConfirm')),
-    enableBeforeUnload: showingCodes,
-    disabled: !showingCodes,
-  });
+  // The shared guard blocks and holds the navigation; the question stays the browser's own confirm (no dialog here, by design).
+  const leave = useLeaveGuard(showingCodes);
+  const leaveStatus = leave.status;
+  useEffect(() => {
+    if (leaveStatus !== 'blocked') return;
+    if (window.confirm(t('backupLeaveConfirm'))) leave.proceed();
+    else leave.reset();
+    // leave.proceed/reset are bound to this blocked navigation; the status change is the trigger
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leaveStatus]);
 
   const focusCode = (): void => {
     if (codeFieldIdRef.current !== '') document.getElementById(codeFieldIdRef.current)?.focus();

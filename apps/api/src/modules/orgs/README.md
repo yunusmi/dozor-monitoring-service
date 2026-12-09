@@ -1,21 +1,62 @@
-# orgs module (T-031)
+# orgs module (T-031, T-158)
+
+The action of every route is the one of its descriptor (T-144); no route names its own.
 
 | Endpoint | Action (core) | Notes |
 |---|---|---|
 | `POST /orgs` | none, `newOrg` | company, settings, environments (core `validateEnvironmentSet`, on-call on for production only), creator as owner; slug found by savepoint retries (`slug.ts`) |
 | `GET /orgs/{org}` | `view` | company-wide: a member limited to some environments is refused (Q-57 open) |
 | `PATCH /orgs/{org}` | `org.settings`, `ai_enabled` also `org.ai` | before/after audited |
-| `POST /orgs/{org}/leave` | `view` | core `validateMemberLeave`; owner rows locked before counting; the last owner gets 409 `conflict` |
-| `GET /orgs/{org}/members` | `view` | at most 1000, oldest first |
-| `PATCH /orgs/{org}/members/{user}` | `roles.manage` | core `validateMemberUpdate`; owner count read in the writing transaction (owner rows `FOR UPDATE` when the target is an owner) |
-| `DELETE /orgs/{org}/members/{user}` | `members.manage` | core `validateMemberRemoval`; invites and tokens of the removed person lose their sender (FK `SET NULL`) |
-| `POST /orgs/{org}/invites` | `members.manage` | core `validateInvite`; pending invites to the same address expire; the token goes only to `INVITE_DELIVERY` |
+| `POST /orgs/{org}/leave` | `org.leave` (reach `self`) | any member, limited too (Q-39 16); company row, then own row, owners locked before counting; the last owner gets 409 `conflict` |
+| `GET /orgs/{org}/members` | `view` | at most 1000, oldest first; Q-57 open, so a limited member is refused |
+| `PATCH /orgs/{org}/members/{user}` | `roles.manage` | core `validateMemberUpdate`; owner rows `FOR NO KEY UPDATE` when the target is an owner |
+| `DELETE /orgs/{org}/members/{user}` | `members.manage` | company row first; invites and tokens of the removed person lose their sender (FK `SET NULL`) |
+| `GET /orgs/{org}/invites` | `members.manage` | not accepted (pending and expired), newest first, at most 1000 |
+| `POST /orgs/{org}/invites` | `members.manage` | core `validateInvite`; earlier invites of the address that are not accepted are deleted (replaced) |
+| `POST /orgs/{org}/invites/{id}/resend` | `members.manage` | same id, new token and 7 days; the resender becomes the sender (checked against their rights now) |
+| `DELETE /orgs/{org}/invites/{id}` | `members.manage` | the row is deleted; accepted or unknown: 404 |
+| `POST /invites/{token}/accept` | public | `accept.controller.ts` + `accept.ts`: new account (cookie or app tokens) or the signed-in account of the invited address |
+| `GET /invites/{token}` | public | preview for web A5 (`preview.ts`, T-250): company name, address, role, environment NAMES of the scope, sender's name, expiry; `no-store` |
 
-Not bound here yet:
+Invites:
 
-- `POST /invites/{token}/accept`: the company part is `acceptInvite` (`accept.ts`): locked invite, inviter's rights of now (Q-51),
-  deleted environments dropped (Q-62), conditional `accepted_at`. The account, password and session belong to T-030.
-- Invite mail: `UnconfiguredInviteDelivery` refuses with 503 until an outbox kind for invite mail exists.
+- Every change of invites takes the company row `NO KEY UPDATE` first, and so do leaving, removal and the archive of an environment;
+  acceptance then locks the invite `FOR UPDATE` and the sender's membership `FOR SHARE` (see `accept.ts` for the deadlock note).
+- The token is only in the letter; the database keeps its SHA-256. Unknown, expired, used, replaced and revoked tokens answer
+  `token_invalid` alike; refused tries count per client address (5 in 15 minutes lock it for 15 minutes, 429, per process; key below).
+- The audit snapshot of an invite has no address (PII; Q-62 4): id, role, scope, sender, expiry.
+- Mail: `invite-delivery.ts`, after the COMMIT, through `@dozor/mailer` (kind `invite`) with the SMTP settings of the sign-in module;
+  without SMTP the invite id is logged. No outbox kind for mail exists, so a failed letter is not retried (resend).
+- Letter limits (`invite-limits.ts`, INTERIM until Q-104; numbers in `DEFAULT_INVITE_MAIL_LIMITS`): create and resend send at most
+  one letter per address per minute PER COMPANY (keyed by a hash of company id and normalised address, so company A neither blocks
+  nor reveals its invite to company B), letters to one address from at most 10 DISTINCT companies per 24 hours (each company counts once, so one company cannot
+  block the others; its 429 says only that the address got many letters and Retry-After is the whole 24 hours, no timing), and at most 100 letters per company within 24 hours (counted
+  from the audit log, so across processes). The two address limits live in the memory of ONE process, like the other limits: N
+  processes allow N times as much. They are reserved in one synchronous step at the check (two parallel creates for one address are
+  limited) and given back when the handler fails and the request rolls back (409, failed insert or delivery), so a failed request
+  burns nothing. Anything that fails after the handler returned (the COMMIT, an answer failing the contract check, the audit check) rolls back without a refund: the cooldown of one minute stays. 429 with
+  Retry-After. Q-104 (the owner confirms the numbers): cooldown 60 s per company and address, 10 distinct companies per address per day, 100 letters per company.
+- Acceptance: the locked invite must still carry the hash of the presented token (a resend keeps the id, changes the hash).
+  Refused tries are keyed by `addressKey(request.ip)` (of `app/`; the limiter of letters has `inviteAddressKey`): TRUSTED_PROXIES followed, IPv6 by its /64.
+- Preview (`GET /invites/{token}`): the same hash lookup, then `inviteOfToken` and `usableScope` of `accept.ts` without locks, so it
+  shows a link exactly when acceptance would take it now; token_invalid alike for unknown, malformed, expired, used, revoked, replaced
+  and resent-old links; invalid_state (409) like the acceptance for a sender without the right to invite and a scope with no
+  environment left. Refused previews count in the SAME counter and key as refused acceptances (one budget of 5 per 15 minutes per
+  client address for both routes), and a good preview resets nothing. On both routes a cross-site request (`Sec-Fetch-Site` /
+  `Origin` of another site) is refused with 403 BEFORE the counter: a page of another site cannot lock its visitors' address out by
+  loading junk links. No locks and no writes of its own (an ordinary transaction: the database client has no read-only tenant
+  scope). It does not know who will accept: for an address that is a member already it shows a usable invite, and the acceptance
+  then answers already_member (409). No ids, token, hash or sender address in the answer; archived
+  environments are not named. The address is shown in full or masked (`previewEmail` of the module options, no default; shipped
+  `full`, INTERIM: an open product point of T-250). Not shown: teams (no column yet), member and service counts (data minimisation).
+- Accepted limits of the refused-try counter (T-158): a script without browser headers behind the same NAT or the same IPv6 /64 as
+  a person can use up that key's preview/accept budget (5 refused tries) for 15 minutes. Browsers without `Sec-Fetch-Site` (Safari
+  before 16.4) are judged by `Origin`, which a GET such as an image load does not carry, so a cross-site image load still reaches
+  the counter there and its refused tries are counted.
+- For T-024 / Q-10: the cross-site check (`originOf` of auth/http.ts) lets only `Sec-Fetch-Site: same-origin` (or an `Origin` equal to
+  the `Host`) through, so a web app and the API on DIFFERENT origins (also sibling subdomains: `same-site` is refused) would get 403
+  on every preview and accept. Serve the web app and the API from one origin, or change the check first.
+- Not yet: teams on an invite (Q-62 9) need an `invites.teams` column (database task).
 
-Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and
-`pnpm --filter @dozor/api exec vitest run --config src/modules/orgs/vitest.integration.config.ts` (slot `dozor_t031`).
+Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and, with two slots,
+`DOZOR_IT_DATABASES=dozor_tNNN,dozor_tNNNb pnpm exec vitest run --config test/vitest.integration.config.ts src/modules/orgs` in `apps/api`.

@@ -8,16 +8,20 @@ run nowhere (Q-62). The web wiring is T-167.
 ```
 GET    /services/{id}/checks?env=            → Check[]                 checks.view (objects)
 POST   /services/{id}/checks {kind, config, ...} → 201 Check           checks.manage (engineer, or token checks:write)
-GET    /checks/{id}                          → Check                   checks.view (objects)                    TODO-contracts
+GET    /checks/{id}                          → Check                   checks.view (objects)
 PATCH  /checks/{id} {kind, ...}              → Check                   checks.manage
 DELETE /checks/{id}                          → 204                     checks.manage
 POST   /checks/test {kind, config, env_id, run_from, service_id?, timeout_ms?} → 200 TestCheckResponse
-                                                                       checks.test (engineer, people only)      TODO-contracts (service_id, timeout_ms)
+                                                                       checks.test (engineer, people only)
 GET    /checks/not-running                   → {items[{id, kind, name, service_id, service_name, reason}], truncated}
-                                                                       checks.view (objects)                    TODO-contracts
+                                                                       checks.view (objects)
 ```
 
-`GET /checks/{id}/results` (contract) is not built here.
+`GET /checks/{id}/results` (T-201): the environments in view of the check (objectView: the environments of the check and of its service,
+the scope of the caller, live ones only, so an archived environment grants nothing); `env` narrows further, one that is not in view gives an
+empty page. Without `step` raw points (check_results_of_org), newest first, with `outcome` (`ok`|`fail`|`no_data`); with `step` one
+point per bucket over the environments in view (1m: check_results_1m, no p95; 1h and 1d: histograms added up). Windows: raw and 1m up
+to 30 days (default 1 day), 1h up to 400 days (default 7), 1d up to 400 (default 30). Every endpoint of this module is in `@dozor/contracts/checks`.
 
 ## Rules
 
@@ -50,9 +54,17 @@ GET    /checks/not-running                   → {items[{id, kind, name, service
 - **Test (`probe.ts`).** From the cloud only (an agent location is 409 `invalid_state`; kafka, k8s, node are not run yet). Public
   addresses only; names resolved once and every answer checked; redirects re-checked by the checker; data checkers connect to the
   address `guardedDial` approved. A refused internal address and a name that does not exist give the same answer (`ENOTFOUND`).
-  The run holds the transaction of its request (until T-202), so `gate.ts` allows one run per caller and two per process and
-  refuses the rest at once (429 `rate_limited`, Retry-After), never queued; `timeout_ms` at most 10 s (Q-87, interim). A run that
-  uses secrets is audited (`checks.test`: kind, normalised target, environment, `references` = secret names; never values).
+  Since T-202 the run is in the steps of `app/probe-steps.ts`: the handler (step 1: rights, secrets read, audit entry) answers
+  `testProbe(...)`; the pipeline commits, runs the probe with no transaction or connection held under `TEST_PROBE_CAPS` (one per
+  caller, two per process, one per company: INTERIM, Q-87; the run's time-out plus 2 s), then reads the rights of the caller again
+  in a short transaction (a member removed meanwhile gets 404, one demoted below engineer 403; nothing is written either way) and
+  answers. A run the caps would refuse is refused (429) at the top of the handler, before any secret is decrypted. `gate.ts` (`TestRuns`) now bounds only
+  step 1 (one per caller, two per process). A refusal is 429 `rate_limited` with Retry-After at once, never queued; `timeout_ms`
+  at most 10 s (Q-87, interim). A run that uses secrets is audited (`checks.test`: kind, normalised target, environment,
+  `references` = secret names; never values), and that entry is committed before the probe sends anything.
+  Accepted limitation (T-202 review): step 3 re-checks the membership and role of the caller, not the object-level rights of step 1
+  (`assertMayChangeCheck`, `assertLimitedMayUse` of the secrets): a member whose environments were narrowed while the probe ran still
+  gets its answer. The window is at most the run's time-out plus the grace of the caps (12 s), and nothing is written.
 - **Order of a change.** canChange first (and the own environment list), then everything that reads the secrets it names: a caller
   who may not save the check learns nothing of their names or types.
 - **Not running (Q-62).** `no_environments` (no enabled, live environment of its service in its list), `agent_removed`,
@@ -61,7 +73,7 @@ GET    /checks/not-running                   → {items[{id, kind, name, service
 ## Not done here
 
 - SSL checks when an address is changed in the services module (no HTTP check saved): services/ is not owned by T-166.
-- Tests through an agent; tests of kafka, k8s and node from the cloud; `GET /checks/{id}/results`.
+- Tests through an agent; tests of kafka, k8s and node from the cloud.
 
 ## Limits of unconfirmed domains (T-199, Q-06)
 

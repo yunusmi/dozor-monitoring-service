@@ -2,6 +2,7 @@
 // a row of another company, and every statement names the agent, so it never reads the checks or secrets of another agent.
 import { CHECK_KINDS } from '@dozor/contracts/common';
 import { AgentCheck, MAX_AGENT_CHECKS } from '@dozor/contracts/agent-protocol';
+import { MAX_AGENT_RESULT_PAYLOAD_BYTES } from '@dozor/contracts/agents';
 import { nextRunAt } from '@dozor/core/checks';
 import { parseToken, verifyToken } from '@dozor/crypto/tokens';
 import { findAgentByHash, type JsonObject } from '@dozor/database/models/core';
@@ -30,6 +31,12 @@ export interface ResultEngine {
 /** `gone`: the agent was removed. `back_online`: it was offline (judged by another process) and its incidents were closed. */
 export type SeenOutcome = 'gone' | 'seen' | 'back_online';
 
+/** The outcome and the last_seen_at the call stored (epoch ms of the database clock; null when the agent is gone). */
+export interface SeenResult {
+  readonly outcome: SeenOutcome;
+  readonly lastSeenAt: number | null;
+}
+
 export type WriteOutcome =
   | 'written'
   /** The same run (check, environment, agent, `at`) is stored already: a result sent again after a lost acknowledgement. */
@@ -42,7 +49,7 @@ export type WriteOutcome =
   | 'too_old';
 
 /** The table bounds the jsonb text (65,536 bytes, with a space after every colon and comma): the compact JSON stays below this. */
-const MAX_PAYLOAD_BYTES = 40_000;
+const MAX_PAYLOAD_BYTES = MAX_AGENT_RESULT_PAYLOAD_BYTES;
 const RESULT_LOOKBACK_MS = 5 * 60_000;
 /** The agent refuses a server message larger than this (apps/agent MAX_SERVER_MESSAGE_BYTES). */
 export const MAX_SYNC_BYTES = 16 * 1024 * 1024;
@@ -151,34 +158,49 @@ export class AgentStore {
     });
   }
 
-  /** A connection was accepted: online, seen now, its address; its offline incidents close (core decideAgentOnline). */
-  async connected(agent: AgentPrincipal, ip: string | null, now: number): Promise<{ readonly wasOffline: boolean; readonly closed: number } | null> {
+  /**
+   * A connection was accepted: online, seen now, its address; its offline incidents close (core decideAgentOnline). The time of it all
+   * is the clock of the database, taken by the UPDATE after the agent row is locked (T-246): it is last_seen_at, the `seenAt` and `at`
+   * of the closing, and the `lastSeenAt` returned for the session, so no clock of an API process meets the one that opened the incident.
+   * connected() and seen() both overwrite last_seen_at: under the row lock the statements are ordered, so the database time only grows
+   * (unless the database clock itself steps back: last_seen_at then moves back too, retryInMs becomes about 60 s plus the step, and no
+   * agent is judged offline falsely).
+   * last_seen_at and the closing time are taken after the lock only because FOR NO KEY UPDATE is a separate, earlier statement: merged
+   * into the UPDATE (or with a key column updated) statement_timestamp() would be the time before the lock wait, not after it.
+   */
+  async connected(agent: AgentPrincipal, ip: string | null): Promise<{ readonly wasOffline: boolean; readonly closed: number; readonly lastSeenAt: number } | null> {
     return this.db.tenant(agent.orgId, async ({ query }) => {
       const [row] = await query('SELECT status FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [agent.orgId, agent.agentId]);
       if (row === undefined) return null;
-      await query("UPDATE agents SET status = 'online', last_seen_at = $3, ip = $4::inet WHERE org_id = $1 AND id = $2", [agent.orgId, agent.agentId, new Date(now), ip]);
-      const closed = await closeOnline(query, agent.orgId, agent.agentId, now, now, this.params);
-      return { wasOffline: row['status'] !== 'online', closed };
+      const [written] = await query("UPDATE agents SET status = 'online', last_seen_at = statement_timestamp(), ip = $3::inet WHERE org_id = $1 AND id = $2 RETURNING last_seen_at", [
+        agent.orgId,
+        agent.agentId,
+        ip,
+      ]);
+      const at = storedTime(written);
+      const closed = await closeOnline(query, agent.orgId, agent.agentId, at, at, this.params);
+      return { wasOffline: row['status'] !== 'online', closed, lastSeenAt: at };
     });
   }
 
   /**
-   * hello / heartbeat / a result: seen now (never moved back), and the version of hello. The row is locked and its status read: an
-   * agent another process judged offline meanwhile comes back exactly as at a connection (its offline incidents close), otherwise
-   * it would show online with its "unavailable" incidents open for ever (core opens none while one is open).
+   * hello / heartbeat / a result: seen now by the clock of the database (see connected), and the version of hello. The row is locked
+   * and its status read: an agent another process judged offline meanwhile comes back exactly as at a connection (its offline incidents
+   * close), otherwise it would show online with its "unavailable" incidents open for ever (core opens none while one is open).
    */
-  async seen(agent: AgentPrincipal, now: number, version?: string): Promise<SeenOutcome> {
-    return this.db.tenant(agent.orgId, async ({ query }): Promise<SeenOutcome> => {
+  async seen(agent: AgentPrincipal, version?: string): Promise<SeenResult> {
+    return this.db.tenant(agent.orgId, async ({ query }): Promise<SeenResult> => {
       const [row] = await query('SELECT status FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [agent.orgId, agent.agentId]);
-      if (row === undefined) return 'gone';
-      await query(
-        `UPDATE agents SET last_seen_at = greatest(coalesce(last_seen_at, $3), $3), status = 'online', version = coalesce($4, version)
-          WHERE org_id = $1 AND id = $2`,
-        [agent.orgId, agent.agentId, new Date(now), version ?? null],
+      if (row === undefined) return { outcome: 'gone', lastSeenAt: null };
+      const [written] = await query(
+        `UPDATE agents SET last_seen_at = statement_timestamp(), status = 'online', version = coalesce($3, version)
+          WHERE org_id = $1 AND id = $2 RETURNING last_seen_at`,
+        [agent.orgId, agent.agentId, version ?? null],
       );
-      if (row['status'] === 'online') return 'seen';
-      await closeOnline(query, agent.orgId, agent.agentId, now, now, this.params);
-      return 'back_online';
+      const at = storedTime(written);
+      if (row['status'] === 'online') return { outcome: 'seen', lastSeenAt: at };
+      await closeOnline(query, agent.orgId, agent.agentId, at, at, this.params);
+      return { outcome: 'back_online', lastSeenAt: at };
     });
   }
 
@@ -263,13 +285,24 @@ export class AgentStore {
     return (await query(lock, [orgId, checkId])).length > 0;
   }
 
-  /** Called when the agent may have been silent too long; judged by the stored last_seen_at in the transaction. */
-  async markOffline(agent: AgentPrincipal, now: number): Promise<OfflineReport> {
-    return this.db.tenant(agent.orgId, ({ query }) => markOffline(query, agent.orgId, agent.agentId, now, this.params));
+  /**
+   * Called when the agent may have been silent too long; judged in the transaction, after the row lock, by the stored last_seen_at
+   * against the clock of the database (the clock that wrote it, T-246), never the clock of this process, as the worker sweep does.
+   */
+  async markOffline(agent: AgentPrincipal): Promise<OfflineReport> {
+    return this.db.tenant(agent.orgId, ({ query }) => markOffline(query, agent.orgId, agent.agentId, this.params));
   }
 }
 
-function payloadOf(payload: ResultMessage['payload'], droppedKeys: number, atFromAgent: boolean): JsonObject | null {
+/** The last_seen_at a statement wrote (RETURNING), in epoch ms. */
+function storedTime(row: Readonly<Record<string, unknown>> | undefined): number {
+  const at = row?.['last_seen_at'];
+  if (!(at instanceof Date)) throw new RangeError('the database returned no last_seen_at');
+  return at.getTime();
+}
+
+/** The payload of the stored row: what the server changed is added; above MAX_PAYLOAD_BYTES only the outcome is kept. */
+export function payloadOf(payload: ResultMessage['payload'], droppedKeys: number, atFromAgent: boolean): JsonObject | null {
   if (payload === null && droppedKeys === 0 && atFromAgent) return null;
   // What the server changed, in the payload of the row: keys it could not keep, and a time it supplied itself.
   const out: JsonObject = {

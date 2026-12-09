@@ -3,26 +3,27 @@
 // read in the request; a limited caller sees only checks with an environment in scope, and only those environments of their lists.
 // Changing (`checks.manage`): canChange / tokenCanChange with the stored check and the stored environments of its service, read and
 // locked in the transaction of the change (service first, then the check), checked before the secrets the check names are read. The
-// test (`checks.test`) is create-shaped (core rbac.ts), bounded per caller and process (gate.ts), audited when it uses secrets.
+// test (`checks.test`) is create-shaped (core rbac.ts), bounded per caller and process (gate.ts), audited when it uses secrets, and
+// probes outside the transaction of its request (app/probe-steps.ts, T-202).
 import { Controller, Inject } from '@nestjs/common';
-import { checksCreate, checksDelete, checksList, checksUpdate } from '@dozor/contracts/checks';
+import { checksCreate, checksDelete, checksGet, checksList, checksNotRunning, checksResults, checksTest, checksUpdate, MAX_NOT_RUNNING } from '@dozor/contracts/checks';
 import { decrypt, encrypt } from '@dozor/crypto/envelope';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { Secret as Hidden } from '@dozor/crypto/redact';
 import { issueToken } from '@dozor/crypto/tokens';
 import { uuidv7 } from '@dozor/database/client';
 import type { JsonObject } from '@dozor/database/models/core';
-import { ApiError, Ctx, FoundationError, KEYRING, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
+import { ApiError, callerOf, Ctx, FoundationError, KEYRING, LOGGER, type Logger, PROBE_SLOTS, type ProbeSlots, type RequestContext, Route } from '../../app/index.ts';
 import { assertSees, listScope, tenantOf } from '../services/access.ts';
 import { companyEnvIds, loadService, serialiseCompany, shareCompany, type StoredService } from '../services/store.ts';
 import { assertMayChangeCheck, callerScope, checkNotFound, checkObject, checkView as seeCheck, serviceEnvIdsOf } from './access.ts';
-import { checksGet, checksNotRunning, checksTestWithService, MAX_NOT_RUNNING } from './descriptors.ts';
 import { TEST_RUNS, type TestRuns } from './gate.ts';
 import { notRunningReason, runEnvIdsOf } from './not-running.ts';
-import { PROBE_TOOLS, type ProbeTools, type TestDraft, runsFromTheCloud, runTest, TEST_DEFAULT_TIMEOUT_MS, TEST_MAX_TIMEOUT_MS } from './probe.ts';
+import { readResults } from './results.ts';
+import { PROBE_TOOLS, type ProbeTools, type TestDraft, runsFromTheCloud, TEST_DEFAULT_TIMEOUT_MS, TEST_MAX_TIMEOUT_MS, TEST_PROBE_CAPS, testProbe } from './probe.ts';
 import { assertHeadersUsable, assertLimitedMayUse, lockReferenced, secretRefs, valuesForRun } from './secrets.ts';
 import { plannedSslChecks, SSL_DEFAULTS } from './ssl.ts';
-import { type CheckKind, countChecksOf, loadAgents, loadAllChecks, loadCheck, loadChecksOf, type StoredCheck, type Tenant } from './store.ts';
+import { type CheckKind, countChecksOf, loadAgents, loadAllChecks, loadCheck, loadChecksOf, loadServicesForReasons, type StoredCheck, type Tenant } from './store.ts';
 import { agentIdsOf, checkAddresses, checkHeartbeat, checkHttpEndpoints, checkTiming, hostOrThrow, viaOf } from './validate.ts';
 import { COUNT_SCAN_LIMIT, enforceLimits, subjectToLimits } from './unverified.ts';
 import { checkAudit, checkLabel, checkView } from './view.ts';
@@ -173,11 +174,8 @@ export class NotRunningController {
     const envIds = await companyEnvIds(tenant);
     listScope(ctx, envIds);
     const checks = await loadAllChecks(tenant, NOT_RUNNING_SCAN + 1);
-    const services = new Map<string, StoredService>();
-    for (const serviceId of new Set(checks.map((check) => check.serviceId))) {
-      const service = await loadService(tenant, serviceId);
-      if (service !== null) services.set(serviceId, service);
-    }
+    // One statement for every service the checks belong to, with only what the reasons and the label need.
+    const services = await loadServicesForReasons(tenant, [...new Set(checks.map((check) => check.serviceId))]);
     const agents = await loadAgents(tenant, [...new Set(checks.flatMap((check) => agentIdsOf(check.runFrom)))]);
     const items: unknown[] = [];
     for (const check of checks.slice(0, NOT_RUNNING_SCAN)) {
@@ -199,6 +197,7 @@ export class ChecksController {
     @Inject(PROBE_TOOLS) private readonly tools: ProbeTools,
     @Inject(TEST_RUNS) private readonly runs: TestRuns,
     @Inject(COUNT_SCAN_LIMIT) private readonly scanLimit: number,
+    @Inject(PROBE_SLOTS) private readonly slots: ProbeSlots,
   ) {}
 
   /** The heartbeat token for a caller who may see the ping URL, else null. */
@@ -248,6 +247,31 @@ export class ChecksController {
     listScope(ctx, envIds);
     const { check, service } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'none');
     return this.shown(ctx, tenant, check, service, envIds);
+  }
+
+  /**
+   * The results of one check, only of the environments the caller sees of it (objectView: the environments of the check and of its
+   * service, the scope of the caller, live ones only: an archived environment grants nothing). `env` narrows further; one that is
+   * not in view gives an empty page, as the `env` of the list does, never another environment's data.
+   */
+  @Route(checksResults)
+  async results(@Ctx() ctx: RequestContext<typeof checksResults>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const envIds = await companyEnvIds(tenant);
+    listScope(ctx, envIds);
+    const { check, service } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'none');
+    const shown = seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds).envIds;
+    const env = ctx.query.env?.toLowerCase();
+    return readResults(tenant, {
+      checkId: check.id,
+      envIds: env === undefined ? shown : shown.filter((id) => id === env),
+      from: ctx.query.from === undefined ? undefined : new Date(ctx.query.from),
+      to: ctx.query.to === undefined ? undefined : new Date(ctx.query.to),
+      now: ctx.now,
+      step: ctx.query.step,
+      cursor: ctx.query.cursor,
+      limit: ctx.query.limit,
+    });
   }
 
   /**
@@ -442,15 +466,17 @@ export class ChecksController {
   }
 
   /**
-   * A test run holds the transaction of its request while it probes (until T-202): the gate bounds the runs at once per caller and per
-   * process and refuses the rest at once (gate.ts), before any work of the request.
+   * A test run in the steps of app/probe-steps.ts (T-202): this handler is step 1 (rights, the secrets read, the audit entry) and answers
+   * `testProbe(...)`; the pipeline commits, runs the probe with no transaction or connection held under TEST_PROBE_CAPS, then reads the
+   * rights of the caller again and answers. The gate (gate.ts) bounds step 1 per caller and per process and refuses the rest at once,
+   * before any work of the request.
    */
-  @Route(checksTestWithService)
-  async test(@Ctx() ctx: RequestContext<typeof checksTestWithService>): Promise<unknown> {
+  @Route(checksTest)
+  async test(@Ctx() ctx: RequestContext<typeof checksTest>): Promise<unknown> {
     return this.runs.run(callerKey(ctx), () => this.runTestOf(ctx));
   }
 
-  private async runTestOf(ctx: RequestContext<typeof checksTestWithService>): Promise<unknown> {
+  private async runTestOf(ctx: RequestContext<typeof checksTest>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const envIds = await companyEnvIds(tenant);
     const draft = ctx.body;
@@ -472,6 +498,9 @@ export class ChecksController {
     if (!runsFromTheCloud(draft.kind)) throw new ApiError('invalid_state', 'this kind of check cannot be tested from the cloud yet', { field: 'body.kind' });
     const timeoutMs = draft.timeout_ms ?? TEST_DEFAULT_TIMEOUT_MS;
     if (timeoutMs > TEST_MAX_TIMEOUT_MS) throw new ApiError('validation_failed', `a test runs at most ${String(TEST_MAX_TIMEOUT_MS)} ms`, { field: 'body.timeout_ms' });
+    // A run that will probe and that the probe caps would refuse at the end of step 1 is refused now, before any secret is read or
+    // decrypted for it. A heartbeat and the refusals above never probe and never wait for a slot.
+    this.slots.check(TEST_PROBE_CAPS, tenant.orgId, callerOf(ctx.principal));
 
     const config = checkAddresses(draft.kind, asJson(draft.config), 'cloud');
     let baseUrl: string | null = null;
@@ -498,6 +527,7 @@ export class ChecksController {
         after: { kind: run.kind, target: testTarget(run, baseUrl), env_id: envId, references: [...new Set(refs.map((ref) => ref.name))].sort() },
       });
     }
-    return runTest(this.tools, { draft: run, baseUrl, timeoutMs, secrets: values });
+    // The audit entry above is committed before the probe sends anything (step 1 ends with this answer).
+    return testProbe(this.tools, { draft: run, baseUrl, timeoutMs, secrets: values });
   }
 }

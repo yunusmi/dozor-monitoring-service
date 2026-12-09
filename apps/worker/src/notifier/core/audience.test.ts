@@ -104,6 +104,28 @@ describe('planIncident', () => {
     expect(plan.problems).toContain('notifier.person_no_rule');
   });
 
+  it('T-268: a snoozed person gets nothing and is reported; the company channels and the other people are paged as before', () => {
+    const OTHER = '01890000-0000-7000-8000-0000000000b2';
+    const OTHER_CONTACT = '01890000-0000-7000-8000-0000000000c2';
+    const other = person({ userId: OTHER, contacts: [{ id: OTHER_CONTACT, type: 'email', value: 'other@example.test', verifiedAtMs: AT - 1000 }] });
+    const both = { recipients: [user, { ...user, userId: OTHER }], people: new Map([[USER, person()], [OTHER, other]]) };
+    const contactsOf = (plan: ReturnType<typeof planIncident>) => plan.deliveries.flatMap((d) => (d.payload.target.type === 'contact' ? [d.payload.target.userId] : []));
+    const channelsOf = (plan: ReturnType<typeof planIncident>) => plan.deliveries.filter((d) => d.payload.target.type === 'channel').length;
+    const all = planIncident(input(both));
+    expect(contactsOf(all)).toEqual([USER, OTHER]);
+    const snoozed = planIncident(input({ ...both, snoozed: new Set([USER]) }));
+    expect(contactsOf(snoozed)).toEqual([OTHER]);
+    expect(channelsOf(snoozed)).toBe(channelsOf(all));
+    expect(snoozed.problems).toContain('notifier.person_snoozed');
+    // an empty set and a set of somebody else change nothing
+    expect(contactsOf(planIncident(input({ ...both, snoozed: new Set() })))).toEqual([USER, OTHER]);
+    expect(planIncident(input({ ...both, snoozed: new Set() })).problems).not.toContain('notifier.person_snoozed');
+    // the only person of the step snoozed: the routes of the company still get the message
+    const alone = planIncident(input({ snoozed: new Set([USER]) }));
+    expect(contactsOf(alone)).toEqual([]);
+    expect(channelsOf(alone)).toBe(3);
+  });
+
   it('nothing to route is reported as no_channel', () => {
     const plan = planIncident(input({ routes: [], recipients: [], stepTargets: null }));
     expect(plan.deliveries).toEqual([]);
@@ -129,13 +151,52 @@ describe('planIncident', () => {
   });
 });
 
+describe('planIncident with the event escalation_invalid (a broken policy copy)', () => {
+  const page = (over: Partial<IncidentPlanInput> = {}): IncidentPlanInput =>
+    input({
+      subject: { type: 'incident', incidentId: INCIDENT, envId: ENV, severity: 'critical', reason: 'escalation_invalid', audience: 'admins' },
+      event: 'escalation_invalid',
+      // the company routes everything, also `escalation`, to its channels and the step names a channel: none of it may be used
+      routes: [
+        { event: 'escalation', channelId: MAIL },
+        { event: 'escalation', channelId: HOOK },
+        { event: 'critical', channelId: MAIL },
+      ],
+      stepTargets: [{ type: 'channel', channelId: HOOK }],
+      ...over,
+    });
+
+  it('reaches the admins by their contacts only; no company channel gets it, whatever the routes of `escalation` say', () => {
+    const plan = planIncident(page());
+    expect(plan.deliveries).toHaveLength(1);
+    expect(plan.deliveries[0]?.payload).toMatchObject({ event: 'escalation_invalid', channel: 'email', target: { type: 'contact', userId: USER, contactId: CONTACT } });
+    expect(plan.deliveries.some((d) => d.payload.target.type === 'channel')).toBe(false);
+    for (const d of plan.deliveries) expect(DeliverySchema.parse(d.payload)).toEqual(d.payload);
+    // the control: the same routes do reach the company channels with the event `escalation`
+    const control = planIncident(page({ event: 'escalation' }));
+    expect(control.deliveries.some((d) => d.payload.target.type === 'channel')).toBe(true);
+  });
+
+  it('INTERIM Q-103: the personal rules apply (a rule that waits postpones the page)', () => {
+    const rules = [{ severity: 'critical' as const, steps: [{ channel: 'email' as const, delayS: 300 }], quietHours: null, onlyOnShift: false }];
+    const plan = planIncident(page({ people: new Map([[USER, person({ rules })]]) }));
+    expect(plan.deliveries.map((d) => d.dueAtMs)).toEqual([AT + 300_000]);
+  });
+
+  it('reports no admins and pages nobody when there is no recipient', () => {
+    const plan = planIncident(page({ recipients: [] }));
+    expect(plan.deliveries).toEqual([]);
+    expect(plan.problems).toContain('notifier.no_admins');
+  });
+});
+
 describe('planAdminPage', () => {
   it('pages every verified contact of every admin at once', () => {
     const subject = { type: 'round_invalid' as const, checkId: INCIDENT, envId: ENV, roundAt: AT, field: 'incident.status' };
-    const plan = planAdminPage({ orgId: ORG, parentId: '7', subject, admins: [person()], senders: new Set(['email'] as const) });
+    const plan = planAdminPage({ orgId: ORG, parentId: '7', subject, event: 'round_invalid', admins: [person()], senders: new Set(['email'] as const) });
     expect(plan.deliveries).toHaveLength(1);
     expect(plan.deliveries[0]?.payload).toMatchObject({ event: 'round_invalid', channel: 'email', target: { type: 'contact', contactId: CONTACT } });
-    expect(planAdminPage({ orgId: ORG, parentId: '7', subject, admins: [], senders: new Set(['email'] as const) }).problems).toEqual(['notifier.no_admins']);
+    expect(planAdminPage({ orgId: ORG, parentId: '7', subject, event: 'round_invalid', admins: [], senders: new Set(['email'] as const) }).problems).toEqual(['notifier.no_admins']);
   });
 });
 

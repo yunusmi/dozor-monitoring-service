@@ -110,6 +110,7 @@
 
 "incident.tag.youOwn" = "Вы ведёте";
 "incident.tag.escalated" = "Эскалирован";
+"incident.tag.manual" = "Вручную";
 "incident.tag.queued" = "В очереди";
 
 "incident.stat.duration" = "Длится";

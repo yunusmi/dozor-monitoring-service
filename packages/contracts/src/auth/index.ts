@@ -1,9 +1,5 @@
 import { z } from 'zod';
-import { NoContent, Email, NONE, PASSWORD_MAX_LENGTH, PUBLIC, NewPassword, SixDigitCode, SessionResponse, defineEndpoint, text } from '../common/index.ts';
-
-/** Existing password at login: not length-checked beyond the bound, so an old account is not locked out by a rule change. */
-export const LoginPassword = text(PASSWORD_MAX_LENGTH, 1);
-export const BackupCode = text(32, 6);
+import { NoContent, Email, NONE, PUBLIC, LoginPassword, BackupCode, NewPassword, SixDigitCode, SessionResponse, defineEndpoint, text } from '../common/index.ts';
 
 export const OAUTH_PROVIDERS = ['github', 'google'] as const;
 export const OAuthProvider = z.enum(OAUTH_PROVIDERS);

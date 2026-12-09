@@ -73,6 +73,49 @@ describe('endpoint table (method, path, auth, scopes, statuses, flags, schemas o
   });
 });
 
+describe('POST /incidents/{id}/escalate body (T-232)', () => {
+  const escalate = ALL.find((e) => e.id === 'incidents.escalate');
+  it('accepts no body, {} and expect_level (an old client keeps working), nothing else', () => {
+    expect(escalate).toBeDefined();
+    const body = escalate?.body ?? z.never();
+    expect(z.safeParse(body, undefined).success).toBe(true);
+    expect(z.safeParse(body, {}).success).toBe(true);
+    expect(z.safeParse(body, { expect_level: 0 }).success).toBe(true);
+    expect(z.safeParse(body, { expect_level: 3 }).success).toBe(true);
+    expect(z.safeParse(body, { expect_level: 1_000_000 }).success).toBe(true);
+    expect(z.safeParse(body, { expect_level: Number.MAX_SAFE_INTEGER - 1 }).success).toBe(true);
+    for (const bad of [{ expect_level: -1 }, { expect_level: 1.5 }, { expect_level: '1' }, { expect_level: null }, { expect_level: Number.MAX_SAFE_INTEGER + 1 }, { level: 1 }, null]) {
+      expect(z.safeParse(body, bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+  it('the table row carries the optional body: it is marked and fingerprinted, not empty', () => {
+    expect(escalate).toBeDefined();
+    expect(escalate === undefined ? '' : tableRow(escalate)).toMatch(/q-b\?[0-9a-f]{8} /);
+  });
+  it('changing an optional body changes the row; optional and required differ', () => {
+    expect(escalate).toBeDefined();
+    if (escalate === undefined) return;
+    const inner = z.strictObject({ expect_level: z.number().int().min(0).optional() });
+    const optional = tableRow({ ...escalate, body: inner.optional() });
+    expect(tableRow({ ...escalate, body: z.strictObject({ expect_level: z.number().int().min(1).optional() }).optional() })).not.toBe(optional);
+    expect(tableRow({ ...escalate, body: inner })).not.toBe(optional);
+    expect(tableRow({ ...escalate, body: inner.nullable() })).not.toBe(optional);
+    expect(tableRow({ ...escalate, body: inner.optional() })).toBe(optional);
+  });
+  it('Incident accepts a large escalation_level (no artificial cap), still not a negative or unsafe one', () => {
+    const incident = ALL.find((e) => e.id === 'incidents.get')?.responses[0]?.schema ?? z.never();
+    const row = { id: '00000000-0000-4000-8000-000000000001', number: 1, env_id: '00000000-0000-4000-8000-000000000001', root_check_id: null, root_service_id: null, severity: 'critical', status: 'triggered', title: 't', started_at: '2026-01-01T00:00:00.000Z', acked_at: null, acked_by: null, resolved_at: null, escalated: false, manual: false, has_postmortem: false, last_notified_at: null, policy_id: null, escalate_at: null, ai_summary: null, events: [], events_next_cursor: null, alerts: [] };
+    expect(z.safeParse(incident, { ...row, escalation_level: 123_456 }).success).toBe(true);
+    expect(z.safeParse(incident, { ...row, escalation_level: Number.MAX_SAFE_INTEGER }).success).toBe(true);
+    expect(z.safeParse(incident, { ...row, escalation_level: -1 }).success).toBe(false);
+    expect(z.safeParse(incident, { ...row, escalation_level: Number.MAX_SAFE_INTEGER + 1 }).success).toBe(false);
+  });
+  it('Incident carries escalation_level, manual and has_postmortem', () => {
+    const shape = Object.keys(rec(nodeOf(ALL.find((e) => e.id === 'incidents.get')?.responses[0]?.schema ?? z.never())?.def['shape']) ?? {});
+    expect(shape).toEqual(expect.arrayContaining(['escalation_level', 'manual', 'has_postmortem']));
+  });
+});
+
 describe('endpoint descriptors', () => {
   it('declare exactly the path placeholders as strict params', () => {
     for (const e of ALL) {
@@ -110,7 +153,7 @@ describe('endpoint descriptors', () => {
   it('public endpoints are public only; session and token endpoints never are', () => {
     for (const e of ALL) {
       const isPublic = e.auth.some((a) => a.kind === 'public');
-      expect(isPublic, e.id).toBe(e.path.startsWith('/public/') || e.id.startsWith('auth.') || e.id === 'invites.accept');
+      expect(isPublic, e.id).toBe(e.path.startsWith('/public/') || e.id.startsWith('auth.') || e.id === 'invites.accept' || e.id === 'invites.preview');
     }
   });
 
@@ -238,6 +281,7 @@ const ONE_TIME: Readonly<Record<string, readonly string[]>> = {
   'orgs.apiTokens.create': ['token'],
   // The ping token of a heartbeat check is part of the URL the owner puts into the job (screen X5); it is present
   // only for roles that may see it.
+  'checks.get': ['token'],
   'checks.list': ['token'],
   'checks.create': ['token'],
   'checks.update': ['token'],

@@ -156,6 +156,7 @@ final class EscalationCountdownTests: XCTestCase {
         let shown: Incident = incident.applying([queued], userID: "me")
         XCTAssertTrue(shown.escalated)
         XCTAssertEqual(shown.status, .acknowledged)
+        XCTAssertEqual(shown.escalationLevel, incident.escalationLevel + 1, "the view shows the level one higher")
     }
 
     func testQueuedActionsOfOtherIncidentsAreIgnored() {

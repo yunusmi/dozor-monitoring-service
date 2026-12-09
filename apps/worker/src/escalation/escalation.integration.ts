@@ -1,15 +1,24 @@
 // The escalation timer, a person's escalation and the on-call resolver against the dev stand (slot DOZOR_IT_SLOT, e.g. t051): timers
 // are rows (incidents.escalate_at), an ack clears them in its own transaction, two workers and a person race the timer.
 import { acknowledge, type Incident } from '@dozor/core/incidents';
+import type { MailMessage } from '@dozor/mailer/mailer';
 import { type PolicySnapshot, readSnapshot, type Target } from '@dozor/core/oncall';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { EngineConflict, retryOnConflict } from '../incidents/conflict.ts';
 import { IncidentEngine } from '../incidents/engine.ts';
 import { changeStatement, eventsStatement, INCIDENT_COLUMNS, toIncident } from '../incidents/rows.ts';
-import { type App, appDatabase, type Company, createCompany, type System, systemDatabase } from '../integration/support.ts';
+import { type App, appDatabase, broker, type Company, createCompany, type System, systemDatabase, waitFor, withAmqp } from '../integration/support.ts';
 import type { RunJob } from '../jobs/job.ts';
 import { silentLogger } from '../logger.ts';
+import type { NotifierPolicy } from '../notifier/core/audience.ts';
+import { DeliveryConsumer } from '../notifier/core/consumer.ts';
+import { memoryLogger } from '../notifier/core/fakes.test-support.ts';
+import { FanoutHandler } from '../notifier/core/fanout.ts';
+import { readMessage } from '../notifier/core/payload.ts';
+import { OutboxRelay } from '../notifier/core/relay.ts';
+import { assertNotifierTopology, DELIVER_QUEUE } from '../notifier/core/topology.ts';
+import { EmailSender } from '../notifier/email/email.ts';
 import { ResultWriter } from '../results/writer.ts';
 import { runKey } from '../schedule/slots.ts';
 import { Escalator } from './escalator.ts';
@@ -189,7 +198,7 @@ describe('escalation timer', () => {
     await timer(() => T + 5 * MIN).tick();
     expect(await stateOf(c, id)).toEqual({ status: 'triggered', escalated: true, level: 1, planBase: 0, escalateAt: T + 10 * MIN });
     expect(await outbox(c, id)).toEqual([
-      { v: 1, source: 'incident', incidentId: id, envId: c.envId, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 1 },
+      { v: 1, source: 'incident', incidentId: id, envId: c.envId, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 1, planBase: 0 },
     ]);
     expect(await eventsOf(c, id)).toEqual(['escalated:1', 'notified:escalation:1']);
 
@@ -293,7 +302,9 @@ describe('ack cancels every timer in one transaction', () => {
       return outcome;
     });
     await fired.wait;
-    // The ack decides on the row as it was before the step (the step is not committed), then its UPDATE meets the step's row lock.
+    // The ack decides on the row as it was before the step (the step is not committed). Its conditional UPDATE then either waits for the
+    // step's row lock or, once the step commits, matches no row (EngineConflict) and the ack retries on the new state. The test does not
+    // tell the two apart; it proves the end state: both succeed, the step is kept and the ack lands after it, nothing is lost or doubled.
     const reading = gate();
     const seen: Incident[] = [];
     const acking = ack(c, id, actor, T + 5 * MIN + 1, {
@@ -536,5 +547,131 @@ describe('on-call resolver against the stored schedules', () => {
       warnings: [],
       departed: [leaves],
     });
+  });
+});
+
+// ---- a broken copy of the policy pages the admins through the real notifier ----
+
+const notifierPolicy: NotifierPolicy = {
+  routing: { kind: 'union' },
+  shiftAndQuiet: { onlyOnShiftMutesCritical: false, onlyOnShiftMutesDirectlyNamed: false, quietHoursAction: 'postpone', postponedSteps: 'spread' },
+  withoutRule: 'all_verified_contacts',
+  recoveryPeople: 'current_step',
+};
+
+/** A member with one verified email contact (a user writes his own contacts: scope of the user). */
+async function memberWithEmail(c: Company, role: string): Promise<{ userId: string; address: string }> {
+  const userId = await member(c, role);
+  const address = `${role}-${userId}@example.test`;
+  await app.tenant(c.orgId, { userId }, async ({ query }) => {
+    await query("INSERT INTO user_contacts (user_id, id, type, value, verified_at) VALUES ($1, $2, 'email', $3, now())", [userId, uuidv7(), address]);
+  });
+  return { userId, address };
+}
+
+describe('escalation and the notifier', () => {
+  it('a broken copy of the policy pages every admin of the environment once: escalation -> outbox -> fan-out -> one mail per admin', async () => {
+    const c = await createCompany(app, 1);
+    const owner = await memberWithEmail(c, 'owner');
+    const admin = await memberWithEmail(c, 'admin');
+    await memberWithEmail(c, 'engineer'); // not an admin: gets nothing
+    const id = await insertIncident(c, { checkId: c.checkIds[0]!, snapshot: copy(userTargets(users(3)), { repeatTimes: -1 }) });
+    // Rows of earlier tests of the slot are final, the queue is empty: only this test's page is in the notifier's way. Expiring every
+    // pending row of the slot (and purging the queue) is safe only because integration files run one after another
+    // (fileParallelism: false) and a slot belongs to one run; with two runs in one slot it would expire another run's rows.
+    await system.system(async ({ query }) => query("UPDATE outbox SET status = 'expired' WHERE status = 'pending'"));
+    await withAmqp(async (model) => {
+      const channel = await model.createChannel();
+      await assertNotifierTopology(channel);
+      await channel.purgeQueue(DELIVER_QUEUE);
+      await channel.close();
+    });
+
+    // two sweeps, two timers (a restart): the admins are paged once
+    await timer(() => T + 5 * MIN).tick();
+    await timer(() => T + 6 * MIN).tick();
+    const parents = await q(c, "SELECT id, payload FROM outbox WHERE kind = 'notify' AND payload->>'incidentId' = $1 ORDER BY id", [id]);
+    expect(parents).toHaveLength(1);
+    // the writer's row is one the reader accepts (the same schema)
+    expect(readMessage('notify', parents[0]?.['payload'])).toEqual({
+      kind: 'incident',
+      payload: { v: 1, source: 'incident', incidentId: id, envId: c.envId, severity: 'critical', reason: 'escalation_invalid', audience: 'admins' },
+    });
+
+    const sent: MailMessage[] = [];
+    const logger = memoryLogger();
+    const email = new EmailSender({
+      app,
+      logger,
+      messageIdDomain: 'notify.dozor.example',
+      mailer: {
+        send: (message) => {
+          sent.push(message);
+          return Promise.resolve({ status: 'sent', messageId: message.messageId ?? '', kind: 'notification' });
+        },
+      },
+    });
+    const b = broker('escalation-it-notifier');
+    const consumer = new DeliveryConsumer({
+      system,
+      broker: b,
+      logger,
+      handlers: { fanout: new FanoutHandler({ app, logger, policy: notifierPolicy, senders: new Set(['email']) }), channels: { email } },
+    });
+    await b.start();
+    await waitFor(() => Promise.resolve(consumer.subscribed), 10_000, 'the consumer to subscribe');
+    const relay = new OutboxRelay({ system, broker: { get connected() { return b.connected; }, publish: (messages) => b.publish(messages) }, logger, tickMs: 50 });
+    relay.start();
+    try {
+      const rows = async () => q(c, "SELECT status, payload FROM outbox WHERE org_id = $1 AND (payload->>'source' = 'delivery' OR id = $2)", [c.orgId, parents[0]?.['id']]);
+      await waitFor(async () => {
+        const all = await rows();
+        return all.length === 3 && all.every((row) => row['status'] === 'sent');
+      }, 20_000, 'the page and its two mails to be sent');
+      expect(sent.map((m) => m.to).sort()).toEqual([admin.address, owner.address].sort());
+      expect(new Set(sent.map((m) => m.messageId)).size).toBe(2);
+      expect(JSON.stringify(logger.lines)).not.toMatch(/example\.test/);
+    } finally {
+      await relay.stop();
+      await consumer.stop(2_000);
+      await b.close();
+    }
+  });
+});
+
+// ---- T-268: a snooze mutes the repeats to one person; the escalation goes on (BUSINESS_LOGIC 4) ----
+
+describe('escalation and a snooze', () => {
+  /** The timer's step of `id`, then its outbox row fanned out by the real fan-out (no broker): the people of the children. */
+  async function stepAndFanout(c: Company, id: string): Promise<string[]> {
+    await timer(() => T + 5 * MIN).tick();
+    const [parent] = await q(c, "SELECT id, payload, created_at FROM outbox WHERE kind = 'notify' AND payload->>'incidentId' = $1 AND payload->>'audience' = 'escalation'", [id]);
+    const message = readMessage('notify', parent?.['payload']);
+    const created = parent?.['created_at'];
+    if (message === null || message.kind !== 'incident' || !(created instanceof Date)) throw new Error('the timer wrote an escalation row');
+    const handler = new FanoutHandler({ app, logger: memoryLogger(), policy: notifierPolicy, senders: new Set(['email']), statusAuto: null });
+    const taken = { orgId: c.orgId, id: String(parent?.['id']), kind: 'notify', message, attempts: 0, maxAttempts: 5, createdAtMs: created.getTime(), dueAtMs: null, nowMs: Date.now() };
+    expect(await handler.handle(taken)).toEqual({ kind: 'sent' });
+    const children = await q(c, "SELECT payload FROM outbox WHERE payload->>'source' = 'delivery' AND payload->>'parent' = $1", [taken.id]);
+    return children.map((row) => String((row['payload'] as { target: { userId?: string } }).target.userId)).sort();
+  }
+
+  it('the next step names the snoozed person again: he is skipped, the other person is paged, the level moves on', async () => {
+    const c = await createCompany(app, 1);
+    const a = await memberWithEmail(c, 'engineer');
+    const b = await memberWithEmail(c, 'engineer');
+    const id = await insertIncident(c, { checkId: c.checkIds[0]!, snapshot: copy([[{ type: 'user', userId: a.userId }], [{ type: 'user', userId: a.userId }, { type: 'user', userId: b.userId }]]) });
+    await q(c, "INSERT INTO incident_snoozes (org_id, incident_id, user_id, until) VALUES ($1, $2, $3, now() + interval '30 minutes')", [c.orgId, id, a.userId]);
+    expect(await stepAndFanout(c, id)).toEqual([b.userId]);
+    expect((await stateOf(c, id)).level).toBe(1);
+  });
+
+  it('control: a snooze that has ended mutes nothing', async () => {
+    const c = await createCompany(app, 1);
+    const a = await memberWithEmail(c, 'engineer');
+    const b = await memberWithEmail(c, 'engineer');
+    const id = await insertIncident(c, { checkId: c.checkIds[0]!, snapshot: copy([[{ type: 'user', userId: a.userId }], [{ type: 'user', userId: a.userId }, { type: 'user', userId: b.userId }]]) });
+    await q(c, "INSERT INTO incident_snoozes (org_id, incident_id, user_id, until) VALUES ($1, $2, $3, now() - interval '1 minute')", [c.orgId, id, a.userId]);
+    expect(await stepAndFanout(c, id)).toEqual([a.userId, b.userId].sort());
   });
 });

@@ -38,6 +38,20 @@ export interface NotifierPolicy {
   readonly recoveryPeople: 'current_step' | 'none';
 }
 
+/**
+ * The page of the admins when the escalation policy copy of an incident is broken (audience `admins`, event `escalation_invalid`).
+ * Q-103 is OPEN: the answer of the owner is a change of the two values of ADMINS_PAGE_INTERIM_Q103 and nothing else.
+ */
+export interface AdminsPagePolicy {
+  /** `personal_rules`: the personal rules of each admin apply (quiet hours, severity rules, Q-21 / Q-30). `whatever_their_rules`: every verified contact at once, like the round_invalid page. */
+  readonly adminsPageRules: 'personal_rules' | 'whatever_their_rules';
+  /** `incident`: the severity of the incident picks the personal rule. `critical`: always as a critical message. */
+  readonly adminsPageSeverity: 'incident' | 'critical';
+}
+
+/** INTERIM Q-103: personal rules apply and the severity of the incident is used. */
+export const ADMINS_PAGE_INTERIM_Q103: AdminsPagePolicy = { adminsPageRules: 'personal_rules', adminsPageSeverity: 'incident' };
+
 export interface ChannelRow {
   readonly id: string;
   readonly type: string;
@@ -76,7 +90,8 @@ export interface IncidentPlanInput {
   readonly orgId: string;
   readonly parentId: string;
   readonly subject: Extract<Subject, { type: 'incident' }>;
-  readonly event: NotifyEvent & MessageEvent;
+  /** `escalation_invalid`: a page of the admins only, never along the routes of the company (see planAdminsOfIncident). */
+  readonly event: (NotifyEvent & MessageEvent) | 'escalation_invalid';
   readonly severity: 'warning' | 'critical';
   readonly atMs: number;
   readonly channels: readonly ChannelRow[];
@@ -91,6 +106,12 @@ export interface IncidentPlanInput {
   /** Channels this notifier can deliver to. */
   readonly senders: ReadonlySet<DeliveryChannel>;
   readonly policy: NotifierPolicy;
+  /**
+   * T-268: users who snoozed the incident, still snoozed now, when the audience of the message is one a snooze mutes (fan-out
+   * SnoozePolicy); empty or missing otherwise. They are left out of the people (reported as `notifier.person_snoozed`); company channels
+   * and every other person are paged as before.
+   */
+  readonly snoozed?: ReadonlySet<string>;
 }
 
 const isDeliveryChannel = (value: string): value is DeliveryChannel => DELIVERY_CHANNELS.some((channel) => channel === value);
@@ -141,8 +162,8 @@ function dedupKey(c: Common, recipient: string, ruleStep: number): string {
   return notificationDedupKey({
     orgId: c.orgId,
     subjectId: `${subjectId(c.subject)}#${c.parentId}`,
-    // the events of the dedup key are those of core; a round_invalid page is a critical message
-    event: c.event === 'round_invalid' ? 'critical' : c.event,
+    // the events of the dedup key are those of core; a round_invalid page is a critical message, a broken policy copy an escalation
+    event: c.event === 'round_invalid' ? 'critical' : c.event === 'escalation_invalid' ? 'escalation' : c.event,
     recipient,
     deviceId: null,
     step: 0,
@@ -249,8 +270,10 @@ function toCoreChannels(rows: readonly ChannelRow[]): Channel[] {
 export function planIncident(input: IncidentPlanInput): Plan {
   const out = new Collector();
   const c: Common = { orgId: input.orgId, parentId: input.parentId, subject: input.subject, event: input.event, senders: input.senders };
+  if (input.event === 'escalation_invalid') return planAdminsOfIncident(input, out, c);
+  const event = input.event;
   const channels = toCoreChannels(input.channels);
-  const matrix = routeByMatrix(input.event, input.routes, channels);
+  const matrix = routeByMatrix(event, input.routes, channels);
   for (const problem of matrix.problems) out.problems.add(problem.code);
   if (matrix.unknownChannelIds.length > 0) out.problems.add('notifier.route_to_unknown_channel');
   const stepTargets =
@@ -262,6 +285,10 @@ export function planIncident(input: IncidentPlanInput): Plan {
   for (const recipient of input.recipients) {
     if (recipient.type === 'nobody') out.problems.add(`notifier.nobody.${recipient.reason}`);
     if (recipient.type !== 'user' || recipient.muted) continue;
+    if (input.snoozed?.has(recipient.userId) === true) {
+      out.problems.add('notifier.person_snoozed');
+      continue;
+    }
     const steps = personSteps(input, recipient, out);
     if (steps !== null) paged.push(steps);
   }
@@ -287,6 +314,24 @@ export function planIncident(input: IncidentPlanInput): Plan {
     if (row !== undefined) addChannel(c, out, row);
   }
   const allowed = new Set(routing.channels.filter((ref) => ref.channelId === undefined).map((ref) => ref.type));
+  for (const person of paged) addPerson(c, out, person, allowed, input.atMs);
+  return out.plan();
+}
+
+/**
+ * The admins of an incident whose policy copy is broken (event escalation_invalid). No company channel is paged, not by the routes
+ * matrix, not by a step, whatever the routes of the company say for `escalation` (as round_invalid: a page for the admins, not a
+ * message of the incident); the admins hear it through their personal rules (INTERIM Q-103, AdminsPagePolicy).
+ */
+function planAdminsOfIncident(input: IncidentPlanInput, out: Collector, c: Common): Plan {
+  if (input.recipients.every((recipient) => recipient.type !== 'user')) out.problems.add('notifier.no_admins');
+  const paged: PersonSteps[] = [];
+  for (const recipient of input.recipients) {
+    if (recipient.type !== 'user' || recipient.muted) continue;
+    const steps = personSteps(input, recipient, out);
+    if (steps !== null) paged.push(steps);
+  }
+  const allowed = new Set(paged.flatMap((person) => person.steps.map((s) => s.step.channel)));
   for (const person of paged) addPerson(c, out, person, allowed, input.atMs);
   return out.plan();
 }
@@ -328,7 +373,9 @@ function addPerson(c: Common, out: Collector, person: PersonSteps, allowed: Read
 export interface AdminPlanInput {
   readonly orgId: string;
   readonly parentId: string;
-  readonly subject: Extract<Subject, { type: 'round_invalid' }>;
+  readonly subject: Subject;
+  /** The page: a round that core cannot judge, or (Q-103 `whatever_their_rules`) a broken escalation policy copy. */
+  readonly event: 'round_invalid' | 'escalation_invalid';
   readonly admins: readonly Person[];
   readonly senders: ReadonlySet<DeliveryChannel>;
 }
@@ -336,7 +383,7 @@ export interface AdminPlanInput {
 /** A page of the company admins: every verified contact of every admin, at once, whatever their rules (a check is not monitored). */
 export function planAdminPage(input: AdminPlanInput): Plan {
   const out = new Collector();
-  const c: Common = { orgId: input.orgId, parentId: input.parentId, subject: input.subject, event: 'round_invalid', senders: input.senders };
+  const c: Common = { orgId: input.orgId, parentId: input.parentId, subject: input.subject, event: input.event, senders: input.senders };
   if (input.admins.length === 0) out.problems.add('notifier.no_admins');
   for (const admin of input.admins) {
     const verified = admin.contacts.filter(verifiedContact);
@@ -353,7 +400,7 @@ export function planAdminPage(input: AdminPlanInput): Plan {
           parent: c.parentId,
           key: dedupKey(c, `user:${admin.userId}:${contact.id}`, 0),
           channel: contact.type,
-          event: 'round_invalid',
+          event: input.event,
           subject: input.subject,
           target: { type: 'contact', userId: admin.userId, contactId: contact.id },
           cancelOnAck: false,

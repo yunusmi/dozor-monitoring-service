@@ -5,18 +5,20 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { type Dialer, type DnsQuery, systemClock } from '@dozor/checkers/cloud';
 import { parseKeyring } from '@dozor/crypto/keyring';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { insertResults, type NewResult } from '@dozor/database/models/ops';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
+import { ProbeSlots } from '../../app/probe-steps.ts';
 import { apiModule as secrets } from '../secrets/module.ts';
 import { apiModule as services } from '../services/module.ts';
 import { apiModule as tokens } from '../tokens/module.ts';
 import { apiModule as ws } from '../ws/module.ts';
 import { TEST_RUN_RETRY_S, TestRuns } from './gate.ts';
 import { checksModule } from './module.ts';
-import { cloudPolicy } from './probe.ts';
+import { cloudPolicy, TEST_PROBE_CAPS } from './probe.ts';
 
 const USER_HEADER = 'x-test-user';
 
@@ -47,8 +49,11 @@ const dialer: Dialer = {
     return Promise.reject(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }));
   },
 };
+/** Hooks by name, run when the probe asks for that name (T-202: the test looks at the database while the probe runs). */
+const dnsHooks = new Map<string, () => Promise<void>>();
 const dns = {
-  query: (q: DnsQuery): Promise<readonly string[]> => {
+  query: async (q: DnsQuery): Promise<readonly string[]> => {
+    await dnsHooks.get(q.name)?.();
     const answer = q.type === 'A' ? DNS[q.name] : undefined;
     return answer === undefined ? Promise.reject(Object.assign(new Error('nx'), { code: 'ENOTFOUND' })) : Promise.resolve(answer);
   },
@@ -56,6 +61,8 @@ const dns = {
 
 /** The gate of test runs of the app: a test holds slots of it to see the refusals. */
 const runs = new TestRuns();
+/** The probe caps of the app (T-202): a test holds slots of them to see the refusals. */
+const probes = new ProbeSlots();
 let db: ApiDatabase;
 let app: INestApplication;
 let base: string;
@@ -106,6 +113,7 @@ beforeAll(async () => {
     database: db,
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
+    probes,
     modules: [
       services,
       secrets,
@@ -271,6 +279,10 @@ describe('secret references', () => {
 });
 
 describe('POST /checks/test', () => {
+  afterEach(() => {
+    dnsHooks.clear();
+  });
+
   it('a refused internal address answers exactly like a name that does not exist; nothing is dialled', async () => {
     dialled.length = 0;
     const test = (host: string) => call('/checks/test', { method: 'POST', body: { kind: 'tcp', config: { host, port: 443 }, env_id: a.envId, run_from: 'fra' } });
@@ -319,6 +331,116 @@ describe('POST /checks/test', () => {
     const diff = JSON.stringify(row?.diff);
     expect(diff).not.toContain(VALUE);
     expect(diff).not.toContain('quiet.example.com');
+  });
+
+  it('T-202, the real route: the audit entry is committed and no connection of the request is in use while the probe runs', async () => {
+    expect((await call('/secrets', { method: 'POST', body: { name: 'pg-order', type: 'password', values: [{ env_id: null, value: 'order-value-1' }] } })).status).toBe(201);
+    const seen: { audited: number; busy: number; memberLocked: boolean }[] = [];
+    const failures: string[] = [];
+    // A hook that throws looks like a name that does not exist to the probe: its failure is kept for the assertion below.
+    const look = async (): Promise<void> => {
+      const audited = await db.tenant(a.orgId, async ({ models, transaction }) =>
+        (await models.AuditLog.findAll({ where: { action: 'checks.test' }, transaction })).filter((row) => JSON.stringify(row.diff).includes('pg-order')).length,
+      );
+      // Every connection of the pool at once (appDatabase: poolMax 8, shared with the API): each transaction waits until all have
+      // started. Were the request of the probe still holding one, the last could not start and the barrier would not complete.
+      const POOL = 8;
+      let arrived = 0;
+      let all: () => void = () => undefined;
+      const barrier = new Promise<void>((resolve) => (all = resolve));
+      const busy = await Promise.race([
+        Promise.all(
+          Array.from({ length: POOL }, () =>
+            db.tenant(a.orgId, async ({ models, transaction }) => {
+              await models.Environment.count({ transaction });
+              arrived += 1;
+              if (arrived === POOL) all();
+              await barrier;
+            }),
+          ),
+        ).then(() => 0),
+        new Promise<number>((resolve) => setTimeout(() => resolve(POOL - arrived), 8_000)),
+      ]);
+      all();
+      // Step 1 read the membership FOR SHARE: were its transaction still open, the row would be locked.
+      const free = await db.tenant(a.orgId, ({ models, transaction }) =>
+        models.Membership.findOne({ where: { userId: owner.userId }, lock: transaction.LOCK.UPDATE, skipLocked: true, transaction }),
+      );
+      seen.push({ audited, busy, memberLocked: free === null });
+    };
+    dnsHooks.set('order.example.com', () => look().catch((error: unknown) => void failures.push(error instanceof Error ? error.message : String(error))));
+    const body = {
+      kind: 'postgres',
+      config: { host: 'order.example.com', port: 5432, db: 'app', user: 'app', password: { secret: 'pg-order' }, ssl: true, reject_unauthorized: true },
+      env_id: a.envId,
+      run_from: 'fra',
+      // The longest run (caps 12 s): the barrier above may take its time on a slow machine.
+      timeout_ms: 10_000,
+    };
+    const answer = await call('/checks/test', { method: 'POST', body });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(answer.body).toMatchObject({ ok: false, error: 'ENOTFOUND' });
+    expect(failures).toEqual([]);
+    expect(seen).toEqual([{ audited: 1, busy: 0, memberLocked: false }]);
+  });
+
+  it('T-202: a member removed or demoted while the probe runs gets 404 or 403, not the answer', async () => {
+    const leaving = await createPerson(db);
+    const demoted = await createPerson(db);
+    await addMember(db, a, leaving, 'engineer');
+    await addMember(db, a, demoted, 'engineer');
+    dnsHooks.set('leaving.example.com', async () => {
+      await db.tenant(a.orgId, ({ models, transaction }) => models.Membership.destroy({ where: { userId: leaving.userId }, transaction }));
+    });
+    dnsHooks.set('demoted.example.com', async () => {
+      await db.tenant(a.orgId, ({ models, transaction }) => models.Membership.update({ role: 'viewer' }, { where: { userId: demoted.userId }, transaction }));
+    });
+    const tcp = (host: string) => ({ kind: 'tcp', config: { host, port: 443 }, env_id: a.envId, run_from: 'fra' });
+    const gone = await call('/checks/test', { method: 'POST', user: leaving, body: tcp('leaving.example.com') });
+    expect(gone.status).toBe(404);
+    expect(gone.body.error?.code).toBe('not_found');
+    const lower = await call('/checks/test', { method: 'POST', user: demoted, body: tcp('demoted.example.com') });
+    expect(lower.status).toBe(403);
+    expect(lower.body.error?.code).toBe('forbidden');
+  });
+
+  it('T-202: a caller the probe caps would refuse gets 429 before any secret is decrypted', async () => {
+    const made = await call('/secrets', { method: 'POST', body: { name: 'pg-broken', type: 'password', values: [{ env_id: null, value: 'broken-value-1' }] } });
+    expect(made.status).toBe(201);
+    const secretId = made.body['id'] as string;
+    // A stored value that cannot be decrypted (the envelope of another secret: bound to that secret, it fails here): reaching the
+    // decryption answers 400 ("cannot be read"), so a 429 shows it was never reached.
+    const donor = await call('/secrets', { method: 'POST', body: { name: 'pg-donor', type: 'password', values: [{ env_id: null, value: 'donor-value-1' }] } });
+    expect(donor.status).toBe(201);
+    await db.tenant(a.orgId, async ({ models, transaction }) => {
+      const other = await models.SecretValue.findOne({ attributes: ['valueEnc'], where: { secretId: donor.body['id'] as string }, transaction });
+      if (other === null) throw new Error('the donor secret has no value');
+      await models.SecretValue.update({ valueEnc: other.valueEnc }, { where: { secretId }, transaction });
+    });
+    const body = {
+      kind: 'postgres',
+      config: { host: 'broken.example.com', port: 5432, db: 'app', user: 'app', password: { secret: 'pg-broken' }, ssl: true, reject_unauthorized: true },
+      env_id: a.envId,
+      run_from: 'fra',
+    };
+    const lease = probes.acquire(TEST_PROBE_CAPS, a.orgId, 'user:someone-else');
+    try {
+      const refused = await call('/checks/test', { method: 'POST', body });
+      expect(refused.status).toBe(429);
+      expect(refused.retryAfter).toBe(String(Math.ceil(TEST_PROBE_CAPS.timeoutMs / 1000)));
+      // What never probes is not held up by the caps: a heartbeat gets its answer, an agent location its own refusal.
+      const heartbeat = await call('/checks/test', { method: 'POST', body: { kind: 'heartbeat', config: { cron: '0 4 * * *', tz: 'UTC' }, env_id: a.envId } });
+      expect(heartbeat.status, JSON.stringify(heartbeat.body)).toBe(200);
+      expect(heartbeat.body).toMatchObject({ ok: true, assertions: [{ name: 'schedule', ok: true }] });
+      const agent = await call('/checks/test', { method: 'POST', body: { kind: 'tcp', config: { host: 'x.example.com', port: 1 }, env_id: a.envId, run_from: `agent:${randomUUID()}` } });
+      expect(agent.body.error?.code).toBe('invalid_state');
+    } finally {
+      lease.release();
+    }
+    const reached = await call('/checks/test', { method: 'POST', body });
+    expect(reached.status).toBe(400);
+    expect(reached.body.error?.code).toBe('validation_failed');
+    expect(JSON.stringify(reached.body)).toContain('cannot be read');
   });
 
   it('the gate: one run per caller, two per process; the rest is refused at once with 429 and Retry-After', async () => {
@@ -373,6 +495,219 @@ describe('GET /checks/not-running (Q-62)', () => {
     expect(limited.find((c) => c.id === agentCheck)).toMatchObject({ reason: 'agent_offline' });
     expect(limited.some((c) => c.id === prodAgentCheck)).toBe(false);
     expect(items.find((c) => c.id === prodAgentCheck)).toMatchObject({ reason: 'agent_offline' });
+  });
+  it('many services at once: each one gets its reason, and a service without any environment row counts as no environments', async () => {
+    const names = ['nr-a', 'nr-b', 'nr-c'];
+    const ids: string[] = [];
+    for (const name of names) ids.push(await newService(name, name === 'nr-c' ? [] : [{ env_id: a.envId, base_url: null, enabled: name === 'nr-a' }]));
+    const checks: string[] = [];
+    for (const svcId of ids) checks.push((await call(`/services/${svcId}/checks`, { method: 'POST', body: { kind: 'tcp', config: { host: 'many.example.com', port: 1 }, run_from: ['fra'], min_locations: 1 } })).body['id'] as string);
+    const body = (await call('/checks/not-running')).body as { items: { id: string; reason: string; service_id: string; service_name: string; kind: string }[]; truncated: boolean };
+    expect(body.truncated).toBe(false);
+    expect(body.items.some((c) => c.id === checks[0])).toBe(false);
+    expect(body.items.find((c) => c.id === checks[1])).toMatchObject({ reason: 'no_environments', service_name: 'nr-b', service_id: ids[1], kind: 'tcp' });
+    expect(body.items.find((c) => c.id === checks[2])).toMatchObject({ reason: 'no_environments', service_name: 'nr-c' });
+    // A viewer reads it as any list.
+    expect(((await call('/checks/not-running', { user: viewer })).body['items'] as { id: string }[]).some((c) => c.id === checks[1])).toBe(true);
+  });
+});
+
+describe('GET /checks/{id}/results (environment filtering)', () => {
+  type Point = { time: string; env_id: string; location: string; ok: boolean; outcome: string; latency_ms: number | null; total?: number; failed?: number; p95_latency_ms?: number | null; avg_latency_ms?: number | null };
+  type Page = { step: string | null; next_cursor: string | null; points: Point[] };
+  let svc: string;
+  let both: string;
+  let prodOnly: string;
+  const T0 = Date.now() - 30 * 60_000;
+  const row = (checkId: string, envId: string, minute: number, outcome: NewResult['outcome'], latencyMs: number | null): NewResult => ({
+    time: new Date(T0 + minute * 60_000), checkId, envId, location: 'fra', roundAt: null, outcome, latencyMs, status: outcome === 'ok' ? 200 : null, error: outcome === 'fail' ? 'timeout' : null, payload: null,
+  });
+  const results = async (id: string, query = '', user: Person = owner): Promise<{ status: number; body: Page & { error?: { code: string; field?: string } } }> => {
+    const answer = await call(`/checks/${id}/results${query}`, { user });
+    return { status: answer.status, body: answer.body as unknown as Page & { error?: { code: string; field?: string } } };
+  };
+
+  beforeAll(async () => {
+    svc = await newService('results', [{ env_id: a.envId, base_url: null, enabled: true }, { env_id: devEnv, base_url: null, enabled: true }]);
+    const tcp = async (extra: Record<string, unknown>): Promise<string> =>
+      (await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'tcp', config: { host: 'res.example.com', port: 1 }, run_from: ['fra'], min_locations: 1, ...extra } })).body['id'] as string;
+    both = await tcp({});
+    prodOnly = await tcp({ env_ids: [a.envId] });
+    await db.tenant(a.orgId, ({ query, orgId }) =>
+      insertResults(query, orgId, [
+        row(both, a.envId, 0, 'ok', 100),
+        row(both, a.envId, 1, 'ok', 300),
+        row(both, devEnv, 2, 'fail', null),
+        row(both, devEnv, 3, 'ok', 200),
+        row(both, a.envId, 4, 'no_data', null),
+        row(prodOnly, a.envId, 5, 'ok', 50),
+        row(prodOnly, devEnv, 6, 'ok', 60), // a result of an environment the check no longer lists: never shown
+      ]),
+    );
+  });
+
+  it('raw points newest first, with the outcome; env narrows; an environment outside the caller scope gives nothing', async () => {
+    const all = await results(both);
+    expect(all.status, JSON.stringify(all.body)).toBe(200);
+    expect(all.body.step).toBeNull();
+    expect(all.body.next_cursor).toBeNull();
+    expect(all.body.points.map((p) => [p.env_id, p.outcome, p.ok])).toEqual([
+      [a.envId, 'no_data', false],
+      [devEnv, 'ok', true],
+      [devEnv, 'fail', false],
+      [a.envId, 'ok', true],
+      [a.envId, 'ok', true],
+    ]);
+    expect(all.body.points[2]).toMatchObject({ latency_ms: null, location: 'fra' });
+    expect((await results(both, `?env=${devEnv}`)).body.points.map((p) => p.env_id)).toEqual([devEnv, devEnv]);
+    expect((await results(both, `?env=${a.envId.toUpperCase()}`)).body.points).toHaveLength(3);
+    expect((await results(both, `?env=${randomUUID()}`)).body.points).toEqual([]);
+    // A viewer of every environment sees all; a dev-only member only dev, and nothing when it asks for prod.
+    expect((await results(both, '', viewer)).body.points).toHaveLength(5);
+    expect((await results(both, '', devOnly)).body.points.map((p) => p.env_id)).toEqual([devEnv, devEnv]);
+    expect((await results(both, `?env=${a.envId}`, devOnly)).body.points).toEqual([]);
+  });
+
+  it('a check only shows the environments it has: a result of another one stays hidden; a check outside the scope is a 404', async () => {
+    expect((await results(prodOnly)).body.points.map((p) => p.env_id)).toEqual([a.envId]);
+    expect((await results(prodOnly, `?env=${devEnv}`)).body.points).toEqual([]);
+    expect((await results(prodOnly, '', devOnly)).status).toBe(404);
+    expect((await results(randomUUID())).body.error?.code).toBe('not_found');
+  });
+
+  it('an archived environment grants nothing, and gives its data back when restored', async () => {
+    const archive = (archivedAt: Date | null) => db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt }, { where: { id: devEnv }, transaction }));
+    await archive(new Date());
+    try {
+      expect((await results(both)).body.points.map((p) => p.env_id)).toEqual([a.envId, a.envId, a.envId]);
+      expect((await results(both, `?env=${devEnv}`)).body.points).toEqual([]);
+      expect((await results(both, '', devOnly)).body.error?.code).toBe('env_scope_denied'); // nothing of its scope is left
+    } finally {
+      await archive(null);
+    }
+    expect((await results(both)).body.points).toHaveLength(5);
+  });
+
+  it('keyset pages: every point once, in order, whatever the page size', async () => {
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const page: { status: number; body: Page } = await results(both, `?limit=2${cursor === null ? '' : `&cursor=${cursor}`}`);
+      expect(page.status).toBe(200);
+      seen.push(...page.body.points.map((p) => `${p.time}|${p.env_id}`));
+      cursor = page.body.next_cursor;
+      pages += 1;
+    } while (cursor !== null && pages < 10);
+    expect(pages).toBe(3);
+    expect(new Set(seen).size).toBe(5);
+    expect([...seen].sort().reverse()).toEqual(seen);
+  });
+
+  it('aggregates add up the environments in view: counts, average, p95 of hours; the minute has no p95', async () => {
+    const hours = await results(both, '?step=1h');
+    expect(hours.status, JSON.stringify(hours.body)).toBe(200);
+    expect(hours.body.step).toBe('1h');
+    const sum = (points: Point[], key: 'total' | 'failed'): number => points.reduce((n, p) => n + (p[key] ?? 0), 0);
+    // total leaves out no_data as every reader does (T-191): 4 of the 5 rows.
+    expect(sum(hours.body.points, 'total')).toBe(4);
+    expect(sum(hours.body.points, 'failed')).toBe(1);
+    const dev = await results(both, `?step=1h&env=${devEnv}`);
+    expect([sum(dev.body.points, 'total'), sum(dev.body.points, 'failed')]).toEqual([2, 1]);
+    expect(dev.body.points[0]).toMatchObject({ avg_latency_ms: 200 });
+    expect(dev.body.points.some((p) => typeof p.p95_latency_ms === 'number')).toBe(true);
+    const limited = await results(both, '?step=1h', devOnly);
+    expect(sum(limited.body.points, 'total')).toBe(2);
+    const minutes = await results(both, '?step=1m');
+    expect(minutes.body.step).toBe('1m');
+    expect(sum(minutes.body.points, 'total')).toBe(4);
+    expect(minutes.body.points.every((p) => p.p95_latency_ms === null)).toBe(true);
+    const days = await results(both, '?step=1d');
+    expect(days.status, JSON.stringify(days.body)).toBe(200);
+    expect(days.body.points.reduce((n, p) => n + (p.total ?? 0), 0)).toBe(4);
+    const first = await results(both, '?step=1m&limit=2');
+    expect(first.body.points).toHaveLength(2);
+    expect(first.body.next_cursor).not.toBeNull();
+    const second = await results(both, `?step=1m&limit=2&cursor=${first.body.next_cursor ?? ''}`);
+    expect(Date.parse(second.body.points[0]?.time ?? '')).toBeLessThan(Date.parse(first.body.points[1]?.time ?? ''));
+  });
+
+  const newCheck = async (user: Person = owner, org: Company = a, service: string = svc): Promise<string> => {
+    const answer = await call(`/services/${service}/checks`, { method: 'POST', user, org, body: { kind: 'tcp', config: { host: 'res.example.com', port: 1 }, run_from: ['fra'], min_locations: 1, interval_s: 300 } });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+    return answer.body['id'] as string;
+  };
+  const write = (rows: NewResult[]) => db.tenant(a.orgId, ({ query, orgId }) => insertResults(query, orgId, rows));
+
+  it('a bucket of no_data only stays, with total 0 and no latency; failed never counted it', async () => {
+    const dark = await newCheck();
+    await write([row(dark, a.envId, 7, 'no_data', null), row(dark, a.envId, 8, 'no_data', null)]);
+    for (const step of ['1m', '1h', '1d']) {
+      const answer = await results(dark, `?step=${step}`);
+      expect(answer.status, `${step} ${JSON.stringify(answer.body)}`).toBe(200);
+      expect(answer.body.points.length, step).toBeGreaterThan(0);
+      for (const p of answer.body.points) expect(p, step).toMatchObject({ total: 0, failed: 0, avg_latency_ms: null, p95_latency_ms: null });
+    }
+  });
+
+  it('results sharing an instant (a judged row, a no_data row of the same location, other locations and environments) are each served once across page boundaries', async () => {
+    const tie = await newCheck();
+    const at = new Date(T0 + 10 * 60_000);
+    const same = (envId: string, location: string, outcome: NewResult['outcome']): NewResult => ({ ...row(tie, envId, 10, outcome, outcome === 'ok' ? 5 : null), time: at, location });
+    await write([same(a.envId, 'fra', 'fail'), same(a.envId, 'fra', 'no_data'), same(a.envId, 'hel', 'ok'), same(devEnv, 'fra', 'ok'), row(tie, a.envId, 9, 'ok', 1)]);
+    const key = (p: Point): string => `${p.env_id}|${p.location}|${p.outcome}`;
+    const everything = (await results(tie)).body.points;
+    expect(everything).toHaveLength(5);
+    for (const limit of [1, 2, 3]) {
+      const seen: Point[] = [];
+      let cursor: string | null = null;
+      for (let pages = 0; pages < 10; pages++) {
+        const page: { status: number; body: Page } = await results(tie, `?limit=${String(limit)}${cursor === null ? '' : `&cursor=${cursor}`}`);
+        expect(page.status, JSON.stringify(page.body)).toBe(200);
+        seen.push(...page.body.points);
+        cursor = page.body.next_cursor;
+        if (cursor === null) break;
+      }
+      expect(seen.map(key), `limit ${String(limit)}`).toEqual(everything.map(key));
+    }
+    expect(everything.slice(0, 4).map((p) => p.time)).toEqual(Array(4).fill(at.toISOString()));
+  });
+
+  it('1d: the bucket of `from` is whole (from is rounded down to the UTC day), the days are midnight-aligned, newest first', async () => {
+    const day = new Date();
+    day.setUTCHours(0, 0, 0, 0);
+    const d3 = day.getTime() - 3 * 24 * 3_600_000;
+    const aligned = await newCheck();
+    const at = (ms: number, outcome: NewResult['outcome'], latency: number | null): NewResult => ({ ...row(aligned, a.envId, 0, outcome, latency), time: new Date(ms) });
+    await write([at(d3 + 3_600_000, 'ok', 10), at(d3 + 23 * 3_600_000, 'fail', null), at(d3 + 36 * 3_600_000, 'ok', 20)]);
+    // From the middle of the first day: its two rows are in the first bucket all the same.
+    const answer = await results(aligned, `?step=1d&from=${new Date(d3 + 12 * 3_600_000).toISOString()}`);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(answer.body.points.map((p) => [p.time, p.total, p.failed])).toEqual([
+      [new Date(d3 + 24 * 3_600_000).toISOString(), 1, 0],
+      [new Date(d3).toISOString(), 2, 1],
+    ]);
+    // A window that starts after the first day has begun but before its end still sees it; one that starts the next day does not.
+    expect((await results(aligned, `?step=1d&from=${new Date(d3 + 24 * 3_600_000).toISOString()}`)).body.points.map((p) => p.time)).toEqual([new Date(d3 + 24 * 3_600_000).toISOString()]);
+  });
+
+  it('the check of another company is a 404, whoever asks', async () => {
+    const other = await createPerson(db);
+    const company = await createCompany(db, other);
+    const otherSvc = (await call('/services', { method: 'POST', user: other, org: company, body: { name: 'theirs', type: 'http', envs: [{ env_id: company.envId, base_url: null, enabled: true }] } })).body['id'] as string;
+    const theirs = await newCheck(other, company, otherSvc);
+    expect((await results(theirs)).body.error?.code).toBe('not_found');
+    expect((await results(theirs, '?step=1h')).status).toBe(404);
+    expect((await call(`/checks/${theirs}/results`, { user: other, org: company })).status).toBe(200);
+  });
+
+  it('refuses a window that is empty or too long, a step or cursor that is not valid; a time window narrows', async () => {
+    expect((await results(both, `?from=${new Date(T0 + 3_600_000).toISOString()}&to=${new Date(T0).toISOString()}`)).body.error).toMatchObject({ code: 'validation_failed', field: 'query.from' });
+    expect((await results(both, `?from=${new Date(T0 - 40 * 24 * 3_600_000).toISOString()}`)).body.error?.code).toBe('validation_failed');
+    expect((await results(both, '?step=5m')).status).toBe(400);
+    expect((await results(both, '?cursor=garbage')).body.error).toMatchObject({ code: 'validation_failed', field: 'query.cursor' });
+    const narrow = await results(both, `?from=${new Date(T0 + 2 * 60_000).toISOString()}&to=${new Date(T0 + 4 * 60_000).toISOString()}`);
+    expect(narrow.body.points.map((p) => p.outcome)).toEqual(['ok', 'fail']);
   });
 });
 

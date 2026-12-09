@@ -29,7 +29,7 @@ import { IncidentStore, type Query } from '../incidents/store.ts';
 import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
 import { type EscalationParams, escalationParamsProblem } from './params.ts';
-import { checkState, insertOutbox, invalidNoted, INVALID_REASON, lockIncident } from './store.ts';
+import { adminsPayload, checkState, insertOutbox, invalidNoted, INVALID_REASON, lockIncident } from './store.ts';
 
 export interface EscalationScope {
   readonly query: Query;
@@ -101,7 +101,11 @@ export function lookupFor(snapshot: unknown, index: number, planBase: number): L
   }
 }
 
+/** Incidents whose invalid timer this process has logged (see Escalator.#invalid); 10,000 keys of about 73 characters are under 1 MB. */
+const MAX_LOGGED_INVALID = 10_000;
+
 export class Escalator {
+  readonly #loggedInvalid = new Set<string>();
   readonly #params: EscalationParams;
   readonly #logger: Logger;
   readonly #newId: () => string;
@@ -248,7 +252,7 @@ export class Escalator {
     await store.applyChange(change);
     if (!send) return 0;
     const payloads = notificationsOf(
-      { incidentId: change.incidentId, envId: change.incident.envId, severity: change.incident.severity, events: change.events },
+      { incidentId: change.incidentId, envId: change.incident.envId, severity: change.incident.severity, events: change.events, stamp: { planBase: change.incident.planBase } },
       (reason) => this.#logger.warn('escalation.unknown_notify_reason', { reason }),
     );
     await store.notify(payloads);
@@ -270,21 +274,25 @@ export class Escalator {
     if (await invalidNoted(scope.query, scope.orgId, incident.id)) return { kind: 'invalid', field, paged: false };
     const store = new IncidentStore(scope.query, scope.orgId, this.#newId);
     await store.appendEvents(incident.id, [{ type: 'note', at: now, actorId: null, data: { kind: INVALID_REASON, field } }]);
-    await insertOutbox(scope.query, scope.orgId, {
-      v: 1,
-      source: 'incident',
-      incidentId: incident.id,
-      envId: incident.envId,
-      // A broken severity column still pages: as critical.
-      severity: incident.severity === 'warning' ? 'warning' : 'critical',
-      reason: INVALID_REASON,
-      audience: 'admins',
-    });
+    await insertOutbox(scope.query, scope.orgId, adminsPayload(incident));
     return { kind: 'invalid', field, paged: true };
   }
 
+  /**
+   * Logged once per incident by this process, not on every idle re-decision (the timer decides a broken incident again after its pause
+   * and after it was forgotten from its held set). The memory is bounded: MAX_LOGGED_INVALID keys, the oldest forgotten first, so a
+   * forgotten incident is logged once more. The answer to the caller is the same every time.
+   */
   #invalid(where: Readonly<Record<string, unknown>>, field: string): { readonly kind: 'invalid'; readonly field: string } {
-    this.#logger.error('escalation.invalid', new Error('escalation input is invalid'), { ...where, field });
+    const key = `${String(where['orgId'])}/${String(where['incidentId'])}`;
+    if (!this.#loggedInvalid.has(key)) {
+      if (this.#loggedInvalid.size >= MAX_LOGGED_INVALID) {
+        const oldest = this.#loggedInvalid.values().next();
+        if (oldest.done !== true) this.#loggedInvalid.delete(oldest.value);
+      }
+      this.#loggedInvalid.add(key);
+      this.#logger.error('escalation.invalid', new Error('escalation input is invalid'), { ...where, field });
+    }
     return { kind: 'invalid', field };
   }
 }

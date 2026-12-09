@@ -1,0 +1,11 @@
+/* Live Activity инцидента (M9, T-103). Русский: основной язык. Ключи английские; те же ключи в en.lproj. */
+
+"live.kicker" = "DOZOR · ИНЦИДЕНТ";
+"live.kicker.critical" = "DOZOR · КРИТИЧНО";
+"live.escalationIn" = "Эскалация через";
+"live.escalating" = "Эскалация: зовём следующий уровень";
+"live.escalating.short" = "Эскалация";
+"live.waiting" = "Ждёт, кто возьмёт";
+"live.waiting.short" = "Ждёт";
+"live.taken" = "Взято";
+"live.resolved" = "Решено";

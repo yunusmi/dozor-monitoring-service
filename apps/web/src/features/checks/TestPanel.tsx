@@ -38,6 +38,9 @@ interface Props {
   readonly noAddress: boolean;
   /** The form has errors: a test cannot be started. */
   readonly invalid: boolean;
+  /** What the panel says before the first run (a new check and a saved one differ in when a run is needed). */
+  readonly idleText: string;
+  readonly saveLabel: string;
   readonly canSave: boolean;
   readonly saving: boolean;
   readonly saveHint: string | null;
@@ -77,7 +80,7 @@ export function TestPanel(p: Props) {
       {p.noAddress && <p className="chk-quiet" role="note">{t('testNoAddress')}</p>}
 
       <div className="chk-result" role="status" aria-live="polite">
-        {state.phase === 'idle' && <p className="chk-quiet">{p.invalid ? t('testInvalid') : t('testIdle')}</p>}
+        {state.phase === 'idle' && <p className="chk-quiet">{p.invalid ? t('testInvalid') : p.idleText}</p>}
         {running && <p className="chk-quiet">{t('testRunning')}</p>}
         {state.phase === 'failed' && <p className="chk-failure">{t(state.message)}</p>}
         {shown !== null && done !== null && (
@@ -125,7 +128,7 @@ export function TestPanel(p: Props) {
           {state.phase === 'idle' ? t('testRun') : t('testRerun')}
         </Button>
         <Button variant="primary" className="chk-save" loading={p.saving} disabled={!p.canSave} aria-describedby="chk-save-hint" onClick={p.onSave}>
-          {p.saving ? t('saving') : t('save')}
+          {p.saving ? t('saving') : p.saveLabel}
         </Button>
       </div>
       <p id="chk-save-hint" className="chk-quiet chk-save-hint">{p.saveHint ?? ''}</p>

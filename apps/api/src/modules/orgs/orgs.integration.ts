@@ -1,25 +1,34 @@
-// The orgs module against the real database of the slot (vitest.integration.config.ts here): roles from core, env_scope, owners counted in
-// the writing transaction, invites checked against the sender's rights of the moment, conditional accepted_at, audit of every change.
+// The orgs module against the real database of the slot (test/vitest.integration.config.ts): roles from core, env_scope, owners counted
+// in the writing transaction, invites checked against the sender's rights of the moment, conditional accepted_at, audit of every
+// change; the accept route on the real sign-in (sessions, cookie and app tokens); the lock order of acceptances against leaving,
+// removal and the archive of an environment.
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { Injectable, type INestApplication, Module } from '@nestjs/common';
+import { Injectable, type INestApplication, Module, type Type } from '@nestjs/common';
 import { ErrorResponse } from '@dozor/contracts/common';
-import { Invite, Member, Org } from '@dozor/contracts/orgs';
+import { Invite, InvitePreview, Member, Org } from '@dozor/contracts/orgs';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { parseToken } from '@dozor/crypto/tokens';
-import { uuidv7 } from '@dozor/database/client';
+import { type TenantScope, uuidv7 } from '@dozor/database/client';
 import { findInviteByHash } from '@dozor/database/models/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AuditRecorder } from '../../app/audit.ts';
 import type { AuthRequest, Authenticator, Principal } from '../../app/auth.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import { createLogger } from '../../app/logger.ts';
-import type { ApiDatabase } from '../../app/tokens.ts';
+import type { ApiDatabase, ApiModels } from '../../app/tokens.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
-import { acceptInvite } from './accept.ts';
-import { ACCESS_CHANGES, NoAccessChanges } from './access-changes.ts';
-import { INVITE_DELIVERY, type InviteLetter } from './invite-delivery.ts';
-import { ORGS_CONTROLLERS, ORGS_PROVIDERS } from './module.ts';
+import { defineAuthCore } from '../auth/core.ts';
+import { SETTINGS } from '../auth/integration-support.ts';
+import { defineAuthModules } from '../auth/module.ts';
+import { SessionService } from '../auth/sessions.ts';
+import { acceptInvite, noInvite } from './accept.ts';
+import { ACCEPT_THROTTLE } from './accept.controller.ts';
+import type { LoginThrottle } from '../auth/throttle.ts';
+import type { CommitHook } from './access-changes.ts';
+import type { InviteLetter } from './invite-delivery.ts';
+import type { InviteMailLimits } from './invite-limits.ts';
+import { defineOrgsModule } from './module.ts';
 
 /** The stub of T-030: `x-test-user` is the signed-in person. */
 @Injectable()
@@ -33,45 +42,87 @@ class HeaderAuthenticator implements Authenticator {
 }
 
 const letters: InviteLetter[] = [];
-const capture = { deliver: (_scope: unknown, letter: InviteLetter): Promise<void> => (letters.push(letter), Promise.resolve()) };
+/** `failDelivery` makes the handler throw after the letter was reserved: the request rolls back (T-258). */
+let failDelivery = false;
+const capture = {
+  deliver: (hook: CommitHook, letter: InviteLetter): void => {
+    if (failDelivery) throw new Error('delivery refused');
+    hook.afterCommit(() => void letters.push(letter));
+  },
+};
+const logs: string[] = [];
 
-@Module({
-  controllers: ORGS_CONTROLLERS,
-  providers: [HeaderAuthenticator, { provide: INVITE_DELIVERY, useValue: capture }, { provide: ACCESS_CHANGES, useClass: NoAccessChanges }],
-  exports: [HeaderAuthenticator],
-})
-class CapturingOrgs {}
+/** The orgs module of `core` behind the stub authenticator. */
+function withHeaderAuth(orgs: Type<unknown>): Type<unknown> {
+  class HeaderOrgs {}
+  Module({ imports: [orgs], providers: [HeaderAuthenticator], exports: [HeaderAuthenticator] })(HeaderOrgs);
+  return HeaderOrgs;
+}
 
-/** The module as shipped (no mail delivery) with the stub authenticator. */
-@Module({ controllers: ORGS_CONTROLLERS, providers: [HeaderAuthenticator, ...ORGS_PROVIDERS], exports: [HeaderAuthenticator] })
-class ShippedOrgs {}
+const testCore = defineAuthCore({ settings: SETTINGS, mailer: { send: () => undefined } });
+/** Small enough to reach in a test: 6 letters a company a day, 3 an address across companies, the real 60 s per address. */
+const TEST_LIMITS: InviteMailLimits = { cooldownMs: 60_000, dailyPerCompany: 6, dailyPerAddress: 3, windowMs: 24 * 3600 * 1000 };
+const CapturingOrgs = withHeaderAuth(defineOrgsModule(testCore, { delivery: capture, inviteLimits: TEST_LIMITS, previewEmail: 'full' }));
+/** The clock of the apps with the stub authenticator; `later` moves it past the cooldown of an address. */
+let offset = 0;
+const clock = (): Date => new Date(Date.now() + offset);
+const later = (ms = 60_000): void => {
+  offset += ms;
+};
+/** The module as shipped (the default delivery: no SMTP in SETTINGS, so it logs) with the stub authenticator. */
+const ShippedOrgs = withHeaderAuth(defineOrgsModule(testCore, { previewEmail: 'full' }));
 
 let db: ApiDatabase;
 let app: INestApplication;
 let shipped: INestApplication;
+let signin: INestApplication;
 let base = '';
 let shippedBase = '';
+let signinBase = '';
 
-async function start(module: typeof CapturingOrgs): Promise<{ app: INestApplication; base: string }> {
-  const started = await createApi({
-    database: db,
-    keyring: parseKeyring(KEY),
-    logger: createLogger(() => undefined),
-    modules: [{ name: 'orgs', module, authenticators: [HeaderAuthenticator] }],
-    limits: { address: { limit: 100_000, windowMs: 60_000 }, caller: { limit: 100_000, windowMs: 60_000 } },
-  });
+async function listening(started: INestApplication): Promise<{ app: INestApplication; base: string }> {
   await started.listen(0, '127.0.0.1');
   return { app: started, base: (await started.getUrl()).replace('[::1]', '127.0.0.1') };
+}
+
+async function start(module: Type<unknown>): Promise<{ app: INestApplication; base: string }> {
+  return listening(
+    await createApi({
+      database: db,
+      keyring: parseKeyring(KEY),
+      logger: createLogger((_level, line) => void logs.push(line)),
+      clock,
+      modules: [{ name: 'orgs', module, authenticators: [HeaderAuthenticator] }],
+      limits: { address: { limit: 100_000, windowMs: 60_000 }, caller: { limit: 100_000, windowMs: 60_000 } },
+    }),
+  );
+}
+
+/** The real sign-in (session cookie and bearer authenticators) with the orgs module on its services. */
+async function startSignin(): Promise<{ app: INestApplication; base: string }> {
+  const auth = defineAuthModules({ settings: SETTINGS, mailer: { send: () => undefined }, sessionEvents: { sessionEnded: () => undefined } });
+  return listening(
+    await createApi({
+      database: db,
+      keyring: parseKeyring(KEY),
+      logger: createLogger(() => undefined),
+      modules: [auth.auth, { name: 'orgs', module: defineOrgsModule(auth.core, { delivery: capture, previewEmail: 'full' }) }],
+      trustedProxies: ['127.0.0.1'],
+      limits: { address: { limit: 100_000, windowMs: 60_000 }, caller: { limit: 100_000, windowMs: 60_000 } },
+    }),
+  );
 }
 
 beforeAll(async () => {
   db = appDatabase();
   ({ app, base } = await start(CapturingOrgs));
   ({ app: shipped, base: shippedBase } = await start(ShippedOrgs));
+  ({ app: signin, base: signinBase } = await startSignin());
 });
 afterAll(async () => {
   await app.close();
   await shipped.close();
+  await signin.close();
   await db.close();
 });
 
@@ -325,11 +376,6 @@ describe('POST /orgs/{org}/leave', () => {
     expect(answers.map((a) => a.status).sort()).toEqual([204, 409]);
     expect(await owners(t.company)).toBe(1);
   });
-
-  it('a member limited to some environments cannot leave yet (no viewer action that is not company-wide; see README)', async () => {
-    const t = await team();
-    expect(errorOf(await call(`${t.org}/leave`, t.limited, { method: 'POST', key: randomUUID() }))).toMatchObject({ code: 'env_scope_denied' });
-  });
 });
 
 describe('invites', () => {
@@ -349,12 +395,12 @@ describe('invites', () => {
     const parsed = parseToken(letter.token.expose(), 'invite');
     if (parsed === null) throw new Error('not an invite token');
     const found = await findInviteByHash(db, parsed.hash);
-    if (found === null) throw new Error('no invite');
+    if (found === null) throw noInvite();
     expect(found.orgId).toBe(company.orgId);
     const userId = existing ?? uuidv7();
     return db.tenant(company.orgId, { userId }, async (scope) => {
       if (existing === undefined) await scope.models.User.create({ id: userId, email, locale: 'ru', timezone: 'Europe/Moscow', name: 'New' }, { transaction: scope.transaction });
-      return acceptInvite(scope, userId, found.inviteId, new Date(), record);
+      return acceptInvite(scope, userId, found.inviteId, parsed.hash, new Date(), record);
     });
   }
   const email = (): string => `${randomUUID().slice(0, 8)}@example.invalid`;
@@ -384,8 +430,9 @@ describe('invites', () => {
     const t = await team();
     const address = email();
     const first = Invite.parse((await invite(t, t.admin, { email: address, role: 'viewer' })).body);
+    later();
     const second = Invite.parse((await invite(t, t.owner, { email: address, role: 'engineer' })).body);
-    await expect(accept(t.company, tokenOf(first.id))).rejects.toMatchObject({ code: 'token_expired' });
+    await expect(accept(t.company, tokenOf(first.id))).rejects.toMatchObject({ code: 'token_invalid' });
     expect(await accept(t.company, tokenOf(second.id))).toMatchObject({ role: 'engineer', envScope: null });
   });
 
@@ -393,20 +440,22 @@ describe('invites', () => {
     const t = await team();
     const address = email();
     const answers = await Promise.all([invite(t, t.admin, { email: address, role: 'viewer' }), invite(t, t.owner, { email: address, role: 'engineer' })]);
-    expect(answers.map((a) => a.status)).toEqual([201, 201]);
+    // The second letter to the address within a minute is refused (cooldown); either way one invite stays.
+    expect(answers.map((a) => a.status).sort()).toEqual([201, 429]);
     const pending = await db.tenant(t.company.orgId, async ({ models, transaction }) =>
       (await models.Invite.findAll({ where: { email: address, acceptedAt: null }, transaction })).filter((row) => row.expiresAt.getTime() > Date.now()),
     );
     expect(pending).toHaveLength(1);
   });
 
-  it('without a mail delivery the invite is refused and nothing is kept', async () => {
+  it('without SMTP the invite is kept and only its id is logged (the admin can resend)', async () => {
     const t = await team();
     const address = email();
     const answer = await call(`${t.org}/invites`, t.admin, { method: 'POST', body: { email: address, role: 'viewer' }, key: randomUUID(), at: shippedBase });
-    expect(errorOf(answer)).toMatchObject({ code: 'unavailable' });
-    const kept = await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.count({ where: { email: address }, transaction }));
-    expect(kept).toBe(0);
+    expect(answer.status).toBe(201);
+    const created = Invite.parse(answer.body);
+    expect(logs.some((line) => line.includes('orgs.invite_mail_not_configured') && line.includes(created.id))).toBe(true);
+    expect(logs.join(' ')).not.toContain(address);
   });
 
   it('accepting: member with the scope of the invite, accepted_at set, audited; a second use fails', async () => {
@@ -455,9 +504,9 @@ describe('invites', () => {
     const t = await team();
     const expired = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
     await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { id: expired.id }, transaction }));
-    await expect(accept(t.company, tokenOf(expired.id))).rejects.toMatchObject({ code: 'token_expired' });
+    await expect(accept(t.company, tokenOf(expired.id))).rejects.toMatchObject({ code: 'token_invalid' });
     const wrong = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
-    await expect(accept(t.company, tokenOf(wrong.id), email())).rejects.toMatchObject({ code: 'token_invalid' });
+    await expect(accept(t.company, tokenOf(wrong.id), email())).rejects.toMatchObject({ code: 'forbidden' });
 
     const extra = await addEnv(t.company, 'extra');
     const narrowed = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer', env_scope: [t.staging, extra] })).body);
@@ -465,5 +514,576 @@ describe('invites', () => {
     await db.tenant(t.company.orgId, ({ models, transaction }) => models.Environment.destroy({ where: { id: extra }, transaction }));
     expect(await accept(t.company, tokenOf(narrowed.id))).toMatchObject({ envScope: [t.staging] });
     await expect(accept(t.company, tokenOf(gone.id))).rejects.toMatchObject({ code: 'invalid_state' });
+  });
+// ---- T-158: list, resend, revoke ----
+
+  const listOf = async (t: Awaited<ReturnType<typeof team>>, by: Person): Promise<Answer> => call(`${t.org}/invites`, by);
+
+  it('list: pending and expired, newest first; accepted, revoked and replaced are not listed; admins only', async () => {
+    const t = await team();
+    const accepted = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    await accept(t.company, tokenOf(accepted.id));
+    const expired = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { id: expired.id }, transaction }));
+    const address = email();
+    await invite(t, t.admin, { email: address, role: 'viewer' });
+    later();
+    const replacing = Invite.parse((await invite(t, t.admin, { email: address, role: 'engineer' })).body);
+    const answer = await listOf(t, t.admin);
+    expect(answer.status).toBe(200);
+    const ids = (answer.body as unknown as unknown[]).map((row) => Invite.parse(row).id);
+    expect(ids).toEqual([replacing.id, expired.id]);
+    for (const who of [t.engineer, t.viewer]) expect(errorOf(await listOf(t, who))).toMatchObject({ code: 'forbidden' });
+    expect(errorOf(await listOf(t, t.limited))).toMatchObject({ code: 'env_scope_denied' });
+  });
+
+  it('resend: same id, new link (the old one is token_invalid), 7 days, the resender is the sender; works after the first sender left', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'engineer', env_scope: [t.staging] })).body);
+    const firstLetter = tokenOf(created.id);
+    expect((await call(`${t.org}/members/${t.admin.userId}`, t.owner, { method: 'DELETE' })).status).toBe(204);
+    later();
+    const answer = await call(`${t.org}/invites/${created.id}/resend`, t.owner, { method: 'POST', key: randomUUID() });
+    expect(answer.status).toBe(200);
+    const resent = Invite.parse(answer.body);
+    expect(resent).toMatchObject({ id: created.id, role: 'engineer', env_scope: [t.staging], accepted_at: null });
+    const second = letters.filter((l) => l.inviteId === created.id).at(-1);
+    if (second === undefined) throw new Error('no second letter');
+    expect(second.token.expose()).not.toBe(firstLetter.token.expose());
+    expect(second.invitedBy).toBe(t.owner.userId);
+    await expect(accept(t.company, firstLetter)).rejects.toMatchObject({ code: 'token_invalid' });
+    expect(await accept(t.company, second)).toMatchObject({ role: 'engineer', envScope: [t.staging] });
+    // Accepted: not resendable, not revocable.
+    later();
+    expect(errorOf(await call(`${t.org}/invites/${created.id}/resend`, t.owner, { method: 'POST', key: randomUUID() }))).toMatchObject({ code: 'not_found' });
+    expect(errorOf(await call(`${t.org}/invites/${created.id}`, t.owner, { method: 'DELETE' }))).toMatchObject({ code: 'not_found' });
+    const [entry] = await audit(t.company, 'orgs.invites.resend');
+    expect(JSON.stringify(entry?.diff)).not.toMatch(/@example\.invalid|dz_inv_|hash/);
+  });
+
+  it('revoke: 204, gone from the list, the link answers like an unknown one; another company cannot see it', async () => {
+    const t = await team();
+    const other = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    expect(errorOf(await call(`${other.org}/invites/${created.id}`, other.owner, { method: 'DELETE' }))).toMatchObject({ code: 'not_found' });
+    expect(errorOf(await call(`${t.org}/invites/${created.id}`, t.engineer, { method: 'DELETE' }))).toMatchObject({ code: 'forbidden' });
+    expect((await call(`${t.org}/invites/${created.id}`, t.admin, { method: 'DELETE' })).status).toBe(204);
+    expect((await listOf(t, t.admin)).body).toEqual([]);
+    await expect(accept(t.company, tokenOf(created.id))).rejects.toMatchObject({ code: 'token_invalid' });
+    const entries = [...(await audit(t.company, 'orgs.invites.create')), ...(await audit(t.company, 'orgs.invites.revoke'))];
+    expect(entries).toHaveLength(2);
+    expect(JSON.stringify(entries.map((e) => e.diff))).not.toContain('@example.invalid');
+  });
+
+  // ---- T-158: the accept route on the real sign-in ----
+
+  const acceptCall = async (token: string, init: { body?: unknown; cookie?: string; bearer?: string; client?: string } = {}) => {
+    // The refused tries of these tests come from one address: forgotten before each call (the lock itself is in orgs.test.ts).
+    signin.get<LoginThrottle>(ACCEPT_THROTTLE).succeed('invite-accept:127.0.0.1');
+    const headers: Record<string, string> = { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', 'idempotency-key': randomUUID() };
+    if (init.cookie !== undefined) headers['cookie'] = init.cookie;
+    if (init.bearer !== undefined) headers['authorization'] = `Bearer ${init.bearer}`;
+    if (init.client !== undefined) headers['x-dozor-client'] = init.client;
+    const response = await fetch(`${signinBase}/api/v1/invites/${encodeURIComponent(token)}/accept`, { method: 'POST', headers, body: JSON.stringify(init.body ?? {}) });
+    const text = await response.text();
+    return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as Record<string, unknown>), cookies: response.headers.getSetCookie() };
+  };
+  const PASSWORD = 'correct horse battery staple';
+  const sessionFor = async (userId: string, client: 'web' | 'ios'): Promise<{ cookie?: string; bearer?: string }> => {
+    const started = await db.user(userId, (scope) =>
+      signin.get(SessionService).start(scope, { userId, client, remember: false, ip: null, userAgent: null, device: null, now: new Date() }),
+    );
+    if (started.cookie !== null) return { cookie: `dozor_session=${started.cookie.value}` };
+    if (started.tokens !== null) return { bearer: started.tokens.access_token };
+    throw new Error('no session');
+  };
+
+  it('new account on the web: confirmed, member with the scope, session cookie, audited; the link is single-use', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'engineer', env_scope: [t.staging] })).body);
+    const token = tokenOf(created.id).token.expose();
+    const answer = await acceptCall(token, { body: { name: 'Новый', password: PASSWORD } });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ user: { email: created.email, name: 'Новый' } });
+    expect(answer.body).not.toHaveProperty('tokens');
+    expect(answer.cookies.some((c) => c.startsWith('dozor_session='))).toBe(true);
+    const userId = (answer.body as { user: { id: string } }).user.id;
+    expect(await roleOf(t.company, userId)).toBe('engineer');
+    const verified = await db.user(userId, async ({ models, transaction }) => (await models.User.findOne({ where: { id: userId }, transaction }))?.emailVerifiedAt);
+    expect(verified).toBeInstanceOf(Date);
+    expect((await audit(t.company, 'invites.accept')).map((e) => e.objectId)).toEqual([userId]);
+    const again = await acceptCall(token, { body: { name: 'Новый', password: PASSWORD } });
+    expect(again.status).toBe(errorStatus.status);
+    expect(again.body).toEqual(errorStatus.body);
+  });
+
+  // The answer of an unknown token, the reference for every unusable one.
+  const errorStatus = { status: 0, body: {} as Record<string, unknown> };
+  beforeAll(async () => {
+    const unknown = await acceptCall(`dz_inv_${randomBytes(32).toString('base64url')}`, { body: { name: 'X', password: PASSWORD } });
+    errorStatus.status = unknown.status;
+    errorStatus.body = unknown.body;
+  });
+
+  it('expired, revoked, replaced and unknown tokens answer exactly alike', async () => {
+    expect(errorStatus.body).toMatchObject({ error: { code: 'token_invalid' } });
+    const t = await team();
+    const expired = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { id: expired.id }, transaction }));
+    const revoked = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    await call(`${t.org}/invites/${revoked.id}`, t.admin, { method: 'DELETE' });
+    const address = email();
+    const replaced = Invite.parse((await invite(t, t.admin, { email: address, role: 'viewer' })).body);
+    later();
+    await invite(t, t.admin, { email: address, role: 'viewer' });
+    for (const id of [expired.id, revoked.id, replaced.id]) {
+      const answer = await acceptCall(tokenOf(id).token.expose(), { body: { name: 'X', password: PASSWORD } });
+      expect({ status: answer.status, body: answer.body }).toEqual(errorStatus);
+    }
+  });
+
+  it('an app gets tokens in the body; an address with an account must sign in (409); missing fields are named', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const token = tokenOf(created.id).token.expose();
+    expect((await acceptCall(token, { body: { name: 'X' } })).body).toMatchObject({ error: { code: 'validation_failed', field: 'body.password' } });
+    const answer = await acceptCall(token, { body: { name: 'App', password: PASSWORD }, client: 'ios/1.0' });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ tokens: { access_token: expect.stringMatching(/^dz_at_/) as unknown } });
+    const existing = Invite.parse((await invite(t, t.admin, { email: (await createPerson(db)).email, role: 'viewer' })).body);
+    expect((await acceptCall(tokenOf(existing.id).token.expose(), { body: { name: 'X', password: PASSWORD } })).body).toMatchObject({ error: { code: 'conflict' } });
+  });
+
+  it('signed in as the invited address (cookie or app token): joins that account; another address is refused and nothing changes', async () => {
+    const t = await team();
+    const person = await createPerson(db);
+    const byCookie = Invite.parse((await invite(t, t.admin, { email: person.email, role: 'viewer' })).body);
+    const web = await sessionFor(person.userId, 'web');
+    expect((await acceptCall(tokenOf(byCookie.id).token.expose(), { ...web, body: { name: 'X' } })).body).toMatchObject({ error: { code: 'validation_failed' } });
+    const stranger = await createPerson(db);
+    const strangerSession = await sessionFor(stranger.userId, 'web');
+    expect((await acceptCall(tokenOf(byCookie.id).token.expose(), strangerSession)).body).toMatchObject({ error: { code: 'forbidden' } });
+    expect(await roleOf(t.company, stranger.userId)).toBeNull();
+    const joined = await acceptCall(tokenOf(byCookie.id).token.expose(), web);
+    expect(joined.status).toBe(200);
+    expect(joined.body).toEqual({ user: expect.objectContaining({ id: person.userId }) as unknown });
+    expect(await roleOf(t.company, person.userId)).toBe('viewer');
+
+    const other = await team();
+    const app = await sessionFor(person.userId, 'ios');
+    const byBearer = Invite.parse((await invite(other, other.admin, { email: person.email, role: 'engineer' })).body);
+    expect((await acceptCall(tokenOf(byBearer.id).token.expose(), app)).status).toBe(200);
+    expect(await roleOf(other.company, person.userId)).toBe('engineer');
+    // A stale cookie with a usable invite: 401 and the cookie is cleared.
+    const fresh = Invite.parse((await invite(other, other.admin, { email: email(), role: 'viewer' })).body);
+    const stale = await acceptCall(tokenOf(fresh.id).token.expose(), { cookie: 'dozor_session=dz_ses_stale' });
+    expect(stale.status).toBe(401);
+    expect(stale.cookies.some((c) => c.startsWith('dozor_session=;'))).toBe(true);
+  });
+
+  // ---- T-158: locks (T-032 review) ----
+
+  /** Holds the company row NO KEY UPDATE in a transaction of its own until `release` is called; `run` runs inside before releasing. */
+  async function holdCompanyRow(company: Company, run: (scope: TenantScope<ApiModels>) => Promise<void> = () => Promise.resolve()) {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let locked: () => void = () => undefined;
+    const taken = new Promise<void>((resolve) => (locked = resolve));
+    const done = db.tenant(company.orgId, async (scope) => {
+      await scope.models.Org.findOne({ where: { id: company.orgId }, lock: scope.transaction.LOCK.NO_KEY_UPDATE, transaction: scope.transaction });
+      locked();
+      await gate;
+      await run(scope);
+    });
+    await taken;
+    return { release, done };
+  }
+  const settledWithin = async (promise: Promise<unknown>, ms: number): Promise<boolean> => {
+    let settled = false;
+    void promise.then(() => (settled = true), () => (settled = true));
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    return settled;
+  };
+
+  it('an acceptance and an environment archive serialise on the company row: the acceptance sees the committed archive', async () => {
+    const t = await team();
+    const extra = await addEnv(t.company, 'extra');
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer', env_scope: [t.staging, extra] })).body);
+    // The archive: company row first, then the environment (the order of the environments module).
+    const archive = await holdCompanyRow(t.company, async ({ models, transaction }) => {
+      await models.Environment.destroy({ where: { id: extra }, transaction });
+    });
+    const accepting = accept(t.company, tokenOf(created.id));
+    expect(await settledWithin(accepting, 400)).toBe(false);
+    archive.release();
+    await archive.done;
+    expect(await accepting).toMatchObject({ envScope: [t.staging] });
+  });
+
+  it('removal and leaving take the company row before the membership (no deadlock with invite FOR UPDATE, then inviter FOR SHARE)', async () => {
+    const t = await team();
+    const held = await holdCompanyRow(t.company);
+    const removing = call(`${t.org}/members/${t.engineer.userId}`, t.owner, { method: 'DELETE' });
+    const leaving = call(`${t.org}/leave`, t.viewer, { method: 'POST', key: randomUUID() });
+    expect(await settledWithin(Promise.all([removing, leaving]), 400)).toBe(false);
+    held.release();
+    await held.done;
+    expect((await removing).status).toBe(204);
+    expect((await leaving).status).toBe(204);
+  });
+
+  it('accept racing the removal of the inviter: never a deadlock, the outcome is one of the two orders', async () => {
+    for (let round = 0; round < 6; round += 1) {
+      const t = await team();
+      const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+      const [accepted, removed] = await Promise.allSettled([
+        accept(t.company, tokenOf(created.id)),
+        call(`${t.org}/members/${t.admin.userId}`, t.owner, { method: 'DELETE' }),
+      ]);
+      expect(removed.status === 'fulfilled' && removed.value.status).toBe(204);
+      if (accepted.status === 'rejected') expect(accepted.reason).toMatchObject({ code: 'invalid_state' });
+      const row = await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.findOne({ where: { id: created.id }, transaction }));
+      expect(row?.invitedBy).toBeNull();
+      expect(row?.acceptedAt !== null).toBe(accepted.status === 'fulfilled');
+    }
+  });
+
+  it('a limited member may leave (org.leave, Q-39 16); the members list stays company-level (Q-57 open)', async () => {
+    const t = await team();
+    expect(errorOf(await call(`${t.org}/members`, t.limited))).toMatchObject({ code: 'env_scope_denied' });
+    expect((await call(`${t.org}/leave`, t.limited, { method: 'POST', key: randomUUID() })).status).toBe(204);
+    expect(await roleOf(t.company, t.limited.userId)).toBeNull();
+  });
+// ---- T-158 review round 1 ----
+
+  it('a request that matched the old link before a resend cannot accept the resent row (hash checked again under the lock)', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const old = tokenOf(created.id);
+    const parsed = parseToken(old.token.expose(), 'invite');
+    if (parsed === null) throw new Error('not an invite token');
+    const found = await findInviteByHash(db, parsed.hash);
+    expect(found?.inviteId).toBe(created.id);
+    later();
+    expect((await call(`${t.org}/invites/${created.id}/resend`, t.owner, { method: 'POST', key: randomUUID() })).status).toBe(200);
+    const userId = uuidv7();
+    await expect(
+      db.tenant(t.company.orgId, { userId }, async (scope) => {
+        await scope.models.User.create({ id: userId, email: created.email, locale: 'ru', timezone: 'Europe/Moscow', name: 'Late' }, { transaction: scope.transaction });
+        return acceptInvite(scope, userId, created.id, parsed.hash, new Date(), record);
+      }),
+    ).rejects.toMatchObject({ code: 'token_invalid' });
+    expect(await roleOf(t.company, userId)).toBeNull();
+  });
+
+  const rawAccept = async (token: string, headers: Record<string, string>, body: unknown = { name: 'X', password: PASSWORD }) => {
+    const response = await fetch(`${signinBase}/api/v1/invites/${encodeURIComponent(token)}/accept`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', 'idempotency-key': randomUUID(), ...headers },
+      body: JSON.stringify(body),
+    });
+    const parsedBody = (await response.json()) as { error?: { code: string } };
+    return { status: response.status, code: parsedBody.error?.code, retryAfter: response.headers.get('retry-after') };
+  };
+  const junk = (): string => `dz_inv_${randomBytes(32).toString('base64url')}`;
+
+  it('refused tries count per client address behind a trusted proxy: one client locked, another and the proxy itself not', async () => {
+    const a = { 'x-forwarded-for': '203.0.113.7' };
+    for (let i = 0; i < 5; i += 1) expect((await rawAccept(junk(), a)).code).toBe('token_invalid');
+    const locked = await rawAccept(junk(), a);
+    expect(locked).toMatchObject({ status: 429, code: 'rate_limited' });
+    expect(Number(locked.retryAfter)).toBeGreaterThan(0);
+    expect((await rawAccept(junk(), { 'x-forwarded-for': '203.0.113.8' })).code).toBe('token_invalid');
+    signin.get<LoginThrottle>(ACCEPT_THROTTLE).succeed('invite-accept:127.0.0.1');
+    expect((await rawAccept(junk(), {})).code).toBe('token_invalid');
+  });
+
+  it('a signed-in account of another address counts as a refused try', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const stranger = await createPerson(db);
+    const session = await sessionFor(stranger.userId, 'web');
+    const headers = { 'x-forwarded-for': '198.51.100.9', cookie: session.cookie ?? '' };
+    for (let i = 0; i < 5; i += 1) expect((await rawAccept(tokenOf(created.id).token.expose(), headers, {})).code).toBe('forbidden');
+    expect(await rawAccept(tokenOf(created.id).token.expose(), headers, {})).toMatchObject({ status: 429, code: 'rate_limited' });
+    expect(await roleOf(t.company, stranger.userId)).toBeNull();
+  });
+
+  it('invite mail limits: one letter per address per minute (create and resend), 429 with Retry-After; nothing kept', async () => {
+    const t = await team();
+    const address = email();
+    const created = Invite.parse((await invite(t, t.admin, { email: address, role: 'viewer' })).body);
+    const again = await call(`${t.org}/invites/${created.id}/resend`, t.admin, { method: 'POST', key: randomUUID() });
+    expect(errorOf(again)).toMatchObject({ code: 'rate_limited' });
+    expect(errorOf(await invite(t, t.owner, { email: address.toUpperCase(), role: 'viewer' }))).toMatchObject({ code: 'rate_limited' });
+    // Inside the minute (the clock of the test also runs in real time; the exact boundary is in orgs.test.ts).
+    later(45_000);
+    expect(errorOf(await invite(t, t.owner, { email: address, role: 'viewer' }))).toMatchObject({ code: 'rate_limited' });
+    later(15_000);
+    expect((await call(`${t.org}/invites/${created.id}/resend`, t.admin, { method: 'POST', key: randomUUID() })).status).toBe(200);
+    // The refused tries changed nothing: one invite, the resent one.
+    const rows = await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.findAll({ where: { email: address }, transaction }));
+    expect(rows.map((row) => row.id)).toEqual([created.id]);
+  });
+
+  it('invite mail limits (T-258): the cooldown is per company: company A neither blocks company B nor shows its invite in the 429', async () => {
+    const a = await team();
+    const b = await team();
+    const address = email();
+    expect((await invite(a, a.admin, { email: address, role: 'viewer' })).status).toBe(201);
+    const second = await invite(b, b.admin, { email: address, role: 'viewer' });
+    expect(second.status).toBe(201);
+    // Company A still waits for itself; the refusal has no hint of company B.
+    const refused = await invite(a, a.admin, { email: address, role: 'viewer' });
+    expect(errorOf(refused)).toMatchObject({ code: 'rate_limited' });
+    expect(JSON.stringify(refused.body)).toContain('just sent'); // the cooldown message, not the cap's
+  });
+
+  it('invite mail limits (T-258): a cap of distinct companies per address (TEST_LIMITS 3), 429 with Retry-After; another address is free', async () => {
+    const address = email();
+    for (let i = 0; i < TEST_LIMITS.dailyPerAddress; i += 1) {
+      const t = await team();
+      expect((await invite(t, t.admin, { email: address, role: 'viewer' })).status).toBe(201);
+    }
+    const last = await team();
+    const refused = await invite(last, last.admin, { email: address, role: 'viewer' });
+    expect(errorOf(refused)).toMatchObject({ code: 'rate_limited' });
+    expect((await invite(last, last.admin, { email: email(), role: 'viewer' })).status).toBe(201);
+  });
+
+  it('invite mail limits (T-258): a create or resend that fails and rolls back burns neither the cooldown nor the address cap; repeats of one company count once', async () => {
+    const t = await team();
+    const address = email();
+    failDelivery = true;
+    try {
+      expect((await invite(t, t.admin, { email: address, role: 'viewer' })).status).toBe(500);
+    } finally {
+      failDelivery = false;
+    }
+    const created = Invite.parse((await invite(t, t.admin, { email: address, role: 'viewer' })).body);
+    later();
+    failDelivery = true;
+    try {
+      expect((await call(`${t.org}/invites/${created.id}/resend`, t.admin, { method: 'POST', key: randomUUID() })).status).toBe(500);
+    } finally {
+      failDelivery = false;
+    }
+    expect((await call(`${t.org}/invites/${created.id}/resend`, t.admin, { method: 'POST', key: randomUUID() })).status).toBe(200);
+    // The failed tries left the cap alone and one company counts once: `t` (two letters) plus two more companies fill the cap of 3.
+    for (let i = 0; i < TEST_LIMITS.dailyPerAddress - 1; i += 1) {
+      const other = await team();
+      expect((await invite(other, other.admin, { email: address, role: 'viewer' })).status).toBe(201);
+    }
+    const over = await team();
+    expect(errorOf(await invite(over, over.admin, { email: address, role: 'viewer' }))).toMatchObject({ code: 'rate_limited' });
+  });
+
+  it('invite mail limits: the company budget of the day (TEST_LIMITS 6): the 6th letter goes, the 7th and a resend are 429', async () => {
+    const t = await team();
+    const sent: string[] = [];
+    for (let i = 0; i < TEST_LIMITS.dailyPerCompany - 1; i += 1) sent.push(Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body).id);
+    later();
+    const [first] = sent;
+    if (first === undefined) throw new Error('no invite');
+    expect((await call(`${t.org}/invites/${first}/resend`, t.admin, { method: 'POST', key: randomUUID() })).status).toBe(200);
+    const over = await invite(t, t.admin, { email: email(), role: 'viewer' });
+    expect(errorOf(over)).toMatchObject({ code: 'rate_limited' });
+    later();
+    expect(errorOf(await call(`${t.org}/invites/${first}/resend`, t.admin, { method: 'POST', key: randomUUID() }))).toMatchObject({ code: 'rate_limited' });
+    const count = await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.count({ transaction }));
+    expect(count).toBe(TEST_LIMITS.dailyPerCompany - 1);
+    // Another company has its own budget.
+    const other = await team();
+    expect((await invite(other, other.admin, { email: email(), role: 'viewer' })).status).toBe(201);
+  });
+
+  // ---- T-250: GET /invites/{token}, the preview of web A5 ----
+
+  /** Every token a preview test presented: none of them may reach a log line. */
+  const presented: string[] = [];
+  /** A preview on `at` (default: the app with the captured log); `fresh` forgets the refused tries of 127.0.0.1 first. */
+  const previewCall = async (token: string, init: { at?: 'app' | 'signin'; headers?: Record<string, string>; fresh?: boolean } = {}) => {
+    presented.push(token);
+    const target = init.at === 'signin' ? { server: signin, url: signinBase } : { server: app, url: base };
+    if (init.fresh !== false) target.server.get<LoginThrottle>(ACCEPT_THROTTLE).succeed('invite-accept:127.0.0.1');
+    const response = await fetch(`${target.url}/api/v1/invites/${encodeURIComponent(token)}`, { headers: init.headers ?? {} });
+    return { status: response.status, text: await response.text(), headers: response.headers };
+  };
+  const named = async (t: Awaited<ReturnType<typeof team>>, company: string, sender: string): Promise<void> => {
+    await db.tenant(t.company.orgId, ({ models, transaction }) => models.Org.update({ name: company }, { where: { id: t.company.orgId }, transaction }));
+    await db.user(t.admin.userId, ({ models, transaction }) => models.User.update({ name: sender }, { where: { id: t.admin.userId }, transaction }));
+  };
+
+  it('preview: company, address, role, names of the scope, sender, expiry; no ids, token or hash; not cached, nothing written, not single-use', async () => {
+    const t = await team();
+    await named(t, 'Падел Клуб', 'Аня Ковалёва');
+    const address = email();
+    const created = Invite.parse((await invite(t, t.admin, { email: address, role: 'engineer', env_scope: [t.staging] })).body);
+    const token = tokenOf(created.id).token.expose();
+    const auditBefore = await db.tenant(t.company.orgId, ({ models, transaction }) => models.AuditLog.count({ transaction }));
+
+    const answer = await previewCall(token);
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get('cache-control')).toBe('no-store');
+    const body: unknown = JSON.parse(answer.text);
+    expect(InvitePreview.parse(body)).toEqual(body);
+    expect(body).toEqual({ org_name: 'Падел Клуб', email: address, role: 'engineer', env_scope: ['staging'], inviter_name: 'Аня Ковалёва', expires_at: created.expires_at });
+    for (const hidden of [created.id, t.company.orgId, t.admin.userId, t.admin.email, t.staging, 'dz_inv_', 'hash']) expect(answer.text).not.toContain(hidden);
+
+    // A read: no audit entry, the invite unchanged; a second look answers the same; the link is still accepted afterwards.
+    expect(await db.tenant(t.company.orgId, ({ models, transaction }) => models.AuditLog.count({ transaction }))).toBe(auditBefore);
+    expect((await previewCall(token)).text).toBe(answer.text);
+    expect(await accept(t.company, tokenOf(created.id))).toMatchObject({ role: 'engineer', envScope: [t.staging] });
+
+    // Without a limit: every environment, null; a sender whose account has no name: null.
+    await db.user(t.owner.userId, ({ models, transaction }) => models.User.update({ name: null }, { where: { id: t.owner.userId }, transaction }));
+    const all = Invite.parse((await invite(t, t.owner, { email: email(), role: 'viewer' })).body);
+    expect(JSON.parse((await previewCall(tokenOf(all.id).token.expose())).text)).toMatchObject({ env_scope: null, role: 'viewer', inviter_name: null });
+  });
+
+  it('preview: the scope shows the environments acceptance would keep, in their order; an archived one is not shown', async () => {
+    const t = await team();
+    const extra = await addEnv(t.company, 'extra');
+    const gone = await addEnv(t.company, 'gone');
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer', env_scope: [extra, t.company.envId, gone, t.staging] })).body);
+    const token = tokenOf(created.id).token.expose();
+    expect(JSON.parse((await previewCall(token)).text)).toMatchObject({ env_scope: ['extra', 'Production', 'gone', 'staging'] });
+    await db.tenant(t.company.orgId, async ({ models, transaction }) => {
+      await models.Environment.update({ archivedAt: new Date() }, { where: { id: extra }, transaction });
+      await models.Environment.destroy({ where: { id: gone }, transaction });
+    });
+    expect(JSON.parse((await previewCall(token)).text)).toMatchObject({ env_scope: ['Production', 'staging'] });
+  });
+
+  it('preview: unknown, malformed, expired, used, revoked, replaced and resent-old links answer byte for byte alike, as accept does', async () => {
+    const reference = await previewCall(junk());
+    expect(reference.status).toBe(401);
+    expect(JSON.parse(reference.text)).toEqual(errorStatus.body);
+    expect(reference.status).toBe(errorStatus.status);
+
+    const t = await team();
+    const expired = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.update({ expiresAt: new Date(clock().getTime() - 1000) }, { where: { id: expired.id }, transaction }));
+    const used = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    await accept(t.company, tokenOf(used.id));
+    const revoked = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    expect((await call(`${t.org}/invites/${revoked.id}`, t.admin, { method: 'DELETE' })).status).toBe(204);
+    // A second company for the rest: TEST_LIMITS allows 6 letters a company a day.
+    const u = await team();
+    const address = email();
+    const replaced = Invite.parse((await invite(u, u.admin, { email: address, role: 'viewer' })).body);
+    const resent = Invite.parse((await invite(u, u.admin, { email: email(), role: 'viewer' })).body);
+    const oldLink = tokenOf(resent.id).token.expose();
+    later();
+    expect((await invite(u, u.admin, { email: address, role: 'viewer' })).status).toBe(201);
+    expect((await call(`${u.org}/invites/${resent.id}/resend`, u.admin, { method: 'POST', key: randomUUID() })).status).toBe(200);
+
+    const unusable = ['nope', `dz_inv_${'A'.repeat(500)}`, tokenOf(expired.id).token.expose(), tokenOf(used.id).token.expose(), tokenOf(revoked.id).token.expose(), tokenOf(replaced.id).token.expose(), oldLink];
+    for (const token of unusable) {
+      const answer = await previewCall(token);
+      expect({ status: answer.status, text: answer.text }).toEqual({ status: reference.status, text: reference.text });
+      expect(answer.headers.get('cache-control')).toBe('no-store');
+    }
+    // The new link of the resent invite works.
+    const fresh = letters.filter((l) => l.inviteId === resent.id).at(-1);
+    expect(fresh?.token.expose()).not.toBe(oldLink);
+    expect((await previewCall(fresh?.token.expose() ?? '')).status).toBe(200);
+  });
+
+  it('preview: an invite the acceptance would refuse for its sender (Q-51) or its environments (Q-62 2) answers like the acceptance', async () => {
+    const t = await team();
+    const demoted = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const onlyStaging = Invite.parse((await invite(t, t.owner, { email: email(), role: 'viewer', env_scope: [t.staging] })).body);
+    expect((await call(`${t.org}/members/${t.admin.userId}`, t.owner, { method: 'PATCH', body: { role: 'viewer' } })).status).toBe(200);
+    await db.tenant(t.company.orgId, ({ models, transaction }) => models.Environment.destroy({ where: { id: t.staging }, transaction }));
+    for (const id of [demoted.id, onlyStaging.id]) {
+      const answer = await previewCall(tokenOf(id).token.expose());
+      expect(answer.status).toBe(409);
+      expect(JSON.parse(answer.text)).toMatchObject({ error: { code: 'invalid_state' } });
+      await expect(accept(t.company, tokenOf(id))).rejects.toMatchObject({ code: 'invalid_state' });
+    }
+  });
+
+  it('preview: each link shows its own company only; a company never sees through another one', async () => {
+    const a = await team();
+    const b = await team();
+    await named(a, 'Company A', 'Sender A');
+    await named(b, 'Company B', 'Sender B');
+    const inA = Invite.parse((await invite(a, a.admin, { email: email(), role: 'viewer', env_scope: [a.staging] })).body);
+    const inB = Invite.parse((await invite(b, b.admin, { email: email(), role: 'engineer' })).body);
+    const shownA = await previewCall(tokenOf(inA.id).token.expose());
+    const shownB = await previewCall(tokenOf(inB.id).token.expose());
+    expect(JSON.parse(shownA.text)).toMatchObject({ org_name: 'Company A', inviter_name: 'Sender A', email: inA.email, env_scope: ['staging'] });
+    expect(JSON.parse(shownB.text)).toMatchObject({ org_name: 'Company B', inviter_name: 'Sender B', email: inB.email, env_scope: null });
+    for (const leak of ['Company B', 'Sender B', inB.email, b.company.orgId]) expect(shownA.text).not.toContain(leak);
+    for (const leak of ['Company A', 'Sender A', inA.email, a.company.orgId]) expect(shownB.text).not.toContain(leak);
+  });
+
+  it('preview and accept share one budget of refused tries per client address: 429 with Retry-After on both, other clients not', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const good = tokenOf(created.id).token.expose();
+    const client = { 'x-forwarded-for': '203.0.113.50' };
+    for (let i = 0; i < 3; i += 1) expect((await previewCall(junk(), { at: 'signin', headers: client, fresh: false })).status).toBe(401);
+    for (let i = 0; i < 2; i += 1) expect((await rawAccept(junk(), client)).code).toBe('token_invalid');
+    const locked = await previewCall(good, { at: 'signin', headers: client, fresh: false });
+    expect(locked.status).toBe(429);
+    expect(JSON.parse(locked.text)).toMatchObject({ error: { code: 'rate_limited' } });
+    expect(Number(locked.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(locked.headers.get('cache-control')).toBe('no-store');
+    expect(await rawAccept(junk(), client)).toMatchObject({ status: 429, code: 'rate_limited' });
+    // Another client is not locked, and the good link still answers it.
+    expect((await previewCall(good, { at: 'signin', headers: { 'x-forwarded-for': '203.0.113.51' }, fresh: false })).status).toBe(200);
+  });
+
+  it('a successful preview does not forget the refused tries (one good link cannot reset the count between guesses)', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const good = tokenOf(created.id).token.expose();
+    const client = { 'x-forwarded-for': '203.0.113.60' };
+    for (let i = 0; i < 4; i += 1) expect((await previewCall(junk(), { at: 'signin', headers: client, fresh: false })).status).toBe(401);
+    expect((await previewCall(good, { at: 'signin', headers: client, fresh: false })).status).toBe(200);
+    expect((await previewCall(junk(), { at: 'signin', headers: client, fresh: false })).status).toBe(401);
+    expect((await previewCall(good, { at: 'signin', headers: client, fresh: false })).status).toBe(429);
+  });
+
+  it('cross-site previews are refused before the counter: five junk images of another site lock nobody out', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const good = tokenOf(created.id).token.expose();
+    const client = { 'x-forwarded-for': '203.0.113.70' };
+    for (const site of [{ 'sec-fetch-site': 'cross-site' }, { origin: 'https://evil.example' }]) {
+      for (let i = 0; i < 5; i += 1) {
+        const refused = await previewCall(junk(), { at: 'signin', headers: { ...client, ...site }, fresh: false });
+        expect(refused.status).toBe(403);
+        expect(JSON.parse(refused.text)).toMatchObject({ error: { code: 'forbidden' } });
+      }
+    }
+    // A good link from another site is refused the same way: the refusal says nothing about the token.
+    expect((await previewCall(good, { at: 'signin', headers: { ...client, 'sec-fetch-site': 'cross-site' }, fresh: false })).status).toBe(403);
+    expect((await previewCall(good, { at: 'signin', headers: { ...client, 'sec-fetch-site': 'same-origin' }, fresh: false })).status).toBe(200);
+  });
+
+  it('cross-site acceptances are refused before the counter as well: the address can still preview and accept', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const good = tokenOf(created.id).token.expose();
+    const client = { 'x-forwarded-for': '203.0.113.71' };
+    for (let i = 0; i < 5; i += 1) expect(await rawAccept(junk(), { ...client, 'sec-fetch-site': 'cross-site' })).toMatchObject({ status: 403, code: 'forbidden' });
+    for (let i = 0; i < 5; i += 1) expect(await rawAccept(junk(), { ...client, 'sec-fetch-site': 'same-site' })).toMatchObject({ status: 403, code: 'forbidden' });
+    expect((await previewCall(good, { at: 'signin', headers: client, fresh: false })).status).toBe(200);
+    expect((await rawAccept(good, client, { name: 'Новый', password: PASSWORD })).status).toBe(200);
+  });
+
+  it('no presented token and no invited address of a preview reaches the log', async () => {
+    const t = await team();
+    const address = email();
+    const created = Invite.parse((await invite(t, t.admin, { email: address, role: 'viewer' })).body);
+    expect((await previewCall(tokenOf(created.id).token.expose())).status).toBe(200);
+    expect(presented.length).toBeGreaterThan(10);
+    const logged = logs.join('\n');
+    for (const token of presented) expect(logged).not.toContain(token);
+    expect(logged).not.toContain(address);
+    expect(logged).not.toContain('dz_inv_');
   });
 });

@@ -20,7 +20,8 @@ protocol DozorSource: Sendable {
     func incident(id: String) async throws -> IncidentDetail
     /// The calls below are POST: each carries the Idempotency-Key of one logical action (a queued action keeps its key).
     func ackIncident(id: String, source: ActionSource, idempotencyKey: String) async throws -> Incident
-    func escalateIncident(id: String, idempotencyKey: String) async throws -> Incident
+    /// `expectLevel` is the `escalation_level` the caller saw; a stale one answers 200 with the current incident and pages nobody (T-232).
+    func escalateIncident(id: String, expectLevel: Int?, idempotencyKey: String) async throws -> Incident
     func snoozeIncident(id: String, minutes: Int, idempotencyKey: String) async throws -> Incident
     func noteIncident(id: String, text: String, idempotencyKey: String) async throws -> IncidentEvent
     func resolveIncident(id: String, idempotencyKey: String) async throws -> Incident
@@ -64,6 +65,10 @@ protocol DozorSource: Sendable {
 
 /// Convenience calls with a fresh key (one-shot actions, tests).
 extension DozorSource {
+    /// An escalation without the level guard (the server then behaves as before T-232).
+    func escalateIncident(id: String, idempotencyKey: String) async throws -> Incident {
+        return try await escalateIncident(id: id, expectLevel: nil, idempotencyKey: idempotencyKey)
+    }
     func login(email: String, password: String) async throws -> LoginOutcome {
         return try await login(email: email, password: password, idempotencyKey: UUID().uuidString)
     }
@@ -155,9 +160,13 @@ struct HTTPDozorSource: DozorSource {
         return try await client.send(.post, path: HTTPDozorSource.incidentPath(id, "/ack"), body: AckRequest(source: source.rawValue), authorized: true, idempotencyKey: idempotencyKey, as: Incident.self)
     }
 
-    func escalateIncident(id: String, idempotencyKey: String) async throws -> Incident {
-        let data: Data = try await client.perform(.post, path: HTTPDozorSource.incidentPath(id, "/escalate"), authorized: true, idempotencyKey: idempotencyKey)
-        return try APIClient.decode(Incident.self, from: data)
+    func escalateIncident(id: String, expectLevel: Int?, idempotencyKey: String) async throws -> Incident {
+        let path: String = HTTPDozorSource.incidentPath(id, "/escalate")
+        guard let level: Int = expectLevel else {
+            let data: Data = try await client.perform(.post, path: path, authorized: true, idempotencyKey: idempotencyKey)
+            return try APIClient.decode(Incident.self, from: data)
+        }
+        return try await client.send(.post, path: path, body: EscalateRequest(expectLevel: level), authorized: true, idempotencyKey: idempotencyKey, as: Incident.self)
     }
 
     func snoozeIncident(id: String, minutes: Int, idempotencyKey: String) async throws -> Incident {
@@ -180,7 +189,13 @@ struct HTTPDozorSource: DozorSource {
             let body: Data = try JSONEncoder().encode(AckRequest(source: ActionSource.ios.rawValue))
             _ = try await client.perform(.post, path: HTTPDozorSource.incidentPath(id, "/ack"), body: body, authorized: true, idempotencyKey: action.id)
         case .escalate:
-            _ = try await client.perform(.post, path: HTTPDozorSource.incidentPath(id, "/escalate"), authorized: true, idempotencyKey: action.id)
+            let path: String = HTTPDozorSource.incidentPath(id, "/escalate")
+            if let level: Int = action.expectLevel {
+                let body: Data = try JSONEncoder().encode(EscalateRequest(expectLevel: level))
+                _ = try await client.perform(.post, path: path, body: body, authorized: true, idempotencyKey: action.id)
+            } else {
+                _ = try await client.perform(.post, path: path, authorized: true, idempotencyKey: action.id)
+            }
         case .resolve:
             _ = try await client.perform(.post, path: HTTPDozorSource.incidentPath(id, "/resolve"), authorized: true, idempotencyKey: action.id)
         case .note:

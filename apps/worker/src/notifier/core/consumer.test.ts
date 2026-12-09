@@ -185,3 +185,66 @@ describe('DeliveryConsumer.process', () => {
     expect(state(t.writes[0]!).status).toBe('pending');
   });
 });
+
+describe('DeliveryConsumer and status_email rows (T-271)', () => {
+  const PAGE = '01890000-0000-7000-8000-000000000003';
+  const parent = { v: 1, source: 'status_update', pageId: PAGE, updateId: INCIDENT };
+  const mail = { v: 1, source: 'delivery', parent: '3', pageId: PAGE, subscriberId: INCIDENT, subject: { type: 'update', updateId: INCIDENT } };
+
+  function statusSetup(payload: unknown, handlers: { fanout?: boolean; mail?: boolean }) {
+    const writes: (readonly unknown[])[] = [];
+    const { query } = fakeQuery(
+      () => NOW,
+      (sql, values) => {
+        if (sql.includes('RETURNING kind, payload')) return [taken({ kind: 'status_email', payload })];
+        if (sql.includes('RETURNING 1 AS written')) {
+          writes.push(values);
+          return [{ written: 1 }];
+        }
+        return undefined;
+      },
+    );
+    const calls: string[] = [];
+    const handler = (name: string) => ({
+      handle: (row: { message: { kind: string } }) => {
+        calls.push(`${name}:${row.message.kind}`);
+        return Promise.resolve<DeliveryOutcome>({ kind: 'sent' });
+      },
+    });
+    const notify: MessageHandler = { handle: () => Promise.reject(new Error('a status row reached a notify handler')) };
+    const consumer = new DeliveryConsumer({
+      system: fakeSystem(query),
+      broker: { onConnect: () => undefined },
+      handlers: {
+        fanout: notify,
+        channels: { email: notify },
+        status: { ...(handlers.fanout === true ? { fanout: handler('fanout') } : {}), ...(handlers.mail === true ? { mail: handler('mail') } : {}) },
+      },
+      logger: memoryLogger(),
+    });
+    return { consumer, writes, calls };
+  }
+
+  it('the parent goes to the status fan-out, a child to the status mail, never to the notify handlers', async () => {
+    const a = statusSetup(parent, { fanout: true, mail: true });
+    expect(await a.consumer.process(encodeClaim(claim))).toBe('done');
+    const b = statusSetup(mail, { fanout: true, mail: true });
+    expect(await b.consumer.process(encodeClaim(claim))).toBe('done');
+    expect([...a.calls, ...b.calls]).toEqual(['fanout:status_update', 'mail:status_delivery']);
+    expect(state(b.writes[0]!).status).toBe('sent');
+  });
+
+  it('no status mail here: the child waits for another instance, no attempt counted', async () => {
+    const t = statusSetup(mail, { fanout: true });
+    expect(await t.consumer.process(encodeClaim(claim))).toBe('done');
+    expect(t.calls).toEqual([]);
+    expect(state(t.writes[0]!)).toEqual({ status: 'pending', attempts: 0, nextRetryAt: new Date(NOW + NO_SENDER_WAIT_MS) });
+  });
+
+  it('a status_email row with a notify payload (or the other way round) is unreadable: failed at once', async () => {
+    const t = statusSetup(delivery, { fanout: true, mail: true });
+    expect(await t.consumer.process(encodeClaim(claim))).toBe('unreadable');
+    expect(state(t.writes[0]!).status).toBe('failed');
+    expect(t.calls).toEqual([]);
+  });
+});

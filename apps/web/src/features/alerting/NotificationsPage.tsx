@@ -2,21 +2,31 @@ import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { Card } from '@dozor/ui/card';
 import { Checkbox } from '@dozor/ui/checkbox';
+import { Dialog, DialogText } from '@dozor/ui/dialog';
 import { EmptyState } from '@dozor/ui/empty-state';
 import { Input } from '@dozor/ui/input';
 import { Tag } from '@dozor/ui/tag';
 import { Toggle } from '@dozor/ui/toggle';
 import { backoffMs, DIGEST_SECTIONS, NOTIFY_EVENTS, SPEC_OUTBOX_POLICY, validateDigestSettings } from '@dozor/core/notify';
 import { BellRinging } from '@phosphor-icons/react/dist/ssr/BellRinging';
+import { DeviceMobile } from '@phosphor-icons/react/dist/ssr/DeviceMobile';
+import { EnvelopeSimple } from '@phosphor-icons/react/dist/ssr/EnvelopeSimple';
 import { PaperPlaneTilt } from '@phosphor-icons/react/dist/ssr/PaperPlaneTilt';
+import { PencilSimple } from '@phosphor-icons/react/dist/ssr/PencilSimple';
+import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
+import { Question } from '@phosphor-icons/react/dist/ssr/Question';
+import { TelegramLogo } from '@phosphor-icons/react/dist/ssr/TelegramLogo';
+import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
 import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
+import { WebhooksLogo } from '@phosphor-icons/react/dist/ssr/WebhooksLogo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { isAbort, queryKey, useSession } from '../../app/public';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ApiError, isAbort, queryKey, useLeaveGuard, useSession } from '../../app/public';
+import { ChannelDialog, type ChannelDialogMode } from './ChannelDialog';
 import { clockTimeIsValid, timeZoneIsValid, type DigestRecord } from './contract';
 import { messages } from './messages';
-import { LeaveDialog, Loading, LoadError, PageHead, SaveBar, SaveFailure, useLeaveGuard } from './parts';
-import { readSaveProblem, useRights, type SaveProblem } from './problems';
+import { LeaveDialog, LoadFailure, Loading, PageHead, SaveBar, SaveFailure } from './parts';
+import { isForbidden, readSaveProblem, useRights, type SaveProblem } from './problems';
 import type { AlertingSource, ChannelView, RouteEntry } from './source';
 import { useAlertingSource } from './useSource';
 
@@ -24,6 +34,8 @@ type T = ReturnType<typeof messages.useT>;
 type DirtyReport = (id: string, dirty: boolean) => void;
 
 const pairKey = (event: string, channelId: string): string => `${event}|${channelId}`;
+/** One more try of a failed read, but not of an abort or a refusal (asking again would be refused again). */
+const readRetry = (n: number, e: unknown): boolean => !isAbort(e) && !isForbidden(e) && n < 1;
 
 function useScope() {
   const { company } = useSession();
@@ -32,41 +44,151 @@ function useScope() {
 
 // ---- channels ----
 
-function ChannelsCard({ source, canTest, channels }: { source: AlertingSource; canTest: boolean; channels: readonly ChannelView[] }) {
+const TYPE_ICONS = {
+  telegram: TelegramLogo,
+  email: EnvelopeSimple,
+  webhook: WebhooksLogo,
+  push: DeviceMobile,
+  unknown: Question,
+} as const;
+
+/** The quiet second line of a channel: its type and where it sends; never a secret value, never a full webhook URL. */
+export function channelDetail(t: T, c: ChannelView): string {
+  const parts: string[] = [t(`type_${knownType(c.type)}`)];
+  const cfg = c.config;
+  if (cfg.type === 'telegram') {
+    if (cfg.chatId !== '') parts.push(cfg.chatId);
+    if (cfg.topicId !== null) parts.push(t('topic', { id: cfg.topicId }));
+    parts.push(cfg.botToken === null ? t('sharedBot') : t('ownBot'));
+  } else {
+    if (c.detail !== '') parts.push(c.detail);
+    if (cfg.type === 'webhook' && cfg.hmacSecret !== null) parts.push(t('hmacSigned'));
+  }
+  return parts.join(' · ');
+}
+
+/** A telegram channel without its own bot token goes through the shared Dozor bot, whose test never sends (Q-114). */
+const usesSharedBot = (c: ChannelView): boolean => c.config.type === 'telegram' && c.config.botToken === null;
+
+interface ChannelsCardProps {
+  source: AlertingSource;
+  canEdit: boolean;
+  channels: readonly ChannelView[];
+  notice: string;
+  setNotice: (text: string) => void;
+  onAdd: () => void;
+  onEdit: (c: ChannelView) => void;
+  onDelete: ((c: ChannelView) => void) | null;
+}
+
+function ChannelsCard({ source, canEdit, channels, notice, setNotice, onAdd, onEdit, onDelete }: ChannelsCardProps) {
   const t = messages.useT();
-  const [result, setResult] = useState('');
+  const [reason, setReason] = useState('');
   const test = useMutation({
     mutationFn: (c: ChannelView) => source.testChannel(c.id).then((r) => ({ r, c })),
-    onSuccess: ({ r, c }) => { setResult(r.ok ? t('testOk', { name: c.name }) : t('testFailed', { name: c.name })); },
+    onSuccess: ({ r, c }) => {
+      if (r.ok) setNotice(t('testOk', { name: c.name }));
+      else setNotice(usesSharedBot(c) ? t('testSharedBot', { name: c.name }) : t('testFailed', { name: c.name }));
+      // the server's own sentence, as data; the shared-bot case is already said in our words
+      setReason(!r.ok && !usesSharedBot(c) && r.error !== null ? t('testReason', { reason: r.error.slice(0, 300) }) : '');
+    },
     onError: (e, c) => {
       const p = readSaveProblem(e);
-      setResult(p.kind === 'forbidden' ? t('testForbidden', { name: c.name }) : p.kind === 'other' ? t('testRejected', { name: c.name }) : t('testUnknown', { name: c.name }));
+      setNotice(p.kind === 'forbidden' ? t('testForbidden', { name: c.name }) : p.kind === 'other' ? t('testRejected', { name: c.name }) : t('testUnknown', { name: c.name }));
     },
   });
   return (
     <Card kicker={t('kChannels')} className="al-card">
       {channels.length === 0 ? (
-        <EmptyState icon={<BellRinging size={30} />} title={t('noChannelsTitle')} description={t('noChannelsText')} />
+        <EmptyState
+          icon={<BellRinging size={30} />}
+          title={t('noChannelsTitle')}
+          description={t('noChannelsText')}
+          {...(canEdit ? { action: <Button variant="primary" icon={<Plus size={16} />} onClick={onAdd}>{t('addChannelLabel')}</Button> } : {})}
+        />
       ) : (
         <ul className="al-list" aria-label={t('kChannels')}>
-          {channels.map((c) => (
-            <li key={c.id} className="al-list-row">
-              <span className="al-row-text"><span className="al-row-name">{c.name}</span><span className="al-row-hint al-mono">{t(`type_${knownType(c.type)}`)}{c.detail === '' ? '' : ` · ${c.detail}`}</span></span>
-              <Tag variant="neutral">{c.enabled ? t('chOn') : t('chOff')}</Tag>
-              {canTest && (
-                <Button variant="ghost" icon={<PaperPlaneTilt size={16} />} disabled={!c.enabled} loading={test.isPending && test.variables?.id === c.id} aria-label={t('testLabel', { name: c.name })} onClick={() => { setResult(''); test.mutate(c); }}>{t('test')}</Button>
-              )}
-            </li>
-          ))}
+          {channels.map((c) => {
+            const Icon = TYPE_ICONS[knownType(c.type)];
+            const shared = usesSharedBot(c);
+            return (
+              <li key={c.id} className="al-list-row al-channel">
+                <Icon size={20} className="al-channel-icon" aria-hidden="true" />
+                <span className="al-row-text">
+                  <span className="al-row-name">{c.name}</span>
+                  <span className="al-row-hint al-mono al-ellipsis">{channelDetail(t, c)}</span>
+                  {canEdit && shared && <span className="al-row-hint">{t('testSharedBotHint')}</span>}
+                </span>
+                <Tag variant="neutral">{c.enabled ? t('chOn') : t('chOff')}</Tag>
+                {canEdit && (
+                  <span className="al-actions">
+                    <Button variant="ghost" icon={<PaperPlaneTilt size={16} />} disabled={!c.enabled} loading={test.isPending && test.variables?.id === c.id} aria-label={t('testLabel', { name: c.name })} onClick={() => { setNotice(''); setReason(''); test.mutate(c); }}>{t('test')}</Button>
+                    {c.config.type !== 'unknown' && <Button variant="ghost" icon={<PencilSimple size={16} />} aria-label={t('editLabel', { name: c.name })} onClick={() => { onEdit(c); }}>{t('edit')}</Button>}
+                    {onDelete !== null && <Button variant="ghost" icon={<Trash size={16} />} aria-label={t('delLabel', { name: c.name })} onClick={() => { onDelete(c); }}>{t('del')}</Button>}
+                  </span>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
-      <div role="status" className="al-notice">{result}</div>
+      <div role="status" className="al-notice">{notice}{reason === '' ? null : <span className="al-row-hint al-reason">{reason}</span>}</div>
     </Card>
   );
 }
 
 function knownType(type: string): 'telegram' | 'email' | 'webhook' | 'push' | 'unknown' {
   return type === 'telegram' || type === 'email' || type === 'webhook' || type === 'push' ? type : 'unknown';
+}
+
+// ---- delete (only when the source can: the contract has no DELETE yet, see source.ts 6a) ----
+
+function DeleteDialog({ channel, remove, onClose, onDone }: { channel: ChannelView; remove: (id: string) => Promise<void>; onClose: () => void; onDone: (text: string) => void }) {
+  const t = messages.useT();
+  const client = useQueryClient();
+  const scope = useScope();
+  const cancel = useRef<HTMLButtonElement>(null);
+  const [problem, setProblem] = useState<SaveProblem | null>(null);
+  const del = useMutation({
+    mutationFn: () => remove(channel.id),
+    onSuccess: async () => {
+      await Promise.all([client.invalidateQueries({ queryKey: queryKey(scope, 'channels') }), client.invalidateQueries({ queryKey: queryKey(scope, 'routes') })]);
+      onDone(t('deleted', { name: channel.name }));
+    },
+    onError: async (error) => {
+      const next = readSaveProblem(error);
+      // a channel already gone is what the user wanted; the list is read again either way
+      if (error instanceof ApiError && error.code === 'not_found') {
+        await client.invalidateQueries({ queryKey: queryKey(scope, 'channels') });
+        onDone(t('channelGone'));
+        return;
+      }
+      setProblem(next);
+      if (next.kind === 'unknown') await client.invalidateQueries({ queryKey: queryKey(scope, 'channels') });
+    },
+  });
+  return (
+    <Dialog
+      open
+      role="alertdialog"
+      title={t('delTitle', { name: channel.name })}
+      initialFocus={cancel}
+      onClose={onClose}
+      actions={
+        <>
+          <Button ref={cancel} variant="secondary" onClick={onClose}>{t('cancel')}</Button>
+          <Button variant="primary" icon={<Trash size={16} />} loading={del.isPending} onClick={() => { setProblem(null); del.mutate(); }}>{t('del')}</Button>
+        </>
+      }
+    >
+      <DialogText>{t('delText')}</DialogText>
+      {problem !== null && (
+        <p className="al-err" role="alert">
+          {problem.kind === 'forbidden' ? t('forbiddenText') : problem.kind === 'unknown' ? t('delUnknown', { name: channel.name }) : t('delFailed', { name: channel.name })}
+        </p>
+      )}
+    </Dialog>
+  );
 }
 
 // ---- routes ----
@@ -76,7 +198,7 @@ function RoutesCard({ source, rights, channels, report }: { source: AlertingSour
   const client = useQueryClient();
   const scope = useScope();
   const key = queryKey(scope, 'routes');
-  const query = useQuery({ queryKey: key, queryFn: ({ signal }) => source.getRoutes(signal), retry: (n, e) => !isAbort(e) && n < 1 });
+  const query = useQuery({ queryKey: key, queryFn: ({ signal }) => source.getRoutes(signal), retry: readRetry });
   const [edit, setEdit] = useState<ReadonlySet<string> | null>(null);
   const [problem, setProblem] = useState<SaveProblem | null>(null);
   const [notice, setNotice] = useState('');
@@ -104,7 +226,7 @@ function RoutesCard({ source, rights, channels, report }: { source: AlertingSour
   });
 
   if (query.isPending) return <Card kicker={t('kRouting')} className="al-card"><Loading /></Card>;
-  if (query.isError) return <Card kicker={t('kRouting')} className="al-card"><LoadError onRetry={() => { void query.refetch(); }} /></Card>;
+  if (query.isError) return <Card kicker={t('kRouting')} className="al-card"><LoadFailure error={query.error} onRetry={() => { void query.refetch(); }} /></Card>;
 
   const toggle = (event: string, channelId: string, on: boolean): void => {
     const next = new Set(current);
@@ -213,7 +335,7 @@ function DigestCard({ source, rights, report }: { source: AlertingSource; rights
   const client = useQueryClient();
   const scope = useScope();
   const key = queryKey(scope, 'digest');
-  const query = useQuery({ queryKey: key, queryFn: ({ signal }) => source.getDigest(signal), retry: (n, e) => !isAbort(e) && n < 1 });
+  const query = useQuery({ queryKey: key, queryFn: ({ signal }) => source.getDigest(signal), retry: readRetry });
   const [edit, setEdit] = useState<DigestDraft | null>(null);
   const [problem, setProblem] = useState<SaveProblem | null>(null);
   const [notice, setNotice] = useState('');
@@ -236,7 +358,7 @@ function DigestCard({ source, rights, report }: { source: AlertingSource; rights
   });
 
   if (query.isPending) return <Card kicker={t('kDigest')} className="al-card"><Loading /></Card>;
-  if (query.isError || draft === null || baseline === null) return <Card kicker={t('kDigest')} className="al-card"><LoadError onRetry={() => { void query.refetch(); }} /></Card>;
+  if (query.isError || draft === null || baseline === null) return <Card kicker={t('kDigest')} className="al-card"><LoadFailure error={query.error} onRetry={() => { void query.refetch(); }} /></Card>;
 
   const bad = digestProblems(draft);
   const set = (patch: Partial<DigestDraft>): void => { setEdit({ ...draft, ...patch }); setProblem(null); setNotice(''); };
@@ -283,22 +405,52 @@ export function NotificationsView({ source }: { source: AlertingSource }) {
   const report = useCallback<DirtyReport>((id, d) => { setDirtyMap((m) => (m[id] === d ? m : { ...m, [id]: d })); }, []);
   const dirty = Object.values(dirtyMap).some(Boolean);
   const blocker = useLeaveGuard(dirty);
-  const channels = useQuery({ queryKey: queryKey(scope, 'channels'), queryFn: ({ signal }) => source.listChannels(signal), retry: (n, e) => !isAbort(e) && n < 1 });
+  const channels = useQuery({ queryKey: queryKey(scope, 'channels'), queryFn: ({ signal }) => source.listChannels(signal), retry: readRetry });
   const list = channels.data ?? [];
+  const [dialog, setDialog] = useState<ChannelDialogMode | null>(null);
+  const [deleting, setDeleting] = useState<ChannelView | null>(null);
+  const [notice, setNotice] = useState('');
+  const remove = source.deleteChannel;
+  const canEdit = rights.canEdit;
+  const add = (): void => { setNotice(''); setDialog({ kind: 'create' }); };
   return (
     <div className="al-page">
-      <PageHead title={t('notifTitle')} lead={t('notifLead')} />
-      {!rights.canEdit && <p className="al-quiet">{t('readOnlyNote')}</p>}
-      {channels.isPending ? <Loading /> : channels.isError ? <LoadError onRetry={() => { void channels.refetch(); }} /> : (
+      <PageHead title={t('notifTitle')} lead={t('notifLead')}>
+        {canEdit && channels.isSuccess && list.length > 0 && (
+          <Button variant="primary" icon={<Plus size={16} />} aria-label={t('addChannelLabel')} onClick={add}>{t('addChannel')}</Button>
+        )}
+      </PageHead>
+      {!canEdit && <p className="al-quiet">{t('readOnlyNote')}</p>}
+      {channels.isPending ? <Loading /> : channels.isError ? <LoadFailure error={channels.error} onRetry={() => { void channels.refetch(); }} /> : (
         <>
-          <ChannelsCard source={source} canTest={rights.canEdit} channels={list} />
-          <RoutesCard source={source} rights={rights.canEdit} channels={list} report={report} />
+          <ChannelsCard
+            source={source}
+            canEdit={canEdit}
+            channels={list}
+            notice={notice}
+            setNotice={setNotice}
+            onAdd={add}
+            onEdit={(c) => { setNotice(''); setDialog({ kind: 'edit', channel: c }); }}
+            onDelete={remove === undefined ? null : (c) => { setNotice(''); setDeleting(c); }}
+          />
+          <RoutesCard source={source} rights={canEdit} channels={list} report={report} />
         </>
       )}
       <div className="al-two">
         <DeliveryCard />
-        <DigestCard source={source} rights={rights.canEdit} report={report} />
+        <DigestCard source={source} rights={canEdit} report={report} />
       </div>
+      {canEdit && dialog !== null && (
+        <ChannelDialog
+          source={source}
+          mode={dialog}
+          onClose={() => { setDialog(null); }}
+          onSaved={(c, created) => { setDialog(null); setNotice(created ? t('created', { name: c.name }) : t('updated', { name: c.name })); }}
+        />
+      )}
+      {canEdit && deleting !== null && remove !== undefined && (
+        <DeleteDialog channel={deleting} remove={remove} onClose={() => { setDeleting(null); }} onDone={(text) => { setDeleting(null); setNotice(text); }} />
+      )}
       <LeaveDialog blocker={blocker} />
     </div>
   );

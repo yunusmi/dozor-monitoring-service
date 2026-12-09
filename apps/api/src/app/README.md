@@ -171,3 +171,25 @@ difference stays: a source tree without `src/modules` refuses to start, a bundle
   whose answer is not stored gets 409 `idempotency_in_progress` with the neutral message of a running request, `notRepeatable` in
   `idempotency.ts`), rate limit values, trust of a proxy address.
 - The address rate limit keys IPv6 by /64 and evicts the oldest window when its table is full (it never refuses an unknown key).
+
+## Network probes outside the transaction (T-202, `probe-steps.ts`)
+
+A handler that must wait on the network (a DNS or file look-up, a test run of a check) never does it in the transaction of its
+request. It returns `detached({ caps, probe, settle })` instead of an answer:
+
+1. Step 1 is the request as usual: authorisation, the stamp of the attempt on its row, the audit entry. Last in it the pipeline takes a
+   slot of `caps` (`ProbeSlots`, per kind: per process, per company, per caller); a refusal is 429 with Retry-After and rolls the
+   step back. Then COMMIT and the `afterCommit` callbacks. A handler may ask `PROBE_SLOTS.check(...)` first, before work a rollback
+   does not undo (an in-memory cooldown).
+2. Step 2: `probe(signal)` with no transaction and no connection. After `caps.timeoutMs` the signal aborts and the probe settles as
+   `{ kind: 'timed_out' }`; its slot stays taken until it really ends (at most `abandonMs`, 5 s, later).
+3. Step 3: `settle.kind: 'transaction'` runs `settle.run(end, { tenant, audit, now })` in a NEW short transaction of the same company:
+   compare-and-set on the stamp of step 1 (a deleted row, or one stamped again, gets nothing), the audit entry of the outcome, the
+   answer. The Idempotency-Key of the request is completed there. `settle.kind: 'none'` (nothing to write, not for idempotent routes)
+   answers without a transaction.
+
+A probe that throws (or a step 3 that fails, also with 403/404/409) fails the request after step 1 committed: the audit entry of the
+attempt stays, no outcome is written, and the unfinished Idempotency-Key is deleted in a short transaction (`IdempotentCall.abandon`),
+as a rollback deletes it for any failed request, so a repeat with the same key runs again. Step 3 begins by reading the rights of the
+caller again (`#recheck`: a removed member 404, a demoted one or a narrowed or revoked token refused). A probe must end within its own
+time-out and honour the abort signal. Only routes with a company scope may detach.

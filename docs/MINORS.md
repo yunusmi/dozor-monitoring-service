@@ -1,0 +1,66 @@
+# Review minors (one list, done at the end)
+
+Owner decision 2026-12-09: review findings that are not security or data correctness are collected here instead of becoming tasks.
+Each item: task it came from, where, what. Strike through when done.
+
+## T-311 (alerting and on-call real API)
+- m1 `apps/api/src/modules/oncall/shift.controller.ts:31-41`: /me/shift reads every schedule and up to 2001 overrides per schedule on each poll; narrow to schedules where the caller is a layer member or has an override, group overrides once (fix before /me/shift sees real load).
+- m2 `apps/api/src/modules/oncall/shift.test.ts`: tests only in UTC; add a DST crossing, reserve layer with samePersonBothLayers=forbid, a departed member covered by the caller.
+- m3 `apps/api/src/modules/oncall/oncall.integration.ts`: no test for a limited member whose environments are all gone (env_scope_denied).
+- m5 `packages/contracts/src/alerting/index.ts:78,83`: IntegrationId closed enum and items cap in response mode reject a future fifth integration; settle with Q-122.
+- m6 `packages/contracts/src/oncall/oncall.test.ts:30-41`: the integrations contract test belongs in an alerting contracts test.
+- m7 `packages/contracts/src/alerting/index.ts:79-80`: AlertHistoryDays up to 3650 is not tied to retention; settle with Q-122.
+
+## T-336 (web route clash)
+- `apps/web/src/features/search/actions.ts:36`: the "silence" action goes to `/maintenance/new`, which X4 does not register (only `/maintenance`); the search test checks only the pathname. Other action targets there are assumed paths too (Q-46); fix with the menu task.
+
+## T-271 (status page subscriber mail)
+- M-1 `apps/worker/src/notifier/core/index.ts:58`: children are written even when no instance can send status mail (each deferred every 60 s until expiry); document next to notifier.status_email_off or skip the write.
+- M-2 `apps/worker/src/notifier/status/sweep.ts:122-138`: a pass takes ceil(N/100) x 10 s; a window created less than one pass before its start is never announced. Fix: SELECT grant for dozor_system on maintenance_windows columns + index on starts_at (migration).
+- M-4 `sweep.ts` announceDue: lock order window then company; take KEY SHARE on the company first.
+- M-5 `apps/worker/src/notifier/status/mail.ts:44-46`: StatusMailSender does not check messageIdDomain like EmailSender.
+- M-6 `apps/api/src/modules/public/mail.ts:43`: manage-mail subject only collapses whitespace; use core safeSubject/stripUnsafe.
+- T-1 no concurrent test of the fan-out page lock (fanout.ts:60); T-3 touchedComponents, subscriptions=false and untouchedUpdate='nobody' never run against the database; T-4 MaintenanceSweep cursor and per-company failure untested; T-5 worker unsubscribe link not opened through the API route.
+- `apps/web/src/app/features/registry.real.test.ts:1`: `// @vitest-environment jsdom` has no effect (the file runs in the node project); drop it or rename to .test.tsx.
+
+## T-260 (found while running worker integration)
+- `apps/worker/src/jobs/janitor/janitor.integration.ts` leaves triggered incidents with escalate_at due and a step with `targets: []` in the slot; a later `worker.integration.ts` run on the same slot logs escalation.invalid and fails "escalation timer wiring" (passes on a fresh slot). Test isolation, with T-278.
+- T-260 review m4 `apps/worker/src/main.ts:13-14`: the 20 s janitor/expiry scope excludes up to 5 s of pool acquire; worst case equals the producers' 25 s. m9 test gaps: stop mid page loop in expiry; loose step count in janitor.test. m10: comment that the cursor after a stop counts the company in flight as visited.
+
+## T-337 (web checks list and edit)
+- Environment order in the edit diff signature depends on the saved order; sort before comparing.
+- An empty secret prefix renders as an empty masked value; show the "set" placeholder instead.
+
+## T-268 (incident status-page actions, snooze, automatic update)
+- A persistent failure of the automatic status-page update retries the parent fan-out until its attempt limit, so the parent ends failed or expired although the people were paged; catch and log after bounded tries (apps/worker/src/notifier/core/fanout.ts).
+- The concurrent automatic-update test does not force the two transactions to overlap; hold the first open after its page select with a barrier (apps/worker/src/notifier/status/auto.integration.ts).
+- The automatic `status_page` event (actor null, auto true) is not sent over realtime and the incident timeline does not mark it as automatic.
+
+## T-287 / T-339
+- T-339: no two-worker test for the janitor over-age close (closeOverAge); same SKIP LOCKED pattern as orphans, which has one.
+- T-287: hot path: the check.result realtime INSERT could fold into the storeResultOnce statement.
+
+## T-341 (web G3 notifications)
+- The "Ответ сервера" line of a failed test stays after a later add or edit notice; clear it with the notice (NotificationsPage.tsx).
+- A server field mark stays after a later non-validation failure; reset it on submit (ChannelDialog.tsx).
+- idempotency_in_progress should read "Возможно, уже сохранено"; after idempotency_conflict hint to check the list before retrying (a duplicate channel is possible).
+- Escape or Back discards a filled dialog without asking; the leave guard ignores the dialog draft.
+- The URL field asked again in edit mode has no aria-required.
+- No suite-level tests for Escape, edit focus and focus return of ChannelDialog.
+- T-339: the second settle history read (warm cache at a short window, rules raised to a longer one) has no test; worst case one round late once.
+- T-339: a one-location check with rules above its column logs both quorum_clamped and quorum_misconfigured.
+
+## T-310 (storage packages 2-3)
+- DigestSetting.enabledAt is CreationOptional<Date | null> although the database requires it when enabled is true; document on the model or tighten the type.
+
+## T-342 (history and overview API)
+- Overview certificates capped at 10000 pairs without ORDER BY, so ssl_expiring undercounts unpredictably above the cap; open_incidents KPI capped at 1000 silently (older cap).
+
+## T-338 (web A2 incident)
+- The graph is not refreshed by realtime or polling; a dependency edit shows after 5 min on refocus or remount.
+- The 1 h window margin assumes the client clock is at most 1 h behind the server.
+
+## T-328 (digest, reminders, SLO burn)
+- Cursors and the once-only problem log live in process memory: a restart starts from the first page and logs a problem once more.
+- T-342: no test pins the ascending order and the 5000 cap of deleted checks in history.
+- T-342: the hidden-changes integration test adds 5 PATCHes to a shared fixture and depends on test order.

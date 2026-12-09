@@ -51,7 +51,7 @@ describe('the action of every descriptor (T-144)', () => {
   it('an object-scoped action (a limited member gets the route, filtered per object) is only on viewer-level reading routes', () => {
     const objectRoutes = ALL.filter((e) => e.action !== undefined && e.action !== null && actionReach(e.action) === 'objects');
     expect(objectRoutes.map((e) => e.id).sort()).toEqual(
-      ['checks.list', 'checks.results', 'deploys.list', 'incidents.get', 'incidents.list', 'incidents.postmortem.get', 'services.get', 'services.list', 'services.metrics'],
+      ['checks.get', 'checks.list', 'checks.notRunning', 'checks.results', 'deploys.list', 'incidents.get', 'incidents.list', 'incidents.postmortem.get', 'overview.get', 'services.get', 'services.history', 'services.list', 'services.metrics'],
     );
     for (const e of objectRoutes) expect([e.method, e.audited, e.idempotent], e.id).toEqual(['GET', false, false]);
   });
@@ -65,7 +65,7 @@ describe('the action of every descriptor (T-144)', () => {
       'orgs.members.update': 'roles.manage',
       'orgs.members.remove': 'members.manage',
       'orgs.invites.create': 'members.manage',
-      'orgs.leave': 'view',
+      'orgs.leave': 'org.leave',
       'orgs.apiTokens.create': 'tokens.manage',
       'orgs.audit': 'audit.view',
       'orgs.export': 'org.export',

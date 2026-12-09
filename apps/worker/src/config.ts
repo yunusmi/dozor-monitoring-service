@@ -7,11 +7,60 @@
 //   WORKER_LOCATIONS     cloud locations this worker runs, comma separated (fra, hel, msk); empty = no runs
 //   WORKER_SCHEDULER     'on' (default) or 'off'
 //   WORKER_PREFETCH      unacknowledged runs per location, 1..256, default 16 (capped by the runner's threads, see worker.ts)
-//   ENCRYPTION_KEY       the keyring of the API (packages/crypto keyring): the check runner decrypts the secrets a check references.
-//                        Required when WORKER_LOCATIONS is set; checked whenever it is set (a typo never waits for the first run).
+//   ENCRYPTION_KEY       the keyring of the API (packages/crypto keyring): the check runner decrypts the secrets a check references,
+//                        the webhook sender the HMAC secrets of webhook channels. Required when WORKER_LOCATIONS is set or
+//                        NOTIFIER_WEBHOOK=on; checked whenever it is set (a typo never waits for the first run).
+//
+// The janitor (T-058, wired by T-260; jobs/janitor) runs with the scheduler (WORKER_SCHEDULER=on). It needs no leader: every statement
+// locks its rows (SKIP LOCKED, heartbeat_runs waits one bounded statement), so janitors on several workers, which walk the same
+// companies (they do not split the work), never do a thing twice.
+// Both are read and checked whenever they are set, also with WORKER_SCHEDULER=off (a typo never waits for the next deploy).
+//   JANITOR_HEARTBEAT_RUNS_DAYS   INTERIM Q-120 (open)  days heartbeat_runs are kept, 1..3650, default 30 (as the raw check results,
+//                                 Q-62); the newest signal of each event per check and open starts are kept whatever the window
+//   JANITOR_COMPANIES_PER_TICK    companies one list statement of the janitor reads (a page), 1..10000, default 100. How many a
+//                                 tick (60 s) visits is bounded by its time budget (30 s, jobs/janitor), not by this
+//
+// The notifier (T-052, wired by T-221): the outbox relay and the delivery consumer with the senders of this instance.
+//   WORKER_NOTIFIER      'on' or 'off', required (no default): this process runs the relay and the delivery consumer; at least one
+//                        worker of a deployment must run with it on, otherwise nothing is delivered
+//   NOTIFIER_EMAIL       'on' or 'off', required with WORKER_NOTIFIER=on: this instance sends email deliveries (then SMTP_* is required)
+//   NOTIFIER_WEBHOOK     'on' or 'off', required with WORKER_NOTIFIER=on: this instance sends webhook deliveries (then ENCRYPTION_KEY
+//                        is required)
+//   SMTP_HOST            mail server, a host name or an IP address
+//   SMTP_PORT            1..65535
+//   SMTP_TLS             'tls' (TLS from the first byte), 'starttls' (STARTTLS demanded) or 'plain-loopback' (no TLS, loopback IP only)
+//   SMTP_USER            with SMTP_PASSWORD, both or neither; the password never appears in an error or a log
+//   SMTP_PASSWORD
+//   SMTP_FROM            the sender address, one plain mailbox
+//   NOTIFIER_MESSAGE_ID_DOMAIN  the domain of the Message-IDs (`<dozor-<outbox id>@domain>`), a host name with at least two labels
+//   SMTP_CLIENT_NAME     the EHLO name (default NOTIFIER_MESSAGE_ID_DOMAIN)
+//   NOTIFIER_WEBHOOK_SCHEMES    allowed URL schemes of webhook targets: 'https' (default) or 'https,http'; https is always included, http
+//                               only where the owner allows it (the worker logs notifier.webhook_plain_http at start)
+//   NOTIFIER_WEBHOOK_PORTS      'any' (default, as the cloud checks) or a list of ports and ranges: '443,8443,9000-9100'
+//   NOTIFIER_WEBHOOK_DENY_CIDRS networks never reached, comma separated, added to the deny list of the cloud checks (CLOUD_POLICY);
+//                               the addresses are public ones only in any case (the SSRF policy of the checks)
+//
+// Status page mail (T-271, notifier/status). With NOTIFIER_EMAIL=on, never required: on when both are set, off when neither is, one
+// without the other is a start error. Off: the mails to subscribers wait for an instance that has them (they expire after 60 min).
+// The values are the API's (the API verifies the unsubscribe links the worker signs). Never in an error or a log.
+//   STATUS_LINK_KEYS     PROVISIONAL Q-24  comma separated base64 keys of at least 32 bytes (at most 4), the first one signs
+//   STATUS_PUBLIC_URL    PROVISIONAL Q-24  origin of the public status pages (apps/status): https, http only on loopback
+//
+// Push (T-304, wired from T-054; read by pushConfigFromEnv, notifier/push/config.ts). With WORKER_NOTIFIER=on, never required: a provider
+// is on when all of its variables are set, off when none is, anything in between is a start error. No provider at all: push deliveries
+// are cancelled at once (push_off, worker.ts). All instances of one deployment share these (INTERIM). Never in an error or a log.
+//   APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, APNS_PRIVATE_KEY   PROVISIONAL Q-17/Q-24  the APNs provider (.p8 key) for iOS
+//   APNS_ENVIRONMENT                                              PROVISIONAL Q-17       production (default) or sandbox
+//   FCM_SERVICE_ACCOUNT                                           PROVISIONAL Q-17/Q-24  the JSON key of a Google service account (Android)
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
-import { KeyringError, parseKeyring } from '@dozor/crypto/keyring';
+import { createNetworkPolicy, type NetworkPolicySpec, parseCidr, type PortRule } from '@dozor/checkers/cloud';
+import { type Keyring, KeyringError, parseKeyring } from '@dozor/crypto/keyring';
 import { type DatabaseOptions, DatabaseConfigError, parseDatabaseUrl } from '@dozor/database/client';
+import { type MailerConfig, MailerError, secret, type TlsMode, validateConfig } from '@dozor/mailer/mailer';
+import { CLOUD_POLICY } from './checks/rules.ts';
+import { type PushConfig, PushConfigError, pushConfigFromEnv } from './notifier/push/index.ts';
+import { EMAIL_BODY_LIMIT, MAIL_TOTAL_TIMEOUT_MS } from './notifier/core/params.ts';
+import { LinkKeyError, publicOrigin, readLinkKeys, type StatusLinks } from './notifier/status/links.ts';
 import { type CloudLocation, isCloudLocation } from './schedule/slots.ts';
 
 export class ConfigError extends Error {
@@ -26,7 +75,73 @@ export interface WorkerConfig {
   readonly locations: readonly CloudLocation[];
   readonly scheduler: boolean;
   readonly prefetch: number;
+  /** null: WORKER_NOTIFIER=off, this process runs no relay and no delivery consumer. */
+  readonly notifier: NotifierConfig | null;
+  /**
+   * The janitor of this process (T-260). null: it runs none (WORKER_SCHEDULER=off). loadConfig always sets it; absent is null
+   * (configurations built before T-260).
+   */
+  readonly janitor?: JanitorConfig | null;
 }
+
+/** A day in milliseconds (the janitor's windows are whole days). */
+const DAY_MS = 86_400_000;
+
+/** INTERIM Q-120 (open): heartbeat_runs are kept 30 days, the window of the raw check results (Q-62), until the owner gives one. */
+export const HEARTBEAT_RUNS_DAYS_INTERIM_Q120 = 30;
+/** The janitor's own default (jobs/janitor janitor.ts): companies per tick. */
+export const JANITOR_COMPANIES_PER_TICK = 100;
+
+export interface JanitorConfig {
+  /** JANITOR_HEARTBEAT_RUNS_DAYS in milliseconds (JanitorParams.heartbeatRunsRetentionMs). */
+  readonly heartbeatRunsRetentionMs: number;
+  readonly companiesPerTick: number;
+}
+
+export interface EmailConfig {
+  /** Validated by the mailer (validateConfig): host, port, TLS, auth (password as a mailer Secret), sender, timeouts, limits. */
+  readonly mailer: MailerConfig;
+  readonly messageIdDomain: string;
+}
+
+export interface WebhookConfig {
+  readonly schemes: readonly ('https:' | 'http:')[];
+  /** The SSRF policy of the cloud checks (CLOUD_POLICY) with the ports and the extra deny list of this deployment. */
+  readonly policy: NetworkPolicySpec;
+  /** Decrypts the HMAC secrets of webhook channels (secret-value). Its JSON and inspect forms show ids only, never key material. */
+  readonly keyring: Keyring;
+}
+
+export interface NotifierConfig {
+  /** null: NOTIFIER_EMAIL=off, email deliveries wait for an instance that has the sender. */
+  readonly email: EmailConfig | null;
+  /** null: NOTIFIER_WEBHOOK=off, webhook deliveries wait for an instance that has the sender. */
+  readonly webhook: WebhookConfig | null;
+  /** Both providers null: this deployment has no push (worker.ts cancels push deliveries at once). PROVISIONAL Q-17/Q-24. */
+  readonly push: PushConfig;
+  /**
+   * The links of the status page mails (STATUS_LINK_KEYS, STATUS_PUBLIC_URL; PROVISIONAL Q-24). null: this instance sends no status
+   * page mail (also whenever NOTIFIER_EMAIL=off); those rows wait for an instance that does. loadConfig always sets it; absent is
+   * null (configurations built before T-271).
+   */
+  readonly statusLinks?: StatusLinks | null;
+}
+
+/**
+ * Bounds of one mail. The total is the ceiling of the notifier (MAIL_TOTAL_TIMEOUT_MS, well inside the take of a row); the phases are
+ * shares of it. Concurrent sends: twice the prefetch of the delivery consumer (8), so `busy` means a bug, not load.
+ */
+export const MAIL_TIMEOUTS = {
+  totalTimeoutMs: MAIL_TOTAL_TIMEOUT_MS,
+  connectTimeoutMs: 10_000,
+  greetingTimeoutMs: 15_000,
+  idleTimeoutMs: 30_000,
+  closeTimeoutMs: 5_000,
+} as const;
+export const MAIL_LIMITS = { maxConcurrentSends: 16, maxServerResponseBytes: 16_384, maxBodyBytes: EMAIL_BODY_LIMIT } as const;
+
+const MAX_LIST_LENGTH = 4_096;
+const MAX_LIST_ITEMS = 256;
 
 /** Hosts of this machine: the only ones reached without TLS. */
 const LOCAL_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '::1']);
@@ -83,16 +198,17 @@ function integer(name: string, value: string | undefined, fallback: number, min:
 }
 
 /**
- * Validates ENCRYPTION_KEY only: the keyring is not kept in the configuration, the check runner parses it itself (runner/index.ts
- * checkRunner, outside src/config.ts). Checking it here first gives the typed ConfigError before anything connects.
+ * Parses ENCRYPTION_KEY whenever it is set, so a malformed key gives the typed ConfigError before anything connects. The check runner
+ * parses it again itself (runner/index.ts checkRunner, outside src/config.ts); the configuration keeps the keyring only for the webhook
+ * sender. `requiredBy` names what needs it, null: nothing does.
  */
-function checkKeyring(value: string | undefined, required: boolean): void {
+function readKeyring(value: string | undefined, requiredBy: string | null): Keyring | null {
   if (value === undefined || value.trim() === '') {
-    if (required) throw new ConfigError('ENCRYPTION_KEY: missing (required with WORKER_LOCATIONS)');
-    return;
+    if (requiredBy !== null) throw new ConfigError(`ENCRYPTION_KEY: missing (required with ${requiredBy})`);
+    return null;
   }
   try {
-    parseKeyring(value);
+    return parseKeyring(value);
   } catch (error) {
     // KeyringError carries a code and the position of the entry, never a part of the key.
     if (error instanceof KeyringError) throw new ConfigError(`ENCRYPTION_KEY: ${error.code}${error.entry === null ? '' : ` in entry ${error.entry}`}`);
@@ -100,8 +216,192 @@ function checkKeyring(value: string | undefined, required: boolean): void {
   }
 }
 
+/** An on/off switch without a default: the deployment states it. */
+function requiredFlag(name: string, value: string | undefined, because: string | null): boolean {
+  if (value === undefined || value === '') {
+    throw new ConfigError(`${name}: not set (${because === null ? 'on or off, there is no default' : `required with ${because}`})`);
+  }
+  return flag(name, value, false);
+}
+
+function required(name: string, value: string | undefined, because: string): string {
+  if (value === undefined || value.trim() === '') throw new ConfigError(`${name}: not set (required with ${because})`);
+  return value.trim();
+}
+
+/** A comma separated list: trimmed, bounded in length and items, no empty item. */
+function list(name: string, value: string): string[] {
+  if (value.length > MAX_LIST_LENGTH) throw new ConfigError(`${name}: longer than ${MAX_LIST_LENGTH} characters`);
+  const items = value.split(',').map((item) => item.trim());
+  if (items.length > MAX_LIST_ITEMS) throw new ConfigError(`${name}: more than ${MAX_LIST_ITEMS} items`);
+  if (items.some((item) => item === '')) throw new ConfigError(`${name}: empty item`);
+  return items;
+}
+
+const LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+
+/** A host name of at least two labels, at most 120 characters (the EmailSender bound of a Message-ID domain). */
+function domainName(name: string, value: string): string {
+  const labels = value.split('.');
+  if (value.length > 120 || labels.length < 2 || !labels.every((label) => LABEL.test(label)) || /^\d+$/.test(labels.at(-1) ?? '')) {
+    throw new ConfigError(`${name}: must be a host name such as notify.example.com`);
+  }
+  return value.toLowerCase();
+}
+
+const TLS_MODES: readonly TlsMode[] = ['tls', 'starttls', 'plain-loopback'];
+const isTlsMode = (value: string): value is TlsMode => TLS_MODES.some((mode) => mode === value);
+
+/** The variable a field of the mailer's validateConfig comes from; the mailer names fields, never values. */
+const SMTP_FIELDS: Readonly<Record<string, string>> = {
+  host: 'SMTP_HOST',
+  port: 'SMTP_PORT',
+  tlsMode: 'SMTP_TLS',
+  'auth.user': 'SMTP_USER',
+  'auth.password': 'SMTP_PASSWORD',
+  from: 'SMTP_FROM',
+  clientName: 'SMTP_CLIENT_NAME',
+};
+
+function email(env: Readonly<Record<string, string | undefined>>): EmailConfig {
+  const because = 'NOTIFIER_EMAIL=on';
+  const messageIdDomain = domainName('NOTIFIER_MESSAGE_ID_DOMAIN', required('NOTIFIER_MESSAGE_ID_DOMAIN', env['NOTIFIER_MESSAGE_ID_DOMAIN'], because));
+  const host = required('SMTP_HOST', env['SMTP_HOST'], because);
+  const portText = required('SMTP_PORT', env['SMTP_PORT'], because);
+  const port = integer('SMTP_PORT', portText, 0, 1, 65_535);
+  const mode = required('SMTP_TLS', env['SMTP_TLS'], because);
+  if (!isTlsMode(mode)) throw new ConfigError(`SMTP_TLS: must be one of ${TLS_MODES.join(', ')}`);
+  const user = env['SMTP_USER'] ?? '';
+  const password = env['SMTP_PASSWORD'] ?? '';
+  if ((user === '') !== (password === '')) throw new ConfigError('SMTP_USER: SMTP_USER and SMTP_PASSWORD are set together or not at all');
+  const clientName = env['SMTP_CLIENT_NAME'] === undefined || env['SMTP_CLIENT_NAME'] === '' ? messageIdDomain : env['SMTP_CLIENT_NAME'];
+  const input = {
+    host,
+    port,
+    tlsMode: mode,
+    ...(user === '' ? {} : { auth: { user, password: secret(password) } }),
+    from: required('SMTP_FROM', env['SMTP_FROM'], because),
+    clientName,
+    timeouts: MAIL_TIMEOUTS,
+    limits: MAIL_LIMITS,
+  };
+  let mailer: MailerConfig;
+  try {
+    mailer = validateConfig(input);
+  } catch (error) {
+    // MailerError names the field only (never its value): the password is never part of the message.
+    const field = error instanceof MailerError ? error.field : undefined;
+    throw new ConfigError(`${(field === undefined ? undefined : SMTP_FIELDS[field]) ?? 'SMTP'}: invalid`);
+  }
+  return { mailer, messageIdDomain };
+}
+
+function schemes(value: string | undefined): readonly ('https:' | 'http:')[] {
+  if (value === undefined || value.trim() === '') return ['https:'];
+  const result: ('https:' | 'http:')[] = [];
+  for (const item of list('NOTIFIER_WEBHOOK_SCHEMES', value)) {
+    if (item !== 'https' && item !== 'http') throw new ConfigError('NOTIFIER_WEBHOOK_SCHEMES: allowed are https and http');
+    if (!result.includes(`${item}:`)) result.push(`${item}:`);
+  }
+  // http may be added where the owner allows it (the worker warns at every start), never instead of https
+  if (!result.includes('https:')) throw new ConfigError('NOTIFIER_WEBHOOK_SCHEMES: must include https');
+  return result;
+}
+
+function port(text: string): number {
+  const value = /^\d{1,5}$/.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isInteger(value) || value < 1 || value > 65_535) throw new ConfigError('NOTIFIER_WEBHOOK_PORTS: ports are 1..65535');
+  return value;
+}
+
+function ports(value: string | undefined): NetworkPolicySpec['ports'] {
+  if (value === undefined || value.trim() === '') return CLOUD_POLICY.ports;
+  if (value.trim() === 'any') return 'any';
+  return list('NOTIFIER_WEBHOOK_PORTS', value).map((item): PortRule => {
+    const range = /^(\d+)-(\d+)$/.exec(item);
+    if (range === null) return port(item);
+    const from = port(range[1] ?? '');
+    const to = port(range[2] ?? '');
+    if (from > to) throw new ConfigError('NOTIFIER_WEBHOOK_PORTS: a range goes from the lower port to the higher one');
+    return [from, to];
+  });
+}
+
+function denyCidrs(value: string | undefined): string[] {
+  const extra = value === undefined || value.trim() === '' ? [] : list('NOTIFIER_WEBHOOK_DENY_CIDRS', value);
+  if (extra.some((cidr) => parseCidr(cidr) === null)) throw new ConfigError('NOTIFIER_WEBHOOK_DENY_CIDRS: not a CIDR (address/prefix)');
+  return [...new Set([...CLOUD_POLICY.denyCidrs, ...extra])];
+}
+
+function webhook(env: Readonly<Record<string, string | undefined>>, keyring: Keyring): WebhookConfig {
+  const policy: NetworkPolicySpec = {
+    addresses: CLOUD_POLICY.addresses,
+    denyCidrs: denyCidrs(env['NOTIFIER_WEBHOOK_DENY_CIDRS']),
+    ports: ports(env['NOTIFIER_WEBHOOK_PORTS']),
+  };
+  // A second line behind the checks above: the policy of the checkers parses each part again. Each part on its own, so the error
+  // names the variable it comes from.
+  for (const [name, spec] of [
+    ['NOTIFIER_WEBHOOK_DENY_CIDRS', { ...policy, ports: 'any' }],
+    ['NOTIFIER_WEBHOOK_PORTS', { ...policy, denyCidrs: [] }],
+  ] as const) {
+    try {
+      createNetworkPolicy(spec);
+    } catch {
+      throw new ConfigError(`${name}: the network policy refuses this value`);
+    }
+  }
+  return { schemes: schemes(env['NOTIFIER_WEBHOOK_SCHEMES']), policy, keyring };
+}
+
+/** Both or neither (see the header). Read only with NOTIFIER_EMAIL=on: the status page mail is a mail. */
+function statusLinks(env: Readonly<Record<string, string | undefined>>): StatusLinks | null {
+  const rawKeys = env['STATUS_LINK_KEYS'] ?? '';
+  const rawUrl = env['STATUS_PUBLIC_URL'] ?? '';
+  if (rawKeys.trim() === '' && rawUrl.trim() === '') return null;
+  if (rawKeys.trim() === '') throw new ConfigError('STATUS_LINK_KEYS: not set (set together with STATUS_PUBLIC_URL, or neither)');
+  if (rawUrl.trim() === '') throw new ConfigError('STATUS_PUBLIC_URL: not set (set together with STATUS_LINK_KEYS, or neither)');
+  let keys: Buffer[] | null;
+  try {
+    keys = readLinkKeys(rawKeys);
+  } catch (error) {
+    // LinkKeyError names the variable and the rule, never a value.
+    if (error instanceof LinkKeyError) throw new ConfigError(error.message);
+    throw new ConfigError('STATUS_LINK_KEYS: invalid');
+  }
+  if (keys === null) throw new ConfigError('STATUS_LINK_KEYS: invalid');
+  const publicUrl = publicOrigin(rawUrl);
+  if (publicUrl === null) throw new ConfigError('STATUS_PUBLIC_URL: must be an https URL (http only on a loopback host)');
+  return { keys, publicUrl };
+}
+
+/** PushConfigError names the variable and never the value: its message is kept as it is. */
+function push(env: Readonly<Record<string, string | undefined>>): PushConfig {
+  try {
+    return pushConfigFromEnv(env);
+  } catch (error) {
+    if (error instanceof PushConfigError) throw new ConfigError(error.message);
+    throw new ConfigError('APNS_*/FCM_SERVICE_ACCOUNT: invalid');
+  }
+}
+
+function janitor(env: Readonly<Record<string, string | undefined>>): JanitorConfig {
+  const days = integer('JANITOR_HEARTBEAT_RUNS_DAYS', env['JANITOR_HEARTBEAT_RUNS_DAYS'], HEARTBEAT_RUNS_DAYS_INTERIM_Q120, 1, 3650);
+  return {
+    heartbeatRunsRetentionMs: days * DAY_MS,
+    companiesPerTick: integer('JANITOR_COMPANIES_PER_TICK', env['JANITOR_COMPANIES_PER_TICK'], JANITOR_COMPANIES_PER_TICK, 1, 10_000),
+  };
+}
+
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): WorkerConfig {
   const runs = locations(env['WORKER_LOCATIONS']);
+  // No default: a worker that silently delivers nothing must not be possible (DECISIONS, T-221).
+  const notifierOn = requiredFlag('WORKER_NOTIFIER', env['WORKER_NOTIFIER'], null);
+  const emailOn = notifierOn && requiredFlag('NOTIFIER_EMAIL', env['NOTIFIER_EMAIL'], 'WORKER_NOTIFIER=on');
+  const webhookOn = notifierOn && requiredFlag('NOTIFIER_WEBHOOK', env['NOTIFIER_WEBHOOK'], 'WORKER_NOTIFIER=on');
+  const needsKey = [runs.length > 0 ? 'WORKER_LOCATIONS' : null, webhookOn ? 'NOTIFIER_WEBHOOK=on' : null].filter((name) => name !== null);
+  const scheduler = flag('WORKER_SCHEDULER', env['WORKER_SCHEDULER'], true);
+  const cleaning = janitor(env);
   const config: WorkerConfig = {
     appDatabase: database('DATABASE_URL', env['DATABASE_URL'], 'dozor-worker'),
     systemDatabase: database('DATABASE_SYSTEM_URL', env['DATABASE_SYSTEM_URL'], 'dozor-scheduler'),
@@ -109,9 +409,21 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
     amqpUrl: brokerUrl('AMQP_URL', env['AMQP_URL'], ['amqp:', 'amqps:']),
     redisUrl: brokerUrl('REDIS_URL', env['REDIS_URL'], ['redis:', 'rediss:']),
     locations: runs,
-    scheduler: flag('WORKER_SCHEDULER', env['WORKER_SCHEDULER'], true),
+    scheduler,
     prefetch: integer('WORKER_PREFETCH', env['WORKER_PREFETCH'], 16, 1, 256),
+    notifier: null,
+    janitor: scheduler ? cleaning : null,
   };
-  checkKeyring(env['ENCRYPTION_KEY'], runs.length > 0);
-  return config;
+  const keyring = readKeyring(env['ENCRYPTION_KEY'], needsKey.length === 0 ? null : needsKey.join(' or '));
+  if (!notifierOn) return config;
+  return {
+    ...config,
+    notifier: {
+      email: emailOn ? email(env) : null,
+      // readKeyring refused a missing key above when the webhook sender is on
+      webhook: webhookOn && keyring !== null ? webhook(env, keyring) : null,
+      push: push(env),
+      statusLinks: emailOn ? statusLinks(env) : null,
+    },
+  };
 }

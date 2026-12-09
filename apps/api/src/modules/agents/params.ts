@@ -1,6 +1,7 @@
 // Parameters of the agent gateway. Values marked OPEN are product questions without an answer: they are INTERIM, kept in this one
 // place (as apps/worker/src/incidents/params.ts does for the engine), and named in the report of T-070. Changing one is a product
 // decision, not a refactor.
+import { INTERIM_AGENT_PARAMS as SHARED } from '@dozor/core/agents';
 import type { AckOnResolve, SuppressWhen, Severity } from '@dozor/core/incidents';
 import { AGENT_LOST_AFTER_S } from '@dozor/contracts/agent-protocol';
 
@@ -30,10 +31,10 @@ export interface AgentParams {
 }
 
 export const INTERIM_AGENT_PARAMS: AgentParams = Object.freeze({
-  offlineSeverity: 'warning' as const,
-  suppressWhen: 'all_services' as const,
-  recoveryForMaintenance: false,
-  ackOnResolve: 'leave_null' as const,
+  offlineSeverity: SHARED.severity,
+  suppressWhen: SHARED.suppressWhen,
+  recoveryForMaintenance: SHARED.recoveryForMaintenance,
+  ackOnResolve: SHARED.ackOnResolve,
   secretDelivery: 'off' as const,
   lostAfterMs: AGENT_LOST_AFTER_S * 1000,
   maxSkewMs: 10 * 60_000,

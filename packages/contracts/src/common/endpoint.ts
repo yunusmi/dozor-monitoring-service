@@ -37,7 +37,7 @@ export function userOrToken(...scopes: readonly ApiTokenScope[]): readonly AuthM
 export type MinRole = Role | 'user';
 
 export type SuccessStatus = 200 | 201 | 202 | 204;
-export type ResponseContentType = 'application/json' | 'text/csv' | 'image/svg+xml' | 'application/zip';
+export type ResponseContentType = 'application/json' | 'text/csv' | 'image/svg+xml' | 'application/zip' | 'application/rss+xml';
 
 /** One possible success response. `schema` is null when there is no content (204). */
 export interface ResponseSpec {

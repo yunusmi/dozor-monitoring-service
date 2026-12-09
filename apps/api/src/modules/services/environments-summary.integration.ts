@@ -116,6 +116,8 @@ beforeAll(async () => {
   b = await createCompany(db, owner);
   await addMember(db, a, viewer, 'viewer');
   await addMember(db, a, limited, 'viewer', [a.envId]);
+  // example.com is confirmed: a restore that brings checks back to its hosts is not under the limits of unconfirmed domains (Q-06, T-213).
+  await db.tenant(a.orgId, ({ models, transaction, orgId }) => models.DomainVerification.create({ orgId, domain: 'example.com', method: 'dns', challenge: 'c'.repeat(43), verifiedAt: new Date() }, { transaction }));
   app = await createApi({
     database: db,
     keyring: parseKeyring(KEY),

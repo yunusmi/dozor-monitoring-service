@@ -82,9 +82,43 @@ describe('decideDeploy', () => {
     expect(decideDeploy(asMember('engineer', [DEV, PROD]), target(DEV, [PROD]), NOW)).toBe('service_not_in_env');
   });
 
-  it('an environment of another company is denied by core', () => {
+  it('an environment of another company is answered like a missing one (T-238), never allowed', () => {
     const foreign = '0190a5b0-0000-7000-8000-0000000000f9';
-    expect(decideDeploy(asMember('owner', null), { envId: foreign, serviceEnvIds: [foreign], companyEnvIds: COMPANY }, NOW)).toBe('denied');
+    expect(decideDeploy(asMember('owner', null), { envId: foreign, serviceEnvIds: [foreign], companyEnvIds: COMPANY }, NOW)).toBe('env_not_found');
+    expect(decideDeploy(asMember('owner', null), { envId: foreign, serviceEnvIds: [foreign, PROD], companyEnvIds: COMPANY }, NOW)).toBe('env_not_found');
+  });
+
+  describe('archived environments (Q-65, T-238): companyEnvIds are the live ones', () => {
+    // PROD is archived: the module reads the live environments only, so it is not in companyEnvIds, yet still a row of the service.
+    const live = [STAGE, DEV];
+    const archivedTarget = (envId: string, serviceEnvIds: readonly string[]) => ({ envId, serviceEnvIds, companyEnvIds: live });
+
+    it('a deploy into an archived environment is answered like a missing one, to a caller of every environment too', () => {
+      expect(decideDeploy(asMember('owner', null), archivedTarget(PROD, [PROD, STAGE]), NOW)).toBe('env_not_found');
+      expect(decideDeploy(asMember('engineer', null), archivedTarget(PROD, [PROD, STAGE]), NOW)).toBe('env_not_found');
+      expect(refusal('env_not_found')).toMatchObject({ code: 'not_found', field: 'body.env', status: 404 });
+    });
+
+    it('a limited caller whose scope names the archived environment learns nothing about it', () => {
+      expect(decideDeploy(asMember('engineer', [PROD, STAGE]), archivedTarget(PROD, [PROD, STAGE]), NOW)).toBe('env_out_of_scope');
+      const caller = deployCaller(token(['deploys:write']), null, access(['deploys:write'], [PROD, STAGE]));
+      expect(decideDeploy(caller, archivedTarget(PROD, [PROD, STAGE]), NOW)).toBe('env_out_of_scope');
+    });
+
+    it('a member limited to the archived environment only does not see the service at all', () => {
+      expect(decideDeploy(asMember('engineer', [PROD]), archivedTarget(PROD, [PROD, STAGE]), NOW)).toBe('service_not_visible');
+      expect(decideDeploy(asMember('engineer', [PROD]), archivedTarget(STAGE, [PROD, STAGE]), NOW)).toBe('service_not_visible');
+    });
+
+    it('an archived environment of the service neither blocks a deploy into a live one nor counts as a place of the service', () => {
+      // Without the filter core would see an environment outside the company in the service and deny.
+      expect(decideDeploy(asMember('engineer', null), archivedTarget(STAGE, [PROD, STAGE]), NOW)).toBe('allowed');
+      expect(decideDeploy(asMember('engineer', [STAGE]), archivedTarget(STAGE, [PROD, STAGE]), NOW)).toBe('allowed');
+      const caller = deployCaller(token(['deploys:write']), null, access(['deploys:write'], [STAGE]));
+      expect(decideDeploy(caller, archivedTarget(STAGE, [PROD, STAGE]), NOW)).toBe('allowed');
+      // A service only in the archived environment is in no live one: nothing to deploy to.
+      expect(decideDeploy(asMember('admin', null), archivedTarget(STAGE, [PROD]), NOW)).toBe('service_not_in_env');
+    });
   });
 
   it('a token is decided by tokenCanChange of core (deploys.mark, create-only)', () => {

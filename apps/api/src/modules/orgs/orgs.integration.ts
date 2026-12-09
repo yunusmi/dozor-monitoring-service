@@ -315,6 +315,28 @@ describe('members', () => {
     expect(await roleOf(t.company, t.owner.userId)).toBe('owner');
   });
 
+  it('T-238: a scope that adds an archived environment is 400 validation_failed on body.env_scope (member PATCH and invite), not the 409 of the trigger', async () => {
+    const t = await team();
+    const path = (p: Person) => `${t.org}/members/${p.userId}`;
+    // Before the archive the engineer gets staging next to production.
+    const before = await call(path(t.engineer), t.admin, { method: 'PATCH', body: { env_scope: [t.company.envId, t.staging] } });
+    expect(before.status, JSON.stringify(before.body)).toBe(200);
+    await db.tenant(t.company.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt: new Date() }, { where: { id: t.staging }, transaction }));
+    const refused = { code: 'validation_failed', field: 'body.env_scope' };
+    expect(errorOf(await call(path(t.viewer), t.admin, { method: 'PATCH', body: { env_scope: [t.staging] } }))).toEqual(refused);
+    expect(errorOf(await call(path(t.viewer), t.admin, { method: 'PATCH', body: { env_scope: [t.company.envId, t.staging] } }))).toEqual(refused);
+    expect(errorOf(await call(`${t.org}/invites`, t.admin, { method: 'POST', body: { email: `${randomUUID().slice(0, 8)}@example.invalid`, role: 'viewer', env_scope: [t.staging] }, key: randomUUID() }))).toEqual(refused);
+    expect(errorOf(await call(`${t.org}/invites`, t.admin, { method: 'POST', body: { email: `${randomUUID().slice(0, 8)}@example.invalid`, role: 'viewer', env_scope: [t.company.envId, t.staging] }, key: randomUUID() }))).toEqual(refused);
+    // Nothing was written: the viewer is still of every environment.
+    const viewer = await db.tenant(t.company.orgId, ({ models, transaction }) => models.Membership.findOne({ where: { userId: t.viewer.userId }, transaction }));
+    expect(viewer?.scopeKind).toBe('all');
+    // An archived environment the member already has may stay (a restore brings it back, as the database trigger allows).
+    const kept = await call(path(t.engineer), t.admin, { method: 'PATCH', body: { role: 'viewer', env_scope: [t.company.envId, t.staging] } });
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+    // A live environment is still accepted.
+    expect((await call(path(t.viewer), t.admin, { method: 'PATCH', body: { env_scope: [t.company.envId] } })).status).toBe(200);
+  });
+
   it('remove: admin removes others, not owners, not themselves; tokens and invites of the removed lose their sender', async () => {
     const t = await team();
     expect((await call(`${t.org}/invites`, t.engineer, { method: 'POST', body: { email: 'x@example.invalid', role: 'viewer' }, key: randomUUID() })).status).toBe(403);
@@ -642,7 +664,7 @@ describe('invites', () => {
     }
   });
 
-  it('an app gets tokens in the body; an address with an account must sign in (409); missing fields are named', async () => {
+  it('an app gets tokens in the body; a confirmed address must sign in (409, before the password check); missing fields are named', async () => {
     const t = await team();
     const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
     const token = tokenOf(created.id).token.expose();
@@ -650,8 +672,15 @@ describe('invites', () => {
     const answer = await acceptCall(token, { body: { name: 'App', password: PASSWORD }, client: 'ios/1.0' });
     expect(answer.status).toBe(200);
     expect(answer.body).toMatchObject({ tokens: { access_token: expect.stringMatching(/^dz_at_/) as unknown } });
-    const existing = Invite.parse((await invite(t, t.admin, { email: (await createPerson(db)).email, role: 'viewer' })).body);
-    expect((await acceptCall(tokenOf(existing.id).token.expose(), { body: { name: 'X', password: PASSWORD } })).body).toMatchObject({ error: { code: 'conflict' } });
+    // An unconfirmed account is taken over (T-254, accept.integration.ts); a confirmed one is not.
+    const person = await createPerson(db);
+    await db.user(person.userId, ({ models, transaction }) => models.User.update({ emailVerifiedAt: new Date() }, { where: { id: person.userId }, transaction }));
+    const existing = Invite.parse((await invite(t, t.admin, { email: person.email, role: 'viewer' })).body);
+    const existingToken = tokenOf(existing.id).token.expose();
+    expect((await acceptCall(existingToken, { body: { name: 'X', password: PASSWORD } })).body).toMatchObject({ error: { code: 'conflict' } });
+    // The address is checked before the password: a weak one (long enough for the contract) still answers 409.
+    expect((await acceptCall(existingToken, { body: { name: 'X', password: 'password1234' } })).body).toMatchObject({ error: { code: 'conflict' } });
+    expect(await roleOf(t.company, person.userId)).toBeNull();
   });
 
   it('signed in as the invited address (cookie or app token): joins that account; another address is refused and nothing changes', async () => {

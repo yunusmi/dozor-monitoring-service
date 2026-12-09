@@ -173,3 +173,28 @@ Each item: task it came from, where, what. Strike through when done.
 - `features/oncall/OnCallPage.tsx:258` the policies link uses raw `dz-btn dz-btn-ghost` classes instead of Button (same as `NotificationsPage.tsx:505`); the current "Расписания" tab is a plain span with no tab roles.
 - The first T-344 r1 entry (search text names an environment and a status filter) no longer applies: search stopped using the shared text.
 - `features/states/ListEmpty.tsx:17` the `search` empty-state kind and its `emptySearch*` texts and states.test row are unused since T-344 (outside its owns): drop them. A `parent` field in the feature contract would replace the shell's SECTION_OF table.
+
+## T-277 round 1
+- `domains/probe.ts:57` 401/403/3xx/400 count as proof gone (consistent with the API revoke; a WAF challenge or a new apex->www redirect starts the streak).
+- `domains/sweep.ts:275` the probe error is logged whole while the probe header promises no error text (names and codes only, harmless).
+- `domains/decide.ts:43` the streak start (worker clock) is compared with verified_at (API clock); a worker clock ahead can keep an old streak across a re-confirmation.
+- The proof constants and probe are copied from api domains/{challenge,verifier}.ts; a change on one side must follow on the other.
+- `apps/api/src/modules/agents/store.ts` AgentStore does not pass a logger to markOffline, so `incident.open_refused` (T-238 m8) is not logged in production yet (one-line change outside T-238's owns).
+
+## T-238 round 2
+- `agents/agents.integration.ts:~469-476` and `worker agents/sweep.integration.ts:344`: the lock-wait watcher counts any waiting `dozor-api-it` session, so another waiting session can end the loop early (flaky, low probability); narrow it by query text.
+- `worker.ts` ScopeJanitorTimer catch and `janitor/scopes.ts:198`: once aborted, a genuine failure at the same moment is swallowed too (retried next run).
+
+## T-282 round 1
+- `auth/security.integration.ts` 12-racer test asserts wall time under 10 s (may flake on slow runners).
+- `auth/README.md:46-49` does not say the reuse rule is enforced in one transaction.
+
+## T-254 round 1
+- `orgs/accept.controller.ts` lock order users -> credentials -> reset/email-code rows vs reset (reset row -> credentials -> users) and verify-email (code -> users): a simultaneous takeover and reset by the mailbox owner can end in 40P01 -> 409 try again (benign; note in the header comment).
+- No mail to the mailbox after a takeover (reset sends password_changed); a forwarded invite letter silently replaces an unconfirmed sign-up (recoverable by reset). Product call.
+- T-213 r1: the refusal from DELETE /domains and restore carries field body.interval_s and names no blocking check (additive follow-up: blocking check id in details); no integration test for limit_reached on PUT envs or for copy not re-judging an already-unconfirmed host; the shared createSslChecks refactor (MAX_CHECKS_PER_SERVICE out of checks.controller.ts) not done.
+
+## T-277 round 2
+- Scheduler-on worker integration tests (`integration/worker.integration.ts`, `notifier-wiring.integration.ts`, ...) would start the real re-verification sweep if they ran past its 60 s first tick: real DNS/HTTP looks at leftover verified rows and releases of page claims other tests set without domain rows. Pass `domainProofProbe` (always unreachable) and a long `domainReverifyTickMs` from the integration env helper.
+- `worker domains/decide.ts` COVERAGE copies the API's DOMAIN_RULES.coverage placeholder; since the sweep releases uncovered page claims, a drift would flip claims every pass (cross-reference comment in api `domains/name.ts`).
+- `apps/worker/README.md` says looks time out after 5 s; a file look can take about 2 x 5 s (HTTP plus the host-gone DNS look).

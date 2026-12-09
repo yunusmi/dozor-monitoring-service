@@ -120,9 +120,13 @@ function readOrgRef(value: unknown): string {
 /** Rows of the rights of the caller are read with a share lock for a change, so they cannot be taken while it runs. */
 const lockOf = (endpoint: Endpoint): RowLock => (endpoint.method === 'GET' ? 'none' : 'share');
 
-/** The existing environments of the company of the scope, in its transaction. */
-async function companyEnvIdsOf(tenant: TenantScope<ApiModels>): Promise<readonly string[]> {
-  const rows = await tenant.models.Environment.findAll({ attributes: ['id'], transaction: tenant.transaction });
+/**
+ * The existing environments of the company of the scope that are not archived, in its transaction. An archived environment grants
+ * nothing (Q-65, T-177): it is left out in SQL, so a member whose scope names only archived environments is refused like one whose
+ * environments are all gone, never widened.
+ */
+export async function companyEnvIdsOf(tenant: Pick<TenantScope<ApiModels>, 'models' | 'transaction'>): Promise<readonly string[]> {
+  const rows = await tenant.models.Environment.findAll({ attributes: ['id'], where: { archivedAt: null }, transaction: tenant.transaction });
   return rows.map((row) => row.id);
 }
 
@@ -468,7 +472,7 @@ export class RequestPipeline implements NestInterceptor {
     }
     if (action !== null) {
       if (member !== null) {
-        // A limited member on a viewing route needs one of its environments to still exist: core decides with the real ones.
+        // A limited member on a viewing route needs one of its environments to still exist and not be archived: core decides with the live ones.
         const companyEnvIds = tenant !== null && needsCompanyEnvs(member, action) ? await companyEnvIdsOf(tenant) : undefined;
         checkMember(member, action, companyEnvIds);
       } else if (principal.kind === 'token') {

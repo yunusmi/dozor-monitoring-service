@@ -5,7 +5,7 @@
 | `GET /api/v1/domains` | `view` | the domains of the company, confirmed or not, with the instructions |
 | `POST /api/v1/domains {domain, method: dns\|file}` | `org.settings` (open) | a challenge for a TXT record `_dozor-verification.<domain>` or a file `https://<domain>/.well-known/dozor-verification.txt`, both `dozor-verification=<challenge>` |
 | `POST /api/v1/domains/{id}/verify` | `org.settings` | looks now: `verified`, `not_found`, `unreachable`; 429 with Retry-After within the cooldown |
-| `DELETE /api/v1/domains/{id}` | `org.settings` | forgets the domain |
+| `DELETE /api/v1/domains/{id}` | `org.settings` | forgets the domain; a confirmed one only when the checks it covered pass the limits of unconfirmed domains (T-213) |
 
 All are audited (`objectType: domain`, without the challenge). At most 100 domains per company; a domain once per company (two
 companies may confirm the same one, each with its own challenge).
@@ -29,6 +29,11 @@ companies may confirm the same one, each with its own challenge).
 - Limits (`limits.ts`): for the checks module (T-166): `enforceUnverifiedDomainLimits(tenant, {host, intervalSeconds,
   existingUnverifiedChecks})` in the transaction of a cloud check change; the count of the other unconfirmed checks is the caller's
   (`isHostVerified`).
+- Deleting a confirmed domain (T-213): the company row NO KEY UPDATE first (as a save of a check takes it), then the domain row; after
+  the row is gone every cloud check of the company that now reaches a host no confirmed domain covers is judged as a saved check is
+  (`services/reach.ts`): `domain_not_verified` (an interval under the limit) or `limit_reached` keeps the domain (Q-06 open: refused,
+  never paused). More checks than `COUNT_SCAN_LIMIT` (`domainsModule(..., scanLimit)`): refused, fail closed. A domain never confirmed
+  is deleted without a judgement. A confirmed domain revoked by a look (proof gone) is not judged: that is not a request to refuse.
 
 Open questions as parameters (one place each): Q-06 limits `UNVERIFIED_DOMAIN_LIMITS` (300 s, 20); Q-67 and coverage `DOMAIN_RULES`
 (no IDN; DNS covers subdomains, a file only its host); `VERIFY_POLICY` (cooldown 30 s, a proof that is gone revokes, 2 at once, 1 per company, 10 per minute per company);

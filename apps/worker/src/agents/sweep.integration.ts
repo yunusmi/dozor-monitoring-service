@@ -3,9 +3,11 @@
 // sweeps) open the incidents once; a fresh or never seen agent is left alone; an agent removed between selection and judgement is skipped.
 // last_seen_at is set relative to the database clock (the sweep's clock), so the cases do not depend on the clock of the test process.
 import { randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { type TenantOptions, type TenantScope, uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { type App, appDatabase, type Company, createCompany, type System, systemDatabase } from '../integration/support.ts';
+import { type App, appDatabase, type Company, createCompany, DATABASE, type System, systemDatabase } from '../integration/support.ts';
 import { silentLogger } from '../logger.ts';
 import { agentLocation, FIRST_KEY } from './offline.ts';
 import { AgentOfflineSweep } from './sweep.ts';
@@ -321,5 +323,91 @@ describe('AgentOfflineSweep', () => {
       expect(await agentStatus(c, agentId)).toBe('offline');
       expect(await incidentsOf(c)).toHaveLength(2);
     }
+  });
+});
+
+interface PgClient {
+  connect(): Promise<void>;
+  query(sql: string): Promise<{ rows: { n: number }[] }>;
+  end(): Promise<void>;
+}
+
+/** Waits until a statement of the worker's app pool waits for a lock (the judgement waits for the company row). */
+async function waitForLockWait(): Promise<void> {
+  const load = createRequire(join(import.meta.dirname, '..', '..', '..', '..', 'packages', 'database', 'package.json'));
+  const { Client } = load('pg') as { Client: new (options: { connectionString: string }) => PgClient };
+  const client = new Client({ connectionString: `postgresql://dozor_app:dev-only-app@127.0.0.1:54329/${DATABASE}` });
+  await client.connect();
+  try {
+    const until = Date.now() + 15_000;
+    for (;;) {
+      const { rows } = await client.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND application_name = 'worker-it' AND datname = current_database()");
+      if ((rows[0]?.n ?? 0) > 0) return;
+      if (Date.now() > until) throw new Error('the judgement never waited for the company row');
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  } finally {
+    await client.end();
+  }
+}
+
+describe('archived environments (Q-65, T-238)', () => {
+  const archive = (c: Company, envId: string) =>
+    app.tenant(c.orgId, async ({ query }) => query('UPDATE environments SET archived_at = now() WHERE org_id = $1 AND id = $2', [c.orgId, envId]));
+
+  it('an archived environment of the agent gets no offline incident; the live one does, and the agent goes offline', async () => {
+    const { c, agentId } = await companyWithAgent(100);
+    await archive(c, c.disabledEnvId);
+    expect(await sweep().tick()).toEqual({ selected: 1, offline: 1, opened: 1, skipped: 0, failed: 0 });
+    expect(await agentStatus(c, agentId)).toBe('offline');
+    expect((await incidentsOf(c)).map((i) => i['env_id'])).toEqual([c.envId]);
+    expect(await countOf(c, "SELECT count(*)::int AS n FROM outbox WHERE org_id = $1 AND kind = 'notify'")).toBe(1);
+  });
+
+  it('an agent of archived environments only goes offline with no incident, no event and no page', async () => {
+    const { c, agentId } = await companyWithAgent(100);
+    await archive(c, c.disabledEnvId);
+    await archive(c, c.envId);
+    expect(await sweep().tick()).toEqual({ selected: 1, offline: 1, opened: 0, skipped: 0, failed: 0 });
+    expect(await agentStatus(c, agentId)).toBe('offline');
+    expect(await incidentsOf(c)).toEqual([]);
+    expect(await countOf(c, 'SELECT count(*)::int AS n FROM incident_events WHERE org_id = $1')).toBe(0);
+    expect(await countOf(c, "SELECT count(*)::int AS n FROM outbox WHERE org_id = $1 AND kind = 'notify'")).toBe(0);
+  });
+
+  it('a judgement that waited for the company row of an archive opens nothing in the environment archived meanwhile', async () => {
+    const { c, agentId } = await companyWithAgent(100);
+    const refused: string[] = [];
+    const s = new AgentOfflineSweep({ app, system, logger: { ...silentLogger, info: (event, fields) => event === 'incident.open_refused' && refused.push(String(fields?.['envId'])) } });
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let held = (): void => undefined;
+    const holding = new Promise<void>((resolve) => {
+      held = resolve;
+    });
+    // The archive as the API does it: the company row first, then the environment; not committed until released.
+    const side = app.tenant(c.orgId, async ({ query }) => {
+      await query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [c.orgId]);
+      await query('UPDATE environments SET archived_at = now() WHERE org_id = $1 AND id = $2', [c.orgId, c.envId]);
+      held();
+      await released;
+    });
+    await holding;
+    const judged = s.judge({ orgId: c.orgId, id: agentId });
+    try {
+      // The judgement read both environments as live and now waits for the company row (the first opening).
+      await waitForLockWait();
+    } finally {
+      release();
+      await side;
+    }
+    expect(await judged).toMatchObject({ status: 'offline', opened: 1 });
+    expect(refused).toEqual([c.envId]);
+    expect((await incidentsOf(c)).map((i) => i['env_id'])).toEqual([c.disabledEnvId]);
+    // opened + notified of the one incident only
+    expect(await countOf(c, 'SELECT count(*)::int AS n FROM incident_events WHERE org_id = $1')).toBe(2);
+    expect(await countOf(c, "SELECT count(*)::int AS n FROM outbox WHERE org_id = $1 AND kind = 'notify'")).toBe(1);
   });
 });

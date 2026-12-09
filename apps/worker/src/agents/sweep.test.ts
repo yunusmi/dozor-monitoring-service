@@ -1,7 +1,7 @@
 import { MAX_RESULTS_PER_INSERT } from '@dozor/database/models/ops';
 import { describe, expect, it } from 'vitest';
 import { type AgentCheckRow, noDataResults } from './offline.ts';
-import { writeResults } from './sweep.ts';
+import { LIVE_ENVS_SQL, liveEnvIds, writeResults } from './sweep.ts';
 
 const AGENT = '01900000-0000-7000-8000-00000000000a';
 const ORG = '01900000-0000-7000-8000-0000000000aa';
@@ -43,5 +43,30 @@ describe('writeResults', () => {
     const none = recorder();
     expect(await writeResults(none.query, ORG, [])).toBe(0);
     expect(none.rows).toEqual([]);
+  });
+});
+
+describe('liveEnvIds (T-238)', () => {
+  const E1 = '01900000-0000-7000-8000-0000000000e1';
+  const E2 = '01900000-0000-7000-8000-0000000000e2';
+  const E3 = '01900000-0000-7000-8000-0000000000e3';
+
+  it('keeps the ids the database returns as live, in the order of the agent, and asks for nothing without ids', async () => {
+    const asked: unknown[][] = [];
+    const query = (sql: string, values: readonly unknown[] = []) => {
+      expect(sql).toBe(LIVE_ENVS_SQL);
+      asked.push([...values]);
+      return Promise.resolve([{ id: E3 }, { id: E1.toUpperCase() }]);
+    };
+    expect(await liveEnvIds(query, ORG, [E1, E2, E3])).toEqual([E1, E3]);
+    expect(asked).toEqual([[ORG, [E1, E2, E3]]]);
+    expect(await liveEnvIds(query, ORG, [])).toEqual([]);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('filters archived environments in SQL, never in JS, and a database that returns nothing leaves none', async () => {
+    expect(LIVE_ENVS_SQL).toMatch(/archived_at IS NULL/);
+    expect(LIVE_ENVS_SQL).toMatch(/org_id = \$1/);
+    expect(await liveEnvIds(() => Promise.resolve([]), ORG, [E1, E2])).toEqual([]);
   });
 });

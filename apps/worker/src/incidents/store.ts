@@ -265,7 +265,8 @@ const INCIDENT_INTO = `INSERT INTO incidents (org_id, id, number, kind, env_id, 
    escalation_policy_snapshot)`;
 const INCIDENT_ROW = `$1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), $3, $4, $5, $6, $7, $8, $9, $10, $11,
    $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28::jsonb`;
-const INCIDENT_INSERT = `${INCIDENT_INTO} VALUES (${INCIDENT_ROW})`;
+/** Whether the environment of incidentValues ($4) is a live (not archived) environment of the company ($1): insertIncident's condition. */
+const LIVE_ENV = 'SELECT 1 FROM environments e WHERE e.org_id = $1 AND e.id = $4 AND e.archived_at IS NULL';
 
 /**
  * The place of the incident of incidentValues ($4 the environment, $6 the root service), as decisionContext reads it, for an opening
@@ -275,7 +276,7 @@ const OPENING_PLACE = `SELECT e.archived_at IS NOT NULL AS archived,
          EXISTS (SELECT 1 FROM service_envs se WHERE se.org_id = e.org_id AND se.service_id = $6 AND se.env_id = e.id) AS in_service
     FROM environments e WHERE e.org_id = $1 AND e.id = $4`;
 
-/** The values $1..$28 of INCIDENT_INSERT. */
+/** The values $1..$28 of an incident insert (INCIDENT_INTO ... INCIDENT_ROW). */
 function incidentValues(orgId: string, n: NewIncident): unknown[] {
   const i = n.incident;
   const t = (v: number | null): Date | null => (v === null ? null : date(v));
@@ -793,15 +794,19 @@ export class IncidentStore {
   }
 
   /**
-   * Inserts a new incident (INCIDENT_INSERT) after locking the company row FOR NO KEY UPDATE in its own statement, so the next number
+   * Inserts a new incident (INCIDENT_INTO, INCIDENT_ROW) after locking the company row FOR NO KEY UPDATE in its own statement, so the next number
    * cannot be taken twice; the lock does not conflict with the KEY SHARE of foreign-key inserts. The unique index one_open_per_check
    * is the precondition of a check opening (a violation is a conflict). Used by agents/sweep.ts (T-216, agent offline incidents); the
    * engine opens with openIncident. Do not remove while sweep.ts calls it.
+   * T-238 (the race of T-279 for the sweep): the insert reads its environment again in its own statement, after the company row was
+   * granted (an archive takes that row first), and inserts nothing in an environment that is archived or gone: null, the caller writes
+   * no events and no page for it.
    */
-  async insertIncident(n: NewIncident): Promise<number> {
+  async insertIncident(n: NewIncident): Promise<number | null> {
     await this.#query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [this.#orgId]);
-    const rows = await this.#query(`${INCIDENT_INSERT} RETURNING number`, incidentValues(this.#orgId, n));
-    return Number(rows[0]?.['number']);
+    const rows = await this.#query(`${INCIDENT_INTO} SELECT ${INCIDENT_ROW} WHERE EXISTS (${LIVE_ENV}) RETURNING number`, incidentValues(this.#orgId, n));
+    const row = rows[0];
+    return row === undefined ? null : Number(row['number']);
   }
 
   /** The conditional UPDATE of one change and its events. */

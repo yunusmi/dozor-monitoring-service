@@ -184,3 +184,7 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-238 round 2
 - `agents/agents.integration.ts:~469-476` and `worker agents/sweep.integration.ts:344`: the lock-wait watcher counts any waiting `dozor-api-it` session, so another waiting session can end the loop early (flaky, low probability); narrow it by query text.
 - `worker.ts` ScopeJanitorTimer catch and `janitor/scopes.ts:198`: once aborted, a genuine failure at the same moment is swallowed too (retried next run).
+
+## T-282 round 1
+- `auth/security.integration.ts` 12-racer test asserts wall time under 10 s (may flake on slow runners).
+- `auth/README.md:46-49` does not say the reuse rule is enforced in one transaction.

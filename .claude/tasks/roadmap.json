@@ -11773,7 +11773,7 @@
       "owns": [
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "G3 per the mockup (designs: Dozor - настройки, G3) on the real API with a fake source",
         "add-channel dialog per type with validation and secret references (never values)",

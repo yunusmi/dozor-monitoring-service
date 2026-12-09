@@ -11568,6 +11568,64 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T11:02:54.013Z"
+    },
+    {
+      "id": "T-337",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web checks per the handoff (coverage map, package 4): G1 'All checks' list across services with filters and status, editing a saved check from S4/K1 on the existing checks CRUD API",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-201"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/services/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "G1 list per the mockup (columns, filters, status, empty state) from the real API with a fake source too",
+        "a saved check opens in the K1 form prefilled and saves with the update endpoint, conflict and validation errors shown",
+        "ru/en messages",
+        "tests for list, edit, errors",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-09T11:13:08.547Z"
+    },
+    {
+      "id": "T-338",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web A2 incident per the handoff (coverage map, package 4): dependency chain with the root cause, last-error block of the failing check, member names instead of ids",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-057"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "A2 shows the dependency chain with the root cause marked per the mockup from existing API data (incident, services graph, check results), the last error (status, message, time) of the failing check, and people by name from the members list",
+        "missing data degrades to a clear placeholder, never a crash",
+        "ru/en",
+        "tests",
+        "web lint, typecheck, test green",
+        "any API field that does not exist is reported, not invented"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-09T11:13:21.627Z"
     }
   ]
 }

@@ -341,7 +341,7 @@ async function waitForLockWait(): Promise<void> {
   try {
     const until = Date.now() + 15_000;
     for (;;) {
-      const { rows } = await client.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND application_name = 'worker-it'");
+      const { rows } = await client.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND application_name = 'worker-it' AND datname = current_database()");
       if ((rows[0]?.n ?? 0) > 0) return;
       if (Date.now() > until) throw new Error('the judgement never waited for the company row');
       await new Promise((resolve) => setTimeout(resolve, 25));

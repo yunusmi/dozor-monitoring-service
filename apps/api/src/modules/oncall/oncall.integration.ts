@@ -10,6 +10,7 @@ import { addMember, appDatabase, type Company, createCompany, createPerson, KEY,
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
+import { companyEnvIdsOf } from '../../app/pipeline.ts';
 import { toClient } from '@dozor/contracts/common';
 import { Policy, SimulateResponse } from '@dozor/contracts/policies';
 import { apiModule } from './module.ts';
@@ -437,6 +438,34 @@ describe('escalation policies and simulate', () => {
     expect(all.map(ids)).toEqual([sorted([prodService, devService, null])]);
     const narrowed = (await call('/api/v1/escalation-policies', limited)).body as PolicyBody[];
     expect(narrowed.map(ids)).toEqual([sorted([prodService, null])]);
+  });
+
+  it('T-238: an archived environment grants nothing: its bindings are hidden, a scope of it alone is refused by the pipeline', async () => {
+    const ids = (p: PolicyBody): (string | null)[] => p.bindings.map((x) => x.service_id).sort((x, y) => String(x).localeCompare(String(y)));
+    const sorted = (list: (string | null)[]): (string | null)[] => [...list].sort((x, y) => String(x).localeCompare(String(y)));
+    const mixed = await createPerson(db);
+    const archivedOnly = await createPerson(db);
+    await addMember(db, a, mixed, 'viewer', [a.envId, devEnv]);
+    await addMember(db, a, archivedOnly, 'viewer', [devEnv]);
+    // Before the archive the development environment shows its binding.
+    expect(((await call('/api/v1/escalation-policies', mixed)).body as PolicyBody[]).map(ids)).toEqual([sorted([prodService, devService, null])]);
+    const archive = (archivedAt: Date | null) => db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt }, { where: { id: devEnv }, transaction }));
+    await archive(new Date());
+    try {
+      // The pipeline reads the live environments only (companyEnvIdsOf), in SQL.
+      expect(await db.tenant(a.orgId, (t) => companyEnvIdsOf(t))).not.toContain(devEnv);
+      expect(await db.tenant(a.orgId, (t) => companyEnvIdsOf(t))).toContain(a.envId);
+      for (const path of ['/api/v1/escalation-policies', '/api/v1/schedules']) {
+        const refused = await call(path, archivedOnly);
+        expect(refused.status, path).toBe(403);
+        expect(errorOf(refused)['code']).toBe('env_scope_denied');
+      }
+      // A scope of an archived and a live environment is a scope of the live one: the binding of the archived one is hidden.
+      expect(((await call('/api/v1/escalation-policies', mixed)).body as PolicyBody[]).map(ids)).toEqual([sorted([prodService, null])]);
+    } finally {
+      await archive(null);
+    }
+    expect((await call('/api/v1/escalation-policies', archivedOnly)).status).toBe(200);
   });
 
   it('PATCH: the version grows by one every time; steps and bindings are replaced only when given; another company gets 404', async () => {

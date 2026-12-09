@@ -38,6 +38,8 @@ export const messages = defineMessages('environments', {
     saveFailedTitle: 'Не получилось сохранить',
     saveFailedText: 'Сервер не принял изменение. Проверьте поля и повторите.',
     forbiddenText: 'У вас нет права на это действие.',
+    scopeDeniedText: 'Ваш доступ ограничен частью окружений. Окружениями управляют владелец и администратор без такого ограничения.',
+    limitText: 'В компании уже максимум окружений. Архивируйте ненужное и повторите.',
     created: 'Окружение «{name}» создано',
     renamed: 'Окружение переименовано в «{name}»',
     deleted: 'Окружение «{name}» в архиве: восстановить его можно в течение 30 дней',
@@ -72,6 +74,7 @@ export const messages = defineMessages('environments', {
     blockedLead: 'Это окружение ещё нужно кому-то одному. Освободите его и повторите:',
     blockedAgents: 'агенты, привязанные только к нему: привяжите их к другому окружению',
     blockedScopes: 'участники, приглашения или токены, у которых доступно только оно: добавьте им другое окружение или уберите доступ',
+    productionText: 'Это окружение нельзя архивировать: production обязателен, и в компании всегда остаётся хотя бы одно окружение.',
 
     archiveTitle: 'Архив',
     archiveLead: 'Архивные окружения скрыты из списков. Вернуть окружение можно в течение 30 дней, потом его данные стираются.',
@@ -85,7 +88,8 @@ export const messages = defineMessages('environments', {
     restored: 'Окружение «{name}» восстановлено',
     restoreFailedTitle: 'Не удалось восстановить',
     restoreTakenText: 'Такое название или ключ теперь у другого окружения. Переименуйте его и повторите.',
-    restoreGoneText: 'Срок восстановления истёк, или окружения уже нет.',
+    restoreGoneText: 'Этого окружения больше нет. Список обновлён.',
+    restoreExpiredText: 'Прошло больше 30 дней с архивации, или окружение уже не в архиве. Список обновлён.',
 
     copyTitle: 'Копия окружения',
     copyLead: 'Создаст новое окружение с сервисами выбранного. Сначала посмотрите, какие адреса получатся.',
@@ -167,6 +171,8 @@ export const messages = defineMessages('environments', {
     saveFailedTitle: 'Could not save',
     saveFailedText: 'The server did not accept the change. Check the fields and try again.',
     forbiddenText: 'You are not allowed to do this.',
+    scopeDeniedText: 'Your access is limited to some environments. Environments are managed by an owner or an administrator without such a limit.',
+    limitText: 'The company already has the most environments allowed. Archive one you do not need and try again.',
     created: 'Environment "{name}" created',
     renamed: 'Environment renamed to "{name}"',
     deleted: 'Environment "{name}" archived: you can restore it for 30 days',
@@ -201,6 +207,7 @@ export const messages = defineMessages('environments', {
     blockedLead: 'Someone still depends on this environment alone. Free it and try again:',
     blockedAgents: 'agents bound only to it: bind them to another environment',
     blockedScopes: 'members, invites or tokens that only have this environment: give them another environment or remove their access',
+    productionText: 'This environment cannot be archived: production is mandatory, and a company always keeps at least one environment.',
 
     archiveTitle: 'Archive',
     archiveLead: 'Archived environments are hidden from the lists. You can bring one back within 30 days; after that its data is erased.',
@@ -214,7 +221,8 @@ export const messages = defineMessages('environments', {
     restored: 'Environment "{name}" restored',
     restoreFailedTitle: 'Could not restore',
     restoreTakenText: 'This name or key now belongs to another environment. Rename that one and try again.',
-    restoreGoneText: 'The restore window is over, or the environment is gone.',
+    restoreGoneText: 'This environment is gone. The list is refreshed.',
+    restoreExpiredText: 'More than 30 days have passed since it was archived, or it is no longer archived. The list is refreshed.',
 
     copyTitle: 'Copy an environment',
     copyLead: 'Creates a new environment with the services of the chosen one. First see which addresses it will get.',

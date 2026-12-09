@@ -2,7 +2,8 @@
 // `query`, and on the dev stand each one costs about 10 ms. A counting scope counts them per write, so a change that adds round trips to
 // the hot path fails here, not only in the load test. The statements of the scope itself (BEGIN, context, verify, COMMIT, DISCARD ALL)
 // are not the writer's and are not counted. Before T-222: 11 and 16 per result in a round that opens nothing, 11 and 24 in a round
-// that opens.
+// that opens. T-287 adds the realtime events of a stored result: one INSERT (check.result) per stored result, and one more statement
+// (the service state read) when the engine opened, changed or closed an incident; a duplicate or a deleted check writes none.
 import type { TenantOptions, TenantScope } from '@dozor/database/client';
 import { uuidv7 } from '@dozor/database/client';
 import { randomBytes } from 'node:crypto';
@@ -159,20 +160,29 @@ describe('round trips of one result', () => {
     });
 
     // Round 0, first failure: the first result creates the round with the result (lock, store + round, settle: pending), the second
-    // decides it (lock, store, settle, context, cursor + verdict). Nothing opens (flapping guard).
+    // decides it (lock, store, settle, context, cursor + verdict). Nothing opens (flapping guard). Each also writes its check.result.
     const warm = await round(c, c.checkIds, base, { fra: fail, hel: fail });
     expect(warm.outcomes.every((o) => o === 'written')).toBe(true);
-    expect(warm.counts).toEqual(c.checkIds.flatMap(() => [3, 5]));
+    expect(warm.counts).toEqual(c.checkIds.flatMap(() => [4, 6]));
     expect(await q(c, 'SELECT 1 FROM incidents')).toHaveLength(0);
+    // T-287: one check.result realtime row per stored result, in its transaction; no service.state while no incident changed
+    const realtime = async (): Promise<string[]> =>
+      (await q(c, "SELECT payload->'event'->>'type' AS type FROM outbox WHERE kind = 'realtime' ORDER BY id")).map((r) => String(r['type']));
+    expect(await realtime()).toEqual(c.checkIds.flatMap(() => ['check.result', 'check.result']));
     // The context is one row besides the open incidents (none yet), whatever the windows and the graph hold.
     expect(counted.contextRows).toEqual(c.checkIds.map(() => 1));
 
     // Round 1 confirms: the second result opens (lock, store, settle, context with the admins of the copy, cursor + verdict + company
-    // lock, the opening with its events, alert, outbox and fedBy).
+    // lock, the opening with its events, alert, outbox and fedBy), then the state of the service and the two realtime rows.
     counted.contextRows.length = 0;
     const outage = await round(c, c.checkIds, base + INTERVAL_MS, { fra: fail, hel: fail });
     expect(outage.outcomes.every((o) => o === 'written')).toBe(true);
-    expect(outage.counts).toEqual(c.checkIds.flatMap(() => [3, 6]));
+    expect(outage.counts).toEqual(c.checkIds.flatMap(() => [4, 8]));
+    // each opening adds the state of its service: critical/warning as the opened incident, in the environment of the result
+    const states = await q(c, "SELECT payload->'event' AS event FROM outbox WHERE kind = 'realtime' AND payload->'event'->>'type' = 'service.state' ORDER BY id");
+    expect(states).toHaveLength(c.checkIds.length);
+    for (const row of states) expect(row['event']).toMatchObject({ org_id: c.orgId, env_id: c.envId, data: { service_id: c.serviceId } });
+    expect(states.map((row) => (row['event'] as { data: { state: string } }).data.state).every((state) => state === 'warning' || state === 'critical')).toBe(true);
     // The k-th opening reads k - 1 open incidents and the one context row.
     expect(counted.contextRows).toEqual(c.checkIds.map((_, i) => i + 1));
     const rows = await app.tenant(c.orgId, async ({ query }) => ({
@@ -212,10 +222,10 @@ describe('round trips of one result', () => {
       await query('UPDATE checks SET run_from = $2 WHERE org_id = $1', [c.orgId, ['fra', `agent:${agent}`]]);
     });
     await schedule(c);
-    // The cloud result: lock, offline agents, store + round, settle (pending: the agent is expected and online).
+    // The cloud result: lock, offline agents, store + round, settle (pending: the agent is expected and online), check.result.
     const first = await round(c, c.checkIds, base, { fra: fail });
     expect(first.outcomes).toEqual(['written', 'written']);
-    expect(first.counts).toEqual([4, 4]);
+    expect(first.counts).toEqual([5, 5]);
     const rounds = await q(c, 'SELECT expected, verdict FROM check_rounds ORDER BY check_id');
     expect(rounds.map((r) => r['verdict'])).toEqual([null, null]);
     expect(rounds[0]?.['expected']).toEqual([
@@ -263,8 +273,8 @@ describe('round trips of one result', () => {
     const before = await q(c, "SELECT payload FROM outbox WHERE kind = 'notify'");
     const failing = await round(c, [gateway], slot(20), { fra: fail, hel: fail });
     // The deciding result: lock, store, settle, context, cursor + verdict, then the repeat (its update, its events, its outbox row);
-    // no separate fedBy read.
-    expect(failing.counts).toEqual([3, 8]);
+    // no separate fedBy read. The repeat is a change of an incident: the service state is read and sent with the check.result.
+    expect(failing.counts).toEqual([4, 10]);
     const sent = (await q(c, "SELECT payload FROM outbox WHERE kind = 'notify'")).slice(before.length).map((r) => r['payload'] as Record<string, unknown>);
     expect(sent).toEqual([expect.objectContaining({ incidentId: root?.['id'], reason: 'repeat' })]);
     expect(await q(c, 'SELECT 1 FROM incidents WHERE root_check_id = $1', [gateway])).toHaveLength(0);

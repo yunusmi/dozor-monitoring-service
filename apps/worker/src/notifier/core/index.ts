@@ -59,6 +59,7 @@ export function startNotifier(deps: NotifierDeps): RunningNotifier {
     },
     ...(deps.prefetch === undefined ? {} : { prefetch: deps.prefetch }),
   });
+  // Notify rows only: the realtime rows have a relay of their own on every worker instance, on the isolated channel (worker.ts, T-287).
   const relay = deps.relay
     ? new OutboxRelay({ system: deps.system, broker: deps.broker, logger: deps.logger, ...(deps.relayTickMs === undefined ? {} : { tickMs: deps.relayTickMs }) })
     : null;

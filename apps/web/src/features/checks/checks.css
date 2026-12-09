@@ -91,6 +91,22 @@
 .chk-all-meta { font-size: 12px; color: var(--color-neutral-300); white-space: nowrap; }
 .chk-all-edit { display: inline-flex; padding: 4px; border-radius: var(--radius-md); color: var(--color-neutral-400); }
 .chk-all-edit:hover { color: var(--color-text); }
+.chk-row-warn .chk-all-target { color: var(--color-accent-300); }
+.chk-all-cert { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 520px; }
+/* K4: healthy is grey and quiet; a certificate close to its end, or a failure, carries the accent */
+.chk-cert-quiet { color: var(--color-neutral-400); }
+.chk-cert-warn { color: var(--color-accent-300); }
+.chk-cert-bad { color: var(--color-accent-200); }
+.chk-cert { display: flex; flex-direction: column; gap: 10px; }
+.chk-cert-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.chk-cert-card { gap: 8px; }
+.chk-cert-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.chk-cert-icon { flex: none; color: var(--color-neutral-400); }
+.chk-cert-icon-bad { flex: none; color: var(--color-accent); }
+.chk-cert-host { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.chk-cert-level { margin-left: auto; flex: none; }
+.chk-cert-meta { margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.chk-cert-bar-quiet .dz-progress-fill { background: var(--color-neutral-500); }
 @media (max-width: 1100px) {
   .chk-layout { grid-template-columns: minmax(0, 1fr); }
   .chk-test { position: static; }

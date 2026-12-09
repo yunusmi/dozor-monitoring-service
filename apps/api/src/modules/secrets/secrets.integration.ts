@@ -541,3 +541,127 @@ describe('secret_values.not_after (T-169)', () => {
     expect((await storedRows(a, id)).get(null)?.notAfter).toBeNull();
   });
 });
+
+describe('archived environments (T-177)', () => {
+  it('values of an archived environment are kept, not shown (INTERIM hidden) and not written; a restore shows them again', async () => {
+    const archivedEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+      const env = await models.Environment.create({ orgId, name: 'Soon archived', key: 'soon-archived', oncallEnabled: false }, { transaction });
+      return env.id;
+    });
+    const setArchived = (at: Date | null): Promise<unknown> =>
+      db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt: at }, { where: { id: archivedEnv }, transaction }));
+    const created = Secret.parse((await create({ name: 'archived-env', type: 'password', values: [{ env_id: null, value: 'd' }, { env_id: archivedEnv, value: 'x1' }] })).body);
+    expect(created.value_env_ids).toEqual([null, archivedEnv]);
+    await setArchived(new Date());
+    try {
+      const listed = Secret.array().parse((await call('/secrets')).body).find((s) => s.id === created.id);
+      expect(listed?.value_env_ids).toEqual([null]);
+      for (const answer of [
+        await patch(created.id, { values: [{ env_id: archivedEnv, value: 'x2' }] }),
+        await create({ name: 'archived-env-2', type: 'password', values: [{ env_id: archivedEnv, value: 'y' }] }),
+      ]) {
+        expect(answer.status).toBe(400);
+        expect(answer.body.error).toMatchObject({ code: 'validation_failed', field: 'body.values.0.env_id' });
+      }
+      expect((await storedValues(a, created.id)).get(archivedEnv)).toBe('x1');
+      // A rename answers without the archived place; the value stays stored.
+      const renamed = await patch(created.id, { name: 'archived-env-renamed' });
+      expect(Secret.parse(renamed.body).value_env_ids).toEqual([null]);
+      expect((await storedValues(a, created.id)).get(archivedEnv)).toBe('x1');
+    } finally {
+      await setArchived(null);
+    }
+    expect(Secret.array().parse((await call('/secrets')).body).find((s) => s.id === created.id)?.value_env_ids).toEqual([null, archivedEnv]);
+  });
+});
+
+/** A channel row as the channels API stores it (alerting store.ts); the secret is a reference by name. */
+async function addChannel(company: Company, type: 'webhook' | 'email', config: JsonObject): Promise<string> {
+  const id = randomUUID();
+  await db.tenant(company.orgId, (scope) =>
+    scope.query('INSERT INTO notification_channels (org_id, id, type, name, config, enabled) VALUES ($1, $2, $3, $4, $5::jsonb, true)', [
+      scope.orgId,
+      id,
+      type,
+      `channel-${id.slice(0, 8)}`,
+      JSON.stringify(config),
+    ]),
+  );
+  return id;
+}
+
+const dropChannel = (company: Company, id: string): Promise<unknown> =>
+  db.tenant(company.orgId, (scope) => scope.query('DELETE FROM notification_channels WHERE org_id = $1 AND id = $2', [scope.orgId, id]));
+
+const LONG_KEY = 'a-signing-key-of-32-bytes-length';
+
+describe('webhook channels that sign with a secret (T-177, found during T-339)', () => {
+  it('a value a channel could not sign with is refused on rotation and on create under the name; a fitting one passes', async () => {
+    const id = Secret.parse((await create({ name: 'hook-sign', type: 'token', values: [{ env_id: null, value: LONG_KEY }] })).body).id;
+    await addChannel(a, 'webhook', { url: 'https://hooks.example.com/a', hmac_secret: { secret: 'hook-sign' } });
+    const short = await patch(id, { values: [{ env_id: null, value: 'too-short' }] });
+    expect(short.status).toBe(400);
+    expect(short.body.error).toMatchObject({ code: 'validation_failed', field: 'body.values.0.value' });
+    expect(short.text).not.toContain('too-short');
+    expect((await storedValues(a, id)).get(null)).toBe(LONG_KEY);
+    // Every environment value is checked, not only the default.
+    expect((await patch(id, { values: [{ env_id: devEnv, value: 'short-dev' }] })).body.error).toMatchObject({ field: 'body.values.0.value' });
+    expect((await patch(id, { values: [{ env_id: devEnv, value: `${LONG_KEY}-dev` }] })).status).toBe(200);
+
+    // A channel that names a secret not created yet (or deleted before this rule): the creation is checked the same way.
+    await addChannel(a, 'webhook', { url: 'https://hooks.example.com/b', hmac_secret: { secret: 'hook-later' } });
+    const early = await create({ name: 'hook-later', type: 'token', values: [{ env_id: null, value: 'tiny' }] });
+    expect(early.body.error).toMatchObject({ code: 'validation_failed', field: 'body.values.0.value' });
+    expect((await create({ name: 'hook-later', type: 'token', values: [{ env_id: null, value: LONG_KEY }] })).status).toBe(201);
+  });
+
+  it('a secret a channel signs with keeps its name and type and is not deleted; free again once the channel is gone', async () => {
+    const id = Secret.parse((await create({ name: 'hook-kept', type: 'password', values: [{ env_id: null, value: LONG_KEY }] })).body).id;
+    const channel = await addChannel(a, 'webhook', { url: 'https://hooks.example.com/c', hmac_secret: { secret: 'hook-kept' } });
+    const renamed = await patch(id, { name: 'hook-kept-2' });
+    expect(renamed.status).toBe(409);
+    expect(renamed.body.error).toMatchObject({ code: 'conflict', field: 'body.name' });
+    const retyped = await patch(id, { type: 'token' });
+    expect(retyped.status).toBe(409);
+    expect(retyped.body.error).toMatchObject({ code: 'conflict', field: 'body.type' });
+    const removed = await call(`/secrets/${id}`, { method: 'DELETE' });
+    expect(removed.status).toBe(409);
+    expect(removed.body.error?.code).toBe('conflict');
+    expect((await storedValues(a, id)).get(null)).toBe(LONG_KEY);
+    expect((await auditOf(a, id)).map((row) => row.action)).toEqual(['secrets.create']);
+
+    await dropChannel(a, channel);
+    expect(Secret.parse((await patch(id, { name: 'hook-kept-2' })).body).name).toBe('hook-kept-2');
+    expect((await call(`/secrets/${id}`, { method: 'DELETE' })).status).toBe(204);
+  });
+
+  it('only webhook channels of the same company count', async () => {
+    // Another company signs with a secret of the same name; a non-webhook channel names it in the same place.
+    await addChannel(b, 'webhook', { url: 'https://hooks.example.com/d', hmac_secret: { secret: 'hook-free' } });
+    await addChannel(a, 'email', { addresses: ['ops@example.com'], hmac_secret: { secret: 'hook-free' } });
+    const id = Secret.parse((await create({ name: 'hook-free', type: 'token', values: [{ env_id: null, value: 'short' }] })).body).id;
+    expect((await patch(id, { values: [{ env_id: null, value: 'still-short' }] })).status).toBe(200);
+    expect((await call(`/secrets/${id}`, { method: 'DELETE' })).status).toBe(204);
+  });
+
+  it('a delete waits for a channel save that holds the secret (FOR SHARE), then sees the channel', async () => {
+    const id = Secret.parse((await create({ name: 'hook-race', type: 'token', values: [{ env_id: null, value: LONG_KEY }] })).body).id;
+    let channelId = '';
+    const held = await holding(a.orgId, async (scope) => {
+      await scope.models.Secret.findOne({ where: { id }, transaction: scope.transaction, lock: scope.transaction.LOCK.SHARE });
+      channelId = randomUUID();
+      await scope.query("INSERT INTO notification_channels (org_id, id, type, name, config, enabled) VALUES ($1, $2, 'webhook', 'raced', $3::jsonb, true)", [
+        scope.orgId,
+        channelId,
+        JSON.stringify({ url: 'https://hooks.example.com/e', hmac_secret: { secret: 'hook-race' } }),
+      ]);
+    });
+    const removal = call(`/secrets/${id}`, { method: 'DELETE' });
+    expect(await Promise.race([removal.then(() => 'done' as const), pause(500)])).toBe('waiting');
+    held.release();
+    await held.done;
+    expect((await removal).status).toBe(409);
+    await dropChannel(a, channelId);
+    expect((await call(`/secrets/${id}`, { method: 'DELETE' })).status).toBe(204);
+  });
+});

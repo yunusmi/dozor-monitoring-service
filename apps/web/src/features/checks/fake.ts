@@ -1,8 +1,9 @@
 import { ApiError } from '../../app/public';
 import type { AgentInfo, CreateBody, SecretInfo, ServiceInfo, StoredCheck, TestOutcome } from './contract';
+import type { LatestResult } from './cert';
 import type { CheckFormSource } from './source';
 
-export type FakeCall = 'service' | 'agents' | 'secrets' | 'test' | 'create' | 'check' | 'update';
+export type FakeCall = 'service' | 'agents' | 'secrets' | 'test' | 'create' | 'check' | 'update' | 'latest';
 
 export interface FakeOptions {
   delayMs?: number;
@@ -15,6 +16,8 @@ export interface FakeOptions {
   secrets?: readonly SecretInfo[];
   /** Saved checks the edit mode reads (default: FAKE_CHECKS); an id that is not there answers 404. */
   checks?: readonly StoredCheck[];
+  /** K4: the newest result of a check in an environment (default: none in the window). */
+  latest?: (checkId: string, envId: string) => LatestResult | null;
 }
 
 export interface FakeCheckForm extends CheckFormSource {
@@ -22,6 +25,7 @@ export interface FakeCheckForm extends CheckFormSource {
     readonly tests: unknown[];
     readonly creates: { serviceId: string; body: CreateBody; key: string }[];
     readonly updates: { id: string; body: Readonly<Record<string, unknown>> }[];
+    readonly latest: { checkId: string; envId: string }[];
   };
 }
 
@@ -86,7 +90,7 @@ const passed = (): TestOutcome => ({
 
 /** Stand-in for the missing API (tests, demo mode). */
 export function createFakeCheckFormSource(options: FakeOptions = {}): FakeCheckForm {
-  const calls: FakeCheckForm['calls'] = { tests: [], creates: [], updates: [] };
+  const calls: FakeCheckForm['calls'] = { tests: [], creates: [], updates: [], latest: [] };
   const saved = new Map((options.checks ?? FAKE_CHECKS).map((c) => [c.id, c]));
   const gone = (): ApiError => new ApiError({ code: 'not_found', status: 404, message: 'not found' });
   const enter = async (call: FakeCall): Promise<void> => {
@@ -97,6 +101,11 @@ export function createFakeCheckFormSource(options: FakeOptions = {}): FakeCheckF
   let next = 1;
   return {
     calls,
+    async latest(checkId, envId) {
+      calls.latest.push({ checkId, envId });
+      await enter('latest');
+      return options.latest?.(checkId, envId) ?? null;
+    },
     async service() {
       await enter('service');
       return options.service ?? FAKE_SERVICE;

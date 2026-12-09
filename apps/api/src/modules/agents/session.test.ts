@@ -79,7 +79,7 @@ function fakeStore(log: string[], overrides: Partial<SessionStore> = {}): Sessio
       log.push(`stored ${typeof n === 'number' ? n : ''}`);
       return 'written';
     },
-    markOffline: () => Promise.resolve({ opened: 1, noData: 2, skipped: false, lastSeenAt: 0, retryInMs: null }),
+    markOffline: () => Promise.resolve({ opened: 1, noData: 2, skipped: false, lastSeenAt: 0, retryInMs: null, judgedAt: 7_000 }),
     ...overrides,
   };
 }
@@ -90,16 +90,20 @@ const resultFrame = (n: number): Buffer =>
 function start(store: SessionStore, now: () => number = Date.now, registry = new AgentRegistry(), log: string[] = [], logged: string[] = [], agent = AGENT) {
   const socket = new FakeSocket(log);
   const statuses: string[] = [];
+  const times: [string, number][] = [];
   const session = new AgentSession(socket, agent, '10.0.0.1', {
     store,
     registry,
     logger: createLogger((_level, line) => logged.push(line)),
     params: INTERIM_AGENT_PARAMS,
     now,
-    onStatus: (_agent, status) => statuses.push(status),
+    onStatus: (_agent, status, at) => {
+      statuses.push(status);
+      times.push([status, at]);
+    },
   });
   session.start();
-  return { socket, session, statuses, registry };
+  return { socket, session, statuses, times, registry };
 }
 
 afterEach(() => {
@@ -160,7 +164,7 @@ describe('an agent connection', () => {
   it('silence for 60 s drops the connection; after the threshold the agent is judged offline once, by the store', async () => {
     vi.useFakeTimers();
     let clock = 1_000_000;
-    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 0, retryInMs: null }));
+    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 0, retryInMs: null, judgedAt: 7_000 }));
     const { socket, statuses, registry } = start(fakeStore([], { markOffline }), () => clock);
     await vi.advanceTimersByTimeAsync(0);
     expect(registry.has(AGENT.agentId)).toBe(true);
@@ -176,6 +180,31 @@ describe('an agent connection', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(markOffline).toHaveBeenCalledTimes(1);
     expect(statuses).toEqual(['online', 'offline']);
+  });
+
+  it('the agent.status times are the database times the store returned, never the clock of this process (T-287)', async () => {
+    vi.useFakeTimers();
+    // the process clock is far from the database clock on purpose
+    let clock = 1_000_000;
+    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 5_000, retryInMs: null, judgedAt: 66_123 }));
+    const seen = vi.fn(() => Promise.resolve({ outcome: 'back_online' as const, lastSeenAt: 9_000 }));
+    const { socket, session, times } = start(fakeStore([], { markOffline, seen, connected: () => Promise.resolve({ wasOffline: true, closed: 0, lastSeenAt: 5_000 }) }), () => clock);
+    await vi.advanceTimersByTimeAsync(0);
+    // a frame that finds the agent judged offline by another process meanwhile: back online at the time the store wrote
+    clock += 20_000;
+    socket.emit('message', Buffer.from(JSON.stringify({ type: 'heartbeat' })), false);
+    await session.idle();
+    clock += 60_000;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(socket.terminated).toBe(true);
+    clock += 1_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(markOffline).toHaveBeenCalledTimes(1);
+    expect(times).toEqual([
+      ['online', 5_000],
+      ['online', 9_000],
+      ['offline', 66_123],
+    ]);
   });
 
   it('a second connection of the same agent replaces the first (4409)', () => {
@@ -263,10 +292,10 @@ describe('an agent connection', () => {
     let clock = 1_000_000;
     const dbWrite = clock - 3_600_000 + 7_000;
     const replies = [
-      { opened: 0, noData: 0, skipped: true, lastSeenAt: dbWrite, retryInMs: 6_000 },
-      { opened: 1, noData: 0, skipped: false, lastSeenAt: dbWrite, retryInMs: null },
+      { opened: 0, noData: 0, skipped: true, lastSeenAt: dbWrite, retryInMs: 6_000, judgedAt: null },
+      { opened: 1, noData: 0, skipped: false, lastSeenAt: dbWrite, retryInMs: null, judgedAt: 7_000 },
     ];
-    const markOffline = vi.fn(() => Promise.resolve(replies.shift() ?? { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null }));
+    const markOffline = vi.fn(() => Promise.resolve(replies.shift() ?? { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null, judgedAt: null }));
     const { socket, statuses } = start(
       fakeStore([], { markOffline, connected: () => Promise.resolve({ wasOffline: false, closed: 0, lastSeenAt: dbWrite }) }),
       () => clock,
@@ -289,7 +318,7 @@ describe('an agent connection', () => {
   it('a skipped judgement whose stored time is later than anything this session stored belongs to another connection: not judged again here', async () => {
     vi.useFakeTimers();
     let clock = 1_000_000;
-    const markOffline = vi.fn(() => Promise.resolve({ opened: 0, noData: 0, skipped: true, lastSeenAt: 6_000, retryInMs: 50_000 }));
+    const markOffline = vi.fn(() => Promise.resolve({ opened: 0, noData: 0, skipped: true, lastSeenAt: 6_000, retryInMs: 50_000, judgedAt: null }));
     const { socket } = start(fakeStore([], { markOffline }), () => clock);
     await vi.advanceTimersByTimeAsync(0);
     socket.close(1000);
@@ -403,7 +432,7 @@ describe('the budget over time (T-070 review 2 m1, T-218 review 1)', () => {
   it('silence counts while paused: a dead agent behind a paused socket is dropped at lostAfterMs, and the store is written only for real frames', async () => {
     vi.useFakeTimers();
     const seenAt: number[] = [];
-    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 0, retryInMs: null }));
+    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 0, retryInMs: null, judgedAt: 7_000 }));
     const { socket, session } = start(
       fakeStore([], {
         seen: () => {

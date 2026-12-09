@@ -149,7 +149,8 @@ describe('round_invalid page', () => {
     /** Every page row and its mails are final: `mails` messages were sent, nothing is pending. */
     const delivered = async (mails: number): Promise<void> => {
       await waitFor(async () => {
-        const pending = await q(c, "SELECT 1 FROM outbox WHERE status = 'pending'");
+        // realtime rows (results of the check) are drained by the realtime relay of a worker, not by this OutboxRelay (T-287)
+        const pending = await q(c, "SELECT 1 FROM outbox WHERE status = 'pending' AND kind <> 'realtime'");
         return pending.length === 0 && sent.length === mails;
       }, 20_000, `${mails} mails to be sent`);
       // a little later nothing more has arrived

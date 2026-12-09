@@ -38,7 +38,7 @@ export interface AnalyticsStore {
   incidents(t: Tenant, q: PeriodQuery): Promise<IncidentRow[]>;
   /** Grouped alerts (one row of incident_alerts each) first seen in [from, to). */
   alerts(t: Tenant, q: PeriodQuery): Promise<AlertRow[]>;
-  /** The existing environments of the company. */
+  /** The existing environments of the company that are not archived. */
   companyEnvIds(t: Tenant): Promise<string[]>;
   /** "<service> · <kind>" of each check among `ids` that exists. */
   checkNames(t: Tenant, ids: readonly string[]): Promise<Map<string, string>>;
@@ -78,11 +78,17 @@ function alertOf(row: Record<string, unknown>): AlertRow {
   return { checkId, firstAt, suppressed };
 }
 
+/**
+ * Incidents of an archived environment count for nobody (Q-65, T-177), an unlimited caller included: the archive resolved them, and
+ * the environment is hidden until it is restored.
+ */
+export const NOT_ARCHIVED = ' AND NOT EXISTS (SELECT 1 FROM environments AS e WHERE e.org_id = i.org_id AND e.id = i.env_id AND e.archived_at IS NOT NULL)';
+
 function params(t: Tenant, q: PeriodQuery): { values: unknown[]; env: string } {
   const values: unknown[] = [t.orgId, new Date(q.fromMs), new Date(q.toMs), q.limit];
-  if (q.envIds === null) return { values, env: '' };
+  if (q.envIds === null) return { values, env: NOT_ARCHIVED };
   values.push([...q.envIds]);
-  return { values, env: ` AND i.env_id = ANY ($${values.length}::uuid[])` };
+  return { values, env: ` AND i.env_id = ANY ($${values.length}::uuid[])${NOT_ARCHIVED}` };
 }
 
 /** Names are cut to the bounds of the contract. */
@@ -113,7 +119,7 @@ export const sqlAnalyticsStore: AnalyticsStore = {
   },
 
   async companyEnvIds(t) {
-    const rows = await t.models.Environment.findAll({ attributes: ['id'], transaction: t.transaction });
+    const rows = await t.models.Environment.findAll({ attributes: ['id'], where: { archivedAt: null }, transaction: t.transaction });
     return rows.map((row) => row.id);
   },
 

@@ -10413,7 +10413,13 @@
         "apps/api/src/modules/deploys/module.ts",
         "apps/api/src/modules/services/archive.ts",
         "apps/worker/src/janitor/scopes.ts",
-        "packages/core/src/environments/**"
+        "packages/core/src/environments/**",
+        "apps/api/src/modules/services/environments.controller.ts",
+        "apps/api/src/modules/services/services.test.ts",
+        "apps/api/src/modules/services/services.integration.ts",
+        "apps/api/src/modules/deploys/http.test.ts",
+        "apps/api/src/modules/deploys/deploys.integration.ts",
+        "apps/api/src/modules/deploys/testing.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

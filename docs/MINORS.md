@@ -75,3 +75,8 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-348 (web K4 and S1)
 - Nothing pins that K1 passes the saved check's run_from to the certificate readings (the form fake ignores locations); assert it in the K1 test.
 - K4 reads 50 recent points per check; an older decisive level beyond them is not seen.
+
+## T-287 (worker realtime)
+- agent-writer.integration.ts roundStart() recomputes the 30 s grid on every call; a grid boundary passing mid-test skips a round (seen once as a flake). Compute the base once per test.
+- broker.ts: a publish on a channel already closing throws IllegalOperationError synchronously, so the scheduler logs tick_failed as an error instead of its outage warning (short window, existed before).
+- No unit test for a main-publisher publish in flight during a connection loss failing at once.

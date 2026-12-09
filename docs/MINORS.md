@@ -179,3 +179,4 @@ Each item: task it came from, where, what. Strike through when done.
 - `domains/sweep.ts:275` the probe error is logged whole while the probe header promises no error text (names and codes only, harmless).
 - `domains/decide.ts:43` the streak start (worker clock) is compared with verified_at (API clock); a worker clock ahead can keep an old streak across a re-confirmation.
 - The proof constants and probe are copied from api domains/{challenge,verifier}.ts; a change on one side must follow on the other.
+- `apps/api/src/modules/agents/store.ts` AgentStore does not pass a logger to markOffline, so `incident.open_refused` (T-238 m8) is not logged in production yet (one-line change outside T-238's owns).

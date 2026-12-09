@@ -56,8 +56,12 @@ export async function loadAllChecks(source: AllChecksSource, envId: string, sign
   const read = services.slice(0, max);
   const results: (readonly ListedCheck[])[] = new Array<readonly ListedCheck[]>(read.length).fill([]);
   let next = 0;
-  // after the first failure no new request is started: the list has failed anyway
+  // after the first failure no new request is started and the ones in flight are aborted: the list has failed anyway
   let failed = false;
+  const inner = new AbortController();
+  const follow = (): void => { inner.abort(signal.reason); };
+  if (signal.aborted) follow();
+  else signal.addEventListener('abort', follow, { once: true });
   const worker = async (): Promise<void> => {
     while (!failed && next < read.length) {
       const index = next;
@@ -65,18 +69,25 @@ export async function loadAllChecks(source: AllChecksSource, envId: string, sign
       const service = read[index];
       if (service === undefined) return;
       try {
-        results[index] = await source.checks(service.id, envId, signal);
+        results[index] = await source.checks(service.id, envId, inner.signal);
       } catch (error) {
         // deleted between the two reads: nothing to show for it
         if (isApiError(error, 'not_found')) results[index] = [];
         else {
-          failed = true;
+          if (!failed) {
+            failed = true;
+            inner.abort();
+          }
           throw error;
         }
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, read.length) }, () => worker()));
+  try {
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, read.length) }, () => worker()));
+  } finally {
+    signal.removeEventListener('abort', follow);
+  }
   const items = read.flatMap((service, i) => (results[i] ?? []).filter((check) => runsIn(check, envId)).map((check) => ({ service, check })));
   return { items, truncated: services.length > read.length };
 }

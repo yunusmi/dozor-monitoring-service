@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { PROBE_DELAY_MS } from './AddressRow';
-import { createFakeServicesSource, FAKE_ENVS, sampleServices, type FakeOptions } from './fake';
+import { createFakeServicesSource, FAKE_ENVS, sampleChecks, sampleServices, type FakeOptions } from './fake';
 import { renderServices, type Member } from './harness.test-utils';
 
 afterEach(() => {
@@ -144,6 +144,17 @@ describe('S3 a service and its tabs', () => {
     await openOne({ role: 'viewer' });
     await screen.findByRole('table', { name: 'Эндпоинты' });
     expect(screen.queryByRole('link', { name: /Изменить проверку/ })).toBeNull();
+  });
+
+  it('a check of a kind this client cannot edit is shown without an edit link', async () => {
+    const id = GATEWAY?.id ?? '';
+    const sample = sampleChecks()[id] ?? [];
+    const http = sample[0];
+    if (http === undefined) throw new Error('fixture');
+    await openOne(OWNER, { checks: { [id]: [http, { ...http, id: '00000000-0000-4000-8000-000000000999', kind: 'smtp', http: null }] } });
+    const table = await screen.findByRole('table', { name: 'Эндпоинты' });
+    expect(within(table).getByText('Проверка')).toBeTruthy();
+    expect(within(table).getAllByRole('link', { name: /Изменить проверку/ }).map((l) => l.getAttribute('aria-label'))).toEqual(['Изменить проверку GET /api']);
   });
 
   it('endpoints: method, path, conditions, strip, p95 and interval; the failing row carries the accent', async () => {

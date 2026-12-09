@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useActionKey, useApi, useSession } from '../../app/public';
+import { isForbidden } from '../services/useServices';
 import { CommonFields, type AgentsState, type EnvOption } from './CommonFields';
 import { CHECK_KINDS, isKnownKind, type CheckKind, type StoredCheck, type TestOutcome } from './contract';
 import { KindFields, type SecretsState } from './Fields';
@@ -106,13 +107,13 @@ export function CheckFormView({ source, serviceId, mode = CREATE, backTo, now = 
 
   if (!allowed) return <ErrorScreen kind="forbidden" />;
   // the blocking screens are for a service that was never read; once there is data, a failed refresh keeps the form (and its draft) and says so
-  if (service.data === undefined && service.isError && isApiError(service.error, 'forbidden')) return <ErrorScreen kind="forbidden" />;
+  if (service.data === undefined && service.isError && isForbidden(service.error)) return <ErrorScreen kind="forbidden" />;
   if (service.data === undefined && service.isError && isApiError(service.error, 'not_found')) return <ErrorScreen kind="notFound" />;
   if (service.data === undefined && service.isError) return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void service.refetch(); }} />;
 
   let check: StoredCheck | null = null;
   if (editId !== null) {
-    if (saved.data === undefined && saved.isError && isApiError(saved.error, 'forbidden')) return <ErrorScreen kind="forbidden" />;
+    if (saved.data === undefined && saved.isError && isForbidden(saved.error)) return <ErrorScreen kind="forbidden" />;
     if (saved.data === undefined && saved.isError && isApiError(saved.error, 'not_found')) return <CheckGone back={back} />;
     if (saved.data === undefined && saved.isError) return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void saved.refetch(); }} />;
     if (saved.data === undefined) return <p role="status" className="chk-quiet chk-page">{t('loadingCheck')}</p>;
@@ -137,7 +138,7 @@ export function CheckFormView({ source, serviceId, mode = CREATE, backTo, now = 
   }
 
   const secretsState: SecretsState = {
-    status: secrets.isPending ? 'loading' : secrets.isError ? (isApiError(secrets.error, 'forbidden') ? 'forbidden' : 'error') : 'ready',
+    status: secrets.isPending ? 'loading' : secrets.isError ? (isForbidden(secrets.error) ? 'forbidden' : 'error') : 'ready',
     list: secrets.data ?? [],
     retry: () => { void secrets.refetch(); },
   };
@@ -250,7 +251,10 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
   // a saved check: nothing to save until something changed; how loud and how often may change without a new test
   const unchanged = editing && draftSignature(draft) === initialAll;
   const probeKept = editing && probeSignature(draft) === initialProbe;
-  const mayStore = !gone && !unchanged && (passed || probeKept);
+  // what a save of a saved check would send (null: a new check, or nothing valid yet)
+  const plan = useMemo(() => (check === null || built.body === null ? null : updateBody(built.body, check, draft.envIds)), [check, built.body, draft.envIds]);
+  const foreign = plan?.kind === 'foreign';
+  const mayStore = !gone && !unchanged && !foreign && (passed || probeKept);
 
   const mark = (id: string): void => { setTouched((s) => (s.has(id) ? s : new Set(s).add(id))); };
   const shownErrors = useMemo<Errors>(() => {
@@ -325,7 +329,7 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
       setDone(null);
       let message: MessageKey = 'testErrorTransport';
       if (isApiError(error) && !outcomeUnknown(error)) {
-        if (error.code === 'forbidden') message = 'testErrorForbidden';
+        if (isForbidden(error)) message = 'testErrorForbidden';
         else if (error.status === 429) message = 'testErrorRateLimited';
         else if (error.status === 404) message = 'testErrorNotFound';
         else {
@@ -360,7 +364,7 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
           client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && q.queryKey[3] === 'checks' }),
           client.invalidateQueries({ queryKey: serviceKey(orgId, serviceId) }),
         ]);
-      } else if (isApiError(error, 'forbidden')) setSaveProblem('saveErrorForbidden');
+      } else if (isForbidden(error)) setSaveProblem('saveErrorForbidden');
       else {
         setSaveProblem('saveErrorRejected');
         if (isApiError(error)) blame(error);
@@ -384,7 +388,7 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
         setGone(true);
         setSaveProblem('saveErrorGone');
       } else if (isApiError(error, 'conflict')) setSaveProblem('saveErrorConflict');
-      else if (isApiError(error, 'forbidden')) setSaveProblem('saveErrorForbiddenEdit');
+      else if (isForbidden(error)) setSaveProblem('saveErrorForbiddenEdit');
       else {
         setSaveProblem('saveErrorRejectedEdit');
         if (isApiError(error)) blame(error);
@@ -402,15 +406,14 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
       create.mutate();
       return;
     }
-    if (!mayStore || built.body === null) return;
-    const patch = updateBody(built.body, check);
-    if (patch === null) {
+    if (!mayStore || plan === null) return;
+    if (plan.kind !== 'send') {
       // a valid form whose change the contract would refuse is a client error: nothing is sent, and it is said
       setSaveProblem('saveErrorRejectedEdit');
       return;
     }
     setSaveProblem(null);
-    update.mutate(patch);
+    update.mutate(plan.body);
   };
 
   const baseUrl = service.envs.find((e) => e.envId === testEnv)?.baseUrl ?? null;
@@ -424,6 +427,7 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
     if (gone) saveHint = null;
     else if (invalid && attempted > 0) saveHint = t('saveBlockedInvalid');
     else if (unchanged) saveHint = t('saveNothingChanged');
+    else if (foreign) saveHint = t('saveBlockedForeign');
     else saveHint = mayStore ? null : t('saveBlockedEdit');
   } else saveHint = passed ? null : invalid && attempted > 0 ? t('saveBlockedInvalid') : t('saveBlocked');
   const quietProblem = saveProblem === 'saveErrorUnknown' || saveProblem === 'saveErrorUnknownEdit';
@@ -521,8 +525,13 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
                 mark('envIds');
                 setServerErrors({});
                 setSaveProblem(null);
-                // an agent that serves none of the chosen environments is no longer offered, so it is no longer chosen
-                const serving = (id: string): boolean => !id.startsWith('agent:') || agents.status !== 'ready' || agents.list.some((a) => `agent:${a.id}` === id && a.envIds.some((e) => next.includes(e)));
+                // a listed agent that serves none of the chosen environments is no longer offered, so it is no longer chosen; a location
+                // the client does not know (an agent missing from the list) stays: only an explicit untick of its box removes it
+                const serving = (id: string): boolean => {
+                  if (!id.startsWith('agent:') || agents.status !== 'ready') return true;
+                  const agent = agents.list.find((a) => `agent:${a.id}` === id);
+                  return agent === undefined || agent.envIds.some((e) => next.includes(e));
+                };
                 setDraft((d) => ({ ...d, envIds: next, runFrom: d.runFrom.filter(serving) }));
               }}
             />

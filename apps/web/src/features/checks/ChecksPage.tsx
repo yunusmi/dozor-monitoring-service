@@ -11,6 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useApi, useSession } from '../../app/public';
 import { canChange } from '../services/logic';
+import { isForbidden } from '../services/useServices';
 import { createHttpAllChecksSource, loadAllChecks, MAX_SERVICES, type AllChecksSource } from './allSource';
 import { isKnownKind } from './contract';
 import { KIND_LABEL } from './kinds';
@@ -88,7 +89,7 @@ export function AllChecksView({ source, now }: { source: AllChecksSource; now?: 
 
   let body;
   if (envId === null) body = <p className="chk-quiet" role="status">{t('allNoEnvs')}</p>;
-  else if (query.isError && isApiError(query.error, 'forbidden')) body = <ErrorScreen kind="forbidden" headingLevel={2} />;
+  else if (query.isError && isForbidden(query.error)) body = <ErrorScreen kind="forbidden" headingLevel={2} />;
   else if (query.isError) body = <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void query.refetch(); }} />;
   else if (query.isPending) body = <p className="chk-quiet" role="status" aria-busy="true">{t('allLoading')}</p>;
   else if (rows.length === 0) {

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { renderProbe, type RoleOptions } from '../search/probe.test-utils';
-import { loadAllChecks, parseListedChecks, runsIn, type ListedCheck } from './allSource';
+import { CONCURRENCY, loadAllChecks, parseListedChecks, runsIn, type AllChecksSource, type ListedCheck, type ServiceRef } from './allSource';
 import { backPath } from './CheckFormPage';
 import { AllChecksView } from './ChecksPage';
 import { createFakeAllChecksSource, sampleListedChecks, SAMPLE_SERVICES, type FakeListOptions } from './fakeList';
@@ -100,13 +100,27 @@ describe('G1 "All checks"', () => {
     expect(screen.getByRole('link', { name: 'К сервисам' }).getAttribute('href')).toBe('/services');
   });
 
-  it('reads the environment chosen in the switch', async () => {
-    const { fake } = await mount();
+  it('reads the environment chosen in the switch; a check of production only is gone in staging', async () => {
+    const sample = sampleListedChecks(NOW);
+    const auth = SAMPLE_SERVICES[0]!.id;
+    const [authHttp, authSsl] = sample[auth]!;
+    const { fake } = await mount({ checks: { ...sample, [auth]: [{ ...authHttp!, envIds: [PROD] }, authSsl!] } });
     await table();
+    expect(screen.getByText('https://auth.padelapp.club/api')).toBeTruthy();
     expect(fake.calls.services).toEqual([PROD]);
     fireEvent.click(screen.getByRole('radio', { name: 'staging' }));
     await waitFor(() => { expect(fake.calls.services).toContain(STAGING); });
+    await waitFor(() => { expect(screen.queryByText('https://auth.padelapp.club/api')).toBeNull(); });
+    // the checks of every environment stay
+    expect(await screen.findByText('https://gateway.padelapp.club/push-api/health')).toBeTruthy();
+    expect(fake.calls.checks.filter((c) => c.envId === STAGING)).toHaveLength(SAMPLE_SERVICES.length);
     expect(fake.calls.checks.every((c) => c.envId === PROD || c.envId === STAGING)).toBe(true);
+  });
+
+  it.each(['forbidden', 'env_scope_denied', 'insufficient_scope'] as const)('a refusal of rights (%s) is the forbidden screen, not a retry', async (code) => {
+    await mount({ fail: (c) => (c === 'checks' ? new ApiError({ code, status: 403, message: 'no' }) : null) });
+    expect(await screen.findByRole('heading', { name: /доступ/i })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
   });
 
   it('a failure of one service fails the list with a retry; a service deleted meanwhile (404) is skipped', async () => {
@@ -139,6 +153,73 @@ describe('G1 data', () => {
     expect(fake.calls.checks.map((c) => c.serviceId)).toEqual([SAMPLE_SERVICES[0]!.id, SAMPLE_SERVICES[1]!.id]);
     expect(all.items.map((i) => i.service.name)).toEqual(['gateway']);
     expect(runsIn({ envIds: null }, PROD)).toBe(true);
+  });
+
+  /** A source whose checks answer only when the test says so; it counts the requests in flight. */
+  function gatedSource(count: number) {
+    const services: ServiceRef[] = Array.from({ length: count }, (_, i) => ({ id: `s${String(i).padStart(3, '0')}`, name: `svc-${String(i).padStart(3, '0')}`, baseUrl: null, envIds: [PROD] }));
+    const pending: { id: string; signal: AbortSignal; resolve: (v: readonly ListedCheck[]) => void; reject: (e: Error) => void }[] = [];
+    let inFlight = 0;
+    let peak = 0;
+    const source: AllChecksSource = {
+      services: () => Promise.resolve(services),
+      checks: (id, _env, signal) => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        return new Promise<readonly ListedCheck[]>((resolve, reject) => {
+          let open = true;
+          const onAbort = (): void => { settle(); reject(new DOMException('aborted', 'AbortError')); };
+          const settle = (): void => {
+            if (!open) return;
+            open = false;
+            inFlight -= 1;
+            signal.removeEventListener('abort', onAbort);
+          };
+          pending.push({ id, signal, resolve: (v) => { settle(); resolve(v); }, reject: (e) => { settle(); reject(e); } });
+          signal.addEventListener('abort', onAbort, { once: true });
+        });
+      },
+    };
+    return { source, pending, peak: () => peak, inFlight: () => inFlight };
+  }
+  const tick = (): Promise<void> => new Promise((r) => { setTimeout(r, 0); });
+
+  it('never has more than CONCURRENCY requests in flight, and reads every service', async () => {
+    const gate = gatedSource(CONCURRENCY * 3 + 1);
+    const done = loadAllChecks(gate.source, PROD, new AbortController().signal);
+    for (let answered = 0; answered < CONCURRENCY * 3 + 1; answered += 1) {
+      await tick();
+      expect(gate.inFlight()).toBeLessThanOrEqual(CONCURRENCY);
+      const next = gate.pending.shift();
+      if (next === undefined) throw new Error('nothing in flight');
+      next.resolve([]);
+    }
+    await expect(done).resolves.toMatchObject({ items: [], truncated: false });
+    expect(gate.peak()).toBe(CONCURRENCY);
+  });
+
+  it('the first failure aborts the requests still in flight and starts no new one', async () => {
+    const gate = gatedSource(CONCURRENCY * 2);
+    const done = loadAllChecks(gate.source, PROD, new AbortController().signal);
+    await tick();
+    expect(gate.pending).toHaveLength(CONCURRENCY);
+    const [first, ...others] = gate.pending;
+    first!.reject(new ApiError({ code: 'unknown_code', status: 500, message: 'x' }));
+    await expect(done).rejects.toMatchObject({ status: 500 });
+    expect(others.every((p) => p.signal.aborted)).toBe(true);
+    await tick();
+    expect(gate.pending).toHaveLength(CONCURRENCY);
+    expect(gate.inFlight()).toBe(0);
+  });
+
+  it('an abort of the caller aborts every request in flight', async () => {
+    const gate = gatedSource(3);
+    const outer = new AbortController();
+    const done = loadAllChecks(gate.source, PROD, outer.signal);
+    await tick();
+    outer.abort();
+    await expect(done).rejects.toThrow();
+    expect(gate.pending.every((p) => p.signal.aborted)).toBe(true);
   });
 
   it('targets, intervals and locations in the words of the mockup', () => {

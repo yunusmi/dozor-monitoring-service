@@ -69,14 +69,38 @@ export interface StoredCheck {
   /** null: every environment of the service. */
   readonly envIds: readonly string[] | null;
   readonly minLocations: number | null;
+  /**
+   * The config the server sent holds keys this client does not know (the client schema drops them, `toClient`): `config` above lacks
+   * them, so a PATCH that replaces the config would delete them on the server. Absent: none (a check made by the client itself).
+   */
+  readonly foreignConfig?: boolean;
+}
+
+/** A config is a few levels deep; anything deeper than this is "not equal" (fails closed: nothing is taken as unchanged). */
+const MAX_JSON_DEPTH = 32;
+
+/** Two JSON values are equal: the same keys (in any order) with equal values, arrays in the same order. */
+export function jsonEqual(a: unknown, b: unknown, depth = 0): boolean {
+  if (a === b) return true;
+  if (depth >= MAX_JSON_DEPTH) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => jsonEqual(x, b[i], depth + 1));
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  const ka = Object.keys(a).filter((k) => a[k] !== undefined);
+  const kb = Object.keys(b).filter((k) => b[k] !== undefined);
+  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && jsonEqual(a[k], b[k], depth + 1));
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const whole = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : null);
 const strings = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x): x is string => typeof x === 'string') ? v : null);
 
-/** One row read by the open schema of the contract; null when it lacks what every check has. */
-function readStored(row: unknown): StoredCheck | null {
+/**
+ * One row read by the open schema of the contract; null when it lacks what every check has. `raw` is the row as the server sent it: a
+ * config key the open schema dropped makes the check `foreignConfig`.
+ */
+function readStored(row: unknown, raw: unknown): StoredCheck | null {
   if (!isPlainObject(row)) return null;
   const id = str(row['id']);
   const serviceId = str(row['service_id']);
@@ -97,13 +121,14 @@ function readStored(row: unknown): StoredCheck | null {
     runFrom: strings(row['run_from']) ?? [],
     envIds,
     minLocations: whole(row['min_locations']),
+    foreignConfig: !jsonEqual(isPlainObject(raw) ? raw['config'] : undefined, config),
   };
 }
 
 /** `GET /checks/{id}` and the answer of `PATCH /checks/{id}`: a check the contract cannot read is an error, never a blank form. */
 export function parseStoredCheck(raw: unknown): StoredCheck {
   const parsed = CLIENT_CHECK.safeParse(raw);
-  const check = parsed.success ? readStored(parsed.data) : null;
+  const check = parsed.success ? readStored(parsed.data, raw) : null;
   if (check === null) throw new TypeError('checks: the check does not match the contract');
   return check;
 }
@@ -112,8 +137,9 @@ export function parseStoredCheck(raw: unknown): StoredCheck {
 export function parseStoredChecks(raw: unknown): StoredCheck[] {
   const parsed = CLIENT_CHECK_LIST.safeParse(raw);
   if (!parsed.success) throw new TypeError('checks: the list of checks does not match the contract');
-  return parsed.data.map((row) => {
-    const check = readStored(row);
+  const rows: unknown[] = Array.isArray(raw) ? raw : [];
+  return parsed.data.map((row, i) => {
+    const check = readStored(row, rows[i]);
     if (check === null) throw new TypeError('checks: a check of the list does not match the contract');
     return check;
   });

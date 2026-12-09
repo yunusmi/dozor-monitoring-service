@@ -18,6 +18,7 @@ import {
   SENSITIVE_HEADERS,
   createBodyIsValid,
   firstIssuePath,
+  jsonEqual,
   testBodyIsValid,
   type CheckKind,
   type CreateBody,
@@ -54,6 +55,8 @@ export interface HeaderRow {
   readonly value: string;
   readonly secret: string;
   readonly prefix: string;
+  /** A literal header saved with an empty value (the contract allows `v: ""`): it may stay empty. A new row needs a value. */
+  readonly emptyAllowed?: boolean;
 }
 
 export interface Draft {
@@ -68,6 +71,8 @@ export interface Draft {
    * is unchanged the saved value goes back with its type (`5` stays `5`, never `"5"`).
    */
   readonly equalsTyped?: number | boolean;
+  /** The config of the saved check (edit mode): a field the form hides keeps its saved value (`keepWhenHidden`). */
+  readonly saved?: Readonly<Record<string, unknown>>;
 }
 
 // ---- the fields of the kinds ----
@@ -100,6 +105,11 @@ export interface FieldDef {
   readonly virtual?: boolean;
   /** A boolean the contract requires even when `when` hides it: it is sent as `false` (nothing is verified without SSL). */
   readonly falseWhenHidden?: boolean;
+  /**
+   * The contract accepts this field while `when` hides it: a saved check keeps its saved value (the form cannot show it, so it must not
+   * change it). A new check gets `falseWhenHidden` or nothing (the default of the contract).
+   */
+  readonly keepWhenHidden?: boolean;
 }
 
 const on = (v: Values, id: string): boolean => v[id] === '1';
@@ -158,8 +168,8 @@ export const SPECS: Readonly<Record<CheckKind, KindSpec>> = {
       text('user', 'fUser', { required: true }),
       secret('password', 'fPassword', 'password', { required: true, wide: true }),
       bool('ssl', 'fSsl', { def: '1' }),
-      bool('reject_unauthorized', 'fVerify', { def: '1', when: (v) => on(v, 'ssl'), falseWhenHidden: true }),
-      secret('ca', 'fCa', 'ca_cert', { wide: true, hint: 'hCa', when: (v) => on(v, 'ssl') }),
+      bool('reject_unauthorized', 'fVerify', { def: '1', when: (v) => on(v, 'ssl'), falseWhenHidden: true, keepWhenHidden: true }),
+      secret('ca', 'fCa', 'ca_cert', { wide: true, hint: 'hCa', when: (v) => on(v, 'ssl'), keepWhenHidden: true }),
     ],
     agentHint: true,
   },
@@ -171,7 +181,7 @@ export const SPECS: Readonly<Record<CheckKind, KindSpec>> = {
       text('username', 'fUsername', { hint: 'hUsername' }),
       secret('password', 'fPassword', 'password'),
       bool('tls', 'fTls'),
-      bool('reject_unauthorized', 'fVerify', { def: '1', when: (v) => on(v, 'tls') }),
+      bool('reject_unauthorized', 'fVerify', { def: '1', when: (v) => on(v, 'tls'), keepWhenHidden: true }),
       secret('ca', 'fCa', 'ca_cert', { wide: true, hint: 'hCa', when: (v) => on(v, 'tls') }),
       rule('min_hit_rate', 'fMinHit', { ...PCT, unit: 'unitPct' }),
       rule('max_mem_pct', 'fMaxMem', { ...PCT, unit: 'unitPct' }),
@@ -185,7 +195,7 @@ export const SPECS: Readonly<Record<CheckKind, KindSpec>> = {
       secret('auth', 'fAuthLogin', 'login', { required: true, wide: true }),
       text('vhost', 'fVhost', { required: true, def: '/' }),
       text('queues', 'fQueues', { required: true, def: '*', hint: 'hQueues' }),
-      bool('reject_unauthorized', 'fVerify', { def: '1', when: (v) => isHttps(v, 'mgmt_url') }),
+      bool('reject_unauthorized', 'fVerify', { def: '1', when: (v) => isHttps(v, 'mgmt_url'), keepWhenHidden: true }),
       secret('ca', 'fCa', 'ca_cert', { wide: true, hint: 'hCa', when: (v) => isHttps(v, 'mgmt_url') }),
       rule('max_ready', 'fMaxReady', { required: true, def: '1000', min: 0, max: 100_000_000 }),
       rule('no_consumers_s', 'fNoConsumers', { required: true, def: '120', min: 0, max: 604_800, unit: 'unitSec' }),
@@ -318,11 +328,25 @@ function readInt(def: FieldDef, raw: string, errors: Record<string, Problem>): n
   return n;
 }
 
-function collect(kind: CheckKind, v: Values, errors: Record<string, Problem>): Config {
+/** The saved value of a hidden field in the form the contract takes, or undefined when there is none (or it is not of the field's type). */
+function keptValue(def: FieldDef, saved: Readonly<Record<string, unknown>> | undefined): unknown {
+  if (def.keepWhenHidden !== true || saved === undefined) return undefined;
+  const raw = saved[def.id];
+  if (def.type === 'bool') return typeof raw === 'boolean' ? raw : undefined;
+  if (def.type === 'secret') {
+    const name: unknown = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? Reflect.get(raw, 'secret') : undefined;
+    return typeof name === 'string' && name !== '' ? { secret: name } : undefined;
+  }
+  return undefined;
+}
+
+function collect(kind: CheckKind, v: Values, errors: Record<string, Problem>, saved: Readonly<Record<string, unknown>> | undefined): Config {
   const config: Config = {};
   for (const def of SPECS[kind].fields) {
     if (def.when !== undefined && !def.when(v)) {
-      if (def.falseWhenHidden === true) config[def.id] = false;
+      const kept = keptValue(def, saved);
+      if (kept !== undefined) config[def.id] = kept;
+      else if (def.falseWhenHidden === true) config[def.id] = false;
       continue;
     }
     const raw = trim(v, def.id);
@@ -404,7 +428,7 @@ function buildHeaders(rows: readonly HeaderRow[], errors: Record<string, Problem
       else out.push({ k, secret: row.secret.trim(), ...(row.prefix === '' ? {} : { prefix: row.prefix }) });
     } else if (isSensitive(k)) {
       errors[key] = problem('headerNeedsSecret');
-    } else if (row.value === '') {
+    } else if (row.value === '' && row.emptyAllowed !== true) {
       errors[key] = problem('required');
     } else {
       out.push({ k, v: row.value });
@@ -484,10 +508,15 @@ function fieldOfPath(draft: Draft, path: readonly (string | number)[]): string |
   return field !== undefined && renderedFields(draft).has(field) ? field : undefined;
 }
 
-/** A field name the SERVER blames (`config.path`, `interval_s`, `config.expect.status`) as a field of this screen, or null. */
+/**
+ * A field name the SERVER blames as a field of this screen, or null. The API names a field of the request body `body.config.path`,
+ * `body.run_from.0` (apps/api errors: `body.`, `query.`, `header.`); a bare `config.path` is read the same way. Only the body has fields here.
+ */
 export function fieldFromApi(draft: Draft, name: string | undefined): string | null {
   if (name === undefined || name === '') return null;
-  return fieldOfPath(draft, name.split('.')) ?? null;
+  const path = name.split('.');
+  if (path[0] === 'query' || path[0] === 'header' || path[0] === 'params') return null;
+  return fieldOfPath(draft, path[0] === 'body' ? path.slice(1) : path) ?? null;
 }
 
 export interface Built {
@@ -503,7 +532,7 @@ export function build(draft: Draft, service: ServiceInfo | null, ctx: BuildConte
   const errors: Record<string, Problem> = {};
   const v = draft.values;
   const heartbeat = draft.kind === 'heartbeat';
-  const config = draft.kind === 'http' ? buildHttp(draft, errors) : collect(draft.kind, v, errors);
+  const config = draft.kind === 'http' ? buildHttp(draft, errors) : collect(draft.kind, v, errors, draft.saved);
   if (draft.kind !== 'http') finishKind(draft.kind, v, config, errors, ctx);
 
   const body: Record<string, unknown> = { kind: draft.kind, config, severity: trim(v, 'severity') };
@@ -594,7 +623,8 @@ function httpValues(config: Readonly<Record<string, unknown>>, values: Record<st
     // ids of saved rows never meet the ids of new rows (`h1`, `h2` of the form)
     const id = `s${String(i)}`;
     if (typeof h['secret'] === 'string') return [{ id, name: h['k'], mode: 'secret', value: '', secret: h['secret'], prefix: typeof h['prefix'] === 'string' ? h['prefix'] : '' }];
-    return [{ id, name: h['k'], mode: 'literal', value: asText(h['v']), secret: '', prefix: '' }];
+    const value = asText(h['v']);
+    return [{ id, name: h['k'], mode: 'literal', value, secret: '', prefix: '', ...(h['v'] === '' ? { emptyAllowed: true } : {}) }];
   });
   return equalsTyped === undefined ? { headers } : { headers, equalsTyped };
 }
@@ -635,21 +665,54 @@ export function draftFromCheck(check: StoredCheck, kind: CheckKind, service: Ser
     }
   }
   const envIds = check.envIds === null ? (service?.envs ?? []).filter((e) => e.enabled).map((e) => e.envId) : [...check.envIds];
-  const draft: Draft = { kind, values, headers, runFrom: kind === 'heartbeat' ? [] : [...check.runFrom], envIds };
+  const draft: Draft = { kind, values, headers, runFrom: kind === 'heartbeat' ? [] : [...check.runFrom], envIds, saved: config };
   return equalsTyped === undefined ? draft : { ...draft, equalsTyped };
 }
 
+/** What a save of a saved check sends: a PATCH body, or why nothing can be sent. */
+export type UpdatePlan =
+  | { readonly kind: 'send'; readonly body: Readonly<Record<string, unknown>> }
+  /** The contract would refuse the body (a client error: nothing is sent, and it is said). */
+  | { readonly kind: 'invalid' }
+  /** The config changed, but the saved one holds settings this client cannot read: replacing it would drop them. */
+  | { readonly kind: 'foreign' };
+
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => {
+  const sa = new Set(a);
+  const sb = new Set(b);
+  return sa.size === sb.size && [...sa].every((x) => sb.has(x));
+};
+
+/** The saved config as a request would carry it: the heartbeat token is issued by the server and never sent. */
+function sentPartOf(stored: StoredCheck): Readonly<Record<string, unknown>> {
+  if (stored.kind !== 'heartbeat' || !Object.hasOwn(stored.config, 'token')) return stored.config;
+  return Object.fromEntries(Object.entries(stored.config).filter(([k]) => k !== 'token'));
+}
+
 /**
- * The body of `PATCH /checks/{id}` from a valid create body. `min_locations` has no field on the screen: it stays as saved, unless fewer
- * locations are chosen now than it asks for (it could never be met), then it is the number of chosen locations. The flapping window
- * (`flap_n`, `flap_m`) is not on the screen either and is never sent. Null when the contract would refuse the body.
+ * The body of `PATCH /checks/{id}` from a valid create body and the environments chosen in the form. An omitted field stays as saved:
+ *  - `config` is sent only when it differs from the saved one (it replaces the whole config); a saved config with settings this client
+ *    cannot read (`foreignConfig`) is never replaced, the plan is `foreign`;
+ *  - `env_ids` is sent only when the chosen set differs from the saved one. A saved list stays a list, also when every environment of
+ *    the service is ticked now: open question for the owner (Q in the report of T-337), until then an edit never widens a check to
+ *    "every environment", which would also take in environments added later. `null` stays null when every enabled environment is chosen;
+ *  - `min_locations` has no field on the screen: it stays as saved, unless fewer locations are chosen now than it asks for (it could never
+ *    be met), then it is the number of chosen locations. The flapping window (`flap_n`, `flap_m`) is never sent.
  */
-export function updateBody(body: CreateBody, stored: StoredCheck): Readonly<Record<string, unknown>> | null {
+export function updateBody(body: CreateBody, stored: StoredCheck, chosenEnvIds: readonly string[]): UpdatePlan {
   const out: Record<string, unknown> = { ...body };
   delete out['min_locations'];
+  delete out['env_ids'];
+  if (stored.envIds === null) {
+    // build sends null exactly when every enabled environment is chosen
+    const built = body['env_ids'];
+    if (built !== null && built !== undefined) out['env_ids'] = built;
+  } else if (!sameSet(chosenEnvIds, stored.envIds)) out['env_ids'] = [...chosenEnvIds];
+  if (jsonEqual(body.config, sentPartOf(stored))) delete out['config'];
+  else if (stored.foreignConfig === true) return { kind: 'foreign' };
   const runFrom = body['run_from'];
   if (body.kind !== 'heartbeat' && Array.isArray(runFrom) && stored.minLocations !== null && stored.minLocations > runFrom.length) out['min_locations'] = runFrom.length;
-  return updateBodyIsValid(out) ? out : null;
+  return updateBodyIsValid(out) ? { kind: 'send', body: out } : { kind: 'invalid' };
 }
 
 /**

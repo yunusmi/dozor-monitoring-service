@@ -6,6 +6,7 @@ import { Link } from '@tanstack/react-router';
 import { useMemo } from 'react';
 import { useFormat } from '../../app/public';
 import { evaluateSsl } from '@dozor/core/checks';
+import { isEditableCheckKind } from './contract';
 import { belongsTo, isNotRunning } from './logic';
 import { messages } from './messages';
 import { TabState } from './states';
@@ -54,7 +55,7 @@ export function SslTab({ source, serviceId, envId, now, mayChange = false }: { s
             {isNotRunning(row) && (
               <span className="svc-list-tags"><Tag variant="outline" title={t('notRunningHint')}>{t('notRunning')}</Tag></span>
             )}
-            {mayChange && (
+            {mayChange && isEditableCheckKind(row.kind) && (
               <Link to="/services/$serviceId/checks/$checkId/edit" params={{ serviceId, checkId: row.id }} className="svc-edit-link" aria-label={t('editCheck', { name: host })}>
                 <PencilSimple size={16} aria-hidden="true" />
               </Link>

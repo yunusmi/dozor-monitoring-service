@@ -1,5 +1,6 @@
 // Composition of the worker process: scheduler, round sweep, heartbeat sweep, agent offline sweep, escalation timer, swap expiry sweep and
-// janitor (T-260; dozor_system finds the work, dozor_app does it in the scope of the company; all of them need no leader), run consumers and the consumer of agent results (dozor_app, T-215) and the notifier (outbox relay and delivery consumer, T-052, wired by T-221) on one
+// janitor (T-260; dozor_system finds the work, dozor_app does it in the scope of the company; with it the scope janitor of archived
+// environments, T-238; all of them need no leader), run consumers and the consumer of agent results (dozor_app, T-215) and the notifier (outbox relay and delivery consumer, T-052, wired by T-221) on one
 // reconnecting AMQP connection. The result writer runs the incident engine. startWorker owns the check runner it is given: it closes it after
 // the consumers stopped (and when the start fails). With WORKER_SCHEDULED_SENDS=on the jobs of the scheduled sends (T-328: digest, shift
 // reminders, SLO burn alerts) run next to the relay (T-340); the notifier delivers their rows and the swap notices (notifier/oncall).
@@ -21,6 +22,7 @@ import { RoundSweeper } from './incidents/sweep.ts';
 import { redisClaims } from './jobs/claims.ts';
 import { Janitor, janitorDatabases } from './jobs/janitor/janitor.ts';
 import { ANSWERED_JANITOR_PARAMS } from './jobs/janitor/params.ts';
+import { ScopeJanitor } from './janitor/scopes.ts';
 import { AgentResultConsumer } from './jobs/agent-consumer.ts';
 import { prefetchWithin, RunConsumer } from './jobs/consumer.ts';
 import type { Logger } from './logger.ts';
@@ -91,6 +93,73 @@ export interface WorkerDeps {
   readonly swapExpiryTickMs?: number;
   /** Tick of the janitor (default 60 s, jobs/janitor). */
   readonly janitorTickMs?: number;
+  /** Pause between two runs of the scope janitor (default SCOPE_JANITOR_TICK_MS, janitor/scopes.ts). */
+  readonly scopeJanitorTickMs?: number;
+}
+
+/**
+ * The scope janitor (T-177, wired by T-238): one run every 60 s, at most SCOPE_JANITOR_COMPANIES companies a run. Sizing (T-177 review):
+ * COMPANIES_SQL finds every company that has an environment archived more than 31 days ago (the rows stay after the purge), and each
+ * costs one plain read in its own transaction per pass, so a run is kept small and a pass over 6000 such companies takes 10 hours; the
+ * strip is not urgent (an archived id already grants nothing; it only leaves the scopes). A stop aborts the run in flight (between and
+ * inside companies), so it fits the stop budget of the producers (main.ts).
+ */
+export const SCOPE_JANITOR_TICK_MS = 60_000;
+export const SCOPE_JANITOR_COMPANIES = 10;
+
+/** What the worker needs of the scope janitor: one bounded run that ends early when `signal` aborts (janitor/scopes.ts ScopeJanitor). */
+export interface ScopeJanitorRun {
+  run(signal: AbortSignal): Promise<unknown>;
+}
+
+/**
+ * Runs the scope janitor every `tickMs` (the pause after a run ends) until `stop`, which aborts the run in flight (its statement is
+ * cancelled, no further company is started) and waits for it to end. A run that throws (the list of companies could not be read; a
+ * failed company is logged by the janitor itself) is logged and tried again next tick; the end of a run by the stop is not a failure.
+ */
+export class ScopeJanitorTimer {
+  readonly #janitor: ScopeJanitorRun;
+  readonly #logger: Logger;
+  readonly #tickMs: number;
+  #timer: NodeJS.Timeout | null = null;
+  #running: Promise<unknown> | null = null;
+  #abort: AbortController | null = null;
+  #stopped = true;
+
+  constructor(janitor: ScopeJanitorRun, logger: Logger, tickMs: number = SCOPE_JANITOR_TICK_MS) {
+    if (!Number.isSafeInteger(tickMs) || tickMs < 1) throw new RangeError('scope janitor: tickMs must be a positive integer');
+    this.#janitor = janitor;
+    this.#logger = logger;
+    this.#tickMs = tickMs;
+  }
+
+  start(): void {
+    if (!this.#stopped) return;
+    this.#stopped = false;
+    const abort = new AbortController();
+    this.#abort = abort;
+    const loop = (): void => {
+      if (this.#stopped) return;
+      this.#running = this.#janitor
+        .run(abort.signal)
+        .catch((error: unknown) => {
+          if (!abort.signal.aborted) this.#logger.error('janitor.scopes_tick_failed', error);
+        })
+        .finally(() => {
+          this.#running = null;
+          if (!this.#stopped) this.#timer = setTimeout(loop, this.#tickMs);
+        });
+    };
+    loop();
+  }
+
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = null;
+    this.#abort?.abort();
+    await this.#running;
+  }
 }
 
 /**
@@ -117,6 +186,12 @@ export interface RunningWorker {
    * twice), though it does not split the work (jobs/janitor/README.md).
    */
   readonly janitor: Janitor | null;
+  /**
+   * Strips environments archived more than 31 days ago from the scopes of members, tokens and invites (T-177, wired by T-238); runs
+   * with the janitor (scheduler instance and config.janitor). Safe on several workers at once (company row lock, SKIP LOCKED rows,
+   * idempotent statements, janitor/scopes.ts).
+   */
+  readonly scopeJanitor: ScopeJanitorTimer | null;
   readonly consumer: RunConsumer | null;
   /**
    * Agent results handed over by the API (dozor.agent.results, T-215): stored once with the incident engine in their transaction. Every
@@ -247,6 +322,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   let escalation: EscalationTimer | null = null;
   let swapExpiry: SwapExpirySweep | null = null;
   let janitor: Janitor | null = null;
+  let scopeJanitor: ScopeJanitorTimer | null = null;
   let consumer: RunConsumer | null = null;
   let agentResults: AgentResultConsumer | null = null;
   let notifier: RunningNotifier | null = null;
@@ -419,6 +495,13 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
           ...(deps.janitorTickMs === undefined ? {} : { tickMs: deps.janitorTickMs }),
         });
         janitor.start();
+        // The same switch and instance as the janitor: the scopes are cleaned where the rest is (T-238).
+        scopeJanitor = new ScopeJanitorTimer(
+          new ScopeJanitor({ system: system(), app: app(), logger, companiesPerRun: SCOPE_JANITOR_COMPANIES, scopeTimeoutMs: JANITOR_SCOPE_TIMEOUT_MS }),
+          logger,
+          deps.scopeJanitorTickMs,
+        );
+        scopeJanitor.start();
       }
     }
   } catch (error) {
@@ -429,6 +512,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     await escalation?.stop().catch(() => undefined);
     await swapExpiry?.stop().catch(() => undefined);
     await janitor?.stop().catch(() => undefined);
+    await scopeJanitor?.stop().catch(() => undefined);
     await realtime?.stop().catch(() => undefined);
     await stopScheduled(scheduledSends).catch(() => undefined);
     // relay, then the delivery consumer (nothing was taken yet or it ends at once), then the broker
@@ -467,7 +551,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     janitor: janitorInfo,
     scheduledSends: scheduledSends !== null,
   });
-  const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, swapExpiry, janitor, consumer, agentResults, notifier, realtime, scheduledSends };
+  const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, swapExpiry, janitor, scopeJanitor, consumer, agentResults, notifier, realtime, scheduledSends };
   let closing: Promise<void> | null = null;
   return {
     ...started,
@@ -497,6 +581,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
           step('worker.escalation_stop_failed', () => started.escalation?.stop()),
           step('worker.swap_expiry_stop_failed', () => started.swapExpiry?.stop()),
           step('worker.janitor_stop_failed', () => started.janitor?.stop()),
+          step('worker.scope_janitor_stop_failed', () => started.scopeJanitor?.stop()),
           step('worker.relay_stop_failed', () => started.notifier?.relay?.stop()),
           step('worker.realtime_stop_failed', () => started.realtime.stop()),
           step('worker.status_sweep_stop_failed', () => started.notifier?.sweep?.stop()),

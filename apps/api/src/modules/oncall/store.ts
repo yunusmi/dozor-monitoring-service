@@ -450,8 +450,9 @@ export function sqlOnCallStore(newId: () => string): OnCallStore {
       return rows.map((r) => str(r, 'user_id', 'memberships'));
     },
 
+    // The live environments only (Q-65, T-238): an archived one grants nothing, so a member scoped to it sees none of its bindings.
     async companyEnvIds(t) {
-      const rows = await t.models.Environment.findAll({ attributes: ['id'], transaction: t.transaction });
+      const rows = await t.models.Environment.findAll({ attributes: ['id'], where: { archivedAt: null }, transaction: t.transaction });
       return rows.map((row) => row.id);
     },
 

@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 // Test support of the contracts package: every REST endpoint in one list (production code has no shared registry).
 import { endpoints as allEndpoints } from '../../../../packages/contracts/src/all-endpoints.ts';
-import { bodyKeys, checkAuthRoles, checkFieldRoles, checkMember, checkRouteAccess, enforceFieldRoles, roleOfAction } from './access.ts';
+import { bodyKeys, checkAuthRoles, checkFieldRoles, checkMember, checkRouteAccess, enforceFieldRoles, needsCompanyEnvs, roleOfAction, tokenViewScope, viewScope } from './access.ts';
+import type { Principal } from './auth.ts';
 import { ApiError } from './errors.ts';
 
 const body = z.strictObject({ name: z.string(), custom_domain: z.string().nullable().optional() });
@@ -153,5 +154,51 @@ describe('member against action', () => {
     expect(codeOf(() => checkMember({ role: 'admin', envScope: [] }, 'secrets.manage'))).toBe('env_scope_denied');
     // The role comes first: a viewer limited to environments is `forbidden`, not `env_scope_denied`.
     expect(codeOf(() => checkMember({ role: 'viewer', envScope: ['e1'] }, 'services.manage'))).toBe('forbidden');
+  });
+
+  describe('archived environments grant nothing (Q-65, T-238): companyEnvIds are the live environments of the company', () => {
+    const codeOf = (fn: () => void): string => {
+      try {
+        fn();
+      } catch (error) {
+        return error instanceof ApiError ? error.code : 'other';
+      }
+      return 'none';
+    };
+    // e1 archived: the pipeline (companyEnvIdsOf) reads e2 and e3 only.
+    const live = ['e2', 'e3'];
+
+    it('the pipeline reads the live environments for a limited member on a viewing route only', () => {
+      for (const action of ['services.view', 'checks.view', 'incidents.view', 'slo.view', 'maintenance.view'] as const) {
+        expect(needsCompanyEnvs({ role: 'viewer', envScope: ['e1'] }, action)).toBe(true);
+      }
+      // An environment action is decided by its handler on the object with the live environments (canChange, objectView).
+      expect(needsCompanyEnvs({ role: 'engineer', envScope: ['e1'] }, 'deploys.mark')).toBe(false);
+      // Nothing to read: a member of every environment, a company-wide or self action, a route without an action.
+      expect(needsCompanyEnvs({ role: 'viewer', envScope: null }, 'services.view')).toBe(false);
+      expect(needsCompanyEnvs({ role: 'admin', envScope: ['e1'] }, 'secrets.manage')).toBe(false);
+      expect(needsCompanyEnvs({ role: 'viewer', envScope: ['e1'] }, 'org.leave')).toBe(false);
+      expect(needsCompanyEnvs({ role: 'viewer', envScope: ['e1'] }, null)).toBe(false);
+    });
+
+    it('a member limited to archived environments only is refused every viewing route, never widened', () => {
+      for (const action of ['services.view', 'checks.view', 'incidents.view', 'slo.view'] as const) {
+        expect(codeOf(() => checkMember({ role: 'viewer', envScope: ['e1'] }, action, live))).toBe('env_scope_denied');
+        expect(() => viewScope({ role: 'viewer', envScope: ['e1'] }, action, live)).toThrow(expect.objectContaining({ code: 'env_scope_denied' }) as Error);
+      }
+      // An archived environment next to a live one: only the live one is seen.
+      expect(codeOf(() => checkMember({ role: 'viewer', envScope: ['e1', 'e2'] }, 'services.view', live))).toBe('none');
+      expect(viewScope({ role: 'viewer', envScope: ['e1', 'e2'] }, 'services.view', live)).toEqual(['e2']);
+      // A company with no live environment at all: nobody limited passes.
+      expect(codeOf(() => checkMember({ role: 'viewer', envScope: ['e1', 'e2'] }, 'services.view', []))).toBe('env_scope_denied');
+      // A member of every environment sees every live environment, none of the archived ones.
+      expect(viewScope({ role: 'viewer', envScope: null }, 'services.view', live)).toBeNull();
+    });
+
+    it('a token limited to archived environments only sees nothing (tokenViewScope with the live environments)', () => {
+      const tokenOf = (envScope: readonly string[] | null): Principal => ({ kind: 'token', tokenId: 't1', orgId: 'o1', scopes: ['metrics:read'], envScope });
+      expect(() => tokenViewScope(tokenOf(['e1']), 'services.view', live)).toThrow(expect.objectContaining({ code: 'env_scope_denied' }) as Error);
+      expect(tokenViewScope(tokenOf(['e1', 'e3']), 'services.view', live)).toEqual(['e3']);
+    });
   });
 });

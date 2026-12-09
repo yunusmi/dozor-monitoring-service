@@ -1,5 +1,4 @@
 import { BellRinging } from '@phosphor-icons/react/dist/ssr/BellRinging';
-import { ChatText } from '@phosphor-icons/react/dist/ssr/ChatText';
 import { Plugs } from '@phosphor-icons/react/dist/ssr/Plugs';
 import { SlidersHorizontal } from '@phosphor-icons/react/dist/ssr/SlidersHorizontal';
 import { defineFeature } from '../../app/public';
@@ -21,7 +20,8 @@ export default defineFeature({
   navigation: [
     { id: 'alerting.rules.nav', section: 'settings', label: messages.ref('rulesNav'), icon: SlidersHorizontal, to: '/settings/alert-rules', order: 20 },
     { id: 'alerting.notifications.nav', section: 'settings', label: messages.ref('notifNav'), icon: BellRinging, to: '/settings/notifications', order: 30 },
-    { id: 'alerting.templates.nav', section: 'settings', label: messages.ref('tplNav'), icon: ChatText, to: '/settings/templates', order: 35 },
-    { id: 'alerting.integrations.nav', section: 'settings', label: messages.ref('intNav'), icon: Plugs, to: '/settings/integrations', order: 55 },
+    { id: 'alerting.integrations.nav', section: 'settings', label: messages.ref('intNav'), icon: Plugs, to: '/settings/integrations', order: 65 },
   ],
+  // N5 templates are not in the settings menu (README: G1-G4 only); the notifications page links them. Kept in the Ctrl+K palette.
+  commands: [{ id: 'alerting.templates.open', label: messages.ref('tplNav'), action: { kind: 'navigate', to: '/settings/templates' } }],
 });

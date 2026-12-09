@@ -33,10 +33,12 @@ export function checkObject(envIds: readonly string[] | null, serviceEnvIds: rea
  * What the caller sees of a check (Q-51): `envIds` are the only environments whose data may be shown. A token: core shows nothing to
  * `checks:write` (`tokenObjectView`, writes do not imply reads, Q-58 open), yet the contract lets such a token list checks; as for
  * services (DECISIONS 2026-12-04, interim until T-178) the token sees what a viewer with its environments (as the pipeline read them
- * again in this transaction) would see.
+ * again in this transaction) would see. `companyEnvIds` are the live environments of the company (services/store.ts companyEnvIds):
+ * the object goes through `checkObject`, so an archived or gone environment of the check or its service shows nothing and makes
+ * nothing visible, whatever the caller's scope names (Q-65, T-238).
  */
 export function checkView(ctx: RequestContext, envIds: readonly string[] | null, serviceEnvIds: readonly string[], companyEnvIds: readonly string[]): ObjectView {
-  const object = { kind: 'check', envIds, serviceEnvIds } as const;
+  const object = checkObject(envIds, serviceEnvIds, companyEnvIds);
   if (ctx.member !== null) return objectView(ctx.member, object, companyEnvIds);
   if (ctx.principal.kind === 'token') return objectView({ role: 'viewer', envScope: ctx.principal.envScope }, object, companyEnvIds);
   return { visible: false, envIds: [] };

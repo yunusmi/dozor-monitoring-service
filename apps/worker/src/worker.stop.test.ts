@@ -13,6 +13,12 @@ const h = vi.hoisted(() => {
     brokerClose: null as Error | null,
     janitorOptions: [] as unknown[],
     hangs: 'scheduler',
+    /** The scope janitor (T-238): its options, its runs, and a run that waits for `scopeLatch`. */
+    scopeOptions: [] as unknown[],
+    scopeRuns: 0,
+    scopeLatch: null as Promise<void> | null,
+    scopeAborted: false,
+    scopeFail: null as Error | null,
   };
   const producer = (name: string) =>
     class {
@@ -63,6 +69,24 @@ vi.mock('./jobs/janitor/janitor.ts', () => {
     janitorDatabases: () => ({}),
   };
 });
+vi.mock('./janitor/scopes.ts', () => ({
+  ScopeJanitor: class {
+    constructor(options: unknown) {
+      h.state.scopeOptions.push(options);
+    }
+    async run(signal: AbortSignal): Promise<void> {
+      h.state.scopeRuns += 1;
+      if (h.state.scopeLatch !== null) {
+        // A company in flight: it ends when the stop aborts it (the statement is cancelled), after `scopeLatch` (its rollback).
+        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+        h.state.scopeAborted = signal.aborted;
+        await h.state.scopeLatch;
+        throw new Error('cancelled');
+      }
+      if (h.state.scopeFail !== null) throw h.state.scopeFail;
+    }
+  },
+}));
 vi.mock('./notifier/email/email.ts', () => ({ EmailSender: class {} }));
 vi.mock('./notifier/core/index.ts', () => ({
   startNotifier: () => ({
@@ -91,7 +115,7 @@ vi.mock('@dozor/database/client', () => ({
   }),
 }));
 
-const { startWorker } = await import('./worker.ts');
+const { JANITOR_SCOPE_TIMEOUT_MS, SCOPE_JANITOR_COMPANIES, SCOPE_JANITOR_TICK_MS, ScopeJanitorTimer, startWorker } = await import('./worker.ts');
 
 const config = {
   appDatabase: {},
@@ -132,6 +156,11 @@ beforeEach(() => {
   h.state.brokerClose = null;
   h.state.janitorOptions.length = 0;
   h.state.hangs = 'scheduler';
+  h.state.scopeOptions.length = 0;
+  h.state.scopeRuns = 0;
+  h.state.scopeLatch = null;
+  h.state.scopeAborted = false;
+  h.state.scopeFail = null;
 });
 
 const PRODUCERS = ['scheduler.stop', 'sweeper.stop', 'heartbeat.stop', 'agentSweep.stop', 'escalation.stop', 'swapExpiry.stop', 'janitor.stop', 'relay.stop'];
@@ -269,5 +298,101 @@ describe('the swap expiry sweep and the janitor (T-260)', () => {
     await expect(worker.close(10)).rejects.toThrow('janitor down');
     expect(log.errors).toEqual(['worker.janitor_stop_failed']);
     expect(h.state.calls).toEqual(expect.arrayContaining(['consumer.stop', 'broker.close', 'app.close']));
+  });
+});
+
+describe('the scope janitor of archived environments (T-177, wired by T-238)', () => {
+  it('runs with the janitor on the scheduler instance, small runs within the stop budget', async () => {
+    const worker = await startWorker(config, deps(logger()));
+    expect(worker.scopeJanitor).not.toBeNull();
+    expect(h.state.scopeOptions).toHaveLength(1);
+    expect(h.state.scopeOptions[0]).toMatchObject({ companiesPerRun: SCOPE_JANITOR_COMPANIES, scopeTimeoutMs: JANITOR_SCOPE_TIMEOUT_MS });
+    // The first run starts at once.
+    expect(h.state.scopeRuns).toBe(1);
+    await worker.close(10);
+  });
+
+  it('none without the janitor configuration or without the scheduler', async () => {
+    for (const variant of [{ ...config, janitor: null }, { ...config, janitor: undefined }, { ...config, scheduler: false }]) {
+      const worker = await startWorker(variant as WorkerConfig, deps(logger()));
+      expect(worker.scopeJanitor).toBeNull();
+      await worker.close(10);
+    }
+    expect(h.state.scopeOptions).toEqual([]);
+    expect(h.state.scopeRuns).toBe(0);
+  });
+
+  it('close() aborts the run in flight, waits for it to end before the consumers and the databases, and logs no failure for it', async () => {
+    let release = (): void => undefined;
+    h.state.scopeLatch = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const log = logger();
+    const worker = await startWorker(config, deps(log));
+    expect(h.state.scopeAborted).toBe(false);
+    const closing = worker.close(10);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The run was told to stop at once, and close() still waits for it to end.
+    expect(h.state.scopeAborted).toBe(true);
+    expect(h.state.calls).not.toContain('consumer.stop');
+    expect(h.state.calls).not.toContain('app.close');
+    release();
+    await closing;
+    expect(h.state.calls.at(-1)).toBe('app.close');
+    // No second run after the stop; the run ended by the stop is no failure.
+    expect(h.state.scopeRuns).toBe(1);
+    expect(log.errors.filter((event) => event.includes('scope'))).toEqual([]);
+  });
+
+  it('a failed run is logged under its own event and the worker still stops cleanly', async () => {
+    h.state.scopeFail = new Error('scopes down');
+    const log = logger();
+    const worker = await startWorker(config, deps(log));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await worker.close(10);
+    // (the realtime relay of the mocked databases may log too; only the scope janitor matters here)
+    expect(log.errors.filter((event) => event.includes('scope'))).toEqual(['janitor.scopes_tick_failed']);
+  });
+});
+
+describe('ScopeJanitorTimer', () => {
+  it('runs again tickMs after a run ended, also after a failure, and never after stop()', async () => {
+    vi.useFakeTimers();
+    try {
+      const log = logger();
+      let runs = 0;
+      const timer = new ScopeJanitorTimer(
+        {
+          run: () => {
+            runs += 1;
+            return runs === 2 ? Promise.reject(new Error('down')) : Promise.resolve();
+          },
+        },
+        log,
+        1_000,
+      );
+      timer.start();
+      timer.start();
+      expect(runs).toBe(1);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(runs).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(runs).toBe(2);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(runs).toBe(3);
+      expect(log.errors).toEqual(['janitor.scopes_tick_failed']);
+      await timer.stop();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(runs).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('refuses a tick that is not a positive whole number of ms', () => {
+    for (const tick of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => new ScopeJanitorTimer({ run: () => Promise.resolve() }, logger(), tick)).toThrow(RangeError);
+    }
+    expect(SCOPE_JANITOR_TICK_MS).toBe(60_000);
   });
 });

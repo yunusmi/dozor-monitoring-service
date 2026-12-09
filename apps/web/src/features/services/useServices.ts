@@ -60,11 +60,21 @@ export function useCheckList(source: ServicesSource, id: string, envId: string |
 
 const FIRST_PAGE: string | null = null;
 
+/**
+ * The query resource of the history: its own, not `services`. Server events invalidate `services` on every `check.result` (app/api/
+ * invalidation.ts), and a refetch of an infinite query reads every loaded batch again (up to `HISTORY_BATCH.maxRequests` each) from an
+ * endpoint that is costly until T-349 adds its indexes. No event names this resource: the history is read again when it is older
+ * than `HISTORY_STALE_MS` and the tab is opened or the window regains focus, or by the retry of an error.
+ */
+export const HISTORY_RESOURCE = 'service-history';
+export const HISTORY_STALE_MS = 60_000;
+
 /** K6: the history in batches (see `collectHistory`); "show more" is `fetchNextPage`, the window and the day cells come with the first batch. */
 export function useHistory(source: ServicesSource, id: string, envId: string | null, enabled: boolean) {
   const scope = useServicesScope(envId);
   return useInfiniteQuery({
-    queryKey: queryKey(scope, 'services', 'history', id),
+    queryKey: queryKey(scope, HISTORY_RESOURCE, id),
+    staleTime: HISTORY_STALE_MS,
     queryFn: ({ signal, pageParam }): Promise<HistoryBatch> => collectHistory((cursor, s) => source.history(id, envId, cursor, s), pageParam, signal),
     initialPageParam: FIRST_PAGE,
     getNextPageParam: (last: HistoryBatch): string | undefined => last.next ?? undefined,

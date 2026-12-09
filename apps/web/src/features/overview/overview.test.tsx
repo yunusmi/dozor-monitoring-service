@@ -548,6 +548,22 @@ describe('X8: Dozor degradation banners on the overview', () => {
     expect(screen.queryByRole('region', { name: 'Состояние Dozor' })).toBeNull();
   });
 
+  it.each(['admin', 'owner', 'viewer'])('a limited %s reads neither GET /agents nor GET /secrets (refused to a limited scope)', async (r) => {
+    const notices = createFakeNoticeSource([agent('dev-box')], [{ id: 's1', name: 'yc-root-ca', caExpiresAt: inDays(2), usedBy: 1 }]);
+    await mount(createFakeOverviewSource(SAMPLE_OVERVIEW), { role: r, unrestrictedScope: false }, 1440, notices);
+    await screen.findByRole('table', { name: 'Сервисы' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(notices.calls).toEqual({ agents: 0, secrets: 0 });
+    expect(screen.queryByRole('region', { name: 'Состояние Dozor' })).toBeNull();
+  });
+
+  it('an unrestricted admin reads both', async () => {
+    const notices = createFakeNoticeSource([], []);
+    await mount(createFakeOverviewSource(SAMPLE_OVERVIEW), { role: 'admin', unrestrictedScope: true }, 1440, notices);
+    await screen.findByRole('table', { name: 'Сервисы' });
+    await waitFor(() => { expect(notices.calls).toEqual({ agents: 1, secrets: 1 }); });
+  });
+
   it('nothing to say: no section; a signal that fails shows no banner and the overview stays', async () => {
     await mount(createFakeOverviewSource(SAMPLE_OVERVIEW), OWNER, 1440, createFakeNoticeSource([agent('ok', { status: 'online' })]));
     await screen.findByRole('table', { name: 'Сервисы' });

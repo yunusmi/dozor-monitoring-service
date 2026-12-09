@@ -1,7 +1,7 @@
 import { isHostName, isIpLiteral, parseBaseUrl } from '@dozor/core/config';
 import { hasRole } from '../../app/public';
 import { baseUrlIsValid } from './contract';
-import type { HistoryDay, HistoryItem, HistoryPage, ServiceRow, ServiceSummary } from './source';
+import { HISTORY_PAGE_LIMIT, type HistoryDay, type HistoryItem, type HistoryPage, type ServiceRow, type ServiceSummary } from './source';
 
 // ---- groups (S2) ----
 
@@ -210,7 +210,7 @@ export type HistoryLoader = (cursor: string | null, signal: AbortSignal) => Prom
  * empty) while `next_cursor` is set (check changes the caller may not see are filtered after the read), so a batch follows the cursor
  * until it has `want` items, the window ends, or `maxRequests` is reached; then the rest waits for the next press.
  */
-export const HISTORY_BATCH = { want: 20, maxRequests: 5 } as const;
+export const HISTORY_BATCH = { want: HISTORY_PAGE_LIMIT, maxRequests: 5 } as const;
 
 /** Reads one batch of the history from `cursor`. A cursor the server repeats is an error: following it would loop. */
 export async function collectHistory(load: HistoryLoader, cursor: string | null, signal: AbortSignal, limits: { readonly want: number; readonly maxRequests: number } = HISTORY_BATCH): Promise<HistoryBatch> {

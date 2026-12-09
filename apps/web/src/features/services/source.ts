@@ -258,8 +258,8 @@ function parseOneProbe(raw: unknown): ProbeAnswer {
 export const SERVICES_PATH = '/services';
 const PAGE_LIMIT = 200;
 const MAX_PAGES = 50;
-/** Items asked per history request; the server may answer fewer (see `collectHistory`). */
-export const HISTORY_PAGE_LIMIT = 50;
+/** Items asked per history request: one batch of the tab (`HISTORY_BATCH.want`); the server may answer fewer (see `collectHistory`). */
+export const HISTORY_PAGE_LIMIT = 20;
 
 export function createHttpServicesSource(api: ReturnType<typeof useApi>): ServicesSource {
   const one = (id: string): string => `${SERVICES_PATH}/${encodeURIComponent(id)}`;

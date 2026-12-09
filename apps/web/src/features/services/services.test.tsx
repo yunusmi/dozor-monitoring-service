@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
+import { resourcesForEvent } from '../../app/api/invalidation';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { PROBE_DELAY_MS } from './AddressRow';
 import { createFakeServicesSource, FAKE_ENVS, historyDays, sampleChecks, sampleServices, type FakeOptions } from './fake';
@@ -302,6 +303,24 @@ describe('S3 a service and its tabs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
     await waitFor(() => { expect(within(events).getAllByRole('listitem')).toHaveLength(20); });
     expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
+  });
+
+  it('history: a check.result (and any other server event) does not read the history again', async () => {
+    const history = { [GATEWAY?.id ?? '']: { uptime: 99.5, days: historyDays('2026-12-03'), items: deployItems(30), pageSizes: [0, 3] } };
+    const source = make({ history });
+    const app = await renderServices(source, TODAY, `/probe/${GATEWAY?.id ?? ''}`);
+    await screen.findByRole('heading', { name: /gateway/, level: 1 });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    await screen.findByRole('list', { name: 'События сервиса' });
+    const before = source.calls.history.length;
+    expect(before).toBe(5);
+    const client = app.app.queryClient;
+    for (const type of ['check.result', 'service.state', 'incident.resolved', 'agent.status']) {
+      const resources = new Set(resourcesForEvent(type));
+      await act(async () => { await client.invalidateQueries({ predicate: (q) => typeof q.queryKey[3] === 'string' && resources.has(q.queryKey[3]) }); });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(source.calls.history).toHaveLength(before);
   });
 
   it('history: a batch stops as soon as it has enough items', async () => {

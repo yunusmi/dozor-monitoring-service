@@ -6,10 +6,10 @@ import type { NoticeBannerProps } from './Banners';
 /**
  * X8, the degradation of what Dozor depends on, as banners on the overview (BUSINESS_LOGIC 13): which signal of the API feeds which banner.
  *
- *   agent offline     GET /agents (contract `agentsList`): `status: "offline"` with a `last_seen_at`. An agent that has never connected
+ *   agent offline     GET /agents (contract `agentsList`; unrestricted scope only, T-144): `status: "offline"` with a `last_seen_at`. An agent that has never connected
  *                     is not an outage (it is still being set up, O4) and gets no banner. GAP: the API has no count of the checks
  *                     behind one agent (the banner says "the checks behind it" without a number).
- *   secret expiring   GET /secrets (contract `secretsList`, admin only): `ca_expires_at` within `secretWithinDays`, or past; the
+ *   secret expiring   GET /secrets (contract `secretsList`, admin with unrestricted scope): `ca_expires_at` within `secretWithinDays`, or past; the
  *                     text counts `used_by`. GAP: `used_by` holds check ids, not names, so the checks are counted, not named.
  *   channel refuses   GAP: GET /api/v1/telegram/problems exists in the API code but is not registered (T-300) and is not in the
  *                     contracts; not wired, no banner is invented.

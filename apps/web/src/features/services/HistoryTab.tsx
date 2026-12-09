@@ -52,8 +52,8 @@ function describe(t: T, item: HistoryItem): { main: string; side: string; open: 
   }
 }
 
-/** The local calendar day of an instant, to say "today" the way the member reads the dates next to it. */
-const localDay = (ms: number): string => new Date(ms).toDateString();
+/** The calendar day of an instant in the time zone of the formatters (the profile's), to say "today" the way the dates next to it read. */
+const DAY_KEY_FORMAT: Intl.DateTimeFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit' };
 
 function HeatMap({ days, t, now }: { days: readonly HistoryDay[]; t: T; now: Date }) {
   const format = useFormat();
@@ -91,7 +91,7 @@ export function HistoryTab({ source, serviceId, envId, now }: { source: Services
   }
   // the uptime is over the whole days of the window: today, still running, is not one of them
   const whole = days.filter((d) => !d.partial).length;
-  const todayLocal = localDay(now.getTime());
+  const today = format.date(now, DAY_KEY_FORMAT);
 
   return (
     <div className="svc-history">
@@ -111,10 +111,9 @@ export function HistoryTab({ source, serviceId, envId, now }: { source: Services
         <ul className="svc-timeline" aria-label={t('historyEventsLabel')}>
           {items.map((item) => {
             const { main, side, open } = describe(t, item);
-            const at = Date.parse(item.at);
             return (
               <li key={`${item.kind}:${item.id}`} className="svc-timeline-row">
-                <time className="svc-timeline-date" dateTime={item.at}>{localDay(at) === todayLocal ? t('historyToday') : format.date(item.at, { day: 'numeric', month: 'short' })}</time>
+                <time className="svc-timeline-date" dateTime={item.at}>{format.date(item.at, DAY_KEY_FORMAT) === today ? t('historyToday') : format.date(item.at, { day: 'numeric', month: 'short' })}</time>
                 <span className="svc-timeline-main">
                   {item.kind === 'incident' ? <Link to={`/incidents/INC-${String(item.number)}`} className="svc-timeline-link">{main}</Link> : main}
                 </span>

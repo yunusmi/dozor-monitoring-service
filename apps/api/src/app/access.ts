@@ -158,10 +158,13 @@ export function needsCompanyEnvs(member: MemberRights, action: Action | null): b
  * canChange) is decided by the handler, which knows the object.
  * A limited member passes for an action of its environments (`environments`), for looking at a company-wide object (`shown`) and
  * for an object-scoped route (`objects`: lists and pages of services, checks and incidents, filtered per object by the handler).
- * `shown` and `objects` need one of the member's environments to still exist: `companyEnvIds` are the existing environments of the
- * company, which the pipeline reads in the transaction of the request for exactly those (`needsCompanyEnvs`). Without them (a caller
- * that has none) the member's own scope stands in: an empty or malformed scope and a limited owner are still refused here, a scope
- * whose environments are all gone only by `viewScope`.
+ * `shown` and `objects` need one of the member's environments to still exist and not be archived: `companyEnvIds` are the live
+ * environments of the company, which the pipeline reads in the transaction of the request for exactly those (`needsCompanyEnvs`;
+ * archived ones are left out in SQL, Q-65, T-238), so a scope of archived environments only is refused here, never widened. Without
+ * them (a caller that has none) the member's own scope stands in: an empty or malformed scope and a limited owner are still refused
+ * here, a scope whose environments are all gone or archived only by `viewScope`. An `environments` action is not judged with them:
+ * its handler decides on the object with the live environments (canChange, objectView), which answers a scope of archived
+ * environments only as it answers one of deleted environments (T-296 pins 404 for a deploy).
  */
 export function checkMember(member: MemberRights, action: Action, companyEnvIds?: readonly string[]): void {
   if (!can({ role: member.role, envScope: null }, action)) throw new ApiError('forbidden', 'your role does not allow this');
@@ -192,8 +195,9 @@ function viewingReach(action: Action, helper: string): void {
 
 /**
  * For the handler of a `shown` or `objects` route (`ctx.action`) of a member (`ctx.member`): the environments whose data it may show,
- * from `companyEnvIds`, the existing environments of the company read in the transaction of the request. null for an unlimited
- * member (every environment, no filter); else the member's environments that still exist, never empty: core `can` with the real
+ * from `companyEnvIds`, the live environments of the company read in the transaction of the request (an archived one is no
+ * environment here, T-238). null for an unlimited member (every environment, no filter); else the member's environments that still
+ * exist and are not archived, never empty: core `can` with the real
  * environments runs here, and a limited member none of whose environments exists any more gets `env_scope_denied`.
  * A list filters its rows by the result; a single object goes through `objectView` of core with the same `companyEnvIds` and is a
  * 404 (`not_found`, as if it did not exist) when it is not visible, never a 403. An API token is not a member: `tokenViewScope` and

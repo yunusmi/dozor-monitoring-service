@@ -231,9 +231,36 @@ describe('T3 agents', () => {
     expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
   });
 
+  it('X7: an empty list says what agents are for, and its one step opens the connect dialog for an administrator', async () => {
+    await page(createFakeAgentsSource({ agents: [], notRunning: [] }));
+    const empty = (await screen.findByRole('heading', { level: 2, name: 'Агентов нет' })).closest('section');
+    if (empty === null) throw new Error('no empty state');
+    expect(empty.textContent).toContain('Чтобы проверять внутренние Postgres, Redis и RabbitMQ, запустите агента в своей сети.');
+    // one step only: the header does not repeat it
+    expect(screen.getAllByRole('button', { name: 'Подключить агента' })).toHaveLength(1);
+    click(within(empty).getByRole('button', { name: 'Подключить агента' }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('X7 for a member who may not connect agents: the same words, no step, and the note who can', async () => {
+    await page(createFakeAgentsSource({ agents: [], notRunning: [] }), { role: 'viewer' });
+    const empty = (await screen.findByRole('heading', { level: 2, name: 'Агентов нет' })).closest('section');
+    if (empty === null) throw new Error('no empty state');
+    expect(within(empty).queryByRole('button')).toBeNull();
+    expect(screen.getByText('Подключать и удалять агентов могут владелец и админ.')).toBeTruthy();
+  });
+
+  it('X7 in English', async () => {
+    await page(createFakeAgentsSource({ agents: [], notRunning: [] }), { role: 'owner', locale: 'en' });
+    const empty = (await screen.findByRole('heading', { level: 2, name: 'No agents' })).closest('section');
+    if (empty === null) throw new Error('no empty state');
+    expect(empty.textContent).toContain('To check internal Postgres, Redis and RabbitMQ, run an agent in your network.');
+    expect(within(empty).getByRole('button', { name: 'Connect an agent' })).toBeTruthy();
+  });
+
   it('empty and error states, English plurals', async () => {
     await page(createFakeAgentsSource({ agents: [], notRunning: [] }));
-    expect(await screen.findByText('Агентов пока нет')).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Агентов нет' })).toBeTruthy();
     cleanup();
     await mount(<AgentsView source={createFakeAgentsSource({ fail: (c) => (c === 'listAgents' ? new Error('x') : null) })} />, OWNER);
     expect(await screen.findByText('Не удалось загрузить список')).toBeTruthy();

@@ -12,6 +12,7 @@ import { Airplane } from '@phosphor-icons/react/dist/ssr/Airplane';
 import { Bell } from '@phosphor-icons/react/dist/ssr/Bell';
 import { UserSwitch } from '@phosphor-icons/react/dist/ssr/UserSwitch';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { ErrorScreen, ListEmpty, isAbort, isApiError, queryKey, useApi, useFormat, useI18n, useSession } from '../../app/public';
 import { OverrideDialog, mayHaveBeenApplied } from './OverrideDialog';
@@ -254,6 +255,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     <div className="oncall-head">
       <h1 className="oncall-title">{t('title')}</h1>
       <span className="oncall-tab">{t('tabSchedules')}</span>
+      <Link to="/settings/escalation" className="dz-btn dz-btn-ghost">{t('tabPolicies')}</Link>
       {canEdit && row !== undefined && (
         <Button variant="ghost" className="oncall-add" icon={<UserSwitch size={16} aria-hidden="true" />} onClick={() => { setDialog('blank'); }}>{t('override')}</Button>
       )}

@@ -156,6 +156,36 @@ describe('scheduler', () => {
     }
   });
 
+  it('T-238: schedules nothing in an archived environment, and the next slot after a restore', async () => {
+    const company = await createCompany(app, 3, ['fra']);
+    const setArchived = (archived: boolean) =>
+      app.tenant(company.orgId, async ({ query }) =>
+        query(`UPDATE environments SET archived_at = ${archived ? 'now()' : 'NULL'} WHERE org_id = $1 AND id = $2`, [company.orgId, company.envId]),
+      );
+    const clock = testClock(Date.now());
+    const b = broker();
+    const db = systemDatabase();
+    try {
+      await b.start();
+      const scheduler = new Scheduler({ db, broker: b, logger: silentLogger, now: clock.now });
+      await scheduler.tick();
+      await setArchived(true);
+      clock.advance(INTERVAL);
+      // The slots are claimed (the due times move on), but no run is published for the archived environment.
+      expect((await scheduler.tick()).claimed).toBe(3);
+      expect((await drainJobs()).filter((job) => job.orgId === company.orgId)).toEqual([]);
+      await setArchived(false);
+      clock.advance(INTERVAL);
+      expect((await scheduler.tick()).claimed).toBe(3);
+      const jobs = (await drainJobs()).filter((job) => job.orgId === company.orgId);
+      expect(jobs).toHaveLength(3);
+      expect(new Set(jobs.map((job) => job.envId))).toEqual(new Set([company.envId]));
+    } finally {
+      await b.close();
+      await db.close();
+    }
+  });
+
   it('after a long outage runs the latest slot once instead of catching up', async () => {
     const company = await createCompany(app, 3, ['fra']);
     const clock = testClock(Date.now());

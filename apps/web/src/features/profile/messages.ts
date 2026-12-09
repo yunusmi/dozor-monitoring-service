@@ -4,7 +4,6 @@ import { defineMessages } from '../../app/public';
 export const messages = defineMessages('profile', {
   ru: {
     title: 'Мой профиль',
-    navLabel: 'Профиль',
     loading: 'Загрузка профиля…',
     contactsKicker: 'Как со мной связаться',
     contactEmail: 'Почта',
@@ -41,7 +40,10 @@ export const messages = defineMessages('profile', {
     failForbidden: 'Нет прав на это изменение.',
     failValidation: 'Сервер не принял значения. Проверьте имя и часовой пояс.',
     nameTooLong: 'Имя длиннее 120 символов.',
-    sessionsLink: 'Активные сеансы и выход с других устройств отдельно: «Сеансы» в настройках безопасности.',
+    // A3-A6 have no menu entry (T-344): the profile leads there, next to the «Вход» field of X1
+    accessLinks: 'Вход в аккаунт',
+    securityLink: 'Двухфакторная защита',
+    sessionsLink: 'Сессии и устройства',
     pairKicker: 'Подключить телефон',
     pairText: 'Откройте Dozor на телефоне → «Сканировать QR». Адрес сервера и вход подставятся сами.',
     pairShow: 'Показать QR-код',
@@ -74,7 +76,6 @@ export const messages = defineMessages('profile', {
   },
   en: {
     title: 'My profile',
-    navLabel: 'Profile',
     loading: 'Loading the profile…',
     contactsKicker: 'How to reach me',
     contactEmail: 'Email',
@@ -111,7 +112,9 @@ export const messages = defineMessages('profile', {
     failForbidden: 'You are not allowed to make this change.',
     failValidation: 'The server did not accept the values. Check the name and the time zone.',
     nameTooLong: 'The name is longer than 120 characters.',
-    sessionsLink: 'Active sessions and signing out other devices live separately: "Sessions" in the security settings.',
+    accessLinks: 'Signing in',
+    securityLink: 'Two-factor authentication',
+    sessionsLink: 'Sessions and devices',
     pairKicker: 'Connect a phone',
     pairText: 'Open Dozor on your phone → "Scan QR". The server address and your sign-in fill in by themselves.',
     pairShow: 'Show the QR code',

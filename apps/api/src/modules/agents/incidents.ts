@@ -158,6 +158,20 @@ async function openAgentIncidents(query: Query, orgId: string, agentId: string, 
   return rows.map(toIncident);
 }
 
+/** Whether $3 is a live (not archived) environment of company $1; the condition of an agent offline insert. */
+const LIVE_ENV_SQL = 'SELECT 1 FROM environments e WHERE e.org_id = $1 AND e.id = $3 AND e.archived_at IS NULL';
+
+/**
+ * The ids of `envIds` that are live environments of the company, in their order (Q-65, T-238: an archived environment grants nothing,
+ * so an agent gets no offline incident there). Filtered in SQL; an id that is not there is left out, never kept.
+ */
+export async function liveEnvIdsOf(query: Query, orgId: string, envIds: readonly string[]): Promise<string[]> {
+  if (envIds.length === 0) return [];
+  const rows = await query('SELECT id FROM environments WHERE org_id = $1 AND id = ANY ($2::uuid[]) AND archived_at IS NULL', [orgId, envIds]);
+  const live = new Set(rows.map((row) => str(row['id']).toLowerCase()));
+  return envIds.filter((id) => live.has(id.toLowerCase()));
+}
+
 /** The copy of the admins (Q-40): owners first, those who may see the environment, one level, no repeat. */
 async function adminsCopy(query: Query, orgId: string, envId: string): Promise<ReturnType<typeof snapshotPolicy>> {
   const rows = await query(
@@ -215,7 +229,9 @@ export async function markOffline(query: Query, orgId: string, agentId: string, 
   const now = ms(clock?.['now_at']);
   if (now === null || !Number.isFinite(now)) throw new RangeError('the database returned no clock');
   if (now - lastSeenAt <= params.lostAfterMs) return { opened: 0, noData: 0, skipped: true, lastSeenAt, retryInMs: Math.max(0, params.lostAfterMs - (now - lastSeenAt)), judgedAt: null };
-  const envIds = (Array.isArray(agent['env_ids']) ? agent['env_ids'] : []).map(str);
+  // Only the live environments of the agent (Q-65, T-238): an archived one gets no offline incident (and no admins copy); the agent is
+  // still judged offline. Filtered in SQL; the insert below checks the place again after the company row lock.
+  const envIds = await liveEnvIdsOf(query, orgId, (Array.isArray(agent['env_ids']) ? agent['env_ids'] : []).map(str));
   const location = agentLocation(agentId);
   // Checks of this agent with the environments they cover here (env_ids NULL: every environment of the service).
   const checks = await query(
@@ -258,11 +274,15 @@ export async function markOffline(query: Query, orgId: string, agentId: string, 
     if (env.action !== 'open') continue;
     const i = env.incident;
     await query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [orgId]);
-    await query(
+    // The place is read again by the insert itself, after the company row was granted (an archive takes that row first, T-279): an
+    // environment archived since the read above gets nothing, no incident, no events, no page.
+    const inserted = await query(
       `INSERT INTO incidents (org_id, id, number, kind, env_id, agent_id, severity, status, title, started_at, last_notified_at, last_step_at,
          last_alert_at, escalate_at, maintenance, escalation_policy_snapshot)
-       VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'agent_offline', $3, $4, $5, $6, $7, $8, $9, $10,
-         $11, $12, $13, $14::jsonb)`,
+       SELECT $1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'agent_offline', $3, $4, $5, $6, $7, $8, $9, $10,
+         $11, $12, $13, $14::jsonb
+        WHERE EXISTS (${LIVE_ENV_SQL})
+       RETURNING 1 AS inserted`,
       [
         orgId,
         i.id,
@@ -280,6 +300,7 @@ export async function markOffline(query: Query, orgId: string, agentId: string, 
         JSON.stringify(copies.get(i.envId) ?? {}),
       ],
     );
+    if (inserted.length === 0) continue;
     await appendEvents(query, orgId, i.id, env.events);
     if (env.notify) await notify(query, orgId, { incidentId: i.id, envId: i.envId, severity: i.severity, reason: 'opened', audience: 'step0' });
     opened += 1;

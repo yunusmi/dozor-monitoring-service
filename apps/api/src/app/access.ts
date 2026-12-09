@@ -145,11 +145,28 @@ export interface MemberRights {
   readonly envScope: readonly string[] | null;
 }
 
-/** Whether a member limited to some environments needs the environments of the company for the action (`shown`, `objects`). */
+/**
+ * Whether a member limited to some environments needs the live environments of the company for the action: `shown` and `objects`
+ * (one of them must still be there), and `environments` (an action only through environments that are there and not archived, T-238).
+ */
 export function needsCompanyEnvs(member: MemberRights, action: Action | null): boolean {
   if (member.envScope === null || action === null) return false;
   const reach = actionReach(action);
-  return reach === 'shown' || reach === 'objects';
+  return reach === 'shown' || reach === 'objects' || reach === 'environments';
+}
+
+/** The ids of a scope that are live environments of the company; a malformed scope gives none (core refuses it anyway). */
+function liveOf(scope: unknown, companyEnvIds: readonly string[]): readonly string[] {
+  if (!Array.isArray(scope)) return [];
+  const live = new Set(companyEnvIds);
+  const list: readonly unknown[] = scope;
+  const out: string[] = [];
+  // A plain loop: `filter` skips the holes of a sparse array.
+  for (let i = 0; i < list.length; i++) {
+    const id = list[i];
+    if (typeof id === 'string' && live.has(id)) out.push(id);
+  }
+  return out;
 }
 
 /**
@@ -158,19 +175,22 @@ export function needsCompanyEnvs(member: MemberRights, action: Action | null): b
  * canChange) is decided by the handler, which knows the object.
  * A limited member passes for an action of its environments (`environments`), for looking at a company-wide object (`shown`) and
  * for an object-scoped route (`objects`: lists and pages of services, checks and incidents, filtered per object by the handler).
- * `shown` and `objects` need one of the member's environments to still exist: `companyEnvIds` are the existing environments of the
- * company, which the pipeline reads in the transaction of the request for exactly those (`needsCompanyEnvs`). Without them (a caller
- * that has none) the member's own scope stands in: an empty or malformed scope and a limited owner are still refused here, a scope
- * whose environments are all gone only by `viewScope`.
+ * `shown`, `objects` and `environments` need one of the member's environments to still exist and not be archived (Q-65: an archived
+ * environment grants nothing): `companyEnvIds` are the live environments of the company, which the pipeline reads in the transaction
+ * of the request for exactly those (`needsCompanyEnvs`, archived ones left out in SQL). Without them (a caller that has none) the
+ * member's own scope stands in: an empty or malformed scope and a limited owner are still refused here, a scope whose environments are
+ * all gone or archived only by `viewScope` and the handler.
  */
 export function checkMember(member: MemberRights, action: Action, companyEnvIds?: readonly string[]): void {
   if (!can({ role: member.role, envScope: null }, action)) throw new ApiError('forbidden', 'your role does not allow this');
   if (member.envScope === null) return;
   // core with the REAL scope: a malformed scope, a limited owner (a corrupt record) and a company-wide action are all refused there.
-  // The member's own environments stand in for the object, which only the handler knows: the question here is "could this member do
-  // the action on anything", the handler asks again for the real object (canChange, objectView).
+  // The member's live environments stand in for the object, which only the handler knows: the question here is "could this member do
+  // the action on anything", the handler asks again for the real object (canChange, objectView). A scope that names only gone or
+  // archived environments leaves an empty list, which core refuses (never every environment).
   const scope = member.envScope;
-  const allowed = can({ role: member.role, envScope: scope }, action, { envIds: scope, companyEnvIds: companyEnvIds ?? scope });
+  const live = companyEnvIds === undefined ? scope : liveOf(scope, companyEnvIds);
+  const allowed = can({ role: member.role, envScope: scope }, action, { envIds: live, companyEnvIds: companyEnvIds ?? scope });
   if (!allowed || actionReach(action) === 'company') {
     throw new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
   }

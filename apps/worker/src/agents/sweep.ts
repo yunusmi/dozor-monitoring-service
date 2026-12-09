@@ -4,8 +4,8 @@
 //  1. select: dozor_system finds agents still `online` whose last_seen_at is older than lostAfterMs + graceMs, in all companies; it reads
 //     their keys only (org_id, id), page by page over (org_id, id) so an agent that keeps failing never starves the others;
 //  2. judge: each agent in the scope of its company (dozor_app, RLS), in ONE transaction, exactly as the API does: the agent row locked
-//     FOR NO KEY UPDATE and judged again (status and last_seen_at under the lock), then marked offline, one incident per environment
-//     (core decideAgentOffline; the company row locked FOR NO KEY UPDATE for the incident number inside IncidentStore.insertIncident),
+//     FOR NO KEY UPDATE and judged again (status and last_seen_at under the lock), then marked offline, one incident per live environment
+//     (none in an archived one, T-238: filtered in SQL, and read again by the insert under the company row lock; core decideAgentOffline; the company row locked FOR NO KEY UPDATE for the incident number inside IncidentStore.insertIncident),
 //     and one no_data result per check and environment of the agent, and (T-287) one realtime `agent.status offline` outbox row for the
 //     panel (notifier/realtime), so the event exists exactly when the judgement commits.
 // The API and every worker instance take the same agent row lock first and re-read the status under it: whoever comes second finds the
@@ -75,6 +75,19 @@ type Query = Scope<unknown>['query'];
  */
 export function agentOfflineEvent(agent: AgentKey, at: number): WsServerEvent {
   return { type: 'agent.status', org_id: agent.orgId, env_id: null, at: new Date(at).toISOString(), data: { agent_id: agent.id, status: 'offline' } };
+}
+
+/** $1 company, $2 environment ids: those of them that are live (not archived) environments of the company. */
+export const LIVE_ENVS_SQL = 'SELECT id FROM environments WHERE org_id = $1 AND id = ANY ($2::uuid[]) AND archived_at IS NULL';
+
+/**
+ * The ids of `envIds` that are live environments of the company, in their order (Q-65, T-238: an archived environment grants nothing,
+ * so the agent gets no offline incident and no admins copy there). Filtered in SQL; an id the database does not return is left out.
+ */
+export async function liveEnvIds(query: Query, orgId: string, envIds: readonly string[]): Promise<string[]> {
+  if (envIds.length === 0) return [];
+  const live = new Set((await query(LIVE_ENVS_SQL, [orgId, envIds])).map((row) => String(row['id']).toLowerCase()));
+  return envIds.filter((id) => live.has(id.toLowerCase()));
 }
 
 /**
@@ -193,8 +206,10 @@ export class AgentOfflineSweep {
     const [row] = await query(AGENT_LOCK_SQL, [agent.orgId, agent.id]);
     const [clock] = await query(CLOCK_SQL);
     const now = z.date().parse(clock?.['now_at']).getTime();
-    const judged = judgeLocked(row, now, this.#silentMs);
-    if (judged.kind === 'skip') return { status: 'skipped', reason: judged.reason };
+    const locked = judgeLocked(row, now, this.#silentMs);
+    if (locked.kind === 'skip') return { status: 'skipped', reason: locked.reason };
+    // Only the live environments of the agent (Q-65, T-238): an archived one gets no offline incident; the agent still goes offline.
+    const judged = { ...locked, envIds: await liveEnvIds(query, agent.orgId, locked.envIds) };
     const store = new IncidentStore(query, agent.orgId, this.#newId);
     const checks = parseChecks(await query(AGENT_CHECKS_SQL, [agent.orgId, agentLocation(agent.id), judged.envIds]));
     const windows = await store.windows(now);
@@ -222,7 +237,11 @@ export class AgentOfflineSweep {
       const policy = policies.get(env.envId);
       if (policy === undefined) throw new RangeError('core opened an incident in an environment the agent does not have');
       const i = env.incident;
-      await store.insertIncident({ incident: i, title: AGENT_OFFLINE_TITLE, policy });
+      // null: the environment was archived after the read above (the insert reads it again under the company row lock): nothing is written.
+      if ((await store.insertIncident({ incident: i, title: AGENT_OFFLINE_TITLE, policy })) === null) {
+        this.#o.logger.info('incident.open_refused', { orgId: agent.orgId, agentId: agent.id, envId: i.envId, reason: 'archived' });
+        continue;
+      }
       await store.appendEvents(i.id, env.events);
       await store.notify(
         notificationsOf({ incidentId: i.id, envId: i.envId, severity: i.severity, events: env.events, stamp: { planBase: i.planBase, at: true } }, (reason) =>

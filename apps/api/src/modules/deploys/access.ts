@@ -33,30 +33,38 @@ export interface DeployTarget {
   readonly envId: string;
   /** Every environment of the service (all rows of service_envs, the disabled ones too). */
   readonly serviceEnvIds: readonly string[];
-  /** The environments of the company of the request. */
+  /** The live environments of the company of the request: an archived one is not among them (Q-65, deploys/module.ts liveEnvIds). */
   readonly companyEnvIds: readonly string[];
 }
 
-/** Q-51: a service is seen by whoever has one of its environments in scope (core `objectView`). */
+/** Q-51: a service is seen by whoever has one of its environments in scope (core `objectView`, which counts `companyEnvIds` only). */
 export function seesService(subject: Subject, serviceEnvIds: readonly string[], companyEnvIds: readonly string[]): boolean {
   return objectView(subject, { kind: 'service', envIds: serviceEnvIds }, companyEnvIds).visible;
 }
 
-export type DeployDecision ='allowed' | 'service_not_visible' | 'env_out_of_scope' | 'service_not_in_env' | 'denied';
+export type DeployDecision = 'allowed' | 'service_not_visible' | 'env_out_of_scope' | 'env_not_found' | 'service_not_in_env' | 'denied';
 
 /**
  * In this order, so that a limited caller learns nothing about what lies outside their environments:
  * 1. a service the caller cannot see is answered like one that does not exist;
  * 2. an environment outside a limited scope is refused before anything is said about the service there;
- * 3. a deploy of a service in an environment it is not in is a client error;
- * 4. core decides (`deploys.mark`, before `new`, after the deploy).
+ * 3. an environment that is not a live environment of the company (archived, gone, another company's) is answered as deploys/module.ts
+ *    answers one it does not find: `env_out_of_scope` to a limited caller (also when the scope names it), `env_not_found` to a caller
+ *    of every environment. An archived environment grants nothing (Q-65, T-238);
+ * 4. a deploy of a service in an environment it is not in is a client error;
+ * 5. core decides (`deploys.mark`, before `new`, after the deploy).
+ * The environments of the service are taken within `companyEnvIds` only: an archived one of the service neither counts for its place
+ * nor makes core refuse the deploy as one outside the company.
  */
 export function decideDeploy(caller: DeployCaller, target: DeployTarget, now: number): DeployDecision {
   const { subject } = caller;
-  if (!seesService(subject, target.serviceEnvIds, target.companyEnvIds)) return 'service_not_visible';
+  const live = new Set(target.companyEnvIds);
+  const serviceEnvIds = target.serviceEnvIds.filter((id) => live.has(id));
+  if (!seesService(subject, serviceEnvIds, target.companyEnvIds)) return 'service_not_visible';
   if (subject.envScope !== null && !subject.envScope.includes(target.envId)) return 'env_out_of_scope';
-  if (!target.serviceEnvIds.includes(target.envId)) return 'service_not_in_env';
-  const change: ObjectChange = { before: 'new', after: { kind: 'deploy', envIds: [target.envId], serviceEnvIds: target.serviceEnvIds } };
+  if (!live.has(target.envId)) return subject.envScope === null ? 'env_not_found' : 'env_out_of_scope';
+  if (!serviceEnvIds.includes(target.envId)) return 'service_not_in_env';
+  const change: ObjectChange = { before: 'new', after: { kind: 'deploy', envIds: [target.envId], serviceEnvIds } };
   const allowed =
     caller.kind === 'member'
       ? canChange(subject, 'deploys.mark', change, target.companyEnvIds)
@@ -71,6 +79,9 @@ export function refusal(decision: Exclude<DeployDecision, 'allowed'>): ApiError 
       return new ApiError('not_found', 'no such service', { field: 'body.service' });
     case 'env_out_of_scope':
       return new ApiError('env_scope_denied', 'not allowed with access limited to some environments', { field: 'body.env' });
+    case 'env_not_found':
+      // The answer of deploys/module.ts to an environment it does not find (findEnv leaves archived ones out).
+      return new ApiError('not_found', 'no such environment', { field: 'body.env' });
     case 'service_not_in_env':
       return new ApiError('validation_failed', 'the service is not in this environment', { field: 'body.env' });
     default:

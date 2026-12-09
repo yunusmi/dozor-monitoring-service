@@ -11773,9 +11773,12 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/config.ts",
         "apps/worker/src/notifier/digest/index.ts",
-        "apps/worker/src/notifier/digest/README.md"
+        "apps/worker/src/notifier/digest/README.md",
+        "apps/worker/src/notifier/digest/payload.ts",
+        "apps/worker/src/notifier/core/consumer.ts",
+        "apps/worker/src/notifier/core/consumer.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "requested swap tells the recipient, accepted tells both, declined/cancelled/expired per core addressee rule",
         "person channels and personal rules as incident deliveries",
@@ -11789,7 +11792,7 @@
         "the T-328 jobs (DigestJob, reminders, burn) are started in worker.ts per the notifier/digest/README wiring snippet behind a config switch and stopped on shutdown; worker integration test that a due digest is written and delivered once"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 core/payload <-> digest/payload import cycle unsafe when digest/payload loads first (NoticeAboutSchema union of undefined); minors counted retry without sender, quiet-hours drop, delayed steps not rechecked, burn audience not exhaustive",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

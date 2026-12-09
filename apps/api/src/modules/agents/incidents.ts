@@ -35,6 +35,7 @@ import {
 } from '@dozor/core/agents';
 import { DEFAULT_REPEAT_PAUSE_MIN, lookupStep, MAX_TARGETS_PER_LEVEL, OnCallError, snapshotPolicy, type Target } from '@dozor/core/oncall';
 import { uuidv7 } from '@dozor/database/client';
+import type { Logger } from '../../app/index.ts';
 import type { AgentParams } from './params.ts';
 
 export type Query = (sql: string, values?: readonly unknown[]) => Promise<readonly Readonly<Record<string, unknown>>[]>;
@@ -216,9 +217,10 @@ export interface OfflineReport {
 /**
  * Called when an agent may have been silent for longer than the threshold. In the caller's transaction: the agent row locked, judged by
  * its stored last_seen_at (against the database clock) (another API instance that holds its connection keeps it fresh), then marked offline, one incident per
- * environment that has none open, and one no_data result per check and environment of the agent.
+ * environment that has none open (a live one, T-238), and one no_data result per check and environment of the agent. `logger` hears of an
+ * opening refused because its environment was archived meanwhile (incident.open_refused); AgentStore does not pass one yet (store.ts).
  */
-export async function markOffline(query: Query, orgId: string, agentId: string, params: AgentParams): Promise<OfflineReport> {
+export async function markOffline(query: Query, orgId: string, agentId: string, params: AgentParams, logger?: Pick<Logger, 'info'>): Promise<OfflineReport> {
   const [agent] = await query(AGENT_LOCK_SQL, [orgId, agentId]);
   if (agent === undefined || agent['status'] !== 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null, judgedAt: null };
   const lastSeenAt = ms(agent['last_seen_at']);
@@ -300,7 +302,11 @@ export async function markOffline(query: Query, orgId: string, agentId: string, 
         JSON.stringify(copies.get(i.envId) ?? {}),
       ],
     );
-    if (inserted.length === 0) continue;
+    if (inserted.length === 0) {
+      // As the worker sweep logs it: the environment was archived after the read above (the insert read it again under the lock).
+      logger?.info('incident.open_refused', { orgId, agentId, envId: i.envId, reason: 'archived' });
+      continue;
+    }
     await appendEvents(query, orgId, i.id, env.events);
     if (env.notify) await notify(query, orgId, { incidentId: i.id, envId: i.envId, severity: i.severity, reason: 'opened', audience: 'step0' });
     opened += 1;

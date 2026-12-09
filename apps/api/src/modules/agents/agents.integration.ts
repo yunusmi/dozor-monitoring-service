@@ -2,7 +2,7 @@
 // (the client is the `ws` package of apps/agent, the library the agent itself connects with), isolation between agents and companies,
 // results with de-duplication and the engine in their transaction, and the offline incident.
 import 'reflect-metadata';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { CreatedAgent } from '@dozor/contracts/agents';
@@ -13,11 +13,13 @@ import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { AGENT_COMMANDS, type AgentCommands } from './commands.ts';
+import { markOffline } from './incidents.ts';
 import { defineAgentsModule } from './module.ts';
 import { INTERIM_AGENT_PARAMS } from './params.ts';
 import { roundOf } from './results.ts';
 import { AgentStore, type ResultEngine } from './store.ts';
-import { unknownEnvOf } from './agents.controller.ts';
+import { ApiError } from '../../app/errors.ts';
+import { insertAgent } from './agents.controller.ts';
 
 // The WebSocket client of the agent (apps/agent depends on ws; the API does not need it outside this test).
 interface WsClient {
@@ -423,22 +425,78 @@ describe('agent unavailable', () => {
     expect(refused.body).toMatchObject({ error: { code: 'validation_failed', field: 'env_ids' } });
   });
 
-  it('T-238: the 23503 of the trigger (agents_env_refs) on an update that adds an archived environment is the 400 of the API', async () => {
+  it('T-238: a judgement that waited for the company row of an archive opens nothing in the environment archived meanwhile, and says so', async () => {
+    const created = await register(a, [a.envId, secondEnv], 'raced-offline');
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    await store.connected(agent, null);
+    await silentFor(agent, 61_000);
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let held = (): void => undefined;
+    const holding = new Promise<void>((resolve) => {
+      held = resolve;
+    });
+    // The archive as the environments module does it: the company row first, then the environment; committed only when released.
+    const side = db.tenant(a.orgId, async ({ query }) => {
+      await query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [a.orgId]);
+      await query('UPDATE environments SET archived_at = now() WHERE org_id = $1 AND id = $2', [a.orgId, secondEnv]);
+      held();
+      await released;
+    });
+    await holding;
+    const refused: unknown[] = [];
+    const judged = db.tenant(a.orgId, ({ query }) => markOffline(query, a.orgId, created.agent.id, INTERIM_AGENT_PARAMS, { info: (event, fields) => refused.push([event, fields?.['envId']]) }));
+    try {
+      // The judgement read both environments as live and now waits for the company row (its first opening).
+      const until = Date.now() + 15_000;
+      for (;;) {
+        const [row] = await db.tenant(a.orgId, ({ query }) =>
+          query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database() AND query LIKE '%FROM orgs WHERE id = $1 FOR NO KEY UPDATE%'"),
+        );
+        if (Number(row?.['n']) > 0) break;
+        if (Date.now() > until) throw new Error('the judgement never waited for the company row');
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    } finally {
+      release();
+      await side;
+    }
+    try {
+      expect(await judged).toMatchObject({ opened: 1, skipped: false });
+      expect(refused).toEqual([['incident.open_refused', secondEnv]]);
+      const rows = await db.tenant(a.orgId, ({ query }) => query('SELECT env_id FROM incidents WHERE agent_id = $1', [created.agent.id]));
+      expect(rows).toEqual([{ env_id: a.envId }]);
+    } finally {
+      await db.tenant(a.orgId, ({ query }) => query('UPDATE environments SET archived_at = NULL WHERE org_id = $1 AND id = $2', [a.orgId, secondEnv]));
+    }
+  });
+
+  it('T-238: the 23503 of the trigger (agents_env_refs) on the insert of an agent with an archived environment is the 400 of the API', async () => {
     const archivedEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
       const env = await models.Environment.create({ orgId, name: 'Gone', key: `gone-${randomUUID().slice(0, 6)}`, oncallEnabled: false }, { transaction });
       await models.Environment.update({ archivedAt: new Date() }, { where: { id: env.id }, transaction });
       return env.id;
     });
-    const created = await register(a, [a.envId], 'grows');
-    // There is no route that changes the environments of an agent (T3 lists, registers and removes); a write of them is refused by the
-    // database, and the controller's mapping turns that refusal into the answer of the check.
-    const error = await db
-      .tenant(a.orgId, ({ models, transaction }) => models.Agent.update({ envIds: [a.envId, archivedEnv] }, { where: { id: created.agent.id }, transaction }))
+    // The insert of the controller (insertAgent, in a savepoint) without the check before it, as a race with an archive would reach it:
+    // the trigger refuses inside the request's scope, and the answer is the 400 of the check, never the generic 409.
+    const name = `raced-${randomUUID().slice(0, 6)}`;
+    const answer = await db
+      .tenant(a.orgId, async (scope) => {
+        await insertAgent(scope, { orgId: a.orgId, name, tokenHash: randomBytes(32), envIds: [a.envId, archivedEnv] });
+        return null;
+      })
       .then(
         () => null,
         (reason: unknown) => reason,
       );
-    expect(unknownEnvOf(error)).toMatchObject({ code: 'validation_failed', status: 400, field: 'env_ids' });
+    expect(answer).toBeInstanceOf(ApiError);
+    expect(answer).toMatchObject({ code: 'validation_failed', status: 400, field: 'env_ids' });
+    // A live environment goes through the same form.
+    const made = await db.tenant(a.orgId, async (scope) => (await insertAgent(scope, { orgId: a.orgId, name, tokenHash: randomBytes(32), envIds: [a.envId] })).id);
+    expect(typeof made).toBe('string');
   });
 
   it('a late heartbeat of a connection that another process judged offline brings the agent back and closes its incidents', async () => {

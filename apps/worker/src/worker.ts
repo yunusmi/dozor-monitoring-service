@@ -101,19 +101,21 @@ export interface WorkerDeps {
  * The scope janitor (T-177, wired by T-238): one run every 60 s, at most SCOPE_JANITOR_COMPANIES companies a run. Sizing (T-177 review):
  * COMPANIES_SQL finds every company that has an environment archived more than 31 days ago (the rows stay after the purge), and each
  * costs one plain read in its own transaction per pass, so a run is kept small and a pass over 6000 such companies takes 10 hours; the
- * strip is not urgent (an archived id already grants nothing; it only leaves the scopes). A stop waits for the run in flight.
+ * strip is not urgent (an archived id already grants nothing; it only leaves the scopes). A stop aborts the run in flight (between and
+ * inside companies), so it fits the stop budget of the producers (main.ts).
  */
 export const SCOPE_JANITOR_TICK_MS = 60_000;
 export const SCOPE_JANITOR_COMPANIES = 10;
 
-/** What the worker needs of the scope janitor: one bounded run (janitor/scopes.ts ScopeJanitor). */
+/** What the worker needs of the scope janitor: one bounded run that ends early when `signal` aborts (janitor/scopes.ts ScopeJanitor). */
 export interface ScopeJanitorRun {
-  run(): Promise<unknown>;
+  run(signal: AbortSignal): Promise<unknown>;
 }
 
 /**
- * Runs the scope janitor every `tickMs` (the pause after a run ends) until `stop`, which waits for the run in flight. A run that throws
- * (the list of companies could not be read; a failed company is logged by the janitor itself) is logged and tried again next tick.
+ * Runs the scope janitor every `tickMs` (the pause after a run ends) until `stop`, which aborts the run in flight (its statement is
+ * cancelled, no further company is started) and waits for it to end. A run that throws (the list of companies could not be read; a
+ * failed company is logged by the janitor itself) is logged and tried again next tick; the end of a run by the stop is not a failure.
  */
 export class ScopeJanitorTimer {
   readonly #janitor: ScopeJanitorRun;
@@ -121,6 +123,7 @@ export class ScopeJanitorTimer {
   readonly #tickMs: number;
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<unknown> | null = null;
+  #abort: AbortController | null = null;
   #stopped = true;
 
   constructor(janitor: ScopeJanitorRun, logger: Logger, tickMs: number = SCOPE_JANITOR_TICK_MS) {
@@ -133,11 +136,15 @@ export class ScopeJanitorTimer {
   start(): void {
     if (!this.#stopped) return;
     this.#stopped = false;
+    const abort = new AbortController();
+    this.#abort = abort;
     const loop = (): void => {
       if (this.#stopped) return;
       this.#running = this.#janitor
-        .run()
-        .catch((error: unknown) => this.#logger.error('janitor.scopes_tick_failed', error))
+        .run(abort.signal)
+        .catch((error: unknown) => {
+          if (!abort.signal.aborted) this.#logger.error('janitor.scopes_tick_failed', error);
+        })
         .finally(() => {
           this.#running = null;
           if (!this.#stopped) this.#timer = setTimeout(loop, this.#tickMs);
@@ -150,6 +157,7 @@ export class ScopeJanitorTimer {
     this.#stopped = true;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
+    this.#abort?.abort();
     await this.#running;
   }
 }

@@ -17,6 +17,7 @@ const h = vi.hoisted(() => {
     scopeOptions: [] as unknown[],
     scopeRuns: 0,
     scopeLatch: null as Promise<void> | null,
+    scopeAborted: false,
     scopeFail: null as Error | null,
   };
   const producer = (name: string) =>
@@ -73,9 +74,15 @@ vi.mock('./janitor/scopes.ts', () => ({
     constructor(options: unknown) {
       h.state.scopeOptions.push(options);
     }
-    async run(): Promise<void> {
+    async run(signal: AbortSignal): Promise<void> {
       h.state.scopeRuns += 1;
-      if (h.state.scopeLatch !== null) await h.state.scopeLatch;
+      if (h.state.scopeLatch !== null) {
+        // A company in flight: it ends when the stop aborts it (the statement is cancelled), after `scopeLatch` (its rollback).
+        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+        h.state.scopeAborted = signal.aborted;
+        await h.state.scopeLatch;
+        throw new Error('cancelled');
+      }
       if (h.state.scopeFail !== null) throw h.state.scopeFail;
     }
   },
@@ -152,6 +159,7 @@ beforeEach(() => {
   h.state.scopeOptions.length = 0;
   h.state.scopeRuns = 0;
   h.state.scopeLatch = null;
+  h.state.scopeAborted = false;
   h.state.scopeFail = null;
 });
 
@@ -314,21 +322,26 @@ describe('the scope janitor of archived environments (T-177, wired by T-238)', (
     expect(h.state.scopeRuns).toBe(0);
   });
 
-  it('close() waits for the run in flight before the consumers, the broker and the databases', async () => {
+  it('close() aborts the run in flight, waits for it to end before the consumers and the databases, and logs no failure for it', async () => {
     let release = (): void => undefined;
     h.state.scopeLatch = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const worker = await startWorker(config, deps(logger()));
+    const log = logger();
+    const worker = await startWorker(config, deps(log));
+    expect(h.state.scopeAborted).toBe(false);
     const closing = worker.close(10);
     await new Promise((resolve) => setTimeout(resolve, 20));
+    // The run was told to stop at once, and close() still waits for it to end.
+    expect(h.state.scopeAborted).toBe(true);
     expect(h.state.calls).not.toContain('consumer.stop');
     expect(h.state.calls).not.toContain('app.close');
     release();
     await closing;
     expect(h.state.calls.at(-1)).toBe('app.close');
-    // No second run after the stop.
+    // No second run after the stop; the run ended by the stop is no failure.
     expect(h.state.scopeRuns).toBe(1);
+    expect(log.errors.filter((event) => event.includes('scope'))).toEqual([]);
   });
 
   it('a failed run is logged under its own event and the worker still stops cleanly', async () => {

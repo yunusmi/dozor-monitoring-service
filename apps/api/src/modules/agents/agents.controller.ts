@@ -56,7 +56,23 @@ export function unknownEnvOf(error: unknown): unknown {
   return error;
 }
 
-function tenantOf(ctx: RequestContext): NonNullable<RequestContext['tenant']> {
+type Tenant = NonNullable<RequestContext['tenant']>;
+
+/**
+ * Inserts the agent row in a savepoint: inside the scope a model call rejects with the error of Sequelize, which becomes a DbError only
+ * at the boundary of the scope or of a savepoint (as deploys/link.ts). A refusal of the trigger (agents_env_refs) is then the 400 of
+ * the check before it (unknownEnvOf); any other error goes through.
+ */
+export async function insertAgent(
+  tenant: Pick<Tenant, 'models' | 'transaction' | 'savepoint'>,
+  values: { readonly orgId: string; readonly name: string; readonly tokenHash: Buffer; readonly envIds: string[] },
+): Promise<InstanceType<Tenant['models']['Agent']>> {
+  return tenant.savepoint(() => tenant.models.Agent.create({ ...values }, { transaction: tenant.transaction })).catch((error: unknown) => {
+    throw unknownEnvOf(error);
+  });
+}
+
+function tenantOf(ctx: RequestContext): Tenant {
   if (ctx.tenant === null) throw new FoundationError('a company route runs in a tenant scope');
   return ctx.tenant;
 }
@@ -91,9 +107,7 @@ export class AgentsController {
       throw new ApiError('validation_failed', 'an environment does not exist', { field: 'env_ids' });
     }
     const issued = issueToken('agent');
-    const row = await models.Agent.create({ orgId, name: ctx.body.name, tokenHash: issued.hash, envIds }, { transaction }).catch((error: unknown) => {
-      throw unknownEnvOf(error);
-    });
+    const row = await insertAgent(tenantOf(ctx), { orgId, name: ctx.body.name, tokenHash: issued.hash, envIds });
     const stored: AgentRow = { id: row.id, name: row.name, version: null, envIds, lastSeenAt: null, ip: null, status: 'offline' };
     await ctx.audit.record({ objectType: 'agent', objectId: row.id, after: auditOf(stored) });
     // The only answer with the token (storeResponse false in the contract).

@@ -1,12 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resourcesForEvent } from '../../app/api/invalidation';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
-import { createFakeIncidentsSource, sampleIncidents, uuid, type FakeIncidents, type FakeOptions } from './fake';
+import { ACTOR, createFakeIncidentsSource, sampleIncidents, uuid, type FakeIncidents, type FakeOptions } from './fake';
 import { IncidentView } from './IncidentPage';
-import type { IncidentsSource } from './source';
+import { POLL_MS, type IncidentsSource } from './source';
 import { advance, manualClock, mount, T0, type ManualClock, type Who } from './harness.test-utils';
 import { preferred, readServerProblem } from './useIncidents';
 import { readBadgePage, useOpenBadge } from './badge';
@@ -453,6 +454,48 @@ describe('A2: the chain, the last error, the names', () => {
     await liveCheckResult(app.app.queryClient);
     expect(source.calls.graphs).toHaveLength(1);
     expect(source.calls.results).toHaveLength(1);
+  });
+  it('the results of an open incident are polled; after a 403 they are not (the poll as wired, read from the cache)', async () => {
+    const pollOf = (client: QueryClient): unknown => {
+      const query = client.getQueryCache().getAll().find((q) => q.queryKey[3] === 'incident-last-error' && q.observers.length > 0);
+      const interval = query?.observers[0]?.options.refetchInterval;
+      return typeof interval === 'function' && query !== undefined ? interval(query) : interval;
+    };
+    const { app } = await openIncident(WAITING, OWNER, fakeOf());
+    await screen.findByText('HTTP 503: fcm: quota exceeded');
+    expect(pollOf(app.app.queryClient)).toBe(POLL_MS);
+    cleanup();
+    expect(takeUnexpectedErrors()).toEqual([]);
+    const denied = fakeOf({ fail: (call) => (call === 'results' ? new ApiError({ code: 'forbidden', status: 403, message: 'no' }) : null) });
+    const second = await openIncident(WAITING, OWNER, denied);
+    await screen.findByText('Результаты проверки недоступны при вашем доступе.');
+    expect(pollOf(second.app.app.queryClient)).toBe(false);
+  });
+  it('a resolved incident opened again does not re-read its results: the window is fixed', async () => {
+    const source = fakeOf();
+    function Again() {
+      const [n, setN] = useState(0);
+      return (
+        <>
+          <button type="button" onClick={() => { setN(n + 1); }}>again</button>
+          <IncidentView key={n} source={source} incidentId={RESOLVED} />
+        </>
+      );
+    }
+    await mount(<Again />, OWNER, manualClock());
+    const before = await screen.findByText('timeout 5000 ms');
+    fireEvent.click(screen.getByRole('button', { name: 'again' }));
+    await waitFor(() => { expect(before.isConnected).toBe(false); });
+    expect(await screen.findByText('timeout 5000 ms')).toBeTruthy();
+    expect(source.calls.results).toHaveLength(1);
+  });
+  it('the owner id in another case is still the signed-in member: no owner line, "Вы ведёте"', async () => {
+    const rows = sampleIncidents(T0).map((r) => (r.id === ACKED ? { ...r, acked_by: ACTOR.toUpperCase() } : r));
+    await openIncident(ACKED, OWNER, fakeOf({}, rows));
+    expect(await screen.findByText('Вы ведёте')).toBeTruthy();
+    // wait for the names, so a wrong comparison would have shown the line by now
+    expect(await screen.findByText('Подтверждено: Игорь Савин')).toBeTruthy();
+    expect(screen.queryByText(/^Ведёт:/)).toBeNull();
   });
   it('while the graph and the results load, both cards say so', async () => {
     const hold = new Promise<never>(() => undefined);

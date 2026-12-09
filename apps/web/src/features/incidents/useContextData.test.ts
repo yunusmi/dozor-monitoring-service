@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../app/public';
-import { DENIED, orDenied, RESULTS_SPAN_MS, resultsWindow } from './useContextData';
+import { POLL_MS } from './source';
+import { DENIED, orDenied, RESULTS_SPAN_MS, resultsRefresh, resultsWindow } from './useContextData';
 
 const NOW = Date.parse('2026-12-03T03:15:00.000Z');
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -30,6 +31,21 @@ describe('resultsWindow', () => {
     expect(resultsWindow(iso(NOW), null, NOW)).toEqual({ from: null, to: null });
     expect(resultsWindow(iso(NOW + 5000), null, NOW)).toEqual({ from: null, to: null });
     expect(resultsWindow(iso(NOW - DAY), iso(NOW - DAY), NOW)).toEqual({ from: null, to: iso(NOW - DAY) });
+  });
+});
+
+describe('resultsRefresh', () => {
+  it('open: stale after the fallback period and polled; a 403 (DENIED) is not polled', () => {
+    const open = resultsRefresh(true);
+    expect(open.staleTime).toBe(POLL_MS);
+    expect(open.poll([])).toBe(POLL_MS);
+    expect(open.poll(undefined)).toBe(POLL_MS);
+    expect(open.poll(DENIED)).toBe(false);
+  });
+  it('resolved: the window is fixed, never stale, never polled', () => {
+    const resolved = resultsRefresh(false);
+    expect(resolved.staleTime).toBe(Number.POSITIVE_INFINITY);
+    expect(resolved.poll([])).toBe(false);
   });
 });
 

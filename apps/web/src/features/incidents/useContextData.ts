@@ -86,6 +86,17 @@ export function resultsWindow(startedAt: string, resolvedAt: string | null, now:
   return { from: Number.isFinite(from) && from < end ? new Date(from).toISOString() : null, to };
 }
 
+/**
+ * How the results of an incident are kept: while open they go stale and are re-read on the incident's fallback period; a resolved
+ * incident's window is fixed, so they never go stale. DENIED (a 403) is never polled.
+ */
+export function resultsRefresh(open: boolean): { readonly staleTime: number; readonly poll: (data: unknown) => number | false } {
+  return {
+    staleTime: open ? POLL_MS : Number.POSITIVE_INFINITY,
+    poll: (data) => (open && data !== DENIED ? POLL_MS : false),
+  };
+}
+
 /** The newest raw results of the failing check in the incident's window; off when the incident has no check. */
 export function useLastResults(
   source: IncidentsSource,
@@ -95,6 +106,7 @@ export function useLastResults(
   const clock = useClock();
   const checkId = incident.root_check_id;
   const open = incident.status !== 'resolved';
+  const refresh = resultsRefresh(open);
   // the end is part of the key; while open it is "now", taken when the request is made
   const fixedEnd = open ? null : resultsWindow(incident.started_at, incident.resolved_at, clock.now()).to;
   const query = useQuery({
@@ -104,8 +116,8 @@ export function useLastResults(
       return orDenied(() => source.results({ checkId: checkId ?? '', envId: incident.env_id, from: window.from, to: window.to, signal }));
     },
     enabled: checkId !== null,
-    staleTime: open ? POLL_MS : Number.POSITIVE_INFINITY,
-    refetchInterval: (q) => (open && q.state.data !== DENIED ? POLL_MS : false),
+    staleTime: refresh.staleTime,
+    refetchInterval: (q) => refresh.poll(q.state.data),
     retry: retryOnce,
   });
   return { data: query.data, isError: query.isError, refetch: query.refetch };

@@ -104,7 +104,9 @@ export class ChannelsController {
       const token = await valueOf('bot_token');
       const request: TestRequest = { type: 'telegram', channelId: row.id };
       if (token === 'unusable') probe = () => Promise.resolve({ ok: false, error: TEST_ERRORS.secret });
-      else if (token !== null && this.telegram.enabled) {
+      // INTERIM Q-114 (T-311): the shared bot never posts a test into a chat nobody proved the company owns; nothing is sent.
+      else if (token === null) probe = () => Promise.resolve({ ok: false, error: TEST_ERRORS.sharedBot });
+      else if (this.telegram.enabled) {
         // A company bot: its webhook is registered again on every test (T-053), then the test message itself.
         probe = async (signal) => {
           const registered = await this.telegram.register(row.id, token, signal);

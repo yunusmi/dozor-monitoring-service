@@ -35,3 +35,15 @@ describe('account endpoints that were served before they were in the contract (T
     expect(meSessionsRevokeOthers.method).toBe('DELETE');
   });
 });
+
+describe('personal notification rules (T-311)', () => {
+  it('name the self action of core: a member limited to some environments passes, a viewer is the lowest role', async () => {
+    const { actionReach } = await import('@dozor/core/config');
+    const { meNotificationRulesGet, meNotificationRulesPut } = await import('./index.ts');
+    for (const e of [meNotificationRulesGet, meNotificationRulesPut]) {
+      expect(e.action).toBe('org.leave');
+      expect(actionReach(e.action ?? '')).toBe('self');
+      expect(e.minRole).toBe('viewer');
+    }
+  });
+});

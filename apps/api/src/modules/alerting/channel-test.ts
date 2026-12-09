@@ -49,6 +49,8 @@ export const TEST_ERRORS = Object.freeze({
   unreachable: 'the webhook did not answer',
   status: 'the webhook answered with a status other than 2xx',
   unsupported: 'a test of this channel type is not available yet',
+  /** Q-114 (open): nothing proves the chat belongs to the company, so the shared Dozor bot never posts a test to it. */
+  sharedBot: 'a test through the shared Dozor bot waits until the chat is confirmed as the company own',
   timedOut: 'the test took too long',
   secret: 'the secret of the channel cannot be used',
 });

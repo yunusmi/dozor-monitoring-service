@@ -80,3 +80,7 @@ Each item: task it came from, where, what. Strike through when done.
 - agent-writer.integration.ts roundStart() recomputes the 30 s grid on every call; a grid boundary passing mid-test skips a round (seen once as a flake). Compute the base once per test.
 - broker.ts: a publish on a channel already closing throws IllegalOperationError synchronously, so the scheduler logs tick_failed as an error instead of its outage warning (short window, existed before).
 - No unit test for a main-publisher publish in flight during a connection loss failing at once.
+
+## T-287 round 4 (review of 4d82b3cb)
+- `apps/worker/src/amqp/broker.test.ts`: the refusal-on-live-connection test checks retry and backoff but not that `amqp.isolated_channel_closed` is still logged; add a `warned` assertion.
+- `apps/worker/src/amqp/broker.ts` publisher close handler: same ordering issue as the isolated one (on connection loss `lost` is still false when the publisher channel closes, so `model.close()` is called during `toClosed`; on a blocked connection channels close twice). A one-microtask deferral would fix it.

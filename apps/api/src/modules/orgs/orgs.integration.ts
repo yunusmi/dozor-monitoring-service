@@ -664,7 +664,7 @@ describe('invites', () => {
     }
   });
 
-  it('an app gets tokens in the body; an address with an account must sign in (409); missing fields are named', async () => {
+  it('an app gets tokens in the body; a confirmed address must sign in (409, before the password check); missing fields are named', async () => {
     const t = await team();
     const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
     const token = tokenOf(created.id).token.expose();
@@ -672,8 +672,15 @@ describe('invites', () => {
     const answer = await acceptCall(token, { body: { name: 'App', password: PASSWORD }, client: 'ios/1.0' });
     expect(answer.status).toBe(200);
     expect(answer.body).toMatchObject({ tokens: { access_token: expect.stringMatching(/^dz_at_/) as unknown } });
-    const existing = Invite.parse((await invite(t, t.admin, { email: (await createPerson(db)).email, role: 'viewer' })).body);
-    expect((await acceptCall(tokenOf(existing.id).token.expose(), { body: { name: 'X', password: PASSWORD } })).body).toMatchObject({ error: { code: 'conflict' } });
+    // An unconfirmed account is taken over (T-254, accept.integration.ts); a confirmed one is not.
+    const person = await createPerson(db);
+    await db.user(person.userId, ({ models, transaction }) => models.User.update({ emailVerifiedAt: new Date() }, { where: { id: person.userId }, transaction }));
+    const existing = Invite.parse((await invite(t, t.admin, { email: person.email, role: 'viewer' })).body);
+    const existingToken = tokenOf(existing.id).token.expose();
+    expect((await acceptCall(existingToken, { body: { name: 'X', password: PASSWORD } })).body).toMatchObject({ error: { code: 'conflict' } });
+    // The address is checked before the password: a weak one (long enough for the contract) still answers 409.
+    expect((await acceptCall(existingToken, { body: { name: 'X', password: 'password1234' } })).body).toMatchObject({ error: { code: 'conflict' } });
+    expect(await roleOf(t.company, person.userId)).toBeNull();
   });
 
   it('signed in as the invited address (cookie or app token): joins that account; another address is refused and nothing changes', async () => {

@@ -1,11 +1,12 @@
 import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { Dialog, DialogText } from '@dozor/ui/dialog';
+import { LockSimple } from '@phosphor-icons/react/dist/ssr/LockSimple';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useRef, type ReactNode } from 'react';
 import type { useLeaveGuard } from '../../app/public';
 import { messages } from './messages';
-import type { SaveProblem } from './problems';
+import { isForbidden, type SaveProblem } from './problems';
 import './alerting.css';
 
 export function LeaveDialog({ blocker }: { blocker: ReturnType<typeof useLeaveGuard> }) {
@@ -66,6 +67,15 @@ export function LoadError({ onRetry }: { onRetry: () => void }) {
       {t('errorText')}
     </Banner>
   );
+}
+
+/** A read that failed: "no access" for a refusal (no retry, it would not help), otherwise the error with a retry. */
+export function LoadFailure({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  const t = messages.useT();
+  if (isForbidden(error)) {
+    return <Banner tone="notice" icon={<LockSimple size={20} />} title={t('forbiddenTitle')}>{t('forbiddenLoad')}</Banner>;
+  }
+  return <LoadError onRetry={onRetry} />;
 }
 
 export function Loading() {

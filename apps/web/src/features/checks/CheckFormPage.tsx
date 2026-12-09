@@ -476,7 +476,6 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
           envs={check.envIds === null ? envs : envs.filter((e) => check.envIds?.includes(e.id) === true)}
           runFrom={check.runFrom}
           thresholds={thresholdsOf(check.config)}
-          nowMs={nowMs}
         />
       )}
       {envs.length === 0 ? (

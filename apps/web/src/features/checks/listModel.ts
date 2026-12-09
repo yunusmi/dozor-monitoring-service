@@ -1,5 +1,5 @@
 // G1 as data: the rows of the list, their filter groups, order, target text, interval, locations and state. Pure functions, no React.
-import { certView, thresholdsOf, type CertView, type LatestResult } from './cert';
+import { certView, thresholdsOf, type CertView, type Latest } from './cert';
 import { CLOUD_REGIONS } from './contract';
 import type { AllChecksItem } from './allSource';
 
@@ -126,15 +126,15 @@ export function fromOf(kind: string, runFrom: readonly string[]): FromText {
 }
 
 /**
- * The state of the dot. The last run decides ("down" is a failure, "up" healthy); an SSL check also by its certificate (core decides the
- * level with the thresholds of the check) or, without a `cert` reading, by its newest result (K4, cert.ts). Nothing known is "none"
- * (a dim ring), never healthy.
+ * The state of the dot. The last run decides ("down" is a failure, "up" healthy); an SSL check also by its certificate (the days the
+ * API served, levelled by the thresholds of the check in core) and its decisive recent result, the worse of them (K4, cert.ts).
+ * Nothing known is "none" (a dim ring), never healthy.
  */
-export function stateOf(item: AllChecksItem, nowMs: number, latest: LatestResult | null = null): { state: RowState; sslDaysLeft: number | null; cert: CertView | null } {
+export function stateOf(item: AllChecksItem, latest: Latest | null = null): { state: RowState; sslDaysLeft: number | null; cert: CertView | null } {
   const { check } = item;
   const recent = check.stats?.recent ?? [];
   const last = recent[recent.length - 1];
-  const cert = check.kind === 'ssl' ? certView(check.cert, thresholdsOf(check.config), latest, nowMs) : null;
+  const cert = check.kind === 'ssl' ? certView(latest?.cert ?? null, thresholdsOf(check.config), latest?.result ?? null) : null;
   const sslLevel = cert === null || cert.source === 'none' ? null : cert.level;
   const sslDaysLeft = cert?.source === 'cert' ? cert.daysLeft : null;
   if (last === 'down' || sslLevel === 'critical' || sslLevel === 'failed') return { state: 'down', sslDaysLeft, cert };
@@ -143,10 +143,10 @@ export function stateOf(item: AllChecksItem, nowMs: number, latest: LatestResult
   return { state: 'none', sslDaysLeft, cert };
 }
 
-export function toRows(items: readonly AllChecksItem[], nowMs: number, latest: ReadonlyMap<string, LatestResult | null> = new Map()): Row[] {
+export function toRows(items: readonly AllChecksItem[], latest: ReadonlyMap<string, Latest> = new Map()): Row[] {
   return items.map((item) => {
     const { service, check } = item;
-    const { state, sslDaysLeft, cert } = stateOf(item, nowMs, latest.get(check.id) ?? null);
+    const { state, sslDaysLeft, cert } = stateOf(item, latest.get(check.id) ?? null);
     return {
       id: check.id,
       serviceId: service.id,

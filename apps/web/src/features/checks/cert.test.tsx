@@ -1,24 +1,28 @@
 // T-348: K4 certificate fields on SSL check rows (G1), on the page of a saved SSL check (K1) and in its test run.
+// T-350: the certificate (issuer, expiry, days left, SAN, TLS) is served on the raw result points of an SSL check.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { CONCURRENCY, createHttpLatestResultSource, LATEST_WINDOW_MS, RECENT_POINTS, loadSslReadings, type LatestResultSource, type ListedCheck } from './allSource';
-import { barPercent, CERT_PROBLEMS, certView, daysFromTest, decisiveResult, isProblem, levelOfDays, readResult, thresholdsOf, type LatestResult } from './cert';
-import { CertPanel, resultText } from './CertInfo';
+import { barPercent, CERT_PROBLEMS, certView, daysFromTest, decisiveResult, isProblem, latestOf, levelOfDays, newestCert, readResult, thresholdsOf, type LatestResult, type SeenCert } from './cert';
+import { CertPanel, resultText, sanText, tlsText } from './CertInfo';
 import { CheckFormView, sslTarget } from './CheckFormPage';
 import { AllChecksView, SSL_READINGS_STALE_MS } from './ChecksPage';
-import { parseRawResults, type StoredCheck } from './contract';
+import { parseRawResults, readServedCert, type ServedCert, type StoredCheck } from './contract';
 import { createFakeCheckFormSource, FAKE_SERVICE, type FakeOptions } from './fake';
-import { createFakeAllChecksSource, sampleListedChecks, SAMPLE_SERVICES, type FakeListOptions } from './fakeList';
+import { createFakeAllChecksSource, sampleListedChecks, sampleSsl, SAMPLE_SERVICES, type FakeListOptions } from './fakeList';
 
 const OWNER: RoleOptions = { role: 'owner', unrestrictedScope: true };
 const NOW = new Date(Date.UTC(2026, 11, 4, 12));
 const DAY = 86_400_000;
 const T14_3 = { warnDays: 14, critDays: 3 } as const;
 const at = (days: number): string => new Date(NOW.getTime() + days * DAY + 3_600_000).toISOString();
-const result = (outcome: LatestResult['outcome'], error: string | null = null, location = 'fra', time = '2026-12-04T11:00:00.000Z'): LatestResult => ({ time, location, outcome, error });
+const result = (outcome: LatestResult['outcome'], error: string | null = null, location = 'fra', time = '2026-12-04T11:00:00.000Z', cert: ServedCert | null = null): LatestResult => ({ time, location, outcome, error, cert });
+/** A certificate as the API serves it on a point (T-350): the days are the server's, never counted here. */
+const served = (daysLeft: number, extra: Partial<ServedCert> = {}): ServedCert => ({ issuer: "Let's Encrypt R11", validTo: at(daysLeft), daysLeft, san: null, tls: 'TLSv1.3', ...extra });
+const seen = (daysLeft: number, extra: Partial<SeenCert> = {}): SeenCert => ({ ...served(daysLeft), at: '2026-12-04T11:00:00.000Z', ...extra });
 
 beforeEach(() => {
   localStorage.clear();
@@ -100,24 +104,72 @@ describe('K4 as data', () => {
     expect(decisiveResult([okNew], [])).toBeNull();
   });
 
-  it('a reading decides by core with strict "less than": at the warning boundary it is ok, below it a warning, below critical critical', () => {
-    expect(certView({ issuer: 'R11', expiresAt: at(14) }, T14_3, null, NOW.getTime())).toMatchObject({ source: 'cert', daysLeft: 14, level: 'ok', issuer: 'R11' });
-    expect(certView({ issuer: null, expiresAt: at(13) }, T14_3, null, NOW.getTime())).toMatchObject({ daysLeft: 13, level: 'warning' });
-    expect(certView({ issuer: null, expiresAt: at(3) }, T14_3, null, NOW.getTime())).toMatchObject({ daysLeft: 3, level: 'warning' });
-    expect(certView({ issuer: null, expiresAt: at(2) }, T14_3, null, NOW.getTime())).toMatchObject({ daysLeft: 2, level: 'critical' });
-    expect(certView({ issuer: null, expiresAt: at(-2) }, T14_3, null, NOW.getTime())).toMatchObject({ daysLeft: -2, level: 'critical' });
+  it('a served certificate decides by core with strict "less than" on the days the API counted', () => {
+    const ok = result('ok');
+    expect(certView(seen(14, { issuer: 'R11' }), T14_3, ok)).toMatchObject({ source: 'cert', daysLeft: 14, level: 'ok', issuer: 'R11', problem: null });
+    expect(certView(seen(13), T14_3, ok)).toMatchObject({ daysLeft: 13, level: 'warning' });
+    expect(certView(seen(3), T14_3, ok)).toMatchObject({ daysLeft: 3, level: 'warning' });
+    expect(certView(seen(2), T14_3, ok)).toMatchObject({ daysLeft: 2, level: 'critical' });
+    expect(certView(seen(-2), T14_3, ok)).toMatchObject({ daysLeft: -2, level: 'critical' });
+    // the days are the server's: the expiry date is shown, never used to count again
+    expect(certView(seen(40, { validTo: at(2) }), T14_3, ok)).toMatchObject({ daysLeft: 40, level: 'ok', expiresAt: at(2) });
+    expect(certView(seen(9, { san: ['a.example'], tls: 'TLSv1.2', at: '2026-12-04T10:00:00.000Z' }), T14_3, ok)).toMatchObject({ san: ['a.example'], tls: 'TLSv1.2', at: '2026-12-04T10:00:00.000Z' });
   });
 
-  it('an unreadable reading or thresholds fall back to the newest result; nothing known is "none", never valid', () => {
-    expect(certView({ issuer: null, expiresAt: 'soon' }, T14_3, result('fail', 'checks.ssl.warning'), NOW.getTime())).toMatchObject({ source: 'result', level: 'warning', problem: null });
-    expect(certView({ issuer: null, expiresAt: at(40) }, null, result('ok'), NOW.getTime())).toMatchObject({ source: 'result', level: 'ok' });
-    expect(certView(null, T14_3, result('fail', 'self signed'), NOW.getTime())).toMatchObject({ source: 'result', level: 'failed', problem: null, detail: 'self signed' });
-    expect(certView(null, T14_3, result('fail', 'checks.ssl.expired'), NOW.getTime())).toMatchObject({ source: 'result', level: 'critical', problem: 'expired' });
-    expect(certView(null, T14_3, result('no_data'), NOW.getTime())).toEqual({ source: 'none' });
-    expect(certView(null, null, null, NOW.getTime())).toEqual({ source: 'none' });
+  it('the worse of the days and the decisive result is shown, with the words of the result when it is the worse', () => {
+    // a host mismatch beside 75 good days: a failure, and it says why
+    expect(certView(seen(75), T14_3, result('fail', 'checks.ssl.host_mismatch'))).toMatchObject({ source: 'cert', level: 'failed', daysLeft: 75, problem: { problem: 'host_mismatch' } });
+    // a refused connection after the last certificate: the certificate stays known, the failure is said
+    expect(certView(seen(75), T14_3, result('fail', 'ECONNREFUSED'))).toMatchObject({ source: 'cert', level: 'failed', problem: { detail: 'ECONNREFUSED' } });
+    // the worker warned (another certificate of the chain): the warning stands and is explained
+    expect(certView(seen(75), T14_3, result('fail', 'checks.ssl.warning'))).toMatchObject({ level: 'warning', problem: { level: 'warning' } });
+    // the days are worse than the result: no words of the result
+    expect(certView(seen(2), T14_3, result('fail', 'checks.ssl.warning'))).toMatchObject({ level: 'critical', problem: null });
+    expect(certView(seen(2), T14_3, result('fail', 'checks.ssl.critical'))).toMatchObject({ level: 'critical', problem: null });
+    // no thresholds to read: the result decides, the certificate is still shown
+    expect(certView(seen(2), null, result('ok'))).toMatchObject({ source: 'cert', level: 'ok', daysLeft: 2, problem: null });
+  });
+
+  it('without a served certificate the decisive result speaks; nothing known is "none", never valid', () => {
+    expect(certView(null, T14_3, result('fail', 'self signed'))).toMatchObject({ source: 'result', level: 'failed', problem: null, detail: 'self signed' });
+    expect(certView(null, T14_3, result('fail', 'checks.ssl.expired'))).toMatchObject({ source: 'result', level: 'critical', problem: 'expired' });
+    expect(certView(null, T14_3, result('no_data'))).toEqual({ source: 'none' });
+    expect(certView(null, null, null)).toEqual({ source: 'none' });
+    // a certificate with neither thresholds nor a result that says anything: no level can be given, so nothing is claimed
+    expect(certView(seen(40), null, null)).toEqual({ source: 'none' });
+    expect(certView(seen(40), null, result('no_data'))).toEqual({ source: 'none' });
     expect(isProblem({ source: 'none' })).toBe(false);
     expect(isProblem({ source: 'result', level: 'ok', at: '', problem: null, detail: null })).toBe(false);
     expect(isProblem({ source: 'result', level: 'failed', at: '', problem: null, detail: null })).toBe(true);
+  });
+
+  it('the newest certificate: the newest point of a current location that carries one, by its time', () => {
+    const BOTH = ['fra', 'hel'];
+    const old = result('ok', null, 'fra', '2026-12-04T05:00:00.000Z', served(76));
+    const refused = result('fail', 'ECONNREFUSED', 'fra', '2026-12-04T11:00:00.000Z');
+    const hel = result('ok', null, 'hel', '2026-12-04T09:00:00.000Z', served(75, { issuer: 'GlobalSign' }));
+    expect(newestCert([refused, old], BOTH)).toEqual({ ...served(76), at: '2026-12-04T05:00:00.000Z' });
+    // order does not matter, the time does
+    expect(newestCert([old, hel, refused], BOTH)?.issuer).toBe('GlobalSign');
+    // a location the check no longer runs from never gives the certificate
+    expect(newestCert([hel, old], ['fra'])?.issuer).toBe("Let's Encrypt R11");
+    expect(newestCert([hel], ['fra'])).toBeNull();
+    expect(newestCert([refused], BOTH)).toBeNull();
+    expect(newestCert([], BOTH)).toBeNull();
+    expect(newestCert([{ ...old, time: 'yesterday' }], BOTH)).toBeNull();
+    expect(latestOf([refused, old], BOTH)).toEqual({ result: refused, cert: { ...served(76), at: old.time } });
+  });
+
+  it('the names and the protocol as the mockup writes them', () => {
+    const t = (key: string, params?: Record<string, unknown>): string => `${key}${params === undefined ? '' : JSON.stringify(params)}`;
+    expect(sanText(t as never, null)).toBeNull();
+    expect(sanText(t as never, [])).toBeNull();
+    expect(sanText(t as never, ['gateway', '*.gateway'])).toBe('certSan{"names":"gateway, *.gateway"}');
+    expect(sanText(t as never, ['a', 'b', 'c', 'd', 'e'])).toBe('certSanMore{"names":"a, b, c","count":2}');
+    expect(tlsText('TLSv1.3')).toBe('TLS 1.3');
+    expect(tlsText('TLSv1')).toBe('TLS 1');
+    expect(tlsText('SSLv3')).toBe('SSLv3');
+    expect(tlsText(null)).toBeNull();
   });
 
   it('thresholds are read only when both are whole non-negative numbers', () => {
@@ -163,8 +215,32 @@ describe('the recent results from the API', () => {
   const raw = { time: '2026-12-04T11:00:00.000Z', env_id: '00000000-0000-4000-8000-0000000000e1', location: 'fra', ok: false, outcome: 'fail', latency_ms: 40, status: null, error: 'checks.ssl.warning' };
 
   it('reads the raw points with their location; an empty window is none', () => {
-    expect(parseRawResults({ step: null, next_cursor: null, points: [raw] })).toEqual([{ time: raw.time, location: 'fra', outcome: 'fail', error: 'checks.ssl.warning' }]);
+    expect(parseRawResults({ step: null, next_cursor: null, points: [raw] })).toEqual([{ time: raw.time, location: 'fra', outcome: 'fail', error: 'checks.ssl.warning', cert: null }]);
     expect(parseRawResults({ step: null, next_cursor: null, points: [] })).toEqual([]);
+  });
+
+  const wire = { issuer: "CN=R11, O=Let's Encrypt, C=US", valid_to: '2027-02-14T10:00:00.000Z', days_left: 71, san: ['gateway.padelapp.club', '*.gateway.padelapp.club'], tls: 'TLSv1.3' };
+
+  it('reads the certificate the API serves on a point (T-350): issuer, expiry, the server\'s days, names, protocol', () => {
+    expect(parseRawResults({ step: null, next_cursor: null, points: [{ ...raw, cert: wire }] })[0]?.cert).toEqual({
+      issuer: "CN=R11, O=Let's Encrypt, C=US", validTo: '2027-02-14T10:00:00.000Z', daysLeft: 71, san: ['gateway.padelapp.club', '*.gateway.padelapp.club'], tls: 'TLSv1.3',
+    });
+    expect(readServedCert({ ...wire, issuer: null, san: null, tls: null })).toEqual({ issuer: null, validTo: wire.valid_to, daysLeft: 71, san: null, tls: null });
+    expect(readServedCert({ ...wire, issuer: '  ' })?.issuer).toBeNull();
+    expect(readServedCert({ ...wire, days_left: -3 })?.daysLeft).toBe(-3);
+    expect(readServedCert(null)).toBeNull();
+    expect(readServedCert(undefined)).toBeNull();
+  });
+
+  it('a certificate the client cannot fully read is no certificate (never a partial one); the point still counts', () => {
+    const bad: unknown[] = [
+      'x', [], { ...wire, valid_to: 'soon' }, { ...wire, valid_to: undefined }, { ...wire, days_left: 1.5 }, { ...wire, days_left: '71' },
+      { ...wire, days_left: Number.NaN }, { ...wire, days_left: undefined }, { ...wire, issuer: 7 }, { ...wire, issuer: undefined }, { ...wire, san: 'a' },
+      { ...wire, san: ['a', 2] }, { ...wire, san: [''] }, { ...wire, san: Array.from({ length: 51 }, (_, i) => `n${String(i)}`) }, { ...wire, tls: 1.3 },
+    ];
+    for (const cert of bad) expect(readServedCert(cert), JSON.stringify(cert)).toBeNull();
+    const [point] = parseRawResults({ step: null, next_cursor: null, points: [{ ...raw, cert: { ...wire, valid_to: 'soon' } }] });
+    expect(point).toEqual({ time: raw.time, location: 'fra', outcome: 'fail', error: 'checks.ssl.warning', cert: null });
   });
 
   it('an outcome of a newer server is no reading, never ok; aggregates, an unreadable time or a page off the contract are errors', () => {
@@ -174,13 +250,24 @@ describe('the recent results from the API', () => {
     expect(() => parseRawResults({ points: 'x' })).toThrow(TypeError);
   });
 
-  it('asks GET /checks/{id}/results for the recent points of the environment in the last week and keeps the decisive one', async () => {
-    const seen: unknown[] = [];
-    const page = { step: null, next_cursor: null, points: [{ ...raw, outcome: 'no_data', error: 'agent offline', time: '2026-12-04T12:00:00.000Z' }, raw] };
-    const api = { request: (o: { path: string; query?: unknown; parse: (raw: unknown) => unknown }) => { seen.push({ path: o.path, query: o.query }); return Promise.resolve(o.parse(page)); } };
+  it('asks GET /checks/{id}/results for the recent points of the environment in the last week and keeps the decisive one and the newest certificate', async () => {
+    const asked: unknown[] = [];
+    const page = {
+      step: null,
+      next_cursor: null,
+      points: [
+        { ...raw, outcome: 'no_data', error: 'agent offline', time: '2026-12-04T12:00:00.000Z', cert: null },
+        raw,
+        { ...raw, outcome: 'ok', error: null, time: '2026-12-04T10:00:00.000Z', cert: wire },
+        { ...raw, location: 'hel', outcome: 'ok', error: null, time: '2026-12-04T11:30:00.000Z', cert: { ...wire, issuer: 'CN=removed location' } },
+      ],
+    };
+    const api = { request: (o: { path: string; query?: unknown; parse: (raw: unknown) => unknown }) => { asked.push({ path: o.path, query: o.query }); return Promise.resolve(o.parse(page)); } };
     const source = createHttpLatestResultSource(api as never, () => NOW.getTime());
-    await expect(source.latest('a/b', 'env-1', new AbortController().signal, ['fra'])).resolves.toEqual({ time: raw.time, location: 'fra', outcome: 'fail', error: 'checks.ssl.warning' });
-    expect(seen).toEqual([{ path: '/checks/a%2Fb/results', query: { env: 'env-1', limit: RECENT_POINTS, from: new Date(NOW.getTime() - LATEST_WINDOW_MS).toISOString() } }]);
+    const latest = await source.latest('a/b', 'env-1', new AbortController().signal, ['fra']);
+    expect(latest.result).toEqual({ time: raw.time, location: 'fra', outcome: 'fail', error: 'checks.ssl.warning', cert: null });
+    expect(latest.cert).toMatchObject({ issuer: wire.issuer, daysLeft: 71, at: '2026-12-04T10:00:00.000Z' });
+    expect(asked).toEqual([{ path: '/checks/a%2Fb/results', query: { env: 'env-1', limit: RECENT_POINTS, from: new Date(NOW.getTime() - LATEST_WINDOW_MS).toISOString() } }]);
   });
 });
 
@@ -197,7 +284,7 @@ describe('loadSslReadings', () => {
         await tick();
         inFlight -= 1;
         if (id === 'c3') throw new ApiError({ code: 'internal', status: 500, message: 'x' });
-        return result('ok');
+        return { result: result('ok'), cert: seen(40) };
       },
     };
     const ids = Array.from({ length: CONCURRENCY * 2 + 1 }, (_, i) => `c${String(i)}`);
@@ -205,13 +292,13 @@ describe('loadSslReadings', () => {
     expect(peak).toBe(CONCURRENCY);
     expect(readings.failed).toBe(1);
     expect(readings.byId.has('c3')).toBe(false);
-    expect(readings.byId.get('c4')).toEqual(result('ok'));
+    expect(readings.byId.get('c4')).toEqual({ result: result('ok'), cert: seen(40) });
     expect(readings.truncated).toBe(false);
   });
 
   it('reads at most the limit and says so; an abort of the caller is not swallowed', async () => {
     const asked: string[] = [];
-    const source: LatestResultSource = { latest: (id) => { asked.push(id); return Promise.resolve(null); } };
+    const source: LatestResultSource = { latest: (id) => { asked.push(id); return Promise.resolve({ result: null, cert: null }); } };
     const refs = (ids: readonly string[]) => ids.map((id) => ({ id, runFrom: ['fra'] }));
     const readings = await loadSslReadings(source, refs(['a', 'b', 'c']), 'env', new AbortController().signal, 2);
     expect(asked).toEqual(['a', 'b']);
@@ -226,14 +313,13 @@ describe('loadSslReadings', () => {
 
 describe('K4 on the rows of G1', () => {
   const AUTH = SAMPLE_SERVICES[0]!.id;
-  const sample = sampleListedChecks(NOW);
-  const authSsl = sample[AUTH]![1]!;
-  const sslWithoutCert: ListedCheck = { ...authSsl, cert: null };
+  const sample = sampleListedChecks();
+  const authSsl: ListedCheck = sample[AUTH]![1]!;
 
   let shown: Awaited<ReturnType<typeof renderProbe>> | null = null;
   async function mount(options: FakeListOptions = {}, role: RoleOptions = OWNER) {
-    const fake = createFakeAllChecksSource({ checks: { ...sample, [AUTH]: [sample[AUTH]![0]!, sslWithoutCert] }, ...options });
-    shown = await renderProbe(<AllChecksView source={fake} now={NOW} />, role);
+    const fake = createFakeAllChecksSource({ checks: sample, ...options });
+    shown = await renderProbe(<AllChecksView source={fake} />, role);
     await screen.findByRole('table');
     return fake;
   }
@@ -243,14 +329,27 @@ describe('K4 on the rows of G1', () => {
     return row;
   };
 
-  it('a reading shows issuer and expiry under the host; the days carry the warning colour of the row', async () => {
-    await renderProbe(<AllChecksView source={createFakeAllChecksSource({ checks: sample })} now={NOW} />, OWNER);
-    await screen.findByRole('table');
-    const meta = await screen.findByText(/^Let's Encrypt R11 · до \d{1,2} дек\.? 2026/);
+  it('a served certificate shows issuer, expiry, names and protocol under the host; the server\'s days carry the warning colour of the row', async () => {
+    const fake = await mount(sampleSsl(NOW));
+    const meta = await screen.findByText(/^Let's Encrypt R11 · до \d{1,2} дек\.? 2026(?: г\.)? · SAN: auth\.padelapp\.club · TLS 1\.3$/);
     expect(meta.className).toContain('chk-cert-warn');
     const row = rowOf('auth.padelapp.club:443 · истекает через 9 дней');
     expect(row.className).toBe('chk-row-warn');
     expect(within(row).getByRole('img', { name: 'Предупреждение' })).toBeTruthy();
+    // every SSL check of the list has its results read (the row itself carries no certificate)
+    expect(fake.calls.latest.map((c) => c.checkId)).toEqual([authSsl.id]);
+  });
+
+  it('the days are the server\'s: a certificate 40 days off is quiet whatever its date says; a failure beside it is said', async () => {
+    await mount({ latest: () => result('ok'), cert: () => seen(40, { validTo: at(2), issuer: 'GlobalSign', tls: null }) });
+    const quiet = await screen.findByText(/^GlobalSign · до \d{1,2} дек\.? 2026(?: г\.)?$/);
+    expect(quiet.className).toContain('chk-cert-quiet');
+    expect(within(rowOf('auth.padelapp.club:443 · истекает через 40 дней')).getByRole('img', { name: 'Работает' })).toBeTruthy();
+    cleanup();
+    await mount({ latest: () => result('fail', 'checks.ssl.host_mismatch'), cert: () => seen(40, { issuer: 'GlobalSign', tls: null }) });
+    const bad = await screen.findByText(/^GlobalSign · до .* · сертификат выписан на другое имя$/);
+    expect(bad.className).toContain('chk-cert-bad');
+    expect(within(rowOf('auth.padelapp.club:443 · истекает через 40 дней')).getByRole('img', { name: 'Сбой' })).toBeTruthy();
   });
 
   it('without a reading the newest result speaks: critical is a failure with the accent; the request is per check and environment', async () => {
@@ -261,7 +360,7 @@ describe('K4 on the rows of G1', () => {
     expect(row.className).toBe('chk-row-bad');
     expect(within(row).getByRole('img', { name: 'Сбой' })).toBeTruthy();
     // only the locations the check runs from now count (its run_from)
-    expect(fake.calls.latest).toEqual([{ checkId: sslWithoutCert.id, envId: '00000000-0000-4000-8000-0000000000b1', locations: ['fra'] }]);
+    expect(fake.calls.latest).toEqual([{ checkId: authSsl.id, envId: '00000000-0000-4000-8000-0000000000b1', locations: ['fra'] }]);
     // the readings stay fresh for 5 minutes and a return to the tab asks nothing again (the API limits its callers): read as wired,
     // since the app default (30 s) would pass a plain focus test as well
     const readings = shown?.app.queryClient.getQueryCache().getAll().find((q) => q.queryKey.includes('ssl-latest') && q.observers.length > 0);
@@ -350,9 +449,26 @@ describe('K4 on the page of a saved SSL check', () => {
     expect(cards[1]!.querySelector('.dz-card-problem')).toBeNull();
     expect(screen.getByText('Пороги: предупреждение за 14 дн., критично за 3 дн.')).toBeTruthy();
     expect(fake.calls.latest.map((c) => c.envId).sort()).toEqual([ENV_PROD, ENV_STAGE].sort());
-    // the issuer and the expiry are not served: none is shown or invented
+    // no certificate served on the points: no issuer, expiry or days are shown or invented
     expect(screen.queryByText(/ до /)).toBeNull();
     expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
+  it('a certificate served per environment: its own days, bar, issuer, expiry, names and protocol, and the time of its result', async () => {
+    await edit({
+      latest: () => result('ok'),
+      cert: (_id, env) => (env === ENV_PROD ? seen(75, { san: ['gateway', '*.gateway'], tls: null }) : seen(9, { issuer: 'GlobalSign', tls: 'TLSv1.2' })),
+    });
+    const list = await screen.findByRole('list', { name: 'Сертификат по окружениям' });
+    const [prod, stage] = within(list).getAllByRole('listitem');
+    expect(await within(prod!).findByText('75 дней')).toBeTruthy();
+    expect(within(prod!).getByRole('progressbar', { name: '75 дней' }).getAttribute('aria-valuenow')).toBe('83');
+    expect(within(prod!).getByText(/^Let's Encrypt R11 · до \d{1,2} февр?\.? 2027(?: г\.)? · SAN: gateway, \*\.gateway/)).toBeTruthy();
+    expect(prod!.querySelector('.dz-card-problem')).toBeNull();
+    expect(await within(stage!).findByText('9 дней')).toBeTruthy();
+    expect(within(stage!).getByText(/^GlobalSign · до \d{1,2} дек\.? 2026(?: г\.)? · TLS 1\.2/).className).toContain('chk-cert-warn');
+    expect(stage!.querySelector('.dz-card-problem')).not.toBeNull();
+    expect(within(stage!).getByText(/по последней проверке/)).toBeTruthy();
   });
 
   it('only the environments of the check; a failed read says so with a retry that works', async () => {
@@ -387,10 +503,10 @@ describe('K4 on the page of a saved SSL check', () => {
   });
 });
 
-describe('CertPanel with a certificate reading (when the API serves one)', () => {
+describe('CertPanel with a served certificate', () => {
   it('shows the days as a tag, the bar and the issuer with the expiry, per the mockup', async () => {
-    const source: LatestResultSource = { latest: () => Promise.resolve(result('ok')) };
-    await renderProbe(<CertPanel source={source} checkId="c1" target="auth.padelapp.club" runFrom={['fra']} envs={[{ id: 'e1', name: 'production' }]} thresholds={T14_3} nowMs={NOW.getTime()} cert={{ issuer: "Let's Encrypt R11", expiresAt: at(9) }} />, OWNER);
+    const source: LatestResultSource = { latest: () => Promise.resolve({ result: result('ok'), cert: seen(9) }) };
+    await renderProbe(<CertPanel source={source} checkId="c1" target="auth.padelapp.club" runFrom={['fra']} envs={[{ id: 'e1', name: 'production' }]} thresholds={T14_3} />, OWNER);
     expect(await screen.findByText('9 дней')).toBeTruthy();
     expect(screen.getByRole('progressbar', { name: '9 дней' }).getAttribute('aria-valuenow')).toBe('10');
     expect(screen.getByText(/^Let's Encrypt R11 · до 13 дек\.? 2026/).className).toContain('chk-cert-warn');
@@ -398,8 +514,8 @@ describe('CertPanel with a certificate reading (when the API serves one)', () =>
   });
 
   it('an environment-less check says there is no data', async () => {
-    const source: LatestResultSource = { latest: () => Promise.resolve(null) };
-    await renderProbe(<CertPanel source={source} checkId="c1" target="a" runFrom={['fra']} envs={[]} thresholds={null} nowMs={NOW.getTime()} />, OWNER);
+    const source: LatestResultSource = { latest: () => Promise.resolve({ result: null, cert: null }) };
+    await renderProbe(<CertPanel source={source} checkId="c1" target="a" runFrom={['fra']} envs={[]} thresholds={null} />, OWNER);
     expect(await screen.findByText('Проверка сейчас не работает ни в одном окружении: данных о сертификате нет.')).toBeTruthy();
   });
 });

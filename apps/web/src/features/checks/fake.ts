@@ -1,6 +1,6 @@
 import { ApiError } from '../../app/public';
 import type { AgentInfo, CreateBody, SecretInfo, ServiceInfo, StoredCheck, TestOutcome } from './contract';
-import type { LatestResult } from './cert';
+import type { LatestResult, SeenCert } from './cert';
 import type { CheckFormSource } from './source';
 
 export type FakeCall = 'service' | 'agents' | 'secrets' | 'test' | 'create' | 'check' | 'update' | 'latest';
@@ -16,8 +16,10 @@ export interface FakeOptions {
   secrets?: readonly SecretInfo[];
   /** Saved checks the edit mode reads (default: FAKE_CHECKS); an id that is not there answers 404. */
   checks?: readonly StoredCheck[];
-  /** K4: the newest result of a check in an environment (default: none in the window). */
+  /** K4: the decisive recent result of a check in an environment (default: none in the window). */
   latest?: (checkId: string, envId: string) => LatestResult | null;
+  /** K4: the newest certificate the API served on the recent results of a check in an environment (default: none). */
+  cert?: (checkId: string, envId: string) => SeenCert | null;
 }
 
 export interface FakeCheckForm extends CheckFormSource {
@@ -104,7 +106,7 @@ export function createFakeCheckFormSource(options: FakeOptions = {}): FakeCheckF
     async latest(checkId, envId) {
       calls.latest.push({ checkId, envId });
       await enter('latest');
-      return options.latest?.(checkId, envId) ?? null;
+      return { result: options.latest?.(checkId, envId) ?? null, cert: options.cert?.(checkId, envId) ?? null };
     },
     async service() {
       await enter('service');

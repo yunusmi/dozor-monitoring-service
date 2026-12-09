@@ -695,6 +695,11 @@ describe('the HTTP source (assumed paths, one place to change)', () => {
   it('parseEnvironmentList: a malformed summary is "no data", not zero; a body that is not a list, or a row off the contract, is an error', () => {
     expect(parseEnvironmentList([{ ...envJson, summary: { services: -1 } }])[0]?.summary).toBeNull();
     expect(parseEnvironmentList([envJson])[0]?.summary).toBeNull();
+    // T-350: the served summary goes through the contract; a fraction, a text or a missing count is "no data" too
+    expect(parseEnvironmentList([{ ...envJson, summary: { services: 1.5, checks: 2, open_incidents: 0 } }])[0]?.summary).toBeNull();
+    expect(parseEnvironmentList([{ ...envJson, summary: { services: '1', checks: 2, open_incidents: 0 } }])[0]?.summary).toBeNull();
+    expect(parseEnvironmentList([{ ...envJson, summary: { services: 1, checks: 2 } }])[0]?.summary).toBeNull();
+    expect(parseEnvironmentList([{ ...envJson, summary: { services: 0, checks: 0, open_incidents: 3, later: true } }])[0]?.summary).toEqual({ services: 0, checks: 0, openIncidents: 3 });
     expect(() => parseEnvironmentList({ items: [] })).toThrow();
     expect(() => parseEnvironmentList([{ name: 'no id' }])).toThrow();
   });

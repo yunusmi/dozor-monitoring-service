@@ -127,3 +127,9 @@ Each item: task it came from, where, what. Strike through when done.
 - `deploys/testing.ts:29` treats an undefined WHERE value as NULL while Sequelize throws; make the stand-in throw.
 - SQL restore boundary pinned only by a text match (services.test.ts:191) plus ±60 s integration cases.
 - Incidents resolved by an archive still use ctx.now for resolved_at.
+
+## T-351 (web R1) round 1
+- `Rotation.tsx:70-74` parent drafts[kind] is not cleared when the saved order replaces the draft (no visible effect).
+- `fake.ts:13-18` the fake serves vacations from both window() and vacations(); core gets each twice in demo mode.
+- The vacations list under "Отпуска из календаря пропускают смену" is the implementer's reading; the mockup shows only that line.
+- GET /schedules/{id}/overrides still not read; the override list is rebuilt from timeline segments.

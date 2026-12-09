@@ -31,7 +31,7 @@ import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
 import { openingRefusal } from './access.ts';
 import { roundInvalidPayload } from '../notifier/core/payload.ts';
-import { notificationsOf, recoveryOf } from './notifications.ts';
+import { type Notified, notificationsOf, recoveryOf } from './notifications.ts';
 import { ADMINS_POLICY_ID, chooseBinding, gapAfterStepZero, NO_GAP, type OpeningPolicy, openingPolicy } from './policy.ts';
 import { type EngineParams, INTERIM_ENGINE_PARAMS } from './params.ts';
 import { type AlertRules, type CheckColumns, clampQuorum, cooldownsMs, effectiveColumns, RULE_BOUNDS } from './alert-rules.ts';
@@ -442,7 +442,14 @@ export class IncidentEngine {
         const payloads = notificationsOf(about(outcome.incident, outcome.events), this.#unknownReason);
         // The company row is held from here to COMMIT by every opening of the company: one statement after the lock (T-222). The alert
         // of an opening is always new (core opening.ts); openIncident refuses any other.
-        fed = (await store.openIncident(incident, outcome.events, outcome.alert, payloads, { checkId: check.id, envId }, opens)).fed;
+        const opened = await store.openIncident(incident, outcome.events, outcome.alert, payloads, { checkId: check.id, envId }, opens);
+        fed = opened.fed;
+        if (!opened.opened) {
+          // T-279: the place was read before the company row was granted; an archive that held it meanwhile is seen only now. Nothing was
+          // written but the decided round (as for any refused opening).
+          this.#logger.warn('incident.open_refused', { ...where, reason: opened.refusal });
+          break;
+        }
         report.messages += payloads.length;
         report.opened += 1;
         break;
@@ -623,11 +630,20 @@ function fedOf(context: DecisionContext, checkId: string): Incident[] {
 const byIncident = (a: { readonly incidentId: string }, b: { readonly incidentId: string }): number =>
   a.incidentId < b.incidentId ? -1 : a.incidentId > b.incidentId ? 1 : 0;
 
-const about = (incident: Incident, events: IncidentChange['events']) => ({
+/**
+ * What a change of `incident` (the row after the change) sends (notifications.ts). T-212: the messages carry the plan base of that row, so
+ * a step-0 message is resolved against the plan base of the decision even when the escalation moved on before the fan-out. They carry no
+ * decision instant (`at`): the engine decides at its own clock (`now` of the result writer or the round sweep, Date.now() of the worker,
+ * also the `at` of its events), not on the database clock; without `at` the fan-out uses the row's created_at, the database time of this
+ * very transaction. A recovery message (recoveryOf) is not stamped: the fan-out reads a payload plan base only for step 0 and an indexed
+ * escalation, and recovery has no decision instant on the database clock either.
+ */
+export const about = (incident: Incident, events: IncidentChange['events']): Notified => ({
   incidentId: incident.id,
   envId: incident.envId,
   severity: incident.severity,
   events,
+  stamp: { planBase: incident.planBase },
 });
 
 /** The title of a check incident: the service and the kind of the check (a check has no name of its own). */

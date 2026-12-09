@@ -1,9 +1,12 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
+import { resourcesForEvent } from '../../app/api/invalidation';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { PROBE_DELAY_MS } from './AddressRow';
-import { createFakeServicesSource, FAKE_ENVS, sampleChecks, sampleServices, type FakeOptions } from './fake';
+import { createFakeServicesSource, FAKE_ENVS, historyDays, sampleChecks, sampleServices, type FakeOptions } from './fake';
+import type { HistoryItem } from './source';
+import { createFakeServiceOpsSource, SAMPLE_DEPLOYS } from '../deploys/fake';
 import { renderServices, type Member } from './harness.test-utils';
 
 afterEach(() => {
@@ -177,7 +180,7 @@ describe('S3 a service and its tabs', () => {
   it('tabs: the arrow keys move and show the panel', async () => {
     await openOne();
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((x) => x.textContent)).toEqual(['Эндпоинты', 'Зависимости', 'SSL', 'История']);
+    expect(tabs.map((x) => x.textContent)).toEqual(['Эндпоинты', 'Зависимости', 'SSL', 'Деплои', 'История']);
     tabs[0]?.focus();
     fireEvent.keyDown(tabs[0] as HTMLElement, { key: 'ArrowRight' });
     expect(await screen.findByRole('list', { name: 'Зависимости сервиса' })).toBeTruthy();
@@ -208,63 +211,224 @@ describe('S3 a service and its tabs', () => {
     expect(await screen.findByText('Зависимостей нет')).toBeTruthy();
   });
 
-  it('SSL (K4): domain, issuer, days left, thresholds; 75 days is quiet', async () => {
-    await openOne();
+  it('SSL (K4): the certificate the newest result saw: domain, issuer, until, SAN, TLS, days, bar, thresholds; 75 days is quiet', async () => {
+    const source = await openOne();
     fireEvent.click(screen.getByRole('tab', { name: 'SSL' }));
     const list = await screen.findByRole('list', { name: 'Сертификаты сервиса' });
-    expect(list.textContent).toContain('gateway.padelapp.club');
-    expect(list.textContent).toContain("выдан Let's Encrypt R11");
-    expect(list.textContent).toMatch(/7[45] дн/);
-    expect(list.textContent).toContain('предупреждение за 14 дн., критично за 3 дн.');
-    expect(list.textContent).toContain('в порядке');
+    await waitFor(() => { expect(list.textContent).toContain('75 дней'); });
+    const text = list.textContent;
+    expect(text).toContain('gateway.padelapp.club');
+    expect(text).toContain("Let's Encrypt R11 · до ");
+    expect(text).toContain('SAN: gateway.padelapp.club, *.gateway.padelapp.club');
+    expect(text).toContain('TLS 1.3');
+    expect(text).toContain('по последней проверке');
+    expect(text).toContain('предупреждение за 14 дн., критично за 3 дн.');
+    expect(text).toContain('в порядке');
+    expect(within(list).getByRole('progressbar', { name: '75 дней' }).getAttribute('aria-valuenow')).toBe('83');
     expect(list.querySelector('.dz-tag-accent')).toBeNull();
+    // the results of the check in the environment of the session, judged only by where the check runs from now
+    expect(source.calls.latest).toEqual([{ checkId: '00000000-0000-4000-8000-000000000203', envId: PROD.id, locations: ['fra'] }]);
   });
 
-  it('SSL: a certificate close to its end carries the accent; no reading is not "valid"', async () => {
+  it('SSL: close to its end carries the accent; no result, or one of a location the check left, is no reading; a failure says its words', async () => {
     const now = Date.now();
-    const base = { severity: 'critical', intervalS: 21600, envIds: null, http: null, stats: null } as const;
+    const base = { severity: 'critical', intervalS: 21600, envIds: null, runFrom: ['fra'], http: null, stats: null } as const;
+    const ssl = (host: string, port = 443) => ({ host, port, warnDays: 14, critDays: 3 });
+    const cert = (daysLeft: number) => ({ issuer: null, validTo: new Date(now + (daysLeft + 0.5) * 86_400_000).toISOString(), daysLeft, san: null, tls: null });
+    const at = (minutes: number): string => new Date(now - minutes * 60_000).toISOString();
     const checks = {
-      [GATEWAY?.id ?? '']: [
-        { ...base, id: 'c1', kind: 'ssl', ssl: { host: 'a.example', port: 443, warnDays: 14, critDays: 3 }, cert: { issuer: null, expiresAt: new Date(now + 2.5 * 86_400_000).toISOString() } },
-        { ...base, id: 'c2', kind: 'ssl', ssl: { host: 'b.example', port: 8443, warnDays: 14, critDays: 3 }, cert: null },
+      [GATEWAY.id]: [
+        { ...base, id: 'c1', kind: 'ssl', ssl: ssl('a.example') },
+        { ...base, id: 'c2', kind: 'ssl', ssl: ssl('b.example', 8443) },
+        { ...base, id: 'c3', kind: 'ssl', ssl: ssl('c.example') },
+        { ...base, id: 'c4', kind: 'ssl', ssl: ssl('d.example') },
+        { ...base, id: 'c5', kind: 'ssl', ssl: ssl('e.example') },
       ],
     };
-    await openOne(OWNER, { checks });
+    const results = {
+      c1: [{ time: at(5), location: 'fra', outcome: 'fail' as const, error: 'checks.ssl.critical', cert: cert(2) }],
+      // c2: no result at all
+      c3: [{ time: at(5), location: 'hel', outcome: 'ok' as const, error: null, cert: cert(80) }],
+      c4: [{ time: at(5), location: 'fra', outcome: 'fail' as const, error: 'ECONNREFUSED', cert: null }],
+      c5: [
+        { time: at(1), location: 'fra', outcome: 'fail' as const, error: 'checks.ssl.host_mismatch', cert: null },
+        { time: at(60), location: 'fra', outcome: 'ok' as const, error: null, cert: cert(40) },
+      ],
+    };
+    await openOne(OWNER, { checks, results });
     fireEvent.click(screen.getByRole('tab', { name: 'SSL' }));
     const list = await screen.findByRole('list', { name: 'Сертификаты сервиса' });
+    await waitFor(() => { expect(list.querySelectorAll('[aria-busy="true"]')).toHaveLength(0); });
     const items = within(list).getAllByRole('listitem');
     expect(items[0]?.querySelector('.dz-tag-accent')).not.toBeNull();
+    expect(items[0]?.textContent).toContain('2 дня');
     expect(items[0]?.textContent).toContain('критично');
     expect(items[1]?.textContent).toContain('b.example:8443');
-    expect(items[1]?.textContent).toContain('ещё не проверен');
+    expect(items[1]?.textContent).toContain('нет данных о сертификате');
     expect(items[1]?.querySelector('.dz-tag')).toBeNull();
+    expect(items[2]?.textContent).toContain('нет данных о сертификате');
+    expect(items[2]?.textContent).not.toContain('80');
+    expect(items[2]?.querySelector('.dz-tag')).toBeNull();
+    expect(items[3]?.textContent).toContain('ECONNREFUSED');
+    expect(items[3]?.querySelector('[role="progressbar"]')).toBeNull();
+    // a certificate of 40 days, but the newest result failed on the name: the failure is the level, in its own words and time
+    expect(items[4]?.textContent).toContain('40 дней');
+    expect(items[4]?.textContent).toContain('ошибка проверки');
+    expect(items[4]?.querySelector('.dz-tag-accent')).not.toBeNull();
+    expect(items[4]?.textContent).not.toContain('checks.ssl');
   });
 
-  it('history (K6): uptime, 90 cells, legend and the events', async () => {
-    await openOne();
+  it('SSL: a failed read of the results says so with a retry, and never shows the certificate as valid', async () => {
+    let broken = true;
+    await openOne(OWNER, { fail: (call) => (call === 'latest' && broken ? new ApiError({ code: 'validation_failed', status: 400, message: 'bad' }) : null) });
+    fireEvent.click(screen.getByRole('tab', { name: 'SSL' }));
+    const list = await screen.findByRole('list', { name: 'Сертификаты сервиса' });
+    const alert = await within(list).findByRole('alert');
+    expect(alert.textContent).toContain('Не удалось прочитать последний результат.');
+    expect(list.textContent).not.toContain('в порядке');
+    expect(list.querySelector('.dz-tag')).toBeNull();
+    broken = false;
+    fireEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
+    await waitFor(() => { expect(list.textContent).toContain('75 дней'); });
+    expect(within(list).queryByRole('alert')).toBeNull();
+  });
+
+  const TODAY: Member = { ...OWNER, now: new Date('2026-12-03T12:00:00Z') };
+  const deployItems = (n: number): HistoryItem[] =>
+    Array.from({ length: n }, (_, i) => ({ kind: 'deploy', id: `00000000-0000-4000-8000-${String(700 + i).padStart(12, '0')}`, at: new Date(Date.UTC(2026, 11, 1, 12 - (i % 12))).toISOString(), envId: PROD.id, version: `v${String(i + 1)}`, deployedBy: 'ci', source: 'ci' }));
+
+  it('history (K6): uptime of the whole days, 91 cells 13 to a row, legend and the timeline of the mockup', async () => {
+    const source = await openOne(TODAY);
     fireEvent.click(screen.getByRole('tab', { name: 'История' }));
     expect(await screen.findByText(/99,93\s?% за 90 дней/)).toBeTruthy();
-    const map = screen.getByRole('group', { name: /Тепловая карта за 90 дней: 3 с простоем, 2 с деградацией/ });
-    expect(map.querySelectorAll('.svc-heat-cell')).toHaveLength(90);
+    const map = screen.getByRole('group', { name: /Тепловая карта за 91 день: 3 с простоем, 3 с деградацией/ });
+    expect(map.querySelectorAll('.svc-heat-cell')).toHaveLength(91);
     expect(map.querySelectorAll('.svc-heat-down')).toHaveLength(3);
-    // every day is read on its own, not only by a tooltip; the first day (Friday, 4 Sep) is padded to its weekday
+    // every day is read on its own, not only by a tooltip; the last one is today, with its uptime
     expect(within(map).getAllByRole('img', { name: /простой/ })).toHaveLength(3);
-    expect(map.querySelectorAll('.svc-heat-pad')).toHaveLength(4);
+    expect(within(map).getByRole('img', { name: 'сегодня: деградация, аптайм 99,4%' })).toBeTruthy();
     expect(screen.getByText('нет данных', { selector: '.svc-legend-item' })).toBeTruthy();
     const events = screen.getByRole('list', { name: 'События сервиса' });
-    expect(within(events).getAllByRole('listitem')).toHaveLength(4);
-    expect(events.textContent).toContain('14 мин');
-    expect(events.textContent).toContain('48 мин');
+    const rows = within(events).getAllByRole('listitem').map((li) => li.textContent);
+    expect(rows).toEqual([
+      'сегодняINC-147 · /push-api/health → 50314 мин',
+      expect.stringMatching(/^27 нояб\.?INC-144 · рост 5xx после 1\.4\.048 мин$/),
+      expect.stringMatching(/^27 нояб\.?Деплой 1\.4\.0 · github-actionsиз CI$/),
+      expect.stringMatching(/^12 нояб\.?Плановые работы · API-шлюз20 мин$/),
+      expect.stringMatching(/^3 нояб\.?Проверка GET \/push-api\/health изменена: timeout_ms, expectучастник$/),
+    ]);
+    expect(within(events).getByRole('link', { name: 'INC-147 · /push-api/health → 503' }).getAttribute('href')).toBe('/incidents/INC-147');
+    // one request was enough (5 items, no cursor)
+    expect(source.calls.history).toEqual([{ serviceId: GATEWAY?.id, envId: PROD.id, cursor: null }]);
+    expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
   });
 
-  it('history: empty and error states', async () => {
-    await openOne(OWNER, { history: { [GATEWAY?.id ?? '']: { uptime90d: null, days: [], incidents: [] } } });
+  it('history: an open incident is the accent and says "идёт"; English texts', async () => {
+    const open: HistoryItem = { kind: 'incident', id: '00000000-0000-4000-8000-000000000999', at: '2026-12-03T11:00:00Z', envId: PROD.id, number: 150, title: 'gateway down', severity: 'critical', status: 'triggered', endedAt: null };
+    const history = { [GATEWAY?.id ?? '']: { uptime: 99.5, days: historyDays('2026-12-03'), items: [open] } };
+    await openOne(TODAY, { history });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    const side = await screen.findByText('идёт');
+    expect(side.className).toContain('svc-problem');
+    cleanup();
+    await openOne({ ...TODAY, locale: 'en' }, { history });
+    fireEvent.click(screen.getByRole('tab', { name: 'History' }));
+    expect(await screen.findByText('ongoing')).toBeTruthy();
+    expect(screen.getByText(/99\.50% over 90 days/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'INC-150 · gateway down' })).toBeTruthy();
+  });
+
+  it('history: short and empty pages are followed up to the cap, the rest comes with "show more"', async () => {
+    // pages alternate: empty, three items; one batch makes at most 5 requests (2 full pages = 6 items)
+    const history = { [GATEWAY?.id ?? '']: { uptime: 99.5, days: historyDays('2026-12-03'), items: deployItems(20), pageSizes: [0, 3] } };
+    const source = await openOne(TODAY, { history });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    const events = await screen.findByRole('list', { name: 'События сервиса' });
+    expect(within(events).getAllByRole('listitem')).toHaveLength(6);
+    expect(source.calls.history).toHaveLength(5);
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
+    // the second batch starts where the first stopped: 3 + 0 + 3 + 0 + 3 more
+    await waitFor(() => { expect(within(events).getAllByRole('listitem')).toHaveLength(15); });
+    expect(source.calls.history[5]?.cursor).toBe('p6.5');
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
+    await waitFor(() => { expect(within(events).getAllByRole('listitem')).toHaveLength(20); });
+    expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
+  });
+
+  it('history: a check.result (and any other server event) does not read the history again', async () => {
+    const history = { [GATEWAY?.id ?? '']: { uptime: 99.5, days: historyDays('2026-12-03'), items: deployItems(30), pageSizes: [0, 3] } };
+    const source = make({ history });
+    const app = await renderServices(source, TODAY, `/probe/${GATEWAY?.id ?? ''}`);
+    await screen.findByRole('heading', { name: /gateway/, level: 1 });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    await screen.findByRole('list', { name: 'События сервиса' });
+    const before = source.calls.history.length;
+    expect(before).toBe(5);
+    const client = app.app.queryClient;
+    for (const type of ['check.result', 'service.state', 'incident.resolved', 'agent.status']) {
+      const resources = new Set(resourcesForEvent(type));
+      await act(async () => { await client.invalidateQueries({ predicate: (q) => typeof q.queryKey[3] === 'string' && resources.has(q.queryKey[3]) }); });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(source.calls.history).toHaveLength(before);
+  });
+
+  it('history: a batch stops as soon as it has enough items', async () => {
+    const history = { [GATEWAY?.id ?? '']: { uptime: 99.5, days: historyDays('2026-12-03'), items: deployItems(30), pageSizes: [7] } };
+    const source = await openOne(TODAY, { history });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    const events = await screen.findByRole('list', { name: 'События сервиса' });
+    expect(within(events).getAllByRole('listitem')).toHaveLength(21);
+    expect(source.calls.history.map((c) => c.cursor)).toEqual([null, 'p7.1', 'p14.2']);
+    expect(screen.getByRole('button', { name: 'Показать ещё' })).toBeTruthy();
+  });
+
+  it('history: a failed "show more" keeps what was read and offers a retry', async () => {
+    let broken = false;
+    const history = { [GATEWAY?.id ?? '']: { uptime: 99.5, days: historyDays('2026-12-03'), items: deployItems(25), pageSizes: [20] } };
+    await openOne(TODAY, { history, fail: (c) => (c === 'history' && broken ? new Error('boom') : null) });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    const events = await screen.findByRole('list', { name: 'События сервиса' });
+    expect(within(events).getAllByRole('listitem')).toHaveLength(20);
+    broken = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
+    expect(await screen.findByText('Не удалось загрузить продолжение истории', {}, { timeout: 4000 })).toBeTruthy();
+    expect(within(events).getAllByRole('listitem')).toHaveLength(20);
+    broken = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    await waitFor(() => { expect(within(events).getAllByRole('listitem')).toHaveLength(25); });
+    expect(screen.queryByText('Не удалось загрузить продолжение истории')).toBeNull();
+  });
+
+  it('history: empty, days without events, and error states', async () => {
+    await openOne(TODAY, { history: { [GATEWAY?.id ?? '']: { uptime: null, days: [], items: [] } } });
     fireEvent.click(screen.getByRole('tab', { name: 'История' }));
     expect(await screen.findByText('Истории пока нет')).toBeTruthy();
     cleanup();
-    await openOne(OWNER, { fail: (c) => (c === 'history' ? new Error('boom') : null) });
+    await openOne(TODAY, { history: { [GATEWAY?.id ?? '']: { uptime: 100, days: historyDays('2026-12-03'), items: [] } } });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    expect(await screen.findByText('За этот период событий не было.')).toBeTruthy();
+    expect(screen.getByText(/100,00\s?% за 90 дней/)).toBeTruthy();
+    cleanup();
+    await openOne(TODAY, { fail: (c) => (c === 'history' ? new Error('boom') : null) });
     fireEvent.click(screen.getByRole('tab', { name: 'История' }));
     expect(await screen.findByText('Не удалось загрузить раздел', {}, { timeout: 4000 })).toBeTruthy();
+  });
+
+  it('deploys (K5) are a tab of the service, in the order of the mockup, read for the environment in view', async () => {
+    const first = SAMPLE_DEPLOYS[0];
+    if (first === undefined) throw new Error('fixture');
+    const deploys = createFakeServiceOpsSource([{ ...first, envId: PROD.id }, { ...first, id: 'd-stage', envId: STAGE.id, version: '9.9.9' }]);
+    await openOne({ ...OWNER, deploys });
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Эндпоинты', 'Зависимости', 'SSL', 'Деплои', 'История']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Деплои' }));
+    expect(await screen.findByRole('heading', { level: 2, name: 'Деплои · gateway' })).toBeTruthy();
+    const list = await screen.findByRole('list', { name: 'Деплои сервиса' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+    expect(list.textContent).toContain('1.4.2');
+    expect(list.textContent).not.toContain('9.9.9');
+    // an owner may mark a deploy from the tab
+    expect(screen.getByRole('button', { name: 'Отметить деплой' })).toBeTruthy();
   });
 
   it('endpoints: empty and error states', async () => {
@@ -326,22 +490,23 @@ describe('S3 links to the other screens of the service', () => {
   const id = GATEWAY.id;
   const hrefOf = (name: string): string | null => screen.getByRole('link', { name }).getAttribute('href');
 
-  it('links to metrics, deploys and heartbeat in the order of the screen map, with the service id', async () => {
+  it('links to metrics and heartbeat in the order of the screen map, with the service id; deploys are a tab, not a link', async () => {
     await renderServices(make(), { role: 'viewer' }, `/probe/${id}`);
     await screen.findByRole('heading', { name: /gateway/, level: 1 });
     const nav = screen.getByRole('navigation', { name: 'Связанные разделы сервиса' });
     expect(within(nav).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['Метрики', `/services/${id}/metrics`],
-      ['Деплои', `/services/${id}/deploys`],
       ['Heartbeat', `/services/${id}/heartbeat`],
     ]);
+    expect(screen.getByRole('tab', { name: 'Деплои' })).toBeTruthy();
   });
 
   it('has English messages', async () => {
     await renderServices(make(), { role: 'viewer', locale: 'en' }, `/probe/${id}`);
     await screen.findByRole('heading', { name: /gateway/, level: 1 });
     expect(hrefOf('Metrics')).toBe(`/services/${id}/metrics`);
-    expect(hrefOf('Deploys')).toBe(`/services/${id}/deploys`);
+    expect(screen.queryByRole('link', { name: 'Deploys' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Deploys' })).toBeTruthy();
     expect(hrefOf('Heartbeat')).toBe(`/services/${id}/heartbeat`);
   });
 
@@ -579,10 +744,12 @@ describe('S5 the wizard', () => {
 
 describe('review fixes', () => {
   async function openOne(options: FakeOptions = {}) {
-    await renderServices(make(options), OWNER, `/probe/${GATEWAY?.id ?? ''}`);
+    const source = make(options);
+    await renderServices(source, OWNER, `/probe/${GATEWAY?.id ?? ''}`);
     await screen.findByRole('heading', { name: /gateway/, level: 1 });
+    return source;
   }
-  const base = { severity: 'critical', intervalS: 30, http: null, stats: null, cert: null, ssl: null } as const;
+  const base = { severity: 'critical', intervalS: 30, runFrom: ['fra'], http: null, stats: null, ssl: null } as const;
 
   it('Q-62: a check without environments stays in the list, tagged "not running", in endpoints and in SSL', async () => {
     const checks = {
@@ -592,7 +759,9 @@ describe('review fixes', () => {
         { ...base, id: 's1', kind: 'ssl', envIds: [], ssl: { host: 'old.example', port: 443, warnDays: 14, critDays: 3 } },
       ],
     };
-    await openOne({ checks });
+    // a certificate a result saw before the check lost its environments is not its reading now
+    const results = { s1: [{ time: new Date().toISOString(), location: 'fra', outcome: 'ok' as const, error: null, cert: { issuer: null, validTo: '2027-06-01T00:00:00.000Z', daysLeft: 150, san: null, tls: null } }] };
+    const source = await openOne({ checks, results });
     const table = await screen.findByRole('table', { name: 'Эндпоинты' });
     expect(table.textContent).toContain('/old');
     expect(table.textContent).toContain('не запускается');
@@ -601,15 +770,22 @@ describe('review fixes', () => {
     const list = await screen.findByRole('list', { name: 'Сертификаты сервиса' });
     expect(list.textContent).toContain('old.example');
     expect(list.textContent).toContain('не запускается');
+    expect(list.textContent).toContain('нет данных о сертификате');
+    expect(list.textContent).not.toContain('150');
+    expect(source.calls.latest).toEqual([]);
   });
 
   it('SSL: the threshold is strict "less than": exactly the warning days left is still fine', async () => {
     const now = new Date('2026-12-03T12:00:00Z');
-    const at = (days: number) => ({ ...base, intervalS: 21600, envIds: null, kind: 'ssl', ssl: { host: 'a.example', port: 443, warnDays: 14, critDays: 3 }, cert: { issuer: null, expiresAt: new Date(now.getTime() + days * 86_400_000 + 3_600_000).toISOString() } });
-    await renderServices(make({ checks: { [GATEWAY?.id ?? '']: [{ ...at(14), id: 'a' }, { ...at(13), id: 'b' }, { ...at(3), id: 'c' }, { ...at(2), id: 'd' }] } }), { ...OWNER, now }, `/probe/${GATEWAY?.id ?? ''}`);
+    const check = (id: string) => ({ ...base, id, intervalS: 21600, envIds: null, kind: 'ssl', ssl: { host: `${id}.example`, port: 443, warnDays: 14, critDays: 3 } });
+    const point = (days: number) => [{ time: '2026-12-03T11:00:00.000Z', location: 'fra', outcome: 'ok' as const, error: null, cert: { issuer: null, validTo: new Date(now.getTime() + days * 86_400_000 + 3_600_000).toISOString(), daysLeft: days, san: null, tls: null } }];
+    const source = make({ checks: { [GATEWAY?.id ?? '']: [check('a'), check('b'), check('c'), check('d')] }, results: { a: point(14), b: point(13), c: point(3), d: point(2) } });
+    await renderServices(source, { ...OWNER, now }, `/probe/${GATEWAY?.id ?? ''}`);
     await screen.findByRole('heading', { name: /gateway/, level: 1 });
     fireEvent.click(screen.getByRole('tab', { name: 'SSL' }));
-    const items = within(await screen.findByRole('list', { name: 'Сертификаты сервиса' })).getAllByRole('listitem');
+    const list = await screen.findByRole('list', { name: 'Сертификаты сервиса' });
+    await waitFor(() => { expect(list.querySelectorAll('.dz-tag')).toHaveLength(4); });
+    const items = within(list).getAllByRole('listitem');
     expect(items.map((i) => i.querySelector('.dz-tag')?.textContent)).toEqual(['в порядке', 'скоро истечёт', 'скоро истечёт', 'критично']);
   });
 

@@ -9,10 +9,15 @@ import { ApiError, Ctx, FoundationError, KEYRING, LOGGER, type Logger, Reply, ty
 import { changedService, tenantOf } from './access.ts';
 import { copyChecks, copySecretValues, copySources, planCopy, planError, plannedRows, previewOf } from './copy.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
-import { loadHolders, RESTORE_MS, resolveIncidents } from './archive.ts';
+import { loadChecksOf } from '../checks/store.ts';
+import { COUNT_SCAN_LIMIT } from '../checks/unverified.ts';
+import { enforceReach, hostsByCheck } from './reach.ts';
+import { restorableUntil } from '@dozor/core/environments';
+import { loadHolders, markArchived, restorableIds, restoreArchived, resolveIncidents } from './archive.ts';
 import { environmentsArchived, environmentsDelete, environmentsRestore, environmentsUpdate } from './descriptors.ts';
 import { checkNewEnvironment, checkRename, deletionRefusal } from './environment-rules.ts';
-import { checkEnvIdsOf, companyEnvIds, loadEnvironment, loadEnvironments, serialiseCompany, type StoredEnvironment, type Tenant } from './store.ts';
+import { readSummaries } from './environments-summary.ts';
+import { checkEnvIdsOf, companyEnvIds, loadEnvironment, loadEnvironments, loadServices, serialiseCompany, serviceIdsIn, type StoredEnvironment, type Tenant } from './store.ts';
 import { environmentAudit, environmentView } from './view.ts';
 
 const envNotFound = (): ApiError => new ApiError('not_found', 'no such environment');
@@ -24,32 +29,39 @@ async function reloadEnvironment(tenant: Tenant, id: string): Promise<StoredEnvi
   return env;
 }
 
-/** The same boundary as the restore: exactly 30 days after archiving it still works. */
-export const isRestorable = (archivedAt: Date, now: Date): boolean => now.getTime() - archivedAt.getTime() <= RESTORE_MS;
-
 @Controller()
 export class EnvironmentsController {
   constructor(
     @Inject(KEYRING) private readonly keyring: Keyring,
     @Inject(LOGGER) private readonly logger: Logger,
     @Inject(REALTIME) private readonly realtime: Realtime,
+    @Inject(COUNT_SCAN_LIMIT) private readonly scanLimit: number,
   ) {}
 
+  /** The live environments, each with its summary (S1, T-350): one statement counts them all, in the transaction of the list. */
   @Route(environmentsList)
   async list(@Ctx() ctx: RequestContext<typeof environmentsList>): Promise<unknown> {
-    return (await loadEnvironments(tenantOf(ctx))).map(environmentView);
+    const tenant = tenantOf(ctx);
+    const envs = await loadEnvironments(tenant);
+    const summaries = await readSummaries(tenant, envs.map((env) => env.id));
+    return envs.map((env) => {
+      const summary = summaries.get(env.id.toLowerCase());
+      if (summary === undefined) throw new FoundationError('an environment of the list has no summary');
+      return { ...environmentView(env), summary };
+    });
   }
 
   /** Archived environments with the time a restore is possible until (Q-65), for the screen that offers the restore. */
   @Route(environmentsArchived)
   async archived(@Ctx() ctx: RequestContext<typeof environmentsArchived>): Promise<unknown> {
-    const all = await loadEnvironments(tenantOf(ctx), false, 'all');
-    // Only what a restore still accepts (the same boundary: exactly at restorable_until it still works), so the list stays small.
+    const tenant = tenantOf(ctx);
+    const all = await loadEnvironments(tenant, false, 'all');
+    // Only what a restore still accepts, judged by the database as the restore is (exactly at restorable_until it still works), so the
+    // list stays small.
+    const restorable = await restorableIds(tenant);
     return all.flatMap((env) => {
-      if (env.archivedAt === null) return [];
-      const until = env.archivedAt.getTime() + RESTORE_MS;
-      if (!isRestorable(env.archivedAt, ctx.now)) return [];
-      return [{ ...environmentView(env), archived_at: env.archivedAt.toISOString(), restorable_until: new Date(until).toISOString() }];
+      if (env.archivedAt === null || !restorable.has(env.id.toLowerCase())) return [];
+      return [{ ...environmentView(env), archived_at: env.archivedAt.toISOString(), restorable_until: new Date(restorableUntil(env.archivedAt.getTime())).toISOString() }];
     });
   }
 
@@ -114,6 +126,9 @@ export class EnvironmentsController {
     }
 
     const oncallEnabled = ctx.body.copy.oncall ? source.oncallEnabled : false;
+    // What the checks of the copied services reach before the copy: the limits of unconfirmed domains judge what is new (reach.ts).
+    const checksBefore = await loadChecksOf(tenant, sources.map((s) => s.service.id));
+    const reachBefore = hostsByCheck(checksBefore, new Map(sources.map((s) => [s.service.id, s.service])), existing.map((env) => env.id));
     const row = await models.Environment.create({ orgId, name: ctx.body.name, key: ctx.body.key, oncallEnabled, copiedFrom: source.id }, { transaction });
     const companyEnvIds = [...existing.map((env) => env.id), row.id];
     const checkEnvIds = await checkEnvIdsOf(tenant, sources.map((s) => s.service.id));
@@ -131,6 +146,10 @@ export class EnvironmentsController {
       await models.ServiceEnv.create({ orgId, serviceId: planned.serviceId, envId: row.id, baseUrl: planned.baseUrl, addressVia: planned.addressVia, enabled: planned.enabled }, { transaction });
     }
     const checks = await copyChecks(tenant, sources, source.id, row.id, ctx.body.copy.checks);
+    // A rewritten address that is switched on moves the checks that run in the new environment onto its host (Q-06): judged as a
+    // saved check is; a refusal fails the whole copy with the error of the checks module.
+    const checksAfter = await loadChecksOf(tenant, sources.map((s) => s.service.id));
+    await enforceReach(tenant, { candidates: checksAfter, hostsBefore: reachBefore, companyEnvIds, scan: this.scanLimit });
     const secrets = ctx.body.copy.secrets ? await copySecretValues(tenant, this.keyring, this.logger, source.id, row.id) : 0;
     const created = await reloadEnvironment(tenant, row.id);
     await ctx.audit.record({
@@ -158,7 +177,7 @@ export class EnvironmentsController {
   @Route(environmentsDelete)
   async remove(@Ctx() ctx: RequestContext<typeof environmentsDelete>): Promise<undefined> {
     const tenant = tenantOf(ctx);
-    const { models, transaction, orgId } = tenant;
+    const { orgId } = tenant;
     await serialiseCompany(tenant);
     const env = await loadEnvironment(tenant, ctx.params.id, 'change');
     if (env === null) throw envNotFound();
@@ -167,7 +186,8 @@ export class EnvironmentsController {
     if (refusal === 'production') throw new ApiError('invalid_state', 'the production environment cannot be deleted', { field: 'key' });
     if (refusal === 'agent_only_here') throw new ApiError('conflict', 'an agent works only in this environment; move it first', { field: 'agents' });
     if (refusal === 'scope_only_here') throw new ApiError('conflict', 'a member, invite or API token is limited to this environment only; change it first', { field: 'env_scope' });
-    await models.Environment.update({ archivedAt: ctx.now }, { where: { id: env.id }, transaction });
+    // archived_at is the time of the database, the clock the restore and the scope janitor judge it by (T-296).
+    await markArchived(tenant, env.id);
     const resolved = await resolveIncidents(tenant, env.id, ctx.now, ctx.member?.userId ?? null);
     await ctx.audit.record({ objectType: 'environment', objectId: env.id, envId: env.id, before: environmentAudit(env), after: { ...environmentAudit(env), archived: true, incidents_resolved: resolved.length } });
     for (const incident of resolved) {
@@ -183,14 +203,21 @@ export class EnvironmentsController {
   @Route(environmentsRestore)
   async restore(@Ctx() ctx: RequestContext<typeof environmentsRestore>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const { models, transaction, orgId } = tenant;
+    const { orgId } = tenant;
     await serialiseCompany(tenant);
     const env = await loadEnvironment(tenant, ctx.params.id, 'change', 'all');
     if (env === null) throw envNotFound();
     if (env.archivedAt === null) throw new ApiError('invalid_state', 'the environment is not archived');
-    if (!isRestorable(env.archivedAt, ctx.now)) throw new ApiError('invalid_state', 'the environment was archived more than 30 days ago');
+    // The window is judged by the database (T-296); the row is held since loadEnvironment, so the write below agrees with this check.
+    if (!(await restorableIds(tenant)).has(env.id.toLowerCase())) throw new ApiError('invalid_state', 'the environment was archived more than 30 days ago');
     if ((await loadEnvironments(tenant)).length >= LIMITS.environments) throw tooMany();
-    await models.Environment.update({ archivedAt: null }, { where: { id: env.id }, transaction });
+    const liveBefore = await companyEnvIds(tenant);
+    if (!(await restoreArchived(tenant, env.id))) throw new FoundationError('an environment found restorable in this transaction was not restored');
+    // The checks that run in it again reach the addresses of its services again (Q-06): judged as a saved check is, a refusal fails
+    // the restore with the error of the checks module.
+    const affected = await loadChecksOf(tenant, await serviceIdsIn(tenant, [env.id]));
+    const services = new Map((await loadServices(tenant, [...new Set(affected.map((check) => check.serviceId))])).map((service) => [service.id, service]));
+    await enforceReach(tenant, { candidates: affected, hostsBefore: hostsByCheck(affected, services, liveBefore), companyEnvIds: await companyEnvIds(tenant), scan: this.scanLimit });
     const after = await reloadEnvironment(tenant, env.id);
     await ctx.audit.record({ objectType: 'environment', objectId: env.id, envId: env.id, before: { ...environmentAudit(env), archived: true }, after: environmentAudit(after) });
     this.realtime.accessChanged(ctx, orgId, null);

@@ -7,6 +7,7 @@ import { isUuid } from '@dozor/database/client';
 import type { z } from 'zod';
 import { ApiError, FoundationError } from '../../app/index.ts';
 import { percentileOf } from '../services/overview.ts';
+import { certOf } from './cert.ts';
 import type { Tenant } from './store.ts';
 
 export type ResultStep = '1m' | '1h' | '1d';
@@ -25,6 +26,8 @@ const RELATION: Record<ResultStep, string> = { '1m': 'check_results_1m_of_org', 
 
 export interface ResultsInput {
   readonly checkId: string;
+  /** An SSL check: each raw point carries the certificate its stored details hold (cert.ts), `days_left` counted on `now`. */
+  readonly ssl: boolean;
   /** The environments in view, already narrowed by `env`; may be empty. */
   readonly envIds: readonly string[];
   readonly from: Date | undefined;
@@ -127,11 +130,16 @@ async function readRaw(tenant: Tenant, input: ResultsInput, from: Date, to: Date
     // already served never takes a place of the next page.
     inner = 'AND r.time <= $7::timestamptz AND (r.time, r.env_id, r.location, r.outcome) < ($7::timestamptz, $8::uuid, $9, $10)';
   }
+  // An SSL check: only the parts of the payload the certificate is read from leave the database (the payload is bounded by its
+  // column check, 64 KiB), never the whole payload.
+  const certColumns = input.ssl
+    ? `, r.payload->'kind' AS p_kind, jsonb_typeof(r.payload #> '{details,chain}') AS p_chain, r.payload #> '{details,chain,0}' AS p_leaf, r.payload #> '{details,tls_version}' AS p_tls`
+    : '';
   const rows = await tenant.query(
-    `SELECT m.time, m.env_id, m.location, m.outcome, m.latency_ms, m.status, m.error
+    `SELECT m.*
        FROM unnest($3::uuid[]) AS e
       CROSS JOIN LATERAL (
-        SELECT r.time, r.env_id, r.location, r.outcome, r.latency_ms, r.status, r.error FROM check_results_of_org r
+        SELECT r.time, r.env_id, r.location, r.outcome, r.latency_ms, r.status, r.error${certColumns} FROM check_results_of_org r
          WHERE r.org_id = $1 AND r.check_id = $2 AND r.env_id = e AND r.time >= $4 AND r.time < $5 ${inner}
          ORDER BY r.time DESC, r.location DESC, r.outcome DESC LIMIT $6
       ) m
@@ -151,6 +159,7 @@ async function readRaw(tenant: Tenant, input: ResultsInput, from: Date, to: Date
       latency_ms: row['latency_ms'] === null || row['latency_ms'] === undefined ? null : Number(row['latency_ms']),
       status: row['status'] === null || row['status'] === undefined ? null : Number(row['status']),
       error: typeof row['error'] === 'string' ? row['error'] : null,
+      ...(input.ssl ? { cert: certOf({ kind: row['p_kind'], chainType: row['p_chain'], leaf: row['p_leaf'], tls: row['p_tls'] }, input.now.getTime()) } : {}),
     };
   });
   const last = points.at(-1);

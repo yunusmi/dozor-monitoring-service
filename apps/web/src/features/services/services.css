@@ -45,17 +45,26 @@
 .svc-cert-host { font-size: 14px; }
 .svc-deps { display: flex; flex-direction: column; gap: 10px; }
 
-.svc-history { display: flex; flex-direction: column; gap: 12px; }
-.svc-uptime { margin: 0; font-size: 15px; font-weight: 500; }
-.svc-heat { display: grid; grid-template-rows: repeat(7, 12px); grid-auto-flow: column; grid-auto-columns: 12px; gap: 3px; overflow-x: auto; padding-bottom: 4px; }
-.svc-heat-cell { display: inline-block; width: 12px; height: 12px; border-radius: 2px; background: var(--color-neutral-700); }
-.svc-heat-pad { display: inline-block; width: 12px; height: 12px; }
+/* K6: 13 cells to a row (91 days = 7 rows), square, radius 3, gap 4; the card of the mockup is 620 wide (564 inside its padding). */
+.svc-history { display: flex; flex-direction: column; gap: 14px; max-width: 564px; }
+.svc-uptime { margin: 0; font-size: 13px; color: var(--color-neutral-300); }
+.svc-heat { display: grid; grid-template-columns: repeat(13, minmax(0, 1fr)); gap: 4px; }
+.svc-heat .svc-heat-cell { width: auto; height: auto; aspect-ratio: 1; border-radius: 3px; }
+.svc-heat-cell { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--color-neutral-700); }
 .svc-heat-none { background: transparent; box-shadow: inset 0 0 0 1px var(--color-neutral-800); }
 .svc-heat-degraded { background: var(--color-accent-700); }
 .svc-heat-down { background: var(--color-accent); box-shadow: inset 0 0 0 1px var(--color-accent-200); }
-.svc-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.svc-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; font-size: 11px; }
 .svc-legend-item { display: inline-flex; align-items: center; gap: 6px; }
-.svc-event-date { flex: 0 0 56px; }
+.svc-timeline { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.svc-timeline-row { display: flex; gap: 12px; font-size: 13px; }
+.svc-timeline-date { flex: 0 0 64px; color: var(--color-neutral-400); }
+.svc-timeline-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.svc-timeline-link { color: var(--color-text); text-decoration: none; }
+.svc-timeline-link:hover { text-decoration: underline; }
+.svc-timeline-side { flex: none; color: var(--color-neutral-400); }
+.svc-problem { color: var(--color-accent-200); }
+.svc-more { align-self: flex-start; }
 
 .svc-form { display: flex; flex-direction: column; gap: 14px; }
 
@@ -109,3 +118,13 @@
 .svc-section-link:hover { text-decoration: underline; color: var(--color-text); }
 .svc-edit-link { display: inline-flex; padding: 4px; border-radius: var(--radius-md); color: var(--color-neutral-400); }
 .svc-edit-link:hover { color: var(--color-text); }
+
+/* K4: the card of the mockup inside the list row (the words and the reduction are those of features/checks, CertInfo). */
+.svc-cert-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.svc-cert-icon { flex: none; color: var(--color-neutral-400); }
+.svc-cert-icon-bad { flex: none; color: var(--color-accent); }
+.svc-cert-bar { margin: 4px 0; }
+.svc-cert-bar-quiet .dz-progress-fill { background: var(--color-neutral-500); }
+.svc-cert-warn { color: var(--color-accent-300); }
+.svc-cert-bad { color: var(--color-accent-200); }
+.svc-cert-at { color: var(--color-neutral-400); }

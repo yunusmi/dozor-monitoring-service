@@ -1,6 +1,6 @@
 import { ApiError } from '../../app/public';
 import type { AllChecksSource, ListedCheck, ServiceRef } from './allSource';
-import type { LatestResult } from './cert';
+import type { LatestResult, SeenCert } from './cert';
 import { FAKE_SERVICE } from './fake';
 
 export type FakeListCall = 'services' | 'checks' | 'latest';
@@ -10,8 +10,10 @@ export interface FakeListOptions {
   fail?: (call: FakeListCall, serviceId?: string) => Error | null;
   services?: readonly ServiceRef[];
   checks?: Readonly<Record<string, readonly ListedCheck[]>>;
-  /** K4: the newest result of a check (default: none in the window). */
+  /** K4: the decisive recent result of a check (default: none in the window). */
   latest?: (checkId: string, envId: string) => LatestResult | null;
+  /** K4: the newest certificate the API served on the recent results of a check (default: none). */
+  cert?: (checkId: string, envId: string) => SeenCert | null;
 }
 
 export interface FakeAllChecks extends AllChecksSource {
@@ -42,16 +44,31 @@ const base = (id: number, serviceId: string, kind: string, config: Record<string
   envIds: null,
   minLocations: 2,
   stats: { p95Ms: 90, recent: up(24) },
-  cert: null,
   ...extra,
 });
 
-export function sampleListedChecks(now: Date = new Date()): Record<string, ListedCheck[]> {
-  const in9 = new Date(now.getTime() + 9.5 * 86_400_000).toISOString();
+/** The SSL check of the sample (auth.padelapp.club): its certificate ends in 9 days. */
+export const SAMPLE_SSL_CHECK = uuid(0xc12);
+
+/**
+ * K4 of the sample as the API serves it (T-350): the newest result of the SSL check warns, and its point carries the certificate
+ * (issuer, expiry, the days the API counted, names, protocol). For the demo mode; tests pass their own.
+ */
+export function sampleSsl(now: Date = new Date()): Pick<FakeListOptions, 'latest' | 'cert'> {
+  const at = new Date(now.getTime() - 3_600_000).toISOString();
+  const validTo = new Date(now.getTime() + 9.5 * 86_400_000).toISOString();
+  return {
+    latest: (checkId) => (checkId === SAMPLE_SSL_CHECK ? { time: at, location: 'fra', outcome: 'fail', error: 'checks.ssl.warning', cert: null } : null),
+    cert: (checkId) =>
+      checkId === SAMPLE_SSL_CHECK ? { issuer: "Let's Encrypt R11", validTo, daysLeft: 9, san: ['auth.padelapp.club'], tls: 'TLSv1.3', at } : null,
+  };
+}
+
+export function sampleListedChecks(): Record<string, ListedCheck[]> {
   return {
     [uuid(0xa02)]: [
       base(0xc11, uuid(0xa02), 'http', { method: 'GET', path: '/api', expect: { status: 200 } }),
-      base(0xc12, uuid(0xa02), 'ssl', { host: 'auth.padelapp.club', port: 443, warn_days: 14, crit_days: 3 }, { intervalS: 21_600, runFrom: ['fra'], stats: null, cert: { issuer: "Let's Encrypt R11", expiresAt: in9 } }),
+      base(0xc12, uuid(0xa02), 'ssl', { host: 'auth.padelapp.club', port: 443, warn_days: 14, crit_days: 3 }, { intervalS: 21_600, runFrom: ['fra'], stats: null }),
     ],
     [FAKE_SERVICE.id]: [
       base(0xc01, FAKE_SERVICE.id, 'http', { method: 'GET', path: '/push-api/health', expect: { status: 200 } }, { stats: { p95Ms: 503, recent: up(24, [23]) } }),
@@ -75,7 +92,8 @@ export function createFakeAllChecksSource(options: FakeListOptions = {}): FakeAl
     latest(checkId, envId, _signal, locations) {
       calls.latest.push({ checkId, envId, locations });
       const failure = options.fail?.('latest', checkId) ?? null;
-      return failure === null ? Promise.resolve(options.latest?.(checkId, envId) ?? null) : Promise.reject(failure);
+      if (failure !== null) return Promise.reject(failure);
+      return Promise.resolve({ result: options.latest?.(checkId, envId) ?? null, cert: options.cert?.(checkId, envId) ?? null });
     },
     services(envId) {
       calls.services.push(envId);

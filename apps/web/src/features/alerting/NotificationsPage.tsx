@@ -8,7 +8,8 @@ import { Input } from '@dozor/ui/input';
 import { Tag } from '@dozor/ui/tag';
 import { Toggle } from '@dozor/ui/toggle';
 import { backoffMs, DIGEST_SECTIONS, NOTIFY_EVENTS, SPEC_OUTBOX_POLICY, validateDigestSettings } from '@dozor/core/notify';
-import { BellRinging } from '@phosphor-icons/react/dist/ssr/BellRinging';
+import { BellSimpleSlash } from '@phosphor-icons/react/dist/ssr/BellSimpleSlash';
+import { ChatText } from '@phosphor-icons/react/dist/ssr/ChatText';
 import { DeviceMobile } from '@phosphor-icons/react/dist/ssr/DeviceMobile';
 import { EnvelopeSimple } from '@phosphor-icons/react/dist/ssr/EnvelopeSimple';
 import { PaperPlaneTilt } from '@phosphor-icons/react/dist/ssr/PaperPlaneTilt';
@@ -20,6 +21,7 @@ import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
 import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { WebhooksLogo } from '@phosphor-icons/react/dist/ssr/WebhooksLogo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ApiError, isAbort, queryKey, useLeaveGuard, useSession } from '../../app/public';
 import { ChannelDialog, type ChannelDialogMode } from './ChannelDialog';
@@ -27,7 +29,7 @@ import { clockTimeIsValid, timeZoneIsValid, type DigestRecord } from './contract
 import { messages } from './messages';
 import { LeaveDialog, LoadFailure, Loading, PageHead, SaveBar, SaveFailure } from './parts';
 import { isForbidden, readSaveProblem, useRights, type SaveProblem } from './problems';
-import type { AlertingSource, ChannelView, RouteEntry } from './source';
+import type { AlertingSource, ChannelView, DeliveryCountsView, DeliveryStatsView, RouteEntry, TestAllOutcome } from './source';
 import { useAlertingSource } from './useSource';
 
 type T = ReturnType<typeof messages.useT>;
@@ -70,10 +72,53 @@ export function channelDetail(t: T, c: ChannelView): string {
 /** A telegram channel without its own bot token goes through the shared Dozor bot, whose test never sends (Q-114). */
 const usesSharedBot = (c: ChannelView): boolean => c.config.type === 'telegram' && c.config.botToken === null;
 
+/** What the header test of every channel gave (T-345). */
+type TestAllState = { readonly kind: 'done'; readonly outcome: TestAllOutcome } | { readonly kind: 'problem'; readonly problem: SaveProblem };
+
+/** The three counters of the mockup in one line: "В очереди: 0 · Истекло за 24 ч: 2 · Ошибок: 0". */
+function countersText(t: T, c: DeliveryCountsView, hours: number): string {
+  return [t('cntQueued', { count: c.queued }), t('cntExpired', { hours, count: c.expired }), t('cntErrors', { count: c.errors })].join(' · ');
+}
+
+/** One line per tested channel: the name from the list (an id when the channel went meanwhile), the outcome, the server sentence as data. */
+function TestAllReport({ t, state, channels }: { t: T; state: TestAllState; channels: readonly ChannelView[] }) {
+  if (state.kind === 'problem') {
+    const p = state.problem;
+    return <p className="al-err" role="alert">{p.kind === 'forbidden' ? t('testAllForbidden') : p.kind === 'unknown' ? t('testAllUnknown') : t('testAllRejected')}</p>;
+  }
+  const { results, notTested } = state.outcome;
+  const byId = new Map(channels.map((c) => [c.id.toLowerCase(), c]));
+  return (
+    <div className="al-test-all" role="status">
+      <p>{results.length === 0 ? t('testAllNone') : t('testAllDone', { ok: results.filter((r) => r.ok).length, total: results.length })}</p>
+      {results.length > 0 && (
+        <ul className="al-test-all-list" aria-label={t('testAllResults')}>
+          {results.map((r) => {
+            const c = byId.get(r.channelId.toLowerCase());
+            const name = c?.name ?? r.channelId;
+            const shared = c !== undefined && usesSharedBot(c);
+            const line = r.ok ? t('testAllOkItem', { name }) : shared ? t('testAllSharedItem', { name }) : t('testAllFailedItem', { name });
+            return (
+              <li key={r.channelId}>
+                {line}
+                {!r.ok && !shared && r.error !== null && <span className="al-row-hint al-reason">{t('testReason', { reason: r.error.slice(0, 300) })}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {notTested > 0 && <p className="al-quiet">{t('testAllNotTested', { count: notTested })}</p>}
+    </div>
+  );
+}
+
 interface ChannelsCardProps {
   source: AlertingSource;
   canEdit: boolean;
   channels: readonly ChannelView[];
+  /** The delivery counters; null while they load or when they cannot be read (the rows then show none). */
+  stats: DeliveryStatsView | null;
+  testAll: TestAllState | null;
   notice: string;
   setNotice: (text: string) => void;
   onAdd: () => void;
@@ -81,7 +126,7 @@ interface ChannelsCardProps {
   onDelete: ((c: ChannelView) => void) | null;
 }
 
-function ChannelsCard({ source, canEdit, channels, notice, setNotice, onAdd, onEdit, onDelete }: ChannelsCardProps) {
+function ChannelsCard({ source, canEdit, channels, stats, testAll, notice, setNotice, onAdd, onEdit, onDelete }: ChannelsCardProps) {
   const t = messages.useT();
   const [reason, setReason] = useState('');
   const test = useMutation({
@@ -100,23 +145,32 @@ function ChannelsCard({ source, canEdit, channels, notice, setNotice, onAdd, onE
   return (
     <Card kicker={t('kChannels')} className="al-card">
       {channels.length === 0 ? (
+        // X7: nowhere to send alerts, and the one next step (adding a channel) for who may take it
         <EmptyState
-          icon={<BellRinging size={30} />}
+          icon={<BellSimpleSlash size={30} />}
+          titleLevel={2}
           title={t('noChannelsTitle')}
           description={t('noChannelsText')}
-          {...(canEdit ? { action: <Button variant="primary" icon={<Plus size={16} />} onClick={onAdd}>{t('addChannelLabel')}</Button> } : {})}
+          {...(canEdit ? { action: <Button variant="secondary" onClick={onAdd}>{t('noChannelsCta')}</Button> } : {})}
         />
       ) : (
         <ul className="al-list" aria-label={t('kChannels')}>
           {channels.map((c) => {
             const Icon = TYPE_ICONS[knownType(c.type)];
             const shared = usesSharedBot(c);
+            const counts = stats?.byChannel.get(c.id.toLowerCase());
             return (
               <li key={c.id} className="al-list-row al-channel">
                 <Icon size={20} className="al-channel-icon" aria-hidden="true" />
                 <span className="al-row-text">
                   <span className="al-row-name">{c.name}</span>
                   <span className="al-row-hint al-mono al-ellipsis">{channelDetail(t, c)}</span>
+                  {stats !== null && counts !== undefined && (
+                    <span className="al-row-hint al-counters">
+                      <span className="al-sr">{t('cntLabel', { hours: stats.windowHours })}: </span>
+                      {countersText(t, counts, stats.windowHours)}
+                    </span>
+                  )}
                   {canEdit && shared && <span className="al-row-hint">{t('testSharedBotHint')}</span>}
                 </span>
                 <Tag variant="neutral">{c.enabled ? t('chOn') : t('chOff')}</Tag>
@@ -133,6 +187,7 @@ function ChannelsCard({ source, canEdit, channels, notice, setNotice, onAdd, onE
         </ul>
       )}
       <div role="status" className="al-notice">{notice}{reason === '' ? null : <span className="al-row-hint al-reason">{reason}</span>}</div>
+      {testAll !== null && <TestAllReport t={t} state={testAll} channels={channels} />}
     </Card>
   );
 }
@@ -141,7 +196,7 @@ function knownType(type: string): 'telegram' | 'email' | 'webhook' | 'push' | 'u
   return type === 'telegram' || type === 'email' || type === 'webhook' || type === 'push' ? type : 'unknown';
 }
 
-// ---- delete (only when the source can: the contract has no DELETE yet, see source.ts 6a) ----
+// ---- delete (only when the source can: DELETE /channels/{id} of T-345, see source.ts 6a) ----
 
 function DeleteDialog({ channel, remove, onClose, onDone }: { channel: ChannelView; remove: (id: string) => Promise<void>; onClose: () => void; onDone: (text: string) => void }) {
   const t = messages.useT();
@@ -149,10 +204,16 @@ function DeleteDialog({ channel, remove, onClose, onDone }: { channel: ChannelVi
   const scope = useScope();
   const cancel = useRef<HTMLButtonElement>(null);
   const [problem, setProblem] = useState<SaveProblem | null>(null);
+  /** The server's sentence of a 409: the escalation policies that still send to the channel (data, shown as such). */
+  const [inUse, setInUse] = useState<string | null>(null);
   const del = useMutation({
     mutationFn: () => remove(channel.id),
     onSuccess: async () => {
-      await Promise.all([client.invalidateQueries({ queryKey: queryKey(scope, 'channels') }), client.invalidateQueries({ queryKey: queryKey(scope, 'routes') })]);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKey(scope, 'channels') }),
+        client.invalidateQueries({ queryKey: queryKey(scope, 'routes') }),
+        client.invalidateQueries({ queryKey: queryKey(scope, 'channel-delivery-stats') }),
+      ]);
       onDone(t('deleted', { name: channel.name }));
     },
     onError: async (error) => {
@@ -164,6 +225,7 @@ function DeleteDialog({ channel, remove, onClose, onDone }: { channel: ChannelVi
         return;
       }
       setProblem(next);
+      setInUse(error instanceof ApiError && error.code === 'conflict' ? error.message.slice(0, 300) : null);
       if (next.kind === 'unknown') await client.invalidateQueries({ queryKey: queryKey(scope, 'channels') });
     },
   });
@@ -177,14 +239,21 @@ function DeleteDialog({ channel, remove, onClose, onDone }: { channel: ChannelVi
       actions={
         <>
           <Button ref={cancel} variant="secondary" onClick={onClose}>{t('cancel')}</Button>
-          <Button variant="primary" icon={<Trash size={16} />} loading={del.isPending} onClick={() => { setProblem(null); del.mutate(); }}>{t('del')}</Button>
+          <Button variant="primary" icon={<Trash size={16} />} loading={del.isPending} onClick={() => { setProblem(null); setInUse(null); del.mutate(); }}>{t('del')}</Button>
         </>
       }
     >
       <DialogText>{t('delText')}</DialogText>
       {problem !== null && (
         <p className="al-err" role="alert">
-          {problem.kind === 'forbidden' ? t('forbiddenText') : problem.kind === 'unknown' ? t('delUnknown', { name: channel.name }) : t('delFailed', { name: channel.name })}
+          {problem.kind === 'forbidden'
+            ? t('forbiddenText')
+            : problem.kind === 'unknown'
+              ? t('delUnknown', { name: channel.name })
+              : inUse !== null
+                ? t('delInUse', { name: channel.name })
+                : t('delFailed', { name: channel.name })}
+          {problem.kind === 'other' && inUse !== null && inUse !== '' && <span className="al-row-hint al-reason">{t('testReason', { reason: inUse })}</span>}
         </p>
       )}
     </Dialog>
@@ -292,9 +361,9 @@ function useReportDirty(dirty: boolean, report: (d: boolean) => void): void {
   useEffect(() => { report(dirty); return () => { report(false); }; }, [dirty, report]);
 }
 
-// ---- delivery (read-only, from core) ----
+// ---- delivery (the policy is read-only, from core; the counters from GET /channels/delivery-stats, T-345) ----
 
-function DeliveryCard() {
+function DeliveryCard({ stats, failed }: { stats: DeliveryStatsView | null; failed: boolean }) {
   const t = messages.useT();
   const steps = Array.from({ length: SPEC_OUTBOX_POLICY.maxAttempts - 1 }, (_, i) => backoffMs(i + 1, SPEC_OUTBOX_POLICY.baseDelayMs) / 1000);
   return (
@@ -305,6 +374,14 @@ function DeliveryCard() {
         <div><dt>{t('expiry')}</dt><dd>{t('minutes', { count: SPEC_OUTBOX_POLICY.expiryMs / 60_000 })}</dd></div>
       </dl>
       <p className="al-quiet">{t('deliveryNote')}</p>
+      {stats !== null && (
+        <div className="al-counters-total">
+          <p>{countersText(t, stats.totals, stats.windowHours)}</p>
+          <p className="al-quiet">{t('cntTotals')}</p>
+          {stats.truncated && <p className="al-quiet">{t('cntTruncated')}</p>}
+        </div>
+      )}
+      {stats === null && failed && <p className="al-quiet">{t('cntUnavailable')}</p>}
     </Card>
   );
 }
@@ -406,19 +483,35 @@ export function NotificationsView({ source }: { source: AlertingSource }) {
   const dirty = Object.values(dirtyMap).some(Boolean);
   const blocker = useLeaveGuard(dirty);
   const channels = useQuery({ queryKey: queryKey(scope, 'channels'), queryFn: ({ signal }) => source.listChannels(signal), retry: readRetry });
+  const stats = useQuery({ queryKey: queryKey(scope, 'channel-delivery-stats'), queryFn: ({ signal }) => source.getDeliveryStats(signal), retry: readRetry });
   const list = channels.data ?? [];
   const [dialog, setDialog] = useState<ChannelDialogMode | null>(null);
   const [deleting, setDeleting] = useState<ChannelView | null>(null);
   const [notice, setNotice] = useState('');
+  const [testAll, setTestAll] = useState<TestAllState | null>(null);
   const remove = source.deleteChannel;
   const canEdit = rights.canEdit;
-  const add = (): void => { setNotice(''); setDialog({ kind: 'create' }); };
+  const add = (): void => { setNotice(''); setTestAll(null); setDialog({ kind: 'create' }); };
+  const testEvery = useMutation({
+    mutationFn: () => source.testAllChannels(),
+    onSuccess: (outcome) => { setTestAll({ kind: 'done', outcome }); },
+    onError: (error) => { setTestAll({ kind: 'problem', problem: readSaveProblem(error) }); },
+  });
   return (
     <div className="al-page">
       <PageHead title={t('notifTitle')} lead={t('notifLead')}>
-        {canEdit && channels.isSuccess && list.length > 0 && (
-          <Button variant="primary" icon={<Plus size={16} />} aria-label={t('addChannelLabel')} onClick={add}>{t('addChannel')}</Button>
-        )}
+        <span className="al-head-actions">
+          {/* N5 has no entry of the settings menu (README: G1-G4 only): the templates of these messages are reached from here */}
+          <Link to="/settings/templates" className="dz-btn dz-btn-ghost"><ChatText size={16} aria-hidden="true" />{t('tplNav')}</Link>
+          {canEdit && channels.isSuccess && list.length > 0 && (
+            <>
+              {list.some((c) => c.enabled) && (
+                <Button variant="ghost" icon={<PaperPlaneTilt size={16} />} aria-label={t('testAllLabel')} loading={testEvery.isPending} onClick={() => { setNotice(''); setTestAll(null); testEvery.mutate(); }}>{t('test')}</Button>
+              )}
+              <Button variant="primary" icon={<Plus size={16} />} aria-label={t('addChannelLabel')} onClick={add}>{t('addChannel')}</Button>
+            </>
+          )}
+        </span>
       </PageHead>
       {!canEdit && <p className="al-quiet">{t('readOnlyNote')}</p>}
       {channels.isPending ? <Loading /> : channels.isError ? <LoadFailure error={channels.error} onRetry={() => { void channels.refetch(); }} /> : (
@@ -427,17 +520,19 @@ export function NotificationsView({ source }: { source: AlertingSource }) {
             source={source}
             canEdit={canEdit}
             channels={list}
+            stats={stats.data ?? null}
+            testAll={testAll}
             notice={notice}
-            setNotice={setNotice}
+            setNotice={(text) => { setTestAll(null); setNotice(text); }}
             onAdd={add}
-            onEdit={(c) => { setNotice(''); setDialog({ kind: 'edit', channel: c }); }}
-            onDelete={remove === undefined ? null : (c) => { setNotice(''); setDeleting(c); }}
+            onEdit={(c) => { setNotice(''); setTestAll(null); setDialog({ kind: 'edit', channel: c }); }}
+            onDelete={remove === undefined ? null : (c) => { setNotice(''); setTestAll(null); setDeleting(c); }}
           />
           <RoutesCard source={source} rights={canEdit} channels={list} report={report} />
         </>
       )}
       <div className="al-two">
-        <DeliveryCard />
+        <DeliveryCard stats={stats.data ?? null} failed={stats.isError} />
         <DigestCard source={source} rights={canEdit} report={report} />
       </div>
       {canEdit && dialog !== null && (

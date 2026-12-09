@@ -39,6 +39,11 @@
 //   NOTIFIER_WEBHOOK_PORTS      'any' (default, as the cloud checks) or a list of ports and ranges: '443,8443,9000-9100'
 //   NOTIFIER_WEBHOOK_DENY_CIDRS networks never reached, comma separated, added to the deny list of the cloud checks (CLOUD_POLICY);
 //                               the addresses are public ones only in any case (the SSRF policy of the checks)
+//   WORKER_SCHEDULED_SENDS      'on' or 'off' (default off, logged as notifier.scheduled_sends_off at every start of a notifier): this
+//                               process runs the jobs of the scheduled sends (T-328, wired by T-340: the daily digest, the shift reminders
+//                               and the SLO burn alerts, notifier/digest/README.md). They run where the relay runs, so 'on' needs
+//                               WORKER_NOTIFIER=on; one instance is enough, several are safe (each send is written once). Needs the
+//                               migration of scheduled_sends (0003-93) applied.
 //
 // Status page mail (T-271, notifier/status). With NOTIFIER_EMAIL=on, never required: on when both are set, off when neither is, one
 // without the other is a start error. Off: the mails to subscribers wait for an instance that has them (they expire after 60 min).
@@ -82,6 +87,11 @@ export interface WorkerConfig {
    * (configurations built before T-260).
    */
   readonly janitor?: JanitorConfig | null;
+  /**
+   * The jobs of the scheduled sends (T-328) run in this process (WORKER_SCHEDULED_SENDS=on, only with the notifier). loadConfig always
+   * sets it; absent is false (configurations built before T-340).
+   */
+  readonly scheduledSends?: boolean;
 }
 
 /** A day in milliseconds (the janitor's windows are whole days). */
@@ -402,6 +412,9 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
   const needsKey = [runs.length > 0 ? 'WORKER_LOCATIONS' : null, webhookOn ? 'NOTIFIER_WEBHOOK=on' : null].filter((name) => name !== null);
   const scheduler = flag('WORKER_SCHEDULER', env['WORKER_SCHEDULER'], true);
   const cleaning = janitor(env);
+  const scheduledSends = flag('WORKER_SCHEDULED_SENDS', env['WORKER_SCHEDULED_SENDS'], false);
+  // the jobs run where the relay runs (notifier/digest/README.md): a switch that would write rows nobody here relays is refused
+  if (scheduledSends && !notifierOn) throw new ConfigError('WORKER_SCHEDULED_SENDS: on needs WORKER_NOTIFIER=on');
   const config: WorkerConfig = {
     appDatabase: database('DATABASE_URL', env['DATABASE_URL'], 'dozor-worker'),
     systemDatabase: database('DATABASE_SYSTEM_URL', env['DATABASE_SYSTEM_URL'], 'dozor-scheduler'),
@@ -413,6 +426,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
     prefetch: integer('WORKER_PREFETCH', env['WORKER_PREFETCH'], 16, 1, 256),
     notifier: null,
     janitor: scheduler ? cleaning : null,
+    scheduledSends,
   };
   const keyring = readKeyring(env['ENCRYPTION_KEY'], needsKey.length === 0 ? null : needsKey.join(' or '));
   if (!notifierOn) return config;

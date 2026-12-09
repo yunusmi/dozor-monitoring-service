@@ -46,6 +46,9 @@ let devOnly: Person;
 let orphan: Person;
 let a: Company;
 let devEnv: string;
+/** How far the clock of the API is from the real time (the database keeps the real one): T-296 moves it. */
+let skewMs = 0;
+const DAY_MS = 24 * 3600 * 1000;
 
 async function call(path: string, options: { method?: string; body?: unknown; user?: Person; token?: string } = {}): Promise<Answer> {
   const method = options.method ?? 'GET';
@@ -81,6 +84,7 @@ beforeAll(async () => {
     database: db,
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
+    clock: () => new Date(Date.now() + skewMs),
     modules: [services, overview, tokens, ws, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }],
   });
   await app.listen(0, '127.0.0.1');
@@ -111,7 +115,8 @@ describe('environments', () => {
   it('copy: the dry run writes nothing, the copy rewrites matched hosts and switches off the rest', async () => {
     const api = await newService('copy-api', [{ env_id: a.envId, base_url: 'https://api.padelapp.club', enabled: true }]);
     const db1 = await newService('copy-db', [{ env_id: a.envId, base_url: 'db.internal:5432', enabled: true }]);
-    const checkId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Check.create({ orgId, serviceId: api, kind: 'http', config: {}, runFrom: ['fra'], envIds: [a.envId] }, { transaction })).id);
+    // padelapp.club is not confirmed: the check the copy moves onto copy-api.padelapp.club runs at the slowest the limits allow (Q-06, T-213).
+    const checkId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Check.create({ orgId, serviceId: api, kind: 'http', config: {}, intervalS: 300, runFrom: ['fra'], envIds: [a.envId] }, { transaction })).id);
     const body = { name: 'Copy', key: 'copy', rewrite: { from: '{service}.padelapp.club', to: 'copy-{service}.padelapp.club' }, copy: {} };
     const preview = await call(`/environments/${a.envId}/copy?dry_run=true`, { method: 'POST', body });
     expect(preview.status).toBe(200);
@@ -263,7 +268,9 @@ describe('archiving an environment (Q-65)', () => {
     expect((await call(`/environments/${arch}`, { method: 'DELETE', user: engineer })).body.error?.code).toBe('forbidden');
 
     const svc = await newService('arch-svc', [{ env_id: arch, base_url: 'https://arch.example.com', enabled: true }, inProd('arch-prod.example.com')]);
-    const checkId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Check.create({ orgId, serviceId: svc, kind: 'http', config: {}, runFrom: ['fra'] }, { transaction })).id);
+    // example.com is not confirmed yet in this company: the restore brings the check back to arch.example.com, judged by the limits of
+    // unconfirmed domains (Q-06, T-213), so it runs at the slowest they allow.
+    const checkId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Check.create({ orgId, serviceId: svc, kind: 'http', config: {}, intervalS: 300, runFrom: ['fra'] }, { transaction })).id);
     const incident = await openIncident(arch, svc, checkId, 900, 'critical');
 
     expect((await call(`/environments/${arch}`, { method: 'DELETE' })).status).toBe(204);
@@ -299,6 +306,58 @@ describe('archiving an environment (Q-65)', () => {
     expect((await call(`/environments/${arch}/restore`, { method: 'POST' })).body.error?.code).toBe('invalid_state');
     // ... and the list of what can be restored no longer shows it.
     expect(((await call('/environments/archived')).body as unknown as { id: string }[]).map((e) => e.id)).not.toContain(arch);
+  });
+});
+
+describe('the restore window on the database clock (T-296)', () => {
+  const archivedAt = async (env: string): Promise<number> =>
+    db.tenant(a.orgId, async ({ query }) => {
+      const at: unknown = (await query('SELECT archived_at FROM public.environments WHERE id = $1', [env]))[0]?.['archived_at'];
+      return at instanceof Date ? at.getTime() : Number.NaN;
+    });
+  /** Moves archived_at to `secs` seconds before now() of the database. */
+  const archivedAgo = (env: string, secs: number) =>
+    db.tenant(a.orgId, ({ query }) => query('UPDATE public.environments SET archived_at = now() - make_interval(secs => $2) WHERE id = $1', [env, secs]));
+  const listed = async (env: string): Promise<{ archived_at: string; restorable_until: string } | undefined> =>
+    ((await call('/environments/archived')).body as unknown as { id: string; archived_at: string; restorable_until: string }[]).find((e) => e.id === env);
+
+  it('an API clock 40 days ahead of the database neither stamps the archive nor ends the window', async () => {
+    const env = await newEnv('skew-ahead');
+    try {
+      skewMs = 40 * DAY_MS;
+      const before = Date.now();
+      expect((await call(`/environments/${env}`, { method: 'DELETE' })).status).toBe(204);
+      // archived_at is now() of the database (the real time here), never the time of the API.
+      const at = await archivedAt(env);
+      expect(at).toBeGreaterThanOrEqual(before - 60_000);
+      expect(at).toBeLessThanOrEqual(Date.now() + 60_000);
+      const shown = await listed(env);
+      expect(shown?.archived_at).toBe(new Date(at).toISOString());
+      expect(Date.parse(shown?.restorable_until ?? '')).toBe(at + 30 * DAY_MS);
+      expect((await call(`/environments/${env}/restore`, { method: 'POST' })).status).toBe(200);
+      // 30 days less a minute ago by the database: still restorable, although the API thinks it is 70 days.
+      expect((await call(`/environments/${env}`, { method: 'DELETE' })).status).toBe(204);
+      await archivedAgo(env, 30 * 86_400 - 60);
+      expect(await listed(env)).toBeDefined();
+      expect((await call(`/environments/${env}/restore`, { method: 'POST' })).status).toBe(200);
+    } finally {
+      skewMs = 0;
+    }
+  });
+
+  it('an API clock 40 days behind the database does not stretch the window', async () => {
+    const env = await newEnv('skew-behind');
+    try {
+      skewMs = -40 * DAY_MS;
+      expect((await call(`/environments/${env}`, { method: 'DELETE' })).status).toBe(204);
+      // 30 days and a minute ago by the database: gone, although the API thinks it was archived 10 days ahead.
+      await archivedAgo(env, 30 * 86_400 + 60);
+      expect(await listed(env)).toBeUndefined();
+      expect((await call(`/environments/${env}/restore`, { method: 'POST' })).body.error).toMatchObject({ code: 'invalid_state' });
+      expect(await archivedAt(env)).not.toBeNaN();
+    } finally {
+      skewMs = 0;
+    }
   });
 });
 

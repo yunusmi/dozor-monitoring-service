@@ -1,10 +1,11 @@
 // The only file of this feature that imports @dozor/contracts (the environments schemas). Everything else imports from here.
 import { toClient } from '@dozor/contracts/common';
-import { CopyEnvironmentRequest, CopyPreview, CreateEnvironmentRequest, Environment, HostPattern } from '@dozor/contracts/environments';
+import { CopyEnvironmentRequest, CopyPreview, CreateEnvironmentRequest, Environment, EnvironmentSummary, HostPattern } from '@dozor/contracts/environments';
 import { EnvKey, Name } from '@dozor/contracts/common';
 
 const CLIENT_ENVIRONMENT = toClient(Environment);
 const CLIENT_PREVIEW = toClient(CopyPreview);
+const CLIENT_SUMMARY = toClient(EnvironmentSummary);
 
 /** An environment as the tolerant client schema reads it (typed by the contract). */
 export type EnvironmentRecord = NonNullable<ReturnType<typeof parseEnvironment>>;
@@ -14,6 +15,25 @@ export type CopyPreviewItemRecord = CopyPreviewRecord['items'][number];
 export function parseEnvironment(raw: unknown) {
   const parsed = CLIENT_ENVIRONMENT.safeParse(raw);
   return parsed.success ? parsed.data : null;
+}
+
+/** What lives in an environment (S1), as `GET /environments` serves it on each row (T-350). */
+export interface SummaryRecord {
+  readonly services: number;
+  readonly checks: number;
+  readonly openIncidents: number;
+}
+
+const count = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null);
+
+/** The `summary` of a row, or null when it is missing or any count is not a whole non-negative number ("no data", never zero). */
+export function parseSummary(raw: unknown): SummaryRecord | null {
+  const parsed = CLIENT_SUMMARY.safeParse(raw);
+  if (!parsed.success) return null;
+  const services = count(parsed.data.services);
+  const checks = count(parsed.data.checks);
+  const openIncidents = count(parsed.data.open_incidents);
+  return services === null || checks === null || openIncidents === null ? null : { services, checks, openIncidents };
 }
 
 export function parsePreview(raw: unknown) {

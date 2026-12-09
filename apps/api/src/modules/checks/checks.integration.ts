@@ -222,6 +222,30 @@ describe('limited members (Q-51)', () => {
     expect(own.status, JSON.stringify(own.body)).toBe(201);
     expect((await call(`/services/${svc}/checks?env=${a.envId}`, { user: devOnly })).body).toEqual([]);
   });
+
+  it('T-238: a member whose environments are all archived is refused, reading (pipeline) and writing (handler); a restore gives it back', async () => {
+    const svc = await newService('archived-scope', [
+      { env_id: a.envId, base_url: 'https://arch.example.com', enabled: true },
+      { env_id: devEnv, base_url: 'https://dev.arch.example.com', enabled: true },
+    ]);
+    const devCheck = (await call(`/services/${svc}/checks`, { method: 'POST', body: http({ env_ids: [devEnv] }) })).body['id'] as string;
+    const archive = (archivedAt: Date | null) => db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt }, { where: { id: devEnv }, transaction }));
+    const stored = (await listOf(svc)).map((c) => c.id);
+    await archive(new Date());
+    try {
+      // viewing routes (a list and a page): the pipeline refuses, never every environment
+      expect((await call(`/services/${svc}/checks`, { user: devOnly })).body.error?.code).toBe('env_scope_denied');
+      expect((await call(`/checks/${devCheck}`, { user: devOnly })).body.error?.code).toBe('env_scope_denied');
+      // a change and a creation: the handler, with the live environments, finds nothing the member may touch
+      expect((await call(`/checks/${devCheck}`, { method: 'PATCH', user: devOnly, body: { kind: 'http', interval_s: 120, timeout_ms: 5000 } })).body.error?.code).toBe('not_found');
+      const created = await call(`/services/${svc}/checks`, { method: 'POST', user: devOnly, body: http({ env_ids: [devEnv], config: { method: 'GET', path: '/a', expect: { status: 200 } } }) });
+      expect(created.body.error?.code, JSON.stringify(created.body)).toBe('not_found');
+      expect((await listOf(svc)).map((c) => c.id)).toEqual(stored);
+    } finally {
+      await archive(null);
+    }
+    expect((await call(`/checks/${devCheck}`, { user: devOnly })).status).toBe(200);
+  });
 });
 
 describe('secret references', () => {
@@ -566,6 +590,76 @@ describe('GET /checks/{id}/results (environment filtering)', () => {
     expect((await results(both, '', viewer)).body.points).toHaveLength(5);
     expect((await results(both, '', devOnly)).body.points.map((p) => p.env_id)).toEqual([devEnv, devEnv]);
     expect((await results(both, `?env=${a.envId}`, devOnly)).body.points).toEqual([]);
+  });
+
+  it('K4 (T-350): raw points of an SSL check carry the certificate of their stored details, scoped as the points; other kinds have none', async () => {
+    const created = await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'ssl', config: { host: 'cert.example.com', port: 443, warn_days: 14, crit_days: 3 }, run_from: ['fra', 'hel'], min_locations: 1 } });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const ssl = created.body['id'] as string;
+    // valid_to half a day past a whole day count: the days left stay 20 for the next 12 hours of the run
+    const validTo = new Date(Date.now() + 20.5 * 86_400_000);
+    validTo.setUTCMilliseconds(0);
+    // the payload exactly as the worker writes a certificate reading (apps/worker/src/checks/result.ts toRunResult, `certificate`)
+    const certificate = (tls: string | null, leaf: Record<string, unknown> = {}) => ({
+      v: 1, kind: 'ssl', outcome: 'ok', judges_target: true, subject: null, code: null, params: {}, level: 'ok',
+      phases: { dns: 1, tcp: 2, tls: 3, ttfb: null },
+      assertions: [{ name: 'days_left', ok: true, level: 'ok', actual: 2 }],
+      details: {
+        days_left: 2, host_matches: true, trusted: true, tls_version: tls,
+        chain: [
+          { subject: 'CN=cert.example.com', issuer: "CN=R11, O=Let's Encrypt, C=US", valid_to: validTo.toISOString(), days_left: 2, self_signed: false, ...leaf },
+          { subject: "CN=R11, O=Let's Encrypt, C=US", issuer: 'CN=ISRG Root X1', valid_to: '2027-03-12T23:59:59.000Z', days_left: 90, self_signed: false },
+        ],
+      },
+    });
+    const at = (minute: number, envId: string, location: string, outcome: NewResult['outcome'], error: string | null, payload: NewResult['payload']): NewResult => ({
+      time: new Date(T0 + minute * 60_000), checkId: ssl, envId, location, roundAt: null, outcome, latencyMs: outcome === 'ok' ? 30 : null, status: null, error, payload,
+    });
+    await write([
+      at(20, a.envId, 'fra', 'ok', null, certificate('TLSv1.3')),
+      // a failure before the handshake stores no details: no certificate, never the one of an older point
+      at(21, a.envId, 'hel', 'fail', 'ECONNREFUSED', { v: 1, kind: 'ssl', outcome: 'fail', judges_target: true, subject: 'target', code: 'ECONNREFUSED', params: {} }),
+      // broken details: no reading at all, never a partial one
+      at(22, a.envId, 'fra', 'ok', null, certificate('TLSv1.3', { valid_to: 'soon' })),
+      // a runner no_data row: no payload details
+      at(23, a.envId, 'fra', 'no_data', 'agent offline', null),
+      at(24, devEnv, 'fra', 'fail', 'checks.ssl.warning', certificate(null, { issuer: '' })),
+    ]);
+    const page = await results(ssl);
+    expect(page.status, JSON.stringify(page.body)).toBe(200);
+    const certs = (page.body.points as (Point & { cert?: unknown })[]).map((p) => [p.env_id, p.location, p.cert]);
+    expect(certs).toEqual([
+      [devEnv, 'fra', { issuer: null, valid_to: validTo.toISOString(), days_left: 20, san: null, tls: null }],
+      [a.envId, 'fra', null],
+      [a.envId, 'fra', null],
+      [a.envId, 'hel', null],
+      [a.envId, 'fra', { issuer: "CN=R11, O=Let's Encrypt, C=US", valid_to: validTo.toISOString(), days_left: 20, san: null, tls: 'TLSv1.3' }],
+    ]);
+    // the stored days (2) never show: they were counted when the check ran
+    expect(JSON.stringify(page.body)).not.toMatch(/"days_left":2[,}]/);
+    // scoped exactly as the points: a dev-only member sees only the dev point and its certificate; env narrows
+    const limited = await results(ssl, '', devOnly);
+    expect((limited.body.points as (Point & { cert?: unknown })[]).map((p) => [p.env_id, (p.cert as { tls: unknown } | null)?.tls])).toEqual([[devEnv, null]]);
+    expect((await results(ssl, `?env=${a.envId}`, devOnly)).body.points).toEqual([]);
+    expect((await results(ssl, `?env=${devEnv}`)).body.points).toHaveLength(1);
+    // aggregates carry no certificate; a check of another kind has no cert key on its points
+    expect((await results(ssl, '?step=1h')).body.points.every((p) => !('cert' in p))).toBe(true);
+    expect((await results(both)).body.points.every((p) => !('cert' in p))).toBe(true);
+  });
+
+  it('K4 (T-350 review): a stored certificate the contract would refuse (a year before 1970, a name of spaces) is cert null, the page still 200', async () => {
+    const created = await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'ssl', config: { host: 'old.example.com', port: 443 }, run_from: ['fra'], min_locations: 1 } });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const ssl = created.body['id'] as string;
+    const payload = (leaf: Record<string, unknown>): NewResult['payload'] => ({
+      v: 1, kind: 'ssl', outcome: 'ok', judges_target: true, subject: null, code: null, params: {},
+      details: { days_left: 1, host_matches: true, trusted: true, tls_version: 'TLSv1.2', chain: [{ subject: 'CN=old', issuer: 'CN=Old CA', valid_to: '2030-01-01T00:00:00.000Z', days_left: 1, self_signed: false, ...leaf }] },
+    });
+    const point = (minute: number, leaf: Record<string, unknown>): NewResult => ({ ...row(ssl, a.envId, minute, 'ok', 10), payload: payload(leaf) });
+    await write([point(25, { valid_to: '1969-12-31T23:59:59.000Z' }), point(26, { alt_names: ['  '] }), point(27, {})]);
+    const page = await results(ssl);
+    expect(page.status, JSON.stringify(page.body)).toBe(200);
+    expect((page.body.points as (Point & { cert?: { issuer: string } | null })[]).map((p) => p.cert?.issuer ?? null)).toEqual(['CN=Old CA', null, null]);
   });
 
   it('a check only shows the environments it has: a result of another one stays hidden; a check outside the scope is a 404', async () => {

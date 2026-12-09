@@ -145,6 +145,21 @@ export const ResultsQuery = z.strictObject({
   to: Timestamp.optional(),
   step: ResultStep.optional(),
 });
+/** At most this many subject alternative names of one certificate (the stored lists of the worker hold at most 50 items). */
+export const MAX_CERT_SAN = 50;
+/**
+ * K4 (T-350): the server's certificate as one SSL result stored it (`details.chain[0]` and `details.tls_version` of the worker's
+ * payload). `days_left` is counted by the API at the time of the request (whole days, rounded down, negative once expired: core
+ * sslDaysLeft), not the days the worker counted when it ran. `san` is null when the result does not store the names (the worker
+ * does not store them yet); `tls` is the protocol as the TLS library names it (`TLSv1.3`), null when the handshake did not say.
+ */
+export const CertificateReading = z.object({
+  issuer: text(1000).nullable(),
+  valid_to: Timestamp,
+  days_left: z.int(),
+  san: list(text(256, 1), MAX_CERT_SAN).nullable(),
+  tls: text(32, 1).nullable(),
+});
 export const RawResultPoint = z.object({
   time: Timestamp,
   env_id: Uuid,
@@ -155,6 +170,11 @@ export const RawResultPoint = z.object({
   latency_ms: z.int().min(0).nullable(),
   status: z.int().nullable(),
   error: text(1000).nullable(),
+  /**
+   * Only on the results of an SSL check (absent for every other kind): the certificate this result saw; null when it saw none or
+   * its stored details cannot be read (a failure before the handshake, no_data, an older or broken payload). Never guessed.
+   */
+  cert: CertificateReading.nullable().optional(),
 });
 export const AggregatedResultPoint = z.object({
   time: Timestamp,

@@ -1,6 +1,15 @@
 // In-memory source for tests and demo mode (`vite --mode demo`). Loaded only through a dynamic import() from the pages; never in a production build.
 import { createChannelBodyIsValid, parseDigest, parseRules, parseTemplate, updateChannelBodyIsValid, type RulesRecord } from './contract';
-import { toChannelView, type AlertingSource, type ChannelView, type IntegrationsRecord, type RouteEntry, type SecretOption } from './source';
+import {
+  parseDeliveryStatsView,
+  parseTestAllOutcome,
+  toChannelView,
+  type AlertingSource,
+  type ChannelView,
+  type IntegrationsRecord,
+  type RouteEntry,
+  type SecretOption,
+} from './source';
 
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -53,11 +62,16 @@ const DEFAULT_TEMPLATE = '{{env.name}}: {{service.name}}: {{check.title}} - {{ch
 export interface FakeOptions {
   /** Milliseconds of delay of every answer (demo: a little, so loading states are seen). */
   readonly delayMs?: number;
-  /**
-   * Offer `deleteChannel` (tests of the confirmed deletion). Off by default: the API has no DELETE yet, and the demo must not show a
-   * deletion the real app does not have.
-   */
+  /** Offer `deleteChannel` (on by default, as the API has DELETE since T-345); off models a source without it. */
   readonly withDelete?: boolean;
+}
+
+/** Counters as the API sends them (contract shape), read through the same parser as the HTTP answer. */
+function fakeStats(channelIds: readonly string[]) {
+  const counts = (i: number) => ({ queued: i === 0 ? 1 : 0, expired: i === 1 ? 2 : 0, errors: i === 4 ? 1 : 0 });
+  const channels = channelIds.map((id, i) => ({ channel_id: id, ...counts(i) }));
+  const totals = channels.reduce((t, c) => ({ queued: t.queued + c.queued, expired: t.expired + c.expired, errors: t.errors + c.errors }), { queued: 0, expired: 0, errors: 0 });
+  return parseDeliveryStatsView({ window_hours: 24, since: '2026-12-02T09:00:00Z', truncated: false, totals, channels });
 }
 
 export function createFakeAlertingSource(options: FakeOptions = {}): AlertingSource {
@@ -91,6 +105,11 @@ export function createFakeAlertingSource(options: FakeOptions = {}): AlertingSou
   let channels: RawChannel[] = structuredClone([...RAW_CHANNELS]);
   let nextId = 100;
   const notFound = (): Error => new Error('fake: no such channel');
+  const testOf = (id: string): { ok: boolean; error: string | null } => {
+    const row = channels.find((c) => c.id === id);
+    const shared = row?.type === 'telegram' && row.config['bot_token'] === undefined;
+    return shared ? { ok: false, error: SHARED_BOT_ERROR } : { ok: true, error: null };
+  };
   const deleteChannel = async (id: string): Promise<void> => {
     if (!channels.some((c) => c.id === id)) throw notFound();
     channels = channels.filter((c) => c.id !== id);
@@ -122,11 +141,16 @@ export function createFakeAlertingSource(options: FakeOptions = {}): AlertingSou
       if (body.config !== undefined) row.config = structuredClone({ ...body.config });
       return later(toChannelView(row));
     },
-    ...(options.withDelete === true ? { deleteChannel } : {}),
-    testChannel: (id) => {
-      const row = channels.find((c) => c.id === id);
-      const shared = row?.type === 'telegram' && row.config['bot_token'] === undefined;
-      return later(shared ? { ok: false, error: SHARED_BOT_ERROR } : { ok: true, error: null });
+    ...(options.withDelete === false ? {} : { deleteChannel }),
+    testChannel: (id) => later(testOf(id)),
+    testAllChannels: () => {
+      const enabled = channels.filter((c) => c.enabled);
+      return later(parseTestAllOutcome({ results: enabled.map((c) => ({ channel_id: c.id, ...testOf(c.id) })), not_tested: 0 }));
+    },
+    getDeliveryStats: async () => {
+      const stats = fakeStats(channels.map((c) => c.id));
+      await later(null);
+      return stats;
     },
     listSecretOptions: () => later(FAKE_SECRETS),
     getRoutes: () => later(routes),

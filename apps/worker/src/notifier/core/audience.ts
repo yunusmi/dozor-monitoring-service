@@ -200,7 +200,8 @@ function addChannel(c: Common, out: Collector, channel: ChannelRow): void {
 
 const isPersonal = (type: string): type is PersonalChannel => type === 'push' || type === 'telegram' || type === 'email';
 
-function coreContacts(person: Person): { readonly list: UserContact[]; readonly ids: Map<UserContact, string> } {
+/** The personal contacts of a person in the shape of core, with the id of each (the target of a delivery). */
+export function coreContacts(person: Person): { readonly list: UserContact[]; readonly ids: Map<UserContact, string> } {
   const ids = new Map<UserContact, string>();
   const list: UserContact[] = [];
   for (const row of person.contacts) {
@@ -218,7 +219,8 @@ interface PersonSteps {
   readonly ids: ReadonlyMap<UserContact, string>;
 }
 
-const verifiedContact = (contact: { readonly verifiedAtMs: number | null }): boolean =>
+/** A contact verified at a readable instant. */
+export const verifiedContact = (contact: { readonly verifiedAtMs: number | null }): boolean =>
   contact.verifiedAtMs !== null && Number.isFinite(contact.verifiedAtMs);
 
 /** The personal steps of one paged person, or null with the problem why there are none. */
@@ -257,7 +259,8 @@ function personSteps(input: IncidentPlanInput, recipient: Extract<Recipient, { t
   return null;
 }
 
-function toCoreChannels(rows: readonly ChannelRow[]): Channel[] {
+/** The company channels in the shape of core; a row of an unknown type is left out (core reports nothing for it). */
+export function toCoreChannels(rows: readonly ChannelRow[]): Channel[] {
   const out: Channel[] = [];
   for (const row of rows) {
     const type = channelType(row.type);

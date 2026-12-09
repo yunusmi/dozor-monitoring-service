@@ -1,6 +1,6 @@
 // K4 as data: what a person learns about the certificate of an SSL check from what the API serves. Pure functions, no React.
 //
-// What the API serves (T-348), one place to change:
+// What the API serves, one place to change:
 //  - the check: `config.host`, `config.port`, `config.warn_days`, `config.crit_days` (contract);
 //  - the recent raw results of `GET /checks/{id}/results?env=&limit=` (contract): `location`, `outcome` and `error`. The worker
 //    stores `error.text ?? error.key` (apps/worker/src/checks/result.ts), and the SSL checker (packages/checkers/src/cloud/ssl.ts)
@@ -9,14 +9,13 @@
 //    `chain_too_long`, `host_mismatch`, `tls_version_old`. `self_signed` and `untrusted` carry the OpenSSL code as the text instead
 //    (`DEPTH_ZERO_SELF_SIGNED_CERT`, `UNABLE_TO_VERIFY_LEAF_SIGNATURE`). A failure before any certificate (a refused connection, a
 //    timeout, a name that does not resolve) is `ECONNREFUSED`, `timeout 5000 ms` and the like: it is not about the certificate;
-//  - ASSUMED, not served: a list row may carry `cert: {issuer, expires_at}` (features/services/source.ts, assumption 4). Only with it
-//    are the issuer, the expiry date and the days left known.
-// GAP (not served by the API, so never shown as if known): the issuer, the expiry date and the days left of a certificate. The worker
-// keeps them in the result payload (`details.chain[].issuer`, `valid_to`, `days_left`), which no endpoint returns; SAN and TLS
-// version likewise. A test run answers the days left only inside an assertion name (`days_left 75`), read by `daysFromTest`.
-import { evaluateSsl, evaluateThreshold } from '@dozor/core/checks';
-import type { CertReading } from '../services/source';
-import type { RawResult } from './contract';
+//  - T-350: each raw point of an SSL check carries `cert` (contract `CertificateReading`): issuer, `valid_to`, `days_left` (counted by
+//    the API when the page is read, not by this client), `san` and `tls` of the server's certificate that result saw, or null (a
+//    failure before the handshake, no_data, details that cannot be read). The worker does not store the names yet: `san` is null
+//    until it does. K4 shows the certificate of the NEWEST point that carries one (`newestCert`) beside the decisive result.
+// A test run answers the days left only inside an assertion name (`days_left 75`), read by `daysFromTest`.
+import { evaluateThreshold } from '@dozor/core/checks';
+import type { RawResult, ServedCert } from './contract';
 
 export type CertLevel = 'ok' | 'warning' | 'critical';
 
@@ -43,10 +42,38 @@ export interface ResultReading {
   readonly detail: string | null;
 }
 
+/** A served certificate with the time of the result that saw it. */
+export interface SeenCert extends ServedCert {
+  readonly at: string;
+}
+
+/** What the recent results of one check in one environment say (K4): the decisive result and the newest certificate. */
+export interface Latest {
+  readonly result: LatestResult | null;
+  readonly cert: SeenCert | null;
+}
+
+export const NOTHING_LATEST: Latest = { result: null, cert: null };
+
 export type CertView =
-  /** From the (assumed) `cert` of a list row: everything K4 shows. */
-  | { readonly source: 'cert'; readonly issuer: string | null; readonly expiresAt: string; readonly daysLeft: number; readonly level: CertLevel }
-  /** From the results: how the certificate stands, and the time of the result that says so. */
+  /**
+   * From a served certificate: everything K4 shows. `level` is the worst of the days (by the thresholds of the check) and of the
+   * decisive result; `problem` is the decisive result when it says something worse than the days.
+   */
+  | {
+      readonly source: 'cert';
+      readonly issuer: string | null;
+      readonly expiresAt: string;
+      readonly daysLeft: number;
+      readonly san: readonly string[] | null;
+      readonly tls: string | null;
+      readonly at: string;
+      readonly level: CertLevel | 'failed';
+      readonly problem: ResultReading | null;
+      /** The time of the result `problem` comes from (it may be newer than the certificate's `at`); null without a problem. */
+      readonly problemAt: string | null;
+    }
+  /** From the results only: how the certificate stands, and the time of the result that says so. */
   | ({ readonly source: 'result'; readonly at: string } & ResultReading)
   /** Nothing known: never shown as valid. */
   | { readonly source: 'none' };
@@ -134,20 +161,56 @@ export function decisiveResult(points: readonly LatestResult[], locations: reado
 }
 
 /**
- * What K4 shows for one SSL check. A `cert` reading with readable thresholds wins (core decides the level, BUSINESS_LOGIC 3);
- * otherwise the decisive result; otherwise nothing. An unreadable date is no reading, never a healthy certificate.
+ * The certificate of the newest result of a current location that carries one (results newest first; the time decides, not the
+ * order). null when none does: an older certificate is never taken from a location the check no longer runs from.
  */
-export function certView(cert: CertReading | null, thresholds: Thresholds | null, latest: LatestResult | null, nowMs: number): CertView {
-  if (cert !== null && thresholds !== null) {
-    const evaluation = evaluateSsl(Date.parse(cert.expiresAt), nowMs, { warning: thresholds.warnDays, critical: thresholds.critDays });
-    if (evaluation.level !== 'no_data' && Number.isFinite(evaluation.daysLeft)) {
-      return { source: 'cert', issuer: cert.issuer, expiresAt: cert.expiresAt, daysLeft: evaluation.daysLeft, level: evaluation.level };
+export function newestCert(points: readonly LatestResult[], locations: readonly string[]): SeenCert | null {
+  const current = new Set(locations);
+  let best: { cert: ServedCert; at: string; ms: number } | null = null;
+  for (const point of points) {
+    if (point.cert === null || !current.has(point.location)) continue;
+    const ms = Date.parse(point.time);
+    if (Number.isNaN(ms)) continue;
+    if (best === null || ms > best.ms) best = { cert: point.cert, at: point.time, ms };
+  }
+  return best === null ? null : { ...best.cert, at: best.at };
+}
+
+/** The decisive result and the newest certificate of one page of recent results. */
+export const latestOf = (points: readonly LatestResult[], locations: readonly string[]): Latest => ({
+  result: decisiveResult(points, locations),
+  cert: newestCert(points, locations),
+});
+
+/**
+ * What K4 shows for one SSL check. A served certificate wins: its days (the API counted them) give a level by the thresholds of the
+ * check (core, strict "less than"), the decisive result another; the worse one is shown, and the result's words when it is the worse.
+ * Without a certificate the decisive result speaks; otherwise nothing. Nothing is ever shown as valid without a reading.
+ */
+export function certView(cert: SeenCert | null, thresholds: Thresholds | null, latest: LatestResult | null): CertView {
+  const reading = latest === null ? null : readResult(latest);
+  if (cert !== null) {
+    const days = levelOfDays(cert.daysLeft, thresholds);
+    const worse = reading !== null && (days === null || RANK[reading.level] > RANK[days]);
+    const level = worse ? reading.level : days;
+    if (level !== null) {
+      return {
+        source: 'cert',
+        issuer: cert.issuer,
+        expiresAt: cert.validTo,
+        daysLeft: cert.daysLeft,
+        san: cert.san,
+        tls: cert.tls,
+        at: cert.at,
+        level,
+        // the words of the result when it says more than the days do: a failure, a problem of the certificate itself, or a level the
+        // days of the server's certificate do not explain (another certificate of the chain, thresholds changed since the run)
+        problem: worse && reading.level !== 'ok' ? reading : null,
+        problemAt: worse && reading.level !== 'ok' && latest !== null ? latest.time : null,
+      };
     }
   }
-  if (latest !== null) {
-    const reading = readResult(latest);
-    if (reading !== null) return { source: 'result', at: latest.time, ...reading };
-  }
+  if (latest !== null && reading !== null) return { source: 'result', at: latest.time, ...reading };
   return NONE;
 }
 

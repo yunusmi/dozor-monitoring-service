@@ -107,3 +107,112 @@ Each item: task it came from, where, what. Strike through when done.
 - `oncall/policies.controller.ts:96-99` validates policy channels before lockCompany, so a create racing a channel DELETE can store a target that no longer exists; the worker cancels such deliveries (channel_gone). Fix: lock the company before validating.
 - `apps/api/src/modules/alerting/README.md` route table and Channels section do not list delivery-stats, DELETE and test-all yet.
 - `packages/openapi/src/terraform/index.ts`: dozor_channel still says "no delete yet"; map channels.delete.
+
+## T-343 round 2
+- History is not refreshed by local edits: `useServices.ts:92` useRefreshServices, `DeploysPage.tsx:131` stale() and `checks/CheckFormPage.tsx:346` do not touch the new `service-history` resource, so a deploy or check change appears only after the 60 s staleTime. Add HISTORY_RESOURCE to those refreshes.
+- `services.test.tsx:320` copies the matchesKey predicate instead of calling matchesKey/InvalidationBatcher.
+- `HistoryTab.tsx:116` no test for the profile time zone part of "сегодня".
+- X8: agents that never connected get no banner; the uptime KPI turns accent below the SLO target; 90 days shown as 45 bars per the mockup (implementer's calls).
+
+## T-340 (person-addressed deliveries) round 1
+- `notifier/oncall/plan.ts:117-121`: a notice whose step quiet hours push beyond MAX_WAIT_MS (60 min) is dropped and logged as notifier.step_beyond_max_wait, as for incidents; a night swap request to someone with quiet hours is never delivered (owner question with noticeRule).
+- `notifier/oncall/planner.ts:87`: staleness and swap state are checked only when the parent is planned; a delayed step can be sent after the swap was decided (bounded by MAX_WAIT_MS).
+- Webhook and company push channels get no notice (`notifier.channel_unsupported.<type>`); telegram has a notice branch but is not in NOTICE_SENDERS because telegram is not wired yet.
+- channels.integration.ts:240-246 bounded test: the 3 newest rows are now status_email, so the sum<=3 check can never fail; insert one fresh delivery row and assert sum >= 1 (T-345 round 2).
+
+## T-296 (archived environments, maintenance and deploys)
+- `apps/worker/src/jobs/janitor/params.ts:16` and `jobs/janitor/README.md:27` still say restore uses isRestorable with the app clock; it is now SQL on the database clock. `apps/api/src/modules/services/README.md` does not mention it.
+- `packages/core/src/environments/index.ts:20` isRestorable is used only by tests; mark it as the reference the SQL must match or drop it. `archive.ts:13` re-exports RESTORE_DAYS unused.
+- "Live environments of the company" now queried in deploys/module.ts:39 and maintenance/module.ts:30 as well as the three archivedEnvIds copies (T-177); one shared helper later.
+- `deploys/testing.ts:29` treats an undefined WHERE value as NULL while Sequelize throws; make the stand-in throw.
+- SQL restore boundary pinned only by a text match (services.test.ts:191) plus ±60 s integration cases.
+- Incidents resolved by an archive still use ctx.now for resolved_at.
+
+## T-351 (web R1) round 1
+- `Rotation.tsx:70-74` parent drafts[kind] is not cleared when the saved order replaces the draft (no visible effect).
+- `fake.ts:13-18` the fake serves vacations from both window() and vacations(); core gets each twice in demo mode.
+- The vacations list under "Отпуска из календаря пропускают смену" is the implementer's reading; the mockup shows only that line.
+- GET /schedules/{id}/overrides still not read; the override list is rebuilt from timeline segments.
+- Test pollution: `notifier/push/push.integration.ts` leaves incidents with escalate_at = now()+5 min and an empty policy snapshot; a later `integration/worker.integration.ts` run on the same slot (5+ min later) sees escalation.invalid (seen in T-287 and T-340). Clear escalate_at in the push test teardown.
+- `notifier/core/params.ts:37` NO_SENDER_WAIT_MS comment still says "A delivery"; it applies to notices too. `oncall/payload.cycle.test.ts` source check matches only single-quoted '../core/payload' (T-340 round 2). The full worker integration run on a fresh slot (t340x) failed the T-210 escalation test with escalation.invalid x3 from earlier files' incidents (push.integration pollution above); alone on fresh t340y it passes 6/6.
+
+## T-351 round 2
+- `OnCallPage.tsx:197` placeholderData can be older than the previous hour (H ok, H+1 failed, H+2 loading uses H) and counts as success; only matters with complete === true (fake/demo). Require !isPlaceholderData for blocking.
+- `fake.ts:47` returns complete: true while giving only the window's overrides, but the Q-40 check looks 120 days ahead (demo only).
+- No test for placeholderData across an hour change or a schedule switch while the ahead read loads; `openPair` 'ok' unused (r1.test.tsx:231).
+- "120 дней" hard-coded in vacationsAheadFailed; the non-blocking warning uses role="alert" and the error style (Rotation.tsx:144).
+
+## T-350 (K4 certificate, S1 summary) round 1
+- `environments-summary.ts:26` open_incidents counts through incidents_env_idx (org_id, env_id) and checks every incident ever for status <> 'resolved'; cost grows with history (GET /environments is used by S1, agents, iOS). A partial index on unresolved incidents needs a migration.
+- `features/services/source.ts:64-71,154,188` still reads a row-level `cert {issuer, expires_at}` that no endpoint serves; K4 now comes from result points.
+- Issuer shown as the stored DN ("CN=R11, O=Let's Encrypt, C=US"), not the mockup's "Let's Encrypt R11".
+- SAN always null: the worker (checks/result.ts) and the agent (results/map.ts) do not store alt_names.
+
+## T-335 (notifier departed members) round 1
+- `notifier/core/load.ts:188-189` schedule problems are collected over all company schedules, so one broken unrelated schedule adds notifier.schedule_problems to every fan-out, with no schedule id; log once per schedule with its id (escalation does).
+- `load.ts:176` notifier overrides query has no MAX_OVERRIDES cap/order (escalation and /me/shift cap); schedules query unbounded (pre-existing).
+- First notifier.integration.ts departed test uses the real clock with a weekly handoff (negligible flake).
+- `checks.integration.ts:639` asserts `p.cert?.issuer ?? null`, which also passes when the cert key is missing; assert toBeNull. `CertInfo.tsx:177` comment says "newer result" but the deciding result can be older. A blank SAN entry discards the whole reading (fail-closed by design). (T-350 round 2)
+
+## T-279 (engine opening vs archive) round 1
+- `incidents/store.ts:719-720` comment says a change of the services of the environment takes the company row; service delete does not (safe through the checks cascade). The unbind integration test models a writer that does not exist today.
+- `integration/incidents.integration.ts` openWhileHeld: `written` is awaited after held.done, so a write rejection during polling may surface as an unhandled rejection first.
+- `insertIncident` (agent offline sweep) does not re-check the place under the lock (same race kind).
+- `apps/worker/src/escalation/README.md:52` and `incidents/notifications.ts` Notified.stamp comment still say the engine writers are unstamped until T-279.
+- Load flake seen again: web onboarding.test.tsx "each step puts the focus on its heading" failed in the T-350 full web run (2124/2125), passes alone 36/36.
+
+## T-344 (menu, X7) round 1
+- X7 search text mentions environment and status filters; search has only the environment (mockup text).
+- `alerting/NotificationsPage.tsx:505` templates link uses raw `dz-btn dz-btn-ghost` classes instead of the Button API.
+
+## T-238 (archived environments, rest) round 1
+- Lock order: archive takes company -> environment -> agents FOR SHARE (services/archive.ts:83); the offline judgement takes agent FOR NO KEY UPDATE -> company; concurrent runs can end in 40P01 for one side (data stays consistent; pre-existing). The race test models the archive without the agent locks.
+- `orgs/invites.controller.ts:159-161` resend re-validates the stored scope: an invite naming an archived environment answers 400 on body.env_scope, a field the resend request does not have.
+
+## T-344 round 2
+- `features/oncall/OnCallPage.tsx:258` the policies link uses raw `dz-btn dz-btn-ghost` classes instead of Button (same as `NotificationsPage.tsx:505`); the current "Расписания" tab is a plain span with no tab roles.
+- The first T-344 r1 entry (search text names an environment and a status filter) no longer applies: search stopped using the shared text.
+- `features/states/ListEmpty.tsx:17` the `search` empty-state kind and its `emptySearch*` texts and states.test row are unused since T-344 (outside its owns): drop them. A `parent` field in the feature contract would replace the shell's SECTION_OF table.
+
+## T-277 round 1
+- `domains/probe.ts:57` 401/403/3xx/400 count as proof gone (consistent with the API revoke; a WAF challenge or a new apex->www redirect starts the streak).
+- `domains/sweep.ts:275` the probe error is logged whole while the probe header promises no error text (names and codes only, harmless).
+- `domains/decide.ts:43` the streak start (worker clock) is compared with verified_at (API clock); a worker clock ahead can keep an old streak across a re-confirmation.
+- The proof constants and probe are copied from api domains/{challenge,verifier}.ts; a change on one side must follow on the other.
+- `apps/api/src/modules/agents/store.ts` AgentStore does not pass a logger to markOffline, so `incident.open_refused` (T-238 m8) is not logged in production yet (one-line change outside T-238's owns).
+
+## T-238 round 2
+- `agents/agents.integration.ts:~469-476` and `worker agents/sweep.integration.ts:344`: the lock-wait watcher counts any waiting `dozor-api-it` session, so another waiting session can end the loop early (flaky, low probability); narrow it by query text.
+- `worker.ts` ScopeJanitorTimer catch and `janitor/scopes.ts:198`: once aborted, a genuine failure at the same moment is swallowed too (retried next run).
+
+## T-282 round 1
+- `auth/security.integration.ts` 12-racer test asserts wall time under 10 s (may flake on slow runners).
+- `auth/README.md:46-49` does not say the reuse rule is enforced in one transaction.
+
+## T-254 round 1
+- `orgs/accept.controller.ts` lock order users -> credentials -> reset/email-code rows vs reset (reset row -> credentials -> users) and verify-email (code -> users): a simultaneous takeover and reset by the mailbox owner can end in 40P01 -> 409 try again (benign; note in the header comment).
+- No mail to the mailbox after a takeover (reset sends password_changed); a forwarded invite letter silently replaces an unconfirmed sign-up (recoverable by reset). Product call.
+- T-213 r1: the refusal from DELETE /domains and restore carries field body.interval_s and names no blocking check (additive follow-up: blocking check id in details); no integration test for limit_reached on PUT envs or for copy not re-judging an already-unconfirmed host; the shared createSslChecks refactor (MAX_CHECKS_PER_SERVICE out of checks.controller.ts) not done.
+
+## T-277 round 2
+- Scheduler-on worker integration tests (`integration/worker.integration.ts`, `notifier-wiring.integration.ts`, ...) would start the real re-verification sweep if they ran past its 60 s first tick: real DNS/HTTP looks at leftover verified rows and releases of page claims other tests set without domain rows. Pass `domainProofProbe` (always unreachable) and a long `domainReverifyTickMs` from the integration env helper.
+- `worker domains/decide.ts` COVERAGE copies the API's DOMAIN_RULES.coverage placeholder; since the sweep releases uncovered page claims, a drift would flip claims every pass (cross-reference comment in api `domains/name.ts`).
+- `apps/worker/README.md` says looks time out after 5 s; a file look can take about 2 x 5 s (HTTP plus the host-gone DNS look).
+
+## T-352 round 1
+- A certificate with more than 50 names, or with dropped names, stores a shorter list; "и ещё N" (`features/checks/CertInfo.tsx:59`) counts only stored names, and an all-dropped list is `[]` (reads as "no names").
+- Stale comments after T-352: `apps/api/src/modules/checks/cert.ts:6-7` and `packages/contracts/src/checks/index.ts:153-154` say the worker does not store SAN; `apps/web/src/features/checks/cert.ts:14-15`, `allSource.ts:16` likewise.
+- `MAX_SAN_NAME = 256` repeated in worker, agent and api cert.ts (could come from contracts like MAX_CERT_SAN).
+- `features/services/SslTab.tsx:64` with no environment selected every row says "нет данных о сертификате" (fails closed, wording only); one request per SSL row in parallel (G1 caps at 6).
+
+## T-269 round 1
+- `contracts/status-pages/index.ts:83-84` preview incident/update ids are described as opaque PublicId but typed Uuid.
+- A malformed slug on GET /public/v1/{page}/feed.rss now answers 400 validation_failed (ContractPipe) instead of the edge's 404, like the other public reads.
+- The edge test pinning RSS to an in-flight cap (429 above it) was removed; no test pins an anonymous public route to the foundation InFlightGate.
+- Stale comments: `apps/status/src/lib/subscribe.ts:12` and `api.ts` (LinkTokenBody/RSS as TODO-contracts), `apps/web/src/features/status/source.ts` (local domain_challenge and preview types) can switch to the contract schemas.
+
+## T-346 round 1
+- `packages/database/migrations/0003-94-outbox-pending-narrow.cjs:11` says "this down first" for rollback, but 0003-95 sorts after it: a one-step db:rollback undoes 0003-95; name the migration (--name) or undo 0003-95 first. (Editing the comment changes the recorded hash.)
+- `migrations.integration.ts:534-541` reads the worker source at collection time through the package's node_modules junction; a missing junction fails the whole file, not one block (call it lazily).
+- Plan tests run with enable_seqscan off on an empty table: they prove the index can be used, not that it is chosen at production row counts.
+- `apps/worker/src/notifier/realtime/README.md:76-80,146` and `0003-92-outbox-realtime.cjs:14` still describe the narrowing as a follow-up.

@@ -18,18 +18,21 @@
 // second run, or a second worker that waited for the company row, finds nothing to change. A list that named only archived environments
 // becomes empty, which grants nothing; it never becomes "every environment" (scope_kind stays 'list'). The database lets the scope of an
 // invite or a token only narrow (migration 0003-95).
-// Wiring into worker.ts (a timer on the scheduler instance) is T-238.
+// Run by worker.ts (ScopeJanitorTimer, T-238) next to the janitor of T-058 on the scheduler instance; its stop aborts a run between and
+// inside companies (`run(signal)`).
+import { RESTORE_MS } from '@dozor/core/environments';
 import type { AppDatabase, Scope, SystemDatabase } from '@dozor/database/client';
 import { z } from 'zod';
 import { ARCHIVED_ENV_PURGE_AFTER_MS } from '../jobs/janitor/params.ts';
 import type { Logger } from '../logger.ts';
 
-/** How long an archived environment can be restored (apps/api/src/modules/services/archive.ts RESTORE_MS, inclusive). */
-export const RESTORE_MS = 30 * 24 * 60 * 60 * 1000;
+/** How long an archived environment can be restored (inclusive): the one value of core that the API archive and restore use too. */
+export { RESTORE_MS };
 
 /**
  * The default wait before the strip: the purge delay of the janitor (jobs/janitor/params.ts, 31 days, DECISIONS 2026-12-09). The API
- * restore judges the window by the app clock taken BEFORE it waits for the company row, which the strip holds: at exactly 30 days a
+ * restore judges the window on the database clock, as the strip does (T-296: archived_at is written by now() and compared with now()),
+ * but now() is the start of its transaction, taken BEFORE it waits for the company row, which the strip holds: at exactly 30 days a
  * restore could wait for a strip and then succeed with its ids already gone from the scopes. The extra day keeps the two apart.
  */
 export const STRIP_AFTER_MS = ARCHIVED_ENV_PURGE_AFTER_MS;
@@ -159,17 +162,28 @@ export class ScopeJanitor {
     return this.#cursor;
   }
 
-  /** One bounded run: at most `companiesPerRun` companies, at most `rowsPerStatement` rows per table and company. */
-  async run(): Promise<JanitorReport> {
-    const rows = await this.#o.system.system(({ query }) => query(COMPANIES_SQL, [this.#graceS, this.#cursor, this.#companies]), { timeoutMs: this.#timeoutMs });
-    const orgIds = rows.map((row) => OrgRow.parse(row).org_id);
+  /**
+   * One bounded run: at most `companiesPerRun` companies, at most `rowsPerStatement` rows per table and company. `signal` (the stop of
+   * the worker, T-238): checked before the list and before every company, and passed to their scopes, so an abort ends the statement in
+   * flight (its transaction rolls back; the strip is idempotent) and starts nothing more. The cursor stays before an unfinished company.
+   */
+  async run(signal?: AbortSignal): Promise<JanitorReport> {
     const total = { memberships: 0, apiTokens: 0, invites: 0 };
+    const stopped = (): boolean => signal?.aborted === true;
+    if (stopped()) return { companies: 0, failed: 0, wrapped: false, ...total };
+    const options = { timeoutMs: this.#timeoutMs, ...(signal === undefined ? {} : { signal }) };
+    const rows = await this.#o.system.system(({ query }) => query(COMPANIES_SQL, [this.#graceS, this.#cursor, this.#companies]), options);
+    const orgIds = rows.map((row) => OrgRow.parse(row).org_id);
     let companies = 0;
     let failed = 0;
     let unfinished = false;
     for (const orgId of orgIds) {
+      if (stopped()) {
+        unfinished = true;
+        break;
+      }
       try {
-        const done = await this.#o.app.tenant(orgId, { timeoutMs: this.#timeoutMs }, (scope) => this.strip(scope, orgId));
+        const done = await this.#o.app.tenant(orgId, options, (scope) => this.strip(scope, orgId));
         companies += 1;
         total.memberships += done.stripped.memberships;
         total.apiTokens += done.stripped.apiTokens;
@@ -180,6 +194,11 @@ export class ScopeJanitor {
           break;
         }
       } catch (error) {
+        // Ended by the stop: not a failure; the company is taken again on the next run (the cursor stays before it).
+        if (stopped()) {
+          unfinished = true;
+          break;
+        }
         // One company that fails does not stop the others; it is tried again on the next pass.
         failed += 1;
         this.#o.logger.error('janitor.scopes_failed', error, { orgId });

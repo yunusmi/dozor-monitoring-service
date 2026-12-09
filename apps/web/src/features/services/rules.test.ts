@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../app/public';
 import { FAKE_ENVS, sampleServices } from './fake';
 import { evaluateSsl, sslDaysLeft } from '@dozor/core/checks';
-import { belongsTo, canChange, canCreate, dotOf, groupOf, groupServices, heatCells, matchesQuery, probePlan, probeTarget, rowsOfEnv } from './logic';
+import { belongsTo, canChange, canCreate, dotOf, groupOf, groupServices, matchesQuery, probePlan, probeTarget, rowsOfEnv } from './logic';
 import { cleanName, nameProblem, normalizeName } from './nameRules';
-import { createHttpServicesSource, parseCheckRows, parseHistory, parseServiceRows } from './source';
+import { createHttpServicesSource, parseCheckRows, parseServiceRows } from './source';
 import { readServerProblem } from './useServices';
 
 const ROWS = sampleServices();
@@ -97,25 +97,6 @@ describe('pure rules', () => {
     expect(belongsTo({ envIds: ['other'] }, ENV)).toBe(false);
   });
 
-  it('heat cells: padded to Monday, a missing date is "none", the weekday of every cell is its row', () => {
-    const cells = heatCells([{ date: '2026-09-04', state: 'up' }, { date: '2026-09-07', state: 'down' }]);
-    expect(cells.slice(0, 4).every((c) => c.date === null)).toBe(true);
-    expect(cells.map((c) => c.date).slice(4)).toEqual(['2026-09-04', '2026-09-05', '2026-09-06', '2026-09-07']);
-    expect(cells[5]?.state).toBe('none');
-    expect(cells.length % 7).toBe(1);
-    expect(heatCells([])).toEqual([]);
-  });
-
-  it('heat cells: only the 90 calendar days before the last date, scattered old dates do not stretch the span', () => {
-    const cells = heatCells([{ date: '2020-01-01', state: 'down' }, { date: '2026-05-01', state: 'down' }, { date: '2026-09-04', state: 'up' }, { date: '2026-12-02', state: 'down' }]);
-    const dated = cells.filter((c) => c.date !== null);
-    expect(dated).toHaveLength(90);
-    expect(dated[0]?.date).toBe('2026-09-04');
-    expect(dated[89]?.date).toBe('2026-12-02');
-    expect(cells.some((c) => c.date === '2026-05-01')).toBe(false);
-    expect(dated.filter((c) => c.state === 'down')).toHaveLength(1);
-  });
-
   it('names: the same-name rule is trimmed and case-insensitive', () => {
     expect(cleanName('  a   b ')).toBe('a b');
     expect(normalizeName(' Auth ')).toBe('auth');
@@ -169,7 +150,7 @@ describe('the HTTP source and its parsers', () => {
     expect(() => parseServiceRows([])).toThrow(TypeError);
   });
 
-  it('checks: http and ssl are read from the config; extensions that are not whole are ignored', () => {
+  it('checks: http and ssl are read from the config, run_from as served; extensions that are not whole are ignored, a row-level cert is not read', () => {
     const base = { service_id: uid(1), severity: 'critical', created_at: '2026-11-01T10:00:00.000Z', updated_at: '2026-11-01T10:00:00.000Z', interval_s: 30, timeout_ms: 5000, run_from: ['fra'], env_ids: null, flap_n: 2, flap_m: 3, min_locations: 2 };
     const rows = parseCheckRows([
       { ...base, id: uid(10), kind: 'http', config: { method: 'GET', path: '/h', expect: { status: [200, 204], json_path: '$.ok', equals: true } }, stats: { p95_ms: 12.4, recent: ['up', 'down'] } },
@@ -178,23 +159,12 @@ describe('the HTTP source and its parsers', () => {
     expect(rows[0]?.http).toEqual({ method: 'GET', path: '/h', status: '200, 204', jsonPath: '$.ok', equals: 'true', maxMs: null });
     expect(rows[0]?.stats).toEqual({ p95Ms: 12.4, recent: ['up', 'down'] });
     expect(rows[1]?.ssl).toEqual({ host: 'a.example', port: 443, warnDays: 14, critDays: 3 });
-    expect(rows[1]?.cert).toBeNull();
+    // K4 reads the certificate from the results (T-352): a `cert` on the row is nothing this client reads
+    expect(rows[1]).not.toHaveProperty('cert');
+    expect(rows[0]?.runFrom).toEqual(['fra']);
+    expect(rows[1]?.runFrom).toEqual(['fra']);
     expect(rows[1]?.stats).toBeNull();
     expect(() => parseCheckRows([{ id: 'x' }])).toThrow(TypeError);
-  });
-
-  it('history: only YYYY-MM-DD real dates, no repeats; more than 90 days keep the newest 90, sorted', () => {
-    const day = (date: string) => ({ date, state: 'up', uptime: 100 });
-    const many = Array.from({ length: 120 }, (_, i) => day(new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10)));
-    const h = parseHistory({ uptime_90d: 99.9, days: [...many].reverse(), incidents: [] });
-    expect(h.days).toHaveLength(90);
-    expect((h.days[0]?.date ?? '') < (h.days[89]?.date ?? '')).toBe(true);
-    for (const bad of ['x', '2026-13-01', '2026-02-30', '2026-1-1', '2026-01-01T00:00:00Z', '01/02/2026', ' 2026-01-01']) {
-      expect(() => parseHistory({ uptime_90d: 1, days: [day(bad)], incidents: [] }), bad).toThrow(TypeError);
-    }
-    expect(() => parseHistory({ uptime_90d: 1, days: [day('2026-01-01'), day('2026-01-01')], incidents: [] })).toThrow(TypeError);
-    expect(() => parseHistory({ uptime_90d: 1, days: [{ date: '2026-01-01', state: 'weird' }], incidents: [] })).toThrow(TypeError);
-    expect(parseHistory({ uptime_90d: 120, days: [], incidents: [] }).uptime90d).toBeNull();
   });
 
   it('list follows the cursor, sends env and limit, and a repeating cursor is an error', async () => {

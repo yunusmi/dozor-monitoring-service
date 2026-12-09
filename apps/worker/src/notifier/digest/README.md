@@ -1,7 +1,9 @@
 # Scheduled sends: digest, shift reminder, SLO burn (T-328)
 
 Producers only. They write `outbox` rows of kind `notify`; delivering them (reading the source, choosing recipients and channels,
-sending) is T-340. Until T-340 the notifier fails such a row as unreadable (fail closed), so nothing half-delivered goes out.
+sending) is `notifier/oncall` (T-340): `PersonNoticePlanner` turns the row into `notice` children (one per recipient, channel and rule
+step), the email, push and telegram senders send them with the texts of `render.ts`. A source the notifier does not know still fails
+closed.
 
 | Source | Job | When | Once per (scheduled_sends key) | Recipients (resolved at send time by T-340) |
 |---|---|---|---|---|
@@ -74,7 +76,10 @@ Fixed by the spec or by core: the rules (`DEFAULT_BURN_RULES`), the 24 h lead (`
 `digestDue`: a time in a gap is the first valid time after it, in an overlap its first occurrence), reminders of a shift made less than
 24 h ahead go out at the next pass (core `reminderForNewShift` semantics).
 
-## Wiring into worker.ts (after T-260 merges; not done here)
+## Wiring into worker.ts (done in T-340)
+
+`worker.ts` starts the three jobs when `WORKER_SCHEDULED_SENDS=on` (default off, needs `WORKER_NOTIFIER=on`; `config.ts`) and stops
+them on shutdown together with the other producers, before the broker and the databases close. The pattern:
 
 ```ts
 import { DigestJob, INTERIM_BURN_POLICY, INTERIM_DIGEST_POLICY, ShiftReminderJob, SloBurnJob } from './notifier/digest/index.ts';
@@ -110,3 +115,5 @@ await Promise.all(scheduled.map((job) => job.stop()));
 
 - `pnpm --filter @dozor/worker exec vitest run src/notifier/digest src/jobs/digest src/jobs/reminders src/jobs/slo-burn`
 - `DOZOR_IT_SLOT=<slot> pnpm --filter @dozor/worker exec vitest run --config vitest.integration.config.ts src/jobs/digest/scheduled.integration.ts`
+- delivery (T-340): `src/notifier/oncall` (unit), `src/notifier/core/notifier.integration.ts` and `src/notifier/oncall/worker.integration.ts`
+  (integration, a built worker writes a due digest and delivers it once)

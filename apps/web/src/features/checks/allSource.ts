@@ -1,6 +1,6 @@
-import { createHttpServicesSource, readCert, readStats, type CertReading, type CheckStats } from '../services/source';
+import { createHttpServicesSource, readStats, type CheckStats } from '../services/source';
 import { isApiError, type useApi } from '../../app/public';
-import { decisiveResult, type LatestResult } from './cert';
+import { latestOf, type Latest } from './cert';
 import { parseRawResults, parseStoredChecks, type StoredCheck } from './contract';
 
 /**
@@ -11,8 +11,9 @@ import { parseRawResults, parseStoredChecks, type StoredCheck } from './contract
  *  - at most CONCURRENCY requests at a time;
  *  - a service deleted between the two reads (404) has no checks to show and is skipped; any other failure fails the whole list
  *    (a half list would hide checks), and the screen offers a retry.
- * The rows may carry `stats` and an SSL row `cert` (assumptions 3 and 4 of features/services/source.ts, NOT served by the API: a GAP);
- * a row without them is "no data". K4 on an SSL row also reads the newest result of the check (`loadSslReadings`, cert.ts).
+ * The rows may carry `stats` (assumption 3 of features/services/source.ts, NOT served by the API: a GAP); a row without them is "no
+ * data". K4 on an SSL row reads the recent results of the check (`loadSslReadings`, cert.ts): the decisive one and the certificate the
+ * API serves on its points (T-350). A `cert` on the check row itself (assumption 4 there) is not served and not read here.
  */
 export const MAX_SERVICES = 200;
 export const CONCURRENCY = 6;
@@ -28,13 +29,15 @@ export interface ServiceRef {
 
 export interface ListedCheck extends StoredCheck {
   readonly stats: CheckStats | null;
-  readonly cert: CertReading | null;
 }
 
-/** K4: the decisive recent result of one check in one environment (cert.ts `decisiveResult`; null: none says anything). Shared by G1 and the check form. */
+/**
+ * K4: what the recent results of one check in one environment say (cert.ts `latestOf`: the decisive result and the newest served
+ * certificate; null fields: none says anything). Shared by G1 and the check form.
+ */
 export interface LatestResultSource {
   /** `locations`: the check's run_from now; a result of a location it no longer runs from says nothing. */
-  latest(checkId: string, envId: string, signal: AbortSignal, locations: readonly string[]): Promise<LatestResult | null>;
+  latest(checkId: string, envId: string, signal: AbortSignal, locations: readonly string[]): Promise<Latest>;
 }
 
 export interface AllChecksSource extends LatestResultSource {
@@ -111,7 +114,7 @@ export const MAX_SSL_READINGS = 100;
 
 export interface SslReadings {
   /** By check id; a check whose read failed is absent (shown as "no data", never as valid). */
-  readonly byId: ReadonlyMap<string, LatestResult | null>;
+  readonly byId: ReadonlyMap<string, Latest>;
   /** How many reads failed (said on the screen). */
   readonly failed: number;
   /** More SSL checks than MAX_SSL_READINGS: only the first were read. */
@@ -124,7 +127,7 @@ export interface SslReadings {
  */
 export async function loadSslReadings(source: LatestResultSource, checks: readonly SslCheckRef[], envId: string, signal: AbortSignal, max = MAX_SSL_READINGS): Promise<SslReadings> {
   const read = checks.slice(0, max);
-  const byId = new Map<string, LatestResult | null>();
+  const byId = new Map<string, Latest>();
   let failed = 0;
   let next = 0;
   const worker = async (): Promise<void> => {
@@ -157,7 +160,10 @@ export const LATEST_WINDOW_MS = 7 * 86_400_000;
  */
 export const RECENT_POINTS = 50;
 
-/** `GET /checks/{id}/results?env=&limit=&from=`: raw points, newest first (contract `checks.results`), reduced to the decisive one. */
+/**
+ * `GET /checks/{id}/results?env=&limit=&from=`: raw points, newest first (contract `checks.results`), reduced to the decisive one and
+ * the newest certificate the API served on them.
+ */
 export function createHttpLatestResultSource(api: ReturnType<typeof useApi>, now: () => number = Date.now): LatestResultSource {
   return {
     latest: (checkId, envId, signal, locations) =>
@@ -165,7 +171,7 @@ export function createHttpLatestResultSource(api: ReturnType<typeof useApi>, now
         path: `/checks/${encodeURIComponent(checkId)}/results`,
         query: { env: envId, limit: RECENT_POINTS, from: new Date(now() - LATEST_WINDOW_MS).toISOString() },
         signal,
-        parse: (raw) => decisiveResult(parseRawResults(raw), locations),
+        parse: (raw) => latestOf(parseRawResults(raw), locations),
       }),
   };
 }
@@ -174,13 +180,13 @@ function isRecord(v: unknown): v is Readonly<Record<string, unknown>> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** The checks of a service with their `stats` and `cert`; a row that does not match the contract fails the list. */
+/** The checks of a service with their `stats`; a row that does not match the contract fails the list. */
 export function parseListedChecks(raw: unknown): ListedCheck[] {
   const checks = parseStoredChecks(raw);
   const rows: unknown[] = Array.isArray(raw) ? raw : [];
   return checks.map((check, i) => {
     const row = rows[i];
-    return { ...check, stats: readStats(isRecord(row) ? row['stats'] : undefined), cert: readCert(isRecord(row) ? row['cert'] : undefined) };
+    return { ...check, stats: readStats(isRecord(row) ? row['stats'] : undefined) };
   });
 }
 

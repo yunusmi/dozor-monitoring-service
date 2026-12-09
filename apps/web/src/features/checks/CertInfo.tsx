@@ -9,7 +9,6 @@ import type { LatestResultSource } from './allSource';
 import { barPercent, certView, isProblem, type CertLevel, type CertProblem, type CertView, type ResultReading, type Thresholds } from './cert';
 import { messages } from './messages';
 import type { MessageKey } from './model';
-import type { CertReading } from '../services/source';
 
 type T = ReturnType<typeof messages.useT>;
 type Format = ReturnType<typeof useFormat>;
@@ -50,21 +49,53 @@ export function resultText(t: T, reading: ResultReading): string {
   }
 }
 
-/** The quiet line of K4 under the host: issuer and expiry date from a reading, or how the newest result stands. */
-export function certTexts(t: T, f: Format, view: CertView): { readonly days: string | null; readonly meta: string; readonly tone: CertTone } {
+/** At most this many names of a certificate are written out on the line; the rest are counted. */
+export const SAN_SHOWN = 3;
+
+/** The names of a certificate as the mockup writes them (`SAN: gateway, *.gateway`), or null when the server did not serve them. */
+export function sanText(t: T, san: readonly string[] | null): string | null {
+  if (san === null || san.length === 0) return null;
+  const names = san.slice(0, SAN_SHOWN).join(', ');
+  return san.length > SAN_SHOWN ? t('certSanMore', { names, count: san.length - SAN_SHOWN }) : t('certSan', { names });
+}
+
+/** The protocol as the mockup writes it (`TLS 1.3`); a name of another shape (`SSLv3`) is shown as served (data). */
+export function tlsText(tls: string | null): string | null {
+  if (tls === null) return null;
+  const match = /^TLSv(\d(?:\.\d)?)$/.exec(tls);
+  return match?.[1] === undefined ? tls : `TLS ${match[1]}`;
+}
+
+/** The quiet line of K4 under the host: issuer, expiry, names and protocol from the served certificate, or how the newest result stands. */
+export interface CertTexts {
+  readonly days: string | null;
+  /** About the certificate itself (or the result, without one). */
+  readonly meta: string;
+  /** The words of a newer, worse result beside a served certificate: a line of its own with its own time. */
+  readonly problem: string | null;
+  readonly tone: CertTone;
+}
+
+export function certTexts(t: T, f: Format, view: CertView): CertTexts {
   switch (view.source) {
     case 'cert':
       return {
         days: daysText(t, view.daysLeft),
-        meta: [view.issuer, t('certUntil', { date: dateOf(f, view.expiresAt) })].filter((x): x is string => x !== null && x !== '').join(' · '),
+        meta: [view.issuer, t('certUntil', { date: dateOf(f, view.expiresAt) }), sanText(t, view.san), tlsText(view.tls)]
+          .filter((x): x is string => x !== null && x !== '')
+          .join(' · '),
+        problem: view.problem === null ? null : resultText(t, view.problem),
         tone: TONE[view.level],
       };
     case 'result':
-      return { days: null, meta: resultText(t, view), tone: TONE[view.level] };
+      return { days: null, meta: resultText(t, view), problem: null, tone: TONE[view.level] };
     default:
-      return { days: null, meta: t('certNoReading'), tone: 'quiet' };
+      return { days: null, meta: t('certNoReading'), problem: null, tone: 'quiet' };
   }
 }
+
+/** One line of the G1 row (no times there): the certificate, then the words of a worse result. */
+export const rowCertText = (texts: CertTexts): string => [texts.meta, texts.problem].filter((x): x is string => x !== null && x !== '').join(' · ');
 
 export interface CertEnv {
   readonly id: string;
@@ -81,19 +112,12 @@ export interface CertPanelProps {
   /** Where the check runs from now (`fra`, `agent:<id>`): only these locations speak. */
   readonly runFrom: readonly string[];
   readonly thresholds: Thresholds | null;
-  /** The clock (tests inject it). */
-  readonly nowMs: number;
-  /**
-   * T-350: a certificate reading (issuer, expiry) once the API serves one. No production caller today (the API sends no `cert`, a GAP);
-   * without it only the results speak.
-   */
-  readonly cert?: CertReading | null;
 }
 
 const retryRead = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
 
 /** K4 on the page of a saved SSL check: one card per environment with what the API serves about its certificate. */
-export function CertPanel({ source, checkId, target, envs, runFrom, thresholds, nowMs, cert = null }: CertPanelProps) {
+export function CertPanel({ source, checkId, target, envs, runFrom, thresholds }: CertPanelProps) {
   const t = messages.useT();
   return (
     <section className="chk-cert" aria-labelledby="chk-cert-title">
@@ -104,7 +128,7 @@ export function CertPanel({ source, checkId, target, envs, runFrom, thresholds, 
         <ul className="chk-cert-list" aria-label={t('certListLabel')}>
           {envs.map((env) => (
             <li key={env.id}>
-              <CertCard source={source} checkId={checkId} target={target} env={env} runFrom={runFrom} thresholds={thresholds} nowMs={nowMs} cert={cert} />
+              <CertCard source={source} checkId={checkId} target={target} env={env} runFrom={runFrom} thresholds={thresholds} />
             </li>
           ))}
         </ul>
@@ -114,7 +138,7 @@ export function CertPanel({ source, checkId, target, envs, runFrom, thresholds, 
   );
 }
 
-function CertCard({ source, checkId, target, env, runFrom, thresholds, nowMs, cert = null }: Omit<CertPanelProps, 'envs'> & { readonly env: CertEnv }) {
+function CertCard({ source, checkId, target, env, runFrom, thresholds }: Omit<CertPanelProps, 'envs'> & { readonly env: CertEnv }) {
   const t = messages.useT();
   const f = useFormat();
   const { company } = useSession();
@@ -123,7 +147,7 @@ function CertCard({ source, checkId, target, env, runFrom, thresholds, nowMs, ce
     queryFn: ({ signal }) => source.latest(checkId, env.id, signal, runFrom),
     retry: retryRead,
   });
-  const view = query.data === undefined ? null : certView(cert, thresholds, query.data, nowMs);
+  const view = query.data === undefined ? null : certView(query.data.cert, thresholds, query.data.result);
   const texts = view === null ? null : certTexts(t, f, view);
   const problem = view !== null && isProblem(view);
   const days = view?.source === 'cert' ? view.daysLeft : null;
@@ -147,7 +171,14 @@ function CertCard({ source, checkId, target, env, runFrom, thresholds, nowMs, ce
       {texts !== null && (
         <p className={`chk-cert-meta chk-cert-${texts.tone}`}>
           {texts.meta}
-          {view?.source === 'result' && <span className="chk-quiet"> · {t('certAt', { date: f.dateTime(view.at) })}</span>}
+          {view !== null && view.source !== 'none' && <span className="chk-quiet"> · {t('certAt', { date: f.dateTime(view.at) })}</span>}
+        </p>
+      )}
+      {/* a newer result that says worse than the certificate: its words with its own time, never under the certificate's time */}
+      {texts !== null && texts.problem !== null && view?.source === 'cert' && view.problemAt !== null && (
+        <p className={`chk-cert-meta chk-cert-${texts.tone}`}>
+          {texts.problem}
+          <span className="chk-quiet"> · {t('certAt', { date: f.dateTime(view.problemAt) })}</span>
         </p>
       )}
     </Card>

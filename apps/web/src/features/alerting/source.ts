@@ -1,11 +1,13 @@
 import type { useApi } from '../../app/public';
 import {
   parseChannel,
+  parseDeliveryStats,
   parseDigest,
   parseRoutes,
   parseRules,
   parseSecretRow,
   parseTemplate,
+  parseTestAllResult,
   parseTestResult,
   type DigestRecord,
   type RuleSet,
@@ -31,9 +33,11 @@ import {
  *      does not list, ARE sent back as read. A level may be null; a saved `{warning: null, critical: 5}` stays valid until it is edited.
  *   5a. Q-08 (assumption): a missing critical level is allowed for CPU and for a metric that has none saved (`criticalOptional`).
  *   6. "Reliable delivery" has no setting in the contract: its numbers are shown from core (SPEC_OUTBOX_POLICY), read-only.
- *   6a. API GAPS (G3, T-341): no endpoint serves the delivery counters of the mockup (queued, expired in 24 h, errors), so the screen
- *       shows none; no `DELETE /channels/{id}`, so the screen offers no deletion (`deleteChannel` stays out of the HTTP source); no
- *       "test alert to every channel" (the mockup's header button), only the test of one channel.
+ *   6a. (T-345, closes the API gaps of T-341) `GET /channels/delivery-stats` serves the counters of the mockup (queued, expired in
+ *       the window, errors) per channel and in total; `truncated` means every number is a lower bound. `DELETE /channels/{id}` answers
+ *       204; a channel an escalation policy still names is refused with 409 `conflict`, whose message names the policies (shown as
+ *       data). `POST /channels/test` tests every ENABLED channel (at most a server cap per call, the rest is `not_tested`) and answers
+ *       one result per channel; it shares the rate limit of the single test, so a 429 means another test is running.
  *   6b. A test through the shared Telegram bot (a telegram channel without `bot_token`) is answered `ok: false` and NOTHING is sent
  *       (Q-114); the screen knows such a channel from its config, not from the text of `error`. `error` is the server's sentence and is
  *       shown as data.
@@ -88,6 +92,30 @@ export interface ChannelTestOutcome {
   readonly error: string | null;
 }
 
+export interface DeliveryCountsView {
+  readonly queued: number;
+  readonly expired: number;
+  readonly errors: number;
+}
+
+/** The delivery counters of G3 (GET /channels/delivery-stats). */
+export interface DeliveryStatsView {
+  readonly windowHours: number;
+  /** The server read a bounded part of the window: every number is a lower bound. */
+  readonly truncated: boolean;
+  /** Every delivery of the window, personal contacts of members included. */
+  readonly totals: DeliveryCountsView;
+  /** By channel id in lower case; a channel not here (added after the read) has no counters to show yet. */
+  readonly byChannel: ReadonlyMap<string, DeliveryCountsView>;
+}
+
+/** The test of every enabled channel (POST /channels/test): one result per tested channel, in the order of the list. */
+export interface TestAllOutcome {
+  readonly results: readonly { readonly channelId: string; readonly ok: boolean; readonly error: string | null }[];
+  /** Enabled channels over the server's cap of one call, not tested. */
+  readonly notTested: number;
+}
+
 /** A secret a channel may reference (the server takes `password` and `token` secrets only). */
 export interface SecretOption {
   readonly name: string;
@@ -123,11 +151,13 @@ export interface AlertingSource {
   createChannel(body: ChannelCreateBody, idempotencyKey: string): Promise<ChannelView>;
   updateChannel(id: string, body: ChannelPatchBody): Promise<ChannelView>;
   /**
-   * API GAP: the contract has no `DELETE /channels/{id}` (API.md lists GET/POST/PATCH only). The HTTP source leaves this out, so the
-   * screen offers no deletion; once the endpoint exists, adding it here turns the confirmed deletion of the screen on.
+   * `DELETE /channels/{id}` (T-345). Optional: a source without it (an older server) gets no delete button; the HTTP source has it.
    */
   deleteChannel?: (id: string) => Promise<void>;
   testChannel(id: string): Promise<ChannelTestOutcome>;
+  /** POST /channels/test: every enabled channel at once (the G3 header button). A fresh key per click, like the single test. */
+  testAllChannels(): Promise<TestAllOutcome>;
+  getDeliveryStats(signal: AbortSignal): Promise<DeliveryStatsView>;
   /** Names of the secrets a channel may reference (GET /secrets, admin). Values never travel. */
   listSecretOptions(signal: AbortSignal): Promise<readonly SecretOption[]>;
   getRoutes(signal: AbortSignal): Promise<readonly RouteEntry[]>;
@@ -200,6 +230,35 @@ export function parseTestOutcome(raw: unknown): ChannelTestOutcome {
   return { ok: parsed.ok, error: typeof parsed.error === 'string' && parsed.error !== '' ? parsed.error : null };
 }
 
+/** The client schema keeps no bounds (a newer server), so a count is checked here: a whole number from 0, never NaN or negative. */
+function count(n: number, what: string): number {
+  if (!Number.isSafeInteger(n) || n < 0) throw new TypeError(`alerting: ${what} is not a count`);
+  return n;
+}
+const countsOf = (c: DeliveryCountsView): DeliveryCountsView => ({ queued: count(c.queued, 'queued'), expired: count(c.expired, 'expired'), errors: count(c.errors, 'errors') });
+
+export function parseDeliveryStatsView(raw: unknown): DeliveryStatsView {
+  const parsed = need(parseDeliveryStats(raw), 'the delivery counters');
+  if (count(parsed.window_hours, 'the window') < 1) throw new TypeError('alerting: the window of the counters is empty');
+  const byChannel = new Map<string, DeliveryCountsView>();
+  for (const c of parsed.channels) byChannel.set(c.channel_id.toLowerCase(), countsOf(c));
+  return { windowHours: parsed.window_hours, truncated: parsed.truncated, totals: countsOf(parsed.totals), byChannel };
+}
+
+export function parseTestAllOutcome(raw: unknown): TestAllOutcome {
+  const parsed = need(parseTestAllResult(raw), 'the test of every channel');
+  return {
+    results: parsed.results.map((r) => ({ channelId: r.channel_id, ok: r.ok, error: typeof r.error === 'string' && r.error !== '' ? r.error : null })),
+    notTested: count(parsed.not_tested, 'not_tested'),
+  };
+}
+
+/**
+ * How long the web waits for the test of every channel: the server's own deadline (5 rounds of 10 s, apps/api channels-test-all.ts
+ * TEST_ALL) and a margin. ASSUMED here, the contract does not carry it.
+ */
+export const TEST_ALL_TIMEOUT_MS = 60_000;
+
 /** Secrets a channel may reference: `password` and `token` (what the server takes for a bot token or an HMAC key), names sorted. */
 export function parseSecretOptions(raw: unknown): SecretOption[] {
   if (!Array.isArray(raw)) throw new TypeError('alerting: the secrets answer is not a list');
@@ -244,8 +303,10 @@ export function createHttpAlertingSource(api: ReturnType<typeof useApi>): Alerti
     listChannels: (signal) => api.request({ path: '/channels', signal, parse: parseChannelList }),
     createChannel: (body, idempotencyKey) => api.request({ method: 'POST', path: '/channels', body, idempotencyKey, parse: toChannelView }),
     updateChannel: (id, body) => api.request({ method: 'PATCH', path: `/channels/${enc(id)}`, body, parse: toChannelView }),
-    // deleteChannel: none, the contract has no DELETE (see AlertingSource)
+    deleteChannel: (id) => api.request({ method: 'DELETE', path: `/channels/${enc(id)}`, parse: () => undefined }),
     testChannel: (id) => api.request({ method: 'POST', path: `/channels/${enc(id)}/test`, idempotencyKey: api.newIdempotencyKey(), parse: parseTestOutcome }),
+    testAllChannels: () => api.request({ method: 'POST', path: '/channels/test', idempotencyKey: api.newIdempotencyKey(), timeoutMs: TEST_ALL_TIMEOUT_MS, parse: parseTestAllOutcome }),
+    getDeliveryStats: (signal) => api.request({ path: '/channels/delivery-stats', signal, parse: parseDeliveryStatsView }),
     listSecretOptions: (signal) => api.request({ path: '/secrets', signal, parse: parseSecretOptions }),
     getRoutes: (signal) => api.request({ path: '/routes', signal, parse: parseRouteList }),
     putRoutes: (routes) => api.request({ method: 'PUT', path: '/routes', body: { routes: routes.map((r) => ({ event: r.event, channel_id: r.channelId })) }, parse: parseRouteList }),

@@ -1,4 +1,5 @@
 import { can } from '@dozor/core/config';
+import { DAY, HOUR } from '@dozor/core/oncall';
 import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { Select } from '@dozor/ui/select';
@@ -11,14 +12,15 @@ import { Airplane } from '@phosphor-icons/react/dist/ssr/Airplane';
 import { Bell } from '@phosphor-icons/react/dist/ssr/Bell';
 import { UserSwitch } from '@phosphor-icons/react/dist/ssr/UserSwitch';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { ErrorScreen, ListEmpty, isAbort, isApiError, queryKey, useApi, useFormat, useI18n, useSession } from '../../app/public';
-import { OverrideDialog, failureKey, mayHaveBeenApplied } from './OverrideDialog';
+import { OverrideDialog, mayHaveBeenApplied } from './OverrideDialog';
 import { Rotation } from './Rotation';
 import { messages, type MessageKey } from './messages';
-import { DAYS_SHOWN, blockAt, computeRows, shiftSpan, dayHours, initials, makeGrid, orderProblem, positionOf, problemsOf, toCoreSchedule, weekStart, gridFrom, gridTo, type Block, type Grid } from './model';
+import { DAYS_SHOWN, ORDER_CHECK_DAYS, blockAt, computeRows, shiftSpan, dayHours, initials, makeGrid, orderProblem, positionOf, problemsOf, toCoreSchedule, weekStart, gridFrom, gridTo, type Block, type Grid } from './model';
 import { clockShort, criticalWindow, formatDay, formatDayHead, formatInstant, weekdayName } from './present';
-import { createHttpOnCallSource, type LayerRow, type OnCallSource, type ScheduleRow } from './source';
+import { createHttpOnCallSource, type LayerRow, type OnCallSource, type ScheduleRow, type VacationItem, type VacationReason } from './source';
 import './oncall.css';
 
 /** BUSINESS_LOGIC 1: schedules are edited by engineers and above; a member limited to some environments edits no company-level setting (Q-39, Q-51). */
@@ -28,6 +30,41 @@ export function canEditSchedules(role: string | undefined, unrestrictedScope: bo
 }
 
 const NOBODY_KEYS: Readonly<Record<string, MessageKey>> = { same_as_primary: 'nobodyReserve', all_on_vacation: 'nobodyAll_on_vacation' };
+const REASON_KEYS: Readonly<Record<VacationReason, MessageKey>> = { left_company: 'vacationReason_left_company', other: 'vacationReason_other' };
+
+/** What the screen says about a refused save of a rotation order, and whether its data must be read again. */
+export interface ReorderFailure {
+  readonly key: MessageKey;
+  readonly refresh: boolean;
+}
+
+/**
+ * The refusals of `PATCH /schedules/{id}/layers/{kind}` (see source.ts). Every refusal that may come from data changed since the screen
+ * read it (Q-40 with a new override, a person who left, a deleted schedule or layer, a future `conflict` of a versioned order) reads the
+ * data again; the draft stays for a new try.
+ */
+export function reorderFailureKey(error: unknown): ReorderFailure {
+  if (mayHaveBeenApplied(error)) return { key: 'failMaybe', refresh: true };
+  if (isApiError(error)) {
+    switch (error.code) {
+      case 'forbidden':
+      case 'insufficient_scope':
+      case 'env_scope_denied':
+        return { key: 'failForbidden', refresh: false };
+      case 'invalid_state':
+        return { key: 'orderRefusedSamePerson', refresh: true };
+      case 'validation_failed':
+        return error.field?.startsWith('body.members[') === true ? { key: 'orderUnknownMember', refresh: true } : { key: 'orderValidation', refresh: false };
+      case 'not_found':
+        return { key: 'orderGone', refresh: true };
+      case 'conflict':
+        return { key: 'orderConflict', refresh: true };
+      default:
+        break;
+    }
+  }
+  return { key: 'failGeneric', refresh: false };
+}
 
 type ZoneMode = 'schedule' | 'mine';
 
@@ -42,6 +79,50 @@ function useNow(now: () => number): number {
 }
 
 const retryable = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
+
+interface VacationListProps {
+  /** Undefined while loading. */
+  readonly rows: readonly VacationItem[] | undefined;
+  /** The read of the shown window failed. */
+  readonly failed: boolean;
+  /** The read of the next ORDER_CHECK_DAYS (the order check of an editor) failed. */
+  readonly aheadFailed: boolean;
+  /** Reads again whatever failed (both reads). */
+  readonly onRetry: () => void;
+  /** The shown days: [from, to). */
+  readonly from: number;
+  readonly to: number;
+  /** The text of one row; `whole` = the vacation covers every shown day. */
+  readonly describe: (v: VacationItem, whole: boolean) => string;
+}
+
+/** The vacations of `GET .../vacations` that touch the shown days, under the "vacations skip the shift" line of the mockup. */
+function VacationList({ rows, failed, aheadFailed, onRetry, from, to, describe }: VacationListProps) {
+  const t = messages.useT();
+  const failure = (text: string) => (
+    <div className="oncall-vacations-state">
+      <span role="alert" className="oncall-problem">{text}</span>
+      <Button variant="ghost" aria-label={t('vacationsRetryLabel')} onClick={onRetry}>{t('vacationsRetry')}</Button>
+    </div>
+  );
+  if (failed) return failure(t('vacationsFailed'));
+  let body;
+  if (rows === undefined) body = <span role="status" className="oncall-quiet">{t('vacationsLoading')}</span>;
+  else {
+    const shown = rows.filter((v) => v.startsAt < to && from < v.endsAt);
+    body = shown.length === 0 ? <span className="oncall-quiet">{t('vacationsNone')}</span> : (
+      <ul className="oncall-vacations" aria-label={t('vacationsLabel')}>
+        {shown.map((v, i) => <li key={`${v.userId}:${String(v.startsAt)}:${String(i)}`}>{describe(v, v.startsAt <= from && v.endsAt >= to)}</li>)}
+      </ul>
+    );
+  }
+  return (
+    <>
+      {body}
+      {aheadFailed && failure(t('vacationsAheadFailed'))}
+    </>
+  );
+}
 
 export interface OnCallViewProps {
   readonly source: OnCallSource;
@@ -62,7 +143,8 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
   const clock = useNow(now);
   const switcherId = useId();
 
-  const schedules = useQuery({ queryKey: queryKey(scope, 'oncall', 'schedules'), queryFn: ({ signal }) => source.list(signal), retry: retryable });
+  const schedulesKey = queryKey(scope, 'oncall', 'schedules');
+  const schedules = useQuery({ queryKey: schedulesKey, queryFn: ({ signal }) => source.list(signal), retry: retryable });
   const people = useQuery({ queryKey: queryKey(scope, 'oncall', 'people'), queryFn: ({ signal }) => source.people(signal), retry: retryable });
 
   const [chosen, setChosen] = useState<string | null>(null);
@@ -95,12 +177,42 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
   const winTo = grid === null ? 0 : gridTo(grid) + 86_400_000;
   const windowKey = queryKey(scope, 'oncall', 'window', rowId, String(winFrom), String(winTo));
   const win = useQuery({ queryKey: windowKey, queryFn: ({ signal }) => source.window(rowId, winFrom, winTo, signal), enabled: row !== undefined && grid !== null, retry: retryable });
+  // Vacations of the shown window (the list and the planned rows) and, for an editor, of the next ORDER_CHECK_DAYS (the Q-40 check of
+  // a new order looks that far ahead, the server too). A failed read leaves the board as it is; the order check then only warns.
+  const vac = useQuery({
+    queryKey: queryKey(scope, 'oncall', 'vacations', rowId, String(winFrom), String(winTo)),
+    queryFn: ({ signal }) => source.vacations(rowId, winFrom, winTo, signal),
+    enabled: row !== undefined && grid !== null,
+    retry: retryable,
+  });
+  const checkFrom = Math.floor(clock / HOUR) * HOUR;
+  // one hour more: the check runs from the clock itself, which is up to an hour past checkFrom
+  const checkTo = checkFrom + ORDER_CHECK_DAYS * DAY + HOUR;
+  const aheadPrefix = queryKey(scope, 'oncall', 'vacations', rowId);
+  const checkVac = useQuery({
+    queryKey: [...aheadPrefix, String(checkFrom), String(checkTo)],
+    queryFn: ({ signal }) => source.vacations(rowId, checkFrom, checkTo, signal),
+    enabled: row !== undefined && canEdit,
+    retry: retryable,
+    // the key moves every hour: the read of the previous hour of the SAME schedule stands in until the new one arrives
+    placeholderData: (previous, query) => (query !== undefined && aheadPrefix.every((part, i) => query.queryKey[i] === part) ? previous : undefined),
+  });
 
   const refresh = (): void => { void client.invalidateQueries({ queryKey: queryKey(scope, 'oncall') }); };
   const peopleList = people.data ?? [];
-  const nameOf = (id: string | null): string => (id === null ? '' : (peopleList.find((p) => p.id === id)?.name ?? t('unknownPerson')));
+  // A person who left the company is no longer in the member list; the vacations of the API say who they are.
+  const departed = new Set([...(vac.data ?? []), ...(checkVac.data ?? [])].filter((v) => v.reason === 'left_company').map((v) => v.userId));
+  const nameOf = (id: string | null): string => {
+    if (id === null) return '';
+    const found = peopleList.find((p) => p.id === id)?.name;
+    if (found !== undefined) return found;
+    return departed.has(id) ? t('formerMember') : t('unknownPerson');
+  };
 
-  const core = useMemo(() => (row === undefined || win.data === undefined ? null : toCoreSchedule(row, win.data.overrides, win.data.vacations)), [row, win.data]);
+  const core = useMemo(
+    () => (row === undefined || win.data === undefined ? null : toCoreSchedule(row, win.data.overrides, [...win.data.vacations, ...(vac.data ?? [])])),
+    [row, win.data, vac.data],
+  );
   const invalid = core !== null && problemsOf(core).length > 0;
   const rows = useMemo(() => {
     if (core === null || grid === null || invalid) return null;
@@ -116,15 +228,18 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     setReorderBusy(kind);
     setReorderFailure(null);
     try {
-      await source.reorderMembers(row.id, kind, members);
+      const saved = await source.reorderMembers(row.id, kind, members);
+      // the answer is the schedule as stored: the rotation shows it at once, the refresh brings the rows
+      client.setQueryData<readonly ScheduleRow[]>(schedulesKey, (old) => old?.map((s) => (s.id === saved.id ? saved : s)));
       setNotice(t('orderSaved'));
       setDrafts((d) => ({ ...d, [kind]: undefined }));
       refresh();
       return true;
     } catch (error) {
       if (!isAbort(error)) {
-        if (mayHaveBeenApplied(error)) refresh();
-        setReorderFailure(failureKey(error));
+        const failure = reorderFailureKey(error);
+        if (failure.refresh) refresh();
+        setReorderFailure(failure.key);
       }
     } finally {
       setReorderBusy(null);
@@ -140,6 +255,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     <div className="oncall-head">
       <h1 className="oncall-title">{t('title')}</h1>
       <span className="oncall-tab">{t('tabSchedules')}</span>
+      <Link to="/settings/escalation" className="dz-btn dz-btn-ghost">{t('tabPolicies')}</Link>
       {canEdit && row !== undefined && (
         <Button variant="ghost" className="oncall-add" icon={<UserSwitch size={16} aria-hidden="true" />} onClick={() => { setDialog('blank'); }}>{t('override')}</Button>
       )}
@@ -180,7 +296,8 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
   const layerName = (kind: LayerRow['kind']): string => (kind === 'primary' ? t('layerPrimary') : t('layerReserve'));
   const rotationOf = (layer: LayerRow) => (
     <Rotation
-      key={layer.kind}
+      // another schedule is another list: its draft never carries over (and is not mistaken for a change made by somebody else)
+      key={`${row.id}:${layer.kind}`}
       heading={reserve === undefined ? t('rotation') : t('rotationLayer', { layer: layerName(layer.kind) })}
       members={layer.members}
       nameOf={nameOf}
@@ -190,8 +307,13 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
       problem={(() => {
         const draft = drafts[layer.kind];
         if (draft === undefined) return null;
-        const p = orderProblem(row, win.data?.overrides ?? [], win.data?.vacations ?? [], layer.kind, draft, clock);
-        return p === null ? null : t(p === 'samePerson' ? 'orderSamePerson' : 'orderInvalid');
+        const p = orderProblem(row, win.data?.overrides ?? [], [...(win.data?.vacations ?? []), ...(checkVac.data ?? [])], layer.kind, draft, clock);
+        if (p === null) return null;
+        // a broken schedule is broken whatever the data; Q-40 blocks only when the screen saw every override and the vacations ahead,
+        // otherwise it warns and the server decides (its 409 invalid_state has its own text)
+        if (p === 'invalidSchedule') return { text: t('orderInvalid'), blocking: true };
+        const sure = checkVac.isSuccess && win.data?.complete === true;
+        return { text: t(sure ? 'orderSamePerson' : 'orderSamePersonMaybe'), blocking: sure };
       })()}
       onDraft={(members) => { setDrafts((d) => ({ ...d, [layer.kind]: members ?? undefined })); }}
       onSave={(members) => reorder(layer.kind, members)}
@@ -311,6 +433,24 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
           })}
           {(primary?.restrictions ?? []).length === 0 && <span className="oncall-restriction oncall-quiet">{t('restrictionsNone')}</span>}
           <span className="oncall-restriction"><Airplane size={16} aria-hidden="true" />{t('restrictionVacation')}</span>
+          {grid !== null && (
+            <VacationList
+              rows={vac.data}
+              failed={vac.isError}
+              aheadFailed={checkVac.isError}
+              onRetry={() => {
+                void vac.refetch();
+                if (canEdit) void checkVac.refetch();
+              }}
+              from={gridFrom(grid)}
+              to={gridTo(grid)}
+              describe={(v, whole) => t('vacationItem', {
+                name: nameOf(v.userId),
+                reason: t(REASON_KEYS[v.reason]),
+                period: whole ? t('vacationWhole') : t('range', { from: formatInstant(locale, zone, v.startsAt), to: formatInstant(locale, zone, v.endsAt) }),
+              })}
+            />
+          )}
           <span className="oncall-restriction"><Bell size={16} aria-hidden="true" />{t('restrictionReminder')}</span>
         </section>
       </div>

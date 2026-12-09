@@ -1,5 +1,7 @@
 // The incident engine against the dev stand (slot DOZOR_IT_SLOT, e.g. t050): results -> rounds -> incidents, events, alert rows and
 // outbox rows in the transaction of the result writer, and the races of parallel writers.
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { readSnapshot } from '@dozor/core/oncall';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -7,11 +9,17 @@ import { IncidentEngine } from '../incidents/engine.ts';
 import { INTERIM_ENGINE_PARAMS } from '../incidents/params.ts';
 import { RoundSweeper } from '../incidents/sweep.ts';
 import type { RunJob } from '../jobs/job.ts';
-import { createLogger, silentLogger } from '../logger.ts';
+import { createLogger, type Logger, silentLogger } from '../logger.ts';
 import { ResultWriter } from '../results/writer.ts';
 import type { RunResult } from '../runner/runner.ts';
 import { runKey } from '../schedule/slots.ts';
-import { type App, appDatabase, type Company, createCompany, removeAllChecks, type System, systemDatabase } from './support.ts';
+import { type App, appDatabase, type Company, createCompany, DATABASE, removeAllChecks, type System, systemDatabase } from './support.ts';
+
+interface PgClient {
+  connect(): Promise<void>;
+  query(sql: string): Promise<{ rows: { n: number }[] }>;
+  end(): Promise<void>;
+}
 
 let app: App;
 let system: System;
@@ -405,6 +413,124 @@ describe('incident engine', () => {
     const [cursor] = await q(c, 'SELECT last_round_at FROM round_cursors WHERE check_id = $1', [check]);
     expect((cursor?.['last_round_at'] as Date).getTime()).toBe(slot(1));
     expect(await incidents(c)).toHaveLength(1);
+  });
+
+  describe('an opening and an archive of its environment at once (T-279)', () => {
+    /**
+     * What the side transaction does under the company row: archive the environment as the API does (archived_at = now()), take the
+     * environment out of the service, or nothing.
+     */
+    type Side = 'archive' | 'unbind' | 'nothing';
+
+    /**
+     * A side transaction that holds the company row FOR NO KEY UPDATE (the API's serialiseCompany) and makes its change under that lock,
+     * until `release` is called. Resolves once the row is held.
+     */
+    async function holdCompany(c: Company, side: Side): Promise<{ release: () => void; done: Promise<void> }> {
+      let release = (): void => undefined;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let held = (): void => undefined;
+      const holding = new Promise<void>((resolve) => {
+        held = resolve;
+      });
+      const done = app.tenant(c.orgId, async ({ query }) => {
+        await query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [c.orgId]);
+        if (side === 'archive') await query('UPDATE environments SET archived_at = now() WHERE org_id = $1 AND id = $2', [c.orgId, c.envId]);
+        if (side === 'unbind') await query('DELETE FROM service_envs WHERE org_id = $1 AND service_id = $2 AND env_id = $3', [c.orgId, c.serviceId, c.envId]);
+        held();
+        await released;
+      });
+      await Promise.race([
+        holding,
+        done.then(() => {
+          throw new Error('the side transaction ended before it held the company row');
+        }),
+      ]);
+      return { release, done };
+    }
+
+    /**
+     * Waits until a backend of this run (application_name worker-it) waits for a lock. The sql guard of the database client refuses pg_*
+     * relations: a plain connection of the app role (pg of the database package) reads pg_stat_activity, as janitor/scopes.integration.ts.
+     */
+    async function waitForLockWait(): Promise<void> {
+      const load = createRequire(join(import.meta.dirname, '..', '..', '..', '..', 'packages', 'database', 'package.json'));
+      const { Client } = load('pg') as { Client: new (options: { connectionString: string }) => PgClient };
+      const client = new Client({ connectionString: `postgresql://dozor_app:dev-only-app@127.0.0.1:54329/${DATABASE}` });
+      await client.connect();
+      try {
+        const until = Date.now() + 15_000;
+        for (;;) {
+          const { rows } = await client.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND application_name = 'worker-it'");
+          if ((rows[0]?.n ?? 0) > 0) return;
+          if (Date.now() > until) throw new Error('the opening never waited for the company row');
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      } finally {
+        await client.end();
+      }
+    }
+
+    /**
+     * The confirming round of an opening written while the side transaction holds the company row; it waits for it, then commits. The
+     * warnings of the engine are returned with their reasons.
+     */
+    async function openWhileHeld(side: Side): Promise<{ c: Company; check: string; warnings: string[] }> {
+      const c = await createCompany(app, 1);
+      await schedule(c);
+      const check = c.checkIds[0]!;
+      const warnings: string[] = [];
+      const logger: Logger = { ...silentLogger, warn: (event, fields) => warnings.push(`${event}:${String(fields?.['reason'])}`) };
+      const w = new ResultWriter(app, { engine: new IncidentEngine({ logger }), now: () => clock });
+      await round(w, c, check, 0, { fra: fail, hel: fail });
+      const held = await holdCompany(c, side);
+      const written = round(w, c, check, 1, { fra: fail, hel: fail });
+      try {
+        // The opening has read the place (the change is not committed) and now waits for the company row.
+        await waitForLockWait();
+      } finally {
+        held.release();
+        await held.done;
+      }
+      expect(await written).toEqual(['written', 'written']);
+      return { c, check, warnings };
+    }
+
+    /** Nothing of an incident was written; the rounds were decided. */
+    async function openedNothing(c: Company, check: string): Promise<void> {
+      expect(await incidents(c)).toHaveLength(0);
+      expect(await outbox(c)).toHaveLength(0);
+      expect(await q(c, 'SELECT 1 FROM incident_alerts')).toHaveLength(0);
+      expect(await q(c, 'SELECT 1 FROM incident_events')).toHaveLength(0);
+      expect(await verdicts(c, check)).toEqual(['fail', 'fail']);
+    }
+
+    it('an opening that waited for the archive of its environment opens nothing there, and its round is decided', async () => {
+      const { c, check, warnings } = await openWhileHeld('archive');
+      await openedNothing(c, check);
+      expect(warnings).toEqual(['incident.open_refused:env_archived']);
+    });
+
+    it('an opening that waited while its environment was taken out of the service opens nothing (T1 read again under the lock)', async () => {
+      const { c, check, warnings } = await openWhileHeld('unbind');
+      await openedNothing(c, check);
+      expect(warnings).toEqual(['incident.open_refused:env_not_in_service']);
+    });
+
+    it('an opening that waited for the company row of another writer that archived nothing opens as usual', async () => {
+      const { c, check, warnings } = await openWhileHeld('nothing');
+      expect(warnings).toEqual([]);
+      const [opened] = await incidents(c);
+      expect(opened).toMatchObject({ number: 1, status: 'triggered', root_check_id: check });
+      expect(await events(c, String(opened?.['id']))).toEqual(['notified:opened', 'opened']);
+      // T-212: stamped with the plan base of the new incident, without a decision instant (the engine clock is not the database clock).
+      const messages = await outbox(c);
+      expect(messages).toEqual([expect.objectContaining({ incidentId: opened?.['id'], reason: 'opened', audience: 'step0', planBase: 0 })]);
+      expect(messages[0]).not.toHaveProperty('at');
+      expect(await q(c, 'SELECT check_id FROM incident_alerts')).toEqual([{ check_id: check }]);
+    });
   });
 
   it('the copy of an incident without a policy names the owners and the admins who may see its environment', async () => {

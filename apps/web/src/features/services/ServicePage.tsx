@@ -5,6 +5,8 @@ import { PencilSimple } from '@phosphor-icons/react/dist/ssr/PencilSimple';
 import { Link, useParams } from '@tanstack/react-router';
 import { useState } from 'react';
 import { ErrorScreen, hasRole, isApiError, useSession } from '../../app/public';
+import { DeploysList, useServiceOpsSource } from '../deploys/DeploysPage';
+import type { ServiceOpsSource } from '../deploys/source';
 import { DepsTab } from './DepsTab';
 import { EditDialog } from './EditDialog';
 import { EndpointsTab } from './EndpointsTab';
@@ -18,10 +20,13 @@ import { isForbidden, useAllServices, useService } from './useServices';
 import { useServicesSource } from './useSource';
 import './services.css';
 
-type TabId = 'endpoints' | 'deps' | 'ssl' | 'history';
+type TabId = 'endpoints' | 'deps' | 'ssl' | 'deploys' | 'history';
 
-/** S3 with its tabs (K4 SSL, K6 history). `serviceId` and `source` are explicit parameters of the API: tests bring both. */
-export function ServiceView({ source, serviceId, now }: { source: ServicesSource; serviceId: string; now?: Date }) {
+/**
+ * S3 with its tabs in the order of the mockup: Эндпоинты, Зависимости, SSL (K4), Деплои (K5), История (K6). `serviceId`, `source` and
+ * `deploys` (the source of K5, features/deploys) are explicit parameters of the API: tests bring them.
+ */
+export function ServiceView({ source, deploys, serviceId, now }: { source: ServicesSource; deploys: ServiceOpsSource; serviceId: string; now?: Date }) {
   const t = messages.useT();
   const { company, environment } = useSession();
   const envId = environment?.id ?? null;
@@ -75,10 +80,9 @@ export function ServiceView({ source, serviceId, now }: { source: ServicesSource
 
       {hasRole(company?.role, 'viewer') && (
         <nav aria-label={t('moreLabel')} className="svc-sections">
-          {/* Routes of features/deploys (K3, K5) and heartbeat (X5); paths are hardcoded: app/public does not export them.
-              All three need viewer (their feature.ts), so the role check is the same as the route guard. Order of the screen map: K3, K5, X5. */}
+          {/* Routes of features/deploys (K3) and heartbeat (X5); paths are hardcoded: app/public does not export them. Both need viewer
+              (their feature.ts), so the role check is the same as the route guard. Deploys (K5) are a tab below (README S3). */}
           <Link to="/services/$serviceId/metrics" params={{ serviceId: service.id }} className="svc-section-link">{t('linkMetrics')}</Link>
-          <Link to="/services/$serviceId/deploys" params={{ serviceId: service.id }} className="svc-section-link">{t('linkDeploys')}</Link>
           <Link to="/services/$serviceId/heartbeat" params={{ serviceId: service.id }} className="svc-section-link">{t('linkHeartbeat')}</Link>
         </nav>
       )}
@@ -90,8 +94,9 @@ export function ServiceView({ source, serviceId, now }: { source: ServicesSource
         items={[
           { id: 'endpoints', label: t('tabEndpoints'), panel: <EndpointsTab source={source} serviceId={service.id} envId={envId} mayAdd={mayChange} /> },
           { id: 'deps', label: t('tabDeps'), panel: <DepsTab source={source} service={service} /> },
-          { id: 'ssl', label: t('tabSsl'), panel: <SslTab source={source} serviceId={service.id} envId={envId} now={clock} mayChange={mayChange} /> },
-          { id: 'history', label: t('tabHistory'), panel: <HistoryTab source={source} serviceId={service.id} envId={envId} /> },
+          { id: 'ssl', label: t('tabSsl'), panel: <SslTab source={source} serviceId={service.id} envId={envId} mayChange={mayChange} /> },
+          { id: 'deploys', label: t('tabDeploys'), panel: <DeploysList source={deploys} serviceId={service.id} name={service.name} /> },
+          { id: 'history', label: t('tabHistory'), panel: <HistoryTab source={source} serviceId={service.id} envId={envId} now={clock} /> },
         ]}
       />
 
@@ -110,7 +115,8 @@ export function ServiceView({ source, serviceId, now }: { source: ServicesSource
 
 export default function ServicePage() {
   const source = useServicesSource();
+  const deploys = useServiceOpsSource();
   const params: unknown = useParams({ strict: false });
   const serviceId = typeof params === 'object' && params !== null && 'serviceId' in params && typeof params.serviceId === 'string' ? params.serviceId : undefined;
-  return source === null || serviceId === undefined ? null : <ServiceView source={source} serviceId={serviceId} />;
+  return source === null || deploys === null || serviceId === undefined ? null : <ServiceView source={source} deploys={deploys} serviceId={serviceId} />;
 }

@@ -25,7 +25,8 @@ const OP = {
   overlap: Symbol.for('overlap'),
 };
 
-const plain = (value: unknown): unknown => (value instanceof Date ? value.getTime() : value);
+// A column a seeded row does not carry is NULL, as in the database: `{ archivedAt: null }` matches a row without it (T-296).
+const plain = (value: unknown): unknown => (value instanceof Date ? value.getTime() : value === undefined ? null : value);
 const same = (a: unknown, b: unknown): boolean => plain(a) === plain(b);
 
 function less(a: unknown, b: unknown): boolean {

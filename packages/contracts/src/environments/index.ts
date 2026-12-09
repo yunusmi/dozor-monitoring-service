@@ -9,6 +9,18 @@ export const Environment = z.object({
   copied_from: Uuid.nullable(),
   created_at: Timestamp,
 });
+/**
+ * S1 (T-350): what lives in a live environment, counted by the server when the list is read. `services`: services with an entry for
+ * the environment (also one switched off there); `checks`: checks of those services that run in it (their own list names it or is
+ * null); `open_incidents`: incidents of the environment that are not resolved (grouped ones too).
+ */
+export const EnvironmentSummary = z.object({
+  services: z.int().min(0),
+  checks: z.int().min(0),
+  open_incidents: z.int().min(0),
+});
+/** A row of `GET /environments`: the environment and its summary. */
+export const EnvironmentListItem = Environment.extend({ summary: EnvironmentSummary });
 export const CreateEnvironmentRequest = z.strictObject({ name: Name, key: EnvKey, oncall_enabled: z.boolean().optional() });
 
 /** Host pattern with the `{service}` substitution (BUSINESS_LOGIC 2), e.g. `{service}.padelapp.club`. */
@@ -37,7 +49,7 @@ export const CopyPreviewItem = z.object({
 export const CopyPreview = z.object({ items: list(CopyPreviewItem, 1000) });
 
 /** Environments */
-export const environmentsList = defineEndpoint({ ...NONE, id: 'environments.list', action: 'view', method: 'GET', path: '/api/v1/environments', auth: USER, response: list(Environment, LIMITS.environments), summary: 'Environments' });
+export const environmentsList = defineEndpoint({ ...NONE, id: 'environments.list', action: 'view', method: 'GET', path: '/api/v1/environments', auth: USER, response: list(EnvironmentListItem, LIMITS.environments), summary: 'Environments' });
 
 /** Create an environment */
 export const environmentsCreate = defineEndpoint({ ...NONE, id: 'environments.create', action: 'environments.create', minRole: 'admin', method: 'POST', path: '/api/v1/environments', auth: USER, body: CreateEnvironmentRequest, response: Environment, summary: 'Create an environment' });

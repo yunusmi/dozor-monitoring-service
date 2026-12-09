@@ -58,6 +58,8 @@ const answer: Answer = (sql, values) => {
     const o = { id: '0190a1b2-c3d4-7e5f-8a9b-0000000000e1', schedule_id: SCHEDULE, kind: 'manual', user_id: AFTER, starts_at: new Date(HANDOFF), ends_at: new Date(HANDOFF + 3_600_000), created_by: null, created_at: new Date(DECISION - 3_600_000) };
     return o.starts_at.getTime() <= when && when < o.ends_at.getTime() ? [o] : [];
   }
+  // the members among the ids asked (load.ts membersAmong: BEFORE and AFTER are members), else the admins of the environment (loadAdmins)
+  if (sql.includes('FROM memberships') && sql.includes('user_id = ANY')) return [BEFORE, AFTER, ADMIN].filter((id) => asked(values[1]).includes(id)).map((user_id) => ({ user_id }));
   if (sql.includes('FROM memberships')) return [{ user_id: ADMIN }];
   if (sql.includes('FROM users u')) return [BEFORE, AFTER].filter((id) => asked(values[1]).includes(id)).map((id) => ({ id, timezone: 'UTC' }));
   if (sql.includes('FROM user_contacts')) {

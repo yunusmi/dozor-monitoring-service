@@ -141,3 +141,15 @@ Each item: task it came from, where, what. Strike through when done.
 - `fake.ts:47` returns complete: true while giving only the window's overrides, but the Q-40 check looks 120 days ahead (demo only).
 - No test for placeholderData across an hour change or a schedule switch while the ahead read loads; `openPair` 'ok' unused (r1.test.tsx:231).
 - "120 дней" hard-coded in vacationsAheadFailed; the non-blocking warning uses role="alert" and the error style (Rotation.tsx:144).
+
+## T-350 (K4 certificate, S1 summary) round 1
+- `environments-summary.ts:26` open_incidents counts through incidents_env_idx (org_id, env_id) and checks every incident ever for status <> 'resolved'; cost grows with history (GET /environments is used by S1, agents, iOS). A partial index on unresolved incidents needs a migration.
+- `features/services/source.ts:64-71,154,188` still reads a row-level `cert {issuer, expires_at}` that no endpoint serves; K4 now comes from result points.
+- Issuer shown as the stored DN ("CN=R11, O=Let's Encrypt, C=US"), not the mockup's "Let's Encrypt R11".
+- SAN always null: the worker (checks/result.ts) and the agent (results/map.ts) do not store alt_names.
+
+## T-335 (notifier departed members) round 1
+- `notifier/core/load.ts:188-189` schedule problems are collected over all company schedules, so one broken unrelated schedule adds notifier.schedule_problems to every fan-out, with no schedule id; log once per schedule with its id (escalation does).
+- `load.ts:176` notifier overrides query has no MAX_OVERRIDES cap/order (escalation and /me/shift cap); schedules query unbounded (pre-existing).
+- First notifier.integration.ts departed test uses the real clock with a weekly handoff (negligible flake).
+- `checks.integration.ts:639` asserts `p.cert?.issuer ?? null`, which also passes when the cert key is missing; assert toBeNull. `CertInfo.tsx:177` comment says "newer result" but the deciding result can be older. A blank SAN entry discards the whole reading (fail-closed by design). (T-350 round 2)

@@ -9843,7 +9843,7 @@
         "apps/worker/src/integration/incidents.integration.ts",
         "apps/worker/src/incidents/pure.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "an opening that waited for an archive's company lock opens nothing in the archived environment",
         "integration test with a side transaction",
@@ -11606,16 +11606,28 @@
       ],
       "owns": [
         "apps/worker/src/notifier/core/audience.ts",
-        "apps/worker/src/notifier/core/audience.test.ts"
+        "apps/worker/src/notifier/core/audience.test.ts",
+        "apps/worker/src/notifier/core/load.ts",
+        "apps/worker/src/notifier/core/load.test.ts",
+        "apps/worker/src/notifier/core/fanout.ts",
+        "apps/worker/src/notifier/core/fanout.test.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts",
+        "apps/worker/src/notifier/oncall/planner.ts",
+        "apps/worker/src/notifier/oncall/planner.test.ts",
+        "apps/worker/src/notifier/core/fanout.decision.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "one definition of on shift across notifier, escalation and /me/shift",
         "a test with a departed member and a cover person",
-        "data correctness: nobody covering misses only_on_shift pages"
+        "data correctness: nobody covering misses only_on_shift pages",
+        "found during T-335: loadSchedules (notifier/core/load.ts) turns layer members who left into vacations exactly like escalation (reuse escalation/schedules.ts toCoreSchedule), so schedule targets resolve to the cover and incident pages reach them (fanout resolveTargets) as well as only_on_shift and person notices",
+        "a step whose direct users all left falls back as escalation does (resolver.ts admin fallback) or the gap is reported with a test pinning current behaviour"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "check-diff 8 files in owns, worker typecheck/lint, worker unit 86 files/1056, worker integration notifier+escalation+round-invalid 39/39 on fresh slot t335x"
+      ],
+      "review": "round 1 APPROVED (opus reviewer, 47b62426)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -12127,7 +12139,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/environments/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "SSL check rows (or results) carry cert {issuer, valid_to, days_left, san, tls} from the newest stored result, scoped",
         "GET /environments carries summary counts in one bounded query",
@@ -12136,9 +12148,9 @@
         "unit and integration tests"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 certOf can return a reading the contract rejects (valid_to before 1970, blank SAN) -> 500 for the whole results page; minors open-incident count index, web contract comment, mixed dates on the card, services row-level cert leftover, summary tests",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T18:32:07.724Z"
     },

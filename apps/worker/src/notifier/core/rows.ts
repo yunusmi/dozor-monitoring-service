@@ -90,9 +90,11 @@ export async function databaseNow(query: Query): Promise<number> {
  * Exactly the poll predicate of T-014: pending AND (next_retry_at IS NULL OR next_retry_at <= now OR created_at > now + skew OR
  * last_attempt_at > now + skew). The last two find rows written by a clock that was ahead (a clock step back): decideSend restarts
  * their wait once and the relay stores its end. $1 = now of the database, $2 = now + skew, $3 = batch.
+ * Rows of kind `realtime` (T-287) are never this relay's: the realtime relay claims them on its own (notifier/realtime/relay.ts), so a
+ * burst of panel events can never fill the batch of pages, and a page is never published as a realtime event.
  */
 export const POLL_SQL = `SELECT ${ROW_COLUMNS} FROM outbox
-  WHERE status = 'pending'
+  WHERE status = 'pending' AND kind <> 'realtime'
     AND (next_retry_at IS NULL OR next_retry_at <= $1 OR created_at > $2 OR last_attempt_at > $2)
   ORDER BY coalesce(next_retry_at, due_at, created_at), id
   LIMIT $3

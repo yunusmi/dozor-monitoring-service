@@ -159,3 +159,4 @@ Each item: task it came from, where, what. Strike through when done.
 - `integration/incidents.integration.ts` openWhileHeld: `written` is awaited after held.done, so a write rejection during polling may surface as an unhandled rejection first.
 - `insertIncident` (agent offline sweep) does not re-check the place under the lock (same race kind).
 - `apps/worker/src/escalation/README.md:52` and `incidents/notifications.ts` Notified.stamp comment still say the engine writers are unstamped until T-279.
+- Load flake seen again: web onboarding.test.tsx "each step puts the focus on its heading" failed in the T-350 full web run (2124/2125), passes alone 36/36.

@@ -12141,7 +12141,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/environments/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "SSL check rows (or results) carry cert {issuer, valid_to, days_left, san, tls} from the newest stored result, scoped",
         "GET /environments carries summary counts in one bounded query",
@@ -12149,8 +12149,10 @@
         "the web K4 card and S1 summary read them",
         "unit and integration tests"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 certOf can return a reading the contract rejects (valid_to before 1970, blank SAN) -> 500 for the whole results page; minors open-incident count index, web contract comment, mixed dates on the card, services row-level cert leftover, summary tests",
+      "evidence": [
+        "after main merge: check-diff 29 files in owns, contracts 314, api typecheck/lint, api unit 72 files/1071, api integration checks+services+overview 74/74 on dozor_t350a,b, web lint/typecheck, web full 2124/2125 (the 1 failure is the known onboarding focus load flake, passes alone 36/36); gate GREEN (implementer, round 1)"
+      ],
+      "review": "round 2 APPROVED (opus reviewer, 49868555); round 1 I1 contract-refused cert -> 500 fixed",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

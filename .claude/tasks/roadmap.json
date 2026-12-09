@@ -12004,7 +12004,7 @@
       "owns": [
         "apps/web/src/features/status/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "P1 matches the mockup: editor and live preview side by side from the local draft",
         "draft vs published per the API (any missing API field is reported, not invented)",
@@ -12016,7 +12016,7 @@
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 preview shows a state computed from other services after a publish or an external change (feed not tied to the base it was read for); minors verify-answer challenge not name-checked, maintenance as a button not a link, formatting, tag colour deviation; GAP no server draft (owner question)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T14:55:18.732Z"
     },

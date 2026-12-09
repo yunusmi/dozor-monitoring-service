@@ -42,6 +42,9 @@ const DOT: Readonly<Record<RowState, { status: DotStatus; label: MessageKey }>> 
   none: { status: 'unknown', label: 'dotNone' },
 };
 
+/** How long the SSL readings of G1 count as fresh (a certificate changes over days, an SSL check runs every few hours). */
+export const SSL_READINGS_STALE_MS = 5 * 60_000;
+
 const retryRead = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
 
 function everyText(t: T, e: EveryText): string {
@@ -90,6 +93,9 @@ export function AllChecksView({ source, now }: { source: AllChecksSource; now?: 
     queryFn: ({ signal }) => loadSslReadings(source, sslIds, envId ?? '', signal),
     enabled: envId !== null && sslIds.length > 0,
     retry: retryRead,
+    // up to MAX_SSL_READINGS requests per load: kept for a while and not repeated on focus, well under the caller limit of the API
+    staleTime: SSL_READINGS_STALE_MS,
+    refetchOnWindowFocus: false,
   });
   const rows = useMemo(() => sortRows(toRows(query.data?.items ?? [], clock, readings.data?.byId)), [query.data, clock, readings.data]);
   const readingSsl = readings.isPending && sslIds.length > 0;

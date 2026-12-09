@@ -221,30 +221,35 @@ export interface TestOutcome {
   readonly error: string | null;
 }
 
-/** The newest raw result of a check (`GET /checks/{id}/results?limit=1`, newest first). */
+/** One raw result of a check (`GET /checks/{id}/results`, newest first). */
 export interface RawResult {
   readonly time: string;
+  /** Where it ran from (`fra`, `agent:<id>`): one point per location and round. */
+  readonly location: string;
   readonly outcome: 'ok' | 'fail' | 'no_data';
   readonly error: string | null;
 }
 
 /**
- * The first point of a page of raw results, or null when the window holds none. An answer off the contract, or a page of aggregates
- * (asked for raw points, so it is not what was asked), is an error: it must never read as "nothing wrong".
+ * The points of a page of raw results, newest first; empty when the window holds none. An answer off the contract, or a page of
+ * aggregates (asked for raw points, so it is not what was asked), is an error: it must never read as "nothing wrong".
  */
-export function parseLatestResult(raw: unknown): RawResult | null {
+export function parseRawResults(raw: unknown): RawResult[] {
   const parsed = CLIENT_RESULTS.safeParse(raw);
   if (!parsed.success || parsed.data.step !== null) throw new TypeError('checks: the results do not match the contract');
-  const first: unknown = parsed.data.points[0];
-  if (first === undefined) return null;
-  if (!isPlainObject(first)) throw new TypeError('checks: a raw result was expected');
-  const time = first['time'];
-  const outcome = first['outcome'];
-  const error = first['error'];
-  if (typeof time !== 'string' || Number.isNaN(Date.parse(time)) || typeof outcome !== 'string') throw new TypeError('checks: a raw result was expected');
-  // an outcome of a newer server says nothing this client understands: no reading, never "ok"
-  const known = outcome === 'ok' || outcome === 'fail' ? outcome : 'no_data';
-  return { time, outcome: known, error: typeof error === 'string' ? error : null };
+  return parsed.data.points.map((point: unknown) => {
+    if (!isPlainObject(point)) throw new TypeError('checks: a raw result was expected');
+    const time = point['time'];
+    const location = point['location'];
+    const outcome = point['outcome'];
+    const error = point['error'];
+    if (typeof time !== 'string' || Number.isNaN(Date.parse(time)) || typeof location !== 'string' || typeof outcome !== 'string') {
+      throw new TypeError('checks: a raw result was expected');
+    }
+    // an outcome of a newer server says nothing this client understands: no reading, never "ok"
+    const known = outcome === 'ok' || outcome === 'fail' ? outcome : 'no_data';
+    return { time, location, outcome: known, error: typeof error === 'string' ? error : null };
+  });
 }
 
 export function parseTestOutcome(raw: unknown): TestOutcome {

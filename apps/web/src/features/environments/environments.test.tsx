@@ -941,7 +941,7 @@ describe('Q-65: archive, 409 reasons, restore', () => {
     fireEvent.click(button);
     await waitFor(() => { expect(screen.queryByRole('list', { name: 'Архивные окружения' })).toBeNull(); });
     expect(source.calls.restores).toEqual([SAMPLE_ARCHIVED[0]?.id]);
-    expect(screen.queryByText(/Срок восстановления истёк/)).toBeNull();
+    expect(screen.queryByText(/Этого окружения больше нет/)).toBeNull();
     expect(listArchived).toHaveBeenCalledTimes(1);
     release();
   });
@@ -1067,7 +1067,7 @@ describe('Q-65: archive, 409 reasons, restore', () => {
     expect(app.fake.loads).toBeGreaterThan(before);
   });
 
-  it('restore that meets a taken name says so and keeps the row; an expired one says the window is over', async () => {
+  it('restore that meets a taken name says so and keeps the row; a 404 says the environment is gone', async () => {
     const taken = createFakeEnvironmentsSource([...SAMPLE_ENVIRONMENTS, { ...SAMPLE_ENVIRONMENTS[2] as never as typeof DEV, id: '00000000-0000-4000-8000-000000000999', name: 'Sandbox', key: 'sandbox-2' }], {}, SAMPLE_ARCHIVED);
     await openWith(taken);
     fireEvent.click(await screen.findByRole('button', { name: 'Восстановить окружение sandbox' }));
@@ -1078,7 +1078,7 @@ describe('Q-65: archive, 409 reasons, restore', () => {
     const expired = createFakeEnvironmentsSource(SAMPLE_ENVIRONMENTS, { fail: (c) => (c === 'restore' ? new ApiError({ code: 'not_found', status: 404, message: 'x' }) : null) }, SAMPLE_ARCHIVED);
     await openWith(expired);
     fireEvent.click(await screen.findByRole('button', { name: 'Восстановить окружение sandbox' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Срок восстановления истёк');
+    expect((await screen.findByRole('alert')).textContent).toContain('Этого окружения больше нет');
   });
 
   it('the archive is loading, then fails with a retry; those who may not manage never ask for it', async () => {

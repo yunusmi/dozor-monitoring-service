@@ -6,8 +6,9 @@ import { Tag } from '@dozor/ui/tag';
 import { LockSimple } from '@phosphor-icons/react/dist/ssr/LockSimple';
 import { isAbort, isApiError, queryKey, useFormat, useSession } from '../../app/public';
 import type { LatestResultSource } from './allSource';
-import { barPercent, certView, isProblem, type CertLevel, type CertView, type Thresholds } from './cert';
+import { barPercent, certView, isProblem, type CertLevel, type CertProblem, type CertView, type ResultReading, type Thresholds } from './cert';
 import { messages } from './messages';
+import type { MessageKey } from './model';
 import type { CertReading } from '../services/source';
 
 type T = ReturnType<typeof messages.useT>;
@@ -23,6 +24,32 @@ const dateOf = (f: Format, iso: string): string => f.date(iso, { day: 'numeric',
 /** The days left as the mockup writes them ("75 дней"), or "expired". */
 export const daysText = (t: T, daysLeft: number): string => (daysLeft < 0 ? t('certExpired') : t('certDays', { count: daysLeft }));
 
+/** The words of each certificate problem the SSL checker reports (cert.ts CERT_PROBLEMS). */
+const PROBLEM_KEY: Readonly<Record<CertProblem, MessageKey>> = {
+  expired: 'certProblemExpired',
+  not_yet_valid: 'certProblemNotYetValid',
+  dates_unreadable: 'certProblemDatesUnreadable',
+  chain_too_long: 'certProblemChainTooLong',
+  self_signed: 'certProblemSelfSigned',
+  untrusted: 'certProblemUntrusted',
+  host_mismatch: 'certProblemHostMismatch',
+  tls_version_old: 'certProblemTlsOld',
+};
+
+/** How a result stands in words: a certificate problem by its own text, a failure that is not about the certificate with its text as data. */
+export function resultText(t: T, reading: ResultReading): string {
+  if (reading.problem !== null) {
+    const words = t(PROBLEM_KEY[reading.problem]);
+    return reading.detail === null ? words : t('certProblemWithCode', { problem: words, code: reading.detail });
+  }
+  switch (reading.level) {
+    case 'ok': return t('certOk');
+    case 'warning': return t('certWarning');
+    case 'critical': return t('certCritical');
+    default: return reading.detail === null ? t('certFailedPlain') : t('certFailed', { error: reading.detail });
+  }
+}
+
 /** The quiet line of K4 under the host: issuer and expiry date from a reading, or how the newest result stands. */
 export function certTexts(t: T, f: Format, view: CertView): { readonly days: string | null; readonly meta: string; readonly tone: CertTone } {
   switch (view.source) {
@@ -32,15 +59,8 @@ export function certTexts(t: T, f: Format, view: CertView): { readonly days: str
         meta: [view.issuer, t('certUntil', { date: dateOf(f, view.expiresAt) })].filter((x): x is string => x !== null && x !== '').join(' · '),
         tone: TONE[view.level],
       };
-    case 'result': {
-      const meta =
-        view.level === 'ok' ? t('certOk')
-        : view.level === 'warning' ? t('certWarning')
-        : view.level === 'critical' ? t('certCritical')
-        : view.error !== null && view.error !== '' ? t('certFailed', { error: view.error })
-        : t('certFailedPlain');
-      return { days: null, meta, tone: TONE[view.level] };
-    }
+    case 'result':
+      return { days: null, meta: resultText(t, view), tone: TONE[view.level] };
     default:
       return { days: null, meta: t('certNoReading'), tone: 'quiet' };
   }
@@ -61,7 +81,10 @@ export interface CertPanelProps {
   readonly thresholds: Thresholds | null;
   /** The clock (tests inject it). */
   readonly nowMs: number;
-  /** A certificate reading, when the API serves one (assumed `cert`, not served today: a GAP); without it only the newest result speaks. */
+  /**
+   * T-350: a certificate reading (issuer, expiry) once the API serves one. No production caller today (the API sends no `cert`, a GAP);
+   * without it only the results speak.
+   */
   readonly cert?: CertReading | null;
 }
 

@@ -1,7 +1,7 @@
 import { createHttpServicesSource, readCert, readStats, type CertReading, type CheckStats } from '../services/source';
 import { isApiError, type useApi } from '../../app/public';
-import type { LatestResult } from './cert';
-import { parseLatestResult, parseStoredChecks, type StoredCheck } from './contract';
+import { decisiveResult, type LatestResult } from './cert';
+import { parseRawResults, parseStoredChecks, type StoredCheck } from './contract';
 
 /**
  * G1 "All checks". The contract (packages/contracts checks) has no endpoint that lists every check of the company, so the list is
@@ -31,7 +31,7 @@ export interface ListedCheck extends StoredCheck {
   readonly cert: CertReading | null;
 }
 
-/** K4: the newest raw result of one check in one environment (null: none in the window). Shared by G1 and the check form. */
+/** K4: the decisive recent result of one check in one environment (cert.ts `decisiveResult`; null: none says anything). Shared by G1 and the check form. */
 export interface LatestResultSource {
   latest(checkId: string, envId: string, signal: AbortSignal): Promise<LatestResult | null>;
 }
@@ -139,20 +139,26 @@ export async function loadSslReadings(source: LatestResultSource, checkIds: read
 }
 
 /**
- * How far back the newest result is looked for: an SSL check runs at least once a day (interval at most 86 400 s), so a week holds
- * several of its rounds; the raw read takes one row per environment from an index, the window costs nothing.
+ * How far back results are looked for: an SSL check runs at least once a day (interval at most 86 400 s), so a week holds several of
+ * its rounds; the raw read takes the rows from an index, the window costs nothing.
  */
 export const LATEST_WINDOW_MS = 7 * 86_400_000;
+/**
+ * How many recent points are read: enough that a run of `no_data` (an agent offline) does not hide what a location last saw (an SSL
+ * check every 6 h from one location makes 28 points a week; from 3 locations every hour, 50 points are the last ~16 h). Older than
+ * that, or than the window, the location says nothing.
+ */
+export const RECENT_POINTS = 50;
 
-/** `GET /checks/{id}/results?env=&limit=1&from=`: raw points, newest first (contract `checks.results`). */
+/** `GET /checks/{id}/results?env=&limit=&from=`: raw points, newest first (contract `checks.results`), reduced to the decisive one. */
 export function createHttpLatestResultSource(api: ReturnType<typeof useApi>, now: () => number = Date.now): LatestResultSource {
   return {
     latest: (checkId, envId, signal) =>
       api.request({
         path: `/checks/${encodeURIComponent(checkId)}/results`,
-        query: { env: envId, limit: 1, from: new Date(now() - LATEST_WINDOW_MS).toISOString() },
+        query: { env: envId, limit: RECENT_POINTS, from: new Date(now() - LATEST_WINDOW_MS).toISOString() },
         signal,
-        parse: parseLatestResult,
+        parse: (raw) => decisiveResult(parseRawResults(raw)),
       }),
   };
 }

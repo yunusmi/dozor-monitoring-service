@@ -88,7 +88,7 @@ export const messages = defineMessages('environments', {
     restored: 'Окружение «{name}» восстановлено',
     restoreFailedTitle: 'Не удалось восстановить',
     restoreTakenText: 'Такое название или ключ теперь у другого окружения. Переименуйте его и повторите.',
-    restoreGoneText: 'Срок восстановления истёк, или окружения уже нет.',
+    restoreGoneText: 'Этого окружения больше нет. Список обновлён.',
     restoreExpiredText: 'Прошло больше 30 дней с архивации, или окружение уже не в архиве. Список обновлён.',
 
     copyTitle: 'Копия окружения',
@@ -221,7 +221,7 @@ export const messages = defineMessages('environments', {
     restored: 'Environment "{name}" restored',
     restoreFailedTitle: 'Could not restore',
     restoreTakenText: 'This name or key now belongs to another environment. Rename that one and try again.',
-    restoreGoneText: 'The restore window is over, or the environment is gone.',
+    restoreGoneText: 'This environment is gone. The list is refreshed.',
     restoreExpiredText: 'More than 30 days have passed since it was archived, or it is no longer archived. The list is refreshed.',
 
     copyTitle: 'Copy an environment',

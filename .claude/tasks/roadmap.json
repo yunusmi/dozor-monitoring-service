@@ -8530,7 +8530,7 @@
     {
       "id": "T-238",
       "title": "Archived environments, rest (split from T-177): pipeline companyEnvIdsOf and app/access.ts, orgs/data.ts companyEnvIds (member PATCH and invite cannot name only an archived environment), checks and deploys access, the worker scheduler does not schedule and the engine does not open incidents in an archived environment, janitor wired into worker.ts",
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "agent": "backend",
       "deps": [
         "T-177",
@@ -8564,7 +8564,11 @@
         "apps/worker/src/agents/sweep.test.ts",
         "apps/worker/src/checks/runner.integration.ts",
         "apps/worker/src/integration/scheduler.integration.ts",
-        "apps/worker/src/worker.stop.test.ts"
+        "apps/worker/src/worker.stop.test.ts",
+        "apps/worker/src/janitor/scopes.ts",
+        "apps/worker/src/janitor/scopes.test.ts",
+        "apps/api/src/modules/oncall/store.ts",
+        "apps/api/src/modules/oncall/oncall.integration.ts"
       ],
       "acceptance": [
         "every listed reader ignores archived environments with a test each",
@@ -8575,7 +8579,8 @@
         "from the T-177 review: a member PATCH or invite create naming an archived environment answers 400 validation_failed on body.env_scope instead of the interim 409"
       ],
       "claimedBy": "backend",
-      "claimedAt": "2026-12-09T20:49:30.662Z"
+      "claimedAt": "2026-12-09T20:49:30.662Z",
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 agents 23503 mapping never matches (no savepoint); I2 scope janitor stop waits for a whole run (breaks the 25 s producer budget); I3 no test fails without the pipeline live filter; m4 oncall store reads archived environments"
     },
     {
       "id": "T-239",

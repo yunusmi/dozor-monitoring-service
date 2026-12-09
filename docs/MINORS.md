@@ -216,3 +216,9 @@ Each item: task it came from, where, what. Strike through when done.
 - `migrations.integration.ts:534-541` reads the worker source at collection time through the package's node_modules junction; a missing junction fails the whole file, not one block (call it lazily).
 - Plan tests run with enable_seqscan off on an empty table: they prove the index can be used, not that it is chosen at production row counts.
 - `apps/worker/src/notifier/realtime/README.md:76-80,146` and `0003-92-outbox-realtime.cjs:14` still describe the narrowing as a follow-up.
+
+## T-244 round 1
+- `onboarding/NotifyStep.tsx:60` a channel row shows only the detail (no type, no shared/own bot marker as channelDetail on the settings page).
+- `onboarding/AgentStep.tsx` DiscoveredCard vs mockup: raw kind enum instead of "PostgreSQL" with icon and "добавить"; the consent line is hidden once discovery exists; the list is read once after connect (an early empty answer never refreshes). For T-252's wiring.
+- `onboarding/ServicesStep.tsx:253` one role=status per saved row (2N announcements).
+- `onboarding.test.tsx:708` title says "Открыть Dozor" and "Позже" leave the wizard but only the first is clicked.

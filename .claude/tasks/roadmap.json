@@ -8766,14 +8766,14 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "O3 shows the http status and time",
         "discovery card fed by the API when an endpoint exists (backend task first)",
         "step 4 of 4 built"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 probes 4 at a time vs API limits 1 per caller/company (429, rows fail); I2 step 4 test send drops alerting's shared-bot and rejected branches",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
@@ -12299,6 +12299,33 @@
         "owner decision recorded under Q-06",
         "the chosen behaviour implemented for both the API look and the worker sweep",
         "integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-354",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Notify queue declared before the relay can publish (found during the T-277 checks): on a vhost without dozor.notify.deliver the broker sets its publisher (connected) before the delivery consumer declares the queue, so the relay's first publishes are unroutable and dropped and those notifications go out one claim lease (60 s) late; also makes notifier-wiring.integration.ts fail on a fresh slot",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/worker/src/amqp/**",
+        "apps/worker/src/notifier/core/topology.ts",
+        "apps/worker/src/integration/notifier-wiring.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the notifier topology is declared before connected becomes true (topology hook in Broker#connectOnce or assertTopology)",
+        "the realtime relay checked for the same race",
+        "regression test: delete the queue in the slot, start the worker, delivery well under 60 s",
+        "notifier-wiring passes on a fresh slot"
       ],
       "evidence": [],
       "review": null,

@@ -12034,7 +12034,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/environments/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "K4: SSL checks show issuer, expiry and days left per the mockup from existing API data",
         "S1: rename, archive and restore an environment with confirmation and the API's errors",
@@ -12072,6 +12072,42 @@
         "a reversible migration adds the indexes",
         "EXPLAIN of the T-342 history statements uses them on a slot with data",
         "catalog and migration tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-350",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API for K4 and S1 (found during T-348): certificate fields (issuer, valid_to, days_left, SAN, TLS version) on SSL check rows or results from the stored result details, and the environment summary (services, checks, open incidents) on GET /environments; web shows them",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-348",
+        "T-345"
+      ],
+      "owns": [
+        "packages/contracts/src/checks/**",
+        "packages/contracts/src/environments/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/modules/checks/**",
+        "apps/api/src/modules/services/environments.controller.ts",
+        "apps/api/src/modules/services/environments*.ts",
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/environments/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "SSL check rows (or results) carry cert {issuer, valid_to, days_left, san, tls} from the newest stored result, scoped",
+        "GET /environments carries summary counts in one bounded query",
+        "contracts additive with endpoint-table rows",
+        "the web K4 card and S1 summary read them",
+        "unit and integration tests"
       ],
       "evidence": [],
       "review": null,

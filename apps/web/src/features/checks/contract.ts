@@ -1,6 +1,18 @@
 // The only file of this feature that imports @dozor/contracts (checks, services, agents, secrets, common). Everything else imports from here.
-import { toClient, list, CLOUD_REGIONS, CHECK_KINDS } from '@dozor/contracts/common';
-import { Check, CreateCheckRequest, TestCheckRequest, TestCheckResponse, SENSITIVE_HEADERS, DNS_TYPES, KAFKA_SASL, HTTP_CHECK_METHODS, MIN_INTERVAL_S, MAX_INTERVAL_S } from '@dozor/contracts/checks';
+import { toClient, list, isPlainObject, CLOUD_REGIONS, CHECK_KINDS } from '@dozor/contracts/common';
+import {
+  Check,
+  CreateCheckRequest,
+  UpdateCheckRequest,
+  TestCheckRequest,
+  TestCheckResponse,
+  SENSITIVE_HEADERS,
+  DNS_TYPES,
+  KAFKA_SASL,
+  HTTP_CHECK_METHODS,
+  MIN_INTERVAL_S,
+  MAX_INTERVAL_S,
+} from '@dozor/contracts/checks';
 import { Agent } from '@dozor/contracts/agents';
 import { Secret, SECRET_TYPES } from '@dozor/contracts/secrets';
 import { Service } from '@dozor/contracts/services';
@@ -11,6 +23,7 @@ const CLIENT_SERVICE = toClient(Service);
 const CLIENT_AGENTS = toClient(list(Agent, 1000));
 const CLIENT_SECRETS = toClient(list(Secret, 1000));
 const CLIENT_CHECK = toClient(Check);
+const CLIENT_CHECK_LIST = toClient(list(Check, 1000));
 const CLIENT_TEST = toClient(TestCheckResponse);
 
 export type CheckKind = (typeof CHECK_KINDS)[number];
@@ -33,6 +46,77 @@ export function createBodyIsValid(body: unknown): boolean {
 
 export function testBodyIsValid(body: unknown): boolean {
   return TestCheckRequest.safeParse(body).success;
+}
+
+/** Body of `PATCH /checks/{id}`: `kind` is required and never changes, an omitted field stays as it is, `config` replaces the whole config. */
+export function updateBodyIsValid(body: unknown): boolean {
+  return UpdateCheckRequest.safeParse(body).success;
+}
+
+/** A saved check as the form and the list read it. `kind` is a string: a kind of a newer server is kept and shown, never guessed. */
+export interface StoredCheck {
+  readonly id: string;
+  readonly serviceId: string;
+  readonly kind: string;
+  /** The config as the contract reads it (secrets only as `{secret: name}`); the heartbeat token, when sent, is never written back. */
+  readonly config: Readonly<Record<string, unknown>>;
+  readonly severity: string;
+  /** null for a heartbeat (it runs by cron) and for a kind this client does not know. */
+  readonly intervalS: number | null;
+  readonly timeoutMs: number | null;
+  /** `fra`, `hel`, `msk` or `agent:<id>`; empty for a heartbeat. */
+  readonly runFrom: readonly string[];
+  /** null: every environment of the service. */
+  readonly envIds: readonly string[] | null;
+  readonly minLocations: number | null;
+}
+
+const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const whole = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : null);
+const strings = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x): x is string => typeof x === 'string') ? v : null);
+
+/** One row read by the open schema of the contract; null when it lacks what every check has. */
+function readStored(row: unknown): StoredCheck | null {
+  if (!isPlainObject(row)) return null;
+  const id = str(row['id']);
+  const serviceId = str(row['service_id']);
+  const kind = str(row['kind']);
+  const config = row['config'];
+  if (id === null || serviceId === null || kind === null || !isPlainObject(config)) return null;
+  const envIds = row['env_ids'] === null || row['env_ids'] === undefined ? null : strings(row['env_ids']);
+  // a list of environments that cannot be read must not turn into "every environment"
+  if (envIds === null && row['env_ids'] !== null && row['env_ids'] !== undefined) return null;
+  return {
+    id,
+    serviceId,
+    kind,
+    config,
+    severity: str(row['severity']) ?? 'critical',
+    intervalS: whole(row['interval_s']),
+    timeoutMs: whole(row['timeout_ms']),
+    runFrom: strings(row['run_from']) ?? [],
+    envIds,
+    minLocations: whole(row['min_locations']),
+  };
+}
+
+/** `GET /checks/{id}` and the answer of `PATCH /checks/{id}`: a check the contract cannot read is an error, never a blank form. */
+export function parseStoredCheck(raw: unknown): StoredCheck {
+  const parsed = CLIENT_CHECK.safeParse(raw);
+  const check = parsed.success ? readStored(parsed.data) : null;
+  if (check === null) throw new TypeError('checks: the check does not match the contract');
+  return check;
+}
+
+/** `GET /services/{id}/checks`: a row that does not match is an error (a half list would hide a check). */
+export function parseStoredChecks(raw: unknown): StoredCheck[] {
+  const parsed = CLIENT_CHECK_LIST.safeParse(raw);
+  if (!parsed.success) throw new TypeError('checks: the list of checks does not match the contract');
+  return parsed.data.map((row) => {
+    const check = readStored(row);
+    if (check === null) throw new TypeError('checks: a check of the list does not match the contract');
+    return check;
+  });
 }
 
 /** The first problem of a body: the path of the field (`config.port`) or null when it is fine. */

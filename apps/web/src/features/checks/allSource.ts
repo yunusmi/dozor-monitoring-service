@@ -1,0 +1,111 @@
+import { createHttpServicesSource, readCert, readStats, type CertReading, type CheckStats } from '../services/source';
+import { isApiError, type useApi } from '../../app/public';
+import { parseStoredChecks, type StoredCheck } from './contract';
+
+/**
+ * G1 "All checks". The contract (packages/contracts checks) has no endpoint that lists every check of the company, so the list is
+ * COMPOSED from what exists: `GET /services?env=` (all pages, the services source), then `GET /services/{id}/checks?env=` per service.
+ * Limits, one place to change:
+ *  - at most MAX_SERVICES services are read (the first by name); the screen says so when there are more, never silently;
+ *  - at most CONCURRENCY requests at a time;
+ *  - a service deleted between the two reads (404) has no checks to show and is skipped; any other failure fails the whole list
+ *    (a half list would hide checks), and the screen offers a retry.
+ * The rows may carry `stats` and an SSL row `cert` (assumptions 3 and 4 of features/services/source.ts); a row without them is "no data".
+ */
+export const MAX_SERVICES = 200;
+export const CONCURRENCY = 6;
+
+export interface ServiceRef {
+  readonly id: string;
+  readonly name: string;
+  /** The address of the service in the environment of the list, or null. */
+  readonly baseUrl: string | null;
+  /** Every environment the service lives in (the rights rule of Q-51 needs all of them). */
+  readonly envIds: readonly string[];
+}
+
+export interface ListedCheck extends StoredCheck {
+  readonly stats: CheckStats | null;
+  readonly cert: CertReading | null;
+}
+
+export interface AllChecksSource {
+  /** The services that live in the environment. */
+  services(envId: string, signal: AbortSignal): Promise<readonly ServiceRef[]>;
+  /** The checks of one service in the environment. */
+  checks(serviceId: string, envId: string, signal: AbortSignal): Promise<readonly ListedCheck[]>;
+}
+
+export interface AllChecksItem {
+  readonly service: ServiceRef;
+  readonly check: ListedCheck;
+}
+
+export interface AllChecks {
+  readonly items: readonly AllChecksItem[];
+  /** More services than MAX_SERVICES: only the first were read. */
+  readonly truncated: boolean;
+}
+
+/** A check that runs only in other environments does not belong to this list (fails closed: the server should not send it at all). */
+export const runsIn = (check: Pick<StoredCheck, 'envIds'>, envId: string): boolean => check.envIds === null || check.envIds.includes(envId);
+
+/** Every check of the services of one environment, within the limits above. */
+export async function loadAllChecks(source: AllChecksSource, envId: string, signal: AbortSignal, max = MAX_SERVICES): Promise<AllChecks> {
+  const services = [...(await source.services(envId, signal))].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const read = services.slice(0, max);
+  const results: (readonly ListedCheck[])[] = new Array<readonly ListedCheck[]>(read.length).fill([]);
+  let next = 0;
+  // after the first failure no new request is started: the list has failed anyway
+  let failed = false;
+  const worker = async (): Promise<void> => {
+    while (!failed && next < read.length) {
+      const index = next;
+      next += 1;
+      const service = read[index];
+      if (service === undefined) return;
+      try {
+        results[index] = await source.checks(service.id, envId, signal);
+      } catch (error) {
+        // deleted between the two reads: nothing to show for it
+        if (isApiError(error, 'not_found')) results[index] = [];
+        else {
+          failed = true;
+          throw error;
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, read.length) }, () => worker()));
+  const items = read.flatMap((service, i) => (results[i] ?? []).filter((check) => runsIn(check, envId)).map((check) => ({ service, check })));
+  return { items, truncated: services.length > read.length };
+}
+
+function isRecord(v: unknown): v is Readonly<Record<string, unknown>> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** The checks of a service with their `stats` and `cert`; a row that does not match the contract fails the list. */
+export function parseListedChecks(raw: unknown): ListedCheck[] {
+  const checks = parseStoredChecks(raw);
+  const rows: unknown[] = Array.isArray(raw) ? raw : [];
+  return checks.map((check, i) => {
+    const row = rows[i];
+    return { ...check, stats: readStats(isRecord(row) ? row['stats'] : undefined), cert: readCert(isRecord(row) ? row['cert'] : undefined) };
+  });
+}
+
+export function createHttpAllChecksSource(api: ReturnType<typeof useApi>): AllChecksSource {
+  const services = createHttpServicesSource(api);
+  return {
+    async services(envId, signal) {
+      const rows = await services.list(envId, signal);
+      // a service without an entry for the environment does not live there (fails closed)
+      return rows.flatMap((r) => {
+        const entry = r.envs.find((e) => e.env_id === envId);
+        return entry === undefined ? [] : [{ id: r.id, name: r.name, baseUrl: entry.base_url, envIds: r.envs.map((e) => e.env_id) }];
+      });
+    },
+    checks: (serviceId, envId, signal) => api.request({ path: `/services/${encodeURIComponent(serviceId)}/checks`, query: { env: envId }, signal, parse: parseListedChecks }),
+  };
+}

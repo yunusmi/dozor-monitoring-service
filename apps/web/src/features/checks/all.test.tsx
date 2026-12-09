@@ -1,0 +1,180 @@
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ApiError } from '../../app/public';
+import { takeUnexpectedErrors } from '../../app/test/helpers';
+import { renderProbe, type RoleOptions } from '../search/probe.test-utils';
+import { loadAllChecks, parseListedChecks, runsIn, type ListedCheck } from './allSource';
+import { backPath } from './CheckFormPage';
+import { AllChecksView } from './ChecksPage';
+import { createFakeAllChecksSource, sampleListedChecks, SAMPLE_SERVICES, type FakeListOptions } from './fakeList';
+import { countByFilter, everyOf, fromOf, shownFilters, sortRows, stateOf, targetOf, toRows } from './listModel';
+
+const OWNER: RoleOptions = { role: 'owner', unrestrictedScope: true };
+const NOW = new Date(Date.UTC(2026, 11, 4, 12));
+const PROD = '00000000-0000-4000-8000-0000000000b1';
+const STAGING = '00000000-0000-4000-8000-0000000000b2';
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
+afterEach(() => {
+  cleanup();
+  expect(takeUnexpectedErrors()).toEqual([]);
+});
+
+async function mount(options: FakeListOptions = {}, role: RoleOptions = OWNER) {
+  const fake = createFakeAllChecksSource({ checks: sampleListedChecks(NOW), ...options });
+  const app = await renderProbe(<AllChecksView source={fake} now={NOW} />, role);
+  return { fake, app };
+}
+
+const table = () => screen.findByRole('table');
+const rowOf = (text: string) => {
+  const row = screen.getByText(text).closest('tr');
+  if (row === null) throw new Error(`no row for ${text}`);
+  return row;
+};
+
+describe('G1 "All checks"', () => {
+  it('lists every check of every service with the columns of the mockup', async () => {
+    await mount();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Проверки' })).toBeTruthy();
+    const list = await table();
+    expect(within(list).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Проверка', 'Тип', 'Интервал', 'Откуда', 'Действия']);
+    // the order of the chips: HTTP, SSL, databases, servers; inside by service
+    const names = within(list).getAllByRole('link').filter((l) => l.className.includes('chk-all-service')).map((l) => l.textContent);
+    expect(names).toEqual(['auth', 'gateway', 'auth', 'postgresql', 'main']);
+    const auth = rowOf('https://auth.padelapp.club/api');
+    expect(within(auth).getByText('HTTP')).toBeTruthy();
+    expect(within(auth).getByText('30 с')).toBeTruthy();
+    expect(within(auth).getByText('3 региона')).toBeTruthy();
+    expect(within(auth).getByRole('img', { name: 'Работает' })).toBeTruthy();
+    const ssl = rowOf('auth.padelapp.club:443 · истекает через 9 дней');
+    expect(within(ssl).getByText('6 ч')).toBeTruthy();
+    expect(within(ssl).getByText('облако')).toBeTruthy();
+    expect(within(ssl).getByRole('img', { name: 'Предупреждение' })).toBeTruthy();
+    expect(within(rowOf('https://gateway.padelapp.club/push-api/health')).getByRole('img', { name: 'Сбой' })).toBeTruthy();
+    const pg = rowOf('rc1a-pg.mdb.yandexcloud.net:6432/padel');
+    expect(within(pg).getByText('Postgres')).toBeTruthy();
+    expect(within(pg).getByText('агент')).toBeTruthy();
+    const node = rowOf('http://10.0.0.5:9100');
+    expect(within(node).getByText('Сервер')).toBeTruthy();
+    expect(within(node).getByText('1 мин')).toBeTruthy();
+    // no runs known: a dim ring, never healthy
+    expect(within(node).getByRole('img', { name: 'Нет данных' })).toBeTruthy();
+  });
+
+  it('filters by kind with counted chips; a chip without checks is not shown', async () => {
+    await mount();
+    await table();
+    const chips = screen.getByRole('group', { name: 'Тип проверки' });
+    expect(within(chips).getAllByRole('button').map((b) => b.textContent)).toEqual(['Все · 5', 'HTTP · 2', 'SSL · 1', 'Базы и очереди · 1', 'Серверы · 1']);
+    const sslChip = within(chips).getByRole('button', { name: 'SSL · 1' });
+    fireEvent.click(sslChip);
+    expect(sslChip.getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => { expect(screen.queryByText('https://auth.padelapp.club/api')).toBeNull(); });
+    expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(2);
+    fireEvent.click(within(chips).getByRole('button', { name: 'Все · 5' }));
+    expect(await screen.findByText('https://auth.padelapp.club/api')).toBeTruthy();
+  });
+
+  it('an engineer gets an edit link per check into K1 (back to G1); a viewer gets none', async () => {
+    await mount();
+    await table();
+    const link = screen.getByRole('link', { name: 'Изменить проверку: auth, https://auth.padelapp.club/api' });
+    const href = link.getAttribute('href') ?? '';
+    const first = sampleListedChecks(NOW)[SAMPLE_SERVICES[0]!.id]![0]!;
+    expect(href).toBe(`/services/${SAMPLE_SERVICES[0]!.id}/checks/${first.id}/edit?from=all`);
+    expect(backPath(SAMPLE_SERVICES[0]!.id, href.slice(href.indexOf('?')))).toBe('/settings/checks');
+    cleanup();
+    await mount({}, { role: 'viewer', unrestrictedScope: true });
+    await table();
+    expect(screen.queryByRole('link', { name: /Изменить проверку/ })).toBeNull();
+    expect(screen.getByText('Изменять проверки могут инженеры и выше.')).toBeTruthy();
+  });
+
+  it('no checks at all: the empty state with the way to the services', async () => {
+    await mount({ services: [], checks: {} });
+    expect(await screen.findByRole('heading', { name: 'Проверок пока нет' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'К сервисам' }).getAttribute('href')).toBe('/services');
+  });
+
+  it('reads the environment chosen in the switch', async () => {
+    const { fake } = await mount();
+    await table();
+    expect(fake.calls.services).toEqual([PROD]);
+    fireEvent.click(screen.getByRole('radio', { name: 'staging' }));
+    await waitFor(() => { expect(fake.calls.services).toContain(STAGING); });
+    expect(fake.calls.checks.every((c) => c.envId === PROD || c.envId === STAGING)).toBe(true);
+  });
+
+  it('a failure of one service fails the list with a retry; a service deleted meanwhile (404) is skipped', async () => {
+    let fails = 2;
+    await mount({ fail: (c, id) => (c === 'checks' && id === SAMPLE_SERVICES[0]!.id && fails-- > 0 ? new ApiError({ code: 'unknown_code', status: 500, message: 'x' }) : null) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Повторить' }, { timeout: 5000 }));
+    expect(await table()).toBeTruthy();
+    cleanup();
+    await mount({ fail: (c, id) => (c === 'checks' && id === SAMPLE_SERVICES[0]!.id ? new ApiError({ code: 'not_found', status: 404, message: 'gone' }) : null) });
+    await table();
+    expect(screen.queryByText('https://auth.padelapp.club/api')).toBeNull();
+    expect(screen.getByText('https://gateway.padelapp.club/push-api/health')).toBeTruthy();
+  });
+
+  it('English', async () => {
+    await mount({}, { ...OWNER, locale: 'en' });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Checks' })).toBeTruthy();
+    expect(await screen.findAllByText('3 regions')).toHaveLength(2);
+  });
+});
+
+describe('G1 data', () => {
+  const check = (extra: Partial<ListedCheck>): ListedCheck => ({ ...sampleListedChecks(NOW)[SAMPLE_SERVICES[0]!.id]![0]!, ...extra });
+
+  it('reads at most the limit of services, says it is truncated, and drops checks of other environments', async () => {
+    const fake = createFakeAllChecksSource({ checks: { ...sampleListedChecks(NOW), [SAMPLE_SERVICES[0]!.id]: [check({ envIds: [STAGING] })] } });
+    const all = await loadAllChecks(fake, PROD, new AbortController().signal, 2);
+    expect(all.truncated).toBe(true);
+    // by name: auth, gateway
+    expect(fake.calls.checks.map((c) => c.serviceId)).toEqual([SAMPLE_SERVICES[0]!.id, SAMPLE_SERVICES[1]!.id]);
+    expect(all.items.map((i) => i.service.name)).toEqual(['gateway']);
+    expect(runsIn({ envIds: null }, PROD)).toBe(true);
+  });
+
+  it('targets, intervals and locations in the words of the mockup', () => {
+    expect(targetOf('http', { path: '/health' }, 'https://x.example/')).toBe('https://x.example/health');
+    expect(targetOf('kafka', { brokers: ['a:1', 'b:2', 'c:3'] }, null)).toBe('a:1 +2');
+    expect(targetOf('heartbeat', { cron: '0 3 * * *', tz: 'UTC' }, null)).toBe('0 3 * * * · UTC');
+    expect(targetOf('smtp', {}, null)).toBe('');
+    expect(everyOf('http', 45)).toEqual({ kind: 'seconds', count: 45 });
+    expect(everyOf('heartbeat', null)).toEqual({ kind: 'cron' });
+    expect(everyOf('http', null)).toEqual({ kind: 'none' });
+    expect(fromOf('http', ['fra', 'agent:x'])).toEqual({ kind: 'mixed' });
+    expect(fromOf('http', ['agent:x', 'agent:y'])).toEqual({ kind: 'agents', count: 2 });
+    expect(fromOf('http', [])).toEqual({ kind: 'none' });
+  });
+
+  it('state: the last run decides, an SSL certificate too; an unreadable date is no data', () => {
+    const service = SAMPLE_SERVICES[0]!;
+    expect(stateOf({ service, check: check({ stats: { p95Ms: null, recent: ['down', 'up'] } }) }, NOW.getTime()).state).toBe('up');
+    expect(stateOf({ service, check: check({ stats: { p95Ms: null, recent: [] } }) }, NOW.getTime()).state).toBe('none');
+    const ssl = check({ kind: 'ssl', config: { host: 'h', port: 443, warn_days: 14, crit_days: 3 }, stats: null, cert: { issuer: null, expiresAt: new Date(NOW.getTime() + 86_400_000).toISOString() } });
+    expect(stateOf({ service, check: ssl }, NOW.getTime())).toEqual({ state: 'down', sslDaysLeft: 1 });
+    expect(stateOf({ service, check: { ...ssl, cert: { issuer: null, expiresAt: 'nope' } } }, NOW.getTime()).state).toBe('none');
+  });
+
+  it('counts, chips and order; an unknown kind goes to "other" and last', () => {
+    const items = [{ service: SAMPLE_SERVICES[0]!, check: check({ id: 'z', kind: 'smtp' }) }, { service: SAMPLE_SERVICES[0]!, check: check({ id: 'a' }) }];
+    const rows = sortRows(toRows(items, NOW.getTime()));
+    expect(rows.map((r) => r.kind)).toEqual(['http', 'smtp']);
+    const counts = countByFilter(rows);
+    expect(counts).toMatchObject({ all: 2, http: 1, other: 1, ssl: 0 });
+    expect(shownFilters(counts, 'ssl')).toEqual(['all', 'http', 'ssl', 'other']);
+  });
+
+  it('a list row off the contract fails the list; stats and cert are read', () => {
+    expect(() => parseListedChecks([{ id: 'x' }])).toThrow(TypeError);
+    const raw = [{ id: '00000000-0000-4000-8000-000000000001', service_id: '00000000-0000-4000-8000-000000000002', kind: 'tcp', config: { host: 'h', port: 1 }, interval_s: 30, timeout_ms: 5000, severity: 'critical', run_from: ['fra'], env_ids: null, flap_n: 2, flap_m: 3, min_locations: 1, created_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-01T10:00:00Z', stats: { p95_ms: 5, recent: ['up'] } }];
+    expect(parseListedChecks(raw)[0]).toMatchObject({ kind: 'tcp', stats: { recent: ['up'] }, cert: null });
+  });
+});

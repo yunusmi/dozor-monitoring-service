@@ -23,6 +23,8 @@ import {
   type CreateBody,
   type SecretType,
   type ServiceInfo,
+  type StoredCheck,
+  updateBodyIsValid,
 } from './contract';
 import type { messages } from './messages';
 
@@ -61,6 +63,11 @@ export interface Draft {
   /** `fra`, `hel`, `msk` or `agent:<id>`. */
   readonly runFrom: readonly string[];
   readonly envIds: readonly string[];
+  /**
+   * The JSON value a saved HTTP check compares with, when it is a number or a boolean: the field shows it as text, and as long as the text
+   * is unchanged the saved value goes back with its type (`5` stays `5`, never `"5"`).
+   */
+  readonly equalsTyped?: number | boolean;
 }
 
 // ---- the fields of the kinds ----
@@ -426,7 +433,8 @@ function buildHttp(draft: Draft, errors: Record<string, Problem>): Config {
   if (on(v, 'jsonOn')) {
     if (trim(v, 'jsonPath') === '') errors['jsonPath'] = problem('required');
     else expect['json_path'] = trim(v, 'jsonPath');
-    if (v['jsonEquals'] !== undefined && v['jsonEquals'] !== '') expect['equals'] = v['jsonEquals'];
+    const equals = v['jsonEquals'];
+    if (equals !== undefined && equals !== '') expect['equals'] = draft.equalsTyped !== undefined && String(draft.equalsTyped) === equals ? draft.equalsTyped : equals;
   }
   if (on(v, 'timeOn')) {
     const raw = trim(v, 'maxMs');
@@ -547,3 +555,115 @@ export function signature(draft: Draft, envId: string, from: string, service: Se
 }
 
 export const newHeader = (id: string): HeaderRow => ({ id, name: '', mode: 'secret', value: '', secret: '', prefix: '' });
+
+// ---- a saved check (K1 in edit mode) ----
+
+const isObj = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const asText = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
+const secretName = (v: unknown): string => (isObj(v) && typeof v['secret'] === 'string' ? v['secret'] : '');
+
+function statusText(v: unknown): string {
+  if (typeof v === 'number' || typeof v === 'string') return String(v);
+  if (Array.isArray(v) && v.every((x) => typeof x === 'number')) return v.join(', ');
+  return '';
+}
+
+function httpValues(config: Readonly<Record<string, unknown>>, values: Record<string, string>): { headers: HeaderRow[]; equalsTyped?: number | boolean } {
+  values['method'] = asText(config['method']);
+  values['path'] = asText(config['path']);
+  const expect = isObj(config['expect']) ? config['expect'] : {};
+  values['status'] = statusText(expect['status']);
+  let equalsTyped: number | boolean | undefined;
+  if (typeof expect['json_path'] === 'string') {
+    values['jsonOn'] = '1';
+    values['jsonPath'] = expect['json_path'];
+    const equals = expect['equals'];
+    if (typeof equals === 'string') values['jsonEquals'] = equals;
+    else if (typeof equals === 'number' || typeof equals === 'boolean') {
+      values['jsonEquals'] = String(equals);
+      equalsTyped = equals;
+    }
+  }
+  if (typeof expect['max_ms'] === 'number') {
+    values['timeOn'] = '1';
+    values['maxMs'] = String(expect['max_ms']);
+  }
+  const rows: unknown[] = Array.isArray(config['headers']) ? config['headers'] : [];
+  const headers = rows.flatMap((h, i): HeaderRow[] => {
+    if (!isObj(h) || typeof h['k'] !== 'string') return [];
+    // ids of saved rows never meet the ids of new rows (`h1`, `h2` of the form)
+    const id = `s${String(i)}`;
+    if (typeof h['secret'] === 'string') return [{ id, name: h['k'], mode: 'secret', value: '', secret: h['secret'], prefix: typeof h['prefix'] === 'string' ? h['prefix'] : '' }];
+    return [{ id, name: h['k'], mode: 'literal', value: asText(h['v']), secret: '', prefix: '' }];
+  });
+  return equalsTyped === undefined ? { headers } : { headers, equalsTyped };
+}
+
+/** The value of one field of a kind as the form holds it (text, `'1'` for on); a field the saved config does not have is empty. */
+function fieldValue(def: FieldDef, raw: unknown): string {
+  if (raw === undefined || raw === null) return def.type === 'bool' || def.type === 'select' ? (def.def ?? '') : '';
+  if (def.type === 'bool') return raw === true ? '1' : '';
+  if (def.type === 'secret') return secretName(raw);
+  if (Array.isArray(raw)) return raw.map(asText).join(', ');
+  return asText(raw);
+}
+
+/**
+ * A saved check as a draft of the form: the inverse of `build`. The kind is passed checked (a kind this client does not know has no form).
+ * `env_ids: null` (every environment) shows as all the enabled environments of the service; a saved list is kept as it is, also an
+ * environment the form does not show (switched off), so saving never drops it silently.
+ */
+export function draftFromCheck(check: StoredCheck, kind: CheckKind, service: ServiceInfo | null, ctx: Pick<BuildContext, 'timezone'>): Draft {
+  const config = check.config;
+  const values: Record<string, string> = { ...initialValues(kind, ctx), severity: check.severity };
+  if (check.intervalS !== null) values['interval'] = String(check.intervalS);
+  if (check.timeoutMs !== null) values['timeout'] = String(check.timeoutMs);
+  let headers: HeaderRow[] = [];
+  let equalsTyped: number | boolean | undefined;
+  if (kind === 'http') ({ headers, equalsTyped } = httpValues(config, values));
+  else {
+    for (const def of SPECS[kind].fields) {
+      if (def.virtual !== true) values[def.id] = fieldValue(def, config[def.id]);
+    }
+    if (kind === 'node') {
+      for (const id of ['disk', 'mem', 'cpu'] as const) {
+        const pair = config[id];
+        if (!Array.isArray(pair)) continue;
+        values[`${id}_w`] = asText(pair[0]);
+        values[`${id}_c`] = pair[1] === null ? '' : asText(pair[1]);
+      }
+    }
+  }
+  const envIds = check.envIds === null ? (service?.envs ?? []).filter((e) => e.enabled).map((e) => e.envId) : [...check.envIds];
+  const draft: Draft = { kind, values, headers, runFrom: kind === 'heartbeat' ? [] : [...check.runFrom], envIds };
+  return equalsTyped === undefined ? draft : { ...draft, equalsTyped };
+}
+
+/**
+ * The body of `PATCH /checks/{id}` from a valid create body. `min_locations` has no field on the screen: it stays as saved, unless fewer
+ * locations are chosen now than it asks for (it could never be met), then it is the number of chosen locations. The flapping window
+ * (`flap_n`, `flap_m`) is not on the screen either and is never sent. Null when the contract would refuse the body.
+ */
+export function updateBody(body: CreateBody, stored: StoredCheck): Readonly<Record<string, unknown>> | null {
+  const out: Record<string, unknown> = { ...body };
+  delete out['min_locations'];
+  const runFrom = body['run_from'];
+  if (body.kind !== 'heartbeat' && Array.isArray(runFrom) && stored.minLocations !== null && stored.minLocations > runFrom.length) out['min_locations'] = runFrom.length;
+  return updateBodyIsValid(out) ? out : null;
+}
+
+/**
+ * What a test run can prove about a draft: everything except the severity and the interval. A saved check whose probe is unchanged may be
+ * saved without a new test run (only how loud and how often changed); any other edit needs a passed test, as a new check does.
+ */
+export function probeSignature(draft: Draft): string {
+  const probe: Record<string, string> = { ...draft.values };
+  delete probe['severity'];
+  delete probe['interval'];
+  return JSON.stringify([draft.kind, probe, draft.headers, draft.runFrom, draft.envIds, draft.equalsTyped ?? null]);
+}
+
+/** Everything the person can change in a draft (to tell "nothing changed" from an edit). */
+export function draftSignature(draft: Draft): string {
+  return JSON.stringify([probeSignature(draft), draft.values['severity'] ?? '', draft.values['interval'] ?? '']);
+}

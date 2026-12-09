@@ -18,7 +18,9 @@ import { assertMayChange, assertSees, changedService, envIdsOf, listScope, servi
 import { servicesUpdateDep } from './descriptors.ts';
 import { checkAddress } from './addresses.ts';
 import { COUNT_SCAN_LIMIT } from '../checks/unverified.ts';
-import { addSslChecksFor, enforceReachLimits } from './ssl-auto.ts';
+import { loadChecksOf } from '../checks/store.ts';
+import { enforceReach, hostsByCheck } from './reach.ts';
+import { addSslChecksFor } from './ssl-auto.ts';
 import {
   checkEnvIdsOf,
   companyEnvIds,
@@ -185,9 +187,10 @@ export class ServicesController {
     const row = updated.envs.find((env) => env.envId === envId);
     if (row === undefined) throw new FoundationError('a service environment written in this transaction is missing');
     // A new https address: the SSL checks it needs (ssl-auto.ts), in this transaction, each audited as checks.sslAuto.
-    // The HTTP checks that now reach this address and the new SSL checks are judged by the limits of unconfirmed domains (Q-06); a
-    // refusal fails the whole change with the error of the checks module.
-    await enforceReachLimits(tenant, updated, envId, existing, envIds, this.scanLimit);
+    // The HTTP checks that now reach an unconfirmed host they did not reach before and the new SSL checks are judged by the limits of
+    // unconfirmed domains (Q-06, reach.ts); a refusal fails the whole change with the error of the checks module.
+    const own = await loadChecksOf(tenant, [stored.id]);
+    await enforceReach(tenant, { candidates: own, hostsBefore: hostsByCheck(own, new Map([[stored.id, stored]]), envIds), companyEnvIds: envIds, scan: this.scanLimit });
     await addSslChecksFor(ctx, tenant, updated, envIds, this.scanLimit);
     await ctx.audit.record({
       action: 'services.setEnv',

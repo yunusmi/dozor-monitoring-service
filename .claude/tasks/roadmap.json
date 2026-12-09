@@ -7782,7 +7782,7 @@
         "apps/api/src/modules/services/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a services change that moves checks onto unconfirmed hosts is refused (or the checks are paused, per Q-06) with the same errors as checks",
         "deleting a confirmed domain re-judges",
@@ -7790,7 +7790,9 @@
         "integration tests",
         "SSL checks created by services (T-200 ssl-auto.ts) are judged by the same unverified-domain limits and company lock; preferably the checks module exports one createSslChecks(...) used by both and MAX_CHECKS_PER_SERVICE moves out of checks.controller.ts (T-200 review m5)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus; I1 recorded as owner question + T-353); api lint/typecheck/unit green (agent 1082); orchestrator: api integration services/domains/checks 106/106 on fresh dozor_t213x,y; check-diff OK 12 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -9815,7 +9817,7 @@
         "apps/worker/README.md",
         "apps/worker/src/worker.stop.test.ts"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a verified domain whose proof disappeared for a grace period is released",
         "the new owner can verify",
@@ -9824,7 +9826,7 @@
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 file rows of a lost host never released (every non-response is unreachable); I2 page claims with no confirmed row (API revoke/delete) never released",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-09T22:16:07.130Z"
     },
@@ -12261,6 +12263,34 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-09T22:35:03.175Z"
+    },
+    {
+      "id": "T-353",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Checks on a domain whose confirmation was revoked (found during the T-213 review): a proof-gone look (and the T-277 sweep) revokes a confirmed domain but its fast cloud checks keep running, and the revoked domain is then deleted without judgement; waits for the owner's answer under Q-06 (pause, keep running, or keep the confirmation)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-213",
+        "T-277"
+      ],
+      "owns": [
+        "apps/api/src/modules/domains/**",
+        "apps/worker/src/domains/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "owner decision recorded under Q-06",
+        "the chosen behaviour implemented for both the API look and the worker sweep",
+        "integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

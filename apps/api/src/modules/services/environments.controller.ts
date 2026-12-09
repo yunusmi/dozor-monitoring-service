@@ -9,12 +9,15 @@ import { ApiError, Ctx, FoundationError, KEYRING, LOGGER, type Logger, Reply, ty
 import { changedService, tenantOf } from './access.ts';
 import { copyChecks, copySecretValues, copySources, planCopy, planError, plannedRows, previewOf } from './copy.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
+import { loadChecksOf } from '../checks/store.ts';
+import { COUNT_SCAN_LIMIT } from '../checks/unverified.ts';
+import { enforceReach, hostsByCheck } from './reach.ts';
 import { restorableUntil } from '@dozor/core/environments';
 import { loadHolders, markArchived, restorableIds, restoreArchived, resolveIncidents } from './archive.ts';
 import { environmentsArchived, environmentsDelete, environmentsRestore, environmentsUpdate } from './descriptors.ts';
 import { checkNewEnvironment, checkRename, deletionRefusal } from './environment-rules.ts';
 import { readSummaries } from './environments-summary.ts';
-import { checkEnvIdsOf, companyEnvIds, loadEnvironment, loadEnvironments, serialiseCompany, type StoredEnvironment, type Tenant } from './store.ts';
+import { checkEnvIdsOf, companyEnvIds, loadEnvironment, loadEnvironments, loadServices, serialiseCompany, serviceIdsIn, type StoredEnvironment, type Tenant } from './store.ts';
 import { environmentAudit, environmentView } from './view.ts';
 
 const envNotFound = (): ApiError => new ApiError('not_found', 'no such environment');
@@ -32,6 +35,7 @@ export class EnvironmentsController {
     @Inject(KEYRING) private readonly keyring: Keyring,
     @Inject(LOGGER) private readonly logger: Logger,
     @Inject(REALTIME) private readonly realtime: Realtime,
+    @Inject(COUNT_SCAN_LIMIT) private readonly scanLimit: number,
   ) {}
 
   /** The live environments, each with its summary (S1, T-350): one statement counts them all, in the transaction of the list. */
@@ -122,6 +126,9 @@ export class EnvironmentsController {
     }
 
     const oncallEnabled = ctx.body.copy.oncall ? source.oncallEnabled : false;
+    // What the checks of the copied services reach before the copy: the limits of unconfirmed domains judge what is new (reach.ts).
+    const checksBefore = await loadChecksOf(tenant, sources.map((s) => s.service.id));
+    const reachBefore = hostsByCheck(checksBefore, new Map(sources.map((s) => [s.service.id, s.service])), existing.map((env) => env.id));
     const row = await models.Environment.create({ orgId, name: ctx.body.name, key: ctx.body.key, oncallEnabled, copiedFrom: source.id }, { transaction });
     const companyEnvIds = [...existing.map((env) => env.id), row.id];
     const checkEnvIds = await checkEnvIdsOf(tenant, sources.map((s) => s.service.id));
@@ -139,6 +146,10 @@ export class EnvironmentsController {
       await models.ServiceEnv.create({ orgId, serviceId: planned.serviceId, envId: row.id, baseUrl: planned.baseUrl, addressVia: planned.addressVia, enabled: planned.enabled }, { transaction });
     }
     const checks = await copyChecks(tenant, sources, source.id, row.id, ctx.body.copy.checks);
+    // A rewritten address that is switched on moves the checks that run in the new environment onto its host (Q-06): judged as a
+    // saved check is; a refusal fails the whole copy with the error of the checks module.
+    const checksAfter = await loadChecksOf(tenant, sources.map((s) => s.service.id));
+    await enforceReach(tenant, { candidates: checksAfter, hostsBefore: reachBefore, companyEnvIds, scan: this.scanLimit });
     const secrets = ctx.body.copy.secrets ? await copySecretValues(tenant, this.keyring, this.logger, source.id, row.id) : 0;
     const created = await reloadEnvironment(tenant, row.id);
     await ctx.audit.record({
@@ -200,7 +211,13 @@ export class EnvironmentsController {
     // The window is judged by the database (T-296); the row is held since loadEnvironment, so the write below agrees with this check.
     if (!(await restorableIds(tenant)).has(env.id.toLowerCase())) throw new ApiError('invalid_state', 'the environment was archived more than 30 days ago');
     if ((await loadEnvironments(tenant)).length >= LIMITS.environments) throw tooMany();
+    const liveBefore = await companyEnvIds(tenant);
     if (!(await restoreArchived(tenant, env.id))) throw new FoundationError('an environment found restorable in this transaction was not restored');
+    // The checks that run in it again reach the addresses of its services again (Q-06): judged as a saved check is, a refusal fails
+    // the restore with the error of the checks module.
+    const affected = await loadChecksOf(tenant, await serviceIdsIn(tenant, [env.id]));
+    const services = new Map((await loadServices(tenant, [...new Set(affected.map((check) => check.serviceId))])).map((service) => [service.id, service]));
+    await enforceReach(tenant, { candidates: affected, hostsBefore: hostsByCheck(affected, services, liveBefore), companyEnvIds: await companyEnvIds(tenant), scan: this.scanLimit });
     const after = await reloadEnvironment(tenant, env.id);
     await ctx.audit.record({ objectType: 'environment', objectId: env.id, envId: env.id, before: { ...environmentAudit(env), archived: true }, after: environmentAudit(after) });
     this.realtime.accessChanged(ctx, orgId, null);

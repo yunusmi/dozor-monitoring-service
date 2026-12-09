@@ -9951,7 +9951,7 @@
         "apps/api/src/modules/auth/sessions.ts",
         "apps/api/src/modules/auth/security.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the loser ends the session through the connection the request already holds (no second acquire while one is held)",
         "the 2-racer 30 s stall traced with pg_locks/pg_stat_activity and explained",

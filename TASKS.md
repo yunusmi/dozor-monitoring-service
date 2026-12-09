@@ -254,6 +254,7 @@
 | T-342 | Service history and overview API (coverage map package 4, S3/K6 and A1): contracts and routes GET /services/{id}/history and GET /overview per API.md and the mockups | backend | T-201 | 🟡 IN_PROGRESS |  |  |
 | T-343 | Web S3/K6 service history tab and A1 overview on the real API with X8 Dozor degradation banners (coverage map package 4) | frontend | T-342, T-337 | ⬜ TODO |  |  |
 | T-344 | Web menu per the spec and X7 empty states (coverage map package 4): Environments, Settings and All checks entries, extra items removed; empty states for incidents, agents, channels, search | frontend | T-337, T-338, T-341, T-343 | ⬜ TODO |  |  |
+| T-345 | Channels API gaps of the G3 mockup (found during T-341): delivery counters per channel for 24 h (queued, expired, errors), DELETE /channels/{id}, test alert to every channel; web G3 turns them on | backend | T-339, T-342, T-341 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

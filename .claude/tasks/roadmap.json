@@ -11894,6 +11894,42 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-345",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Channels API gaps of the G3 mockup (found during T-341): delivery counters per channel for 24 h (queued, expired, errors), DELETE /channels/{id}, test alert to every channel; web G3 turns them on",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-339",
+        "T-342",
+        "T-341"
+      ],
+      "owns": [
+        "packages/contracts/src/channels/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/all-endpoints.ts",
+        "apps/api/src/modules/alerting/channels.controller.ts",
+        "apps/api/src/modules/alerting/channels*.ts",
+        "apps/web/src/features/alerting/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "GET counters per channel over 24 h from the outbox and deliveries (bounded query, tenant scope)",
+        "DELETE /channels/{id} admin only, audited, refuses or detaches a channel still used by routing or policies per DATA_MODEL",
+        "POST test to every channel of the company with a per-call cap",
+        "contracts additive with endpoint-table rows",
+        "web G3 shows counters, the delete button and the header test button",
+        "unit and integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

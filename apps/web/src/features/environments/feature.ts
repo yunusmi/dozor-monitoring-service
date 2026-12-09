@@ -11,6 +11,7 @@ export default defineFeature({
     { id: 'environments.list', path: '/settings/environments', access: { kind: 'role', minRole: 'viewer' }, title: messages.ref('title'), component: () => import('./EnvironmentsPage') },
   ],
   navigation: [
-    { id: 'environments.nav', section: 'settings', label: messages.ref('navLabel'), icon: Stack, to: '/settings/environments', order: 50 },
+    // S1 is an entry of the app menu (README: ... Статус-страницы, Окружения, Агенты, Настройки), not of the settings menu.
+    { id: 'environments.nav', section: 'product', label: messages.ref('navLabel'), icon: Stack, to: '/settings/environments', order: 55 },
   ],
 });

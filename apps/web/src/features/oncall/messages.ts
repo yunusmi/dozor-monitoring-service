@@ -6,6 +6,8 @@ export const messages = defineMessages('oncall', {
     title: 'Дежурства',
     navLabel: 'Дежурства',
     tabSchedules: 'Расписания',
+    // R1: the second tab of the mockup, R2 escalation policies (their own page, no menu entry since T-344)
+    tabPolicies: 'Политики эскалации',
     override: 'Подмена',
     scheduleLabel: 'Расписание',
     weekly: 'каждые {days} дн., {day} {time}',
@@ -114,6 +116,7 @@ export const messages = defineMessages('oncall', {
     title: 'On-call',
     navLabel: 'On-call',
     tabSchedules: 'Schedules',
+    tabPolicies: 'Escalation policies',
     override: 'Override',
     scheduleLabel: 'Schedule',
     weekly: 'every {days} d, {day} {time}',

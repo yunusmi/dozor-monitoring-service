@@ -168,3 +168,14 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-238 (archived environments, rest) round 1
 - Lock order: archive takes company -> environment -> agents FOR SHARE (services/archive.ts:83); the offline judgement takes agent FOR NO KEY UPDATE -> company; concurrent runs can end in 40P01 for one side (data stays consistent; pre-existing). The race test models the archive without the agent locks.
 - `orgs/invites.controller.ts:159-161` resend re-validates the stored scope: an invite naming an archived environment answers 400 on body.env_scope, a field the resend request does not have.
+
+## T-344 round 2
+- `features/oncall/OnCallPage.tsx:258` the policies link uses raw `dz-btn dz-btn-ghost` classes instead of Button (same as `NotificationsPage.tsx:505`); the current "Расписания" tab is a plain span with no tab roles.
+- The first T-344 r1 entry (search text names an environment and a status filter) no longer applies: search stopped using the shared text.
+- `features/states/ListEmpty.tsx:17` the `search` empty-state kind and its `emptySearch*` texts and states.test row are unused since T-344 (outside its owns): drop them. A `parent` field in the feature contract would replace the shell's SECTION_OF table.
+
+## T-277 round 1
+- `domains/probe.ts:57` 401/403/3xx/400 count as proof gone (consistent with the API revoke; a WAF challenge or a new apex->www redirect starts the streak).
+- `domains/sweep.ts:275` the probe error is logged whole while the probe header promises no error text (names and codes only, harmless).
+- `domains/decide.ts:43` the streak start (worker clock) is compared with verified_at (API clock); a worker clock ahead can keep an old streak across a re-confirmation.
+- The proof constants and probe are copied from api domains/{challenge,verifier}.ts; a change on one side must follow on the other.

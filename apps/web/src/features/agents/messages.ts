@@ -22,8 +22,9 @@ export const messages = defineMessages('agents', {
     viewerNote: 'Подключать и удалять агентов могут владелец и админ.',
     outageNote: 'Если агент пропал, это отдельный инцидент «агент недоступен», а не 12 ложных алертов по базам за ним. Проверки агента на это время помечаются как «нет данных».',
 
-    emptyTitle: 'Агентов пока нет',
-    emptyText: 'Агент работает в вашей сети и проверяет то, до чего не достать снаружи: базы, очереди, серверы. Он только отправляет данные наружу и ничего не слушает.',
+    // X7 of the mockup
+    emptyTitle: 'Агентов нет',
+    emptyText: 'Чтобы проверять внутренние Postgres, Redis и RabbitMQ, запустите агента в своей сети.',
     newAgent: 'Подключить агента',
     colAgent: 'Агент',
     colEnvs: 'Окружения',
@@ -122,8 +123,8 @@ export const messages = defineMessages('agents', {
     viewerNote: 'Only an owner or an admin can connect and remove agents.',
     outageNote: 'When an agent goes missing it is one separate incident, "agent unavailable", not 12 false alerts about the databases behind it. Its checks show "no data" meanwhile.',
 
-    emptyTitle: 'No agents yet',
-    emptyText: 'An agent runs in your network and checks what cannot be reached from outside: databases, queues, servers. It only sends data out and listens on nothing.',
+    emptyTitle: 'No agents',
+    emptyText: 'To check internal Postgres, Redis and RabbitMQ, run an agent in your network.',
     newAgent: 'Connect an agent',
     colAgent: 'Agent',
     colEnvs: 'Environments',

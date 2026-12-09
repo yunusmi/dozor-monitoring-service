@@ -133,3 +133,4 @@ Each item: task it came from, where, what. Strike through when done.
 - `fake.ts:13-18` the fake serves vacations from both window() and vacations(); core gets each twice in demo mode.
 - The vacations list under "Отпуска из календаря пропускают смену" is the implementer's reading; the mockup shows only that line.
 - GET /schedules/{id}/overrides still not read; the override list is rebuilt from timeline segments.
+- Test pollution: `notifier/push/push.integration.ts` leaves incidents with escalate_at = now()+5 min and an empty policy snapshot; a later `integration/worker.integration.ts` run on the same slot (5+ min later) sees escalation.invalid (seen in T-287 and T-340). Clear escalate_at in the push test teardown.

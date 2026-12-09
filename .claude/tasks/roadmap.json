@@ -11780,7 +11780,7 @@
         "apps/worker/src/notifier/core/consumer.ts",
         "apps/worker/src/notifier/core/consumer.test.ts"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "requested swap tells the recipient, accepted tells both, declined/cancelled/expired per core addressee rule",
         "person channels and personal rules as incident deliveries",
@@ -11796,7 +11796,7 @@
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 core/payload <-> digest/payload import cycle unsafe when digest/payload loads first (NoticeAboutSchema union of undefined); minors counted retry without sender, quiet-hours drop, delayed steps not rechecked, burn audience not exhaustive",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T16:54:20.773Z"
     },

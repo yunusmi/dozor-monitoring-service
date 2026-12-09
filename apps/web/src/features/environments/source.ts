@@ -1,13 +1,15 @@
 import type { useApi } from '../../app/public';
-import { parseEnvironment, parsePreview, type CopyPreviewRecord, type CopyRequest, type CreateRequest, type EnvironmentRecord } from './contract';
+import { parseEnvironment, parsePreview, parseSummary, type CopyPreviewRecord, type CopyRequest, type CreateRequest, type EnvironmentRecord, type SummaryRecord } from './contract';
 
 /**
  * The contract (packages/contracts/src/environments) has list, create and copy (with `dry_run`). Rename, archive, the archived list and
  * restore are SERVED by the API through its local descriptors (apps/api/src/modules/services/descriptors.ts, TODO-contracts there) and
  * read here as the controller answers them (environments.controller.ts). One place to change:
  *
- *   1. ASSUMED, not served: `GET /environments` rows may carry `summary: {services, checks, open_incidents}` (integers) for the status
- *      line of S1. The API does not send it (a GAP of T-348): a missing or malformed summary is shown as "no data", never as zero.
+ *   1. SERVED (T-350, contract `EnvironmentListItem`): every row of `GET /environments` carries `summary: {services, checks,
+ *      open_incidents}` (whole numbers) for the status line of S1: services with an entry for the environment (also switched off),
+ *      checks of those services that run in it, incidents not resolved. The archived list (`GET /environments/archived`) carries none.
+ *      A missing or malformed summary (an older server) is shown as "no data", never as zero.
  *   2. Rename: `PATCH /environments/{id}` body `{name}` -> 200 Environment. The key is not editable (it is in URLs and tokens).
  *   3. Delete = ARCHIVE (Q-65): `DELETE /environments/{id}` -> 204. Production (key `prod` or `production`, core) is not offered for it
  *      and the API answers 409 `invalid_state` (`field` key) if asked. A 409 `conflict` says an agent (`field` agents), or a member,
@@ -32,11 +34,7 @@ import { parseEnvironment, parsePreview, type CopyPreviewRecord, type CopyReques
  * A POST (create, copy) takes the Idempotency-Key of the user ACTION (useActionKey); PATCH and DELETE are idempotent by nature; the
  * preview is a read-like POST that gets a fresh key per call.
  */
-export interface EnvironmentSummary {
-  readonly services: number;
-  readonly checks: number;
-  readonly openIncidents: number;
-}
+export type EnvironmentSummary = SummaryRecord;
 
 export interface EnvironmentRow extends EnvironmentRecord {
   /** null: the server did not say. */
@@ -65,16 +63,6 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-const count = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null);
-
-function readSummary(raw: unknown): EnvironmentSummary | null {
-  if (!isRecord(raw)) return null;
-  const services = count(raw['services']);
-  const checks = count(raw['checks']);
-  const openIncidents = count(raw['open_incidents']);
-  return services === null || checks === null || openIncidents === null ? null : { services, checks, openIncidents };
-}
-
 /** An ISO time the browser can read, or null (an unreadable time promises nothing). */
 const timeOf = (v: unknown): string | null => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : null);
 
@@ -86,7 +74,7 @@ export function parseEnvironmentList(raw: unknown): EnvironmentRow[] {
     if (env === null) throw new TypeError('environments: a row does not match the contract');
     const archivedAt = isRecord(row) ? timeOf(row['archived_at']) : null;
     const restorableUntil = isRecord(row) ? timeOf(row['restorable_until']) : null;
-    return { ...env, summary: readSummary(isRecord(row) ? row['summary'] : undefined), archivedAt, ...(restorableUntil === null ? {} : { restorableUntil }) };
+    return { ...env, summary: parseSummary(isRecord(row) ? row['summary'] : undefined), archivedAt, ...(restorableUntil === null ? {} : { restorableUntil }) };
   });
 }
 

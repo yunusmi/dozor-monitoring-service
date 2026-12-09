@@ -54,10 +54,42 @@ describe('results: the cursor', () => {
   });
 });
 
+describe('results: the certificate of SSL points (K4, T-350)', () => {
+  const base = { time: new Date('2026-12-05T09:00:00.000Z'), env_id: ENV, location: 'fra', outcome: 'ok', latency_ms: 40, status: null, error: null };
+  const leaf = { issuer: 'CN=R11', valid_to: '2026-12-15T10:00:00.000Z' };
+  const stub = (rows: Record<string, unknown>[]) => {
+    const sql: string[] = [];
+    const tenant = { orgId: ENV, query: (text: string) => { sql.push(text); return Promise.resolve(rows); } } as unknown as Tenant;
+    return { tenant, sql };
+  };
+  const input = { checkId: ENV, envIds: [ENV], from: undefined, to: undefined, now: NOW, step: undefined, cursor: undefined, limit: 50 };
+
+  it('an SSL check: each raw point carries its certificate, days left counted on `now`; only the parts of the payload are selected', async () => {
+    const { tenant, sql } = stub([
+      { ...base, p_kind: 'ssl', p_chain: 'array', p_leaf: leaf, p_tls: 'TLSv1.3' },
+      { ...base, time: new Date('2026-12-05T08:00:00.000Z'), outcome: 'fail', error: 'ECONNREFUSED', p_kind: 'ssl', p_chain: null, p_leaf: null, p_tls: null },
+    ]);
+    const page = await readResults(tenant, { ...input, ssl: true });
+    expect(page.points.map((p) => ('cert' in p ? p.cert : 'absent'))).toEqual([
+      { issuer: 'CN=R11', valid_to: '2026-12-15T10:00:00.000Z', days_left: 10, san: null, tls: 'TLSv1.3' },
+      null,
+    ]);
+    expect(sql[0]).toContain("r.payload #> '{details,chain,0}'");
+    expect(sql[0]).not.toMatch(/r\.payload\s*(,|FROM)/);
+  });
+
+  it('any other kind: no cert key and no payload read at all', async () => {
+    const { tenant, sql } = stub([{ ...base, p_kind: 'ssl', p_chain: 'array', p_leaf: leaf, p_tls: 'TLSv1.3' }]);
+    const page = await readResults(tenant, { ...input, ssl: false });
+    expect(page.points[0]).not.toHaveProperty('cert');
+    expect(sql[0]).not.toContain('payload');
+  });
+});
+
 describe('results: nothing in view', () => {
   it('reads nothing at all when the caller sees none of the environments', async () => {
     const tenant = { orgId: ENV, query: () => Promise.reject(new Error('must not query')) } as unknown as Tenant;
-    const input = { checkId: ENV, envIds: [], from: undefined, to: undefined, now: NOW, cursor: undefined, limit: 50 };
+    const input = { checkId: ENV, ssl: false, envIds: [], from: undefined, to: undefined, now: NOW, cursor: undefined, limit: 50 };
     expect(await readResults(tenant, { ...input, step: undefined })).toEqual({ step: null, next_cursor: null, points: [] });
     expect(await readResults(tenant, { ...input, step: '1h' })).toEqual({ step: '1h', next_cursor: null, points: [] });
   });

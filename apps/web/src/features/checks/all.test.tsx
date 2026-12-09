@@ -6,7 +6,7 @@ import { renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { CONCURRENCY, loadAllChecks, parseListedChecks, runsIn, type AllChecksSource, type ListedCheck, type ServiceRef } from './allSource';
 import { backPath } from './CheckFormPage';
 import { AllChecksView } from './ChecksPage';
-import { createFakeAllChecksSource, sampleListedChecks, SAMPLE_SERVICES, type FakeListOptions } from './fakeList';
+import { createFakeAllChecksSource, sampleListedChecks, sampleSsl, SAMPLE_SERVICES, type FakeListOptions } from './fakeList';
 import { countByFilter, everyOf, fromOf, shownFilters, sortRows, stateOf, targetOf, toRows } from './listModel';
 
 const OWNER: RoleOptions = { role: 'owner', unrestrictedScope: true };
@@ -24,8 +24,8 @@ afterEach(() => {
 });
 
 async function mount(options: FakeListOptions = {}, role: RoleOptions = OWNER) {
-  const fake = createFakeAllChecksSource({ checks: sampleListedChecks(NOW), ...options });
-  const app = await renderProbe(<AllChecksView source={fake} now={NOW} />, role);
+  const fake = createFakeAllChecksSource({ checks: sampleListedChecks(), ...sampleSsl(NOW), ...options });
+  const app = await renderProbe(<AllChecksView source={fake} />, role);
   return { fake, app };
 }
 
@@ -50,6 +50,8 @@ describe('G1 "All checks"', () => {
     expect(within(auth).getByText('30 с')).toBeTruthy();
     expect(within(auth).getByText('3 региона')).toBeTruthy();
     expect(within(auth).getByRole('img', { name: 'Работает' })).toBeTruthy();
+    // the days the API served on the newest point of the SSL check (T-350), read after the list
+    await screen.findByText('auth.padelapp.club:443 · истекает через 9 дней');
     const ssl = rowOf('auth.padelapp.club:443 · истекает через 9 дней');
     expect(within(ssl).getByText('6 ч')).toBeTruthy();
     expect(within(ssl).getByText('облако')).toBeTruthy();
@@ -84,7 +86,7 @@ describe('G1 "All checks"', () => {
     await table();
     const link = screen.getByRole('link', { name: 'Изменить проверку: auth, https://auth.padelapp.club/api' });
     const href = link.getAttribute('href') ?? '';
-    const first = sampleListedChecks(NOW)[SAMPLE_SERVICES[0]!.id]![0]!;
+    const first = sampleListedChecks()[SAMPLE_SERVICES[0]!.id]![0]!;
     expect(href).toBe(`/services/${SAMPLE_SERVICES[0]!.id}/checks/${first.id}/edit?from=all`);
     expect(backPath(SAMPLE_SERVICES[0]!.id, href.slice(href.indexOf('?')))).toBe('/settings/checks');
     cleanup();
@@ -101,7 +103,7 @@ describe('G1 "All checks"', () => {
   });
 
   it('reads the environment chosen in the switch; a check of production only is gone in staging', async () => {
-    const sample = sampleListedChecks(NOW);
+    const sample = sampleListedChecks();
     const auth = SAMPLE_SERVICES[0]!.id;
     const [authHttp, authSsl] = sample[auth]!;
     const { fake } = await mount({ checks: { ...sample, [auth]: [{ ...authHttp!, envIds: [PROD] }, authSsl!] } });
@@ -143,10 +145,10 @@ describe('G1 "All checks"', () => {
 });
 
 describe('G1 data', () => {
-  const check = (extra: Partial<ListedCheck>): ListedCheck => ({ ...sampleListedChecks(NOW)[SAMPLE_SERVICES[0]!.id]![0]!, ...extra });
+  const check = (extra: Partial<ListedCheck>): ListedCheck => ({ ...sampleListedChecks()[SAMPLE_SERVICES[0]!.id]![0]!, ...extra });
 
   it('reads at most the limit of services, says it is truncated, and drops checks of other environments', async () => {
-    const fake = createFakeAllChecksSource({ checks: { ...sampleListedChecks(NOW), [SAMPLE_SERVICES[0]!.id]: [check({ envIds: [STAGING] })] } });
+    const fake = createFakeAllChecksSource({ checks: { ...sampleListedChecks(), [SAMPLE_SERVICES[0]!.id]: [check({ envIds: [STAGING] })] } });
     const all = await loadAllChecks(fake, PROD, new AbortController().signal, 2);
     expect(all.truncated).toBe(true);
     // by name: auth, gateway
@@ -162,7 +164,7 @@ describe('G1 data', () => {
     let inFlight = 0;
     let peak = 0;
     const source: AllChecksSource = {
-      latest: () => Promise.resolve(null),
+      latest: () => Promise.resolve({ result: null, cert: null }),
       services: () => Promise.resolve(services),
       checks: (id, _env, signal) => {
         inFlight += 1;
@@ -236,27 +238,33 @@ describe('G1 data', () => {
     expect(fromOf('http', [])).toEqual({ kind: 'none' });
   });
 
-  it('state: the last run decides, an SSL certificate too; an unreadable date is no data', () => {
+  it('state: the last run decides, an SSL certificate too (the days the API served); nothing read is no data', () => {
     const service = SAMPLE_SERVICES[0]!;
-    expect(stateOf({ service, check: check({ stats: { p95Ms: null, recent: ['down', 'up'] } }) }, NOW.getTime()).state).toBe('up');
-    expect(stateOf({ service, check: check({ stats: { p95Ms: null, recent: [] } }) }, NOW.getTime()).state).toBe('none');
-    const ssl = check({ kind: 'ssl', config: { host: 'h', port: 443, warn_days: 14, crit_days: 3 }, stats: null, cert: { issuer: null, expiresAt: new Date(NOW.getTime() + 86_400_000).toISOString() } });
-    expect(stateOf({ service, check: ssl }, NOW.getTime())).toMatchObject({ state: 'down', sslDaysLeft: 1, cert: { source: 'cert', level: 'critical', daysLeft: 1 } });
-    expect(stateOf({ service, check: { ...ssl, cert: { issuer: null, expiresAt: 'nope' } } }, NOW.getTime()).state).toBe('none');
+    expect(stateOf({ service, check: check({ stats: { p95Ms: null, recent: ['down', 'up'] } }) }).state).toBe('up');
+    expect(stateOf({ service, check: check({ stats: { p95Ms: null, recent: [] } }) }).state).toBe('none');
+    const ssl = check({ kind: 'ssl', config: { host: 'h', port: 443, warn_days: 14, crit_days: 3 }, stats: null });
+    const at = NOW.toISOString();
+    const cert = { issuer: null, validTo: new Date(NOW.getTime() + 86_400_000).toISOString(), daysLeft: 1, san: null, tls: null, at };
+    const ok = { time: at, location: 'fra', outcome: 'ok' as const, error: null, cert: null };
+    expect(stateOf({ service, check: ssl }, { result: ok, cert })).toMatchObject({ state: 'down', sslDaysLeft: 1, cert: { source: 'cert', level: 'critical', daysLeft: 1 } });
+    expect(stateOf({ service, check: ssl }, { result: ok, cert: { ...cert, daysLeft: 20 } })).toMatchObject({ state: 'up', sslDaysLeft: 20 });
+    expect(stateOf({ service, check: ssl }, { result: null, cert: null }).state).toBe('none');
+    expect(stateOf({ service, check: ssl }).state).toBe('none');
   });
 
   it('counts, chips and order; an unknown kind goes to "other" and last', () => {
     const items = [{ service: SAMPLE_SERVICES[0]!, check: check({ id: 'z', kind: 'smtp' }) }, { service: SAMPLE_SERVICES[0]!, check: check({ id: 'a' }) }];
-    const rows = sortRows(toRows(items, NOW.getTime()));
+    const rows = sortRows(toRows(items));
     expect(rows.map((r) => r.kind)).toEqual(['http', 'smtp']);
     const counts = countByFilter(rows);
     expect(counts).toMatchObject({ all: 2, http: 1, other: 1, ssl: 0 });
     expect(shownFilters(counts, 'ssl')).toEqual(['all', 'http', 'ssl', 'other']);
   });
 
-  it('a list row off the contract fails the list; stats and cert are read', () => {
+  it('a list row off the contract fails the list; stats are read, a `cert` on the row is not (K4 reads the results, T-350)', () => {
     expect(() => parseListedChecks([{ id: 'x' }])).toThrow(TypeError);
     const raw = [{ id: '00000000-0000-4000-8000-000000000001', service_id: '00000000-0000-4000-8000-000000000002', kind: 'tcp', config: { host: 'h', port: 1 }, interval_s: 30, timeout_ms: 5000, severity: 'critical', run_from: ['fra'], env_ids: null, flap_n: 2, flap_m: 3, min_locations: 1, created_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-01T10:00:00Z', stats: { p95_ms: 5, recent: ['up'] } }];
-    expect(parseListedChecks(raw)[0]).toMatchObject({ kind: 'tcp', stats: { recent: ['up'] }, cert: null });
+    expect(parseListedChecks(raw)[0]).toMatchObject({ kind: 'tcp', stats: { recent: ['up'] } });
+    expect(parseListedChecks([{ ...raw[0], cert: { issuer: 'R11', expires_at: '2027-01-01T00:00:00Z' } }])[0]).not.toHaveProperty('cert');
   });
 });

@@ -264,6 +264,8 @@ export class ChecksController {
     const env = ctx.query.env?.toLowerCase();
     return readResults(tenant, {
       checkId: check.id,
+      // K4 (T-350): raw points of an SSL check carry the certificate of their stored details, days left counted on the request clock
+      ssl: check.kind === 'ssl',
       envIds: env === undefined ? shown : shown.filter((id) => id === env),
       from: ctx.query.from === undefined ? undefined : new Date(ctx.query.from),
       to: ctx.query.to === undefined ? undefined : new Date(ctx.query.to),

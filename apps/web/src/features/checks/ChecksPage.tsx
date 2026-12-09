@@ -13,7 +13,7 @@ import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useApi, useFormat,
 import { canChange } from '../services/logic';
 import { isForbidden } from '../services/useServices';
 import { createHttpAllChecksSource, loadAllChecks, loadSslReadings, MAX_SERVICES, MAX_SSL_READINGS, type AllChecksSource } from './allSource';
-import { certTexts } from './CertInfo';
+import { certTexts, rowCertText } from './CertInfo';
 import { isKnownKind } from './contract';
 import { KIND_LABEL } from './kinds';
 import { applyFilter, countByFilter, shownFilters, sortRows, toRows, type EveryText, type FilterId, type FromText, type Row, type RowState } from './listModel';
@@ -68,8 +68,8 @@ function fromText(t: T, f: FromText): string {
   }
 }
 
-/** G1 "All checks": every check of the services of one environment, filtered by kind. `source` and `now` are explicit for tests. */
-export function AllChecksView({ source, now }: { source: AllChecksSource; now?: Date }) {
+/** G1 "All checks": every check of the services of one environment, filtered by kind. `source` is explicit for tests. */
+export function AllChecksView({ source }: { source: AllChecksSource }) {
   const t = messages.useT();
   const { company, environment } = useSession();
   const orgId = company?.id ?? '';
@@ -77,7 +77,6 @@ export function AllChecksView({ source, now }: { source: AllChecksSource; now?: 
   const [envPick, setEnvPick] = useState<string | null>(environment?.id ?? null);
   const envId = envs.some((e) => e.id === envPick) ? envPick : (envs[0]?.id ?? null);
   const [filter, setFilter] = useState<FilterId>('all');
-  const [clock] = useState(() => (now ?? new Date()).getTime());
   const mayEdit = hasRole(company?.role, 'engineer');
 
   const query = useQuery({
@@ -86,8 +85,9 @@ export function AllChecksView({ source, now }: { source: AllChecksSource; now?: 
     enabled: envId !== null,
     retry: retryRead,
   });
-  // K4: the newest result of each SSL check without a certificate reading, read after the list (the list is shown at once)
-  const sslChecks = useMemo(() => (query.data?.items ?? []).filter((i) => i.check.kind === 'ssl' && i.check.cert === null).map((i) => ({ id: i.check.id, runFrom: i.check.runFrom })), [query.data]);
+  // K4: the recent results of each SSL check (the decisive one and the certificate served on them), read after the list (the list
+  // is shown at once)
+  const sslChecks = useMemo(() => (query.data?.items ?? []).filter((i) => i.check.kind === 'ssl').map((i) => ({ id: i.check.id, runFrom: i.check.runFrom })), [query.data]);
   const sslIds = sslChecks.map((c) => `${c.id}@${c.runFrom.join('+')}`);
   const readings = useQuery({
     queryKey: queryKey({ orgId, envId }, 'checks', 'all', 'ssl-latest', sslIds.join(',')),
@@ -98,7 +98,7 @@ export function AllChecksView({ source, now }: { source: AllChecksSource; now?: 
     staleTime: SSL_READINGS_STALE_MS,
     refetchOnWindowFocus: false,
   });
-  const rows = useMemo(() => sortRows(toRows(query.data?.items ?? [], clock, readings.data?.byId)), [query.data, clock, readings.data]);
+  const rows = useMemo(() => sortRows(toRows(query.data?.items ?? [], readings.data?.byId)), [query.data, readings.data]);
   const readingSsl = readings.isPending && sslIds.length > 0;
   const counts = useMemo(() => countByFilter(rows), [rows]);
   const shown = useMemo(() => applyFilter(rows, filter), [rows, filter]);
@@ -178,7 +178,8 @@ function CheckLine({ row, mayEdit, readingSsl }: { row: Row; mayEdit: boolean; r
   const kind = isKnownKind(row.kind) ? t(KIND_LABEL[row.kind]) : t('kindOther');
   const ssl = row.sslDaysLeft === null ? null : row.sslDaysLeft < 0 ? t('sslExpired') : t('sslLeft', { count: row.sslDaysLeft });
   // K4 on the row: issuer and expiry date of a reading, or how the newest result stands; "reading" while it loads, never "valid"
-  const cert = row.cert === null ? null : row.cert.source === 'none' && readingSsl ? { meta: t('certReading'), tone: 'quiet' as const } : certTexts(t, f, row.cert);
+  const texts = row.cert === null || (row.cert.source === 'none' && readingSsl) ? null : certTexts(t, f, row.cert);
+  const cert = row.cert === null ? null : texts === null ? { meta: t('certReading'), tone: 'quiet' as const } : { meta: rowCertText(texts), tone: texts.tone };
   return (
     <tr className={ROW_CLASS[row.state]}>
       <Td>
@@ -221,7 +222,7 @@ function useAllChecksSource(): AllChecksSource | null {
   const [fake, setFake] = useState<AllChecksSource | null>(null);
   useEffect(() => {
     if (!demo) return;
-    void import('./fakeList').then((m) => { setFake(m.createFakeAllChecksSource()); });
+    void import('./fakeList').then((m) => { setFake(m.createFakeAllChecksSource(m.sampleSsl())); });
   }, [demo]);
   return demo ? fake : http;
 }

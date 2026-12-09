@@ -16,7 +16,8 @@ waits for one bounded statement and then deletes nothing twice. Granting `UPDATE
 
 | What | Rule | Kept anyway |
 |---|---|---|
-| Orphaned incident | open check incident whose check is deleted, switched off in the environment or no longer runs there, last sign at least 7 days old: core `decideOrphanClosures` (resolved, reason `orphaned`, timers off, no outbox) | |
+| Orphaned incident | open check incident whose check is deleted, switched off in the environment or no longer runs there, last sign at least `orphan_close_days` of the environment old (alert rules, T-339; 7 days when never set): core `decideOrphanClosures` (resolved, reason `orphaned`, timers off, no outbox) | |
+| Incident open too long | open incident (any kind) started at least `max_open_days` of its environment ago (alert rules, T-339; null or never set: no limit): the same closing as an orphan (core has no reason of its own for the age: the event says `orphaned`) | |
 | `check_rounds` | decided, behind the cursor, older than 30 days (Q-62 raw results) | the newest 60 decided rounds per check and environment (engine window); undecided rounds |
 | `heartbeat_runs` | older than the window (OPEN, no value) | the newest signal of each event per check; starts no ping, finish or fail follows |
 | `ack_tokens` | expired or used more than 90 days ago (Q-62) | |
@@ -29,6 +30,15 @@ succeed on an emptied environment; the extra day keeps every purge far from any 
 
 The "last sign" of an orphan is the newest of: incident start, last failing round, round cursor of the check in the environment, newest
 audit entry on the check or its service. The deletion time itself is not stored; an `orphaned_at` would make it exact.
+
+## Alert rules (T-339)
+
+`companyLifecycle` reads once per company and tick (in the tenant transaction of the first step that needs it; the orphans and the
+age steps share it, a change applies from the next tick) the company defaults and every environment with its override
+(`LIFECYCLE_RULES_SQL`) and resolves them like the incident engine (interim -> defaults -> override, incidents/alert-rules.ts); the
+interim orphan days are the janitor's answered 7 days. An unusable stored document leaves its environment (or, for the defaults, every
+environment) on the interim values and is logged as `janitor.alert_rules_unusable` with part and field only. The statements take
+per-environment cutoffs as arrays (`envCutoff`), and core decides each group of the same days again.
 
 ## Wiring and throughput (T-260)
 

@@ -13,7 +13,7 @@ import { silentLogger } from '../../logger.ts';
 import { Janitor, janitorDatabases } from './janitor.ts';
 import { ANSWERED_JANITOR_PARAMS, ARCHIVED_ENV_PURGE_AFTER_MS, DAY_MS } from './params.ts';
 import { CLOCK_SQL } from './statements.ts';
-import { closeOrphans, pruneAckTokens, pruneHeartbeatRuns, pruneInvites, pruneRounds, purgeArchivedEnv, type Query } from './tasks.ts';
+import { closeOrphans, closeOverAge, companyLifecycle, pruneAckTokens, pruneHeartbeatRuns, pruneInvites, pruneRounds, purgeArchivedEnv, type Query } from './tasks.ts';
 
 const keyring = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
 const MIN = 60_000;
@@ -486,5 +486,94 @@ describe('Janitor.tick with the real roles', () => {
     expect(report.orphansClosed).toBeGreaterThanOrEqual(1);
     expect((await incidentState(c, id)).status).toBe('resolved');
     expect(await valuesOf(c)).toEqual([]);
+  });
+});
+
+describe('lifecycle of the alert rules per environment (T-339)', () => {
+  const setRules = async (c: Company, defaults: unknown, overrides: readonly [string, unknown][]) =>
+    tenant(c, async (q) => {
+      if (defaults !== null) await q('INSERT INTO alert_rules (org_id, defaults) VALUES ($1, $2::jsonb)', [c.orgId, JSON.stringify(defaults)]);
+      for (const [env, rules] of overrides) {
+        await q('INSERT INTO alert_rule_overrides (org_id, env_id, rules) VALUES ($1, $2, $3::jsonb)', [c.orgId, env, JSON.stringify(rules)]);
+      }
+    });
+  const lifecycle = (c: Company) => tenant(c, (q) => companyLifecycle(q, c.orgId, 7));
+
+  it('companyLifecycle reads the defaults and every environment\'s override in the scope of the company', async () => {
+    const c = await createCompany(app, 1);
+    const other = await createCompany(app, 1);
+    await setRules(c, { orphan_close_days: 3, max_open_days: 30 }, [[c.disabledEnvId, { max_open_days: null, orphan_close_days: 10 }]]);
+    const l = await lifecycle(c);
+    expect(l.fallback).toEqual({ orphanDays: 3, maxOpenDays: 30 });
+    expect(l.byEnv.get(c.envId)).toEqual({ orphanDays: 3, maxOpenDays: 30 });
+    expect(l.byEnv.get(c.disabledEnvId)).toEqual({ orphanDays: 10, maxOpenDays: null });
+    expect(l.problems).toEqual([]);
+    // another company reads its own: nothing stored
+    expect((await lifecycle(other)).fallback).toEqual({ orphanDays: 7, maxOpenDays: null });
+  });
+
+  it('orphans: the days of the incident\'s environment, exactly at them closed, a millisecond younger kept', async () => {
+    const c = await createCompany(app, 2);
+    const [a, b] = c.checkIds as [string, string];
+    await setRules(c, null, [[c.envId, { orphan_close_days: 2 }]]);
+    const at = await dbNow(c);
+    const due = await openIncident(c, a, c.envId, at - 5 * DAY_MS, at - 2 * DAY_MS);
+    const young = await openIncident(c, b, c.envId, at - 5 * DAY_MS, at - 2 * DAY_MS + 1);
+    await tenant(c, (q) => q('DELETE FROM checks WHERE org_id = $1', [c.orgId]));
+    const l = await lifecycle(c);
+    const envDays = new Map([...l.byEnv].map(([env, x]) => [env, x.orphanDays]));
+    expect(await tenant(c, (q) => closeOrphans(q, c.orgId, { ...orphanInput(at), orphanDays: l.fallback.orphanDays, envDays }))).toEqual({ closed: 1, corruptIds: [], read: 1 });
+    expect((await incidentState(c, due)).events).toEqual([{ type: 'resolved', actor: null, data: { reason: 'orphaned', mttrMs: 5 * DAY_MS } }]);
+    expect((await incidentState(c, young)).status).toBe('triggered');
+  });
+
+  it('max_open_days: an incident open exactly that long is closed like an orphan, a younger one and one of an environment without a limit stay', async () => {
+    const c = await createCompany(app, 3);
+    const [a, b, z] = c.checkIds as [string, string, string];
+    await setRules(c, { max_open_days: 30 }, [[c.disabledEnvId, { max_open_days: null }]]);
+    const at = await dbNow(c);
+    const old = await openIncident(c, a, c.envId, at - 30 * DAY_MS, at - MIN);
+    const younger = await openIncident(c, b, c.envId, at - 30 * DAY_MS + 1, at - MIN);
+    const unlimited = await openIncident(c, z, c.disabledEnvId, at - 300 * DAY_MS, at - MIN);
+    const [audit, outbox] = [await auditCount(c), await outboxCount(c)];
+    const l = await lifecycle(c);
+    const input = {
+      at,
+      maxOpenDays: l.fallback.maxOpenDays,
+      envMaxOpenDays: new Map([...l.byEnv].map(([env, x]) => [env, x.maxOpenDays])),
+      ackOnResolve: 'leave_null' as const,
+      limit: 100,
+      newId: uuidv7,
+    };
+    expect(await tenant(c, (q) => closeOverAge(q, c.orgId, input))).toEqual({ closed: 1, corruptIds: [], read: 1 });
+    expect(await incidentState(c, old)).toMatchObject({ status: 'resolved', resolvedAt: at, escalateAt: null, events: [{ type: 'resolved', actor: null, data: { reason: 'orphaned', mttrMs: 30 * DAY_MS } }] });
+    expect((await incidentState(c, younger)).status).toBe('triggered');
+    expect((await incidentState(c, unlimited)).status).toBe('triggered');
+    expect([await auditCount(c), await outboxCount(c)]).toEqual([audit, outbox]);
+    // a second run changes nothing; the younger one goes once its 30 days are full
+    expect(await tenant(c, (q) => closeOverAge(q, c.orgId, input))).toEqual({ closed: 0, corruptIds: [], read: 0 });
+    expect(await tenant(c, (q) => closeOverAge(q, c.orgId, { ...input, at: at + 1 }))).toMatchObject({ closed: 1 });
+  });
+
+  it('a tick of the janitor applies both (wired), and an unusable stored document leaves the environment on the interim values', async () => {
+    const c = await createCompany(app, 1);
+    await setRules(c, { max_open_days: 'never' }, []);
+    const at = await dbNow(c);
+    const old = await openIncident(c, c.checkIds[0] ?? '', c.envId, at - 3000 * DAY_MS, at - MIN);
+    const l = await lifecycle(c);
+    expect(l.fallback).toEqual({ orphanDays: 7, maxOpenDays: null });
+    expect(l.problems).toEqual([{ part: 'defaults', field: 'max_open_days', envId: null }]);
+    await tenant(c, (q) => q('UPDATE alert_rules SET defaults = $2::jsonb WHERE org_id = $1', [c.orgId, JSON.stringify({ max_open_days: 1 })]));
+    const janitor = new Janitor({
+      db: janitorDatabases(app, system, 20_000),
+      logger: silentLogger,
+      params: { ...ANSWERED_JANITOR_PARAMS, heartbeatRunsRetentionMs: 30 * DAY_MS },
+      budgetMs: 60_000,
+      companiesPerTick: 1_000,
+    });
+    let closed = 0;
+    for (let i = 0; i < 20 && (await incidentState(c, old)).status !== 'resolved'; i += 1) closed += (await janitor.tick()).overAgeClosed;
+    expect((await incidentState(c, old)).status).toBe('resolved');
+    expect(closed).toBeGreaterThanOrEqual(1);
   });
 });

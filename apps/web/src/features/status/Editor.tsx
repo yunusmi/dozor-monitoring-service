@@ -2,6 +2,7 @@ import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { Field } from '@dozor/ui/field';
 import { Input } from '@dozor/ui/input';
+import { Textarea } from '@dozor/ui/textarea';
 import { Toggle } from '@dozor/ui/toggle';
 import { ArrowDown } from '@phosphor-icons/react/dist/ssr/ArrowDown';
 import { ArrowUp } from '@phosphor-icons/react/dist/ssr/ArrowUp';
@@ -226,6 +227,11 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
             <Toggle key={r.key} label={t(r.label)} checked={draft.toggles[r.key]} disabled={!canEdit} onChange={(next) => { setDraft((d) => ({ ...d, toggles: { ...d.toggles, [r.key]: next } })); }} />
           ))}
         </div>
+        {(draft.toggles.criticalTemplate || errors.template !== undefined) && (
+          <Field label={t('fieldTemplate')} hint={t('hintTemplate')} required={draft.toggles.criticalTemplate} {...(showErrors && errors.template !== undefined ? { error: t(errors.template) } : {})}>
+            {(c) => <Textarea {...c} rows={4} value={draft.template} disabled={!canEdit} onChange={(e) => { setDraft((d) => ({ ...d, template: e.target.value })); }} />}
+          </Field>
+        )}
       </section>
 
       <p role="status" className="status-saved dz-text-muted">{saving ? t('saving') : dirty ? t('unsaved') : notice}</p>

@@ -32,3 +32,15 @@ Known gaps: the sweep's latency grows with the number of companies (a migration 
 ends_at)` on `maintenance_windows` plus an index on `starts_at` would let it find due windows directly); repeating windows (`repeat`) are
 announced only for their stored start; no `List-Unsubscribe` header (the mailer has no custom headers); Telegram and webhook subscriptions
 stay 422 (Q-114).
+
+## Automatic update of a Critical incident (T-268, `auto.ts`)
+
+BUSINESS_LOGIC 7: page option `critical_template` (off when missing) with the text `critical_message` (contracts
+`StatusPageServerOptions`). The incident fan-out (`core/fanout.ts`), after the people were paged and committed, runs it in a transaction
+of its own for a `step0` message with reason `opened` and severity critical: every page with the option on that shows the root service
+gets ONE `status_updates` row (state `investigating`, the text as it is) with its `status_email` row, plus one `status_page` incident
+event (actor null, `auto: true`). Once per incident and page: the page rows are locked `NO KEY UPDATE` in id order and a page that
+already has an update of the incident gets none (a rerun, two workers, or a person who published first). Skipped: incident gone or
+resolved, no root service, archived or non-production environment, blank or broken template (codes logged, never values). A thrown
+error retries the parent; the rerun writes no child and no update twice. The on-call person edits it by publishing the next update.
+Open parameters: `AUTO_UPDATE_PARAMS` (`reasons`, `state`, `environments`, `maxPages`). Test: `auto.test.ts`, `auto.integration.ts`.

@@ -1,8 +1,8 @@
 import type { Row } from '@dozor/database/client';
 import { describe, expect, it } from 'vitest';
 import { DAY_MS } from './params.ts';
-import { ORPHANS_SQL } from './statements.ts';
-import { closeOrphans, MAX_ROWS_PER_STATEMENT, pruneAckTokens, pruneHeartbeatRuns, pruneInvites, pruneRounds, purgeArchivedEnv } from './tasks.ts';
+import { LIFECYCLE_RULES_SQL, ORPHANS_SQL, OVER_AGE_SQL } from './statements.ts';
+import { closeOrphans, closeOverAge, companyLifecycle, MAX_LIFECYCLE_ENVS, MAX_ROWS_PER_STATEMENT, pruneAckTokens, pruneHeartbeatRuns, pruneInvites, pruneRounds, purgeArchivedEnv } from './tasks.ts';
 
 const ORG = '01900000-0000-7000-8000-0000000000aa';
 const INC = '01900000-0000-7000-8000-0000000000c1';
@@ -65,7 +65,7 @@ describe('closeOrphans', () => {
     const fake = recorder((sql) => (sql === ORPHANS_SQL ? [incidentRow(AT - 7 * DAY_MS)] : [{ id: INC }]));
     const step = await closeOrphans(fake.query, ORG, input);
     expect(step).toEqual({ closed: 1, corruptIds: [], read: 1 });
-    expect(fake.calls[0]?.values).toEqual([ORG, new Date(AT - 7 * DAY_MS), 50]);
+    expect(fake.calls[0]?.values).toEqual([ORG, new Date(AT - 7 * DAY_MS), 50, [], []]);
     const update = fake.calls[1];
     expect(update?.sql).toMatch(/^UPDATE incidents SET status = \$3, resolved_at = \$4, escalate_at = \$5, closed_round_at = \$6 WHERE org_id = \$1 AND id = \$2 AND status IS NOT DISTINCT FROM \$7 RETURNING id$/);
     expect(update?.values).toEqual([ORG, INC, 'resolved', new Date(AT), null, null, 'triggered']);
@@ -162,5 +162,114 @@ describe('the delete steps', () => {
     const found = recorder((sql) => (sql.includes('FROM environments') ? [{ id: env }] : [{ deleted: 1 }]));
     expect(await purgeArchivedEnv(found.query, ORG, env, cutoff, 10)).toBe(1);
     expect(found.calls[1]?.values).toEqual([ORG, env, 10]);
+  });
+});
+
+const ENV1 = '01900000-0000-7000-8000-0000000000e1';
+const ENV2 = '01900000-0000-7000-8000-0000000000e2';
+
+describe('closeOrphans with the alert rules per environment (T-339)', () => {
+  it('passes each environment\'s cutoff to the statement and lets core decide each with its own days', async () => {
+    // ENV1 3 days: an incident orphaned exactly 3 days ago closes; the company default 7 would not have closed it
+    const fake = recorder((sql) => (sql === ORPHANS_SQL ? [incidentRow(AT - 3 * DAY_MS)] : [{ id: INC }]));
+    const step = await closeOrphans(fake.query, ORG, { ...input, envDays: new Map([[ENV1, 3], [ENV2, 30]]) });
+    expect(step).toEqual({ closed: 1, corruptIds: [], read: 1 });
+    expect(fake.calls[0]?.values).toEqual([ORG, new Date(AT - 7 * DAY_MS), 50, [ENV1, ENV2], [new Date(AT - 3 * DAY_MS), new Date(AT - 30 * DAY_MS)]]);
+  });
+
+  it('one millisecond inside the days of the environment: open', async () => {
+    const fake = recorder(() => [incidentRow(AT - 3 * DAY_MS + 1)]);
+    expect(await closeOrphans(fake.query, ORG, { ...input, envDays: new Map([[ENV1, 3]]) })).toMatchObject({ closed: 0, read: 1 });
+  });
+
+  it('an environment not listed takes the company days', async () => {
+    const fake = recorder(() => [incidentRow(AT - 3 * DAY_MS)]);
+    expect(await closeOrphans(fake.query, ORG, { ...input, envDays: new Map([[ENV2, 3]]) })).toMatchObject({ closed: 0, read: 1 });
+  });
+
+  it('a malformed number of days of an environment is refused before any statement', async () => {
+    for (const days of [0, 1.5, Number.NaN]) {
+      const fake = recorder(() => []);
+      await expect(closeOrphans(fake.query, ORG, { ...input, envDays: new Map([[ENV1, days]]) })).rejects.toThrow(RangeError);
+      expect(fake.calls).toHaveLength(0);
+    }
+  });
+});
+
+describe('closeOverAge (max_open_days, T-339)', () => {
+  const age = { at: AT, ackOnResolve: 'leave_null' as const, limit: 50, newId: () => '01900000-0000-7000-8000-0000000000ee' };
+  /** An incident started `startedAgo` ms before AT. */
+  const started = (startedAgo: number, over: Row = {}) => incidentRow(0, { started_at: new Date(AT - startedAgo), ...over });
+
+  it('no limit anywhere (null): no statement, nothing closed', async () => {
+    const fake = recorder(() => []);
+    expect(await closeOverAge(fake.query, ORG, { ...age, maxOpenDays: null, envMaxOpenDays: new Map([[ENV1, null]]) })).toEqual({ closed: 0, corruptIds: [], read: 0 });
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it('exactly max_open_days open: closed like an orphan (resolved, reason orphaned, no outbox), the cutoffs per environment', async () => {
+    const fake = recorder((sql) => (sql === OVER_AGE_SQL ? [started(30 * DAY_MS)] : [{ id: INC }]));
+    const step = await closeOverAge(fake.query, ORG, { ...age, maxOpenDays: null, envMaxOpenDays: new Map<string, number | null>([[ENV1, 30], [ENV2, null]]) });
+    expect(step).toEqual({ closed: 1, corruptIds: [], read: 1 });
+    expect(fake.calls[0]?.values).toEqual([ORG, null, [ENV1, ENV2], [new Date(AT - 30 * DAY_MS), null], 50]);
+    expect(fake.calls[1]?.values.slice(2, 4)).toEqual(['resolved', new Date(AT)]);
+    expect(JSON.parse(String(fake.calls[2]?.values[5]))).toMatchObject({ reason: 'orphaned' });
+    expect(fake.calls.some((c) => /outbox/i.test(c.sql))).toBe(false);
+  });
+
+  it('one millisecond younger than max_open_days: open (core decides again)', async () => {
+    const fake = recorder(() => [started(30 * DAY_MS - 1)]);
+    expect(await closeOverAge(fake.query, ORG, { ...age, maxOpenDays: 30, envMaxOpenDays: new Map() })).toMatchObject({ closed: 0, read: 1 });
+    expect(fake.calls[0]?.values).toEqual([ORG, new Date(AT - 30 * DAY_MS), [], [], 50]);
+  });
+
+  it('a row of an environment without a limit is a defect: the step throws (rolls back)', async () => {
+    const fake = recorder(() => [started(400 * DAY_MS)]);
+    await expect(closeOverAge(fake.query, ORG, { ...age, maxOpenDays: 30, envMaxOpenDays: new Map([[ENV1, null]]) })).rejects.toThrow(/without an age limit/);
+  });
+
+  it('malformed days are refused before any statement', async () => {
+    for (const days of [0, -1, 2.5, Number.NaN]) {
+      const fake = recorder(() => []);
+      await expect(closeOverAge(fake.query, ORG, { ...age, maxOpenDays: days, envMaxOpenDays: new Map() })).rejects.toThrow(RangeError);
+      await expect(closeOverAge(fake.query, ORG, { ...age, maxOpenDays: null, envMaxOpenDays: new Map([[ENV1, days]]) })).rejects.toThrow(RangeError);
+      expect(fake.calls).toHaveLength(0);
+    }
+  });
+});
+
+describe('companyLifecycle (T-339): interim -> company defaults -> environment override', () => {
+  const rows = (defaults: unknown, envs: readonly [string, unknown][]) => (sql: string): Row[] =>
+    sql === LIFECYCLE_RULES_SQL ? [...(defaults === undefined ? [] : [{ part: 'd', env_id: null, doc: defaults }]), ...envs.map(([env, doc]) => ({ part: 'e', env_id: env, doc }))] : [];
+
+  it('nothing stored: the janitor\'s days and no age limit everywhere', async () => {
+    const fake = recorder(rows(undefined, [[ENV1, null]]));
+    const l = await companyLifecycle(fake.query, ORG, 7);
+    expect(l).toEqual({ fallback: { orphanDays: 7, maxOpenDays: null }, byEnv: new Map([[ENV1, { orphanDays: 7, maxOpenDays: null }]]), problems: [] });
+    expect(fake.calls[0]?.values).toEqual([ORG, MAX_LIFECYCLE_ENVS + 1]);
+  });
+
+  it('the company defaults, then the override field by field (max_open_days null in the override is "never")', async () => {
+    const fake = recorder(rows({ orphan_close_days: 3, max_open_days: 30 }, [[ENV1, null], [ENV2, { max_open_days: null }]]));
+    const l = await companyLifecycle(fake.query, ORG, 7);
+    expect(l.fallback).toEqual({ orphanDays: 3, maxOpenDays: 30 });
+    expect(l.byEnv.get(ENV1)).toEqual({ orphanDays: 3, maxOpenDays: 30 });
+    expect(l.byEnv.get(ENV2)).toEqual({ orphanDays: 3, maxOpenDays: null });
+  });
+
+  it('an unusable override: that environment fails closed to the interim lifecycle; reported by part and field', async () => {
+    const fake = recorder(rows({ orphan_close_days: 3 }, [[ENV1, { max_open_days: 'soon' }], [ENV2, { orphan_close_days: 2 }]]));
+    const l = await companyLifecycle(fake.query, ORG, 7);
+    expect(l.byEnv.get(ENV1)).toEqual({ orphanDays: 7, maxOpenDays: null });
+    expect(l.byEnv.get(ENV2)).toEqual({ orphanDays: 2, maxOpenDays: null });
+    expect(l.problems).toEqual([{ part: 'override', field: 'max_open_days', envId: ENV1 }]);
+    expect(JSON.stringify(l.problems)).not.toContain('soon');
+  });
+
+  it('unusable defaults: every environment fails closed to the interim lifecycle, reported once', async () => {
+    const fake = recorder(rows([1, 2], [[ENV1, { orphan_close_days: 2 }], [ENV2, null]]));
+    const l = await companyLifecycle(fake.query, ORG, 7);
+    expect([l.fallback, l.byEnv.get(ENV1), l.byEnv.get(ENV2)]).toEqual([{ orphanDays: 7, maxOpenDays: null }, { orphanDays: 7, maxOpenDays: null }, { orphanDays: 7, maxOpenDays: null }]);
+    expect(l.problems).toEqual([{ part: 'defaults', field: '(document)', envId: null }]);
   });
 });

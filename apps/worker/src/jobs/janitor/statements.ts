@@ -13,6 +13,16 @@
 // Nothing here reads or writes audit_log rows except the read of their times in ORPHANS_SQL.
 import { INCIDENT_COLUMNS } from '../../incidents/rows.ts';
 
+/**
+ * The cutoff of the environment of incident `i`: from the arrays `envs` / `cutoffs` (same order, same length) when it is listed there
+ * (its value may be NULL: no limit), else `fallback`. array_position, not unnest with a column list: the SQL guard of the database
+ * client refuses `x(...)` as an unknown function.
+ */
+const envCutoff = (fallback: string, envs: string, cutoffs: string): string =>
+  `(CASE WHEN i.env_id = ANY (${envs}::uuid[])
+          THEN (${cutoffs}::timestamptz[])[array_position(${envs}::uuid[], i.env_id)]
+          ELSE ${fallback}::timestamptz END)`;
+
 /** The clock of the database, cut to the precision of the columns (timestamptz(3)). */
 export const CLOCK_SQL = "SELECT date_trunc('milliseconds', statement_timestamp()) AS now_at";
 
@@ -34,8 +44,9 @@ export const ARCHIVED_ENVS_SQL = `SELECT org_id, id FROM environments
  * the start of the incident, its last failing round (last_alert_at), the round cursor of the check in the environment (a switched-off
  * check keeps it), and the newest audit entry about the check or its service (the API writes one for a deletion, an edit of env_ids and
  * a service change). Each of them is at or before the moment the check went away, and every newer one only moves the closing later.
- * Only candidates at or past the cutoff $2 (= at - orphanCloseDays) are returned, at most $3, locked FOR NO KEY UPDATE SKIP LOCKED
- * (the key does not change; an incident another transaction holds is taken by a later pass).
+ * Only candidates at or past the cutoff of their environment are returned (T-339: the alert rules' orphan_close_days per environment,
+ * $4 environment ids with $5 cutoffs = at - days; an environment not listed takes $2, the company's), at most $3, locked FOR NO KEY
+ * UPDATE SKIP LOCKED (the key does not change; an incident another transaction holds is taken by a later pass).
  */
 export const ORPHANS_SQL = `SELECT ${INCIDENT_COLUMNS}, s.orphaned_since, rc.last_round_at
     FROM incidents i
@@ -59,10 +70,39 @@ export const ORPHANS_SQL = `SELECT ${INCIDENT_COLUMNS}, s.orphaned_since, rc.las
        SELECT 1 FROM checks c
          JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.env_id = i.env_id AND se.enabled
         WHERE c.org_id = i.org_id AND c.id = i.root_check_id AND (c.env_ids IS NULL OR i.env_id = ANY (c.env_ids)))
-     AND s.orphaned_since <= $2
+     AND s.orphaned_since <= ${envCutoff('$2', '$4', '$5')}
    ORDER BY i.id
    LIMIT $3
    FOR NO KEY UPDATE OF i SKIP LOCKED`;
+
+/**
+ * The open incidents of company $1 (any kind) started at or before the cutoff of their environment (T-339: the alert rules'
+ * max_open_days per environment, $3 environment ids with $4 cutoffs = at - days, NULL = no limit; an environment not listed takes $2,
+ * the company's, NULL = no limit), at most $5, locked like ORPHANS_SQL. `last_round_at`: the round cursor of the check (closed_round_at).
+ */
+export const OVER_AGE_SQL = `SELECT ${INCIDENT_COLUMNS}, rc.last_round_at
+    FROM incidents i
+    CROSS JOIN LATERAL (
+      SELECT (SELECT r.last_round_at FROM round_cursors r
+               WHERE r.org_id = i.org_id AND r.check_id = i.root_check_id AND r.env_id = i.env_id) AS last_round_at
+    ) rc
+   WHERE i.org_id = $1 AND i.status <> 'resolved'
+     AND i.started_at <= ${envCutoff('$2', '$3', '$4')}
+   ORDER BY i.id
+   LIMIT $5
+   FOR NO KEY UPDATE OF i SKIP LOCKED`;
+
+/**
+ * The lifecycle rules of company $1 (T-339): its alert_rules defaults (part 'd') and every environment with its override (part 'e'),
+ * at most $2 rows. Read in the scope of the company, like the incident engine reads them.
+ */
+export const LIFECYCLE_RULES_SQL = `SELECT 'd' AS part, NULL::uuid AS env_id, d.defaults AS doc FROM alert_rules d WHERE d.org_id = $1
+  UNION ALL
+  SELECT 'e', e.id, o.rules FROM environments e
+    LEFT JOIN alert_rule_overrides o ON o.org_id = e.org_id AND o.env_id = e.id
+   WHERE e.org_id = $1
+  ORDER BY 1, 2
+  LIMIT $2`;
 
 /**
  * Decided rounds of company $1 older than $2 that have at least $3 newer decided rounds of their check and environment, at most $4.

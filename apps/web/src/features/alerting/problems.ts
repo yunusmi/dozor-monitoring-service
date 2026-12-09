@@ -18,6 +18,11 @@ export function readSaveProblem(error: unknown): SaveProblem {
   return { kind: 'unknown' };
 }
 
+/** A failed READ that is a refusal (403 or one of the refusal codes): the screen says "no access", and a retry would not help. */
+export function isForbidden(error: unknown): boolean {
+  return error instanceof ApiError && (FORBIDDEN_CODES.includes(error.code) || error.status === 403);
+}
+
 export interface Rights {
   readonly canEdit: boolean;
 }

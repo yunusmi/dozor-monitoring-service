@@ -9234,7 +9234,7 @@
         "apps/worker/src/notifier/push/sender.ts",
         "apps/worker/src/notifier/push/sender.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "(moved to T-340) requested swap tells the recipient, accepted swap tells both people",
         "(moved to T-340) localized ru/en text",
@@ -9248,7 +9248,9 @@
         "(T-327) heartbeat window is an explicit setting with the Q-120 interim value",
         "(T-327) from the T-058 review m2: the janitor throughput is sized for many companies (a time budget per tick instead of a fixed 100 companies), so a company with many check environments cannot grow check_rounds without bound"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT with minors (m1 m2 m5 m6 fixed); worker unit 758, tsc 0, lint 0; oncall+janitor+notifier integration 25/25 on t260; worker.integration 6/6 on fresh t260c; check-diff ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -10829,11 +10831,11 @@
         "T-256"
       ],
       "owns": [
-        "packages/database/migrations/0003-6*",
+        "packages/database/migrations/0003-9*",
         "packages/database/src/models/ops/**",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "migrations 0003-60.. reversible, up/down/up on a slot (database-migration skill); full migrations.integration green (orchestrator runs the long test)",
         "RLS (FORCE) and tenant policy on every new table, grants as narrow as the readers need (dozor_app; dozor_system only where a sweep lists companies)",
@@ -10842,9 +10844,9 @@
         "database unit and integration (constraints, rls, models) green"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): ACCEPT with minors on condition - I-1 0003-62 rebuilt the notify index so old code seq-scans (make it order-independent), I-2 numbers before applied 0003-70/80 (renumber 9x), I-3 rollback order note, trigger WHEN, quiet-window note, digest enabled/enabled_at check, owner-cascade and down-with-realtime tests",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T12:03:53.013Z"
     },
@@ -11365,32 +11367,33 @@
       "id": "T-328",
       "phase": 1,
       "priority": "P2",
-      "title": "Digest and shift reminders (split from T-058): digest at the company time and zone, shift reminder 24 h ahead, once per day/shift across two workers",
+      "title": "Digest, shift reminder and SLO burn alerts (coverage map package 3): producers that write once-only outbox rows (scheduled_sends from T-310) - the daily digest at the company time and zone, the shift reminder 24 h ahead, SLO burn alerts multi-window (x14 1h and x6 6h critical, x1 3d warning into the digest); delivery wiring goes with T-340",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
-        "T-058",
-        "T-310"
+        "T-058"
       ],
       "owns": [
         "apps/worker/src/jobs/digest/**",
-        "apps/worker/src/notifier/digest/**",
-        "packages/database/migrations/0003-9*"
+        "apps/worker/src/jobs/reminders/**",
+        "apps/worker/src/jobs/slo-burn/**",
+        "apps/worker/src/notifier/digest/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "digest settings from T-310 (GET/PUT /digest)",
-        "a notifier kind for digest and shift reminder",
-        "a dedup key (table or unique outbox key) so two workers send once",
-        "migration up/down/up",
-        "tests at the time boundary and across a DST change"
+        "digest settings from the T-310 table (GET/PUT /digest served by T-339): local time and zone, sections per BUSINESS_LOGIC 6 (services, infrastructure, resources, SSL, alerts in 24 h)",
+        "shift reminder 24 h before a shift, from core on-call logic, once per shift",
+        "SLO burn alerts per BUSINESS_LOGIC 8: x14 over 1 h -> critical, x6 over 6 h -> critical, x1 over 3 days -> warning into the digest; once per SLO, window and bucket",
+        "a scheduled_sends row and its outbox row in one transaction, so two workers send once",
+        "payload schemas and ru/en texts for digest, shift_reminder, slo_burn exported for T-340 delivery",
+        "tests at the time boundary and across a DST change; integration on a slot; recipients that the spec leaves open are parameters"
       ],
       "evidence": [],
-      "review": null,
+      "review": "built on feat/T-310 before it merges (schema fixed); worker.ts wiring after T-260 merges",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-09T13:15:35.704Z"
     },
     {
       "id": "T-329",
@@ -11632,7 +11635,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "G1 list per the mockup (columns, filters, status, empty state) from the real API with a fake source too",
         "a saved check opens in the K1 form prefilled and saves with the update endpoint, conflict and validation errors shown",
@@ -11660,7 +11663,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "A2 shows the dependency chain with the root cause marked per the mockup from existing API data (incident, services graph, check results), the last error (status, message, time) of the failing check, and people by name from the members list",
         "missing data degrades to a clear placeholder, never a crash",
@@ -11691,7 +11694,7 @@
         "apps/worker/src/incidents/**",
         "apps/worker/src/integration/alert-rules.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "rules read per check environment: company defaults merged with the environment override, falling back to the interim values only for fields the company never set",
         "thresholds, flapping, cooldowns, lifecycle per BUSINESS_LOGIC 4 and the rule fields of the contracts",
@@ -11712,12 +11715,13 @@
       "id": "T-340",
       "phase": 1,
       "priority": "P2",
-      "title": "Swap notice delivery (rest of T-260): readMessage reads oncall_swap, a router in notifier/core/index.ts sends it to a person-addressed planner in notifier/oncall, email/telegram/push sender branches use swapNoticeTexts; fanout.ts:60 refuses every non-incident non-round_invalid message as not_a_fanout",
+      "title": "Person-addressed deliveries: swap notices (rest of T-260), digest, shift reminder, SLO burn (T-328 payloads): readMessage reads oncall_swap, a router in notifier/core/index.ts sends it to a person-addressed planner in notifier/oncall, email/telegram/push sender branches use swapNoticeTexts; fanout.ts:60 refuses every non-incident non-round_invalid message as not_a_fanout",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
         "T-260",
-        "T-268"
+        "T-268",
+        "T-328"
       ],
       "owns": [
         "apps/worker/src/notifier/core/payload.ts",
@@ -11749,6 +11753,39 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-341",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web G3 notifications per the handoff (coverage map package 4): add and edit channels (telegram, email, webhook, push), routing matrix event type x channel, delivery reliability and counters as far as the API serves them, digest settings form on GET/PUT /digest",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-311"
+      ],
+      "owns": [
+        "apps/web/src/features/alerting/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "G3 per the mockup (designs: Dozor - настройки, G3) on the real API with a fake source",
+        "add-channel dialog per type with validation and secret references (never values)",
+        "channel test button",
+        "routing matrix saves through the routes API",
+        "digest form (time, zone, sections)",
+        "counters only where an endpoint exists, otherwise reported as an API gap",
+        "empty, loading, error, forbidden states",
+        "ru/en",
+        "tests",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-09T13:15:36.046Z"
     }
   ]
 }

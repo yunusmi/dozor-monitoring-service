@@ -152,3 +152,4 @@ Each item: task it came from, where, what. Strike through when done.
 - `notifier/core/load.ts:188-189` schedule problems are collected over all company schedules, so one broken unrelated schedule adds notifier.schedule_problems to every fan-out, with no schedule id; log once per schedule with its id (escalation does).
 - `load.ts:176` notifier overrides query has no MAX_OVERRIDES cap/order (escalation and /me/shift cap); schedules query unbounded (pre-existing).
 - First notifier.integration.ts departed test uses the real clock with a weekly handoff (negligible flake).
+- `checks.integration.ts:639` asserts `p.cert?.issuer ?? null`, which also passes when the cert key is missing; assert toBeNull. `CertInfo.tsx:177` comment says "newer result" but the deciding result can be older. A blank SAN entry discards the whole reading (fail-closed by design). (T-350 round 2)

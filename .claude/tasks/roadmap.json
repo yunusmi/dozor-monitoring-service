@@ -9843,7 +9843,7 @@
         "apps/worker/src/integration/incidents.integration.ts",
         "apps/worker/src/incidents/pure.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "an opening that waited for an archive's company lock opens nothing in the archived environment",
         "integration test with a side transaction",

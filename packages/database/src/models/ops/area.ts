@@ -186,6 +186,20 @@ async function companyRows(query: Query, ids: CompanyIds): Promise<void> {
     envId,
     serviceId,
   ]);
+
+  // alert rules, digest, snoozes, once-only sends (T-310)
+  await run('INSERT INTO alert_rules (org_id, defaults) VALUES ($1, $2)', [orgId, json({ flapping: { failures: 3 } })]);
+  await run('INSERT INTO alert_rule_overrides (org_id, env_id, rules) VALUES ($1, $2, $3)', [orgId, envId, json({ flapping: { failures: 2 } })]);
+  await run(
+    `INSERT INTO digest_settings (org_id, enabled, send_time, timezone, sections, enabled_at) VALUES ($1, true, '09:00', 'Europe/Berlin', $2, $3)`,
+    [orgId, ['incidents', 'uptime'], now],
+  );
+  await run('INSERT INTO incident_snoozes (org_id, incident_id, user_id, until) VALUES ($1, $2, $3, $4)', [orgId, incidentId, userId, later]);
+  await run(`INSERT INTO scheduled_sends (org_id, kind, key) VALUES ($1, 'digest', '2026-12-09')`, [orgId]);
+  await run(`INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'realtime', $2)`, [
+    orgId,
+    json({ v: 1, event: { type: 'incident.opened', data: { id: incidentId } }, env_id: envId }),
+  ]);
 }
 
 /** A row in every account table of the area. */

@@ -137,6 +137,31 @@ export function defineIncidentAlert(sequelize: Sequelize) {
   return IncidentAlert;
 }
 
+export function defineIncidentSnooze(sequelize: Sequelize) {
+  /**
+   * A snooze of one member for one incident (T-310): a new snooze replaces `until` (INSERT ... ON CONFLICT DO UPDATE), a row with
+   * `until <= now()` is not snoozed. The member who leaves takes the row along.
+   */
+  class IncidentSnooze extends Model<InferAttributes<IncidentSnooze>, InferCreationAttributes<IncidentSnooze>> {
+    declare orgId: string;
+    declare incidentId: string;
+    declare userId: string;
+    declare until: Date;
+    declare createdAt: CreationOptional<Date>;
+  }
+  IncidentSnooze.init(
+    {
+      orgId: uuidPk('org_id'),
+      incidentId: uuidPk('incident_id'),
+      userId: uuidPk('user_id'),
+      until: time('until'),
+      createdAt: filled('created_at'),
+    },
+    { sequelize, tableName: 'incident_snoozes' },
+  );
+  return IncidentSnooze;
+}
+
 export function defineIncidentEvent(sequelize: Sequelize) {
   /** Append only; `at` is the time of the database. */
   class IncidentEvent extends Model<InferAttributes<IncidentEvent>, InferCreationAttributes<IncidentEvent>> {

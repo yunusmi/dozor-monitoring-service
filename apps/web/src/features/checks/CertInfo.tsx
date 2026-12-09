@@ -67,22 +67,35 @@ export function tlsText(tls: string | null): string | null {
 }
 
 /** The quiet line of K4 under the host: issuer, expiry, names and protocol from the served certificate, or how the newest result stands. */
-export function certTexts(t: T, f: Format, view: CertView): { readonly days: string | null; readonly meta: string; readonly tone: CertTone } {
+export interface CertTexts {
+  readonly days: string | null;
+  /** About the certificate itself (or the result, without one). */
+  readonly meta: string;
+  /** The words of a newer, worse result beside a served certificate: a line of its own with its own time. */
+  readonly problem: string | null;
+  readonly tone: CertTone;
+}
+
+export function certTexts(t: T, f: Format, view: CertView): CertTexts {
   switch (view.source) {
     case 'cert':
       return {
         days: daysText(t, view.daysLeft),
-        meta: [view.issuer, t('certUntil', { date: dateOf(f, view.expiresAt) }), sanText(t, view.san), tlsText(view.tls), view.problem === null ? null : resultText(t, view.problem)]
+        meta: [view.issuer, t('certUntil', { date: dateOf(f, view.expiresAt) }), sanText(t, view.san), tlsText(view.tls)]
           .filter((x): x is string => x !== null && x !== '')
           .join(' · '),
+        problem: view.problem === null ? null : resultText(t, view.problem),
         tone: TONE[view.level],
       };
     case 'result':
-      return { days: null, meta: resultText(t, view), tone: TONE[view.level] };
+      return { days: null, meta: resultText(t, view), problem: null, tone: TONE[view.level] };
     default:
-      return { days: null, meta: t('certNoReading'), tone: 'quiet' };
+      return { days: null, meta: t('certNoReading'), problem: null, tone: 'quiet' };
   }
 }
+
+/** One line of the G1 row (no times there): the certificate, then the words of a worse result. */
+export const rowCertText = (texts: CertTexts): string => [texts.meta, texts.problem].filter((x): x is string => x !== null && x !== '').join(' · ');
 
 export interface CertEnv {
   readonly id: string;
@@ -159,6 +172,13 @@ function CertCard({ source, checkId, target, env, runFrom, thresholds }: Omit<Ce
         <p className={`chk-cert-meta chk-cert-${texts.tone}`}>
           {texts.meta}
           {view !== null && view.source !== 'none' && <span className="chk-quiet"> · {t('certAt', { date: f.dateTime(view.at) })}</span>}
+        </p>
+      )}
+      {/* a newer result that says worse than the certificate: its words with its own time, never under the certificate's time */}
+      {texts !== null && texts.problem !== null && view?.source === 'cert' && view.problemAt !== null && (
+        <p className={`chk-cert-meta chk-cert-${texts.tone}`}>
+          {texts.problem}
+          <span className="chk-quiet"> · {t('certAt', { date: f.dateTime(view.problemAt) })}</span>
         </p>
       )}
     </Card>

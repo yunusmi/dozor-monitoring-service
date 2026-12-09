@@ -256,7 +256,8 @@ const nameList = (v: unknown): string[] | null =>
 
 /**
  * The `cert` of a raw point, or null. Fails closed: a reading the client cannot fully read (an unreadable date, days that are not a
- * whole number, names that are not a list of texts) is no reading, never a partial one; the point itself still counts.
+ * whole number, names that are not a list of texts, a field of the wrong type) is no reading, never a partial one; the point itself
+ * still counts (parseRawResults reads the certificates apart from the page).
  */
 export function readServedCert(raw: unknown): ServedCert | null {
   if (raw === null || raw === undefined) return null;
@@ -285,13 +286,29 @@ export function readServedCert(raw: unknown): ServedCert | null {
 }
 
 /**
+ * The `cert` of each point is taken out before the page is read against the contract and read by itself (`readServedCert`): a
+ * certificate this client cannot read is that point's "no certificate", never a failure of the whole page (the verdicts stay).
+ */
+function withoutCerts(raw: unknown): { readonly page: unknown; readonly certs: readonly unknown[] } {
+  if (!isPlainObject(raw) || !Array.isArray(raw['points'])) return { page: raw, certs: [] };
+  const points: unknown[] = raw['points'];
+  const certs = points.map((point) => (isPlainObject(point) ? point['cert'] : undefined));
+  const stripped = points.map((point) => {
+    if (!isPlainObject(point)) return point;
+    return Object.fromEntries(Object.entries(point).filter(([key]) => key !== 'cert'));
+  });
+  return { page: { ...raw, points: stripped }, certs };
+}
+
+/**
  * The points of a page of raw results, newest first; empty when the window holds none. An answer off the contract, or a page of
  * aggregates (asked for raw points, so it is not what was asked), is an error: it must never read as "nothing wrong".
  */
 export function parseRawResults(raw: unknown): RawResult[] {
-  const parsed = CLIENT_RESULTS.safeParse(raw);
+  const { page, certs } = withoutCerts(raw);
+  const parsed = CLIENT_RESULTS.safeParse(page);
   if (!parsed.success || parsed.data.step !== null) throw new TypeError('checks: the results do not match the contract');
-  return parsed.data.points.map((point: unknown) => {
+  return parsed.data.points.map((point: unknown, index: number) => {
     if (!isPlainObject(point)) throw new TypeError('checks: a raw result was expected');
     const time = point['time'];
     const location = point['location'];
@@ -302,7 +319,7 @@ export function parseRawResults(raw: unknown): RawResult[] {
     }
     // an outcome of a newer server says nothing this client understands: no reading, never "ok"
     const known = outcome === 'ok' || outcome === 'fail' ? outcome : 'no_data';
-    return { time, location, outcome: known, error: typeof error === 'string' ? error : null, cert: readServedCert(point['cert']) };
+    return { time, location, outcome: known, error: typeof error === 'string' ? error : null, cert: readServedCert(certs[index]) };
   });
 }
 

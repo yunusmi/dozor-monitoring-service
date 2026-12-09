@@ -623,6 +623,21 @@ describe('GET /checks/{id}/results (environment filtering)', () => {
     expect((await results(both)).body.points.every((p) => !('cert' in p))).toBe(true);
   });
 
+  it('K4 (T-350 review): a stored certificate the contract would refuse (a year before 1970, a name of spaces) is cert null, the page still 200', async () => {
+    const created = await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'ssl', config: { host: 'old.example.com', port: 443 }, run_from: ['fra'], min_locations: 1 } });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const ssl = created.body['id'] as string;
+    const payload = (leaf: Record<string, unknown>): NewResult['payload'] => ({
+      v: 1, kind: 'ssl', outcome: 'ok', judges_target: true, subject: null, code: null, params: {},
+      details: { days_left: 1, host_matches: true, trusted: true, tls_version: 'TLSv1.2', chain: [{ subject: 'CN=old', issuer: 'CN=Old CA', valid_to: '2030-01-01T00:00:00.000Z', days_left: 1, self_signed: false, ...leaf }] },
+    });
+    const point = (minute: number, leaf: Record<string, unknown>): NewResult => ({ ...row(ssl, a.envId, minute, 'ok', 10), payload: payload(leaf) });
+    await write([point(25, { valid_to: '1969-12-31T23:59:59.000Z' }), point(26, { alt_names: ['  '] }), point(27, {})]);
+    const page = await results(ssl);
+    expect(page.status, JSON.stringify(page.body)).toBe(200);
+    expect((page.body.points as (Point & { cert?: { issuer: string } | null })[]).map((p) => p.cert?.issuer ?? null)).toEqual(['CN=Old CA', null, null]);
+  });
+
   it('a check only shows the environments it has: a result of another one stays hidden; a check outside the scope is a 404', async () => {
     expect((await results(prodOnly)).body.points.map((p) => p.env_id)).toEqual([a.envId]);
     expect((await results(prodOnly, `?env=${devEnv}`)).body.points).toEqual([]);

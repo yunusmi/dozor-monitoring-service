@@ -13,7 +13,7 @@ import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useApi, useFormat,
 import { canChange } from '../services/logic';
 import { isForbidden } from '../services/useServices';
 import { createHttpAllChecksSource, loadAllChecks, loadSslReadings, MAX_SERVICES, MAX_SSL_READINGS, type AllChecksSource } from './allSource';
-import { certTexts } from './CertInfo';
+import { certTexts, rowCertText } from './CertInfo';
 import { isKnownKind } from './contract';
 import { KIND_LABEL } from './kinds';
 import { applyFilter, countByFilter, shownFilters, sortRows, toRows, type EveryText, type FilterId, type FromText, type Row, type RowState } from './listModel';
@@ -178,7 +178,8 @@ function CheckLine({ row, mayEdit, readingSsl }: { row: Row; mayEdit: boolean; r
   const kind = isKnownKind(row.kind) ? t(KIND_LABEL[row.kind]) : t('kindOther');
   const ssl = row.sslDaysLeft === null ? null : row.sslDaysLeft < 0 ? t('sslExpired') : t('sslLeft', { count: row.sslDaysLeft });
   // K4 on the row: issuer and expiry date of a reading, or how the newest result stands; "reading" while it loads, never "valid"
-  const cert = row.cert === null ? null : row.cert.source === 'none' && readingSsl ? { meta: t('certReading'), tone: 'quiet' as const } : certTexts(t, f, row.cert);
+  const texts = row.cert === null || (row.cert.source === 'none' && readingSsl) ? null : certTexts(t, f, row.cert);
+  const cert = row.cert === null ? null : texts === null ? { meta: t('certReading'), tone: 'quiet' as const } : { meta: rowCertText(texts), tone: texts.tone };
   return (
     <tr className={ROW_CLASS[row.state]}>
       <Td>

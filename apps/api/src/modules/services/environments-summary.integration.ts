@@ -96,6 +96,17 @@ async function openIncident(company: Company, envId: string, serviceId: string, 
   return id;
 }
 
+/** An agent that went offline (agent_id has no foreign key: an incident outlives its agent). */
+async function agentIncident(company: Company, envId: string, number: number): Promise<void> {
+  await db.tenant(company.orgId, ({ query, orgId }) =>
+    query(
+      `INSERT INTO public.incidents (org_id, id, number, kind, env_id, agent_id, severity, title, started_at, escalation_policy_snapshot)
+       VALUES ($1, $2, $3, 'agent_offline', $4, $5, 'critical', 'agent offline', $6, '{}'::jsonb)`,
+      [orgId, uuidv7(), number, envId, uuidv7(), new Date()],
+    ),
+  );
+}
+
 beforeAll(async () => {
   db = appDatabase();
   owner = await createPerson(db);
@@ -139,7 +150,11 @@ describe('GET /environments: the summary of each environment (S1, T-350)', () =>
     const grouped = await openIncident(a, sum, s1, onlySum, 951);
     const resolved = await openIncident(a, sum, s2, offCheck, 952);
     await openIncident(a, other, s1, everywhere, 953);
+    // an agent offline and an acknowledged incident are open too
+    await agentIncident(a, sum, 954);
+    const acked = await openIncident(a, sum, s1, (await newCheck(a, s1, [sum])), 955);
     await db.tenant(a.orgId, async ({ query, orgId }) => {
+      await query(`UPDATE public.incidents SET status = 'acknowledged', acked_at = now(), acked_by = $3 WHERE org_id = $1 AND id = $2`, [orgId, acked, owner.userId]);
       await query(`UPDATE public.incidents SET grouped_into = $2 WHERE org_id = $1 AND id = $3`, [orgId, open, grouped]);
       await query(`UPDATE public.incidents SET status = 'resolved', resolved_at = now() WHERE org_id = $1 AND id = $2`, [orgId, resolved]);
     });
@@ -149,12 +164,12 @@ describe('GET /environments: the summary of each environment (S1, T-350)', () =>
     await openIncident(b, bEnv, bSvc, await newCheck(b, bSvc, null), 960);
 
     const rows = await list();
-    expect(rows.find((e) => e.id === sum)?.summary).toEqual({ services: 2, checks: 3, open_incidents: 2 });
+    expect(rows.find((e) => e.id === sum)?.summary).toEqual({ services: 2, checks: 4, open_incidents: 4 });
     expect(rows.find((e) => e.id === other)?.summary).toEqual({ services: 2, checks: 2, open_incidents: 1 });
     expect(rows.find((e) => e.id === a.envId)?.summary).toEqual({ services: 0, checks: 0, open_incidents: 0 });
     expect((await list(owner, b)).find((e) => e.id === bEnv)?.summary).toEqual({ services: 1, checks: 1, open_incidents: 1 });
     // a viewer of every environment reads the same; a member limited to some environments is refused the list as before (Q-51)
-    expect((await list(viewer)).find((e) => e.id === sum)?.summary).toEqual({ services: 2, checks: 3, open_incidents: 2 });
+    expect((await list(viewer)).find((e) => e.id === sum)?.summary).toEqual({ services: 2, checks: 4, open_incidents: 4 });
     const refused = await call('/environments', { user: limited });
     expect((refused.body as { error?: { code: string } }).error?.code).toBe('env_scope_denied');
 
@@ -162,7 +177,7 @@ describe('GET /environments: the summary of each environment (S1, T-350)', () =>
     expect((await call(`/environments/${other}`, { method: 'DELETE' })).status).toBe(204);
     const without = await list();
     expect(without.map((e) => e.id)).not.toContain(other);
-    expect(without.find((e) => e.id === sum)?.summary).toEqual({ services: 2, checks: 3, open_incidents: 2 });
+    expect(without.find((e) => e.id === sum)?.summary).toEqual({ services: 2, checks: 4, open_incidents: 4 });
     expect((await call(`/environments/${other}/restore`, { method: 'POST' })).status).toBe(200);
     expect(await summaryOf(other)).toEqual({ services: 2, checks: 2, open_incidents: 0 });
   });

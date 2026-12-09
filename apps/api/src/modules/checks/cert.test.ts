@@ -63,6 +63,10 @@ describe('certOf: the certificate of a stored SSL result', () => {
       ['valid_to without milliseconds', stored({ valid_to: '2027-02-14T00:00:00Z' })],
       ['valid_to a date only', stored({ valid_to: '2027-02-14' })],
       ['valid_to an impossible date', stored({ valid_to: '2027-02-30T00:00:00.000Z' })],
+      // a 2-digit X.509 year read as 1950-1969: a readable ISO time the contract (Timestamp, 1970-9999) refuses
+      ['valid_to before 1970', stored({ valid_to: '1969-12-31T23:59:59.000Z' })],
+      ['valid_to in 1950', stored({ valid_to: '1950-01-01T00:00:00.000Z' })],
+      ['san of spaces only', stored({ alt_names: ['  '] })],
       ['valid_to with an offset', stored({ valid_to: '2027-02-14T00:00:00.000+03:00' })],
       ['valid_to text', stored({ valid_to: 'soon' })],
       ['issuer a number', stored({ issuer: 42 })],

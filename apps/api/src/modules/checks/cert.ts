@@ -9,8 +9,7 @@
 // `valid_to`, or a field of the wrong type gives NO reading (null), never a partial or invented one. The days left are counted here
 // on the clock given (the API's request clock) with core's rule, not taken from the stored days (they were counted when it ran).
 import { sslDaysLeft } from '@dozor/core/checks';
-import type { CertificateReading } from '@dozor/contracts/checks';
-import { MAX_CERT_SAN } from '@dozor/contracts/checks';
+import { CertificateReading, MAX_CERT_SAN } from '@dozor/contracts/checks';
 import type { z } from 'zod';
 
 export type Cert = z.output<typeof CertificateReading>;
@@ -90,5 +89,8 @@ export function certOf(parts: StoredCertParts, nowMs: number): Cert | null {
   if (validTo === null || issuer === undefined || tls === undefined || san === undefined) return null;
   const daysLeft = sslDaysLeft(validTo.ms, nowMs);
   if (!Number.isSafeInteger(daysLeft)) return null;
-  return { issuer, valid_to: validTo.iso, days_left: daysLeft, san, tls };
+  const reading: Cert = { issuer, valid_to: validTo.iso, days_left: daysLeft, san, tls };
+  // The last word is the contract's: a reading it would refuse (a 2-digit X.509 year read as 1950-1969, a name of spaces only) is no
+  // reading. Otherwise the response check of the API would answer 500 for the whole page.
+  return CertificateReading.safeParse(reading).success ? reading : null;
 }

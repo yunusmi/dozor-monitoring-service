@@ -70,6 +70,8 @@ export type CertView =
       readonly at: string;
       readonly level: CertLevel | 'failed';
       readonly problem: ResultReading | null;
+      /** The time of the result `problem` comes from (it may be newer than the certificate's `at`); null without a problem. */
+      readonly problemAt: string | null;
     }
   /** From the results only: how the certificate stands, and the time of the result that says so. */
   | ({ readonly source: 'result'; readonly at: string } & ResultReading)
@@ -204,6 +206,7 @@ export function certView(cert: SeenCert | null, thresholds: Thresholds | null, l
         // the words of the result when it says more than the days do: a failure, a problem of the certificate itself, or a level the
         // days of the server's certificate do not explain (another certificate of the chain, thresholds changed since the run)
         problem: worse && reading.level !== 'ok' ? reading : null,
+        problemAt: worse && reading.level !== 'ok' && latest !== null ? latest.time : null,
       };
     }
   }

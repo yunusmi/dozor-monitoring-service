@@ -241,6 +241,11 @@ describe('the recent results from the API', () => {
     for (const cert of bad) expect(readServedCert(cert), JSON.stringify(cert)).toBeNull();
     const [point] = parseRawResults({ step: null, next_cursor: null, points: [{ ...raw, cert: { ...wire, valid_to: 'soon' } }] });
     expect(point).toEqual({ time: raw.time, location: 'fra', outcome: 'fail', error: 'checks.ssl.warning', cert: null });
+    // a certificate of the wrong shape fails only itself, never the page: the verdicts of every point stay
+    const points = parseRawResults({ step: null, next_cursor: null, points: [{ ...raw, cert: { ...wire, valid_to: 5, days_left: 'x' } }, { ...raw, cert: 'x' }, { ...raw, cert: [] }, { ...raw, cert: wire }] });
+    expect(points.map((p) => [p.outcome, p.error, p.cert?.daysLeft ?? null])).toEqual([['fail', 'checks.ssl.warning', null], ['fail', 'checks.ssl.warning', null], ['fail', 'checks.ssl.warning', null], ['fail', 'checks.ssl.warning', 71]]);
+    // a point itself off the contract still fails the page
+    expect(() => parseRawResults({ step: null, next_cursor: null, points: [{ ...raw, location: 7, cert: wire }] })).toThrow(TypeError);
   });
 
   it('an outcome of a newer server is no reading, never ok; aggregates, an unreadable time or a page off the contract are errors', () => {
@@ -511,6 +516,19 @@ describe('CertPanel with a served certificate', () => {
     expect(screen.getByRole('progressbar', { name: '9 дней' }).getAttribute('aria-valuenow')).toBe('10');
     expect(screen.getByText(/^Let's Encrypt R11 · до 13 дек\.? 2026/).className).toContain('chk-cert-warn');
     expect(screen.getByRole('listitem').querySelector('.dz-card-problem')).not.toBeNull();
+  });
+
+  it('a newer, worse result is said on its own line with its own time, never under the time of the certificate', async () => {
+    const newer = result('fail', 'checks.ssl.host_mismatch', 'fra', '2026-12-04T11:00:00.000Z');
+    const source: LatestResultSource = { latest: () => Promise.resolve({ result: newer, cert: seen(40, { at: '2026-12-01T08:00:00.000Z' }) }) };
+    await renderProbe(<CertPanel source={source} checkId="c1" target="auth.padelapp.club" runFrom={['fra']} envs={[{ id: 'e1', name: 'production' }]} thresholds={T14_3} />, OWNER);
+    const problem = await screen.findByText('сертификат выписан на другое имя');
+    const certLine = screen.getByText(/^Let's Encrypt R11 · до/);
+    expect(certLine.textContent).not.toContain('другое имя');
+    expect(certLine.textContent).toMatch(/1 дек/);
+    expect(problem.closest('p')?.textContent).toMatch(/4 дек/);
+    expect(problem.closest('p')?.textContent).not.toMatch(/1 дек/);
+    expect(problem.closest('p')?.className).toContain('chk-cert-bad');
   });
 
   it('an environment-less check says there is no data', async () => {

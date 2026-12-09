@@ -1,7 +1,12 @@
 // GET /services/{id}/history (S3/K6, T-342): the day cells of the window and one timeline of the incidents, deploys, maintenance
 // windows and check changes of a service. Read only from what exists (results aggregates, incidents, deploys, maintenance_windows,
-// audit_log of checks), with raw statements of the scope under the RLS of the company. Every source is read as a keyset page of at most
-// `limit + 1` rows by an index, and the few rows are merged here: a page never reads or sorts the whole window.
+// audit_log of checks), with raw statements of the scope under the RLS of the company. Every source returns a keyset page of at most
+// `limit + 1` rows, and the few rows are merged here. Not every read is bounded by an index (indexes follow in T-349):
+// - deploys (deploys_service_idx) and the entries of known checks (audit_log_object_idx, per check id) are;
+// - incidents have no index on root_service_id: the company's incidents of the window are walked by incidents_started_idx;
+// - maintenance windows have no index on service_ids: the company's windows are filtered;
+// - deleted checks have no index on the service of their snapshot: the company's check entries since `from` are filtered
+//   (at most MAX_GONE_CHECKS deleted checks).
 import { CHECK_KINDS, type CheckKind, isBoundedJsonObject } from '@dozor/contracts/common';
 import { HISTORY_DEFAULT_DAYS, HISTORY_KINDS, type HistoryKind, MAX_HISTORY_SPAN_DAYS, type HistoryItem } from '@dozor/contracts/services';
 import { objectView, type Subject } from '@dozor/core/config';
@@ -371,16 +376,17 @@ async function checkChanges(tenant: Tenant, input: TimelineInput): Promise<{ row
   ]);
   for (const row of current) known.set(str(row['id']).toLowerCase(), { kind: checkKind(row['kind']), envIds: envListOf(row['env_ids']), gone: false });
   // Checks deleted since the window began: their deletion entry still names the service (an update entry holds only what changed).
+  // Oldest first from `from`, so the cap of MAX_GONE_CHECKS keeps the deletions nearest the window (a past window keeps its own).
   const gone = await tenant.query(
     `SELECT object_id, diff->'before'->>'kind' AS kind, jsonb_typeof(diff->'before'->'env_ids') AS env_type,
             diff->'before'->'env_ids' AS env_ids
        FROM public.audit_log
       WHERE org_id = $1 AND object_type = 'check' AND at >= $2 AND diff->'before'->>'service_id' = $3 AND diff->'after' IS NULL
         AND jsonb_typeof(diff->'before') = 'object' AND object_id IS NOT NULL
-      ORDER BY at DESC, id DESC LIMIT $4`,
+      ORDER BY at ASC, id ASC LIMIT $4`,
     [tenant.orgId, input.from, input.serviceId, MAX_GONE_CHECKS],
   );
-  // Newest first: the first entry of a check wins (`known.has` below), as a check id is deleted once.
+  // A check id is deleted once: the first entry of a check wins (`known.has` below).
   for (const row of gone) {
     const id = strOrNull(row['object_id'])?.toLowerCase();
     if (id === undefined || !isUuid(id) || known.has(id)) continue;
@@ -389,9 +395,12 @@ async function checkChanges(tenant: Tenant, input: TimelineInput): Promise<{ row
     const envIds = type === 'null' ? null : type === 'array' ? envListOf(row['env_ids']) : undefined;
     known.set(id, { kind: checkKind(row['kind']), envIds, gone: true });
   }
-  if (known.size === 0) return { rows: [], known };
+  // Only the entries of checks the caller may see are read, so hidden changes never take the places of a page (readTimeline filters
+  // again as a second guard).
+  const visible = [...known].flatMap(([id, check]) => (checkChangeVisible(check, input) ? [id] : []));
+  if (visible.length === 0) return { rows: [], known };
 
-  const params: unknown[] = [tenant.orgId, [...known.keys()], input.from, input.to];
+  const params: unknown[] = [tenant.orgId, visible, input.from, input.to];
   const page = belowCursor('at', 'id', 'check_change', input.cursor, params);
   params.push(input.limit + 1);
   const rows = await tenant.query(

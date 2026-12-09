@@ -46,7 +46,7 @@ function input(over: Partial<OverviewInput> = {}): OverviewInput {
     maxServices: 1000,
     figures: new Map([[S1, figures(100, 1, 5)], [S2, figures(300, 0, 5)]]),
     incidents: [incident()],
-    roots: new Map([[ROOT, DB]]),
+    roots: new Map([[ROOT, { serviceId: DB, envId: PROD }]]),
     causeServices: new Map([[DB, service(DB, 'postgres-main', [PROD])]]),
     memberNames: new Map([[U1, 'Аня Ковалёва']]),
     summaries: new Map([[S1, summaryOf(3, ['ssl', 'http'], ['fra', `agent:${A1}`, `agent:${A2}`])]]),
@@ -121,6 +121,10 @@ describe('the answer', () => {
     const limited = buildOverview(input({ subject: { role: 'viewer', envScope: [DEV] }, causeServices: new Map([[DB, service(DB, 'postgres-main', [PROD])]]) }));
     expect(limited.open_incidents[0]?.cause).toBeNull();
     expect(buildOverview(input({ roots: new Map() })).open_incidents[0]?.cause).toBeNull();
+    // The service of the cause is visible, but the root incident is of an environment not shown: not named.
+    const devRoot = input({ roots: new Map([[ROOT, { serviceId: DB, envId: DEV }]]), causeServices: new Map([[DB, service(DB, 'postgres-main', [PROD, DEV])]]) });
+    expect(buildOverview(devRoot).open_incidents[0]?.cause).toMatchObject({ service_id: DB });
+    expect(buildOverview({ ...devRoot, envIds: [PROD] }).open_incidents[0]?.cause).toBeNull();
     expect(buildOverview(input({ incidents: [incident({ groupedInto: null, ackedBy: null, ackedAt: null, status: 'triggered' })] })).open_incidents[0]).toMatchObject({ cause: null, acked_by_name: null, acked_at: null });
     expect(buildOverview(input({ memberNames: new Map() })).open_incidents[0]?.acked_by_name).toBeNull();
   });

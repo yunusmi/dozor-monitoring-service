@@ -206,6 +206,8 @@ describe('the overview blocks of A1', () => {
     expect(answer.env_id).toBe(devEnv);
     expect(answer.services.map((s) => s.name)).toEqual(['alpha']);
     expect(answer.open_incidents.map((i) => i.id)).toEqual([devIncident]);
+    // Its root incident is of production, an environment not shown: the cause is not named although beta is visible to the owner.
+    expect(answer.open_incidents[0]?.cause).toBeNull();
     expect(answer.kpis).toMatchObject({ mtta: null, ssl_expiring: 0, slo_target: 99.9 });
   });
 });

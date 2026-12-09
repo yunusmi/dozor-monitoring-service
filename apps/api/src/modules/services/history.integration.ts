@@ -253,6 +253,15 @@ describe('the history of a service', () => {
     expect(paged).toEqual(whole);
   });
 
+  it('many newer changes of a check hidden from a limited member do not empty its first page', async () => {
+    // Runs after the paging test: it adds newer production changes the timeline of the owner would show first.
+    for (const interval of [180, 240, 300, 360, 420]) expect((await call(`/checks/${prodCheck}`, { method: 'PATCH', body: { kind: 'http', interval_s: interval } })).status).toBe(200);
+    const first = await history(`/services/${svc}/history?limit=2`, devOnly);
+    expect(first.items).toHaveLength(2);
+    expect(first.items.every((i) => i.kind !== 'check_change' || i.check_id !== prodCheck)).toBe(true);
+    expect(first.next_cursor).not.toBeNull();
+  });
+
   it('the window: asked bounds, refused ones, a broken cursor', async () => {
     const from = new Date(now - 2.5 * DAY).toISOString();
     const to = new Date(now - 1.5 * DAY).toISOString();

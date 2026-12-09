@@ -9,7 +9,7 @@ import { type Figures, stateOf, uptimeOf } from '../services/overview.ts';
 import type { DayParams } from '../services/read-params.ts';
 import type { StoredService } from '../services/store.ts';
 import type { OverviewParams } from './params.ts';
-import { type BannerIncident, type CertificateLook, type CheckSummary, expiringCount } from './read.ts';
+import { type BannerIncident, type CertificateLook, type CheckSummary, expiringCount, type RootIncident } from './read.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -43,8 +43,8 @@ export interface OverviewInput {
   readonly figures: ReadonlyMap<string, Figures>;
   /** Visible open incidents, newest first. */
   readonly incidents: readonly BannerIncident[];
-  /** Root incident id -> its service id. */
-  readonly roots: ReadonlyMap<string, string>;
+  /** Root incident id -> its service and environment. */
+  readonly roots: ReadonlyMap<string, RootIncident>;
   /** Services the causes name (with their environments, for objectView), by id. */
   readonly causeServices: ReadonlyMap<string, StoredService>;
   readonly memberNames: ReadonlyMap<string, string>;
@@ -60,8 +60,10 @@ export interface OverviewInput {
 
 function causeOf(incident: BannerIncident, input: OverviewInput): z.input<typeof Overview>['open_incidents'][number]['cause'] {
   if (incident.groupedInto === null) return null;
-  const serviceId = input.roots.get(incident.groupedInto);
-  const service = serviceId === undefined ? undefined : input.causeServices.get(serviceId);
+  const root = input.roots.get(incident.groupedInto);
+  // A root incident of an environment not shown is not named: its environment is outside the answer (Q-51).
+  if (root === undefined || !input.envIds.includes(root.envId)) return null;
+  const service = input.causeServices.get(root.serviceId);
   if (service === undefined) return null;
   // A cause in a service the member does not see is not named (Q-51).
   const view = objectView(input.subject, { kind: 'service', envIds: service.envs.map((e) => e.envId) }, input.companyEnvIds);

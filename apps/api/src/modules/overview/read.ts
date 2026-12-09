@@ -93,14 +93,23 @@ export async function readOpenIncidents(
   return incidents.filter((incident) => seesIncident(subject, incident, incident.serviceId === null ? undefined : envsOf.get(incident.serviceId), companyEnvIds));
 }
 
-/** The root service of every incident named as a group root: incident id -> service id (roots without a service are left out). */
-export async function readRootServices(tenant: Tenant, incidentIds: readonly string[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
+/** An incident named as a group root: its service and environment. */
+export interface RootIncident {
+  readonly serviceId: string;
+  readonly envId: string;
+}
+
+/** The root service and environment of every incident named as a group root, by incident id (roots without a service are left out). */
+export async function readRootServices(tenant: Tenant, incidentIds: readonly string[]): Promise<Map<string, RootIncident>> {
+  const out = new Map<string, RootIncident>();
   if (incidentIds.length === 0) return out;
-  const rows = await tenant.query(`SELECT id::text AS id, root_service_id::text AS root_service_id FROM public.incidents WHERE org_id = $1 AND id = ANY ($2::uuid[])`, [tenant.orgId, [...incidentIds]]);
+  const rows = await tenant.query(
+    `SELECT id::text AS id, root_service_id::text AS root_service_id, env_id::text AS env_id FROM public.incidents WHERE org_id = $1 AND id = ANY ($2::uuid[])`,
+    [tenant.orgId, [...incidentIds]],
+  );
   for (const row of rows) {
-    const service = uuidOrNull(row['root_service_id']);
-    if (service !== null) out.set(str(row['id'], 'incident id'), service);
+    const serviceId = uuidOrNull(row['root_service_id']);
+    if (serviceId !== null) out.set(str(row['id'], 'incident id'), { serviceId, envId: str(row['env_id'], 'incident environment') });
   }
   return out;
 }

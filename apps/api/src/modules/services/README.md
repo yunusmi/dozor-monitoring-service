@@ -34,7 +34,10 @@ deploys (environments shown), maintenance windows naming the service (any enviro
 updated with the setting names only, deleted; the check environments decide visibility through `objectView`). Window: default the last
 91 days, at most 400 days; `from`/`to` are fixed into the cursor. The cursor is `(at, kind, id)` merged across the four sources; a page
 may be shorter than `limit` while `next_cursor` is set. Day cells come from `uptime_daily_of_org` (UTC days; down below
-`DAY_PARAMS.downBelowMilli`, Q-33 interim 95 %).
+`DAY_PARAMS.downBelowMilli`, Q-33 interim 95 %). Day cells and the window uptime are computed from the service's current checks:
+deleting a check also removes its results from past days, so past day cells can change. The overview strip works the same way.
+Only check changes the caller may see are read, so hidden changes never take up a page. Deleted checks are looked up oldest first
+from `from`, capped at `MAX_GONE_CHECKS`.
 
 Services routes also take an API token with `services:write` (Terraform, CI). Descriptors marked TODO-contracts live in
 `descriptors.ts` until they move to `@dozor/contracts`.

@@ -51,7 +51,7 @@ export class OverviewController {
     });
     const banner = incidents.slice(0, MAX_OVERVIEW_INCIDENTS);
     const roots = await readRootServices(tenant, [...new Set(banner.flatMap((i) => (i.groupedInto === null ? [] : [i.groupedInto])))]);
-    await lookUp([...new Set(roots.values())]);
+    await lookUp([...new Set([...roots.values()].map((root) => root.serviceId))]);
     const memberNames = await readMemberNames(tenant, [...new Set(banner.flatMap((i) => (i.ackedBy === null ? [] : [i.ackedBy])))]);
     const summaries = await readCheckSummaries(tenant, ids, shown);
     const agentNames = await readAgentNames(tenant, [...new Set([...summaries.values()].flatMap((s) => s.agentIds))]);

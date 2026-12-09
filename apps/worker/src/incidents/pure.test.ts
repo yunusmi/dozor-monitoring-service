@@ -14,8 +14,9 @@ import { describe, expect, it } from 'vitest';
 import type { ChangedObject } from '@dozor/core/config';
 import { openingRefusal } from './access.ts';
 import { asConflict, EngineConflict, retryOnConflict } from './conflict.ts';
-import { selectedLocations, titleOf } from './engine.ts';
+import { about as engineAbout, selectedLocations, titleOf } from './engine.ts';
 import { notificationsOf, recoveryOf } from './notifications.ts';
+import { IncidentNotifySchema, PLAN_BASE_MAX } from '../notifier/core/payload.ts';
 import { INTERIM_ENGINE_PARAMS } from './params.ts';
 import { readSnapshot } from '@dozor/core/oncall';
 import { adminsCopy, chooseBinding, gapAfterStepZero, NO_GAP, openingPolicy, toCoreTarget } from './policy.ts';
@@ -259,6 +260,51 @@ describe('notifications', () => {
     const base = { incidentId, incident: closed.incident, patch, expect: ex, events, timers };
     expect(recoveryOf({ ...base, notifyRecovery: true }, ENV, 'warning')).toMatchObject({ reason: 'recovery', audience: 'recovery' });
     expect(recoveryOf({ ...base, notifyRecovery: false }, ENV, 'warning')).toBeNull();
+  });
+});
+
+describe('messages of the engine (T-212 stamp, T-279)', () => {
+  const told = (reason: string, at: number, data: Record<string, string | number> = {}) =>
+    ({ type: 'notified' as const, at, actorId: null, data: { reason, ...data } });
+
+  it('carry the plan base of the row after the change, and never a decision instant (the engine clock is not the database clock)', () => {
+    const at = Date.UTC(2026, 11, 10);
+    const messages = notificationsOf(
+      engineAbout(incident({ planBase: 2, escalationLevel: 3 }), [
+        { type: 'note' as const, at, actorId: null, data: { kind: 'released' } },
+        told('first_notice', at),
+        told('escalation', at, { index: 3 }),
+        told('repeat', at),
+      ]),
+    );
+    expect(messages).toEqual([
+      { v: 1, source: 'incident', incidentId: 'inc-1', envId: ENV, severity: 'critical', reason: 'first_notice', audience: 'step0', planBase: 2 },
+      { v: 1, source: 'incident', incidentId: 'inc-1', envId: ENV, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 3, planBase: 2 },
+      { v: 1, source: 'incident', incidentId: 'inc-1', envId: ENV, severity: 'critical', reason: 'repeat', audience: 'repeat', planBase: 2 },
+    ]);
+    for (const message of messages) expect(message).not.toHaveProperty('at');
+    expect(engineAbout(incident(), []).stamp).toEqual({ planBase: 0 });
+  });
+
+  it('an opening is stamped with the plan base of the new incident (0); a plan base out of bounds is left out, the row stays readable', () => {
+    const id = '0190a1b2-c3d4-7e5f-8a9b-0000000000f1';
+    const [opening] = notificationsOf(engineAbout(incident({ id }), [told('opened', 1)]));
+    expect(opening).toMatchObject({ audience: 'step0', planBase: 0 });
+    expect(IncidentNotifySchema.safeParse(opening).success).toBe(true);
+    const [highest] = notificationsOf(engineAbout(incident({ id, planBase: PLAN_BASE_MAX }), [told('opened', 1)]));
+    expect(highest).toMatchObject({ planBase: PLAN_BASE_MAX });
+    for (const planBase of [-1, 1.5, Number.NaN, PLAN_BASE_MAX + 1]) {
+      const [message] = notificationsOf(engineAbout(incident({ id, planBase }), [told('opened', 1)]));
+      expect(message).not.toHaveProperty('planBase');
+      expect(IncidentNotifySchema.safeParse(message).success).toBe(true);
+    }
+  });
+
+  it('a recovery message is not stamped', () => {
+    const closed = resolve(incident({ planBase: 1, escalationLevel: 1 }), { at: 5, actorId: null, reason: 'auto', ackOnResolve: 'leave_null', roundAt: 4 });
+    if (closed.kind !== 'changed') throw new Error('expected a change');
+    const recovery = recoveryOf({ ...closed, notifyRecovery: true }, ENV, 'critical');
+    expect(recovery).toEqual({ v: 1, source: 'incident', incidentId: 'inc-1', envId: ENV, severity: 'critical', reason: 'recovery', audience: 'recovery' });
   });
 });
 

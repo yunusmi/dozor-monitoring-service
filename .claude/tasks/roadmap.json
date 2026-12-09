@@ -10838,16 +10838,18 @@
         "packages/database/src/models/ops/**",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
-        "migrations 0003-60.. reversible, up/down/up on a slot (database-migration skill); full migrations.integration green (orchestrator runs the long test)",
+        "migrations 0003-90.. reversible, up/down/up on a slot (database-migration skill); full migrations.integration green (orchestrator runs the long test)",
         "RLS (FORCE) and tenant policy on every new table, grants as narrow as the readers need (dozor_app; dozor_system only where a sweep lists companies)",
         "models and ops recorded.ts catalog updated",
         "outbox_kind_check accepts realtime; existing kinds unchanged",
         "database unit and integration (constraints, rls, models) green"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): ACCEPT with minors on condition - I-1 0003-62 rebuilt the notify index so old code seq-scans (make it order-independent), I-2 numbers before applied 0003-70/80 (renumber 9x), I-3 rollback order note, trigger WHEN, quiet-window note, digest enabled/enabled_at check, owner-cascade and down-with-realtime tests",
+      "evidence": [
+        "review round 2 APPROVED; database unit 543/543 and typecheck; migrations integration 120/120 on fresh slots t310p/t310q (up, down-up, failure at the last statement leaves nothing)"
+      ],
+      "review": "round 1 (opus): ACCEPT with minors on condition - I-1 0003-62 rebuilt the notify index so old code seq-scans (make it order-independent), I-2 numbers before applied 0003-70/80 (renumber 9x), I-3 rollback order note, trigger WHEN, quiet-window note, digest enabled/enabled_at check, owner-cascade and down-with-realtime tests | round 2 (opus): APPROVED (db2dcb33)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -11925,6 +11927,36 @@
         "contracts additive with endpoint-table rows",
         "web G3 shows counters, the delete button and the header test button",
         "unit and integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-346",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Narrow outbox_pending_idx to kind <> 'realtime' after the T-287 worker is deployed (found during the T-310 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-287",
+        "T-310"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-94-*",
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a migration rebuilds outbox_pending_idx WHERE status = 'pending' AND kind <> 'realtime' concurrently-safe in a quiet window",
+        "the notify POLL_SQL plan uses it",
+        "down restores the old index",
+        "catalog and migration tests"
       ],
       "evidence": [],
       "review": null,

@@ -127,6 +127,8 @@ export const access: AreaAccess = {
     outbox: tenant(si(['org_id', 'kind', 'payload', 'max_attempts', 'due_at']), {
       select: 'all',
       update: ['status', 'attempts', 'next_retry_at', 'last_attempt_at', 'retry_delay_ms'],
+      // T-310: the relay deletes a realtime row once it is published; trigger outbox_delete_realtime_only refuses any other kind.
+      delete: true,
     }),
     // ---- status pages, SLO, deploys ----
     status_pages: tenant(
@@ -147,6 +149,17 @@ export const access: AreaAccess = {
     ),
     slos: tenant(siud(['org_id', 'id', 'name', 'service_ids', 'sli', 'target', 'window_days'], ['name', 'service_ids', 'sli', 'target', 'window_days'])),
     deploys: tenant(si(['org_id', 'id', 'env_id', 'service_id', 'version', 'deployed_by', 'source'])),
+    // ---- alert rules, digest, snoozes, once-only sends (T-310) ----
+    alert_rules: tenant(siu(['org_id', 'defaults'], ['defaults'])),
+    alert_rule_overrides: tenant(siud(['org_id', 'env_id', 'rules'], ['rules'])),
+    digest_settings: tenant(
+      siu(
+        ['org_id', 'enabled', 'send_time', 'timezone', 'sections', 'enabled_at'],
+        ['enabled', 'send_time', 'timezone', 'sections', 'enabled_at'],
+      ),
+    ),
+    incident_snoozes: tenant(siud(['org_id', 'incident_id', 'user_id', 'until'], ['until'])),
+    scheduled_sends: tenant(sid(['org_id', 'kind', 'key'])),
   },
   withoutRls: { check_results: RESULT },
   views: {
@@ -174,6 +187,7 @@ export const access: AreaAccess = {
     'public.check_service_ids()',
     'public.check_subscriber_components()',
     'public.reset_domain_verification()',
+    'public.outbox_delete_realtime_only()',
   ],
   // Chunks, compressed chunks, materialization tables and the partial and direct views of the aggregates. No grant at all is declared
   // there: any grant in this schema is red.

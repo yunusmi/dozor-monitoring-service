@@ -1,4 +1,5 @@
 import type { useApi } from '../../app/public';
+import type { LatestResultSource } from '../checks/allSource';
 import {
   HISTORY_MAX_DAYS,
   HISTORY_MAX_PAGE_ITEMS,
@@ -27,8 +28,9 @@ import {
  *      none (fails closed). A service with `enabled: false` in the environment is shown, quietly marked "switched off".
  *   3. `GET /services/{id}/checks?env=<id>` rows may carry `stats: {p95_ms, recent[]}` (the last results, oldest first, each "up" or
  *      "down", at most 48) for the mini strip and p95 of S3. A missing `stats` is shown as "no data", never as up.
- *   4. An SSL check row may carry `cert: {issuer, expires_at}` (the certificate last seen by the check) for K4. The days left are
- *      computed in the browser from `expires_at`. A missing `cert` is "no reading yet", never "valid".
+ *   4. (Served since T-350, read since T-352.) K4 does not read a certificate from the check row (no endpoint serves one there): it reads
+ *      the recent raw results of each SSL check (`GET /checks/{id}/results`, their `cert`) the way features/checks does (`latest`, the
+ *      LatestResultSource of checks/allSource.ts). No reading is "no data", never "valid".
  *   5. (In the contract since T-342, `servicesHistory`.) `GET /services/{id}/history?env=&cursor=&limit=` -> `{uptime, days[], items[], next_cursor}`
  *      for K6, read by `parseHistory` below; the paging rule (follow short pages) is `collectHistory` of logic.ts.
  *   6. A service that exists in an environment has an entry in `envs`; an environment without an entry means "not used there". The wizard
@@ -61,14 +63,8 @@ export interface CheckStats {
   readonly recent: readonly ('up' | 'down')[];
 }
 
-export interface CertReading {
-  readonly issuer: string | null;
-  readonly expiresAt: string;
-}
-
 export interface CheckRow extends CheckRecord {
   readonly stats: CheckStats | null;
-  readonly cert: CertReading | null;
 }
 
 export type HistoryState = 'up' | 'degraded' | 'down' | 'none';
@@ -109,7 +105,8 @@ export interface HistoryPage {
   readonly next: string | null;
 }
 
-export interface ServicesSource {
+/** The endpoints of the services themselves (createHttpServicesSource). */
+export interface ServicesEndpoints {
   /** The services visible to the member; `envId` narrows them to one environment. */
   list(envId: string | null, signal: AbortSignal): Promise<readonly ServiceRow[]>;
   get(id: string, signal: AbortSignal): Promise<ServiceRow>;
@@ -121,6 +118,9 @@ export interface ServicesSource {
   /** Live reachability of an address. Rejects on a transport problem; a refused connection is an ANSWER with `ok: false`. */
   probe(request: ProbeRequest, signal: AbortSignal): Promise<ProbeAnswer>;
 }
+
+/** What the screens read: the services and, for K4, the recent results of an SSL check (features/checks, `latest`). */
+export interface ServicesSource extends ServicesEndpoints, LatestResultSource {}
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -150,15 +150,6 @@ export function readStats(raw: unknown): CheckStats | null {
   return { p95Ms: typeof p95 === 'number' && Number.isFinite(p95) && p95 >= 0 ? p95 : null, recent };
 }
 
-/** `cert` of an SSL check row (assumption 4); also read by G1 (features/checks). */
-export function readCert(raw: unknown): CertReading | null {
-  if (!isRecord(raw)) return null;
-  const expires = raw['expires_at'];
-  if (typeof expires !== 'string' || Number.isNaN(Date.parse(expires))) return null;
-  const issuer = raw['issuer'];
-  return { issuer: typeof issuer === 'string' && issuer !== '' ? issuer : null, expiresAt: expires };
-}
-
 /** A page that is not a page of services is an error (shown with a retry); a row that does not match the contract is an error too: a half list would hide a service. */
 export function parseServiceRows(raw: unknown): { rows: ServiceRow[]; next: string | null } {
   const page = parseServicePage(raw);
@@ -185,7 +176,7 @@ export function parseCheckRows(raw: unknown): CheckRow[] {
   const rawRows = Array.isArray(raw) ? (raw as unknown[]) : [];
   return records.map((rec, i) => {
     const row = rawRows[i];
-    return { ...rec, stats: readStats(isRecord(row) ? row['stats'] : undefined), cert: readCert(isRecord(row) ? row['cert'] : undefined) };
+    return { ...rec, stats: readStats(isRecord(row) ? row['stats'] : undefined) };
   });
 }
 
@@ -261,7 +252,8 @@ const MAX_PAGES = 50;
 /** Items asked per history request: one batch of the tab (`HISTORY_BATCH.want`); the server may answer fewer (see `collectHistory`). */
 export const HISTORY_PAGE_LIMIT = 20;
 
-export function createHttpServicesSource(api: ReturnType<typeof useApi>): ServicesSource {
+/** The services endpoints; the screens add `latest` of features/checks (useSource.ts). */
+export function createHttpServicesSource(api: ReturnType<typeof useApi>): ServicesEndpoints {
   const one = (id: string): string => `${SERVICES_PATH}/${encodeURIComponent(id)}`;
   return {
     async list(envId, signal) {

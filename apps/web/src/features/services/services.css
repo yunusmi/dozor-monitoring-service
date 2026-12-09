@@ -118,3 +118,13 @@
 .svc-section-link:hover { text-decoration: underline; color: var(--color-text); }
 .svc-edit-link { display: inline-flex; padding: 4px; border-radius: var(--radius-md); color: var(--color-neutral-400); }
 .svc-edit-link:hover { color: var(--color-text); }
+
+/* K4: the card of the mockup inside the list row (the words and the reduction are those of features/checks, CertInfo). */
+.svc-cert-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.svc-cert-icon { flex: none; color: var(--color-neutral-400); }
+.svc-cert-icon-bad { flex: none; color: var(--color-accent); }
+.svc-cert-bar { margin: 4px 0; }
+.svc-cert-bar-quiet .dz-progress-fill { background: var(--color-neutral-500); }
+.svc-cert-warn { color: var(--color-accent-300); }
+.svc-cert-bad { color: var(--color-accent-200); }
+.svc-cert-at { color: var(--color-neutral-400); }

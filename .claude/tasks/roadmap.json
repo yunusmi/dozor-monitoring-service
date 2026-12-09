@@ -11944,9 +11944,14 @@
         "apps/web/src/features/alerting/**",
         "apps/web/src/features/search/**",
         "apps/web/src/features/imports/imports.test.tsx",
-        "apps/web/src/features/profile/profile.test.tsx"
+        "apps/web/src/features/profile/profile.test.tsx",
+        "apps/web/src/features/profile/ProfilePage.tsx",
+        "apps/web/src/features/profile/messages.ts",
+        "apps/web/src/features/oncall/OnCallPage.tsx",
+        "apps/web/src/features/oncall/messages.ts",
+        "apps/web/src/features/oncall/oncall.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "menu sections, order and entries match the handoff",
         "X7 empty states per the mockup",
@@ -11955,7 +11960,7 @@
         "web lint, typecheck, test green"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 screens out of the menu lose their section (env switch jumps to Обзор, nothing marked, settings pages show the app menu); I2 escalation policies, security and sessions reachable only via ⌘K; I3 search reset opens other-env hits in the current env; I4 test fixes uncommitted",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

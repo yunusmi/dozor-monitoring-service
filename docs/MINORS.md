@@ -71,3 +71,7 @@ Each item: task it came from, where, what. Strike through when done.
 - The preview invalidation before the re-render refetches the key about to go inactive (one wasted request per publish or rebase).
 - The fake preview always returns SAMPLE_PREVIEW, so the final assertion of the moved-services tests proves the redraw, not the state.
 - T-347: the leave-guard focus test ("Stay is focused") failed once in the full web run under load and passes alone (74/74); same class as the onboarding focus flake.
+
+## T-348 (web K4 and S1)
+- Nothing pins that K1 passes the saved check's run_from to the certificate readings (the form fake ignores locations); assert it in the K1 test.
+- K4 reads 50 recent points per check; an older decisive level beyond them is not seen.

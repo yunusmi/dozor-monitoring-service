@@ -18,7 +18,8 @@ import {
   type AgentSocket,
   type SessionStore,
 } from './session.ts';
-import type { BuiltSync, WriteOutcome } from './store.ts';
+import type { BuiltSync, DiscoveryOutcome, WriteOutcome } from './store.ts';
+import type { Discovery } from './discoveries.ts';
 import { ResultsUnavailableError, type ResultSink, type Submitted } from './handoff.ts';
 import { MAX_UNCONFIRMED, MAX_UNCONFIRMED_BYTES } from './session.ts';
 
@@ -80,6 +81,11 @@ function fakeStore(log: string[], overrides: Partial<SessionStore> = {}): Sessio
       return 'written';
     },
     markOffline: () => Promise.resolve({ opened: 1, noData: 2, skipped: false, lastSeenAt: 0, retryInMs: null, judgedAt: 7_000 }),
+    writeDiscoveries: async (_agent, items, connectedAt): Promise<DiscoveryOutcome> => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      log.push(`discovered ${items.length} @${connectedAt}`);
+      return 'written';
+    },
     ...overrides,
   };
 }
@@ -1063,5 +1069,91 @@ describe('results handed to the worker through the broker (T-215)', () => {
     expect(sink.published).toEqual([0, 1, 2, 3, 4]);
     expect(session.unconfirmedCount).toBe(2);
     expect(socket.closedWith).toBeNull();
+  });
+});
+
+describe('discover.result (T-252)', () => {
+  const discoverFrame = (items: unknown, extra: Record<string, unknown> = {}): Buffer => Buffer.from(JSON.stringify({ type: 'discover.result', items, ...extra }));
+
+  it('is stored before the pong, with the time of its connection; hosts in lower case, repeats merged, a bad item left out, never logged', async () => {
+    const log: string[] = [];
+    const logged: string[] = [];
+    const written: Discovery[][] = [];
+    const store = fakeStore(log, {
+      writeDiscoveries: (_agent, items, connectedAt) => {
+        written.push([...items]);
+        log.push(`discovered ${items.length} @${connectedAt}`);
+        return Promise.resolve('written' as const);
+      },
+    });
+    const { socket, session } = start(store, Date.now, new AgentRegistry(), log, logged);
+    socket.emit(
+      'message',
+      discoverFrame([
+        { kind: 'postgres', host: 'DB.Local', port: 5432 },
+        { kind: 'postgres', host: 'db.local', port: 5432 },
+        { kind: 'mysql', host: 'db.local', port: 3306 },
+        { kind: 'redis', host: 'cache one', port: 6379 },
+        { kind: 'redis', host: '10.0.0.9', port: 6379 },
+      ]),
+      false,
+    );
+    socket.emit('ping', Buffer.from([0, 0, 0, 7]));
+    await session.idle();
+    expect(log).toEqual(['sync', 'discovered 2 @5000', 'pong 00000007']);
+    expect(written).toEqual([
+      [
+        { kind: 'redis', host: '10.0.0.9', port: 6379 },
+        { kind: 'postgres', host: 'db.local', port: 5432 },
+      ],
+    ]);
+    const line = logged.find((l) => l.includes('agents.discovery_stored')) ?? '';
+    expect(line).toContain('"items":2');
+    // mysql by the contract, the repeat and "cache one" here
+    expect(line).toContain('"dropped":3');
+    expect(logged.join('\n')).not.toContain('db.local');
+    expect(logged.join('\n')).not.toContain('10.0.0.9');
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it('a list of an older connection is not stored and still acknowledged', async () => {
+    const log: string[] = [];
+    const logged: string[] = [];
+    const { socket, session } = start(fakeStore(log, { writeDiscoveries: () => Promise.resolve('stale' as const) }), Date.now, new AgentRegistry(), log, logged);
+    socket.emit('message', discoverFrame([{ kind: 'http', host: 'web', port: 80 }]), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 8]));
+    await session.idle();
+    expect(log).toEqual(['sync', 'pong 00000008']);
+    expect(logged.some((l) => l.includes('agents.discovery_stale'))).toBe(true);
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it('a list that cannot be stored ends the connection with 1011 and its ping is never answered', async () => {
+    const log: string[] = [];
+    const { socket, session } = start(fakeStore(log, { writeDiscoveries: () => Promise.reject(new Error('database down')) }), Date.now, new AgentRegistry(), log);
+    socket.emit('message', discoverFrame([]), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 9]));
+    await session.idle();
+    expect(socket.closedWith).toBe(AGENT_CLOSE.serverError);
+    expect(log.some((entry) => entry.startsWith('pong'))).toBe(false);
+  });
+
+  it('a removed agent is closed with 4401', async () => {
+    const { socket, session } = start(fakeStore([], { writeDiscoveries: () => Promise.resolve('gone' as const) }));
+    socket.emit('message', discoverFrame([]), false);
+    await session.idle();
+    expect(socket.closedWith).toBe(AGENT_CLOSE.removed);
+  });
+
+  it('an empty list is stored (the agent found nothing); a broken envelope is refused with 1008', async () => {
+    const log: string[] = [];
+    const { socket, session } = start(fakeStore(log), Date.now, new AgentRegistry(), log);
+    socket.emit('message', discoverFrame([]), false);
+    await session.idle();
+    expect(log).toEqual(['sync', 'discovered 0 @5000']);
+    socket.emit('message', discoverFrame([], { extra: 1 }), false);
+    await session.idle();
+    expect(socket.closedWith).toBe(AGENT_CLOSE.policy);
+    expect(log).toEqual(['sync', 'discovered 0 @5000']);
   });
 });

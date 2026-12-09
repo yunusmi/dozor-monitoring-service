@@ -8007,7 +8007,7 @@
         "packages/database/src/models/ops/ops.integration.ts",
         "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "an invalid round pages the environment admins once through the real notifier (integration test)",
         "no page for a round that is only blind",
@@ -8015,7 +8015,9 @@
         "migration check_rounds.invalid boolean NOT NULL DEFAULT false (UPDATE grant for dozor_app), up/down/up; the ops/recorded.ts checksum line is added by the orchestrator after T-221 merges",
         "merge order: after T-223 - with the old line-count step test, two levels around 0003-80 have equal dump lengths (expected 15 to be 16); worker unit/tsc/lint, round-invalid + incidents integration and database unit are green (2026-12-05)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT; migration test up/down/up 112/112 on t220h/t220i; database unit 539, worker unit 717, tsc 0, lint 0; round-invalid + incidents integration 17/17; check-diff ok"
+      ],
       "review": "reviewer af1d70d639ae2d12f round 1 CHANGES_REQUESTED: the integration test never runs the real notifier path (relay, DeliveryConsumer, FanoutHandler round_invalid, loadAdmins, EmailSender); no test that a blind-only round does not page; archived/missing environment still pages (orchestrator: skip like openings); fieldOf clamps code points vs zod UTF-16 length",
       "blockers": [],
       "retries": 1,

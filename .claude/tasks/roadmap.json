@@ -11968,7 +11968,7 @@
         "apps/web/src/features/oncall/messages.ts",
         "apps/web/src/features/oncall/oncall.test.tsx"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "menu sections, order and entries match the handoff",
         "X7 empty states per the mockup",
@@ -11979,7 +11979,7 @@
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 screens out of the menu lose their section (env switch jumps to Обзор, nothing marked, settings pages show the app menu); I2 escalation policies, security and sessions reachable only via ⌘K; I3 search reset opens other-env hits in the current env; I4 test fixes uncommitted",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T20:49:30.446Z"
     },
@@ -12038,7 +12038,7 @@
         "packages/database/src/client/integration/migrations.integration.ts",
         "packages/database/src/models/ops/storage-p23.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a migration rebuilds outbox_pending_idx WHERE status = 'pending' AND kind <> 'realtime' concurrently-safe in a quiet window",
         "the notify POLL_SQL plan uses it",

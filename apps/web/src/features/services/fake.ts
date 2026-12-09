@@ -1,4 +1,6 @@
 import { ApiError } from '../../app/public';
+import { latestOf } from '../checks/cert';
+import type { RawResult } from '../checks/contract';
 import type { CreateRequest, ProbeAnswer, ProbeRequest, ServiceRecord, UpdateRequest } from './contract';
 import type { CheckRow, HistoryDay, HistoryItem, HistoryPage, ServiceRow, ServicesSource } from './source';
 
@@ -9,12 +11,13 @@ export interface FakeServices extends ServicesSource {
     readonly updates: { id: string; request: UpdateRequest }[];
     readonly probes: ProbeRequest[];
     readonly history: { serviceId: string; envId: string | null; cursor: string | null }[];
+    readonly latest: { checkId: string; envId: string; locations: readonly string[] }[];
   };
   /** The rows as they are now. */
   rows(): readonly ServiceRow[];
 }
 
-export type FakeCall = 'list' | 'get' | 'checks' | 'history' | 'create' | 'update' | 'probe';
+export type FakeCall = 'list' | 'get' | 'checks' | 'history' | 'create' | 'update' | 'probe' | 'latest';
 
 export interface FakeOptions {
   /** Called before every call; return an Error to fail it. */
@@ -24,6 +27,8 @@ export interface FakeOptions {
   envs?: readonly { readonly id: string; readonly key: string }[];
   checks?: Readonly<Record<string, readonly CheckRow[]>>;
   history?: Readonly<Record<string, HistoryFixture>>;
+  /** Raw results by check id, newest first, as `GET /checks/{id}/results` serves them (any environment); default: `sampleResults`. */
+  results?: Readonly<Record<string, readonly RawResult[]>>;
   /** Decides a probe; default: a host ending in `.internal` or containing `down` does not answer. */
   reachable?: (host: string, port: number) => boolean;
   /** Milliseconds a probe takes, by host (to make an answer arrive late). */
@@ -79,17 +84,24 @@ function bars(n: number, down: readonly number[] = []): ('up' | 'down')[] {
   return Array.from({ length: n }, (_, i) => (down.includes(i) ? 'down' : 'up'));
 }
 
-export function sampleChecks(now: Date = new Date()): Record<string, CheckRow[]> {
-  const check = (id: number, kind: string, extra: Partial<CheckRow>): CheckRow => ({ id: uuid(id), kind, severity: 'critical', intervalS: 30, envIds: null, http: null, ssl: null, stats: null, cert: null, ...extra });
-  const in75 = new Date(now.getTime() + 75 * 86_400_000).toISOString();
+export function sampleChecks(): Record<string, CheckRow[]> {
+  const check = (id: number, kind: string, extra: Partial<CheckRow>): CheckRow => ({ id: uuid(id), kind, severity: 'critical', intervalS: 30, envIds: null, runFrom: ['fra'], http: null, ssl: null, stats: null, ...extra });
   return {
     [uuid(2)]: [
       check(201, 'http', { http: { method: 'GET', path: '/api', status: '200', jsonPath: null, equals: null, maxMs: null }, stats: { p95Ms: 92, recent: bars(24) } }),
       check(202, 'http', { http: { method: 'GET', path: '/push-api/health', status: '200', jsonPath: 'body.status', equals: 'ok', maxMs: null }, stats: { p95Ms: 503, recent: bars(24, [22, 23]) } }),
-      check(203, 'ssl', { intervalS: 21_600, ssl: { host: 'gateway.padelapp.club', port: 443, warnDays: 14, critDays: 3 }, cert: { issuer: "Let's Encrypt R11", expiresAt: in75 } }),
+      check(203, 'ssl', { intervalS: 21_600, ssl: { host: 'gateway.padelapp.club', port: 443, warnDays: 14, critDays: 3 } }),
     ],
     [uuid(1)]: [check(101, 'http', { http: { method: 'GET', path: '/health', status: '2xx', jsonPath: null, equals: null, maxMs: 2000 }, stats: { p95Ms: 41, recent: bars(24) } })],
   };
+}
+
+/** After the mockup K4 (gateway): the newest result of the SSL check of the sample, from `fra`, with the certificate it saw. */
+export function sampleResults(now: Date = new Date()): Record<string, RawResult[]> {
+  const validTo = new Date(now.getTime() + 75 * 86_400_000 + 3_600_000).toISOString();
+  const time = new Date(now.getTime() - 3_600_000).toISOString();
+  const cert = { issuer: "Let's Encrypt R11", validTo, daysLeft: 75, san: ['gateway.padelapp.club', '*.gateway.padelapp.club'], tls: 'TLSv1.3' };
+  return { [uuid(203)]: [{ time, location: 'fra', outcome: 'ok', error: null, cert }] };
 }
 
 /** The history of one service in the fake: the window and every item, served in pages of `pageSizes` (cycled; default 50 per page). */
@@ -159,11 +171,12 @@ const same = (a: string, b: string): boolean => a.normalize('NFC').trim().replac
 export function createFakeServicesSource(initial?: readonly ServiceRow[], options: FakeOptions = {}): FakeServices {
   const envs = options.envs ?? FAKE_ENVS;
   let rows: ServiceRow[] = [...(initial ?? sampleServices(envs))];
-  const checks = options.checks ?? sampleChecks(options.now);
+  const checks = options.checks ?? sampleChecks();
   const history = options.history ?? { [uuid(2)]: sampleHistory() };
+  const results = options.results ?? sampleResults(options.now);
   const reachable = options.reachable ?? ((host) => !host.endsWith('.internal') && !host.includes('down'));
   let next = 1000;
-  const calls: FakeServices['calls'] = { list: [], creates: [], updates: [], probes: [], history: [] };
+  const calls: FakeServices['calls'] = { list: [], creates: [], updates: [], probes: [], history: [], latest: [] };
 
   const gate = async (call: FakeCall): Promise<void> => {
     if (options.delayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, options.delayMs));
@@ -201,6 +214,12 @@ export function createFakeServicesSource(initial?: readonly ServiceRow[], option
       await gate('history');
       find(serviceId);
       return historyPage(history[serviceId] ?? { uptime: null, days: [], items: [] }, cursor);
+    },
+    async latest(checkId, envId, _signal, locations) {
+      calls.latest.push({ checkId, envId, locations });
+      await gate('latest');
+      // the reduction of features/checks itself: the decisive result and the newest certificate of the current locations
+      return latestOf(results[checkId] ?? [], locations);
     },
     async create(request, key) {
       calls.creates.push({ request, key });

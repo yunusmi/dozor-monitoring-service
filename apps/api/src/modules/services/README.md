@@ -23,10 +23,21 @@ PUT    /services/{id}/envs/{env} {base_url, enabled} → ServiceEnv             
 PUT    /services/{id}/deps [{depends_on_id, confirmed?}] → ServiceDep[]           services.manage
 PATCH  /services/{id}/deps/{to} {confirmed}  → ServiceDep                         services.manage                  TODO-contracts
 GET    /services/graph?env=                  → {nodes[{id,name,type}], edges[{from,to,source,confirmed}]}   view (company)
-GET    /overview?env=                        → {as_of, env_id, truncated, services[{id,name,type,state,uptime,p95_ms,env_ids}],
-                                                open_incidents[], kpis{services_total,services_ok,services_failing,open_incidents,uptime}}
-                                                                                  services.view (objects)          TODO-contracts
+GET    /services/{id}/history?env=&from=&to=&cursor=&limit=
+                                             → {service_id, env_ids, from, to, uptime, days[], items[], next_cursor}   services.view (objects)
 ```
+
+GET /overview moved to the `overview` module (T-342; same id, path and action).
+
+History (S3/K6, T-342, `history.ts`): one timeline, newest first, of incidents whose root is the service (environments shown),
+deploys (environments shown), maintenance windows naming the service (any environment), and check changes from the audit log (created,
+updated with the setting names only, deleted; the check environments decide visibility through `objectView`). Window: default the last
+91 days, at most 400 days; `from`/`to` are fixed into the cursor. The cursor is `(at, kind, id)` merged across the four sources; a page
+may be shorter than `limit` while `next_cursor` is set. Day cells come from `uptime_daily_of_org` (UTC days; down below
+`DAY_PARAMS.downBelowMilli`, Q-33 interim 95 %). Day cells and the window uptime are computed from the service's current checks:
+deleting a check also removes its results from past days, so past day cells can change. The overview strip works the same way.
+Only check changes the caller may see are read, so hidden changes never take up a page. Deleted checks are looked up oldest first
+from `from`, capped at `MAX_GONE_CHECKS`.
 
 Services routes also take an API token with `services:write` (Terraform, CI). Descriptors marked TODO-contracts live in
 `descriptors.ts` until they move to `@dozor/contracts`.

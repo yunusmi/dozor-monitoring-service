@@ -1,0 +1,213 @@
+// GET /overview (A1, T-342) over HTTP against the real database of a slot: what the services run and where, the daily strip, the
+// banner (acked by, probable cause), the KPIs (MTTA, certificates, SLO target), and what a member limited to one environment sees.
+import 'reflect-metadata';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { Injectable, type INestApplication, Module } from '@nestjs/common';
+import { Overview } from '@dozor/contracts/services';
+import { parseKeyring } from '@dozor/crypto/keyring';
+import { uuidv7 } from '@dozor/database/client';
+import { insertResults } from '@dozor/database/models/ops';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
+import { createApi } from '../../app/bootstrap.ts';
+import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
+import { createLogger } from '../../app/logger.ts';
+import { apiModule as checks } from '../checks/module.ts';
+import { apiModule as services } from '../services/module.ts';
+import { apiModule as tokens } from '../tokens/module.ts';
+import { apiModule as ws } from '../ws/module.ts';
+import { apiModule as overview } from './module.ts';
+
+const USER_HEADER = 'x-test-user';
+const MINUTE = 60_000;
+
+@Injectable()
+class HeaderAuthenticator implements Authenticator {
+  readonly kind = 'session' as const;
+  authenticate(request: AuthRequest): Promise<Principal | null> {
+    const user = request.headers[USER_HEADER];
+    if (typeof user !== 'string') return Promise.resolve(null);
+    return Promise.resolve({ kind: 'user', userId: user, via: 'session', sessionId: null, source: 'web' });
+  }
+}
+
+@Module({ providers: [HeaderAuthenticator], exports: [HeaderAuthenticator] })
+class AuthModule {}
+
+interface Answer {
+  readonly status: number;
+  readonly body: Record<string, unknown> & { error?: { code: string; field?: string } };
+}
+
+let db: ApiDatabase;
+let app: INestApplication;
+let base: string;
+let owner: Person;
+let devOnly: Person;
+let a: Company;
+let devEnv: string;
+
+async function call(path: string, options: { method?: string; body?: unknown; user?: Person } = {}): Promise<Answer> {
+  const method = options.method ?? 'GET';
+  const headers: Record<string, string> = { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId };
+  if (method === 'POST' || method === 'PATCH' || method === 'PUT') headers['idempotency-key'] = randomUUID();
+  if (options.body !== undefined) headers['content-type'] = 'application/json';
+  const response = await fetch(`${base}/api/v1${path}`, { method, headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }) });
+  const text = await response.text();
+  return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as Answer['body']) };
+}
+
+async function read(path: string, user: Person = owner): Promise<ReturnType<typeof Overview.parse>> {
+  const answer = await call(path, { user });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+  return Overview.parse(answer.body);
+}
+
+async function created(path: string, body: unknown): Promise<string> {
+  const answer = await call(path, { method: 'POST', body });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+  return answer.body['id'] as string;
+}
+
+beforeAll(async () => {
+  db = appDatabase();
+  owner = await createPerson(db);
+  devOnly = await createPerson(db);
+  a = await createCompany(db, owner);
+  devEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Environment.create({ orgId, name: 'Dev', key: 'dev', oncallEnabled: false }, { transaction })).id);
+  await db.tenant(a.orgId, ({ models, transaction, orgId }) =>
+    models.DomainVerification.create({ orgId, domain: 'example.com', method: 'dns', challenge: 'c'.repeat(43), verifiedAt: new Date() }, { transaction }),
+  );
+  await addMember(db, a, devOnly, 'viewer', [devEnv]);
+  app = await createApi({
+    database: db,
+    keyring: parseKeyring(KEY),
+    logger: createLogger(() => undefined),
+    modules: [services, overview, checks, tokens, ws, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }],
+  });
+  await app.listen(0, '127.0.0.1');
+  base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
+});
+
+afterAll(async () => {
+  await app?.close();
+  await db.close();
+});
+
+describe('the overview blocks of A1', () => {
+  let alpha: string;
+  let beta: string;
+  let agentId: string;
+  let prodIncident: string;
+  let devIncident: string;
+  let expiringInProd = 0;
+  const now = Date.now();
+
+  beforeAll(async () => {
+    agentId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) =>
+      (await models.Agent.create({ orgId, name: 'edge-1', tokenHash: randomBytes(32), envIds: [a.envId, devEnv], status: 'online' }, { transaction })).id,
+    );
+    alpha = await created('/services', {
+      name: 'alpha',
+      type: 'http',
+      envs: [
+        { env_id: a.envId, base_url: 'https://alpha.example.com', enabled: true },
+        { env_id: devEnv, base_url: 'https://dev-alpha.example.com', enabled: true },
+      ],
+    });
+    beta = await created('/services', { name: 'beta', type: 'http', envs: [{ env_id: a.envId, base_url: 'https://beta.example.com', enabled: true }] });
+    const http = await created(`/services/${alpha}/checks`, {
+      kind: 'http',
+      config: { method: 'GET', path: '/health', expect: { status: 200 } },
+      run_from: ['fra', `agent:${agentId}`],
+      min_locations: 1,
+    });
+    // The SSL checks the https hosts brought: 9 days left in production, 40 in dev.
+    const ssl = await db.tenant(a.orgId, ({ query, orgId }) => query(`SELECT id::text AS id, env_ids::text[] AS env_ids FROM public.checks WHERE org_id = $1 AND service_id = $2 AND kind = 'ssl'`, [orgId, alpha]));
+    expect(ssl.length).toBeGreaterThan(0);
+    const results = ssl.flatMap((row) => {
+      const envs = Array.isArray(row['env_ids']) ? (row['env_ids'] as string[]) : [a.envId, devEnv];
+      return envs.map((envId) => {
+        if (envId === a.envId) expiringInProd++;
+        return {
+          time: new Date(now - 10 * MINUTE),
+          checkId: String(row['id']),
+          envId,
+          location: 'fra',
+          roundAt: null,
+          outcome: 'ok' as const,
+          latencyMs: 50,
+          status: null,
+          error: null,
+          payload: { details: { days_left: envId === a.envId ? 9 : 40 } },
+        };
+      });
+    });
+    await db.tenant(a.orgId, ({ query, orgId }) =>
+      insertResults(query, orgId, [
+        ...results,
+        ...[1, 2, 3, 4].map((i) => ({ time: new Date(now - i * MINUTE), checkId: http, envId: a.envId, location: 'fra', roundAt: null, outcome: 'ok' as const, latencyMs: 100, status: 200, error: null, payload: null })),
+      ]),
+    );
+    // Production: beta failed, the owner acknowledged it after 10 minutes. Dev: alpha failed and was grouped into it.
+    prodIncident = uuidv7();
+    devIncident = uuidv7();
+    const started = new Date(now - 60 * MINUTE);
+    await db.tenant(a.orgId, ({ query, orgId }) =>
+      query(
+        `INSERT INTO public.incidents (org_id, id, number, kind, env_id, root_service_id, severity, status, title, started_at, acked_at, acked_by, escalation_policy_snapshot)
+         VALUES ($1, $2, 1, 'check', $3, $4, 'critical', 'acknowledged', 'beta down', $5, $6, $7, '{}'::jsonb),
+                ($1, $8, 2, 'check', $9, $10, 'warning', 'triggered', 'alpha slow', $11, NULL, NULL, '{}'::jsonb)`,
+        [orgId, prodIncident, a.envId, beta, started, new Date(started.getTime() + 10 * MINUTE), owner.userId, devIncident, devEnv, alpha, new Date(now - 30 * MINUTE)],
+      ),
+    );
+    await db.tenant(a.orgId, ({ query, orgId }) => query(`UPDATE public.incidents SET grouped_into = $2 WHERE org_id = $1 AND id = $3`, [orgId, prodIncident, devIncident]));
+    await db.tenant(a.orgId, ({ query, orgId }) =>
+      query(
+        `INSERT INTO public.slos (org_id, id, name, service_ids, sli, target) VALUES ($1, $2, 'loose', $4::uuid[], '{}'::jsonb, 99.5), ($1, $3, 'strict', $4::uuid[], '{}'::jsonb, 99.9)`,
+        [orgId, uuidv7(), uuidv7(), [alpha]],
+      ),
+    );
+  });
+
+  it('a member of every environment: what runs where, the strip, the banner and the KPIs', async () => {
+    const answer = await read('/overview');
+    expect(answer.env_id).toBeNull();
+    expect(answer.truncated).toBe(false);
+    expect(answer.services.map((s) => s.name)).toEqual(['alpha', 'beta']);
+    const first = answer.services[0];
+    expect(first?.check_kinds).toEqual(['http', 'ssl']);
+    expect(first?.regions).toEqual(['fra']);
+    expect(first?.agents).toEqual([{ id: agentId, name: 'edge-1' }]);
+    expect(first?.days).toHaveLength(90);
+    expect(first?.days.at(-1)).toBe('up');
+    expect(answer.services[1]?.days.every((d) => d === 'none')).toBe(true);
+
+    expect(answer.open_incidents.map((i) => i.id)).toEqual([devIncident, prodIncident]);
+    expect(answer.open_incidents[1]).toMatchObject({ title: 'beta down', acked_by: owner.userId, acked_by_name: 'Hidden Name', cause: null });
+    expect(answer.open_incidents[0]).toMatchObject({ title: 'alpha slow', acked_at: null, cause: { incident_id: prodIncident, service_id: beta, name: 'beta' } });
+    expect(answer.kpis).toMatchObject({ services_total: 2, open_incidents: 2, mtta: 600, ssl_expiring: expiringInProd, slo_target: 99.9 });
+    expect(answer.kpis.checks_total).toBeGreaterThanOrEqual(2);
+  });
+
+  it('a member limited to dev: no production service, incident, cause, agent name or figure', async () => {
+    const answer = await read('/overview', devOnly);
+    expect(answer.services.map((s) => s.name)).toEqual(['alpha']);
+    expect(answer.services[0]?.env_ids).toEqual([devEnv]);
+    expect(answer.services[0]?.agents).toEqual([{ id: agentId, name: null }]);
+    expect(answer.open_incidents.map((i) => i.id)).toEqual([devIncident]);
+    expect(answer.open_incidents[0]?.cause).toBeNull();
+    expect(answer.kpis).toMatchObject({ services_total: 1, open_incidents: 1, mtta: null, ssl_expiring: 0 });
+    expect((await call(`/overview?env=${a.envId}`, { user: devOnly })).body.error?.code).toBe('not_found');
+  });
+
+  it('`env` narrows the owner to one environment', async () => {
+    const answer = await read(`/overview?env=${devEnv}`);
+    expect(answer.env_id).toBe(devEnv);
+    expect(answer.services.map((s) => s.name)).toEqual(['alpha']);
+    expect(answer.open_incidents.map((i) => i.id)).toEqual([devIncident]);
+    // Its root incident is of production, an environment not shown: the cause is not named although beta is visible to the owner.
+    expect(answer.open_incidents[0]?.cause).toBeNull();
+    expect(answer.kpis).toMatchObject({ mtta: null, ssl_expiring: 0, slo_target: 99.9 });
+  });
+});

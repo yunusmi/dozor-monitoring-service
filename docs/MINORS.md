@@ -52,3 +52,15 @@ Each item: task it came from, where, what. Strike through when done.
 
 ## T-310 (storage packages 2-3)
 - DigestSetting.enabledAt is CreationOptional<Date | null> although the database requires it when enabled is true; document on the model or tighten the type.
+
+## T-342 (history and overview API)
+- Overview certificates capped at 10000 pairs without ORDER BY, so ssl_expiring undercounts unpredictably above the cap; open_incidents KPI capped at 1000 silently (older cap).
+
+## T-338 (web A2 incident)
+- The graph is not refreshed by realtime or polling; a dependency edit shows after 5 min on refocus or remount.
+- The 1 h window margin assumes the client clock is at most 1 h behind the server.
+
+## T-328 (digest, reminders, SLO burn)
+- Cursors and the once-only problem log live in process memory: a restart starts from the first page and logs a problem once more.
+- T-342: no test pins the ascending order and the 5000 cap of deleted checks in history.
+- T-342: the hidden-changes integration test adds 5 PATCHes to a shared fixture and depends on test order.

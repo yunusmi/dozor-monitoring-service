@@ -58,6 +58,25 @@
 .inc-actions-list { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.45; }
 .inc-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .inc-form { display: flex; flex-direction: column; gap: 14px; }
+.inc-lead { margin: 0; max-width: 640px; font-size: 14px; line-height: 1.5; color: var(--color-neutral-300); overflow-wrap: anywhere; }
+.inc-placeholder { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* A2 "Цепочка зависимостей": a dependent on top, the root cause at the bottom; only a failure is accented, the root cause glows */
+.inc-chain-wrap { display: flex; flex-direction: column; gap: 10px; }
+.inc-chain { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.inc-chain-item { display: flex; flex-direction: column; gap: 8px; }
+.inc-chain-arrow { color: var(--color-neutral-500); padding-left: 14px; }
+.inc-node { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px; border-radius: var(--radius-md); border: 1px solid var(--color-neutral-700); }
+.inc-node-name { min-width: 0; overflow-wrap: anywhere; }
+.inc-node-note { margin-left: auto; padding-left: 8px; white-space: nowrap; color: var(--color-neutral-400); }
+.inc-node-problem { border-color: var(--color-accent-600); }
+.inc-node-problem .inc-node-note { color: var(--color-accent-200); }
+.inc-node-root { border-color: var(--color-accent); box-shadow: 0 0 16px color-mix(in srgb, var(--color-accent) 30%, transparent); }
+.inc-node-root .inc-node-note { color: var(--color-accent-200); }
+
+/* A2 "Последняя ошибка" */
+.inc-error { display: flex; flex-direction: column; font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.6; color: var(--color-neutral-200); background: var(--color-bg); padding: 10px 12px; border-radius: var(--radius-md); overflow-wrap: anywhere; }
+.inc-error-text { white-space: pre-wrap; }
 
 /* 768-1199: the rail is narrow, the side column is too */
 @media (max-width: 1199px) {

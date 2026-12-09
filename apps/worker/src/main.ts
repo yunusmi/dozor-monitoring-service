@@ -9,7 +9,9 @@ import { startWorker } from './worker.ts';
 // The hard limit covers the whole stop (worker.ts close()), worst case of each phase. The phases run one after another; inside the
 // first one every producer is told to stop at once (Promise.all), so only the longest of them counts, not their sum:
 //   producers  25 s  max of: the outbox relay's pass (database scope, notifier SCOPE_TIMEOUT_MS 20 s, then the publisher confirms, 5 s);
-//                    the scheduler's claim (scope 10 s + confirms 5 s); the sweeps and the escalation timer (shorter)
+//                    the scheduler's claim (scope 10 s + confirms 5 s); the sweeps and the escalation timer (shorter);
+//                    the swap expiry sweep (T-260: the company in flight, one scope of 20 s; the pass ends after it);
+//                    the janitor (T-260: the statement in flight only, JANITOR_SCOPE_TIMEOUT_MS 20 s, worker.ts)
 //   consumers  12 s  the grace of runs and deliveries (STOP_GRACE_MS), both consumers at once; after it they are aborted
 //   closing    18 s  in order: runner.close() 6 s (threads terminated, its database ended, its Redis QUIT 1 s), the mailer 5 s (its close
 //                    timeout; its sends are aborted by then), the broker 2 s, the databases and Redis 5 s (the worker's Redis QUIT 1 s)

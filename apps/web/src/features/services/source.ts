@@ -117,7 +117,8 @@ function readSummary(raw: unknown): ServiceSummary | null {
 
 const MAX_RECENT = 48;
 
-function readStats(raw: unknown): CheckStats | null {
+/** `stats` of a check row (assumption 3); also read by G1 (features/checks). */
+export function readStats(raw: unknown): CheckStats | null {
   if (!isRecord(raw) || !Array.isArray(raw['recent'])) return null;
   const recent: ('up' | 'down')[] = [];
   const items: unknown[] = raw['recent'];
@@ -129,7 +130,8 @@ function readStats(raw: unknown): CheckStats | null {
   return { p95Ms: typeof p95 === 'number' && Number.isFinite(p95) && p95 >= 0 ? p95 : null, recent };
 }
 
-function readCert(raw: unknown): CertReading | null {
+/** `cert` of an SSL check row (assumption 4); also read by G1 (features/checks). */
+export function readCert(raw: unknown): CertReading | null {
   if (!isRecord(raw)) return null;
   const expires = raw['expires_at'];
   if (typeof expires !== 'string' || Number.isNaN(Date.parse(expires))) return null;

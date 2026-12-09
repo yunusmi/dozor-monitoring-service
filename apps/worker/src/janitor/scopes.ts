@@ -30,7 +30,8 @@ export { RESTORE_MS };
 
 /**
  * The default wait before the strip: the purge delay of the janitor (jobs/janitor/params.ts, 31 days, DECISIONS 2026-12-09). The API
- * restore judges the window by the app clock taken BEFORE it waits for the company row, which the strip holds: at exactly 30 days a
+ * restore judges the window on the database clock, as the strip does (T-296: archived_at is written by now() and compared with now()),
+ * but now() is the start of its transaction, taken BEFORE it waits for the company row, which the strip holds: at exactly 30 days a
  * restore could wait for a strip and then succeed with its ids already gone from the scopes. The extra day keeps the two apart.
  */
 export const STRIP_AFTER_MS = ARCHIVED_ENV_PURGE_AFTER_MS;

@@ -115,7 +115,8 @@ describe('environments', () => {
   it('copy: the dry run writes nothing, the copy rewrites matched hosts and switches off the rest', async () => {
     const api = await newService('copy-api', [{ env_id: a.envId, base_url: 'https://api.padelapp.club', enabled: true }]);
     const db1 = await newService('copy-db', [{ env_id: a.envId, base_url: 'db.internal:5432', enabled: true }]);
-    const checkId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Check.create({ orgId, serviceId: api, kind: 'http', config: {}, runFrom: ['fra'], envIds: [a.envId] }, { transaction })).id);
+    // padelapp.club is not confirmed: the check the copy moves onto copy-api.padelapp.club runs at the slowest the limits allow (Q-06, T-213).
+    const checkId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Check.create({ orgId, serviceId: api, kind: 'http', config: {}, intervalS: 300, runFrom: ['fra'], envIds: [a.envId] }, { transaction })).id);
     const body = { name: 'Copy', key: 'copy', rewrite: { from: '{service}.padelapp.club', to: 'copy-{service}.padelapp.club' }, copy: {} };
     const preview = await call(`/environments/${a.envId}/copy?dry_run=true`, { method: 'POST', body });
     expect(preview.status).toBe(200);
@@ -267,7 +268,9 @@ describe('archiving an environment (Q-65)', () => {
     expect((await call(`/environments/${arch}`, { method: 'DELETE', user: engineer })).body.error?.code).toBe('forbidden');
 
     const svc = await newService('arch-svc', [{ env_id: arch, base_url: 'https://arch.example.com', enabled: true }, inProd('arch-prod.example.com')]);
-    const checkId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Check.create({ orgId, serviceId: svc, kind: 'http', config: {}, runFrom: ['fra'] }, { transaction })).id);
+    // example.com is not confirmed yet in this company: the restore brings the check back to arch.example.com, judged by the limits of
+    // unconfirmed domains (Q-06, T-213), so it runs at the slowest they allow.
+    const checkId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Check.create({ orgId, serviceId: svc, kind: 'http', config: {}, intervalS: 300, runFrom: ['fra'] }, { transaction })).id);
     const incident = await openIncident(arch, svc, checkId, 900, 'critical');
 
     expect((await call(`/environments/${arch}`, { method: 'DELETE' })).status).toBe(204);

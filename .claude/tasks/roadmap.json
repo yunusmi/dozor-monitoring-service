@@ -8764,7 +8764,7 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "O3 shows the http status and time",
         "discovery card fed by the API when an endpoint exists (backend task first)",
@@ -8774,8 +8774,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:53:18.763Z"
     },
     {
       "id": "T-245",
@@ -9569,7 +9569,7 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/public/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "all additive",
         "reviewed endpoint-table rows",
@@ -9579,8 +9579,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:53:19.079Z"
     },
     {
       "id": "T-270",

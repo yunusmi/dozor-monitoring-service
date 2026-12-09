@@ -6646,7 +6646,7 @@
         "packages/database/README.md",
         "packages/database/migrations/0003-04-*"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "tokens.controller, ws/access, slo, analytics and secrets ignore archived environments (a token cannot name only an archived environment)",
         "the accessChanged recheck after an archive drops subscriptions of the archived environment",
@@ -6656,8 +6656,10 @@
         "split: pipeline companyEnvIdsOf, app/access.ts, orgs/data.ts companyEnvIds, checks/deploys access, the worker scheduler and engine, and the janitor wiring are T-238",
         "found during T-339: apps/api/src/modules/secrets/usage.ts webhookUses counts the webhook channels that sign with a secret (webhookChannelsSigningWith, alerting README section T-310), so replacing or deleting such a secret is checked"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "api unit 544, api integration 65/65, worker integration 22/22, database integration catalog/constraints/scopes/rls/models 1899/1899 on fresh slots t177x/t177y, migration up/down/up, check-diff 27 files in owns, gate GREEN"
+      ],
+      "review": "round 2 APPROVED (opus reviewer, e6ce1a6e)",
       "blockers": [],
       "retries": 2,
       "claimedBy": "backend",

@@ -95,3 +95,10 @@ Each item: task it came from, where, what. Strike through when done.
 - `overview/present.ts` KIND_LABEL and 11 kind* keys duplicate `services/present.tsx` kindLabelKey.
 - `DozorNotices.tsx:26` scope.orgId falls back to '' so a query can run with an empty org id.
 - API gaps for X8/A1 (not faked): no checks count per agent, secret used_by is ids not names, telegram/problems not registered, no Dozor version endpoint, no free-text A1 "where".
+
+## T-177 round 2 (archived environments)
+- `0003-95-archived-env-scopes.cjs:6` header says "more than 30 days"; code and README use 31.
+- `tokens.integration.ts` archived `lone` branch accepts 201 [] or 403; pin the actual status.
+- `tokens/access.ts` archivedEnvIds `.filter(row.archivedAt instanceof Date)` exists for another module's stub and fails open; the query already filters non-null, drop the filter and fix the stub.
+- archivedEnvIds implemented three times (tokens/access.ts, secrets/store.ts, slo/store.ts); `apps/worker/src/janitor` sits beside `apps/worker/src/jobs/janitor`.
+- janitor COMPANIES_SQL returns every company that ever archived an environment (rows are kept after purge), one tenant transaction each per pass; T-238 should size the run interval.

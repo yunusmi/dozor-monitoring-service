@@ -12057,14 +12057,16 @@
         "packages/database/src/client/integration/migrations.integration.ts",
         "packages/database/src/models/ops/storage-p23.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a migration rebuilds outbox_pending_idx WHERE status = 'pending' AND kind <> 'realtime' concurrently-safe in a quiet window",
         "the notify POLL_SQL plan uses it",
         "down restores the old index",
         "catalog and migration tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus); database lint/typecheck/unit 545; full DB integration on dozor_t346x,y: 11/12 files incl. migrations (0003-94 block 6/6, round trips) and storage-p23; extension.integration 10/10 with DOZOR_IT_NESTED_TIMEOUT_MS=7200000; gate GREEN in WT; check-diff OK 4 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

@@ -204,3 +204,15 @@ Each item: task it came from, where, what. Strike through when done.
 - Stale comments after T-352: `apps/api/src/modules/checks/cert.ts:6-7` and `packages/contracts/src/checks/index.ts:153-154` say the worker does not store SAN; `apps/web/src/features/checks/cert.ts:14-15`, `allSource.ts:16` likewise.
 - `MAX_SAN_NAME = 256` repeated in worker, agent and api cert.ts (could come from contracts like MAX_CERT_SAN).
 - `features/services/SslTab.tsx:64` with no environment selected every row says "нет данных о сертификате" (fails closed, wording only); one request per SSL row in parallel (G1 caps at 6).
+
+## T-269 round 1
+- `contracts/status-pages/index.ts:83-84` preview incident/update ids are described as opaque PublicId but typed Uuid.
+- A malformed slug on GET /public/v1/{page}/feed.rss now answers 400 validation_failed (ContractPipe) instead of the edge's 404, like the other public reads.
+- The edge test pinning RSS to an in-flight cap (429 above it) was removed; no test pins an anonymous public route to the foundation InFlightGate.
+- Stale comments: `apps/status/src/lib/subscribe.ts:12` and `api.ts` (LinkTokenBody/RSS as TODO-contracts), `apps/web/src/features/status/source.ts` (local domain_challenge and preview types) can switch to the contract schemas.
+
+## T-346 round 1
+- `packages/database/migrations/0003-94-outbox-pending-narrow.cjs:11` says "this down first" for rollback, but 0003-95 sorts after it: a one-step db:rollback undoes 0003-95; name the migration (--name) or undo 0003-95 first. (Editing the comment changes the recorded hash.)
+- `migrations.integration.ts:534-541` reads the worker source at collection time through the package's node_modules junction; a missing junction fails the whole file, not one block (call it lazily).
+- Plan tests run with enable_seqscan off on an empty table: they prove the index can be used, not that it is chosen at production row counts.
+- `apps/worker/src/notifier/realtime/README.md:76-80,146` and `0003-92-outbox-realtime.cjs:14` still describe the narrowing as a follow-up.

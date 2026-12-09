@@ -12155,7 +12155,7 @@
       "owns": [
         "apps/web/src/features/oncall/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reorder layer members per the mockup with the API's errors",
         "vacations listed per the mockup",
@@ -12167,7 +12167,7 @@
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 client Q-40 precheck blocks a valid save when the 120-day vacations read failed or is loading, no recovery; minors body.members prefix, overrides beyond window, a11y, viewer test",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T17:13:13.524Z"
     }

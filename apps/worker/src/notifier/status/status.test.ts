@@ -8,7 +8,7 @@ import { CHILDREN_SQL } from './children.ts';
 import { StatusFanout } from './fanout.ts';
 import { publicOrigin, readLinkKeys, unsubscribeToken, unsubscribeUrl } from './links.ts';
 import { StatusMailSender } from './mail.ts';
-import { maintenanceGroup, readStatusMessage, type StatusMessage } from './payload.ts';
+import { maintenanceGroup, readStatusMessage, type StatusDelivery, type StatusMessage, type StatusSubject } from './payload.ts';
 import { formatInstant, maintenanceTexts, updateTexts } from './render.ts';
 
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
@@ -20,7 +20,10 @@ const WINDOW = '01890000-0000-7000-8000-000000000005';
 const KEYS = [randomBytes(32)];
 const LINKS = { keys: KEYS, publicUrl: 'https://status.example.test' };
 
+/** A raw child payload for the reader: the subject is anything, so bad shapes can be fed in. */
 const child = (subject: unknown = { type: 'update', updateId: UPDATE }) => ({ v: 1, source: 'delivery', parent: '17', pageId: PAGE, subscriberId: SUB, subject });
+/** A typed child payload for the handlers. */
+const delivery = (subject: StatusSubject = { type: 'update', updateId: UPDATE }, parent = '17'): StatusDelivery => ({ v: 1, source: 'delivery', parent, pageId: PAGE, subscriberId: SUB, subject });
 
 function taken(message: StatusMessage): TakenStatusRow {
   return { orgId: ORG, id: '42', kind: 'status_email', message, attempts: 0, maxAttempts: 5, createdAtMs: NOW - 1000, dueAtMs: null, nowMs: NOW };
@@ -32,6 +35,10 @@ describe('payloads', () => {
     expect(readStatusMessage(child())?.kind).toBe('status_delivery');
     const maintenance = child({ type: 'maintenance', maintenanceId: WINDOW, startsAt: NOW });
     expect(readStatusMessage({ ...maintenance, parent: maintenanceGroup(WINDOW, NOW) })?.kind).toBe('status_delivery');
+    // The typed fixtures of the handler tests below are valid payloads too.
+    expect(readStatusMessage(delivery())).toEqual({ kind: 'status_delivery', payload: delivery() });
+    const later = { type: 'maintenance' as const, maintenanceId: WINDOW, startsAt: NOW + 3_600_000 };
+    expect(readStatusMessage(delivery(later, maintenanceGroup(WINDOW, later.startsAt)))?.kind).toBe('status_delivery');
     for (const bad of [
       null,
       'x',
@@ -130,7 +137,7 @@ const signal = new AbortController().signal;
 describe('the mail to one subscriber', () => {
   it('a confirmed subscriber gets the update with a working unsubscribe link and a stable Message-ID', async () => {
     const { sender, sent } = senderFor({ subscriber: active, page, update });
-    expect(await sender.handle(taken({ kind: 'status_delivery', payload: { ...child(), subject: { type: 'update', updateId: UPDATE } } }), signal)).toEqual({ kind: 'sent' });
+    expect(await sender.handle(taken({ kind: 'status_delivery', payload: delivery() }), signal)).toEqual({ kind: 'sent' });
     expect(sent).toHaveLength(1);
     expect(sent[0]?.to).toBe('reader@example.test');
     expect(sent[0]?.messageId).toBe('<dozor-42@notify.example.test>');
@@ -139,7 +146,7 @@ describe('the mail to one subscriber', () => {
   });
 
   it('unconfirmed, stopped, gone, not email, page off: nothing is sent, one reason, no address in it', async () => {
-    const message: StatusMessage = { kind: 'status_delivery', payload: { ...child(), subject: { type: 'update', updateId: UPDATE } } };
+    const message: StatusMessage = { kind: 'status_delivery', payload: delivery() };
     for (const subscriber of [
       { ...active, confirmed_at: null },
       { ...active, unsubscribed_at: new Date(NOW - 1) },
@@ -158,7 +165,7 @@ describe('the mail to one subscriber', () => {
 
   it('maintenance: sent while the window keeps its start; moved or over is not sent', async () => {
     const subject = { type: 'maintenance' as const, maintenanceId: WINDOW, startsAt: NOW + 3_600_000 };
-    const message: StatusMessage = { kind: 'status_delivery', payload: { ...child(), parent: maintenanceGroup(WINDOW, subject.startsAt), subject } };
+    const message: StatusMessage = { kind: 'status_delivery', payload: delivery(subject, maintenanceGroup(WINDOW, subject.startsAt)) };
     const window = { title: 'DB', message: 'm', starts_at: new Date(subject.startsAt), ends_at: new Date(subject.startsAt + 3_600_000) };
     expect(await senderFor({ subscriber: active, page, window }).sender.handle(taken(message), signal)).toEqual({ kind: 'sent' });
     const moved = senderFor({ subscriber: active, page, window: { ...window, starts_at: new Date(subject.startsAt + 1) } });
@@ -168,7 +175,7 @@ describe('the mail to one subscriber', () => {
   });
 
   it('mailer outcomes: temporary retries, permanent fails, unknown is never retried', async () => {
-    const message: StatusMessage = { kind: 'status_delivery', payload: { ...child(), subject: { type: 'update', updateId: UPDATE } } };
+    const message: StatusMessage = { kind: 'status_delivery', payload: delivery() };
     const fail = (outcome: 'temporary' | 'permanent' | 'unknown') => () => Promise.reject(new MailerError('rejected', { outcome, stage: 'data' }));
     expect((await senderFor({ subscriber: active, page, update }, fail('temporary')).sender.handle(taken(message), signal)).kind).toBe('retry');
     expect((await senderFor({ subscriber: active, page, update }, fail('permanent')).sender.handle(taken(message), signal)).kind).toBe('failed');
@@ -210,6 +217,6 @@ describe('the fan-out of an update', () => {
   });
 
   it('only the parent is fanned out', async () => {
-    expect(await fanoutFor({}).fanout.handle(taken({ kind: 'status_delivery', payload: { ...child(), subject: { type: 'update', updateId: UPDATE } } }))).toEqual({ kind: 'failed', reason: 'not_a_fanout' });
+    expect(await fanoutFor({}).fanout.handle(taken({ kind: 'status_delivery', payload: delivery() }))).toEqual({ kind: 'failed', reason: 'not_a_fanout' });
   });
 });

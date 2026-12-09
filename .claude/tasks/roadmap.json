@@ -9071,7 +9071,7 @@
         "apps/api/src/modules/orgs/accept.ts",
         "apps/api/src/modules/orgs/accept.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "consistent with T-030 verify-email precedence",
         "test",

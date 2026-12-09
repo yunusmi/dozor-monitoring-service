@@ -17,6 +17,7 @@ import { defineAgentsModule } from './module.ts';
 import { INTERIM_AGENT_PARAMS } from './params.ts';
 import { roundOf } from './results.ts';
 import { AgentStore, type ResultEngine } from './store.ts';
+import { unknownEnvOf } from './agents.controller.ts';
 
 // The WebSocket client of the agent (apps/agent depends on ws; the API does not need it outside this test).
 interface WsClient {
@@ -393,6 +394,51 @@ describe('agent unavailable', () => {
     expect(state).toMatchObject({ wasOffline: true, closed: 2 });
     const after = await db.tenant(a.orgId, ({ query }) => query("SELECT status FROM incidents WHERE agent_id = $1", [created.agent.id]));
     expect(after.map((r) => r['status'])).toEqual(['resolved', 'resolved']);
+  });
+
+  it('T-238: an archived environment gets no offline incident (the live one does); an agent of archived environments only goes offline quietly', async () => {
+    const archivedEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) =>
+      (await models.Environment.create({ orgId, name: 'Old', key: `old-${randomUUID().slice(0, 6)}`, oncallEnabled: false }, { transaction })).id,
+    );
+    const both = await register(a, [a.envId, archivedEnv], 'half-archived');
+    const only = await register(a, [archivedEnv], 'all-archived');
+    await db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt: new Date() }, { where: { id: archivedEnv }, transaction }));
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
+    for (const created of [both, only]) {
+      const agent = { agentId: created.agent.id, orgId: a.orgId };
+      await store.connected(agent, null);
+      await silentFor(agent, 61_000);
+    }
+    expect(await store.markOffline({ agentId: both.agent.id, orgId: a.orgId })).toMatchObject({ opened: 1, skipped: false });
+    expect(await store.markOffline({ agentId: only.agent.id, orgId: a.orgId })).toMatchObject({ opened: 0, skipped: false });
+    const rows = await db.tenant(a.orgId, ({ query }) =>
+      query('SELECT agent_id, env_id FROM incidents WHERE agent_id = ANY ($1::uuid[])', [[both.agent.id, only.agent.id]]),
+    );
+    expect(rows).toEqual([{ agent_id: both.agent.id, env_id: a.envId }]);
+    const statuses = await db.tenant(a.orgId, ({ query }) => query('SELECT status FROM agents WHERE id = ANY ($1::uuid[])', [[both.agent.id, only.agent.id]]));
+    expect(statuses.map((r) => r['status'])).toEqual(['offline', 'offline']);
+    // Registering with the archived environment is refused like an unknown one (400 on env_ids), never the 409 of the trigger.
+    const refused = await call('/api/v1/agents', { method: 'POST', user: owner.userId, org: a.orgId, body: { name: 'late', env_ids: [a.envId, archivedEnv] } });
+    expect(refused.status).toBe(400);
+    expect(refused.body).toMatchObject({ error: { code: 'validation_failed', field: 'env_ids' } });
+  });
+
+  it('T-238: the 23503 of the trigger (agents_env_refs) on an update that adds an archived environment is the 400 of the API', async () => {
+    const archivedEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+      const env = await models.Environment.create({ orgId, name: 'Gone', key: `gone-${randomUUID().slice(0, 6)}`, oncallEnabled: false }, { transaction });
+      await models.Environment.update({ archivedAt: new Date() }, { where: { id: env.id }, transaction });
+      return env.id;
+    });
+    const created = await register(a, [a.envId], 'grows');
+    // There is no route that changes the environments of an agent (T3 lists, registers and removes); a write of them is refused by the
+    // database, and the controller's mapping turns that refusal into the answer of the check.
+    const error = await db
+      .tenant(a.orgId, ({ models, transaction }) => models.Agent.update({ envIds: [a.envId, archivedEnv] }, { where: { id: created.agent.id }, transaction }))
+      .then(
+        () => null,
+        (reason: unknown) => reason,
+      );
+    expect(unknownEnvOf(error)).toMatchObject({ code: 'validation_failed', status: 400, field: 'env_ids' });
   });
 
   it('a late heartbeat of a connection that another process judged offline brings the agent back and closes its incidents', async () => {

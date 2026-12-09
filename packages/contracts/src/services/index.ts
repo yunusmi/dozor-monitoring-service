@@ -19,6 +19,12 @@ import {
   text,
   userOrToken,
 } from '../common/index.ts';
+import { servicesHistory } from './history.ts';
+import { overviewGet } from './overview.ts';
+
+// The read models of the service screens (T-342): the A1 overview and the S3/K6 history.
+export * from './overview.ts';
+export * from './history.ts';
 
 export const MANAGED_BY = ['terraform'] as const;
 export const ManagedBy = z.enum(MANAGED_BY);
@@ -104,4 +110,4 @@ export const servicesSetEnv = defineEndpoint({
 /** Replace the dependencies of a service */
 export const servicesSetDeps = defineEndpoint({ ...NONE, id: 'services.setDeps', action: 'services.manage', minRole: 'engineer', method: 'PUT', path: '/api/v1/services/{id}/deps', auth: SERVICES, params: IdParams, body: SetDepsRequest, response: list(ServiceDep, MAX_DEPS), summary: 'Replace the dependencies of a service' });
 
-export const endpoints = [servicesList, servicesCreate, servicesGraph, servicesGet, servicesUpdate, servicesDelete, servicesSetEnv, servicesSetDeps] as const;
+export const endpoints = [servicesList, servicesCreate, servicesGraph, servicesGet, servicesUpdate, servicesDelete, servicesSetEnv, servicesSetDeps, servicesHistory, overviewGet] as const;

@@ -135,3 +135,9 @@ Each item: task it came from, where, what. Strike through when done.
 - GET /schedules/{id}/overrides still not read; the override list is rebuilt from timeline segments.
 - Test pollution: `notifier/push/push.integration.ts` leaves incidents with escalate_at = now()+5 min and an empty policy snapshot; a later `integration/worker.integration.ts` run on the same slot (5+ min later) sees escalation.invalid (seen in T-287 and T-340). Clear escalate_at in the push test teardown.
 - `notifier/core/params.ts:37` NO_SENDER_WAIT_MS comment still says "A delivery"; it applies to notices too. `oncall/payload.cycle.test.ts` source check matches only single-quoted '../core/payload' (T-340 round 2). The full worker integration run on a fresh slot (t340x) failed the T-210 escalation test with escalation.invalid x3 from earlier files' incidents (push.integration pollution above); alone on fresh t340y it passes 6/6.
+
+## T-351 round 2
+- `OnCallPage.tsx:197` placeholderData can be older than the previous hour (H ok, H+1 failed, H+2 loading uses H) and counts as success; only matters with complete === true (fake/demo). Require !isPlaceholderData for blocking.
+- `fake.ts:47` returns complete: true while giving only the window's overrides, but the Q-40 check looks 120 days ahead (demo only).
+- No test for placeholderData across an hour change or a schedule switch while the ahead read loads; `openPair` 'ok' unused (r1.test.tsx:231).
+- "120 дней" hard-coded in vacationsAheadFailed; the non-blocking warning uses role="alert" and the error style (Rotation.tsx:144).

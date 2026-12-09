@@ -259,7 +259,7 @@
 | T-348 | Web K4 certificate fields on check rows and S1 environment rename/archive/restore per the mockups (coverage map package 4) | frontend | T-337 | ⚙️ CONFIGURED | web full run 78 files / 2016 tests pass, lint and typecheck green (web348.log exit 0) |  |
 | T-349 | Indexes for the service history reads (found during the T-342 review): audit_log check deletions by service, incidents (org_id, root_service_id, started_at DESC, id DESC), maintenance_windows service… | backend | T-342, T-177 | ⬜ TODO |  |  |
 | T-350 | API for K4 and S1 (found during T-348): certificate fields (issuer, valid_to, days_left, SAN, TLS version) on SSL check rows or results from the stored result details, and the environment summary (se… | backend | T-348, T-345 | 🟡 IN_PROGRESS |  |  |
-| T-351 | Web R1 on-call per the handoff (coverage map package 4): reorder layer members through PATCH /schedules/{id}/layers/{kind}, list vacations from GET /schedules/{id}/vacations, delete an override (no D… | frontend | T-062 | 🔍 IN_REVIEW |  |  |
+| T-351 | Web R1 on-call per the handoff (coverage map package 4): reorder layer members through PATCH /schedules/{id}/layers/{kind}, list vacations from GET /schedules/{id}/vacations, delete an override (no D… | frontend | T-062 | ⚙️ CONFIGURED | after main merge: check-diff 9 files in owns, web lint/typecheck/test 81 files/2117 pass; gate GREEN (implementer, round 1) |  |
 
 ## Phase 2 — Foundation
 

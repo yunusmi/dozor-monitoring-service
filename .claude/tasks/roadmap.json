@@ -7782,7 +7782,7 @@
         "apps/api/src/modules/services/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a services change that moves checks onto unconfirmed hosts is refused (or the checks are paused, per Q-06) with the same errors as checks",
         "deleting a confirmed domain re-judges",
@@ -7794,8 +7794,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:15:58.532Z"
     },
     {
       "id": "T-214",
@@ -9067,9 +9067,10 @@
       ],
       "owns": [
         "apps/api/src/modules/orgs/accept.controller.ts",
-        "apps/api/src/modules/orgs/accept.ts"
+        "apps/api/src/modules/orgs/accept.ts",
+        "apps/api/src/modules/orgs/orgs.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "consistent with T-030 verify-email precedence",
         "test",
@@ -9079,8 +9080,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:16:01.484Z"
     },
     {
       "id": "T-255",
@@ -9804,7 +9805,7 @@
       "owns": [
         "apps/worker/src/domains/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a verified domain whose proof disappeared for a grace period is released",
         "the new owner can verify",
@@ -9814,8 +9815,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:16:07.130Z"
     },
     {
       "id": "T-278",
@@ -9949,7 +9950,7 @@
         "apps/api/src/modules/auth/sessions.ts",
         "apps/api/src/modules/auth/security.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the loser ends the session through the connection the request already holds (no second acquire while one is held)",
         "the 2-racer 30 s stall traced with pg_locks/pg_stat_activity and explained",
@@ -9961,8 +9962,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:16:04.256Z"
     },
     {
       "id": "T-283",
@@ -11977,9 +11978,9 @@
         "web lint, typecheck, test green"
       ],
       "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 screens out of the menu lose their section (env switch jumps to Обзор, nothing marked, settings pages show the app menu); I2 escalation policies, security and sessions reachable only via ⌘K; I3 search reset opens other-env hits in the current env; I4 test fixes uncommitted",
+      "review": "round 2 confirm (opus): APPROVED - the three search tests restored (40dc69d3); minors in MINORS",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T20:49:30.446Z"
     },

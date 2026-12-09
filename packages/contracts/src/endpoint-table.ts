@@ -70,6 +70,7 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "agents.list GET /api/v1/agents auth=S+B resp=200:application/json role=viewer action=view flags=--- p-q-b- rc66be642",
   "agents.create POST /api/v1/agents auth=S+B resp=201:application/json role=admin action=agents.manage flags=I-A p-q-b1ed39f7c re4a1610e",
   "agents.delete DELETE /api/v1/agents/{id} auth=S+B resp=204:application/json role=admin action=agents.manage flags=--A p604dbe33q-b- r-",
+  "agents.discoveries GET /api/v1/agents/{id}/discoveries auth=S+B resp=200:application/json role=viewer action=view flags=--- p604dbe33q-b- r7ef3ea04",
   "heartbeat.ping POST /api/v1/heartbeat/{token} auth=H resp=200:application/json role=- action=- flags=IR- p39d81a49q-b- r8b28b983",
   "heartbeat.start POST /api/v1/heartbeat/{token}/start auth=H resp=200:application/json role=- action=- flags=IR- p39d81a49q-b- r8b28b983",
   "heartbeat.finish POST /api/v1/heartbeat/{token}/finish auth=H resp=200:application/json role=- action=- flags=IR- p39d81a49q-b- r8b28b983",

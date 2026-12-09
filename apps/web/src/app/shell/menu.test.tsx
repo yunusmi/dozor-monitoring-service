@@ -10,7 +10,7 @@ import { defineMessages, type Locale } from '../i18n/messages';
 import { canAccess } from '../session/access';
 import type { SessionState } from '../session/store';
 import { fixtureLoaders, renderApp, snapshotWithRole, takeUnexpectedErrors } from '../test/helpers';
-import { SETTINGS_ENTRY_ID, buildNavModel, profileTarget } from './nav';
+import { SECTION_OF, SETTINGS_ENTRY_ID, buildNavModel, envSwitchTarget, profileTarget } from './nav';
 
 // T-344: the menu of the handoff (README "Оболочки экранов"), checked on the REAL feature set, and its shell parts on fixtures.
 
@@ -108,13 +108,24 @@ describe('the menu of the handoff on the real features', () => {
     }
   });
 
-  it('a member limited to some environments loses the company-level entries; a viewer keeps what any member may see', () => {
-    const limited = menus(signedIn('admin', false));
-    expect(limited.product).not.toContain('Агенты');
-    expect(limited.settings).toEqual(['Все проверки', 'Компания']);
-    const viewer = menus(signedIn('viewer'));
-    expect(viewer.product).toEqual(APP_MENU_RU);
-    expect(viewer.settings).toEqual(['Все проверки', 'Правила алертов', 'Уведомления', 'Участники и роли', 'Окружения и интеграции', 'Компания']);
+  it('the exact menus per role and scope (pinned: a change of the access of any feature shows up here)', () => {
+    const LIMITED_APP = APP_MENU_RU.filter((l) => l !== 'Агенты');
+    const VIEWER_SETTINGS = ['Все проверки', 'Правила алертов', 'Уведомления', 'Участники и роли', 'Окружения и интеграции', 'Компания'];
+    const LIMITED_SETTINGS = ['Все проверки', 'Компания'];
+    const expected: readonly (readonly [string, boolean, readonly string[], readonly string[]])[] = [
+      ['owner', true, APP_MENU_RU, SETTINGS_MENU_RU],
+      ['admin', true, APP_MENU_RU, SETTINGS_MENU_RU],
+      ['admin', false, LIMITED_APP, LIMITED_SETTINGS],
+      ['engineer', true, APP_MENU_RU, VIEWER_SETTINGS],
+      ['engineer', false, LIMITED_APP, LIMITED_SETTINGS],
+      ['viewer', true, APP_MENU_RU, VIEWER_SETTINGS],
+      ['viewer', false, LIMITED_APP, LIMITED_SETTINGS],
+      ['nobody', true, [], []],
+    ];
+    for (const [role, unrestricted, product, settings] of expected) {
+      const got = menus(signedIn(role, unrestricted));
+      expect({ role, unrestricted, product: got.product, settings: got.settings }).toEqual({ role, unrestricted, product, settings });
+    }
   });
 
   it('nobody signed in, or a role the client does not know: no settings, so no "Настройки"', () => {
@@ -122,6 +133,52 @@ describe('the menu of the handoff on the real features', () => {
     const unknown = menus(signedIn('superuser'));
     expect(unknown.settings).toEqual([]);
     expect(unknown.product).not.toContain('Настройки');
+  });
+
+  describe('screens without an entry keep their section (SECTION_OF)', () => {
+    const at = (path: string, state = signedIn('owner')) => buildNavModel(real, state, path);
+    it('every listed screen and parent exists among the real features', () => {
+      for (const [path, parent] of Object.entries(SECTION_OF)) {
+        expect(real.routes.some((r) => r.path === path), path).toBe(true);
+        expect(real.navigation.some((n) => n.id === parent), parent).toBe(true);
+      }
+    });
+    it('the marked entry and the menu as the mockups place them', () => {
+      const cases: readonly (readonly [string, string | null, boolean])[] = [
+        ['/analytics', 'incidents.nav', false],
+        ['/settings/escalation', 'oncall.nav', false],
+        ['/settings/templates', 'alerting.notifications.nav', true],
+        ['/dependencies', 'services.nav', false],
+        ['/slo', 'services.nav', false],
+        ['/maintenance', 'status.nav', false],
+        ['/settings/security', null, true],
+        ['/settings/sessions', null, true],
+        ['/settings/imports', null, true],
+        ['/profile', null, false],
+      ];
+      for (const [path, active, settingsMode] of cases) {
+        const model = at(path);
+        expect({ path, active: model.active?.id ?? null, settingsMode: model.settingsMode }).toEqual({ path, active, settingsMode });
+      }
+    });
+    it('a parent the member may not open marks nothing; a settings page still keeps the settings menu while there is one', () => {
+      const limited = at('/settings/templates', signedIn('admin', false));
+      expect(limited.active).toBeNull();
+      expect(limited.settingsMode).toBe(true);
+      expect(at('/settings/security', signedIn('superuser')).settingsMode).toBe(false);
+    });
+    it('a real entry always wins over the list (an entity page of the section)', () => {
+      expect(at('/incidents/abc').active?.id).toBe('incidents.nav');
+    });
+  });
+
+  it('an environment switch keeps a page with a static address and leaves an entity page for its section', () => {
+    const target = (path: string) => envSwitchTarget(real, path, buildNavModel(real, signedIn('owner'), path).active);
+    for (const path of ['/dependencies', '/analytics', '/slo', '/maintenance', '/settings/escalation', '/settings/templates', '/profile', '/incidents', '/']) expect(target(path), path).toBeNull();
+    expect(target('/incidents/abc')).toBe('/incidents');
+    expect(target('/services/abc/checks/new')).toBe('/services');
+    expect(target('/incidents/abc/postmortem')).toBe('/incidents');
+    expect(envSwitchTarget(real, '/nowhere/abc', null)).toBe('/');
   });
 
   it('the profile is linked when its route exists and may be opened', () => {
@@ -240,5 +297,64 @@ describe('"Мой профиль" (X1 has no menu entry)', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Профиль: / }));
     await screen.findAllByRole('menuitem');
     expect(screen.queryByRole('menuitem', { name: 'Профиль' })).toBeNull();
+  });
+});
+
+// Screens without a menu entry inside the app: probe features with the real ids of the parents (services.nav, alerting.notifications.nav);
+// the fixtures bring incidents.nav.
+const sectionMessages = defineMessages('section-probe', {
+  ru: { services: 'Сервисы', deps: 'Зависимости', analytics: 'Аналитика', notif: 'Уведомления', tpl: 'Шаблоны сообщений' },
+  en: { services: 'Services', deps: 'Dependencies', analytics: 'Analytics', notif: 'Notifications', tpl: 'Message templates' },
+});
+const page = (text: string) => () => Promise.resolve({ default: () => <h1>{text}</h1> });
+const viewer = { kind: 'role', minRole: 'viewer' } as const;
+const withSections = {
+  ...fixtureLoaders,
+  '/src/features/services/feature.ts': () => Promise.resolve({
+    default: defineFeature({
+      id: 'services',
+      i18n: [sectionMessages],
+      routes: [
+        { id: 'services.list', path: '/services', access: viewer, title: sectionMessages.ref('services'), component: page('services-page') },
+        { id: 'services.deps', path: '/dependencies', access: viewer, title: sectionMessages.ref('deps'), component: page('dependencies-page') },
+        { id: 'services.analytics', path: '/analytics', access: viewer, title: sectionMessages.ref('analytics'), component: page('analytics-page') },
+      ],
+      navigation: [{ id: 'services.nav', section: 'product', label: sectionMessages.ref('services'), icon: Cube, to: '/services', order: 20 }],
+    }),
+  }),
+  '/src/features/alerting/feature.ts': () => Promise.resolve({
+    default: defineFeature({
+      id: 'alerting',
+      i18n: [defineMessages('alerting-probe', { ru: { notif: 'Уведомления', tpl: 'Шаблоны сообщений' }, en: { notif: 'Notifications', tpl: 'Message templates' } })],
+      routes: [
+        { id: 'alerting.notifications', path: '/settings/notifications', access: viewer, title: { ns: 'alerting-probe', key: 'notif' }, component: page('notifications-page') },
+        { id: 'alerting.templates', path: '/settings/templates', access: viewer, title: { ns: 'alerting-probe', key: 'tpl' }, component: page('templates-page') },
+      ],
+      navigation: [{ id: 'alerting.notifications.nav', section: 'settings', label: { ns: 'alerting-probe', key: 'notif' }, icon: Cube, to: '/settings/notifications', order: 30 }],
+    }),
+  }),
+};
+const STAGING = '00000000-0000-4000-8000-0000000000b2';
+const COMPANY = '00000000-0000-4000-8000-0000000000a1';
+
+describe('a screen without a menu entry inside the shell', () => {
+  for (const [path, heading, parent] of [['/analytics', 'analytics-page', /Инциденты/], ['/dependencies', 'dependencies-page', /Сервисы/]] as const) {
+    it(`${path}: its section is marked, and an environment switch keeps the page (it does not jump to Обзор)`, async () => {
+      const { app } = await renderApp({ width: 1440, path, fake: { snapshot: snapshotWithRole('owner') }, boot: { loaders: withSections } });
+      await screen.findByRole('heading', { level: 1, name: heading });
+      const nav = screen.getByRole('navigation', { name: 'Основное меню' });
+      expect(within(nav).getByRole('link', { name: parent }).getAttribute('aria-current')).toBe('page');
+      act(() => { app.services.session.select(COMPANY, STAGING); });
+      await waitFor(() => { expect(screen.getByRole('button', { name: /Компания и окружение: Acme, staging/ })).toBeTruthy(); });
+      expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeTruthy();
+      expect(app.router.state.location.pathname).toBe(path);
+    });
+  }
+
+  it('a settings page outside the menu keeps the settings menu with its parent marked', async () => {
+    await renderApp({ width: 1440, path: '/settings/templates', fake: { snapshot: snapshotWithRole('owner') }, boot: { loaders: withSections } });
+    await screen.findByRole('heading', { level: 1, name: 'templates-page' });
+    const nav = screen.getByRole('navigation', { name: 'Настройки' });
+    expect(within(nav).getByRole('link', { name: 'Уведомления' }).getAttribute('aria-current')).toBe('page');
   });
 });

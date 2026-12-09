@@ -48,21 +48,60 @@ function settingsEntry(first: RegisteredNav): RegisteredNav {
   return { id: SETTINGS_ENTRY_ID, featureId: APP_NAMESPACE, section: 'product', label: appMessages.ref('navSettings'), icon: GearSix, to: first.to, order: Number.MAX_SAFE_INTEGER };
 }
 
+/**
+ * Screens that have no menu entry of their own (T-344: the handoff menu has none for them) and the section they belong to: the entry
+ * marked while they are open. The feature contract has no "parent" field, so the shell keeps the list, by the mockups:
+ * I2 analytics is drawn under "Инциденты"; R2 escalation policies are a tab of "Дежурства" (R1: «Расписания · Политики эскалации»);
+ * N5 templates belong to the notifications they format; K2 dependencies and N1 SLO are about services; X4 maintenance windows are drawn
+ * over the status page. A missing or forbidden parent entry marks nothing. Other pages under `/settings/` without an entry (A3-A6
+ * security and sessions, Q3 import) keep the settings menu with nothing marked. X1 the profile has no section (the mockup marks none).
+ */
+export const SECTION_OF: Readonly<Record<string, string>> = {
+  '/analytics': 'incidents.nav',
+  '/settings/escalation': 'oncall.nav',
+  '/settings/templates': 'alerting.notifications.nav',
+  '/dependencies': 'services.nav',
+  '/slo': 'services.nav',
+  '/maintenance': 'status.nav',
+};
+
+const SETTINGS_PREFIX = '/settings/';
+
+function under(pathname: string, path: string): boolean {
+  return pathname === path || pathname.startsWith(`${path}/`);
+}
+
 /** The menu for one member on one page: only entries whose route this member may open, in the registry's order. */
 export function buildNavModel(registry: Pick<FeatureRegistry, 'navigation' | 'routes'>, state: SessionState, pathname: string): NavModel {
   const allowed = registry.navigation.filter((n) => {
     const route = registry.routes.find((r) => r.path === n.to);
     return route !== undefined && canAccess(route.access, state);
   });
-  const active = activeEntry(allowed, pathname);
   const settings = allowed.filter((n) => n.section === 'settings');
+  let active = activeEntry(allowed, pathname);
+  if (active === null) {
+    const parentPath = Object.keys(SECTION_OF).find((p) => under(pathname, p));
+    const parentId = parentPath === undefined ? undefined : SECTION_OF[parentPath];
+    active = allowed.find((n) => n.id === parentId) ?? null;
+  }
+  const settingsMode = active !== null ? active.section === 'settings' : pathname.startsWith(SETTINGS_PREFIX) && settings.length > 0;
   const firstSettings = settings[0];
   return {
     product: [...allowed.filter((n) => n.section === 'product'), ...(firstSettings === undefined ? [] : [settingsEntry(firstSettings)])],
     settings,
     active,
-    settingsMode: active?.section === 'settings',
+    settingsMode,
   };
+}
+
+/**
+ * Where an environment switch leaves the member. A page with a static address (a list, a settings page, the analytics) is about the
+ * environment as a whole: it stays, and only its data is read again (null: no navigation). A page of one entity (a path with a
+ * parameter: one incident, one service) belongs to the old environment: back to its section, or to the start.
+ */
+export function envSwitchTarget(registry: Pick<FeatureRegistry, 'routes'>, pathname: string, active: RegisteredNav | null): string | null {
+  if (registry.routes.some((r) => r.path === pathname)) return null;
+  return active?.to ?? '/';
 }
 
 /** X1 of the mockups: the person's own profile. It is not a menu entry (the mockup shows it with no entry marked). */

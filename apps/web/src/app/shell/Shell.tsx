@@ -18,7 +18,7 @@ import { useServices, useSessionState } from '../services';
 import { DesktopAlerts } from './DesktopAlerts';
 import { shellMessages } from './shell-messages';
 import { ShellSlotContext, useLayout, type Layout } from './layout';
-import { NavItem, ProfileLink, useLinkClick, useNavModel } from './nav';
+import { NavItem, ProfileLink, envSwitchTarget, useLinkClick, useNavModel } from './nav';
 import { OnCall, PreferenceButtons } from './OnCall';
 import { Palette } from './Palette';
 import { ProfileMenu, Switcher } from './ScopeMenu';
@@ -162,9 +162,12 @@ export function Shell() {
     if (!authenticated || ready.key === scopeKey) return undefined;
     let cancelled = false;
     const now = partsRef.current;
-    // Another person or company: back to the start (nothing of the old one is meaningful). Another environment: out of an entity page
-    // (an id belongs to one environment) to the section it is in. Only a role or scope change: stay, the guards decide.
-    const target = ready.parts.user !== now.user || ready.parts.company !== now.company ? '/' : ready.parts.env !== now.env ? (modelRef.current.active?.to ?? '/') : null;
+    // Another person or company: back to the start (nothing of the old one is meaningful). Another environment: a page with a static
+    // address stays (its data is read again); out of an entity page (an id belongs to one environment) to the section it is in, which
+    // for a screen without a menu entry is its parent section (SECTION_OF). Only a role or scope change: stay, the guards decide.
+    const target = ready.parts.user !== now.user || ready.parts.company !== now.company
+      ? '/'
+      : ready.parts.env !== now.env ? envSwitchTarget(registry, router.state.location.pathname, modelRef.current.active) : null;
     setSlow(false);
     // A page chunk that is merely SLOW is not a failure: while the navigation runs there is no error screen. After a while the user
     // is told it takes long and may retry; the navigation that was running is not abandoned (its result is used if it arrives).
@@ -190,7 +193,7 @@ export function Shell() {
       cancelled = true;
       clearTimeout(slowTimer);
     };
-  }, [router, ready, scopeKey, authenticated, attempt]);
+  }, [router, registry, ready, scopeKey, authenticated, attempt]);
   // A choice made inside the drawer ends with the drawer closed (the page behind it is being replaced).
   useEffect(() => {
     setDrawer(false);

@@ -144,11 +144,12 @@ describe('a refetch of the profile (T-066 review)', () => {
 });
 
 describe('the route', () => {
-  it('is for any signed-in person and has a settings nav entry', async () => {
+  it('is for any signed-in person, has no menu entry (T-344: the shell links "Мой профиль") and a palette command', async () => {
     const feature = (await import('./feature')).default;
     expect(feature.id).toBe('profile');
     expect(feature.routes?.map((r) => [r.path, r.access.kind])).toEqual([['/profile', 'signed-in']]);
-    expect(feature.navigation?.map((n) => [n.to, n.section])).toEqual([['/profile', 'settings']]);
+    expect(feature.navigation).toBeUndefined();
+    expect(feature.commands?.map((c) => c.action)).toEqual([{ kind: 'navigate', to: '/profile' }]);
   });
 });
 

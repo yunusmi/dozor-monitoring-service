@@ -479,11 +479,12 @@ describe('access', () => {
     expect(source.dryRuns).toHaveLength(0);
   });
 
-  it('the route and the menu entry are for admin and up with an unrestricted scope', () => {
+  it('the route is for admin and up with an unrestricted scope; no menu entry (T-344), a palette command instead', () => {
     const route = featureModule.routes?.[0];
     expect(route?.access).toEqual({ kind: 'role', minRole: 'admin', unrestrictedScope: true });
     expect(route?.path).toBe('/settings/imports');
-    expect(featureModule.navigation?.[0]?.to).toBe('/settings/imports');
+    expect(featureModule.navigation).toBeUndefined();
+    expect(featureModule.commands?.[0]?.action).toEqual({ kind: 'navigate', to: '/settings/imports' });
   });
 });
 

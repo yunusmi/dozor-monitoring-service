@@ -6,6 +6,8 @@
 //   unknown   -> the body went out and the answer is missing: the mail may have arrived. Never retried automatically (Q-61: show it,
 //                a person may resend); shown on the incident as a note `delivery_unknown` and logged.
 // The scope of a mailer error is only a hint and decides nothing here (whoever chooses an address must not silence the others).
+// Notices (T-340: swap notices, digests, shift reminders, SLO burn alerts; source notice) are mailed the same way, with the plain built-in
+// text of notifier/oncall texts.ts in the recipient's language; an `unknown` result leaves no note (there is no incident).
 import { type Mailer, MailerError } from '@dozor/mailer/mailer';
 import { uuidv7 } from '@dozor/database/client';
 import type { Logger } from '../../logger.ts';
@@ -13,9 +15,10 @@ import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer
 import { emailAddresses } from '../core/audience.ts';
 import { loadChannel, loadContact, loadIncident, loadRoundPlace, loadTemplate, loadUserLocale } from '../core/load.ts';
 import { SCOPE_TIMEOUT_MS } from '../core/params.ts';
-import type { Delivery } from '../core/payload.ts';
+import type { Delivery, Notice, Target } from '../core/payload.ts';
 import { emailTexts, type EmailTexts, type MessageFacts } from '../core/render.ts';
 import type { Query, TenantRunner } from '../core/rows.ts';
+import { noticeTexts } from '../oncall/texts.ts';
 
 export interface EmailOptions {
   readonly app: TenantRunner;
@@ -43,6 +46,9 @@ export function mailOutcome(error: unknown): Exclude<DeliveryOutcome, { kind: 's
 
 type Prepared = { readonly status: 'send'; readonly to: string; readonly texts: EmailTexts } | { readonly status: 'cancel'; readonly reason: string };
 
+/** What a notice mail needs: the address and the plain text. */
+type PreparedNotice = { readonly status: 'send'; readonly to: string; readonly subject: string; readonly text: string } | { readonly status: 'cancel'; readonly reason: string };
+
 export class EmailSender implements MessageHandler {
   readonly #o: EmailOptions;
 
@@ -53,6 +59,7 @@ export class EmailSender implements MessageHandler {
 
   async handle(row: TakenRow, signal: AbortSignal): Promise<DeliveryOutcome> {
     const { message } = row;
+    if (message.kind === 'notice' && message.payload.channel === 'email') return this.#notice(row, message.payload, signal);
     if (message.kind !== 'delivery' || message.payload.channel !== 'email') return { kind: 'failed', reason: 'not_an_email' };
     const delivery = message.payload;
     const prepared = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => prepare(query, row.orgId, delivery));
@@ -83,6 +90,28 @@ export class EmailSender implements MessageHandler {
       return outcome;
     }
   }
+
+  async #notice(row: TakenRow, notice: Notice, signal: AbortSignal): Promise<DeliveryOutcome> {
+    const prepared = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => prepareNotice(query, row.orgId, notice));
+    if (prepared.status === 'cancel') return { kind: 'cancelled', reason: prepared.reason };
+    try {
+      await this.#o.mailer.send(
+        { to: prepared.to, subject: prepared.subject, text: prepared.text, messageId: messageIdOf(row.id, this.#o.messageIdDomain), kind: 'notification' },
+        { signal },
+      );
+      return { kind: 'sent' };
+    } catch (error) {
+      return mailOutcome(error);
+    }
+  }
+}
+
+async function prepareNotice(query: Query, orgId: string, notice: Notice): Promise<PreparedNotice> {
+  const to = await address(query, orgId, notice.target);
+  if (to === null) return { status: 'cancel', reason: 'recipient_gone' };
+  const texts = await noticeTexts(query, orgId, notice);
+  if (texts.status === 'cancel') return texts;
+  return { status: 'send', to, subject: texts.subject, text: texts.text };
 }
 
 /** A system note on the incident: this mail may or may not have arrived. Keys only. */
@@ -102,8 +131,7 @@ async function orgTimeZone(query: Query, orgId: string): Promise<string> {
   return typeof zone === 'string' ? zone : 'UTC';
 }
 
-async function address(query: Query, orgId: string, delivery: Delivery): Promise<string | null> {
-  const { target } = delivery;
+async function address(query: Query, orgId: string, target: Target): Promise<string | null> {
   if (target.type === 'contact') {
     const contact = await loadContact(query, target.userId, target.contactId);
     return contact !== null && contact.type === 'email' && contact.verifiedAtMs !== null ? contact.value : null;
@@ -115,7 +143,7 @@ async function address(query: Query, orgId: string, delivery: Delivery): Promise
 }
 
 async function prepare(query: Query, orgId: string, delivery: Delivery): Promise<Prepared> {
-  const to = await address(query, orgId, delivery);
+  const to = await address(query, orgId, delivery.target);
   if (to === null) return { status: 'cancel', reason: 'recipient_gone' };
   const timeZone = await orgTimeZone(query, orgId);
   // only a person has a language; a company channel (an address list) has none and stays Russian

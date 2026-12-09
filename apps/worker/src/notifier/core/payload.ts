@@ -5,11 +5,29 @@
 //   kind notify, source round_invalid  a round whose input is invalid (engine log incident.round_invalid): pages the company admins
 //   kind notify, source delivery       one email to one address (a child of a fan-out)
 //   kind webhook, source delivery      one webhook request to one channel (a child of a fan-out)
-//   kind notify, source oncall_swap    a notice of an on-call swap to one person (T-260): schema and builder only, not read yet (below)
+//   kind notify, source oncall_swap    a notice of an on-call swap to one person (T-260, delivered by T-340: notifier/oncall)
+//   kind notify, source digest | shift_reminder | slo_burn
+//                                      the scheduled sends of T-328 (schemas in ../digest/payload.ts, delivered by T-340: notifier/oncall)
+//   kind notify, source notice         one notice to one address or contact (a child of a swap notice or a scheduled send, T-340)
 //
 // Payloads hold keys; a child of an email channel also holds the address (the channel may change later, the message was meant for the
 // address it had). No payload is ever logged.
 import { z } from 'zod';
+// The order of these statements matters: ../digest/payload.ts reads DECISION_AT_* from this file (an import cycle). They are re-exported
+// from ../oncall/instants.ts BEFORE the import of ../digest/payload.ts, so they are set when that module is evaluated, whichever module of
+// the cycle is loaded first (see ../oncall/instants.ts and its test payload.cycle.test.ts).
+import { DECISION_AT_MAX, DECISION_AT_MIN } from '../oncall/instants.ts';
+/** T-212: the plausible range of a decision instant (epoch ms), 2020-01-01 .. 2100-01-01; the writer uses the same bound (isDecisionAt). */
+export { DECISION_AT_MAX, DECISION_AT_MIN } from '../oncall/instants.ts';
+import {
+  type DigestNotify,
+  DigestNotifySchema,
+  readScheduledMessage,
+  type ShiftReminder,
+  ShiftReminderSchema,
+  type SloBurn,
+  SloBurnSchema,
+} from '../digest/payload.ts';
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 const epochMs = z.number().int().min(0).max(8.64e15);
@@ -20,9 +38,6 @@ const outboxId = z.string().regex(/^[1-9][0-9]{0,18}$/);
 export const AUDIENCES = ['step0', 'repeat', 'escalation', 'incident', 'recovery', 'admins'] as const;
 export type Audience = (typeof AUDIENCES)[number];
 
-/** T-212: the plausible range of a decision instant (epoch ms), 2020-01-01 .. 2100-01-01; the writer uses the same bound (isDecisionAt). */
-export const DECISION_AT_MIN = Date.UTC(2020, 0, 1);
-export const DECISION_AT_MAX = Date.UTC(2100, 0, 1);
 export const isDecisionAt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= DECISION_AT_MIN && v <= DECISION_AT_MAX;
 export const PLAN_BASE_MAX = 1_000_000;
 export const isPlanBase = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= PLAN_BASE_MAX;
@@ -115,38 +130,12 @@ export const DeliverySchema = z.strictObject({
 });
 export type Delivery = z.infer<typeof DeliverySchema>;
 
-export type Message =
-  | { readonly kind: 'incident'; readonly payload: IncidentNotify }
-  | { readonly kind: 'round_invalid'; readonly payload: RoundInvalid }
-  | { readonly kind: 'delivery'; readonly payload: Delivery };
-
-/** The message of a row, or null when kind and payload do not fit together. */
-export function readMessage(kind: string, payload: unknown): Message | null {
-  const source: unknown = typeof payload === 'object' && payload !== null ? Reflect.get(payload, 'source') : undefined;
-  if (kind === 'notify' && source === 'incident') {
-    const parsed = IncidentNotifySchema.safeParse(payload);
-    return parsed.success ? { kind: 'incident', payload: parsed.data } : null;
-  }
-  if (kind === 'notify' && source === 'round_invalid') {
-    const parsed = RoundInvalidSchema.safeParse(payload);
-    return parsed.success ? { kind: 'round_invalid', payload: parsed.data } : null;
-  }
-  if ((kind === 'notify' || kind === 'webhook') && source === 'delivery') {
-    const parsed = DeliverySchema.safeParse(payload);
-    // a webhook goes in a row of kind webhook, every other channel in a row of kind notify
-    if (!parsed.success || (parsed.data.channel === 'webhook') !== (kind === 'webhook')) return null;
-    return { kind: 'delivery', payload: parsed.data };
-  }
-  return null;
-}
-
 /**
  * The notices of on-call swaps (core/oncall swap.ts SwapNotification): one row of kind notify per person, written by the API (request,
  * accept; apps/api/src/modules/oncall/swaps.ts) and by the expiry sweep of the worker (src/oncall). Ids and instants only.
  * Who is told is core's rule, checked here so a row never addresses somebody outside the swap: requested and cancelled go to the person
  * asked, declined and expired to the person who asked, accepted to both (one row each).
- * NOT DELIVERED YET (T-260): readMessage does not read this source, so such a row still fails as unreadable (fail closed). Delivering it
- * needs a swap subject in the senders (email, push, telegram) and in the fan-out, which are outside the owns of T-260 (see its report).
+ * Delivered by notifier/oncall (T-340): the person's channels by their personal rules, texts from core/render.ts swapNoticeTexts.
  */
 export const SWAP_EVENTS = ['oncall.swap.requested', 'oncall.swap.accepted', 'oncall.swap.declined', 'oncall.swap.cancelled', 'oncall.swap.expired'] as const;
 export type SwapEvent = (typeof SWAP_EVENTS)[number];
@@ -187,6 +176,76 @@ export type OncallSwap = z.infer<typeof OncallSwapSchema>;
 /** The payload of one swap notice, built through the schema the notifier will read (writer and reader cannot drift apart). */
 export function oncallSwapPayload(input: Omit<OncallSwap, 'v' | 'source'>): OncallSwap {
   return OncallSwapSchema.parse({ v: 1, source: 'oncall_swap', ...input });
+}
+
+// ---- notices: the children of a swap notice or a scheduled send (T-340) ----
+
+/**
+ * Channels a notice goes through. A webhook (a company channel with a JSON contract of its own) and a push to a company channel take
+ * no notice: the webhook sender knows incident and round bodies only (outside the owns of T-340, reported as
+ * notifier.channel_unsupported.webhook by the planner).
+ */
+export const NOTICE_CHANNELS = ['email', 'push', 'telegram'] as const;
+export type NoticeChannel = (typeof NOTICE_CHANNELS)[number];
+
+/** What a notice is about: the payload of its parent, as the parent was read (ids, codes, numbers and the digest content only). */
+export const NoticeAboutSchema = z.union([OncallSwapSchema, DigestNotifySchema, ShiftReminderSchema, SloBurnSchema]);
+export type NoticeAbout = OncallSwap | DigestNotify | ShiftReminder | SloBurn;
+
+export const NoticeSchema = z.strictObject({
+  v: z.literal(1),
+  source: z.literal('notice'),
+  /** The outbox row of the parent (the swap notice or the scheduled send). */
+  parent: outboxId,
+  /** Unique among the children of one parent (notifier/oncall noticeKey). */
+  key: z.string().min(1).max(1_000),
+  channel: z.enum(NOTICE_CHANNELS),
+  about: NoticeAboutSchema,
+  /** A contact of a person (swap, reminder, a burn alert to the admins) or an address of an email channel (digest, burn alert). */
+  target: TargetSchema,
+});
+export type Notice = z.infer<typeof NoticeSchema>;
+
+export type Message =
+  | { readonly kind: 'incident'; readonly payload: IncidentNotify }
+  | { readonly kind: 'round_invalid'; readonly payload: RoundInvalid }
+  | { readonly kind: 'delivery'; readonly payload: Delivery }
+  | { readonly kind: 'oncall_swap'; readonly payload: OncallSwap }
+  | { readonly kind: 'digest'; readonly payload: DigestNotify }
+  | { readonly kind: 'shift_reminder'; readonly payload: ShiftReminder }
+  | { readonly kind: 'slo_burn'; readonly payload: SloBurn }
+  | { readonly kind: 'notice'; readonly payload: Notice };
+
+/** The kinds of message a person-addressed planner (notifier/oncall) turns into notices. */
+export type PersonMessage = Extract<Message, { kind: 'oncall_swap' | 'digest' | 'shift_reminder' | 'slo_burn' }>;
+
+/** The message of a row, or null when kind and payload do not fit together (an unknown source too: it fails closed). */
+export function readMessage(kind: string, payload: unknown): Message | null {
+  const source: unknown = typeof payload === 'object' && payload !== null ? Reflect.get(payload, 'source') : undefined;
+  if (kind === 'notify' && source === 'incident') {
+    const parsed = IncidentNotifySchema.safeParse(payload);
+    return parsed.success ? { kind: 'incident', payload: parsed.data } : null;
+  }
+  if (kind === 'notify' && source === 'round_invalid') {
+    const parsed = RoundInvalidSchema.safeParse(payload);
+    return parsed.success ? { kind: 'round_invalid', payload: parsed.data } : null;
+  }
+  if ((kind === 'notify' || kind === 'webhook') && source === 'delivery') {
+    const parsed = DeliverySchema.safeParse(payload);
+    // a webhook goes in a row of kind webhook, every other channel in a row of kind notify
+    if (!parsed.success || (parsed.data.channel === 'webhook') !== (kind === 'webhook')) return null;
+    return { kind: 'delivery', payload: parsed.data };
+  }
+  if (kind === 'notify' && source === 'oncall_swap') {
+    const parsed = OncallSwapSchema.safeParse(payload);
+    return parsed.success ? { kind: 'oncall_swap', payload: parsed.data } : null;
+  }
+  if (kind === 'notify' && source === 'notice') {
+    const parsed = NoticeSchema.safeParse(payload);
+    return parsed.success ? { kind: 'notice', payload: parsed.data } : null;
+  }
+  // digest, shift_reminder, slo_burn: the reader of their writer (T-328), null for anything else
+  return readScheduledMessage(kind, payload);
 }
 
 /** The outbox kind of a child. */

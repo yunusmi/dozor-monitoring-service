@@ -2,6 +2,9 @@
 // on dozor_system and the RabbitMQ vhost of the slot. Two instances never send a row twice, an expired row is never sent, the wait
 // after a clock step back ends, a message the broker lost is published again, and an incident of the engine becomes one mail per
 // address. The senders are fakes (no SMTP, no HTTP); everything else is real.
+// T-340: the person-addressed messages (swap notices, among them the expiry rows of the T-260 sweep, the digest, the shift reminder and the
+// SLO burn alert) go through the router to the planner and become one mail each, in the recipient's language; a stale swap notice and an
+// unknown source send nothing.
 import type { MailMessage } from '@dozor/mailer/mailer';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -24,11 +27,17 @@ import { silentLogger } from '../../logger.ts';
 import { ResultWriter } from '../../results/writer.ts';
 import type { RunResult } from '../../runner/runner.ts';
 import { runKey } from '../../schedule/slots.ts';
+import { expireDue } from '../../oncall/expiry.ts';
+import { digestPayload, shiftReminderPayload, sloBurnPayload } from '../digest/payload.ts';
 import { EmailSender } from '../email/email.ts';
+import { INTERIM_PERSON_NOTICE_POLICY } from '../oncall/params.ts';
+import { PersonNoticePlanner } from '../oncall/planner.ts';
 import type { NotifierPolicy } from './audience.ts';
 import { DeliveryConsumer, type MessageHandler } from './consumer.ts';
 import { memoryLogger } from './fakes.test-support.ts';
 import { FanoutHandler } from './fanout.ts';
+import { MessageRouter } from './index.ts';
+import { oncallSwapPayload } from './payload.ts';
 import { OutboxRelay } from './relay.ts';
 import type { Query, SystemRunner } from './rows.ts';
 import { assertNotifierTopology, DELIVER_QUEUE } from './topology.ts';
@@ -391,6 +400,130 @@ describe('notifier and the incident engine', () => {
       ]);
       // the log carries keys and codes only: no address, no title
       expect(JSON.stringify(logger.lines)).not.toMatch(/example\.test|gateway/);
+    } finally {
+      await n.stop();
+    }
+  });
+});
+
+// ---- person-addressed deliveries (T-340) ----
+
+describe('notifier and the person-addressed messages (T-340)', () => {
+  beforeEach(reset);
+
+  const HOUR = 3_600_000;
+
+  async function person(c: Company, name: string, locale: 'ru' | 'en', timeZone: string, address: string): Promise<string> {
+    const userId = uuidv7();
+    await app.tenant(c.orgId, { userId }, async ({ query }) => {
+      await query('INSERT INTO users (id, email, name, locale, timezone) VALUES ($1, $2, $3, $4, $5)', [userId, `${userId}@example.invalid`, name, locale, timeZone]);
+      await query("INSERT INTO memberships (org_id, user_id, role, scope_kind, env_scope) VALUES ($1, $2, 'engineer', 'all', '{}')", [c.orgId, userId]);
+      await query("INSERT INTO user_contacts (user_id, id, type, value, verified_at) VALUES ($1, $2, 'email', $3, now())", [userId, uuidv7(), address]);
+    });
+    return userId;
+  }
+
+  it('swap notices (with the expiry rows of the sweep), digest, reminder and burn alert: one mail each, by recipient and language', async () => {
+    const c = await createCompany(app, 0);
+    const anna = await person(c, 'Anna', 'ru', 'Europe/Moscow', 'anna@example.test');
+    const boris = await person(c, 'Boris', 'en', 'UTC', 'boris@example.test');
+    const scheduleId = uuidv7();
+    const sloId = uuidv7();
+    const channelId = uuidv7();
+    const now = Date.now();
+    await app.tenant(c.orgId, async ({ query }) => {
+      await query(
+        `INSERT INTO schedules (org_id, id, name, timezone, handoff_dow, handoff_time, anchor_date, same_person_both_layers)
+         VALUES ($1, $2, 'Backend', 'Europe/Berlin', 1, '10:00', '2026-11-30', false)`,
+        [c.orgId, scheduleId],
+      );
+      await query(
+        `INSERT INTO schedule_layers (org_id, id, schedule_id, kind, rotation_days, members, offset_days, restrictions)
+         VALUES ($1, $2, $3, 'primary', 7, $4, 0, '[]'::jsonb)`,
+        [c.orgId, uuidv7(), scheduleId, [anna, boris]],
+      );
+      await query("INSERT INTO slos (org_id, id, name, service_ids, sli, target, window_days) VALUES ($1, $2, 'API availability', $3::uuid[], $4::jsonb, 99.5, 30)", [
+        c.orgId,
+        sloId,
+        [c.serviceId],
+        JSON.stringify({ kind: 'availability', check_ids: [uuidv7()] }),
+      ]);
+      await query("INSERT INTO notification_channels (org_id, id, type, name, config) VALUES ($1, $2, 'email', 'Ops', $3::jsonb)", [
+        c.orgId,
+        channelId,
+        JSON.stringify({ addresses: ['ops@example.test'] }),
+      ]);
+      await query("INSERT INTO routes (org_id, event, channel_id) VALUES ($1, 'digest', $2), ($1, 'critical', $2)", [c.orgId, channelId]);
+      // two requests of Anna to Boris whose shift has started: one a minute ago, one two hours ago (a worker that was down)
+      await query(
+        `INSERT INTO swap_requests (org_id, id, schedule_id, from_user_id, to_user_id, starts_at, ends_at)
+         VALUES ($1, $2, $3, $4, $5, now() - interval '1 minute', now() + interval '1 day'),
+                ($1, $6, $3, $4, $5, now() - interval '2 hours', now() + interval '1 hour')`,
+        [c.orgId, uuidv7(), scheduleId, anna, boris, uuidv7()],
+      );
+    });
+    // the sweep of T-260 expires both and writes one notice each (to Anna, who asked)
+    const swept = await app.tenant(c.orgId, ({ query }) => expireDue(query, c.orgId, 10, silentLogger));
+    expect(swept).toMatchObject({ expired: 2, notices: 2 });
+    const parents = [
+      oncallSwapPayload({ event: 'oncall.swap.requested', userId: boris, requestId: uuidv7(), scheduleId, fromUserId: anna, toUserId: boris, startsAt: now + 24 * HOUR, endsAt: now + 48 * HOUR }),
+      digestPayload({ date: '2026-12-09', slotAt: now, timezone: 'Europe/Berlin', sections: [], envs: [], moreEnvs: 0, sloWarnings: [], moreSloWarnings: 0, sloSkipped: 0, sloUnavailable: false }),
+      shiftReminderPayload({ userId: boris, scheduleId, layer: 'primary', shiftStart: now + 24 * HOUR, remindAt: now }),
+      sloBurnPayload({ audience: 'critical_route', sloId, ruleId: 'x14-1h', windowMs: HOUR, factor: 14, rate: 20, bad: 30, total: 100, bucketStart: Math.floor(now / HOUR) * HOUR, at: Math.floor(now / 60_000) * 60_000 }),
+      // a source nobody knows: fails closed
+      { v: 1, source: 'oncall_swap_v2', userId: boris },
+    ];
+    await app.tenant(c.orgId, async ({ query }) => {
+      for (const payload of parents) await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", [c.orgId, JSON.stringify(payload)]);
+    });
+
+    const sent: MailMessage[] = [];
+    const logger = memoryLogger();
+    const email = new EmailSender({
+      app,
+      logger,
+      messageIdDomain: 'notify.dozor.example',
+      mailer: {
+        send: (message) => {
+          sent.push(message);
+          return Promise.resolve({ status: 'sent', messageId: message.messageId ?? '', kind: 'notification' });
+        },
+      },
+    });
+    const router = new MessageRouter({
+      fanout: new FanoutHandler({ app, logger, policy, senders: new Set(['email']) }),
+      planner: new PersonNoticePlanner({ app, logger, policy, notices: INTERIM_PERSON_NOTICE_POLICY, channels: new Set(['email']) }),
+      senders: { email },
+    });
+    const n = await instance('notifier-it-person', { email, fanout: router });
+    const rows = async () => app.tenant(c.orgId, async ({ query }) => query("SELECT id, status, payload FROM outbox WHERE kind <> 'realtime' ORDER BY id"));
+    try {
+      // 7 parents and 5 notices, none pending
+      await waitFor(async () => {
+        const all = await rows();
+        return all.length === 12 && all.every((row) => row['status'] !== 'pending');
+      }, 20_000, 'the person-addressed rows and their notices to be done').catch(async (error: unknown) => {
+        const seen = (await rows()).map((row): unknown[] => [row['status'], row['payload'] !== null && typeof row['payload'] === 'object' ? (Reflect.get(row['payload'], 'source') as unknown) : null]);
+        throw new Error(`${error instanceof Error ? error.message : 'timeout'}: ${JSON.stringify({ seen, events: [...logger.events(), ...n.logger.events()] })}`);
+      });
+      const by = (to: string) => sent.filter((m) => m.to === to).map((m) => m.subject).sort();
+      expect(by('boris@example.test')).toEqual([expect.stringMatching(/^Reminder: your on-call shift starts /), 'Shift swap request from Anna']);
+      // only the request of a minute ago: the one of two hours ago is past the window of owner question m3
+      expect(by('anna@example.test')).toEqual(['Запрос на обмен сменой истёк: смена началась, Boris не ответил(а)']);
+      expect(by('ops@example.test')).toEqual([expect.stringMatching(/^Critical: SLO «API availability» — бюджет ошибок сгорает ×20 за 1 ч$/), 'Дайджест Dozor за 09.12.2026']);
+      expect(sent).toHaveLength(5);
+      expect(new Set(sent.map((m) => m.messageId)).size).toBe(5);
+
+      const all = await rows();
+      const status = (source: string) => all.filter((row) => row['payload'] !== null && typeof row['payload'] === 'object' && Reflect.get(row['payload'], 'source') === source).map((row) => row['status']);
+      expect(status('notice')).toEqual(['sent', 'sent', 'sent', 'sent', 'sent']);
+      expect(status('oncall_swap').sort()).toEqual(['expired', 'sent', 'sent']);
+      expect(status('oncall_swap_v2')).toEqual(['failed']);
+      expect([...status('digest'), ...status('shift_reminder'), ...status('slo_burn')]).toEqual(['sent', 'sent', 'sent']);
+      expect(logger.events()).toContain('notifier.swap_notice_stale');
+      expect(n.logger.events()).toContain('notifier.message_unreadable');
+      // the log carries keys and codes only: no address, no name
+      expect(JSON.stringify([...logger.lines, ...n.logger.lines])).not.toMatch(/example\.test|Anna|Boris|Backend/);
     } finally {
       await n.stop();
     }

@@ -11972,6 +11972,66 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-347",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web P1 status-page editor per the mockup (coverage map package 4): live preview from the draft without an assumed preview endpoint, draft and publish flow, domain challenge from the page answer (T-273 folded in)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-268",
+        "T-090"
+      ],
+      "owns": [
+        "apps/web/src/features/status/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "P1 matches the mockup: editor and live preview side by side from the local draft",
+        "draft vs published per the API (any missing API field is reported, not invented)",
+        "domain_challenge read from the page answer",
+        "ru/en",
+        "tests",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-09T14:55:18.732Z"
+    },
+    {
+      "id": "T-348",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web K4 certificate fields on check rows and S1 environment rename/archive/restore per the mockups (coverage map package 4)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-337"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/environments/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "K4: SSL checks show issuer, expiry and days left per the mockup from existing API data",
+        "S1: rename, archive and restore an environment with confirmation and the API's errors",
+        "missing API fields reported",
+        "ru/en",
+        "tests",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-09T14:55:19.003Z"
     }
   ]
 }

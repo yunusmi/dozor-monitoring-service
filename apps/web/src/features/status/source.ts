@@ -1,6 +1,6 @@
 import { toClient } from '@dozor/contracts/common';
-import { StatusPage, VerifyDomainResult } from '@dozor/contracts/status-pages';
-import type { useApi } from '../../app/public';
+import { DnsChallenge, StatusPage, VerifyDomainResult } from '@dozor/contracts/status-pages';
+import { isApiError, type useApi } from '../../app/public';
 
 /**
  * P1 = `packages/contracts/src/status-pages` (GET/POST /status-pages, PATCH /status-pages/{id}, POST /status-pages/{id}/verify-domain);
@@ -11,18 +11,36 @@ import type { useApi } from '../../app/public';
  *  - The CNAME target is not in the contract; it is the constant CNAME_TARGET (mockup P1: pages.dozor.dev).
  *  - Domain states: none (no domain), verified (`domain_verified_at` set), pending (set, not verified yet), failed (the last
  *    verify-domain answered `verified: false`; known to this screen only, the server stores no "failed" state).
- *  - Saving the page = publishing it (the contract has no draft/published flag).
+ *  - Draft and published (T-347): the API has NO draft/published flag and no unpublished page. What the server answers IS the public page;
+ *    the draft lives only in this screen (local state) until "Опубликовать" sends the PATCH. A new page is public at once (GAP, reported).
  *  - A domain counts for uniqueness only once verified (T-023): saving a taken, unverified domain is fine; a 409 on verify means it was
- *    verified by another company meanwhile.
+ *    verified by another company meanwhile. The API refuses a taken slug with `slug_taken` on `body.slug` and a domain another company
+ *    confirmed with `conflict` on `body.custom_domain` (apps/api status module).
  *  - The services list for the component picker is GET /services (Page of Service), read through every page (a cut list would hide services).
- *  - GAP: the live preview needs the current state of components and recent incidents. The contract has none; assumed
- *    GET /status-pages/{id}/preview -> {notice, components: {<component id>: {state, uptime, response_ms, days[]}}, incidents: [...]}.
- *    A component that is not in the answer (a new one) is shown without state. All strings of the answer are shown as TEXT only.
- *  - The TXT challenge is NOT in the StatusPage contract: it comes only from the verify-domain answer (`challenge`), so it is shown after a check
- *    and is not available on first load. CONTRACT QUESTION (apex domains need ALIAS/ANAME, internationalised names): see the report.
+ *  - The live preview is drawn from the DRAFT (title, address, components, their order, the switches). Only the live state comes from the
+ *    server: GET /status-pages/{id}/preview -> {notice, components: {<component id>: {state, uptime, response_ms, days[]}}, incidents: [...]},
+ *    served by the API (T-090) but declared there as a local TODO-contract, not in packages/contracts (GAP). Its state is the state of the
+ *    SAVED components: a new component, or one whose services changed in the draft, is drawn without state until it is published. When the
+ *    preview cannot be read, the draft is still drawn. All strings of the answer are shown as TEXT only.
+ *  - The TXT challenge comes with the page answer (`domain_challenge`, T-273; the API adds it to the contract's StatusPage as a local
+ *    TODO-contract) and, after a check, from the verify-domain answer. A page answer without it (an older server) shows it after a check.
+ *    CONTRACT QUESTION (apex domains need ALIAS/ANAME, internationalised names): see the report.
  *  - minRole: engineer changes the page, admin changes or verifies the domain; a member with a limited scope (Q-51) only views.
  */
 export const CNAME_TARGET = 'pages.dozor.dev';
+
+const fieldIs = (field: string | undefined, name: string): boolean => field === name || field === `body.${name}`;
+/**
+ * Which unique name a refusal is about. The API answers `slug_taken` on `body.slug` and `conflict` on `body.custom_domain`; the bare
+ * field name is accepted too. Any other conflict is neither (a generic failure, never a guess).
+ */
+export function takenField(error: unknown): 'slug' | 'domain' | null {
+  if (!isApiError(error)) return null;
+  if (error.code === 'slug_taken') return 'slug';
+  if (error.code !== 'conflict') return null;
+  if (fieldIs(error.field, 'custom_domain')) return 'domain';
+  return fieldIs(error.field, 'slug') ? 'slug' : null;
+}
 
 export interface OptionToggles {
   readonly autoStatus: boolean;
@@ -80,6 +98,8 @@ export interface PageRow {
   /** The whole options object, so that keys unknown to this screen survive a save. */
   readonly options: Readonly<Record<string, unknown>>;
   readonly components: readonly ComponentRow[];
+  /** The TXT record that proves the custom domain (`domain_challenge` of the page answer); null without a domain or from an older server. */
+  readonly domainChallenge: DnsChallengeRow | null;
 }
 export interface ComponentWrite {
   readonly name: string;
@@ -162,7 +182,30 @@ export function parsePage(raw: unknown): PageRow | null {
   const p = parsed.data;
   const options = isRecord(p.options) ? { ...p.options } : {};
   const components = [...p.components].sort((a, b) => a.position - b.position).map((c) => ({ id: c.id, name: c.name, serviceIds: [...c.service_ids] }));
-  return { id: p.id, name: p.name, slug: p.slug, customDomain: p.custom_domain, domainVerifiedAt: p.domain_verified_at, options, components };
+  return { id: p.id, name: p.name, slug: p.slug, customDomain: p.custom_domain, domainVerifiedAt: p.domain_verified_at, options, components, domainChallenge: readChallenge(raw) };
+}
+
+/**
+ * `domain_challenge` of the page answer (T-273). Read with the bounded server schema: a record that is too long, has control characters or
+ * is of another type is not shown at all (a half record would be published wrong). It belongs to the page's domain only.
+ */
+function readChallenge(raw: unknown): DnsChallengeRow | null {
+  if (!isRecord(raw)) return null;
+  const domain = raw['custom_domain'];
+  const parsed = DnsChallenge.safeParse(raw['domain_challenge']);
+  if (!parsed.success || typeof domain !== 'string') return null;
+  return challengeIsFor(parsed.data.name, domain) ? { name: parsed.data.name, content: parsed.data.content } : null;
+}
+
+/** The name of the TXT proof the API writes for a domain (apps/api domains module: TXT_PREFIX `_dozor-verification`). */
+export const TXT_PREFIX = '_dozor-verification';
+const canonical = (name: string): string => name.trim().toLowerCase().replace(/\.$/, '');
+/**
+ * Is this TXT record the proof of exactly this domain? Only `_dozor-verification.<domain>`, compared without case and a final dot on both
+ * sides; a record of another domain (a stale or mixed-up answer) is never shown.
+ */
+export function challengeIsFor(name: string, domain: string): boolean {
+  return canonical(name) === `${TXT_PREFIX}.${canonical(domain)}`;
 }
 
 function parseOnePage(raw: unknown): PageRow {

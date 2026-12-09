@@ -62,3 +62,25 @@ Each item: task it came from, where, what. Strike through when done.
 
 ## T-328 (digest, reminders, SLO burn)
 - Cursors and the once-only problem log live in process memory: a restart starts from the first page and logs a problem once more.
+- T-342: no test pins the ascending order and the 5000 cap of deleted checks in history.
+- T-342: the hidden-changes integration test adds 5 PATCHes to a shared fixture and depends on test order.
+
+## T-347 (web P1 status editor)
+- The preview signature check never triggers in the running app (the signature is in the key and there is no placeholderData); fix the comment at Preview.tsx:59 or keep the notice with keepPreviousData.
+- The preview answer cannot say which services the server used; a focus refetch before the list refetch can show new states under the old signature briefly (needs the API to return component service ids).
+- The preview invalidation before the re-render refetches the key about to go inactive (one wasted request per publish or rebase).
+- The fake preview always returns SAMPLE_PREVIEW, so the final assertion of the moved-services tests proves the redraw, not the state.
+- T-347: the leave-guard focus test ("Stay is focused") failed once in the full web run under load and passes alone (74/74); same class as the onboarding focus flake.
+
+## T-348 (web K4 and S1)
+- Nothing pins that K1 passes the saved check's run_from to the certificate readings (the form fake ignores locations); assert it in the K1 test.
+- K4 reads 50 recent points per check; an older decisive level beyond them is not seen.
+
+## T-287 (worker realtime)
+- agent-writer.integration.ts roundStart() recomputes the 30 s grid on every call; a grid boundary passing mid-test skips a round (seen once as a flake). Compute the base once per test.
+- broker.ts: a publish on a channel already closing throws IllegalOperationError synchronously, so the scheduler logs tick_failed as an error instead of its outage warning (short window, existed before).
+- No unit test for a main-publisher publish in flight during a connection loss failing at once.
+
+## T-287 round 4 (review of 4d82b3cb)
+- `apps/worker/src/amqp/broker.test.ts`: the refusal-on-live-connection test checks retry and backoff but not that `amqp.isolated_channel_closed` is still logged; add a `warned` assertion.
+- `apps/worker/src/amqp/broker.ts` publisher close handler: same ordering issue as the isolated one (on connection loss `lost` is still false when the publisher channel closes, so `model.close()` is called during `toClosed`; on a blocked connection channels close twice). A one-microtask deferral would fix it.

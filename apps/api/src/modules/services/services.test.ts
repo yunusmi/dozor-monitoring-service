@@ -1,7 +1,6 @@
 // Rules of the services module without a database: the routes, what a reader is shown, the copy plan as rows, the address rule
 // and the conditions of deleting an environment. The HTTP way on a real database is services.integration.ts.
 import 'reflect-metadata';
-import { Overview } from './descriptors.ts';
 import { Service } from '@dozor/contracts/services';
 import { canChange } from '@dozor/core/config';
 import { describe, expect, it } from 'vitest';
@@ -43,11 +42,11 @@ describe('routes', () => {
         'environments.restore',
         'environments.list',
         'environments.update',
-        'overview.get',
         'services.create',
         'services.delete',
         'services.get',
         'services.graph',
+        'services.history',
         'services.list',
         'services.setDeps',
         'services.setEnv',
@@ -71,11 +70,6 @@ describe('what a reader is shown (Q-51, Q-58)', () => {
     expect(Service.parse(serviceView(s, null)).envs).toHaveLength(2);
   });
 
-  it('the overview schema accepts the answer without data', () => {
-    expect(() =>
-      Overview.parse({ as_of: AT.toISOString(), env_id: null, truncated: false, services: [{ id: S1, name: 'api', type: 'http', state: 'no_data', uptime: null, p95_ms: null, env_ids: [PROD] }], open_incidents: [], kpis: { services_total: 1, services_ok: 0, services_failing: 0, open_incidents: 0, uptime: null } }),
-    ).not.toThrow();
-  });
 });
 
 describe('changes through canChange', () => {

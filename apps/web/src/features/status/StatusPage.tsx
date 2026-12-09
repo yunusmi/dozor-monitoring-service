@@ -2,6 +2,7 @@ import { Button } from '@dozor/ui/button';
 import { EmptyState } from '@dozor/ui/empty-state';
 import { Dialog } from '@dozor/ui/dialog';
 import { Select } from '@dozor/ui/select';
+import { Tag } from '@dozor/ui/tag';
 import { Broadcast } from '@phosphor-icons/react/dist/ssr/Broadcast';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -9,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useApi, useLeaveGuard, useSession } from '../../app/public';
 import { CreateDialog, type ServicesLoad } from './Dialogs';
 import { Editor } from './Editor';
-import { Preview, type PreviewLoad } from './Preview';
+import { componentsSignature, Preview, type PreviewLoad, type ReadFeed } from './Preview';
 import { changedElsewhere, conflictFields, draftFromPage, isDirty, rebaseDraft, type ConflictField, type Draft } from './draft';
 import { messages } from './messages';
 import { createHttpStatusPagesSource, type PageRow, type StatusPagesSource } from './source';
@@ -40,16 +41,23 @@ function PageBody({ source, page, onSaved, onStale, onVerified, onDirtyChange }:
   const latest = useRef({ base, draft });
   latest.current = { base, draft };
 
+  // the preview is asked for one saved page: the signature of its components is part of the key, so a publish or a change elsewhere that
+  // moves services reads a new answer, and the answer carries the signature it was read for (liveStateOf drops any other)
   const previewKey = queryKey({ orgId, envId: null }, 'status-pages', 'preview', page.id);
+  const baseSignature = componentsSignature(base);
   const services = useQuery({ queryKey: queryKey({ orgId, envId: null }, 'status-pages', 'services'), queryFn: ({ signal }) => source.services(signal), retry: retryOnce, staleTime: 60_000 });
-  const preview = useQuery({ queryKey: previewKey, queryFn: ({ signal }) => source.preview(page.id, signal), retry: retryOnce });
+  const preview = useQuery({
+    queryKey: [...previewKey, baseSignature],
+    queryFn: async ({ signal }): Promise<ReadFeed> => ({ feed: await source.preview(page.id, signal), base: baseSignature }),
+    retry: retryOnce,
+  });
   const refetchServices = services.refetch;
   const servicesLoad = useMemo<ServicesLoad>(
     () => ({ status: services.isError ? 'error' : services.isPending ? 'loading' : 'ready', services: services.data ?? [], retry: () => { void refetchServices(); } }),
     [services.isError, services.isPending, services.data, refetchServices],
   );
   const refetchPreview = preview.refetch;
-  const load: PreviewLoad = preview.isError ? { kind: 'error', retry: () => { void refetchPreview(); } } : preview.data === undefined ? { kind: 'loading' } : { kind: 'ready', feed: preview.data };
+  const load: PreviewLoad = preview.isError ? { kind: 'error', retry: () => { void refetchPreview(); } } : preview.data === undefined ? { kind: 'loading' } : { kind: 'ready', read: preview.data };
 
   const saved = useCallback((row: PageRow) => {
     setBase(row);
@@ -69,9 +77,11 @@ function PageBody({ source, page, onSaved, onStale, onVerified, onDirtyChange }:
     // the updater form: a keystroke typed since the last render is not lost; the banner is decided on the latest rendered draft
     setDraft((cur) => rebaseDraft(cur, before, page));
     setBase(page);
+    // the live state may have moved with the page (services, the response time option): read it again
+    void client.invalidateQueries({ queryKey: queryKey({ orgId, envId: null }, 'status-pages', 'preview', page.id) });
     // a banner only when something is still unpublished after the merge (a save that was applied although its answer was lost leaves none)
     if (changedElsewhere(before, page) && isDirty(rebaseDraft(mine, before, page), page)) setElsewhere(conflictFields(mine, before, page));
-  }, [page]);
+  }, [page, client, orgId]);
 
   return (
     <div className="status-layout">
@@ -90,7 +100,7 @@ function PageBody({ source, page, onSaved, onStale, onVerified, onDirtyChange }:
         onStale={onStale}
         onVerified={onVerified}
       />
-      <Preview draft={draft} load={load} />
+      <Preview draft={draft} saved={base} load={load} />
     </div>
   );
 }
@@ -165,6 +175,9 @@ export function StatusView({ source }: { source: StatusPagesSource }) {
     <div className="status-page">
       <div className="status-head">
         <h1 className="status-title">{t('title')}</h1>
+        {/* The API has no draft or unpublished page: what is saved is public. The tag tells whether the editor holds unpublished edits;
+            grey either way (nothing here is a problem). */}
+        {page !== undefined && list.isSuccess && <Tag variant={dirty ? 'outline' : 'neutral'} data-testid="status-published">{t(dirty ? 'tagDirty' : 'tagPublished')}</Tag>}
         {pages.length > 1 && page !== undefined && (
           <Select aria-label={t('pickPage')} className="status-pick" value={page.id} onChange={(e) => { const id = e.target.value; guard(() => { setChosen(id); setDirty(false); }); }}>
             {pages.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}

@@ -14,6 +14,7 @@ import { uuidv7 } from '@dozor/database/client';
 import { writeValue } from '../secrets/store.ts';
 import { apiModule as tokens } from '../tokens/module.ts';
 import { apiModule as ws } from '../ws/module.ts';
+import { apiModule as overview } from '../overview/module.ts';
 import { apiModule as services } from './module.ts';
 
 const USER_HEADER = 'x-test-user';
@@ -80,7 +81,7 @@ beforeAll(async () => {
     database: db,
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
-    modules: [services, tokens, ws, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }],
+    modules: [services, overview, tokens, ws, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }],
   });
   await app.listen(0, '127.0.0.1');
   base = (await app.getUrl()).replace('[::1]', '127.0.0.1');

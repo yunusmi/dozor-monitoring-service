@@ -4,7 +4,7 @@
 import { DecryptError, decrypt, encrypt } from '@dozor/crypto/envelope';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { Secret as Hidden } from '@dozor/crypto/redact';
-import type { TenantScope } from '@dozor/database/client';
+import { Op, type TenantScope } from '@dozor/database/client';
 import type { ApiModels, Logger } from '../../app/index.ts';
 import { earliestExpiry, readCaBundle } from './ca.ts';
 import type { StoredSecret } from './view.ts';
@@ -53,11 +53,21 @@ export async function loadSecrets(tenant: Tenant, id?: string, lock: Lock = 'non
   return rows.map((row) => ({ id: row.id, name: row.name, type: row.type, updatedAt: row.updatedAt, values: bySecret.get(row.id) ?? [] }));
 }
 
-/** The environments of the company; `lock`: FOR KEY SHARE, so none is deleted while a value for one of them is written. */
+/**
+ * The environments of the company that are not archived (Q-65: an archived one grants nothing, so no value is written for it and a
+ * reader limited to it sees nothing there); `lock`: FOR KEY SHARE, so none is deleted while a value for one of them is written.
+ */
 export async function companyEnvIds(tenant: Tenant, lock: boolean): Promise<string[]> {
   const { models, transaction } = tenant;
-  const rows = await models.Environment.findAll({ attributes: ['id'], transaction, ...(lock ? { lock: transaction.LOCK.KEY_SHARE } : {}) });
+  const rows = await models.Environment.findAll({ attributes: ['id'], where: { archivedAt: null }, transaction, ...(lock ? { lock: transaction.LOCK.KEY_SHARE } : {}) });
   return rows.map((row) => row.id);
+}
+
+/** The archived environments of the company (lower case). */
+export async function archivedEnvIds(tenant: Tenant): Promise<ReadonlySet<string>> {
+  const { models, transaction } = tenant;
+  const rows = await models.Environment.findAll({ attributes: ['id'], where: { archivedAt: { [Op.ne]: null } }, transaction });
+  return new Set(rows.map((row) => row.id.toLowerCase()));
 }
 
 export async function secretNameTaken(tenant: Tenant, name: string, exceptId?: string): Promise<boolean> {

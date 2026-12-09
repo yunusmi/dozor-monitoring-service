@@ -5,7 +5,23 @@
 | `GET /secrets` | `secrets.manage` | names, types, `used_by`, `value_env_ids`, `ca_expires_at`; never a value |
 | `POST /secrets` | `secrets.manage` | values checked (`values.ts`) and encrypted per environment (`store.ts`); company row `NO KEY UPDATE` for the cap and the name |
 | `PATCH /secrets/{id}` | `secrets.manage` | rename, retype, rotate; secret row `NO KEY UPDATE`; values that stay are re-read for a new type or name |
-| `DELETE /secrets/{id}` | `secrets.manage` | secret and value rows `FOR UPDATE` |
+| `DELETE /secrets/{id}` | `secrets.manage` | secret and value rows `FOR UPDATE`; `409 conflict` while a webhook channel signs with it |
+
+## Webhook channels that sign with a secret (T-177, found during T-339)
+
+`webhookUses` (`usage.ts`) counts the webhook channels of the company whose `hmac_secret` names the secret
+(`webhookChannelsSigningWith` of the alerting module). With a count above 0:
+
+- every value written under the name (create, rotation, a rename onto the name) must pass `webhookSecretProblem` (16..256 bytes),
+  `400 validation_failed` on `body.values.N.value` (or `body.name` / `body.type` for values that stay);
+- a rename or a type change of the secret is `409 conflict` (field `body.name` / `body.type`), as for checks: the channel names it and
+  accepts only a `password` or `token` secret;
+- a deletion is `409 conflict` (unlike a check, which may lose its secret): the worker never sends unsigned, so the channel would go
+  silent. Remove the channel or point it at another secret first.
+
+The secret row is locked before the count (`NO KEY UPDATE` for PATCH, `FOR UPDATE` for DELETE) and the channels API locks it
+`FOR SHARE` while it saves a reference, so a channel saved at the same time is either counted or finds no secret. A `bot_token`
+reference of a Telegram channel is not counted here (not asked; see the T-177 report).
 
 ## CA expiry: `secret_values.not_after` (T-169)
 

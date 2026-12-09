@@ -302,6 +302,39 @@ describe('the token authenticator (Q-39)', () => {
     expect((await call(api, probePath(a), { method: 'POST', authorization: bearer(made.token) })).body['env_scope']).toEqual([devEnv]);
   });
 
+  it('archived environments grant nothing: refused at creation, hidden in the list, gone from the rights; back after a restore (T-177)', async () => {
+    const archivedEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+      const env = await models.Environment.create({ orgId, name: 'Archived', key: 'archived', oncallEnabled: false }, { transaction });
+      return env.id;
+    });
+    const setArchived = (at: Date | null): Promise<unknown> =>
+      db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt: at }, { where: { id: archivedEnv }, transaction }));
+    const both = await createToken(admin, a, { env_scope: [devEnv, archivedEnv] });
+    const only = await createToken(admin, a, { env_scope: [archivedEnv] });
+    await setArchived(api.now());
+    try {
+      for (const envScope of [[archivedEnv], [devEnv, archivedEnv]]) {
+        const refused = await call(api, tokensPath(a), { method: 'POST', user: admin.userId, key: randomUUID(), body: { name: 'x', scopes: ['deploys:write'], env_scope: envScope, expires_at: null } });
+        expect(refused.status).toBe(400);
+        expect(refused.body.error).toMatchObject({ code: 'validation_failed', field: 'body.env_scope' });
+      }
+      const rows = ApiToken.array().parse((await call(api, tokensPath(a), { user: admin.userId })).body);
+      expect(rows.find((r) => r.id === both.id)?.env_scope).toEqual([devEnv]);
+      expect(rows.find((r) => r.id === only.id)?.env_scope).toEqual([]);
+      // The rows keep the ids for a restore.
+      const stored = await db.tenant(a.orgId, ({ models, transaction }) => models.ApiToken.findOne({ where: { id: only.id }, transaction }));
+      expect(stored?.envScope).toEqual([archivedEnv]);
+      expect((await call(api, probePath(a), { method: 'POST', authorization: bearer(both.token) })).body['env_scope']).toEqual([devEnv]);
+      // A token of only an archived environment never becomes a token of every environment.
+      const lone = await call(api, probePath(a), { method: 'POST', authorization: bearer(only.token) });
+      if (lone.status === 201) expect(lone.body['env_scope']).toEqual([]);
+      else expect(lone.status).toBe(403);
+    } finally {
+      await setArchived(null);
+    }
+    expect((await call(api, probePath(a), { method: 'POST', authorization: bearer(both.token) })).body['env_scope']).toEqual([devEnv, archivedEnv]);
+  });
+
   it('a creator who leaves the company leaves the token without any right', async () => {
     const creator = await createPerson(db);
     await addMember(db, a, creator, 'admin');

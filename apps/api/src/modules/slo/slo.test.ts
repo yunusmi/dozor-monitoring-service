@@ -260,8 +260,13 @@ class MemoryStore implements SloStore {
   checks(_t: unknown, ids: readonly string[]): Promise<CheckRef[]> {
     return Promise.resolve(this.checkRows.filter((c) => ids.includes(c.id)));
   }
+  /** Archived environments of the company: not in companyEnvIds, answered by archivedEnvIds. */
+  archived: string[] = [];
   companyEnvIds(): Promise<string[]> {
-    return Promise.resolve([ENV_PROD, ENV_DEV]);
+    return Promise.resolve([ENV_PROD, ENV_DEV].filter((env) => !this.archived.includes(env)));
+  }
+  archivedEnvIds(): Promise<string[]> {
+    return Promise.resolve([...this.archived]);
   }
   serviceEnvIds(): Promise<Map<string, string[]>> {
     return Promise.resolve(new Map([
@@ -383,7 +388,7 @@ describe('HTTP: /api/v1/slos', () => {
     expect(answer.body['observed_min']).toBe(40_000);
     expect(store.lastWindows).toEqual([HOUR_MS, 6 * HOUR_MS]);
     expect(store.lastEdges).toEqual(budgetEdges(budgetWindows(now.getTime(), 30)));
-    expect(store.lastQuery).toEqual({ kind: 'availability', checkIds: [CHECK_A], envs: null, thresholdMs: null });
+    expect(store.lastQuery).toEqual({ kind: 'availability', checkIds: [CHECK_A], envs: null, skipEnvIds: [], thresholdMs: null });
     expect(errorCode(await call(base, `/api/v1/slos/${id(997)}/budget`, { user: VIEWER }))).toBe('not_found');
   });
 
@@ -400,7 +405,29 @@ describe('HTTP: /api/v1/slos', () => {
         [CHECK_A, [ENV_DEV]],
         [CHECK_B, [ENV_DEV]],
       ]),
+      skipEnvIds: [],
     });
+  });
+
+  it('archived environments count for nobody (T-177): skipped for an unlimited member, gone from the scope of a limited one', async () => {
+    const created = await create(ENGINEER, { ...body, service_ids: [SVC_A, SVC_B], sli: { kind: 'availability', check_ids: [CHECK_A, CHECK_B] } });
+    const path = `/api/v1/slos/${String(created.body['id'])}/budget`;
+    store.archived = [ENV_PROD];
+    try {
+      expect((await call(base, path, { user: VIEWER })).status).toBe(200);
+      expect(store.lastQuery).toMatchObject({ envs: null, skipEnvIds: [ENV_PROD] });
+      expect((await call(base, path, { user: LIMITED })).status).toBe(200);
+      expect(store.lastQuery).toMatchObject({ envs: new Map([[CHECK_A, [ENV_DEV]], [CHECK_B, [ENV_DEV]]]), skipEnvIds: [ENV_PROD] });
+      // The only environment of the limited member archived: it grants nothing, also on the list and the series.
+      store.archived = [ENV_DEV];
+      expect(errorCode(await call(base, path, { user: LIMITED }))).toBe('env_scope_denied');
+      expect(errorCode(await call(base, `/api/v1/slos/${String(created.body['id'])}/series`, { user: LIMITED }))).toBe('env_scope_denied');
+      expect(errorCode(await call(base, '/api/v1/slos', { user: LIMITED }))).toBe('env_scope_denied');
+      expect((await call(base, path, { user: VIEWER })).status).toBe(200);
+      expect(store.lastQuery).toMatchObject({ envs: null, skipEnvIds: [ENV_DEV] });
+    } finally {
+      store.archived = [];
+    }
   });
 
   it('series: buckets and the 1 h / 6 h / 3 d windows of the contract, for a limited member from their environments only', async () => {

@@ -123,7 +123,7 @@ describe('stored scope: NULL never means everything', () => {
       table === 'memberships'
         ? tried(`UPDATE memberships SET role = 'admin', ${set}`)
         : asContext(app, {}, async () => {
-            // scope columns of invites and tokens cannot be changed at all.
+            // scope_kind of invites and tokens cannot be changed at all; env_scope only by the janitor (0003-95, T-177), never to NULL.
             await app.query(`SELECT set_config('app.org_id', $1, true)`, [a.orgId]);
             return (await stateOf(() => app.query(`UPDATE ${table} SET ${set}`))) ?? 'ok';
           });
@@ -135,7 +135,7 @@ describe('stored scope: NULL never means everything', () => {
       expect(await update(`scope_kind = 'list', env_scope = '{}'`)).toBe('ok');
       expect(await update(`scope_kind = 'all', env_scope = '{}'`)).toBe('ok');
     } else {
-      expect(await update('env_scope = NULL')).toBe('42501');
+      expect(await update('env_scope = NULL')).toBe('23502');
       expect(await update(`scope_kind = 'all'`)).toBe('42501');
     }
     const columns = await value<string>(
@@ -645,6 +645,34 @@ describe('what a deletion does', () => {
       expect(await intersectEnvScope(scope, [b.envId, a.envId], 'none')).toEqual([a.envId]);
       expect(await intersectEnvScope(scope, [], 'none')).toEqual([]);
     });
+  });
+
+  it('an archived environment (0003-95, T-177): read away from an invite, so accepting it stores no archived id; never added anew', async () => {
+    const stored = await db.tenant(a.orgId, async ({ models, transaction }) => {
+      const scope = toEnvScope((await models.Invite.findOne({ transaction })) ?? { scopeKind: null, envScope: null });
+      await models.Environment.update({ archivedAt: new Date() }, { where: { id: a.otherEnvId }, transaction });
+      return scope;
+    });
+    expect(stored).toEqual([a.otherEnvId]);
+    await db.tenant(a.orgId, async (scope) => {
+      const { models, transaction } = scope;
+      // The invite still names it (a restore brings it back), but it grants nothing: what is left is nothing, not everything.
+      expect(await intersectEnvScope(scope, stored, 'share')).toEqual([]);
+      expect(await intersectEnvScope(scope, [a.envId, a.otherEnvId], 'share')).toEqual([a.envId]);
+      // What intersectEnvScope leaves passes the trigger, as the acceptance of an invite stores it.
+      await models.Membership.update({ role: 'admin', ...fromEnvScope(await intersectEnvScope(scope, [a.envId, a.otherEnvId], 'none')) }, { where: {}, transaction });
+      expect((await loadMember(scope, a.owner.userId, 'none'))?.envScope).toEqual([a.envId]);
+    });
+    // The archived id itself is refused as a new element of a scope or an agent (invites and tokens: apps/worker janitor/scopes.integration.ts).
+    for (const [sql, constraint] of [
+      [`UPDATE memberships SET role = 'admin', scope_kind = 'list', env_scope = ARRAY[$1::uuid]`, 'memberships_env_refs'],
+      ['UPDATE agents SET env_ids = env_ids || $1::uuid', 'agents_env_refs'],
+    ] as const) {
+      expect(await tried(sql, [a.otherEnvId])).toBe(`23503 ${constraint}`);
+    }
+    // Restored, it can be named again.
+    await db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt: null }, { where: { id: a.otherEnvId }, transaction }));
+    expect(await tried(`UPDATE memberships SET role = 'admin', scope_kind = 'list', env_scope = ARRAY[$1::uuid]`, [a.otherEnvId])).toBe('ok');
   });
 
   it('an environment takes its addresses and secret values along, copies keep living, lists keep a harmless id', async () => {

@@ -4,7 +4,7 @@
 // slos is a table with RLS, and its statements say `org_id = $1` again. The results are read through the security_barrier views
 // check_results_of_org, check_results_1m_of_org and check_results_1h_of_org of T-023 (the hypertable and its aggregates have no RLS and
 // no grant to dozor_app): each view itself keeps only the rows of app.org_id, so the statements on them carry no org_id predicate.
-import type { TenantScope } from '@dozor/database/client';
+import { Op, type TenantScope } from '@dozor/database/client';
 import type { ApiModels, Cursor } from '../../app/index.ts';
 import type { BucketCounts, BudgetWindows, Counts } from './budget.ts';
 
@@ -39,6 +39,11 @@ export interface SliQuery {
   readonly kind: 'availability' | 'latency';
   readonly checkIds: readonly string[];
   readonly envs: EnvFilter;
+  /**
+   * Archived environments (Q-65): their results never count, whatever `envs` says. An unlimited member (`envs` null) would otherwise
+   * count every environment of the check.
+   */
+  readonly skipEnvIds: readonly string[];
   /** Latency only. */
   readonly thresholdMs: number | null;
 }
@@ -52,7 +57,10 @@ export interface SloStore {
   /** The ids among `ids` that are services of the company. */
   existingServices(t: Tenant, ids: readonly string[]): Promise<string[]>;
   checks(t: Tenant, ids: readonly string[]): Promise<CheckRef[]>;
+  /** The environments of the company that are not archived. */
   companyEnvIds(t: Tenant): Promise<string[]>;
+  /** The archived environments of the company. */
+  archivedEnvIds(t: Tenant): Promise<string[]>;
   /** Environments of each service (disabled ones too); a service without any is missing from the map. */
   serviceEnvIds(t: Tenant, serviceIds: readonly string[]): Promise<Map<string, string[]>>;
   /**
@@ -102,9 +110,14 @@ function countsOf(row: Record<string, unknown> | undefined, good: string, total:
 
 /** The condition on check_id/env_id of a results relation; adds its parameters. */
 function resultFilter(q: SliQuery, params: unknown[]): string {
+  let skip = '';
+  if (q.skipEnvIds.length > 0) {
+    params.push([...q.skipEnvIds]);
+    skip = ` AND NOT (env_id = ANY ($${params.length}::uuid[]))`;
+  }
   if (q.envs === null) {
     params.push([...q.checkIds]);
-    return `check_id = ANY ($${params.length}::uuid[])`;
+    return `check_id = ANY ($${params.length}::uuid[])${skip}`;
   }
   const checks: string[] = [];
   const envs: string[] = [];
@@ -115,7 +128,7 @@ function resultFilter(q: SliQuery, params: unknown[]): string {
     }
   }
   params.push(checks, envs);
-  return `(check_id, env_id) IN (SELECT * FROM unnest($${params.length - 1}::uuid[], $${params.length}::uuid[]))`;
+  return `(check_id, env_id) IN (SELECT * FROM unnest($${params.length - 1}::uuid[], $${params.length}::uuid[]))${skip}`;
 }
 
 /**
@@ -184,7 +197,12 @@ export const sqlSloStore: SloStore = {
   },
 
   async companyEnvIds(t) {
-    const rows = await t.models.Environment.findAll({ attributes: ['id'], transaction: t.transaction });
+    const rows = await t.models.Environment.findAll({ attributes: ['id'], where: { archivedAt: null }, transaction: t.transaction });
+    return rows.map((row) => row.id);
+  },
+
+  async archivedEnvIds(t) {
+    const rows = await t.models.Environment.findAll({ attributes: ['id'], where: { archivedAt: { [Op.ne]: null } }, transaction: t.transaction });
     return rows.map((row) => row.id);
   },
 

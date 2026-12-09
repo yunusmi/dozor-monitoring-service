@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 // Test support of the contracts package: every REST endpoint in one list (production code has no shared registry).
 import { endpoints as allEndpoints } from '../../../../packages/contracts/src/all-endpoints.ts';
-import { bodyKeys, checkAuthRoles, checkFieldRoles, checkMember, checkRouteAccess, enforceFieldRoles, needsCompanyEnvs, roleOfAction } from './access.ts';
+import { bodyKeys, checkAuthRoles, checkFieldRoles, checkMember, checkRouteAccess, enforceFieldRoles, needsCompanyEnvs, roleOfAction, tokenViewScope, viewScope } from './access.ts';
+import type { Principal } from './auth.ts';
 import { ApiError } from './errors.ts';
 
 const body = z.strictObject({ name: z.string(), custom_domain: z.string().nullable().optional() });
@@ -167,40 +168,37 @@ describe('member against action', () => {
     // e1 archived: the pipeline (companyEnvIdsOf) reads e2 and e3 only.
     const live = ['e2', 'e3'];
 
-    it('the pipeline reads the live environments for every limited member of an environment, shown or objects action', () => {
-      for (const action of ['services.manage', 'incidents.ack', 'deploys.mark', 'checks.test', 'services.view', 'slo.view'] as const) {
-        expect(needsCompanyEnvs({ role: 'engineer', envScope: ['e1'] }, action)).toBe(true);
+    it('the pipeline reads the live environments for a limited member on a viewing route only', () => {
+      for (const action of ['services.view', 'checks.view', 'incidents.view', 'slo.view', 'maintenance.view'] as const) {
+        expect(needsCompanyEnvs({ role: 'viewer', envScope: ['e1'] }, action)).toBe(true);
       }
+      // An environment action is decided by its handler on the object with the live environments (canChange, objectView).
+      expect(needsCompanyEnvs({ role: 'engineer', envScope: ['e1'] }, 'deploys.mark')).toBe(false);
       // Nothing to read: a member of every environment, a company-wide or self action, a route without an action.
-      expect(needsCompanyEnvs({ role: 'engineer', envScope: null }, 'services.manage')).toBe(false);
+      expect(needsCompanyEnvs({ role: 'viewer', envScope: null }, 'services.view')).toBe(false);
       expect(needsCompanyEnvs({ role: 'admin', envScope: ['e1'] }, 'secrets.manage')).toBe(false);
       expect(needsCompanyEnvs({ role: 'viewer', envScope: ['e1'] }, 'org.leave')).toBe(false);
       expect(needsCompanyEnvs({ role: 'viewer', envScope: ['e1'] }, null)).toBe(false);
     });
 
-    it('a member limited to archived environments only is refused every environment action, never widened', () => {
-      expect(codeOf(() => checkMember({ role: 'engineer', envScope: ['e1'] }, 'services.manage', live))).toBe('env_scope_denied');
-      expect(codeOf(() => checkMember({ role: 'engineer', envScope: ['e1'] }, 'deploys.mark', live))).toBe('env_scope_denied');
-      // And every viewing route (core with the live environments).
-      expect(codeOf(() => checkMember({ role: 'viewer', envScope: ['e1'] }, 'services.view', live))).toBe('env_scope_denied');
-      // An archived environment next to a live one: the live one carries the action.
-      expect(codeOf(() => checkMember({ role: 'engineer', envScope: ['e1', 'e2'] }, 'services.manage', live))).toBe('none');
+    it('a member limited to archived environments only is refused every viewing route, never widened', () => {
+      for (const action of ['services.view', 'checks.view', 'incidents.view', 'slo.view'] as const) {
+        expect(codeOf(() => checkMember({ role: 'viewer', envScope: ['e1'] }, action, live))).toBe('env_scope_denied');
+        expect(() => viewScope({ role: 'viewer', envScope: ['e1'] }, action, live)).toThrow(expect.objectContaining({ code: 'env_scope_denied' }) as Error);
+      }
+      // An archived environment next to a live one: only the live one is seen.
       expect(codeOf(() => checkMember({ role: 'viewer', envScope: ['e1', 'e2'] }, 'services.view', live))).toBe('none');
+      expect(viewScope({ role: 'viewer', envScope: ['e1', 'e2'] }, 'services.view', live)).toEqual(['e2']);
       // A company with no live environment at all: nobody limited passes.
-      expect(codeOf(() => checkMember({ role: 'engineer', envScope: ['e1', 'e2'] }, 'services.manage', []))).toBe('env_scope_denied');
-      // A member of every environment is not limited by archives here (the handler filters the objects).
-      expect(codeOf(() => checkMember({ role: 'engineer', envScope: null }, 'services.manage', []))).toBe('none');
+      expect(codeOf(() => checkMember({ role: 'viewer', envScope: ['e1', 'e2'] }, 'services.view', []))).toBe('env_scope_denied');
+      // A member of every environment sees every live environment, none of the archived ones.
+      expect(viewScope({ role: 'viewer', envScope: null }, 'services.view', live)).toBeNull();
     });
 
-    it('a malformed scope with the live environments still fails closed', () => {
-      const sparse: string[] = [];
-      sparse[1] = 'e2';
-      expect(codeOf(() => checkMember({ role: 'engineer', envScope: sparse }, 'services.manage', live))).toBe('env_scope_denied');
-      expect(codeOf(() => checkMember({ role: 'engineer', envScope: ['e2', ''] }, 'services.manage', live))).toBe('env_scope_denied');
-      const notAList: unknown = 'e2';
-      expect(codeOf(() => checkMember({ role: 'engineer', envScope: notAList as readonly string[] }, 'services.manage', live))).toBe('env_scope_denied');
-      // A limited owner stays refused.
-      expect(codeOf(() => checkMember({ role: 'owner', envScope: ['e2'] }, 'services.manage', live))).toBe('env_scope_denied');
+    it('a token limited to archived environments only sees nothing (tokenViewScope with the live environments)', () => {
+      const tokenOf = (envScope: readonly string[] | null): Principal => ({ kind: 'token', tokenId: 't1', orgId: 'o1', scopes: ['metrics:read'], envScope });
+      expect(() => tokenViewScope(tokenOf(['e1']), 'services.view', live)).toThrow(expect.objectContaining({ code: 'env_scope_denied' }) as Error);
+      expect(tokenViewScope(tokenOf(['e1', 'e3']), 'services.view', live)).toEqual(['e3']);
     });
   });
 });

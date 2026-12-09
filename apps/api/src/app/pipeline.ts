@@ -472,7 +472,7 @@ export class RequestPipeline implements NestInterceptor {
     }
     if (action !== null) {
       if (member !== null) {
-        // A limited member needs one of its environments to still exist and not be archived: core decides with the live ones.
+        // A limited member on a viewing route needs one of its environments to still exist and not be archived: core decides with the live ones.
         const companyEnvIds = tenant !== null && needsCompanyEnvs(member, action) ? await companyEnvIdsOf(tenant) : undefined;
         checkMember(member, action, companyEnvIds);
       } else if (principal.kind === 'token') {

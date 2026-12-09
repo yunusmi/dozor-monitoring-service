@@ -223,20 +223,24 @@ describe('limited members (Q-51)', () => {
     expect((await call(`/services/${svc}/checks?env=${a.envId}`, { user: devOnly })).body).toEqual([]);
   });
 
-  it('T-238: a member whose environments are all archived is refused by the pipeline, reading and writing; a restore gives it back', async () => {
+  it('T-238: a member whose environments are all archived is refused, reading (pipeline) and writing (handler); a restore gives it back', async () => {
     const svc = await newService('archived-scope', [
       { env_id: a.envId, base_url: 'https://arch.example.com', enabled: true },
       { env_id: devEnv, base_url: 'https://dev.arch.example.com', enabled: true },
     ]);
     const devCheck = (await call(`/services/${svc}/checks`, { method: 'POST', body: http({ env_ids: [devEnv] }) })).body['id'] as string;
     const archive = (archivedAt: Date | null) => db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt }, { where: { id: devEnv }, transaction }));
+    const stored = (await listOf(svc)).map((c) => c.id);
     await archive(new Date());
     try {
-      // objects (a list and a page) and environments (a change, a creation): all env_scope_denied, never every environment
+      // viewing routes (a list and a page): the pipeline refuses, never every environment
       expect((await call(`/services/${svc}/checks`, { user: devOnly })).body.error?.code).toBe('env_scope_denied');
       expect((await call(`/checks/${devCheck}`, { user: devOnly })).body.error?.code).toBe('env_scope_denied');
-      expect((await call(`/checks/${devCheck}`, { method: 'PATCH', user: devOnly, body: { kind: 'http', interval_s: 120, timeout_ms: 5000 } })).body.error?.code).toBe('env_scope_denied');
-      expect((await call(`/services/${svc}/checks`, { method: 'POST', user: devOnly, body: http({ env_ids: [devEnv], config: { method: 'GET', path: '/a', expect: { status: 200 } } }) })).body.error?.code).toBe('env_scope_denied');
+      // a change and a creation: the handler, with the live environments, finds nothing the member may touch
+      expect((await call(`/checks/${devCheck}`, { method: 'PATCH', user: devOnly, body: { kind: 'http', interval_s: 120, timeout_ms: 5000 } })).body.error?.code).toBe('not_found');
+      const created = await call(`/services/${svc}/checks`, { method: 'POST', user: devOnly, body: http({ env_ids: [devEnv], config: { method: 'GET', path: '/a', expect: { status: 200 } } }) });
+      expect(created.body.error?.code, JSON.stringify(created.body)).toBe('not_found');
+      expect((await listOf(svc)).map((c) => c.id)).toEqual(stored);
     } finally {
       await archive(null);
     }

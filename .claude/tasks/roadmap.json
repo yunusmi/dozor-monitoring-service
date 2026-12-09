@@ -9067,7 +9067,8 @@
       ],
       "owns": [
         "apps/api/src/modules/orgs/accept.controller.ts",
-        "apps/api/src/modules/orgs/accept.ts"
+        "apps/api/src/modules/orgs/accept.ts",
+        "apps/api/src/modules/orgs/orgs.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

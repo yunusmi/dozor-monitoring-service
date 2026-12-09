@@ -3,7 +3,7 @@
 // this is not caught here: sequence options (start, increment, owner column), comments, storage and statistics settings of tables and
 // columns, extended statistics, casts, operators, aggregates, collations, domains' details, publications, row data. Extending the dump is T-257.
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import pg from 'pg';
@@ -527,9 +527,13 @@ describe('0003-94: outbox_pending_idx holds only what the notify poll of T-287 r
   // The index of 0002-04, exactly.
   const WIDE = `${KEY} WHERE (status = 'pending'::text)`;
   const KIND = " AND kind <> 'realtime'";
-  /** The poll of the worker as it is in its source: a change of its predicate makes this red instead of testing a copy. */
+  /**
+   * The poll of the worker as it is in its source: a change of its predicate makes this red instead of testing a copy. The repository is
+   * found through node_modules of the package: in the copy of extension.integration.ts (which has no apps/) that is a junction to the real one.
+   */
   function notifyPoll(): string {
-    const source = readFileSync(path.join(PACKAGE, '..', '..', 'apps', 'worker', 'src', 'notifier', 'core', 'rows.ts'), 'utf8');
+    const repository = path.resolve(realpathSync(path.join(PACKAGE, 'node_modules')), '..', '..', '..');
+    const source = readFileSync(path.join(repository, 'apps', 'worker', 'src', 'notifier', 'core', 'rows.ts'), 'utf8');
     const sql = /export const POLL_SQL = `([^`]+)`;/.exec(source)?.[1];
     if (sql === undefined) throw new Error('POLL_SQL not found in apps/worker/src/notifier/core/rows.ts');
     return sql.replace(/\$\{ROW_COLUMNS\}/, 'id');

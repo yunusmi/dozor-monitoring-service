@@ -141,3 +141,9 @@ Each item: task it came from, where, what. Strike through when done.
 - `fake.ts:47` returns complete: true while giving only the window's overrides, but the Q-40 check looks 120 days ahead (demo only).
 - No test for placeholderData across an hour change or a schedule switch while the ahead read loads; `openPair` 'ok' unused (r1.test.tsx:231).
 - "120 дней" hard-coded in vacationsAheadFailed; the non-blocking warning uses role="alert" and the error style (Rotation.tsx:144).
+
+## T-350 (K4 certificate, S1 summary) round 1
+- `environments-summary.ts:26` open_incidents counts through incidents_env_idx (org_id, env_id) and checks every incident ever for status <> 'resolved'; cost grows with history (GET /environments is used by S1, agents, iOS). A partial index on unresolved incidents needs a migration.
+- `features/services/source.ts:64-71,154,188` still reads a row-level `cert {issuer, expires_at}` that no endpoint serves; K4 now comes from result points.
+- Issuer shown as the stored DN ("CN=R11, O=Let's Encrypt, C=US"), not the mockup's "Let's Encrypt R11".
+- SAN always null: the worker (checks/result.ts) and the agent (results/map.ts) do not store alt_names.

@@ -34,6 +34,14 @@ async function openFake(schedules: readonly ScheduleRow[], options: FakeOptions 
   await screen.findByRole('list', { name: member.locale === 'en' ? 'Result' : 'Итог' });
   return source;
 }
+/** As the HTTP source: the window itself carries no vacations, only `vacations()` knows them. */
+async function openFakeWithoutWindowVacations(schedules: readonly ScheduleRow[], options: FakeOptions) {
+  const inner = createFakeOnCallSource(schedules, SAMPLE_PEOPLE, { now: clock, ...options });
+  const source = { ...inner, window: async (...a: Parameters<typeof inner.window>) => ({ ...(await inner.window(...a)), vacations: [] }) };
+  await renderOnCall(source, OWNER, clock);
+  await screen.findByRole('list', { name: 'Итог' });
+  return inner;
+}
 const restrictionsCard = () => screen.getByRole('region', { name: 'Ограничения' });
 const chipNames = (n = 0) => [...([...document.querySelectorAll('.oncall-rotation')][n]?.querySelectorAll('.oncall-chip-name') ?? [])].map((e) => e.textContent);
 
@@ -129,14 +137,29 @@ describe('vacations on the screen (fake source)', () => {
     const ghost = 'u-ghost';
     const sched: ScheduleRow = { ...PRIMARY_ONLY, layers: [{ kind: 'primary', rotationDays: 7, members: [ghost, 'u-you', 'u-igor', 'u-mark'], offsetDays: 0 }] };
     const away: VacationItem = { userId: ghost, startsAt: NOW - 60 * DAY, endsAt: NOW + 200 * DAY, reason: 'left_company' };
-    await openFake([sched], { vacations: [away] });
+    // as the HTTP source: the window carries no vacations, the planned rows learn them from vacations() only
+    await openFakeWithoutWindowVacations([sched], { vacations: [away] });
     const list = await within(restrictionsCard()).findByRole('list', { name: 'Отпуска в эти 14 дней' });
     expect(within(list).getByRole('listitem').textContent).toBe('Бывший участник — больше не в компании, все 14 дней');
+    await waitFor(() => expect(screen.getByText('Сейчас дежурит Вы.')).toBeTruthy());
     expect(chipNames()).toEqual(['Бывший участник', 'Вы', 'Игорь Савин', 'Марк Лебедев']);
     // the shift of the departed member (27 Nov .. 4 Dec) goes to the next member in rotation order
     expect(screen.getByText('Сейчас дежурит Вы.')).toBeTruthy();
     const planned = within(screen.getByRole('list', { name: 'Основной' })).getAllByRole('listitem').map((b) => b.getAttribute('aria-label') ?? '');
     expect(planned.some((l) => l.startsWith('Бывший участник'))).toBe(false);
+  });
+
+  it('a vacation exactly over the shown days is "all 14 days"; one minute shorter shows its period', async () => {
+    // the grid: Mon 30 Nov 00:00 .. Mon 14 Dec 00:00 Moscow (UTC+3)
+    const from = Date.parse('2026-11-29T21:00:00Z');
+    const to = Date.parse('2026-12-13T21:00:00Z');
+    const exact: VacationItem = { userId: 'u-mark', startsAt: from, endsAt: to, reason: 'other' };
+    const shorter: VacationItem = { userId: 'u-igor', startsAt: from + 60_000, endsAt: to, reason: 'other' };
+    await openFake([SCHEDULE], { vacations: [exact, shorter] });
+    const list = await within(restrictionsCard()).findByRole('list', { name: 'Отпуска в эти 14 дней' });
+    const items = within(list).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items[0]).toBe('Марк Лебедев — отсутствует, все 14 дней');
+    expect(items[1]).toMatch(/^Игорь Савин — отсутствует, 30 нояб.*00:01 — 14 дек.*00:00$/);
   });
 
   it('no vacations: says so', async () => {
@@ -187,17 +210,9 @@ describe('reordering (fake source)', () => {
     ],
   };
   const away: VacationItem = { userId: ghost, startsAt: NOW - 60 * DAY, endsAt: NOW + 200 * DAY, reason: 'left_company' };
-  /** As the HTTP source: the window itself carries no vacations, only `vacations()` knows them. */
-  async function openWithoutWindowVacations(options: FakeOptions) {
-    const inner = createFakeOnCallSource([pair], SAMPLE_PEOPLE, { now: clock, ...options });
-    const source = { ...inner, window: async (...a: Parameters<typeof inner.window>) => ({ ...(await inner.window(...a)), vacations: [] }) };
-    await renderOnCall(source, OWNER, clock);
-    await screen.findByRole('list', { name: 'Итог' });
-    return inner;
-  }
 
   it('the Q-40 check of a new order knows the vacations ahead: an order valid only because a person left can be saved', async () => {
-    const source = await openWithoutWindowVacations({ vacations: [away] });
+    const source = await openFakeWithoutWindowVacations([pair], { vacations: [away] });
     await waitFor(() => expect(source.calls.filter((c) => c === 'vacations')).toHaveLength(2));
     await screen.findAllByText('Бывший участник');
     fireEvent.click(screen.getAllByRole('button', { name: 'Сдвинуть Бывший участник раньше' })[0] as HTMLElement);
@@ -209,7 +224,7 @@ describe('reordering (fake source)', () => {
   });
 
   it('without the vacations (their read failed) the same order is refused by the screen, nothing is sent', async () => {
-    const source = await openWithoutWindowVacations({ vacations: [away], fail: (a) => (a === 'vacations' ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) });
+    const source = await openFakeWithoutWindowVacations([pair], { vacations: [away], fail: (a) => (a === 'vacations' ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) });
     await within(restrictionsCard()).findByText('Не удалось загрузить отпуска.');
     fireEvent.click(screen.getAllByRole('button', { name: 'Сдвинуть Неизвестный участник раньше' })[0] as HTMLElement);
     expect(await screen.findByText(/один человек окажется и в основном, и в резервном/)).toBeTruthy();

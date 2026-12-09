@@ -3,7 +3,7 @@
 // sweeps) open the incidents once; a fresh or never seen agent is left alone; an agent removed between selection and judgement is skipped.
 // last_seen_at is set relative to the database clock (the sweep's clock), so the cases do not depend on the clock of the test process.
 import { randomBytes } from 'node:crypto';
-import { uuidv7 } from '@dozor/database/client';
+import { type TenantOptions, type TenantScope, uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type App, appDatabase, type Company, createCompany, type System, systemDatabase } from '../integration/support.ts';
 import { silentLogger } from '../logger.ts';
@@ -64,6 +64,36 @@ const incidentsOf = (c: Company) =>
 const countOf = (c: Company, sql: string) =>
   app.tenant(c.orgId, async ({ query }) => Number((await query(sql, [c.orgId]))[0]?.['n']));
 
+/** The realtime outbox rows of the company (T-287): the payloads, oldest first. */
+const realtimeOf = (c: Company) =>
+  app.tenant(c.orgId, async ({ query }) =>
+    (await query("SELECT payload FROM outbox WHERE org_id = $1 AND kind = 'realtime' ORDER BY id", [c.orgId])).map((row) => row['payload']),
+  );
+
+type Work<T> = (scope: TenantScope<Record<string, never>>) => Promise<T>;
+
+/** The app database whose tenant scopes run the whole work and then roll back (a judgement that never commits). */
+function rollingBack(inner: App): App {
+  function tenant<T>(orgId: string, fn: Work<T>): Promise<T>;
+  function tenant<T>(orgId: string, options: TenantOptions, fn: Work<T>): Promise<T>;
+  function tenant<T>(orgId: string, second: TenantOptions | Work<T>, third?: Work<T>): Promise<T> {
+    const fn = typeof second === 'function' ? second : third;
+    const options = typeof second === 'function' ? {} : second;
+    if (fn === undefined) throw new TypeError('no work given');
+    return inner.tenant(orgId, options, async (scope) => {
+      await fn(scope);
+      throw new Error('rolled back after the judgement');
+    });
+  }
+  return { ...inner, tenant };
+}
+
+/** The event the API sends for an offline agent (apps/api agents/module.ts AGENT_STATUS), as a realtime payload. */
+const offlinePayload = (c: Company, agentId: string, at: string) => ({
+  v: 1,
+  event: { type: 'agent.status', org_id: c.orgId, env_id: null, at, data: { agent_id: agentId, status: 'offline' } },
+});
+
 const noDataOf = (c: Company) =>
   app.tenant(c.orgId, async ({ query }) =>
     query("SELECT check_id, env_id, location, round_at, error FROM check_results_of_org WHERE org_id = $1 AND outcome = 'no_data' ORDER BY check_id", [c.orgId]),
@@ -123,11 +153,32 @@ describe('AgentOfflineSweep', () => {
     expect(await noDataOf(c)).toEqual(
       [...c.checkIds].sort().map((checkId) => ({ check_id: checkId, env_id: c.envId, location: agentLocation(agentId), round_at: null, error: 'agent_offline' })),
     );
+    // T-287: exactly one agent.status offline event for the panel, the API's shape, at the judgement time as stored in the incidents
+    const started = await app.tenant(c.orgId, async ({ query }) =>
+      (await query('SELECT DISTINCT started_at FROM incidents WHERE org_id = $1', [c.orgId])).map((row) => (row['started_at'] as Date).toISOString()),
+    );
+    expect(started).toHaveLength(1);
+    expect(await realtimeOf(c)).toEqual([offlinePayload(c, agentId, started[0] ?? '')]);
 
     // judged once: the next tick does not select it, a direct judgement finds it offline
     expect(await s.tick()).toEqual({ selected: 0, offline: 0, opened: 0, skipped: 0, failed: 0 });
     expect(await s.judge({ orgId: c.orgId, id: agentId })).toEqual({ status: 'skipped', reason: 'not_online' });
     expect(await incidentsOf(c)).toHaveLength(2);
+    // no second event for a judgement that changed nothing
+    expect(await realtimeOf(c)).toHaveLength(1);
+  });
+
+  it('a judgement that rolls back leaves no event (T-287: the event exists only if the judgement commits)', async () => {
+    const { c, agentId } = await companyWithAgent(100);
+    const errors: string[] = [];
+    const logger = { ...silentLogger, error: (event: string) => void errors.push(event) };
+    expect(await new AgentOfflineSweep({ app: rollingBack(app), system, logger }).judgeLogged({ orgId: c.orgId, id: agentId })).toBe('failed');
+    expect(errors).toEqual(['agent.offline_failed']);
+    expect(await agentStatus(c, agentId)).toBe('online');
+    expect(await realtimeOf(c)).toEqual([]);
+    // judged again for real: one event
+    expect(await sweep().judge({ orgId: c.orgId, id: agentId })).toMatchObject({ status: 'offline' });
+    expect(await realtimeOf(c)).toHaveLength(1);
   });
 
   it('opens none in an environment whose agent incident is still open', async () => {
@@ -207,6 +258,8 @@ describe('AgentOfflineSweep', () => {
     expect(incidents.map((i) => i['env_id']).sort()).toEqual([c.envId, c.disabledEnvId].sort());
     expect(await noDataOf(c)).toEqual([]);
     expect(await agentStatus(c, agentId)).toBe('offline');
+    // the API judged and publishes its own event; the sweep that came second writes none
+    expect(await realtimeOf(c)).toEqual([]);
   });
 
   it('the API finds nothing to do after the sweep, and two sweeps judging at once open the incidents once', async () => {
@@ -222,6 +275,8 @@ describe('AgentOfflineSweep', () => {
     await app.tenant(c.orgId, async ({ query }) => apiMarkOffline(query, c, agentId));
     expect(await incidentsOf(c)).toHaveLength(2);
     expect(await noDataOf(c)).toHaveLength(2);
+    // one judgement, one event (the sweep that found it offline already writes none)
+    expect(await realtimeOf(c)).toHaveLength(1);
   });
 
   it('skips an agent removed between the selection and the judgement', async () => {

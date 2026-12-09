@@ -1,6 +1,6 @@
 import { Name, Slug } from '@dozor/contracts/common';
-import { DomainName, MAX_COMPONENTS } from '@dozor/contracts/status-pages';
-import { readToggles, writeToggles, type OptionToggles, type PagePatch, type PageRow } from './source';
+import { DomainName, MAX_COMPONENTS, StatusPageServerOptions } from '@dozor/contracts/status-pages';
+import { readTemplate, readToggles, writeOptions, type OptionToggles, type PagePatch, type PageRow } from './source';
 
 export interface DraftComponent {
   /** Stable key of the row in the editor (the server id, or a local one for a new component). */
@@ -15,6 +15,8 @@ export interface Draft {
   readonly domain: string;
   readonly components: readonly DraftComponent[];
   readonly toggles: OptionToggles;
+  /** The text of the automatic update of a Critical incident (options.critical_message). */
+  readonly template: string;
 }
 
 export function draftFromPage(page: PageRow): Draft {
@@ -24,10 +26,11 @@ export function draftFromPage(page: PageRow): Draft {
     domain: page.customDomain ?? '',
     components: page.components.map((c) => ({ key: c.id, name: c.name, serviceIds: [...c.serviceIds] })),
     toggles: readToggles(page.options),
+    template: readTemplate(page.options),
   };
 }
 
-export type DraftErrorKey = 'errorNameRequired' | 'errorNameLong' | 'errorSlug' | 'errorDomain' | 'errorComponentName' | 'errorTooMany';
+export type DraftErrorKey = 'errorNameRequired' | 'errorNameLong' | 'errorSlug' | 'errorDomain' | 'errorComponentName' | 'errorTooMany' | 'errorTemplateRequired' | 'errorTemplateLong';
 export interface DraftErrors {
   readonly name?: DraftErrorKey;
   readonly slug?: DraftErrorKey;
@@ -35,6 +38,7 @@ export interface DraftErrors {
   /** By component key. */
   readonly components: Readonly<Record<string, DraftErrorKey>>;
   readonly tooMany?: DraftErrorKey;
+  readonly template?: DraftErrorKey;
 }
 
 /** The domain as typed, made canonical: surrounding blanks and the case do not matter, a trailing dot of a DNS name is dropped. */
@@ -47,7 +51,7 @@ export function validate(draft: Draft): DraftErrors {
   for (const c of draft.components) {
     if (!Name.safeParse(c.name.trim()).success) components[c.key] = 'errorComponentName';
   }
-  const errors: { name?: DraftErrorKey; slug?: DraftErrorKey; domain?: DraftErrorKey; tooMany?: DraftErrorKey } = {};
+  const errors: { name?: DraftErrorKey; slug?: DraftErrorKey; domain?: DraftErrorKey; tooMany?: DraftErrorKey; template?: DraftErrorKey } = {};
   const name = draft.name.trim();
   if (name === '') errors.name = 'errorNameRequired';
   else if (!Name.safeParse(name).success) errors.name = 'errorNameLong';
@@ -55,11 +59,14 @@ export function validate(draft: Draft): DraftErrors {
   const domain = normalizeDomain(draft.domain);
   if (domain !== '' && !DomainName.safeParse(domain).success) errors.domain = 'errorDomain';
   if (draft.components.length > MAX_COMPONENTS) errors.tooMany = 'errorTooMany';
+  // the server checks the text with the same schema (422 otherwise); an option that is on needs a text, or nothing would be published
+  if (!StatusPageServerOptions.safeParse({ critical_message: draft.template }).success) errors.template = 'errorTemplateLong';
+  else if (draft.toggles.criticalTemplate && draft.template.trim() === '') errors.template = 'errorTemplateRequired';
   return { ...errors, components };
 }
 
 export function isValid(errors: DraftErrors): boolean {
-  return errors.name === undefined && errors.slug === undefined && errors.domain === undefined && errors.tooMany === undefined && Object.keys(errors.components).length === 0;
+  return errors.name === undefined && errors.slug === undefined && errors.domain === undefined && errors.tooMany === undefined && errors.template === undefined && Object.keys(errors.components).length === 0;
 }
 
 function sameTogglesOf(a: OptionToggles, b: OptionToggles): boolean {
@@ -80,7 +87,7 @@ export function patchOf(draft: Draft, page: PageRow): PagePatch {
   if (draft.slug !== page.slug) patch.slug = draft.slug;
   const domain = normalizeDomain(draft.domain);
   if (domain !== (page.customDomain ?? '')) patch.customDomain = domain === '' ? null : domain;
-  if (!sameTogglesOf(draft.toggles, readToggles(page.options))) patch.options = writeToggles(page.options, draft.toggles);
+  if (!sameTogglesOf(draft.toggles, readToggles(page.options)) || draft.template !== readTemplate(page.options)) patch.options = writeOptions(page.options, draft.toggles, draft.template);
   if (!sameComponents(draft.components, page)) patch.components = draft.components.map((c) => ({ name: c.name.trim(), serviceIds: [...c.serviceIds] }));
   return patch;
 }
@@ -123,6 +130,7 @@ export function rebaseDraft(draft: Draft, before: PageRow, after: PageRow): Draf
       subscriptions: pick(draft.toggles.subscriptions, was.toggles.subscriptions, now.toggles.subscriptions),
       showResponseTime: pick(draft.toggles.showResponseTime, was.toggles.showResponseTime, now.toggles.showResponseTime),
     },
+    template: pick(draft.template, was.template, now.template),
   };
 }
 
@@ -138,6 +146,6 @@ export function conflictFields(draft: Draft, before: PageRow, after: PageRow): C
   if (clash(draft.slug, was.slug, now.slug)) out.push('slug');
   if (clash(draft.domain, was.domain, now.domain)) out.push('domain');
   if (clash(draft.components, was.components, now.components)) out.push('components');
-  if (clash(draft.toggles, was.toggles, now.toggles)) out.push('options');
+  if (clash(draft.toggles, was.toggles, now.toggles) || clash(draft.template, was.template, now.template)) out.push('options');
   return out;
 }

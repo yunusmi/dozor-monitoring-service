@@ -1,9 +1,11 @@
 import type { Sequelize } from 'sequelize';
+import { defineAlertRule, defineAlertRuleOverride, defineDigestSetting, defineScheduledSend } from './alerting.ts';
 import {
   defineAckToken,
   defineIncident,
   defineIncidentAlert,
   defineIncidentEvent,
+  defineIncidentSnooze,
   defineMaintenanceWindow,
   definePostmortem,
 } from './incidents.ts';
@@ -65,6 +67,12 @@ export function defineOpsModels(sequelize: Sequelize) {
     Subscriber: defineSubscriber(sequelize),
     Slo: defineSlo(sequelize),
     Deploy: defineDeploy(sequelize),
+    // T-310
+    AlertRule: defineAlertRule(sequelize),
+    AlertRuleOverride: defineAlertRuleOverride(sequelize),
+    DigestSetting: defineDigestSetting(sequelize),
+    IncidentSnooze: defineIncidentSnooze(sequelize),
+    ScheduledSend: defineScheduledSend(sequelize),
   };
 }
 export type OpsModels = ReturnType<typeof defineOpsModels>;

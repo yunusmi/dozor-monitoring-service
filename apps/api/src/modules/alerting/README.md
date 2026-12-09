@@ -12,8 +12,8 @@ notification rules, alert rules and the daily digest. Contracts: `@dozor/contrac
 | `GET/PUT /templates/{event}/{channel}` | view / integrations.manage (admin, Q-54) | documents.controller.ts |
 | `GET/PUT /me/notification-rules` | org.leave (viewer, reach `self`, INTERIM: T-311) | documents.controller.ts |
 | `GET/PUT /integrations` | view / integrations.manage (admin) | contract only, **no server** (T-311: needs a table and an owner answer) |
-| `GET/PUT /alert-rules` | view / rules.manage (engineer, environments) | rules.controller.ts, **not registered** |
-| `GET/PUT /digest` | view / org.settings (admin, Q-54) | rules.controller.ts, **not registered** |
+| `GET/PUT /alert-rules` | view / rules.manage (engineer, environments) | rules.controller.ts |
+| `GET/PUT /digest` | view / org.settings (admin, Q-54) | rules.controller.ts |
 
 Every write locks the company row FOR NO KEY UPDATE first (store.ts), is audited, and runs in the transaction of the request.
 
@@ -24,8 +24,8 @@ Every write locks the company row FOR NO KEY UPDATE first (store.ts), is audited
 | channels, routes, templates, personal rules | live (registered, integration tests) |
 | channel test of a webhook | live (real POST, SSRF-safe) |
 | setWebhook of a company Telegram bot on create, config change and test | live when TELEGRAM_WEBHOOK_SECRET and an https PUBLIC_URL are set |
-| alert rules, digest | written and HTTP-tested, NOT registered: tables, registration and integration tests are **T-310** |
-| secrets usage.ts `webhookUses` counting channels | **T-310** (snippet at the end) |
+| alert rules, digest | live (T-339): tables of T-310, SQL store, integration tests (rules.integration.ts); the engine applies the rules |
+| secrets usage.ts `webhookUses` counting channels | **open**: the file belongs to the secrets module (T-177); snippet at the end |
 | personal rules of env-limited members | live (T-311): the routes name the `self` action of core, see below |
 | `/me/shift` | live in the oncall module (T-311) |
 | `/integrations` | contract only (T-311): no table to keep the switches (a migration) and no integration exists yet (owner question) |
@@ -92,11 +92,19 @@ change of telegramBotsFromEnv only.
   per severity. Stored as the worker reads them: `steps [{channel, delay_s}]`, `quiet_hours {from, to[, timezone]}`. The worker
   ignores `quiet_hours.timezone` (it uses the zone of the person).
 
-## Alert rules and digest: tables needed (T-310)
+## Alert rules and digest (T-310 tables, T-339)
 
 rules.ts holds the logic (threshold validation, overrides, canChange over before and after); rules.http.test.ts runs it with an
-in-memory store. settings-store.ts is written against this migration; once it is in `packages/database`, register `RulesController`
-with `{ provide: SETTINGS_STORE, useValue: sqlSettingsStore() }` in module.ts and add the integration tests.
+in-memory store, rules.integration.ts against the database. `RulesController` is registered with `sqlSettingsStore()`.
+
+- An override's `env_id` is lower-cased before anything compares it (`normaliseRules`, as `requestedRoutes` does with channel ids):
+  the contract takes a uuid in either case, the database answers lower case. Two overrides of one environment that differ only by case
+  are refused (`body.overrides.<i>.env_id`).
+- The incident engine reads `alert_rules` and `alert_rule_overrides` itself (apps/worker/src/incidents/alert-rules.ts): flap_n,
+  flap_m, min_locations and the cooldowns are in effect per environment from the next round; the lifecycle fields and the thresholds
+  are stored and answered but not read by the janitor and the result evaluation yet (see the worker README).
+
+The migration as T-310 was asked to write it (the shape is fixed):
 
 ```js
 // packages/database/migrations/0003-NN-alert-rules-digest.cjs
@@ -134,12 +142,11 @@ module.exports = migration(__filename, {
 });
 ```
 
-Nothing reads the alert rules yet: the incident engine uses check columns and its interim parameters (apps/worker/src/incidents/params.ts);
-the digest has no sender. Both are follow-ups of the worker.
+The digest has no sender yet (a follow-up of the worker).
 
-## Secrets module (T-033), T-310
+## Secrets module (T-033): still open
 
-`apps/api/src/modules/secrets/usage.ts` must count the webhook channels that sign with a secret, so a replaced value is checked with
+Not done by T-339 (the file is owned by the secrets module, T-177). `apps/api/src/modules/secrets/usage.ts` must count the webhook channels that sign with a secret, so a replaced value is checked with
 `webhookSecretProblem` too:
 
 ```ts

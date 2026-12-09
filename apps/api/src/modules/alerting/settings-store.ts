@@ -1,8 +1,6 @@
-// Alert rules and the digest settings of a company. NOT MIGRATED YET: the tables `alert_rules`, `alert_rule_overrides` and
-// `digest_settings` do not exist in packages/database (T-310 adds them); the migration this store is written against is in
-// README.md. Until it lands, module.ts does not register the controllers of rules.controller.ts, so no route answers 500 for a missing
-// table (as T-053 did with telegram_chat_problems). Raw statements in the scope of the request, `org_id = $1` everywhere; writers lock
-// the company row FOR NO KEY UPDATE first (AlertingStore.lockCompany).
+// Alert rules and the digest settings of a company: the tables `alert_rules`, `alert_rule_overrides` and `digest_settings` of T-310
+// (packages/database). Raw statements in the scope of the request, `org_id = $1` everywhere; writers lock the company row FOR NO KEY
+// UPDATE first (AlertingStore.lockCompany). The incident engine reads alert_rules and alert_rule_overrides (apps/worker/src/incidents).
 import type { Tenant } from './store.ts';
 
 type Row = Readonly<Record<string, unknown>>;

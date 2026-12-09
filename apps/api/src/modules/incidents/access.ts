@@ -2,7 +2,7 @@
 // (ctx.principal). Both go through core with the environments of the company read in the transaction of the request: viewScope /
 // tokenViewScope for a list, objectView for one incident (404 when not visible), canChange / tokenCanChange for every change with the
 // stored incident read and locked in the same transaction. The same pattern as the checks and services modules.
-import { canChange, type ChangedObject, type ObjectView, objectView, type Subject, tokenCanChange } from '@dozor/core/config';
+import { can, canChange, type ChangedObject, type ObjectView, objectView, type Subject, tokenCan, tokenCanChange } from '@dozor/core/config';
 import { ApiError, FoundationError, type RequestContext, tokenViewScope, viewScope } from '../../app/index.ts';
 import { loadTokenAccess } from '../tokens/access.ts';
 import type { Query } from './escalate.ts';
@@ -115,6 +115,32 @@ export async function assertMayChange(ctx: RequestContext, action: IncidentActio
   if (ctx.member === null && ctx.principal.kind !== 'token') throw new ApiError('forbidden', 'not a member of the company');
   if (companyEnvIds.includes(place.envId)) throw new ApiError('forbidden', 'your role does not allow this');
   throw new ApiError('invalid_state', 'the environment of this incident is archived');
+}
+
+/**
+ * POST /incidents/{id}/status-page (T-268): the contract action is `status_page.manage`, a company action (core reach `company`): the
+ * pipeline already refused a limited member, a limited token and a role below engineer. Here, for the incident the caller sees:
+ *  - a member: the pipeline's check is the whole rule (the status pages serve every environment at once);
+ *  - an API token (`incidents:write`): read again with a share lock; it must still be active, and its creator must still be a member who
+ *    may manage status pages in person (a token never does what its creator may not, Q-39).
+ * The environment of the incident must still be live: an archived one is `invalid_state` (Q-65, as the other changes).
+ * Returns the actor_id of the event: the user, or the token id (Q-100 interim).
+ */
+export async function assertMayPublish(ctx: RequestContext, place: IncidentPlace, companyEnvIds: readonly string[]): Promise<string> {
+  let actorId: string | null = null;
+  if (ctx.member !== null) {
+    if (can(ctx.member, 'status_page.manage')) actorId = ctx.member.userId;
+  } else if (ctx.principal.kind === 'token' && ctx.tenant !== null) {
+    const access = await loadTokenAccess(ctx.tenant, ctx.principal, 'share');
+    const live = tokenCan(access.token, TOKEN_SCOPE, ctx.now.getTime(), { envIds: [place.envId] }, access.creator);
+    if (live && access.token.envScope === null && access.creator !== null && can(access.creator, 'status_page.manage')) actorId = access.tokenId;
+  }
+  if (actorId === null) {
+    if (isLimited(ctx)) throw scopeDenied();
+    throw new ApiError('forbidden', 'your role does not allow this');
+  }
+  if (!companyEnvIds.includes(place.envId)) throw new ApiError('invalid_state', 'the environment of this incident is archived');
+  return actorId;
 }
 
 /** Where a manual incident is to be opened, as read in the transaction of the request. */

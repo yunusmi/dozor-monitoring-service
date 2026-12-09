@@ -12,7 +12,9 @@
 // numbers only: the person's contacts, language and zone, the schedule's and the SLO's names are read at send time.
 import { DIGEST_SECTIONS } from '@dozor/core/notify';
 import { z } from 'zod';
-import { DECISION_AT_MAX, DECISION_AT_MIN } from '../core/payload.ts';
+// From the module that defines them, never from ../core/payload.ts: core/payload.ts reads the schemas of this file (T-340), so an import
+// of it here would be a cycle (see ../oncall/instants.ts).
+import { DECISION_AT_MAX, DECISION_AT_MIN } from '../oncall/instants.ts';
 import { BURN_AUDIENCES, CRITICAL_BURN_RULES, DIGEST_MAX_ENVS, DIGEST_MAX_NAMES, DIGEST_MAX_SLO_WARNINGS, WARNING_BURN_RULES } from './params.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

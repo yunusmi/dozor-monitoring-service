@@ -26,11 +26,19 @@ export function deployAnswer(row: DeployRecord): z.input<typeof Deploy> {
   };
 }
 
-/** An environment by id or key; null when the company has none such. */
+/** A live environment by id or key; null when the company has none such or it is archived (Q-65: an archived one grants nothing). */
 async function findEnv(tenant: Tenant, ref: string): Promise<string | null> {
-  const where = isUuid(ref) ? { id: ref.toLowerCase() } : { key: ref };
+  const where = isUuid(ref) ? { id: ref.toLowerCase(), archivedAt: null } : { key: ref, archivedAt: null };
   const row = await tenant.models.Environment.findOne({ where, attributes: ['id'], transaction: tenant.transaction });
   return row?.id ?? null;
+}
+
+/**
+ * The environments of the company that are not archived (Q-65, T-177): an archived one grants nothing and shows nothing, to a caller of
+ * every environment too, until it is restored.
+ */
+async function liveEnvIds(tenant: Tenant): Promise<string[]> {
+  return (await tenant.models.Environment.findAll({ attributes: ['id'], where: { archivedAt: null }, transaction: tenant.transaction })).map((row) => row.id);
 }
 
 /** A service by id or name; null when the company has none such. */
@@ -43,18 +51,24 @@ async function findService(tenant: Tenant, ref: string): Promise<string | null> 
 /**
  * The service of a service screen and the environments of it the caller may read (Q-51): a limited member gets the service only when
  * one of its environments is in their scope (`objectView`), else it is a 404 like a missing one, and only data of those environments.
- * `envIds` is null for a caller of every environment.
+ * `envIds` is null for a caller of every environment. Only live environments count: `liveIds` are those of the company, `serviceEnvIds`
+ * those of the service (an archived environment of the service is left out), `envIds` those of the scope.
  */
-async function readableService(ctx: RequestContext<typeof deploysList> | RequestContext<typeof servicesMetrics>, tenant: Tenant, serviceId: string): Promise<{ serviceEnvIds: readonly string[]; envIds: readonly string[] | null }> {
+async function readableService(
+  ctx: RequestContext<typeof deploysList> | RequestContext<typeof servicesMetrics>,
+  tenant: Tenant,
+  serviceId: string,
+): Promise<{ liveIds: readonly string[]; serviceEnvIds: readonly string[]; envIds: readonly string[] | null }> {
   const member = ctx.member;
   if (member === null) throw new ApiError('forbidden', 'not allowed');
-  const companyEnvIds = (await tenant.models.Environment.findAll({ attributes: ['id'], transaction: tenant.transaction })).map((row) => row.id);
-  const envIds = viewScope(member, 'services.view', companyEnvIds);
+  const liveIds = await liveEnvIds(tenant);
+  const envIds = viewScope(member, 'services.view', liveIds);
   const service = await tenant.models.Service.findOne({ where: { id: serviceId }, attributes: ['id'], transaction: tenant.transaction });
-  const serviceEnvIds = service === null ? [] : await loadServiceEnvIds(tenant, serviceId, 'none');
-  const view = objectView({ role: member.role, envScope: member.envScope }, { kind: 'service', envIds: serviceEnvIds }, companyEnvIds);
+  const live = new Set(liveIds);
+  const serviceEnvIds = service === null ? [] : (await loadServiceEnvIds(tenant, serviceId, 'none')).filter((id) => live.has(id));
+  const view = objectView({ role: member.role, envScope: member.envScope }, { kind: 'service', envIds: serviceEnvIds }, liveIds);
   if (service === null || !view.visible) throw new ApiError('not_found', 'no such service');
-  return { serviceEnvIds, envIds };
+  return { liveIds, serviceEnvIds, envIds };
 }
 
 @Controller()
@@ -67,14 +81,17 @@ class DeploysController {
     if (tenant === null) throw new FoundationError('deploys.list runs in a company');
     const models = deployModels(tenant);
     const serviceId = ctx.params.id.toLowerCase();
-    const { envIds } = await readableService(ctx, tenant, serviceId);
+    const { liveIds, envIds } = await readableService(ctx, tenant, serviceId);
     const asked = ctx.query.env?.toLowerCase();
     // An environment outside the scope of a limited member does not exist for them.
     if (asked !== undefined && envIds !== null && !envIds.includes(asked)) throw new ApiError('not_found', 'no such environment', { field: 'query.env' });
-    const scope = asked !== undefined ? [asked] : envIds;
+    // Deploys of an archived environment are shown to nobody (an unknown or archived `env` of an unlimited caller: an empty list).
+    const readable = envIds ?? liveIds;
+    const scope = asked === undefined ? readable : readable.filter((id) => id === asked);
+    if (scope.length === 0) return { items: [], next_cursor: null };
     const page = keysetQuery(decodeCursor(ctx.query.cursor), ctx.query.limit);
     const rows = await models.Deploy.findAll({
-      where: page.where({ serviceId, ...(scope === null ? {} : { envId: [...scope] }) }),
+      where: page.where({ serviceId, envId: [...scope] }),
       order: page.order,
       limit: page.limit,
       attributes: ['id', 'envId', 'serviceId', 'version', 'deployedBy', 'source', 'at'],
@@ -122,9 +139,11 @@ class DeploysController {
     // One statement at a time: the queries share the transaction of the request.
     const serviceId = await findService(tenant, ctx.body.service);
     if (serviceId === null) throw refusal('service_not_visible');
+    // An archived environment is no environment of the company or of the service here (Q-65): nothing is granted through it.
+    const companyEnvIds = await liveEnvIds(tenant);
+    const live = new Set(companyEnvIds);
     // Read with a share lock: the environments of the service cannot change before this deploy is stored (core canChange).
-    const serviceEnvIds = await loadServiceEnvIds(tenant, serviceId, 'share');
-    const companyEnvIds = (await tenant.models.Environment.findAll({ attributes: ['id'], transaction })).map((row) => row.id);
+    const serviceEnvIds = (await loadServiceEnvIds(tenant, serviceId, 'share')).filter((id) => live.has(id));
     // A service the caller cannot see is answered like a missing one before anything else is said (also about the environment).
     if (!seesService(caller.subject, serviceEnvIds, companyEnvIds)) throw refusal('service_not_visible');
     const envId = await findEnv(tenant, ctx.body.env);

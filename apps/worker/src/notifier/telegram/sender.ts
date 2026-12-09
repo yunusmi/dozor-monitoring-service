@@ -16,20 +16,26 @@
 //                                                  ends it (X8: «N алертов ждут в очереди и будут погашены через M мин»). INTERIM.
 //   the private chat of a person refuses        -> failed (the person blocked the bot or never started it)
 //   any other 4xx                               -> failed
+//
+// Notices (T-340: swap notices, digests, shift reminders, SLO burn alerts; source notice) go the same way to a person's private chat or
+// a chat of the company, with the plain built-in text of notifier/oncall texts.ts (escaped, the subject in bold) and no keyboard. A
+// company bot is read with the common value of its secret (a notice has no environment). Not wired yet: telegram is not among the
+// notice channels of the composition (core/index.ts NOTICE_SENDERS) until the sender itself is wired (README.md, T-053 follow-ups).
 import { decrypt, DecryptError } from '@dozor/crypto/envelope';
 import type { Keyring } from '@dozor/crypto/keyring';
 import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
 import { loadChannel, loadContact, loadIncident, loadRoundPlace, loadTemplate, loadUserLocale } from '../core/load.ts';
 import { SCOPE_TIMEOUT_MS } from '../core/params.ts';
-import type { Delivery, MessageEvent } from '../core/payload.ts';
+import type { Delivery, MessageEvent, Notice, Target } from '../core/payload.ts';
 import type { MessageFacts } from '../core/render.ts';
 import type { Query, TenantRunner } from '../core/rows.ts';
 import { callTelegram, chatProblemOf, type ChatProblem, type TelegramFetch, type TelegramResult, TELEGRAM_TIMEOUT_MS } from './api.ts';
 import { signCallback } from './callback.ts';
-import { CHAT_ID, type ChatAddress, keyboardOf, sendMessageBody, telegramText, wantsAck } from './format.ts';
+import { CHAT_ID, type ChatAddress, keyboardOf, noticeHtml, sendMessageBody, telegramText, wantsAck } from './format.ts';
 import { BOT_TOKEN, type TelegramSettings } from './settings.ts';
 import type { ChatProblemStore } from './state.ts';
+import { noticeTexts } from '../oncall/texts.ts';
 
 /**
  * INTERIM (X8 says the alerts of a chat that refuses wait in the queue until they expire): a refused chat of the company is tried again
@@ -77,6 +83,21 @@ interface Prepared {
 }
 
 type Preparation = Prepared | { readonly status: 'cancel'; readonly reason: string } | { readonly status: 'fail'; readonly reason: string };
+
+/** The chat of a target and the bot that writes to it. */
+interface Chat {
+  readonly token: string;
+  readonly bot: Bot['kind'];
+  readonly address: ChatAddress;
+  readonly channelId: string | null;
+  readonly userId: string | null;
+}
+
+/** A notice ready to go: the chat and the HTML text. */
+interface PreparedNotice extends Chat {
+  readonly status: 'send';
+  readonly text: string;
+}
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const USER_CHAT = /^[1-9][0-9]{0,19}$/;
@@ -195,6 +216,7 @@ export class TelegramSender implements MessageHandler {
 
   async handle(row: TakenRow, signal: AbortSignal): Promise<DeliveryOutcome> {
     const { message } = row;
+    if (message.kind === 'notice' && message.payload.channel === 'telegram') return this.#notice(row, message.payload, signal);
     const delivery = message.kind === 'delivery' ? asTelegram(message.payload) : null;
     if (delivery === null) return { kind: 'failed', reason: 'not_a_telegram' };
     const where = { orgId: row.orgId, outboxId: row.id };
@@ -225,21 +247,18 @@ export class TelegramSender implements MessageHandler {
     return this.#outcome(row, prepared, result);
   }
 
-  async #prepare(query: Query, orgId: string, delivery: TelegramDelivery): Promise<Preparation> {
-    const { target } = delivery;
+  /** The chat of a target (a verified contact of a person, or an enabled telegram channel) and its bot; `envId` picks the bot secret's value. */
+  async #chat(query: Query, orgId: string, target: Target, envId: string | null): Promise<Chat | Exclude<Preparation, Prepared>> {
     let address: ChatAddress;
     let bot: Bot = { kind: 'shared' };
     let channelId: string | null = null;
     let userId: string | null = null;
-    // only a person has a language; a company chat has none and stays Russian
-    let locale: string | null | undefined;
     if (target.type === 'contact') {
       const contact = await loadContact(query, target.userId, target.contactId);
       if (contact === null || contact.type !== 'telegram' || contact.verifiedAtMs === null) return { status: 'cancel', reason: 'recipient_gone' };
       if (!USER_CHAT.test(contact.value)) return { status: 'fail', reason: 'telegram.contact_malformed' };
       address = { chatId: contact.value, topicId: null };
       userId = target.userId;
-      locale = await loadUserLocale(query, orgId, target.userId);
     } else {
       const channel = await loadChannel(query, orgId, target.channelId);
       if (channel === null || !channel.enabled || channel.type !== 'telegram') return { status: 'cancel', reason: 'channel_gone' };
@@ -248,13 +267,44 @@ export class TelegramSender implements MessageHandler {
       address = read.address;
       channelId = channel.id;
       if (read.botSecret !== null) {
-        const token = await readBotToken(query, this.#o.keyring, orgId, read.botSecret, delivery.subject.envId);
+        const token = await readBotToken(query, this.#o.keyring, orgId, read.botSecret, envId);
         if (token.status !== 'ok') return { status: 'fail', reason: token.reason };
         bot = { kind: 'company', token: token.token };
       }
     }
     const token = bot.kind === 'company' ? bot.token : this.#o.settings.sharedBotToken;
     if (token === null) return { status: 'fail', reason: 'telegram.no_shared_bot' };
+    return { token, bot: bot.kind, address, channelId, userId };
+  }
+
+  async #notice(row: TakenRow, notice: Notice, signal: AbortSignal): Promise<DeliveryOutcome> {
+    const where = { orgId: row.orgId, outboxId: row.id };
+    const prepared = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => this.#prepareNotice(query, row.orgId, notice));
+    if (prepared.status === 'cancel') return { kind: 'cancelled', reason: prepared.reason };
+    if (prepared.status === 'fail') {
+      this.#o.logger.warn('notifier.telegram_unusable', { ...where, reason: prepared.reason });
+      return { kind: 'failed', reason: prepared.reason };
+    }
+    const body = sendMessageBody(prepared.address, prepared.text, null);
+    const result = await callTelegram(this.#o.fetch, prepared.token, 'sendMessage', body, signal, this.#o.timeoutMs ?? TELEGRAM_TIMEOUT_MS);
+    return this.#outcome(row, prepared, result);
+  }
+
+  async #prepareNotice(query: Query, orgId: string, notice: Notice): Promise<PreparedNotice | Exclude<Preparation, Prepared>> {
+    // a notice has no environment: a company bot is read with the common value of its secret
+    const chat = await this.#chat(query, orgId, notice.target, null);
+    if ('status' in chat) return chat;
+    const texts = await noticeTexts(query, orgId, notice);
+    if (texts.status === 'cancel') return texts;
+    return { status: 'send', ...chat, text: noticeHtml(texts.subject, texts.body) };
+  }
+
+  async #prepare(query: Query, orgId: string, delivery: TelegramDelivery): Promise<Preparation> {
+    const chat = await this.#chat(query, orgId, delivery.target, delivery.subject.envId);
+    if ('status' in chat) return chat;
+    const { token, address, channelId, userId } = chat;
+    // only a person has a language; a company chat has none and stays Russian
+    const locale = userId === null ? undefined : await loadUserLocale(query, orgId, userId);
     const facts = await factsOf(query, orgId, delivery, locale);
     if ('cancel' in facts) return { status: 'cancel', reason: facts.cancel };
     // the pages with a built-in text only never read a tenant template
@@ -264,7 +314,7 @@ export class TelegramSender implements MessageHandler {
     return {
       status: 'send',
       token,
-      bot: bot.kind,
+      bot: chat.bot,
       address,
       channelId,
       userId,
@@ -276,7 +326,7 @@ export class TelegramSender implements MessageHandler {
     };
   }
 
-  async #outcome(row: TakenRow, prepared: Prepared, result: TelegramResult): Promise<DeliveryOutcome> {
+  async #outcome(row: TakenRow, prepared: Pick<Chat, 'bot' | 'channelId'>, result: TelegramResult): Promise<DeliveryOutcome> {
     const where = { orgId: row.orgId, outboxId: row.id };
     if (result.kind === 'ok') {
       if (prepared.channelId !== null) await this.#state(row.orgId, prepared.channelId, null);

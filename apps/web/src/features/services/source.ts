@@ -1,6 +1,10 @@
 import type { useApi } from '../../app/public';
 import {
+  HISTORY_MAX_DAYS,
+  HISTORY_MAX_PAGE_ITEMS,
+  isKnownHistoryItem,
   parseChecks,
+  parseHistoryAnswer,
   parseProbe,
   parseService,
   parseServicePage,
@@ -25,9 +29,8 @@ import {
  *      "down", at most 48) for the mini strip and p95 of S3. A missing `stats` is shown as "no data", never as up.
  *   4. An SSL check row may carry `cert: {issuer, expires_at}` (the certificate last seen by the check) for K4. The days left are
  *      computed in the browser from `expires_at`. A missing `cert` is "no reading yet", never "valid".
- *   5. `GET /services/{id}/history?env=<id>` -> `{uptime_90d, days[{date, state, uptime}], incidents[{id, title, started_at, duration_s, kind}]}`
- *      for K6: `date` is a UTC calendar day `YYYY-MM-DD` (uptime_daily is UTC, Q-62), each date at most once; `state` is "up", "degraded", "down" or "none" (no data), at most 90 days kept (the newest), a missing day is drawn as "no data"; `kind` is "incident", "degradation" or
- *      "maintenance". `uptime_90d` is a percentage or null.
+ *   5. (In the contract since T-342, `servicesHistory`.) `GET /services/{id}/history?env=&cursor=&limit=` -> `{uptime, days[], items[], next_cursor}`
+ *      for K6, read by `parseHistory` below; the paging rule (follow short pages) is `collectHistory` of logic.ts.
  *   6. A service that exists in an environment has an entry in `envs`; an environment without an entry means "not used there". The wizard
  *      sends an entry only for an environment whose address was typed (types without an address: every chosen environment with
  *      `base_url: null`). A name that is taken answers 409 `conflict` with `field` = "name".
@@ -71,23 +74,39 @@ export interface CheckRow extends CheckRecord {
 export type HistoryState = 'up' | 'degraded' | 'down' | 'none';
 
 export interface HistoryDay {
+  /** UTC day, `YYYY-MM-DD`. */
   readonly date: string;
   readonly state: HistoryState;
+  /** Percent of good results that day; null without a judged result. */
   readonly uptime: number | null;
+  /** The day is still running (today). */
+  readonly partial: boolean;
 }
 
-export interface HistoryEvent {
+interface ItemBase {
   readonly id: string;
-  readonly title: string;
-  readonly startedAt: string;
-  readonly durationS: number | null;
-  readonly kind: 'incident' | 'degradation' | 'maintenance';
+  /** When it started (ISO). */
+  readonly at: string;
 }
 
-export interface HistoryRecord {
-  readonly uptime90d: number | null;
+/** One entry of the timeline of K6 (newest first). Strings of the server that are enums stay strings: a newer value is shown neutrally. */
+export type HistoryItem =
+  | (ItemBase & { readonly kind: 'incident'; readonly envId: string; readonly number: number; readonly title: string; readonly severity: string; readonly status: string; readonly endedAt: string | null })
+  | (ItemBase & { readonly kind: 'deploy'; readonly envId: string; readonly version: string; readonly deployedBy: string; readonly source: string })
+  | (ItemBase & { readonly kind: 'maintenance'; readonly title: string; readonly endedAt: string })
+  | (ItemBase & { readonly kind: 'check_change'; readonly checkId: string; readonly change: string; readonly checkKind: string | null; readonly name: string | null; readonly fields: readonly string[]; readonly actor: string });
+
+/** One page of `GET /services/{id}/history`. `days` and `uptime` are the same on every page of a window. */
+export interface HistoryPage {
+  readonly from: string;
+  readonly to: string;
+  /** Percent over the whole days of the window; null without results. */
+  readonly uptime: number | null;
+  /** Oldest first. */
   readonly days: readonly HistoryDay[];
-  readonly incidents: readonly HistoryEvent[];
+  /** Newest first; a page may be short (even empty) while `next` is set. */
+  readonly items: readonly HistoryItem[];
+  readonly next: string | null;
 }
 
 export interface ServicesSource {
@@ -95,7 +114,8 @@ export interface ServicesSource {
   list(envId: string | null, signal: AbortSignal): Promise<readonly ServiceRow[]>;
   get(id: string, signal: AbortSignal): Promise<ServiceRow>;
   checks(serviceId: string, envId: string | null, signal: AbortSignal): Promise<readonly CheckRow[]>;
-  history(serviceId: string, envId: string | null, signal: AbortSignal): Promise<HistoryRecord>;
+  /** One page of the history of K6 (the window of the default 91 days); `cursor` null is the first page. */
+  history(serviceId: string, envId: string | null, cursor: string | null, signal: AbortSignal): Promise<HistoryPage>;
   create(request: CreateRequest, idempotencyKey: string): Promise<ServiceRecord>;
   update(id: string, request: UpdateRequest): Promise<ServiceRecord>;
   /** Live reachability of an address. Rejects on a transport problem; a refused connection is an ANSWER with `ok: false`. */
@@ -169,8 +189,6 @@ export function parseCheckRows(raw: unknown): CheckRow[] {
   });
 }
 
-/** The window of K6 is the one of `uptime_90d`: the newest 90 days. */
-const MAX_HISTORY_DAYS = 90;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** `YYYY-MM-DD` that is a real calendar date. */
@@ -180,29 +198,54 @@ function isCalendarDate(v: string): boolean {
   return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === v;
 }
 const STATES: readonly string[] = ['up', 'degraded', 'down', 'none'];
-const KINDS: readonly string[] = ['incident', 'degradation', 'maintenance'];
 
-export function parseHistory(raw: unknown): HistoryRecord {
-  if (!isRecord(raw) || !Array.isArray(raw['days']) || !Array.isArray(raw['incidents'])) throw new TypeError('history: the answer is not readable');
-  const days: HistoryDay[] = (raw['days'] as unknown[]).map((d) => {
-    if (!isRecord(d) || typeof d['date'] !== 'string' || !isCalendarDate(d['date']) || typeof d['state'] !== 'string' || !STATES.includes(d['state'])) throw new TypeError('history: a day is not readable');
-    const uptime = d['uptime'];
-    return { date: d['date'], state: d['state'] as HistoryState, uptime: typeof uptime === 'number' && uptime >= 0 && uptime <= 100 ? uptime : null };
+/** A percent of the contract (0..100); anything else is "no data", never a number that would read as healthy. */
+const percent = (v: number | null): number | null => (v !== null && Number.isFinite(v) && v >= 0 && v <= 100 ? v : null);
+
+/** An instant the screen can place; one it cannot is a broken answer (shown with a retry), never a silently missing event. */
+function instant(v: string, what: string): string {
+  if (Number.isNaN(Date.parse(v))) throw new TypeError(`history: ${what} is not a time`);
+  return v;
+}
+
+function readItem(raw: unknown): HistoryItem | null {
+  // a kind of a newer server is left out: the screen cannot say what it is
+  if (!isKnownHistoryItem(raw)) return null;
+  const base = { id: raw.id, at: instant(raw.at, 'an item') };
+  switch (raw.kind) {
+    case 'incident':
+      return { ...base, kind: 'incident', envId: raw.env_id, number: raw.number, title: raw.title, severity: raw.severity, status: raw.status, endedAt: raw.ended_at === null ? null : instant(raw.ended_at, 'an end') };
+    case 'deploy':
+      return { ...base, kind: 'deploy', envId: raw.env_id, version: raw.version, deployedBy: raw.deployed_by, source: raw.source };
+    case 'maintenance':
+      return { ...base, kind: 'maintenance', title: raw.title, endedAt: instant(raw.ended_at, 'an end') };
+    case 'check_change':
+      return { ...base, kind: 'check_change', checkId: raw.check_id, change: raw.change, checkKind: raw.check_kind, name: raw.name, fields: raw.fields.slice(0, 50), actor: raw.actor_type };
+  }
+}
+
+/**
+ * One page of the history. An answer that does not match the contract, a day that is not a calendar date, a repeated day or a time
+ * that is not one is an error (the tab shows a retry): a half-read history would hide an outage. An unknown day state is "no data".
+ */
+export function parseHistory(raw: unknown): HistoryPage {
+  const answer = parseHistoryAnswer(raw);
+  if (answer === null) throw new TypeError('history: the answer does not match the contract');
+  if (answer.days.length > HISTORY_MAX_DAYS || answer.items.length > HISTORY_MAX_PAGE_ITEMS) throw new TypeError('history: the answer is too long');
+  const days: HistoryDay[] = answer.days.map((d) => {
+    if (!isCalendarDate(d.date)) throw new TypeError('history: a day is not a calendar date');
+    return { date: d.date, state: STATES.includes(d.state) ? (d.state as HistoryState) : 'none', uptime: percent(d.uptime), partial: d.partial };
   });
   if (new Set(days.map((d) => d.date)).size !== days.length) throw new TypeError('history: a date repeats');
   days.sort((a, b) => (a.date < b.date ? -1 : 1));
-  const incidents: HistoryEvent[] = (raw['incidents'] as unknown[]).map((e) => {
-    if (!isRecord(e) || typeof e['id'] !== 'string' || typeof e['title'] !== 'string' || typeof e['started_at'] !== 'string' || Number.isNaN(Date.parse(e['started_at']))) {
-      throw new TypeError('history: an event is not readable');
-    }
-    const kind = typeof e['kind'] === 'string' && KINDS.includes(e['kind']) ? (e['kind'] as HistoryEvent['kind']) : 'incident';
-    return { id: e['id'], title: e['title'], startedAt: e['started_at'], durationS: count(e['duration_s']), kind };
-  });
-  const uptime = raw['uptime_90d'];
+  const items = answer.items.flatMap((x) => { const item = readItem(x); return item === null ? [] : [item]; });
   return {
-    uptime90d: typeof uptime === 'number' && uptime >= 0 && uptime <= 100 ? uptime : null,
-    days: days.slice(-MAX_HISTORY_DAYS),
-    incidents,
+    from: instant(answer.from, 'the window'),
+    to: instant(answer.to, 'the window'),
+    uptime: percent(answer.uptime),
+    days,
+    items,
+    next: answer.next_cursor === null || answer.next_cursor === '' ? null : answer.next_cursor,
   };
 }
 
@@ -215,6 +258,8 @@ function parseOneProbe(raw: unknown): ProbeAnswer {
 export const SERVICES_PATH = '/services';
 const PAGE_LIMIT = 200;
 const MAX_PAGES = 50;
+/** Items asked per history request: one batch of the tab (`HISTORY_BATCH.want`); the server may answer fewer (see `collectHistory`). */
+export const HISTORY_PAGE_LIMIT = 20;
 
 export function createHttpServicesSource(api: ReturnType<typeof useApi>): ServicesSource {
   const one = (id: string): string => `${SERVICES_PATH}/${encodeURIComponent(id)}`;
@@ -242,7 +287,12 @@ export function createHttpServicesSource(api: ReturnType<typeof useApi>): Servic
     },
     get: (id, signal) => api.request({ path: one(id), signal, parse: parseOneRow }),
     checks: (serviceId, envId, signal) => api.request({ path: `${one(serviceId)}/checks`, ...(envId === null ? {} : { query: { env: envId } }), signal, parse: parseCheckRows }),
-    history: (serviceId, envId, signal) => api.request({ path: `${one(serviceId)}/history`, ...(envId === null ? {} : { query: { env: envId } }), signal, parse: parseHistory }),
+    history: (serviceId, envId, cursor, signal) => api.request({
+      path: `${one(serviceId)}/history`,
+      query: { limit: HISTORY_PAGE_LIMIT, ...(cursor === null ? {} : { cursor }), ...(envId === null ? {} : { env: envId }) },
+      signal,
+      parse: parseHistory,
+    }),
     create: (request, idempotencyKey) => api.request({ method: 'POST', path: SERVICES_PATH, body: request, idempotencyKey, parse: parseOneService }),
     update: (id, request) => api.request({ method: 'PATCH', path: one(id), body: request, parse: parseOneService }),
     probe: (request, signal) => api.request({ method: 'POST', path: '/checks/test', body: request, idempotencyKey: api.newIdempotencyKey(), signal, parse: parseOneProbe }),

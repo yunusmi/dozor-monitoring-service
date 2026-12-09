@@ -1,7 +1,16 @@
 // The only file of this feature that imports @dozor/contracts. Everything else imports from here.
 import { CHECK_KINDS, ClockTime, Email, IanaTimeZone, Name, SecretName, Url, toClient } from '@dozor/contracts/common';
 import { AlertRulesRequest, AlertRulesResponse, MAX_METRICS_PER_KIND } from '@dozor/contracts/alerting';
-import { Channel, ChannelTestResult, CreateChannelRequest, EmailConfig, TelegramConfig, UpdateChannelRequest } from '@dozor/contracts/channels';
+import {
+  Channel,
+  ChannelDeliveryStats,
+  ChannelTestAllResult,
+  ChannelTestResult,
+  CreateChannelRequest,
+  EmailConfig,
+  TelegramConfig,
+  UpdateChannelRequest,
+} from '@dozor/contracts/channels';
 import { Secret } from '@dozor/contracts/secrets';
 import { Digest } from '@dozor/contracts/digest';
 import { RoutesResponse } from '@dozor/contracts/routes';
@@ -59,6 +68,16 @@ const emailListFits = (addresses: readonly string[]): boolean => EMAIL_CONFIG.sa
 
 export function parseTestResult(raw: unknown) {
   const p = CLIENT_TEST_RESULT.safeParse(raw);
+  return p.success ? p.data : null;
+}
+const CLIENT_DELIVERY_STATS = toClient(ChannelDeliveryStats);
+const CLIENT_TEST_ALL = toClient(ChannelTestAllResult);
+export function parseDeliveryStats(raw: unknown) {
+  const p = CLIENT_DELIVERY_STATS.safeParse(raw);
+  return p.success ? p.data : null;
+}
+export function parseTestAllResult(raw: unknown) {
+  const p = CLIENT_TEST_ALL.safeParse(raw);
   return p.success ? p.data : null;
 }
 export function parseSecretRow(raw: unknown) {

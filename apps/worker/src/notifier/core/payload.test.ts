@@ -1,7 +1,8 @@
 // T-260: the payload of on-call swap notices (source oncall_swap). Writers: the API (requested, accepted) and the expiry sweep (expired).
+// T-340: they are read for delivery, with their children (source notice).
 import { expireSwapRequests, type SwapRequest } from '@dozor/core/oncall';
 import { describe, expect, it } from 'vitest';
-import { OncallSwapSchema, oncallSwapPayload, readMessage, SWAP_EVENTS } from './payload.ts';
+import { NoticeSchema, OncallSwapSchema, oncallSwapPayload, readMessage, SWAP_EVENTS } from './payload.ts';
 
 const FROM = '0190a1b2-c3d4-7e5f-8a9b-000000000001';
 const TO = '0190a1b2-c3d4-7e5f-8a9b-000000000002';
@@ -84,11 +85,58 @@ describe('oncall_swap payload', () => {
     expect(SWAP_EVENTS).toContain(note.key);
   });
 
-  it('is not delivered yet: the notifier still fails such a row closed, like any unknown source', () => {
-    expect(readMessage('notify', requested)).toBeNull();
+  it('is read for delivery (T-340) as it is written; a malformed one, another kind of row and an unknown source fail closed', () => {
+    expect(readMessage('notify', requested)).toEqual({ kind: 'oncall_swap', payload: requested });
+    expect(readMessage('notify', { ...requested, event: 'oncall.swap.expired', userId: FROM })?.kind).toBe('oncall_swap');
+    expect(readMessage('notify', { ...requested, userId: FROM })).toBeNull();
     expect(readMessage('webhook', requested)).toBeNull();
+    expect(readMessage('status_email', requested)).toBeNull();
     expect(readMessage('notify', { ...requested, source: 'oncall_swap_v2' })).toBeNull();
     expect(readMessage('notify', null)).toBeNull();
     expect(readMessage('notify', 'oncall_swap')).toBeNull();
+  });
+});
+
+describe('notice payload (T-340)', () => {
+  const notice = {
+    v: 1,
+    source: 'notice',
+    parent: '12',
+    key: 'notice:v1:2:12',
+    channel: 'email',
+    about: requested,
+    target: { type: 'contact', userId: TO, contactId: OTHER },
+  };
+
+  it('reads a notice of a swap, of each scheduled send, to a contact or to an address of a channel', () => {
+    expect(readMessage('notify', notice)).toEqual({ kind: 'notice', payload: notice });
+    expect(NoticeSchema.safeParse({ ...notice, channel: 'push' }).success).toBe(true);
+    expect(NoticeSchema.safeParse({ ...notice, channel: 'telegram', target: { type: 'channel', channelId: OTHER } }).success).toBe(true);
+    expect(NoticeSchema.safeParse({ ...notice, target: { type: 'channel', channelId: OTHER, address: 'ops@example.test' } }).success).toBe(true);
+    const reminder = { v: 1, source: 'shift_reminder', userId: TO, scheduleId: SCHEDULE, layer: 'primary', shiftStart: STARTS, remindAt: STARTS - 86_400_000 };
+    expect(readMessage('notify', { ...notice, about: reminder })?.kind).toBe('notice');
+  });
+
+  it('refuses a webhook notice, a notice in a webhook row, a malformed parent payload, an unknown key and bad values', () => {
+    const bad: readonly Record<string, unknown>[] = [
+      { channel: 'webhook' },
+      { channel: 'sms' },
+      { parent: '0' },
+      { parent: 'x' },
+      { key: '' },
+      { key: 'k'.repeat(1_001) },
+      { about: { ...requested, userId: FROM } },
+      { about: { ...requested, source: 'incident' } },
+      { about: null },
+      { target: { type: 'contact', userId: TO } },
+      { extra: true },
+      { v: 2 },
+    ];
+    for (const change of bad) expect(readMessage('notify', { ...notice, ...change }), JSON.stringify(change)).toBeNull();
+    expect(readMessage('webhook', notice)).toBeNull();
+  });
+
+  it('every source that is not known stays unreadable: the consumer fails the row (fail closed)', () => {
+    for (const source of ['digest_v2', 'reminder', 'burn', 'swap', '', undefined, 1]) expect(readMessage('notify', { ...requested, source })).toBeNull();
   });
 });

@@ -11,7 +11,7 @@ import { apiModule as maintenanceModule } from '../maintenance/module.ts';
 import { apiModule as deploysModule } from './module.ts';
 import { call, startApi } from './testing.ts';
 
-type Models = Record<string, { create(values: object, options: object): Promise<unknown>; findAll(options: object): Promise<Record<string, unknown>[]> }>;
+type Models = Record<string, { create(values: object, options: object): Promise<unknown>; findAll(options: object): Promise<Record<string, unknown>[]>; update(values: object, options: object): Promise<unknown> }>;
 
 /** Core plus the ops models (deploys, incidents, maintenance windows): the foundation still defines core only (app/tokens.ts). */
 function database(): ApiDatabase {
@@ -231,3 +231,39 @@ describe('one note per incident and deploy (incident_events_deploy_note_key)', (
 function as() {
   return { user: ENGINEER, org: ORG };
 }
+
+describe('an archived environment grants nothing (T-296)', () => {
+  const OLD = uuidv7();
+  const MIXED = uuidv7();
+
+  it('deploys, metrics and maintenance read only live environments, through the SQL of the filters', async () => {
+    await db.user(MIXED, ({ models, transaction }) => models.User.create({ id: MIXED, email: `${MIXED.slice(-8)}@example.invalid`, locale: 'ru', timezone: 'Europe/Moscow', name: 'Mixed' }, { transaction }));
+    await inOrg(ENGINEER, async (models, transaction) => {
+      await models.Environment!.create({ orgId: ORG, id: OLD, name: 'Old', key: 'old', oncallEnabled: false }, { transaction });
+      await models.ServiceEnv!.create({ orgId: ORG, serviceId: PG, envId: OLD }, { transaction });
+    });
+    await inOrg(MIXED, (models, transaction) => models.Membership!.create({ orgId: ORG, userId: MIXED, role: 'engineer', scopeKind: 'list', envScope: [OLD, STAGE] }, { transaction }));
+    const old = await call(base, '/api/v1/deploys', as(), { method: 'POST', body: { service: 'postgresql', env: 'old', version: 'old-1' } });
+    expect(old.status).toBe(201);
+    const deploysOf = async (query = '') => ((await call(base, `/api/v1/services/${PG}/deploys${query}`, as())).body as { items: { version: string }[] }).items.map((d) => d.version);
+    expect(await deploysOf()).toContain('old-1');
+    const before = await call(base, '/api/v1/maintenance', { user: MIXED, org: ORG });
+    expect((before.body as { items: { service_ids: string[] }[] }).items.some((w) => w.service_ids.includes(PG))).toBe(true);
+
+    await inOrg(ENGINEER, (models, transaction) => models.Environment!.update({ archivedAt: new Date() }, { where: { id: OLD }, transaction }));
+
+    expect(await call(base, '/api/v1/deploys', as(), { method: 'POST', body: { service: 'postgresql', env: 'old', version: 'old-2' } })).toMatchObject({ status: 404, body: { error: { code: 'not_found', field: 'body.env' } } });
+    expect(await call(base, '/api/v1/deploys', as(), { method: 'POST', body: { service: 'postgresql', env: OLD, version: 'old-2' } })).toMatchObject({ status: 404 });
+    expect(await deploysOf()).not.toContain('old-1');
+    expect(await deploysOf(`?env=${OLD}`)).toEqual([]);
+    expect(await call(base, `/api/v1/services/${PG}/metrics?env=${OLD}`, as())).toMatchObject({ status: 404, body: { error: { code: 'not_found', field: 'query.env' } } });
+    // Scope old + staging: postgresql is seen only through the archived environment, so it does not exist for this member.
+    expect(await call(base, `/api/v1/services/${PG}/deploys`, { user: MIXED, org: ORG })).toMatchObject({ status: 404 });
+    const after = await call(base, '/api/v1/maintenance', { user: MIXED, org: ORG });
+    expect(after.status).toBe(200);
+    expect((after.body as { items: { service_ids: string[] }[] }).items.every((w) => !w.service_ids.includes(PG))).toBe(true);
+    expect(after.body).toEqual((await call(base, '/api/v1/maintenance', { user: LIMITED, org: ORG })).body);
+    const inDb = await inOrg(ENGINEER, (models, transaction) => models.Deploy!.findAll({ where: { envId: OLD }, transaction }));
+    expect(inDb.map((d) => d['version'])).toEqual(['old-1']);
+  });
+});

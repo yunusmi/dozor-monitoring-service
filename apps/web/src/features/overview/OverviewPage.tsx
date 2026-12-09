@@ -10,8 +10,10 @@ import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useState } from 'react';
 import { ErrorScreen, hasRole, isApiError, ListEmpty, OfflineBanner, useApi, useFormat, useLayout, useOnline, useOpenPalette, useSession } from '../../app/public';
+import { DozorNotices } from '../states/DozorNotices';
+import { createHttpNoticeSource, INTERIM_NOTICE_PARAMS, type NoticeSource } from '../states/notices';
 import { messages } from './messages';
-import { countDays, dotOf, floorPct, incidentPath, primaryIncident, sortServices, STATE_LABEL } from './present';
+import { countDays, dotOf, floorPct, incidentPath, kindLabel, pairDays, primaryIncident, sortServices, STATE_LABEL, whereParts, type WherePart } from './present';
 import { createHttpOverviewSource, type OverviewIncident, type OverviewService, type OverviewSource } from './source';
 import { useOverview } from './useOverview';
 import './overview.css';
@@ -48,17 +50,18 @@ function useUptimeText() {
   };
 }
 
-function IncidentBanner({ incidents, now, narrow }: { incidents: readonly OverviewIncident[]; now: number; narrow: boolean }) {
+function IncidentBanner({ incidents, total, now, narrow }: { incidents: readonly OverviewIncident[]; total: number; now: number; narrow: boolean }) {
   const t = messages.useT();
   const main = primaryIncident(incidents);
   if (main === null) return null;
   const length = duration(t, main.startedAt, now);
   const parts = [
     narrow ? null : t('bannerMeta', { number: main.number, duration: length }),
-    main.cause === null ? null : t('bannerCause', { cause: main.cause }),
+    main.cause === null ? null : t('bannerCause', { cause: main.cause.name }),
     main.status === 'acknowledged' ? (main.ackedByName === null ? t('bannerAckedNoName') : t('bannerAcked', { name: main.ackedByName })) : t('bannerNotAcked'),
   ].filter((p): p is string => p !== null);
-  const more = incidents.length - 1;
+  // the server counts every open incident; the list it sends may be capped
+  const more = Math.max(total, incidents.length) - 1;
   return (
     <Banner
       tone="problem"
@@ -72,21 +75,27 @@ function IncidentBanner({ incidents, now, narrow }: { incidents: readonly Overvi
   );
 }
 
+function whereText(t: T, parts: readonly WherePart[]): string | null {
+  if (parts.length === 0) return null;
+  return parts.map((p) => (p.kind === 'agent' ? t('whereAgent', { name: p.name }) : p.kind === 'agents' ? t('whereAgents', { count: p.count }) : t('whereRegions', { count: p.count }))).join(' · ');
+}
+
 function NameCell({ s, t }: { s: OverviewService; t: T }) {
   const problem = s.state === 'critical' || s.state === 'warning';
+  const where = whereText(t, whereParts(s));
   return (
     <span className="overview-service">
       <StatusDot status={dotOf(s.state)} label={t(STATE_LABEL[s.state])} />
       <span className="overview-service-text">
         <Link to={`/services/${encodeURIComponent(s.id)}`} className={problem ? 'overview-name overview-name-problem' : 'overview-name'}>{s.name}</Link>
-        {s.where !== null && <span className="overview-where">{s.where}</span>}
+        {where !== null && <span className="overview-where">{where}</span>}
       </span>
     </span>
   );
 }
 
 function Bars({ s, t, size }: { s: OverviewService; t: T; size: 'md' | 'lg' }) {
-  const days = useMemo(() => s.days.map((state) => ({ state })), [s.days]);
+  const days = useMemo(() => pairDays(s.days).map((state) => ({ state })), [s.days]);
   return <UptimeBars days={days} size={size} label={t('daysLabel', { down: countDays(s.days, 'down'), degraded: countDays(s.days, 'degraded') })} />;
 }
 
@@ -125,7 +134,7 @@ function ServiceList({ rows, layout, t }: { rows: readonly OverviewService[]; la
         {rows.map((s) => (
           <tr key={s.id}>
             <Td><NameCell s={s} t={t} /></Td>
-            {wide && <Td><span className="overview-kinds">{s.checkKinds.map((k) => <Tag key={k} variant="neutral">{k}</Tag>)}</span></Td>}
+            {wide && <Td><span className="overview-kinds">{s.checkKinds.map((k) => { const key = kindLabel(k); return <Tag key={k} variant="neutral">{key === null ? k : t(key)}</Tag>; })}</span></Td>}
             <Td className="overview-bars-cell"><Bars s={s} t={t} size="lg" /></Td>
             {wide && <Td numeric>{s.p95Ms === null ? t('noValue') : t('ms', { value: format.number(Math.round(s.p95Ms)) })}</Td>}
             <Td numeric className={s.state === 'critical' ? 'overview-name-problem' : undefined}>{uptime(s.uptimePct)}</Td>
@@ -136,8 +145,11 @@ function ServiceList({ rows, layout, t }: { rows: readonly OverviewService[]; la
   );
 }
 
-/** The screen A1 (W1 on a tablet, W2 on a phone). `source` is the explicit parameter of the API; `now` is injectable for tests. */
-export function OverviewView({ source, now }: { source: OverviewSource; now?: () => number }) {
+/**
+ * The screen A1 (W1 on a tablet, W2 on a phone). `source` (GET /overview) and `notices` (the signals of the X8 banners) are explicit
+ * parameters of the API; `now` is injectable for tests.
+ */
+export function OverviewView({ source, notices, now }: { source: OverviewSource; notices: NoticeSource; now?: () => number }) {
   const t = messages.useT();
   const f = useFormat();
   const layout = useLayout();
@@ -170,12 +182,20 @@ export function OverviewView({ source, now }: { source: OverviewSource; now?: ()
         )}
         <section className="overview-kpis" aria-label={t('kpiLabel')}>
           <KpiCard label={t('okLabel')} value={t('okValue', { ok: k.servicesOk, total: k.servicesTotal })} sub={t('okSub', { count: k.checksTotal })} />
-          <KpiCard label={t('openLabel')} value={String(data.incidents.length)} sub={mtta(t, k.mttaSeconds)} tone={data.incidents.length > 0 ? 'problem' : 'neutral'} />
+          <KpiCard label={t('openLabel')} value={String(k.openIncidents)} sub={mtta(t, k.mttaSeconds)} tone={k.openIncidents > 0 ? 'problem' : 'neutral'} />
           <KpiCard label={t('sslLabel')} value={String(k.sslExpiring)} sub={t('sslSub')} />
-          <KpiCard label={t('uptimeLabel')} value={uptime(k.uptime30dPct)} sub={k.sloTargetPct === null ? undefined : t('uptimeSub', { value: f.number(k.sloTargetPct, { maximumFractionDigits: 2 }) })} />
+          <KpiCard
+            label={t('uptimeLabel')}
+            value={uptime(k.uptime30dPct)}
+            sub={k.sloTargetPct === null ? undefined : t('uptimeSub', { value: f.number(k.sloTargetPct, { maximumFractionDigits: 2 }) })}
+            // below the SLO target is a problem (accent); at or above it the tile stays quiet
+            tone={k.uptime30dPct !== null && k.sloTargetPct !== null && floorPct(k.uptime30dPct) < k.sloTargetPct ? 'problem' : 'neutral'}
+          />
         </section>
-        <IncidentBanner incidents={data.incidents} now={clock()} narrow={narrow} />
+        <IncidentBanner incidents={data.incidents} total={k.openIncidents} now={clock()} narrow={narrow} />
+        <DozorNotices source={notices} now={clock} params={INTERIM_NOTICE_PARAMS} />
         {rows.length === 0 ? <ListEmpty kind="services" /> : <ServiceList rows={rows} layout={layout} t={t} />}
+        {data.truncated && <p className="overview-quiet dz-text-muted">{t('truncated', { count: rows.length })}</p>}
       </>
     );
   }
@@ -203,22 +223,28 @@ export function OverviewView({ source, now }: { source: OverviewSource; now?: ()
   );
 }
 
-/** In `vite --mode demo` (development only) the screen runs on the fake source: there is no server yet. */
-function useDemoSource(): OverviewSource | null {
+/** In `vite --mode demo` (development only) the screen runs on the fake sources: there is no server. */
+function useDemoSources(): { overview: OverviewSource; notices: NoticeSource } | null {
   const demo = import.meta.env.DEV && import.meta.env.MODE === 'demo';
-  const [source, setSource] = useState<OverviewSource | null>(null);
+  const { company } = useSession();
+  const envIds = useMemo(() => (company?.environments ?? []).map((e) => e.id), [company]);
+  const [sources, setSources] = useState<{ overview: OverviewSource; notices: NoticeSource } | null>(null);
   useEffect(() => {
     if (!demo) return;
-    void import('./fake').then((m) => { setSource(m.createFakeOverviewSource(m.SAMPLE_OVERVIEW)); });
-  }, [demo]);
-  return source;
+    void Promise.all([import('./fake'), import('../states/fakeNotices')]).then(([m, n]) => {
+      const sample = n.sampleNotices(Date.now(), envIds);
+      setSources({ overview: m.createFakeOverviewSource(m.SAMPLE_OVERVIEW), notices: n.createFakeNoticeSource(sample.agents, sample.secrets) });
+    });
+  }, [demo, envIds]);
+  return sources;
 }
 
 export default function OverviewPage() {
   const api = useApi();
-  const http = useMemo(() => createHttpOverviewSource(api), [api]);
-  const demo = useDemoSource();
+  const http = useMemo(() => ({ overview: createHttpOverviewSource(api), notices: createHttpNoticeSource(api) }), [api]);
+  const demo = useDemoSources();
   const demoMode = import.meta.env.DEV && import.meta.env.MODE === 'demo';
   if (demoMode && demo === null) return null;
-  return <OverviewView source={demo ?? http} />;
+  const sources = demo ?? http;
+  return <OverviewView source={sources.overview} notices={sources.notices} />;
 }

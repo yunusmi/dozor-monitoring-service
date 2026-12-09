@@ -102,3 +102,36 @@ Each item: task it came from, where, what. Strike through when done.
 - `tokens/access.ts` archivedEnvIds `.filter(row.archivedAt instanceof Date)` exists for another module's stub and fails open; the query already filters non-null, drop the filter and fix the stub.
 - archivedEnvIds implemented three times (tokens/access.ts, secrets/store.ts, slo/store.ts); `apps/worker/src/janitor` sits beside `apps/worker/src/jobs/janitor`.
 - janitor COMPANIES_SQL returns every company that ever archived an environment (rows are kept after purge), one tenant transaction each per pass; T-238 should size the run interval.
+
+## T-345 (channels API gaps) round 1
+- `oncall/policies.controller.ts:96-99` validates policy channels before lockCompany, so a create racing a channel DELETE can store a target that no longer exists; the worker cancels such deliveries (channel_gone). Fix: lock the company before validating.
+- `apps/api/src/modules/alerting/README.md` route table and Channels section do not list delivery-stats, DELETE and test-all yet.
+- `packages/openapi/src/terraform/index.ts`: dozor_channel still says "no delete yet"; map channels.delete.
+
+## T-343 round 2
+- History is not refreshed by local edits: `useServices.ts:92` useRefreshServices, `DeploysPage.tsx:131` stale() and `checks/CheckFormPage.tsx:346` do not touch the new `service-history` resource, so a deploy or check change appears only after the 60 s staleTime. Add HISTORY_RESOURCE to those refreshes.
+- `services.test.tsx:320` copies the matchesKey predicate instead of calling matchesKey/InvalidationBatcher.
+- `HistoryTab.tsx:116` no test for the profile time zone part of "сегодня".
+- X8: agents that never connected get no banner; the uptime KPI turns accent below the SLO target; 90 days shown as 45 bars per the mockup (implementer's calls).
+
+## T-340 (person-addressed deliveries) round 1
+- `notifier/oncall/plan.ts:117-121`: a notice whose step quiet hours push beyond MAX_WAIT_MS (60 min) is dropped and logged as notifier.step_beyond_max_wait, as for incidents; a night swap request to someone with quiet hours is never delivered (owner question with noticeRule).
+- `notifier/oncall/planner.ts:87`: staleness and swap state are checked only when the parent is planned; a delayed step can be sent after the swap was decided (bounded by MAX_WAIT_MS).
+- Webhook and company push channels get no notice (`notifier.channel_unsupported.<type>`); telegram has a notice branch but is not in NOTICE_SENDERS because telegram is not wired yet.
+- channels.integration.ts:240-246 bounded test: the 3 newest rows are now status_email, so the sum<=3 check can never fail; insert one fresh delivery row and assert sum >= 1 (T-345 round 2).
+
+## T-296 (archived environments, maintenance and deploys)
+- `apps/worker/src/jobs/janitor/params.ts:16` and `jobs/janitor/README.md:27` still say restore uses isRestorable with the app clock; it is now SQL on the database clock. `apps/api/src/modules/services/README.md` does not mention it.
+- `packages/core/src/environments/index.ts:20` isRestorable is used only by tests; mark it as the reference the SQL must match or drop it. `archive.ts:13` re-exports RESTORE_DAYS unused.
+- "Live environments of the company" now queried in deploys/module.ts:39 and maintenance/module.ts:30 as well as the three archivedEnvIds copies (T-177); one shared helper later.
+- `deploys/testing.ts:29` treats an undefined WHERE value as NULL while Sequelize throws; make the stand-in throw.
+- SQL restore boundary pinned only by a text match (services.test.ts:191) plus ±60 s integration cases.
+- Incidents resolved by an archive still use ctx.now for resolved_at.
+
+## T-351 (web R1) round 1
+- `Rotation.tsx:70-74` parent drafts[kind] is not cleared when the saved order replaces the draft (no visible effect).
+- `fake.ts:13-18` the fake serves vacations from both window() and vacations(); core gets each twice in demo mode.
+- The vacations list under "Отпуска из календаря пропускают смену" is the implementer's reading; the mockup shows only that line.
+- GET /schedules/{id}/overrides still not read; the override list is rebuilt from timeline segments.
+- Test pollution: `notifier/push/push.integration.ts` leaves incidents with escalate_at = now()+5 min and an empty policy snapshot; a later `integration/worker.integration.ts` run on the same slot (5+ min later) sees escalation.invalid (seen in T-287 and T-340). Clear escalate_at in the push test teardown.
+- `notifier/core/params.ts:37` NO_SENDER_WAIT_MS comment still says "A delivery"; it applies to notices too. `oncall/payload.cycle.test.ts` source check matches only single-quoted '../core/payload' (T-340 round 2). The full worker integration run on a fresh slot (t340x) failed the T-210 escalation test with escalation.invalid x3 from earlier files' incidents (push.integration pollution above); alone on fresh t340y it passes 6/6.

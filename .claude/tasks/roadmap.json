@@ -10413,17 +10413,25 @@
         "apps/api/src/modules/deploys/module.ts",
         "apps/api/src/modules/services/archive.ts",
         "apps/worker/src/janitor/scopes.ts",
-        "packages/core/src/environments/**"
+        "packages/core/src/environments/**",
+        "apps/api/src/modules/services/environments.controller.ts",
+        "apps/api/src/modules/services/services.test.ts",
+        "apps/api/src/modules/services/services.integration.ts",
+        "apps/api/src/modules/deploys/http.test.ts",
+        "apps/api/src/modules/deploys/deploys.integration.ts",
+        "apps/api/src/modules/deploys/testing.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "archived environments grant nothing in maintenance and deploys",
         "one RESTORE_MS in core",
         "tests",
         "from the T-177 review: archive and restore write and compare archived_at on the database clock (now() in SQL), not ctx.now, so API/DB skew cannot strip scopes early"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "after main merge: check-diff 13 files in owns, core test, api typecheck/lint, api unit 70 files/1060, worker typecheck, janitor 11/11, api integration deploys+services 31/31 on dozor_t296,t296b incl. clock-skew tests; gate GREEN (implementer)"
+      ],
+      "review": "round 1 APPROVED (opus reviewer, 6f9e13ba)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -11767,9 +11775,12 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/config.ts",
         "apps/worker/src/notifier/digest/index.ts",
-        "apps/worker/src/notifier/digest/README.md"
+        "apps/worker/src/notifier/digest/README.md",
+        "apps/worker/src/notifier/digest/payload.ts",
+        "apps/worker/src/notifier/core/consumer.ts",
+        "apps/worker/src/notifier/core/consumer.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "requested swap tells the recipient, accepted tells both, declined/cancelled/expired per core addressee rule",
         "person channels and personal rules as incident deliveries",
@@ -11782,10 +11793,12 @@
         "digest, shift_reminder and slo_burn rows (T-328 payloads) are delivered: digest to the digest route channels, reminder to the person by person channels and personal rules, burn to the critical route (interim BurnPolicy.audience); texts from notifier/digest/render.ts by recipient locale and company zone",
         "the T-328 jobs (DigestJob, reminders, burn) are started in worker.ts per the notifier/digest/README wiring snippet behind a config switch and stopped on shutdown; worker integration test that a due digest is written and delivered once"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "after main merge: check-diff 34 files in owns, worker typecheck/lint, worker unit 85 files/1033, worker integration full run on fresh t340x 163/164 (the 1 failure is the known cross-file escalation.invalid pollution from push.integration, recorded in MINORS) and worker.integration.ts alone on fresh t340y 6/6; gate GREEN (implementer)"
+      ],
+      "review": "round 2 APPROVED (opus reviewer, a7fcea6d); round 1 I1 import cycle and m1/m4 fixed",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T16:54:20.773Z"
     },
@@ -11876,7 +11889,7 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/deploys/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "CONFIGURED",
       "acceptance": [
         "S3/K6 history as a tab of the service screen (deploys a tab, not a link) per the mockup from GET /services/{id}/history with a fake source",
         "A1 overview reads GET /overview",
@@ -11885,10 +11898,12 @@
         "tests",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 X8 agents/secrets queries not gated on unrestrictedScope (403 every 60s for limited members); I2 infinite history query refetches every loaded batch on each check.result",
+      "evidence": [
+        "web full run after main merge: lint, typecheck, 80 files / 2067 tests pass; check-diff 31 files in owns; gate GREEN (implementer, a07003b4)"
+      ],
+      "review": "round 2 APPROVED (opus reviewer, 4a31066d); round 1 I1 X8 gating and I2 history resource fixed",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T16:03:23.319Z"
     },
@@ -11948,7 +11963,7 @@
         "apps/api/src/modules/alerting/channels*.ts",
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "GET counters per channel over 24 h from the outbox and deliveries (bounded query, tenant scope)",
         "DELETE /channels/{id} admin only, audited, refuses or detaches a channel still used by routing or policies per DATA_MODEL",
@@ -11957,10 +11972,12 @@
         "web G3 shows counters, the delete button and the header test button",
         "unit and integration tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "after main merge: contracts test, api typecheck/lint, api unit 70 files/1049, api integration channels+alerting 28/28 on dozor_t345a,b, web lint/typecheck/test 80 files/2082, check-diff 15 files in owns; gate GREEN (implementer)"
+      ],
+      "review": "round 2 APPROVED (opus reviewer, 496c8bb0); round 1 I1 status_email counted fixed",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T16:03:23.539Z"
     },
@@ -11978,7 +11995,8 @@
       "owns": [
         "packages/database/migrations/0003-94-*",
         "packages/database/src/models/ops/recorded.ts",
-        "packages/database/src/client/integration/migrations.integration.ts"
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "packages/database/src/models/ops/storage-p23.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12109,7 +12127,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/environments/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "SSL check rows (or results) carry cert {issuer, valid_to, days_left, san, tls} from the newest stored result, scoped",
         "GET /environments carries summary counts in one bounded query",
@@ -12121,8 +12139,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-09T18:32:07.724Z"
     },
     {
       "id": "T-351",
@@ -12137,7 +12155,7 @@
       "owns": [
         "apps/web/src/features/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reorder layer members per the mockup with the API's errors",
         "vacations listed per the mockup",
@@ -12147,9 +12165,9 @@
         "web lint, typecheck, test green"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 client Q-40 precheck blocks a valid save when the 120-day vacations read failed or is loading, no recovery; minors body.members prefix, overrides beyond window, a11y, viewer test",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T17:13:13.524Z"
     }

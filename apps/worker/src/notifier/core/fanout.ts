@@ -1,5 +1,7 @@
 // The fan-out of an incident message or a round_invalid page: in one transaction of the company (dozor_app) the people and channels
 // are found (audience.ts) and one child row per delivery is written to the outbox. The parent is marked sent by the consumer afterwards.
+// Every other message is refused here (not_a_fanout): the person-addressed messages (swap notices, digests, reminders, burn alerts) go
+// to notifier/oncall through the router of index.ts, the children to their senders.
 // Children carry the parent id and a key unique among its children; a fan-out that runs again (its result was lost) writes only the
 // children that are missing, so a parent never makes two copies of one delivery.
 import { lookupStep, OnCallError, onCallAt, type Recipient, resolveTargets, type Schedule, type Target } from '@dozor/core/oncall';
@@ -11,7 +13,7 @@ import { ADMINS_PAGE_INTERIM_Q103, type AdminsPagePolicy, type NotifierPolicy, t
 import type { DeliveryOutcome, MessageHandler, TakenRow } from './consumer.ts';
 import { loadAdmins, loadChannels, loadIncident, loadPeople, loadRoutes, loadSchedules } from './load.ts';
 import { SCOPE_TIMEOUT_MS } from './params.ts';
-import { type Audience, type DeliveryChannel, type IncidentNotify, kindOf, type RoundInvalid } from './payload.ts';
+import { type Audience, type Delivery, type DeliveryChannel, type IncidentNotify, kindOf, type Notice, type RoundInvalid } from './payload.ts';
 import type { Query, TenantRunner } from './rows.ts';
 
 export interface FanoutOptions {
@@ -91,7 +93,7 @@ export class FanoutHandler implements MessageHandler {
 
   async handle(row: TakenRow): Promise<DeliveryOutcome> {
     const { message } = row;
-    if (message.kind === 'delivery') return { kind: 'failed', reason: 'not_a_fanout' };
+    if (message.kind !== 'incident' && message.kind !== 'round_invalid') return { kind: 'failed', reason: 'not_a_fanout' };
     const outcome = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, async ({ query }) => {
       const plan =
         message.kind === 'incident' ? await this.#incident(query, row, message.payload) : await this.#roundInvalid(query, row, message.payload);
@@ -232,13 +234,22 @@ export function onShiftNow(schedules: Readonly<Record<string, Schedule>>, at: nu
   return out;
 }
 
+/** A child row to write: a delivery of an incident or round_invalid fan-out, or a notice of a person-addressed message (notifier/oncall). */
+export interface PlannedChild {
+  readonly payload: Delivery | Notice;
+  /** null: due at once. */
+  readonly dueAtMs: number | null;
+}
+
+const childKind = (payload: Delivery | Notice): 'notify' | 'webhook' => (payload.source === 'delivery' ? kindOf(payload) : 'notify');
+
 /** Writes the children that do not exist yet (by key). The ids of children are above the parent's (one sequence), hence the range. */
-export async function writeChildren(query: Query, parent: Pick<TakenRow, 'orgId' | 'id'>, plan: Plan): Promise<number> {
+export async function writeChildren(query: Query, parent: Pick<TakenRow, 'orgId' | 'id'>, plan: { readonly deliveries: readonly PlannedChild[] }): Promise<number> {
   if (plan.deliveries.length === 0) return 0;
   // Every insert that references orgs takes FOR KEY SHARE on the row (backend rules).
   await query('SELECT id FROM orgs WHERE id = $1 FOR KEY SHARE', [parent.orgId]);
   const existing = await query(
-    `SELECT payload->>'key' AS key FROM outbox WHERE org_id = $1 AND id > $2 AND payload->>'source' = 'delivery' AND payload->>'parent' = $3`,
+    `SELECT payload->>'key' AS key FROM outbox WHERE org_id = $1 AND id > $2 AND payload->>'source' IN ('delivery', 'notice') AND payload->>'parent' = $3`,
     [parent.orgId, parent.id, parent.id],
   );
   const known = new Set(existing.map((row) => String(row['key'])));
@@ -247,7 +258,7 @@ export async function writeChildren(query: Query, parent: Pick<TakenRow, 'orgId'
     if (known.has(delivery.payload.key)) continue;
     await query('INSERT INTO outbox (org_id, kind, payload, due_at) VALUES ($1, $2, $3::jsonb, $4)', [
       parent.orgId,
-      kindOf(delivery.payload),
+      childKind(delivery.payload),
       JSON.stringify(delivery.payload),
       delivery.dueAtMs === null ? null : new Date(delivery.dueAtMs),
     ]);

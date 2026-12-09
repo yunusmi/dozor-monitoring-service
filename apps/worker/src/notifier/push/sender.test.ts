@@ -3,7 +3,8 @@ import type { Row } from '@dozor/database/client';
 import { describe, expect, it } from 'vitest';
 import type { TakenRow } from '../core/consumer.ts';
 import { fakeQuery, memoryLogger } from '../core/fakes.test-support.ts';
-import type { Delivery } from '../core/payload.ts';
+import { type Delivery, type Notice, oncallSwapPayload } from '../core/payload.ts';
+import { sloBurnPayload } from '../digest/payload.ts';
 import type { ApnsMessage, FcmMessage } from './payload.ts';
 import type { ProviderResult } from './provider.ts';
 import { ACK_TOKEN_TTL_MS, combine, pushTexts, PushSender, type PushTenantRunner } from './sender.ts';
@@ -19,6 +20,7 @@ const IOS_TOKEN = 'ab'.repeat(32);
 const ANDROID_TOKEN = `fcm_${'z'.repeat(150)}`;
 const ACTION_TOKEN = `dz_ack_${'Q'.repeat(49)}`;
 const NOW = Date.UTC(2026, 11, 5, 3, 0);
+const FROM = '0190a5b2-0000-7000-8000-00000000000f';
 
 function delivery(o: Partial<Delivery> & { channel?: string } = {}): Delivery {
   return {
@@ -54,6 +56,8 @@ interface World {
   incident?: Partial<Row> | null;
   template?: string | null;
   locale?: unknown;
+  /** false: the schedule of a notice was deleted. */
+  schedule?: boolean;
 }
 
 function database(world: World = {}) {
@@ -92,7 +96,10 @@ function database(world: World = {}) {
           },
         ];
       }
+      if (sql.includes('SELECT u.id, u.name')) return [{ id: FROM, name: 'Anna' }];
       if (sql.includes('FROM users u')) return [{ locale: world.locale }];
+      if (sql.includes('FROM schedules')) return world.schedule === false ? [] : [{ name: 'Backend' }];
+      if (sql.includes('FROM slos')) return [{ name: 'API availability' }];
       if (sql.startsWith('SELECT timezone FROM orgs')) return [{ timezone: 'Europe/Moscow' }];
       if (sql.startsWith('SELECT body FROM message_templates')) return world.template == null ? [] : [{ body: world.template }];
       if (sql.startsWith('INSERT INTO ack_tokens')) return [{ expires_at: new Date(NOW + Number(values[6])) }];
@@ -333,5 +340,65 @@ describe('pushTexts', () => {
     const texts = pushTexts(facts, '{{nope}}');
     expect(texts.body).toBe('Сервис: api\nОкружение: Prod');
     expect(texts.problems[0]).toBe('notifier.template_unrenderable');
+  });
+});
+
+// ---- notices (T-340): swap notices, shift reminders, SLO burn alerts to a person ----
+
+describe('PushSender notices', () => {
+  const swap = oncallSwapPayload({ event: 'oncall.swap.requested', userId: USER, requestId: INCIDENT, scheduleId: ENV, fromUserId: FROM, toUserId: USER, startsAt: NOW + 3_600_000, endsAt: NOW + 7_200_000 });
+  const burn = sloBurnPayload({ audience: 'admins', sloId: ENV, ruleId: 'x14-1h', windowMs: 3_600_000, factor: 14, rate: 20, bad: 30, total: 100, bucketStart: NOW - 3_540_000, at: NOW });
+  const notice = (about: Notice['about'], over: Partial<Notice> = {}): Notice => ({
+    v: 1,
+    source: 'notice',
+    parent: '40',
+    key: 'k',
+    channel: 'push',
+    about,
+    target: { type: 'contact', userId: USER, contactId: CONTACT },
+    ...over,
+  });
+  const takenNotice = (payload: Notice): TakenRow => ({ ...taken(delivery()), message: { kind: 'notice', payload } });
+
+  it('pushes the notice to every device of the member without an action token, in their language, as an ordinary alert', async () => {
+    const db = database({ locale: 'en' });
+    const p = providers();
+    expect(await new PushSender({ app: db.app, logger: memoryLogger(), apns: p.apns, fcm: p.fcm, issue }).handle(takenNotice(notice(swap)), signal())).toEqual({ kind: 'sent' });
+    expect(db.statements.some((s) => s.sql.startsWith('INSERT INTO ack_tokens'))).toBe(false);
+    expect(p.apnsCalls[0]?.message.payload['aps']).toMatchObject({ alert: { title: 'Shift swap request from Anna' }, 'interruption-level': 'active' });
+    expect(p.apnsCalls[0]?.message.payload).not.toHaveProperty('dozor');
+    expect(p.apnsCalls[0]?.message.priority).toBe(5);
+    expect(p.apnsCalls[0]?.options).toEqual({ expiresAtMs: NOW + 60 * 60_000, collapseId: null });
+    expect(p.fcmCalls[0]?.message).toMatchObject({ priority: 'NORMAL', data: { event: 'oncall.swap.requested', severity: 'warning', alert_title: 'Shift swap request from Anna' } });
+    expect(p.fcmCalls[0]?.message.data).not.toHaveProperty('action_token');
+    expect(String(p.fcmCalls[0]?.message.data['alert_body'])).toContain('Schedule: Backend');
+  });
+
+  it('a critical burn alert is critical without breaking through (nothing to act on): priority 10, still active', async () => {
+    const db = database();
+    const p = providers();
+    await new PushSender({ app: db.app, logger: memoryLogger(), apns: p.apns, fcm: p.fcm, issue }).handle(takenNotice(notice(burn)), signal());
+    expect(p.apnsCalls[0]?.message).toMatchObject({ priority: 10, level: 'active' });
+    expect(p.fcmCalls[0]?.message.data).toMatchObject({ event: 'slo_burn', severity: 'critical' });
+  });
+
+  it('cancels when the contact, the membership, the devices or the schedule are gone; fails a push to a company channel', async () => {
+    const cases: readonly (readonly [World, string])[] = [
+      [{ contact: null }, 'recipient_gone'],
+      [{ member: false }, 'recipient_gone'],
+      [{ devices: [] }, 'no_device'],
+      [{ schedule: false }, 'schedule_gone'],
+    ];
+    for (const [world, reason] of cases) {
+      const db = database(world);
+      const p = providers();
+      expect(await new PushSender({ app: db.app, logger: memoryLogger(), apns: p.apns, fcm: p.fcm, issue }).handle(takenNotice(notice(swap)), signal())).toEqual({ kind: 'cancelled', reason });
+      expect(p.apnsCalls.length + p.fcmCalls.length).toBe(0);
+    }
+    const db = database();
+    const p = providers();
+    const toChannel = notice(swap, { target: { type: 'channel', channelId: ENV } });
+    expect(await new PushSender({ app: db.app, logger: memoryLogger(), apns: p.apns, fcm: p.fcm, issue }).handle(takenNotice(toChannel), signal())).toEqual({ kind: 'failed', reason: 'push.channel_target' });
+    expect(await new PushSender({ app: db.app, logger: memoryLogger(), apns: p.apns, fcm: p.fcm, issue }).handle(takenNotice(notice(swap, { channel: 'email' })), signal())).toEqual({ kind: 'failed', reason: 'not_a_push' });
   });
 });

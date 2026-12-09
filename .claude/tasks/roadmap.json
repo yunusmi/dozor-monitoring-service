@@ -9204,7 +9204,7 @@
       "id": "T-260",
       "phase": 1,
       "priority": "P2",
-      "title": "On-call swap notices, swap expiry and janitor wiring (coverage map package 3; T-262 and T-327 folded in): the notifier delivers oncall_swap outbox rows, a worker sweep expires pending swap requests whose shift has started, the T-058 janitor runs in the worker",
+      "title": "On-call swap notices, swap expiry and janitor wiring (coverage map package 3; T-262 and T-327 folded in): the oncall_swap payload schema and texts (delivery in T-340), a worker sweep expires pending swap requests whose shift has started, the T-058 janitor runs in the worker",
       "agent": "backend",
       "model": "opus",
       "deps": [
@@ -9223,16 +9223,25 @@
         "apps/worker/src/config.ts",
         "apps/worker/src/config.test.ts",
         "apps/worker/README.md",
-        "apps/worker/.env.example"
+        "apps/worker/.env.example",
+        "apps/worker/src/jobs/janitor/**",
+        "apps/worker/src/notifier/core/index.ts",
+        "apps/worker/src/notifier/core/render.ts",
+        "apps/worker/src/notifier/core/render.test.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts",
+        "apps/worker/src/notifier/email/**",
+        "apps/worker/src/notifier/telegram/**",
+        "apps/worker/src/notifier/push/sender.ts",
+        "apps/worker/src/notifier/push/sender.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
-        "requested swap tells the recipient, accepted swap tells both people",
-        "localized ru/en text",
+        "(moved to T-340) requested swap tells the recipient, accepted swap tells both people",
+        "(moved to T-340) localized ru/en text",
         "unknown source still fails closed",
-        "unit + notifier integration test",
+        "(moved to T-340) unit + notifier integration test",
         "(T-262) a pending request past its start becomes expired exactly once",
-        "(T-262) the expiry notification is sent",
+        "(moved to T-340) (T-262) the expiry notification is sent",
         "(T-262) integration test",
         "(T-327) the janitor runs on exactly one worker (or is safe on all, documented)",
         "(T-327) stop() awaited on shutdown within the stop budget",
@@ -11621,7 +11630,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "G1 list per the mockup (columns, filters, status, empty state) from the real API with a fake source too",
         "a saved check opens in the K1 form prefilled and saves with the update endpoint, conflict and validation errors shown",
@@ -11630,9 +11639,9 @@
         "web lint, typecheck, test green"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - B1 edit saves a saved env list as null (widens to every environment); I2 env_scope_denied not shown as forbidden; I3 422 field names carry body. prefix; I4 unknown saved agent dropped on env toggle; I5 hidden fields (postgres ca without ssl) lost; I1 Q-51 limited members need a contract flag (owner question)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T11:13:08.547Z"
     },
@@ -11696,6 +11705,48 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T12:04:10.084Z"
+    },
+    {
+      "id": "T-340",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Swap notice delivery (rest of T-260): readMessage reads oncall_swap, a router in notifier/core/index.ts sends it to a person-addressed planner in notifier/oncall, email/telegram/push sender branches use swapNoticeTexts; fanout.ts:60 refuses every non-incident non-round_invalid message as not_a_fanout",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-260",
+        "T-268"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/payload.test.ts",
+        "apps/worker/src/notifier/core/index.ts",
+        "apps/worker/src/notifier/core/fanout.ts",
+        "apps/worker/src/notifier/core/audience.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts",
+        "apps/worker/src/notifier/oncall/**",
+        "apps/worker/src/notifier/email/**",
+        "apps/worker/src/notifier/telegram/**",
+        "apps/worker/src/notifier/push/sender.ts",
+        "apps/worker/src/notifier/push/sender.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "requested swap tells the recipient, accepted tells both, declined/cancelled/expired per core addressee rule",
+        "person channels and personal rules as incident deliveries",
+        "ru/en by recipient locale",
+        "unknown source still fails closed",
+        "notifier integration test",
+        "the expiry rows of the T-260 sweep are delivered",
+        "from the T-260 review m3 (owner question): no notice for a request whose shift started more than 60 minutes ago or already ended (the row still expires), so a deploy after downtime sends no burst of stale notices (BUSINESS_LOGIC 6)",
+        "from the T-260 review m7: until delivery, oncall_swap rows fail as notifier.message_unreadable at error level"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -20,12 +20,13 @@ import { redisClaims } from './jobs/claims.ts';
 import { AgentResultConsumer } from './jobs/agent-consumer.ts';
 import { prefetchWithin, RunConsumer } from './jobs/consumer.ts';
 import type { Logger } from './logger.ts';
-import type { DeliveryOutcome, MessageHandler } from './notifier/core/consumer.ts';
+import type { DeliveryOutcome, MessageHandler, StatusHandler } from './notifier/core/consumer.ts';
 import { type NotifierPolicy, type RunningNotifier, startNotifier } from './notifier/core/index.ts';
 import { INTERIM_NOTIFIER_POLICY, WEBHOOK_TIMEOUT_MS } from './notifier/core/params.ts';
 import type { DeliveryChannel } from './notifier/core/payload.ts';
 import { EmailSender } from './notifier/email/email.ts';
 import { createPushChannel, logPushStart, type PushChannel, type PushDeps, pushEnabled } from './notifier/push/index.ts';
+import { StatusMailSender } from './notifier/status/mail.ts';
 import { WebhookSender } from './notifier/webhook/webhook.ts';
 import { AgentResultWriter } from './results/agent-writer.ts';
 import { ResultWriter } from './results/writer.ts';
@@ -118,9 +119,15 @@ interface Keep {
   push(channel: PushChannel): void;
 }
 
-/** The senders this instance has. */
-function senders(config: NotifierConfig, deps: WorkerDeps, app: () => AppDatabase<unknown>, keep: Keep): Partial<Record<DeliveryChannel, MessageHandler>> {
+/** The senders this instance has: one per channel, and the mail of status pages (T-271; only with email on and the status links set). */
+function senders(
+  config: NotifierConfig,
+  deps: WorkerDeps,
+  app: () => AppDatabase<unknown>,
+  keep: Keep,
+): { readonly channels: Partial<Record<DeliveryChannel, MessageHandler>>; readonly statusMail: StatusHandler | null } {
   const handlers: Partial<Record<DeliveryChannel, MessageHandler>> = {};
+  let statusMail: StatusHandler | null = null;
   if (config.webhook !== null) {
     handlers.webhook = new WebhookSender({
       app: app(),
@@ -139,6 +146,8 @@ function senders(config: NotifierConfig, deps: WorkerDeps, app: () => AppDatabas
     const mailer = (deps.mailer ?? createMailer)(config.email.mailer);
     keep.mailer(mailer);
     handlers.email = new EmailSender({ app: app(), logger: deps.logger, mailer, messageIdDomain: config.email.messageIdDomain });
+    const links = config.statusLinks ?? null;
+    if (links !== null) statusMail = new StatusMailSender({ app: app(), logger: deps.logger, mailer, links, messageIdDomain: config.email.messageIdDomain });
   }
   const push = createPushChannel(config.push, { app: app(), logger: deps.logger, ...deps.push });
   if (push === null) {
@@ -147,7 +156,7 @@ function senders(config: NotifierConfig, deps: WorkerDeps, app: () => AppDatabas
     keep.push(push);
     handlers.push = push.sender;
   }
-  return handlers;
+  return { channels: handlers, statusMail };
 }
 
 /** Waits for all, then throws the first failure: one stop that fails never leaves the others running. */
@@ -257,7 +266,8 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         broker,
         logger,
         policy: deps.notifierPolicy ?? INTERIM_NOTIFIER_POLICY,
-        senders: handlers,
+        senders: handlers.channels,
+        statusMail: handlers.statusMail,
         relay: true,
         ...(deps.relayTickMs === undefined ? {} : { relayTickMs: deps.relayTickMs }),
       });
@@ -332,10 +342,13 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
           email: config.notifier.email !== null,
           webhook: config.notifier.webhook !== null,
           push: pushEnabled(config.notifier.push),
+          statusEmail: config.notifier.email !== null && (config.notifier.statusLinks ?? null) !== null,
         };
   // Plain http for webhooks is an explicit choice of the deployment (the owner's, open question); it is said once at every start.
   if (config.notifier?.webhook?.schemes.includes('http:') === true) logger.warn('notifier.webhook_plain_http', {});
   if (config.notifier !== null) logPushStart(config.notifier.push, logger);
+  // Without the status links this instance sends no status page mail: said once at every start (those rows wait for another instance).
+  if (config.notifier !== null && config.notifier.email !== null && (config.notifier.statusLinks ?? null) === null) logger.warn('notifier.status_email_off', {});
   logger.info('worker.started', { locations: config.locations, scheduler: config.scheduler, prefetch, notifier: notifierInfo });
   const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, consumer, agentResults, notifier };
   let closing: Promise<void> | null = null;
@@ -366,6 +379,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
           step('worker.agent_sweep_stop_failed', () => started.agentSweep?.stop()),
           step('worker.escalation_stop_failed', () => started.escalation?.stop()),
           step('worker.relay_stop_failed', () => started.notifier?.relay?.stop()),
+          step('worker.status_sweep_stop_failed', () => started.notifier?.sweep?.stop()),
         ]);
         // then the consumers stop at once, so the grace is spent once, not three times; before the runner and the databases (closers) go
         await step('worker.consumers_stop_failed', () =>

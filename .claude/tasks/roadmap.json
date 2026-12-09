@@ -8304,12 +8304,14 @@
         "apps/worker/src/notifier/core/consumer.test.ts",
         "apps/worker/src/notifier/core/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "each item done and tested",
         "the deadline test runs in under 2 s"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus); worker lint/typecheck clean, unit 1133 (agent); orchestrator after merging main: worker notifier unit 416/416; check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -12320,7 +12322,7 @@
         "apps/worker/src/notifier/core/topology.ts",
         "apps/worker/src/integration/notifier-wiring.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the notifier topology is declared before connected becomes true (topology hook in Broker#connectOnce or assertTopology)",
         "the realtime relay checked for the same race",

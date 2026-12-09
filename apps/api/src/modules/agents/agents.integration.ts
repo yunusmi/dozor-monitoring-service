@@ -4,6 +4,7 @@
 import 'reflect-metadata';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { CreatedAgent } from '@dozor/contracts/agents';
 import { parseKeyring } from '@dozor/crypto/keyring';
@@ -14,6 +15,7 @@ import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../a
 import { createLogger } from '../../app/logger.ts';
 import { AGENT_COMMANDS, type AgentCommands } from './commands.ts';
 import { markOffline } from './incidents.ts';
+import { DATABASE_PACKAGE, url } from '../../../test/slots.ts';
 import { defineAgentsModule } from './module.ts';
 import { INTERIM_AGENT_PARAMS } from './params.ts';
 import { roundOf } from './results.ts';
@@ -65,6 +67,12 @@ let viewer: Person;
 let a: Company;
 let b: Company;
 let secondEnv: string;
+
+interface PgClient {
+  connect(): Promise<void>;
+  query(sql: string): Promise<{ rows: { n: number }[] }>;
+  end(): Promise<void>;
+}
 const engine = new RecordingEngine();
 
 async function call(path: string, options: { method?: string; user?: string; org?: string; body?: unknown } = {}) {
@@ -439,37 +447,45 @@ describe('agent unavailable', () => {
     const holding = new Promise<void>((resolve) => {
       held = resolve;
     });
-    // The archive as the environments module does it: the company row first, then the environment; committed only when released.
-    const side = db.tenant(a.orgId, async ({ query }) => {
-      await query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [a.orgId]);
-      await query('UPDATE environments SET archived_at = now() WHERE org_id = $1 AND id = $2', [a.orgId, secondEnv]);
-      held();
-      await released;
-    });
-    await holding;
-    const refused: unknown[] = [];
-    const judged = db.tenant(a.orgId, ({ query }) => markOffline(query, a.orgId, created.agent.id, INTERIM_AGENT_PARAMS, { info: (event, fields) => refused.push([event, fields?.['envId']]) }));
+    // pg_stat_activity is not a statement of a scope (the guard refuses it): a plain client of the app role on the slot database.
+    const { Client } = createRequire(join(DATABASE_PACKAGE, 'package.json'))('pg') as { Client: new (options: { connectionString: string }) => PgClient };
+    const watcher = new Client({ connectionString: url('dozor_app') });
+    await watcher.connect();
     try {
-      // The judgement read both environments as live and now waits for the company row (its first opening).
-      const until = Date.now() + 15_000;
-      for (;;) {
-        const [row] = await db.tenant(a.orgId, ({ query }) =>
-          query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database() AND query LIKE '%FROM orgs WHERE id = $1 FOR NO KEY UPDATE%'"),
-        );
-        if (Number(row?.['n']) > 0) break;
-        if (Date.now() > until) throw new Error('the judgement never waited for the company row');
-        await new Promise((resolve) => setTimeout(resolve, 25));
+      // The archive as the environments module does it: the company row first, then the environment; committed only when released.
+      const side = db.tenant(a.orgId, async ({ query }) => {
+        await query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [a.orgId]);
+        await query('UPDATE environments SET archived_at = now() WHERE org_id = $1 AND id = $2', [a.orgId, secondEnv]);
+        held();
+        await released;
+      });
+      await holding;
+      const refused: unknown[] = [];
+      const judged = db.tenant(a.orgId, ({ query }) =>
+        markOffline(query, a.orgId, created.agent.id, INTERIM_AGENT_PARAMS, { info: (event, fields) => refused.push([event, fields?.['envId']]) }),
+      );
+      try {
+        // The judgement read both environments as live and now waits for the company row (its first opening).
+        const until = Date.now() + 15_000;
+        for (;;) {
+          const { rows } = await watcher.query(
+            "SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND application_name = 'dozor-api-it' AND datname = current_database()",
+          );
+          if ((rows[0]?.n ?? 0) > 0) break;
+          if (Date.now() > until) throw new Error('the judgement never waited for the company row');
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      } finally {
+        release();
+        await side;
       }
-    } finally {
-      release();
-      await side;
-    }
-    try {
       expect(await judged).toMatchObject({ opened: 1, skipped: false });
       expect(refused).toEqual([['incident.open_refused', secondEnv]]);
       const rows = await db.tenant(a.orgId, ({ query }) => query('SELECT env_id FROM incidents WHERE agent_id = $1', [created.agent.id]));
       expect(rows).toEqual([{ env_id: a.envId }]);
     } finally {
+      await watcher.end();
+      // secondEnv is shared by the other tests of the file.
       await db.tenant(a.orgId, ({ query }) => query('UPDATE environments SET archived_at = NULL WHERE org_id = $1 AND id = $2', [a.orgId, secondEnv]));
     }
   });

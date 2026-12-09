@@ -11954,7 +11954,7 @@
         "apps/api/src/modules/alerting/channels*.ts",
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "GET counters per channel over 24 h from the outbox and deliveries (bounded query, tenant scope)",
         "DELETE /channels/{id} admin only, audited, refuses or detaches a channel still used by routing or policies per DATA_MODEL",
@@ -11964,7 +11964,7 @@
         "unit and integration tests"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 delivery totals count status_email subscriber mails (no kind filter); minors test-all 4x concurrency comment, CTE materializes whole payloads, policy-create vs channel-delete race (worker cancels channel_gone), interim params to DECISIONS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

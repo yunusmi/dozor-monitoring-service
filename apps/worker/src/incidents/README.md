@@ -15,6 +15,8 @@ Results -> rounds -> incidents, in the transaction of the result writer (`../res
 | `sweep.ts` | rounds past their deadline (silent location) are decided by a sweep: dozor_system finds them, dozor_app settles them |
 | `conflict.ts` | what a conflict is; the whole transaction is retried (at most 5 times, jittered pause) |
 | `params.ts` | INTERIM values of the open questions (Q-04, Q-16, Q-27, Q-29, Q-31, Q-41, Q-55) in one place |
+| `alert-rules.ts` | the company's alert rules (T-339): stored documents read field by field, defaults + environment override, what the engine takes |
+| `rules-cache.ts` | the rules per (company, environment): row-version check every settle, bounded LRU, TTL |
 
 ## Locks and conflicts
 
@@ -41,6 +43,31 @@ deadline passed, so the sweep stops finding it. A round core cannot decide (`inv
 round is marked `check_rounds.invalid` in the statement that stores its verdict, and the company admins are paged (outbox row, source
 `round_invalid`, T-220) once per run: only when the previous decided round of the check and environment is not marked. A valid round
 keeps the default mark and re-arms the page. In an archived environment or for a check outside its service (nobody can act there) no page goes and the round is not marked, so the check stays armed and the first invalid round after a restore pages; a duplicate or stale round is never decided again and pages nothing.
+
+## Alert rules (T-339)
+
+Every settle (a stored result, a round sweep) reads, in its own transaction, the rules of the check's environment: `alert_rules.defaults`
+of the company with `alert_rule_overrides.rules` of the environment on top, field by field; a field the company never set is the
+INTERIM value (`INTERIM_ALERT_RULES`, the same as the API's `INTERIM_RULES`: 2 of 3, two locations, 15 / 5 min, 7 days, no age limit,
+the DATA_MODEL thresholds). The thresholds of the defaults replace the interim list; the override's metrics go on top.
+
+- **In effect:** flap_n / flap_m (the window and the history read), min_locations (the quorum), cooldown_warning_min /
+  cooldown_critical_min (the repeats). A cooldown of 0 min ("no cooldown") is `params.rules.zeroCooldownMs` (1 ms: a repeat may go
+  with every failing round), because core needs a positive cooldown.
+- **The check's own columns** (`checks.flap_n/flap_m/min_locations`, DATA_MODEL defaults 2 / 3 / 2) against the rules is an OPEN question
+  (`params.rules.checkColumns`): `rules`, `check`, or INTERIM `check_when_changed` (a column changed from its default wins; the flap
+  pair is one unit, so it always comes from one validated source; min_locations on its own, so a one-location check keeps its 1).
+- **Open questions stay parameters:** the rules change nothing of `round`, `quorum` (other than min_locations), `flapWindow`, `lift`,
+  `suppressWhen` (Q-04, Q-16, Q-27, Q-29, Q-31, Q-41, Q-55).
+- **Fail closed:** a stored document that is not an object, a known field of the wrong type or out of the contract's range, or an
+  effective flap_n above flap_m gives the INTERIM rules for the whole environment (never a mix), logged at error level as
+  `incident.alert_rules_unusable` with org, env, part (`defaults`/`override`/`effective`) and the top-level field name only. Unknown
+  fields are ignored.
+- **Fresh and bounded:** the read sends the row versions (`xmin`) the cache knows; a document travels and is parsed only when its row
+  changed, so a committed change applies from the next round settled after it, in every process. At most 10 000 (company,
+  environment) entries (LRU); an entry is reloaded 30 s after it was loaded whatever the versions say (`RulesCacheOptions`).
+- **Not read yet (outside this directory):** orphan_close_days and max_open_days (the janitor, jobs/janitor, still uses its own 7 days
+  and has no age limit) and the thresholds (the result evaluation; Q-25 open). `resolveRules` gives them for that follow-up.
 
 ## Outbox payload (`kind = 'notify'`)
 

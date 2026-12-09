@@ -7,13 +7,11 @@
 // The retry state lives only in Postgres. A publish that fails, a broker that loses the message or a consumer that dies leaves the row
 // claimed: when the claim runs out the row is due again and published again. While the broker is down nothing is claimed.
 //
-// Rows of kind `realtime` (T-287) are not polled here (rows.ts POLL_SQL). In the worker they have a RealtimeRelay of their own per
-// instance (worker.ts, on the broker's isolated realtime channel) and startNotifier passes `realtime: false`. Built directly (tests,
-// tools) the relay runs a RealtimeRelay beside it on the broker it is given, started and stopped with this one.
+// Rows of kind `realtime` (T-287) are not polled here (rows.ts POLL_SQL): the realtime relay (realtime/relay.ts) claims them, one per
+// worker instance, started by worker.ts whatever WORKER_NOTIFIER says and publishing on the broker's isolated realtime channel.
 import { decideSend } from '@dozor/core/notify';
 import { type Broker, reason } from '../../amqp/broker.ts';
 import type { Logger } from '../../logger.ts';
-import { RealtimeRelay, type RealtimeRelayOptions } from '../realtime/relay.ts';
 import { CLAIM_LEASE_MS, CLOCK_SKEW_MS, policyOf, RELAY_BATCH, RELAY_TICK_MS, SCOPE_TIMEOUT_MS } from './params.ts';
 import { coreMessage, databaseNow, lease, POLL_SQL, readOutboxRow, setStatus, storeNextRetry, type SystemRunner } from './rows.ts';
 import { type Claim, DELIVER_QUEUE, encodeClaim } from './topology.ts';
@@ -25,8 +23,6 @@ export interface RelayOptions {
   readonly tickMs?: number;
   readonly batch?: number;
   readonly claimLeaseMs?: number;
-  /** The realtime relay beside this one (default: on, with its own defaults); false: none (the worker runs its own, worker.ts). */
-  readonly realtime?: false | Partial<Pick<RealtimeRelayOptions, 'tickMs' | 'batch' | 'roundsPerTick' | 'maxAgeMs'>>;
 }
 
 export interface RelayReport {
@@ -43,26 +39,21 @@ export class OutboxRelay {
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<unknown> | null = null;
   #stopped = true;
-  /** The realtime relay of this process (null: `realtime: false`). */
-  readonly realtime: RealtimeRelay | null;
 
   constructor(options: RelayOptions) {
     this.#o = options;
-    const realtime = options.realtime ?? {};
-    this.realtime = realtime === false ? null : new RealtimeRelay({ system: options.system, broker: options.broker, logger: options.logger, ...realtime });
   }
 
   start(): void {
     this.#stopped = false;
     this.#schedule(0);
-    this.realtime?.start();
   }
 
   async stop(): Promise<void> {
     this.#stopped = true;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
-    await Promise.all([this.#running, this.realtime?.stop()]);
+    await this.#running;
   }
 
   /** One pass. Throws when the database fails (the loop logs it and tries again on the next tick). */

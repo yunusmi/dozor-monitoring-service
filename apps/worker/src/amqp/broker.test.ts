@@ -4,10 +4,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { silentLogger } from '../logger.ts';
 import { Broker, type BrokerOptions, BrokerUnavailableError, CONNECT_TIMEOUT_MS, withHeartbeat } from './broker.ts';
 
-/** A confirm channel that accepts the topology and confirms (or refuses) every publish. */
+type Confirm = (error: Error | null) => void;
+
+/**
+ * A confirm channel that accepts the topology and confirms (or nacks) every publish, unless `refuse` is set: then, like RabbitMQ with
+ * ACCESS_REFUSED, the broker closes the channel instead of confirming. As amqplib does, a close fails every unconfirmed callback.
+ */
 function fakeChannel(model: FakeModel) {
   const channel = Object.assign(new EventEmitter(), {
     closed: false,
+    refuse: false,
+    unconfirmed: [] as Confirm[],
     assertExchange: () => Promise.resolve({}),
     assertQueue: () => Promise.resolve({}),
     bindQueue: () => Promise.resolve({}),
@@ -16,21 +23,33 @@ function fakeChannel(model: FakeModel) {
       routingKey: string,
       _body: Buffer,
       _options: object,
-      callback: (error: Error | null) => void,
+      callback: Confirm,
     ) => {
       model.published.push(routingKey);
-      queueMicrotask(() => callback(model.nack ? new Error('nack') : null));
+      channel.unconfirmed.push(callback);
+      queueMicrotask(() => {
+        if (channel.refuse) {
+          channel.shut(Object.assign(new Error('ACCESS_REFUSED'), { code: 403 }));
+          return;
+        }
+        const index = channel.unconfirmed.indexOf(callback);
+        if (index < 0) return;
+        channel.unconfirmed.splice(index, 1);
+        callback(model.nack ? new Error('nack') : null);
+      });
       return true;
     },
     close: vi.fn(() => {
       channel.shut();
       return Promise.resolve();
     }),
-    /** Closed (by the broker, or by close()): emits close once. */
+    /** Closed (by the broker, or by close()): emits close once, failing every unconfirmed callback (amqplib channel.js). */
     shut(error?: Error): void {
       if (channel.closed) return;
       channel.closed = true;
       if (error !== undefined) channel.emit('error', error);
+      const lost = channel.unconfirmed.splice(0);
+      for (const callback of lost) callback(new Error('channel closed'));
       channel.emit('close');
     },
   });
@@ -271,6 +290,26 @@ describe('Broker confirms', () => {
 describe('Broker isolated channels (T-287)', () => {
   const realtime = { exchange: 'dozor.realtime', routingKey: 'event.org', body: Buffer.from('{}'), options: {} };
 
+  /** A broker whose isolated backoff is exact (random 1: the delay is the ceiling 100, 200, 400 ... ms). */
+  function exact(isolated: BrokerOptions['isolated']) {
+    const models: FakeModel[] = [];
+    const connect = vi.fn(() => {
+      const model = new FakeModel();
+      models.push(model);
+      return Promise.resolve(model as unknown as ChannelModel);
+    });
+    const broker = new Broker({
+      url: 'amqp://127.0.0.1',
+      logger: silentLogger,
+      connectionName: 'test',
+      backoff: { initialMs: 100, maxMs: 10_000, factor: 2 },
+      random: () => 1,
+      connect,
+      ...(isolated === undefined ? {} : { isolated }),
+    });
+    return { broker, connect, models };
+  }
+
   it('opens each isolated channel on connect with its setup, apart from the publisher', async () => {
     const declared = vi.fn(() => Promise.resolve());
     const { broker, models } = setup(0, { realtime: declared });
@@ -291,30 +330,22 @@ describe('Broker isolated channels (T-287)', () => {
 
   it('a refused publish closes only the isolated channel: connection, publisher and consumers stay up; it comes back alone after a backoff', async () => {
     const declared = vi.fn(() => Promise.resolve());
-    const { broker, connect, models } = setup(0, { realtime: declared });
+    const { broker, connect, models } = exact({ realtime: declared });
     const consumers = vi.fn(() => Promise.resolve());
     broker.onConnect(consumers);
     await broker.start();
     const model = models[0]!;
-    const refused = model.channels[1]!;
-    // The broker answers the publish with a channel close (403 ACCESS_REFUSED) and never confirms it.
-    refused.publish = (_e: string, routingKey: string) => {
-      model.published.push(routingKey);
-      queueMicrotask(() => refused.shut(Object.assign(new Error('ACCESS_REFUSED'), { code: 403 })));
-      return true;
-    };
+    model.channels[1]!.refuse = true;
     vi.useFakeTimers();
     try {
-      const failed = expect(broker.publishOn('realtime', [realtime])).rejects.toThrow(BrokerUnavailableError);
-      await vi.advanceTimersByTimeAsync(0);
-      await failed;
+      // fails at once, through the unconfirmed callback amqplib fails on close (not at the 5 s confirm timeout)
+      await expect(broker.publishOn('realtime', [realtime])).rejects.toThrow('the broker did not confirm a message');
       expect(broker.connectedOn('realtime')).toBe(false);
       await expect(broker.publishOn('realtime', [realtime])).rejects.toThrow('the channel is not open');
       expect(broker.connected).toBe(true);
       expect(model.close).not.toHaveBeenCalled();
       await broker.publish([message]);
-      // Reopened after the backoff (1..4 ms here), on the same connection, with its setup; the consumers were not set up again.
-      await vi.advanceTimersByTimeAsync(10);
+      await vi.advanceTimersByTimeAsync(100);
     } finally {
       vi.useRealTimers();
     }
@@ -324,6 +355,36 @@ describe('Broker isolated channels (T-287)', () => {
     expect(consumers).toHaveBeenCalledTimes(1);
     expect(connect).toHaveBeenCalledTimes(1);
     await broker.publishOn('realtime', [realtime]);
+    await broker.close();
+  });
+
+  it('the backoff grows while the broker keeps refusing and starts over after a confirmed publish', async () => {
+    const { broker, models } = exact({ realtime: () => Promise.resolve() });
+    await broker.start();
+    const model = models[0]!;
+    const current = () => model.channels[model.channels.length - 1]!;
+    /** Refuses one publish on the open channel, then measures when the channel is back: `ms` later, not a millisecond sooner. */
+    const refusedThenBackAfter = async (ms: number): Promise<void> => {
+      current().refuse = true;
+      await expect(broker.publishOn('realtime', [realtime])).rejects.toThrow(BrokerUnavailableError);
+      const before = model.channels.length;
+      await vi.advanceTimersByTimeAsync(ms - 1);
+      expect(model.channels).toHaveLength(before);
+      expect(broker.connectedOn('realtime')).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(model.channels).toHaveLength(before + 1);
+      expect(broker.connectedOn('realtime')).toBe(true);
+    };
+    vi.useFakeTimers();
+    try {
+      await refusedThenBackAfter(100);
+      await refusedThenBackAfter(200);
+      await refusedThenBackAfter(400);
+      await broker.publishOn('realtime', [realtime]);
+      await refusedThenBackAfter(100);
+    } finally {
+      vi.useRealTimers();
+    }
     await broker.close();
   });
 
@@ -342,7 +403,7 @@ describe('Broker isolated channels (T-287)', () => {
     await broker.close();
   });
 
-  it('goes down with a lost connection and comes back with the next one; no retry timer survives close', async () => {
+  it('goes down with a lost connection and comes back with the next one', async () => {
     const declared = vi.fn(() => Promise.resolve());
     const { broker, models } = setup(0, { realtime: declared });
     await broker.start();
@@ -352,9 +413,75 @@ describe('Broker isolated channels (T-287)', () => {
     await vi.waitFor(() => expect(broker.connectedOn('realtime')).toBe(true));
     expect(models).toHaveLength(2);
     expect(declared).toHaveBeenCalledTimes(2);
-    models[1]!.channels[1]!.shut(new Error('ACCESS_REFUSED'));
     await broker.close();
+  });
+
+  it('an open stuck on a lost connection never blocks the open on the next one', async () => {
+    let calls = 0;
+    const stuck: { release?: () => void } = {};
+    // 1st: refused at connect; 2nd (the retry on the first connection): hangs; 3rd (the next connection): fine
+    const declared = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) return Promise.reject(new Error('ACCESS_REFUSED'));
+      if (calls === 2) return new Promise<void>((resolve) => (stuck.release = resolve));
+      return Promise.resolve();
+    });
+    const { broker, models } = exact({ realtime: declared });
+    // fake from the start: the retry of the refused setup is armed during the connect
+    vi.useFakeTimers();
+    try {
+      await broker.start();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(declared).toHaveBeenCalledTimes(2);
+      models[0]!.lose();
+      // the reconnect (100 ms) opens the channel on the new connection although the old open is still pending
+      await vi.advanceTimersByTimeAsync(100);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(models).toHaveLength(2);
+    expect(declared).toHaveBeenCalledTimes(3);
+    expect(broker.connectedOn('realtime')).toBe(true);
+    const open = models[1]!.channels[1]!;
+    // the stuck open finishes late: it never replaces the channel of the current connection
+    stuck.release?.();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await broker.publishOn('realtime', [realtime]);
+    expect(models[1]!.channels[1]).toBe(open);
+    await broker.close();
+  });
+
+  it('no retry timer survives close()', async () => {
+    const { broker, models } = exact({ realtime: () => Promise.resolve() });
+    await broker.start();
+    vi.useFakeTimers();
+    try {
+      models[0]!.channels[1]!.shut(new Error('ACCESS_REFUSED'));
+      expect(vi.getTimerCount()).toBe(1);
+      await broker.close();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(models[0]!.createConfirmChannel).toHaveBeenCalledTimes(2);
+  });
+
+  it('close() while an open awaits its setup: the channel is closed, never kept, no retry is left', async () => {
+    const pending: { finish?: () => void } = {};
+    const declared = vi.fn(() => new Promise<void>((resolve) => (pending.finish = resolve)));
+    const { broker, models } = exact({ realtime: declared });
+    const started = broker.start();
+    started.catch(() => undefined);
+    await vi.waitFor(() => expect(declared).toHaveBeenCalledTimes(1));
+    const closing = broker.close();
+    pending.finish?.();
+    await closing;
+    await expect(started).rejects.toThrow(BrokerUnavailableError);
+    const isolated = models[0]!.channels[1]!;
+    expect(isolated.close).toHaveBeenCalled();
+    expect(broker.connectedOn('realtime')).toBe(false);
+    expect(models[0]!.close).toHaveBeenCalled();
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(models[1]!.createConfirmChannel).toHaveBeenCalledTimes(2);
+    expect(models[0]!.createConfirmChannel).toHaveBeenCalledTimes(2);
   });
 });

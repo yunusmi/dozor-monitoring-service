@@ -1,9 +1,10 @@
 // The realtime relay as startWorker wires it (T-287): every instance runs exactly one, whatever WORKER_NOTIFIER says. With the notifier
 // off the realtime rows of the instance are still drained to `dozor.realtime`; with it on, the notify relay runs no second one
-// (startNotifier passes `realtime: false` to its OutboxRelay). Needs the slot database migrated with T-310 and the slot vhost.
+// (the OutboxRelay of startNotifier polls notify rows only). Needs the slot database migrated with T-310 and the slot vhost.
 import type { ConsumeMessage } from 'amqplib';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { REALTIME_EXCHANGE } from '../../amqp/topology.ts';
+import { Broker, type OutgoingMessage } from '../../amqp/broker.ts';
+import { REALTIME_CHANNEL, REALTIME_EXCHANGE } from '../../amqp/topology.ts';
 import { loadConfig } from '../../config.ts';
 import { AMQP_URL, type App, appDatabase, createCompany, DATABASE, REDIS_URL, type System, systemDatabase, withAmqp } from '../../integration/support.ts';
 import { memoryLogger } from '../core/fakes.test-support.ts';
@@ -33,6 +34,18 @@ const env = (over: Record<string, string>) => ({
   WORKER_SCHEDULER: 'off',
   ...over,
 });
+
+/** Spies on both publish paths of the broker (calling through): which channel carried the realtime messages. */
+function publishSpies() {
+  const isolated = vi.spyOn(Broker.prototype, 'publishOn');
+  const main = vi.spyOn(Broker.prototype, 'publish');
+  const realtimeOn = (calls: readonly (readonly unknown[])[], messagesAt: number): number =>
+    calls.flatMap((call) => call[messagesAt] as readonly OutgoingMessage[]).filter((m) => m.exchange === REALTIME_EXCHANGE).length;
+  return {
+    isolated: () => realtimeOn(isolated.mock.calls.filter((call) => call[0] === REALTIME_CHANNEL), 1),
+    main: () => realtimeOn(main.mock.calls, 0),
+  };
+}
 
 const AGENT = '01890000-0000-7000-8000-0000000000cd';
 
@@ -66,6 +79,7 @@ describe('realtime relay wiring (T-287)', () => {
   it('an instance with WORKER_NOTIFIER=off still drains its realtime rows, on the isolated realtime channel', async () => {
     const started = vi.spyOn(RealtimeRelay.prototype, 'start');
     const stopped = vi.spyOn(RealtimeRelay.prototype, 'stop');
+    const published = publishSpies();
     const worker = await startWorker(loadConfig(env({ WORKER_NOTIFIER: 'off' })), { logger: memoryLogger(), runner: null, realtimeTickMs: 50 });
     try {
       expect(worker.notifier).toBeNull();
@@ -75,6 +89,9 @@ describe('realtime relay wiring (T-287)', () => {
       expect(received).toHaveLength(1);
       expect(received[0]?.fields.routingKey).toBe(`event.${orgId}`);
       expect(started).toHaveBeenCalledTimes(1);
+      // through the isolated realtime channel, never the main publisher
+      expect(published.isolated()).toBe(1);
+      expect(published.main()).toBe(0);
     } finally {
       await worker.close(0);
     }
@@ -83,6 +100,7 @@ describe('realtime relay wiring (T-287)', () => {
 
   it('with WORKER_NOTIFIER=on there is one realtime relay, not a second one beside the notify relay', async () => {
     const started = vi.spyOn(RealtimeRelay.prototype, 'start');
+    const published = publishSpies();
     const worker = await startWorker(loadConfig(env({ WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' })), {
       logger: memoryLogger(),
       runner: null,
@@ -91,10 +109,12 @@ describe('realtime relay wiring (T-287)', () => {
     });
     try {
       expect(worker.notifier?.relay).not.toBeNull();
-      expect(worker.notifier?.relay?.realtime).toBeNull();
       expect(started).toHaveBeenCalledTimes(1);
       const { received } = await drained();
       expect(received).toHaveLength(1);
+      // published once, on the isolated channel: the notify relay publishes no realtime row on the main channel
+      expect(published.isolated()).toBe(1);
+      expect(published.main()).toBe(0);
     } finally {
       await worker.close(0);
     }

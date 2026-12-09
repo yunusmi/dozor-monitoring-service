@@ -4,10 +4,11 @@
 // write never reaches it. Needs the slot database migrated with T-310 (outbox kind `realtime`) and the slot vhost.
 import type { ConsumeMessage } from 'amqplib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { REALTIME_EXCHANGE } from '../../amqp/topology.ts';
-import { type App, appDatabase, broker, createCompany, type System, systemDatabase, withAmqp } from '../../integration/support.ts';
+import { Broker } from '../../amqp/broker.ts';
+import { assertRealtimeTopology, REALTIME_CHANNEL, REALTIME_EXCHANGE } from '../../amqp/topology.ts';
+import { AMQP_URL, type App, appDatabase, createCompany, type System, systemDatabase, withAmqp } from '../../integration/support.ts';
 import { silentLogger } from '../../logger.ts';
-import { RealtimeRelay } from './relay.ts';
+import { RealtimeRelay, realtimePublisher } from './relay.ts';
 import { writeRealtime } from './write.ts';
 
 let app: App;
@@ -32,7 +33,8 @@ describe('realtime relay at the broker', () => {
     const committed = { type: 'agent.status', org_id: c.orgId, env_id: null, at, data: { agent_id: AGENT, status: 'offline' } } as const;
     const rolledBack = { ...committed, data: { agent_id: AGENT, status: 'online' } } as const;
 
-    const b = broker('worker-it-realtime');
+    // as worker.ts builds it: the realtime exchange declared and published on the isolated realtime channel
+    const b = new Broker({ url: AMQP_URL, logger: silentLogger, connectionName: 'worker-it-realtime', backoff: { initialMs: 50, maxMs: 500, factor: 2 }, isolated: { [REALTIME_CHANNEL]: assertRealtimeTopology } });
     await b.start();
     try {
       await withAmqp(async (model) => {
@@ -54,7 +56,8 @@ describe('realtime relay at the broker', () => {
           })
           .catch(() => undefined);
 
-        const relay = new RealtimeRelay({ system, broker: b, logger: silentLogger });
+        expect(b.connectedOn(REALTIME_CHANNEL)).toBe(true);
+        const relay = new RealtimeRelay({ system, broker: realtimePublisher(b), logger: silentLogger });
         const report = await relay.tick();
         expect(report).toMatchObject({ published: 1, invalid: 0, publishFailed: false });
         const deadline = Date.now() + 5_000;

@@ -63,8 +63,9 @@ incident's environment, `data: {incident_id, number, status, severity}` as store
 
 **One per worker instance, whatever `WORKER_NOTIFIER` says.** Every instance writes realtime rows (results, offline judgements), so
 every instance drains them: worker.ts starts one `RealtimeRelay` after the broker connects and stops it with the other producers
-(`RunningWorker.realtime`). startNotifier passes `realtime: false` to its `OutboxRelay`, so the notify relay runs no second one
-(built directly, as in tests, an `OutboxRelay` runs one beside it on the broker it is given). Its own timer (500 ms), its own claim
+(`RunningWorker.realtime`). The notify relay (`OutboxRelay`) never touches realtime rows (it neither polls nor publishes them), so
+there is exactly one realtime relay per instance. Tests that need the rows drained start a `RealtimeRelay` themselves, through
+`realtimePublisher` of a broker with the isolated channel (as relay.integration.ts does). Its own timer (500 ms), its own claim
 and its own transactions; the relays of several instances share the rows (SKIP LOCKED). In the worker it publishes on the broker's
 **isolated realtime channel** (`realtimePublisher`, below), never on the channel of the runs and pages.
 
@@ -127,7 +128,8 @@ the same declaration as the API, so either may start first), both on the isolate
   **Blast radius of a missing permission: the panel's events only.** The broker opens a confirm channel of its own for realtime
   (amqp/broker.ts `isolated`, `REALTIME_CHANNEL`; same publisher confirms and 5 s timeout as the main channel), declares the
   exchange on it and publishes only realtime there. RabbitMQ answers a refused declaration or publish (ACCESS_REFUSED, 403) with a
-  close of that channel, not of the connection: the realtime publish fails at once, the channel is reopened alone with the reconnect
+  close of that channel, not of the connection: the realtime publish fails at once (amqplib fails the unconfirmed callbacks on close),
+  the channel is reopened alone with the reconnect
   backoff (250 ms .. 30 s, growing while the refusals go on, reset by a confirmed publish), and the connection, the main publisher
   (scheduler, deferrals, notify relay) and every consumer stay up. Meanwhile the realtime relay sends nothing and only deletes the
   rows older than 60 s. Logs: `amqp.isolated_channel_error {channel, reason}`, `amqp.isolated_channel_closed`,

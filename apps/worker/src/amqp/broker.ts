@@ -50,10 +50,12 @@ interface IsolatedChannel {
   readonly name: string;
   readonly setup: ChannelSetup;
   channel: ConfirmChannel | null;
-  opening: boolean;
+  /** The connection an open is in progress on (null: none). Per connection: an open stuck on a lost one never blocks the next. */
+  openingOn: ChannelModel | null;
   /** Reopenings since the last confirmed publish: the backoff grows while the broker keeps refusing. */
   attempt: number;
-  timer: NodeJS.Timeout | null;
+  /** The pending retry and the connection it is for: one of an older connection never blocks a retry on the current one. */
+  timer: { readonly handle: NodeJS.Timeout; readonly model: ChannelModel } | null;
 }
 
 /**
@@ -99,7 +101,7 @@ export class Broker {
   constructor(options: BrokerOptions) {
     this.#options = options;
     for (const [name, setup] of Object.entries(options.isolated ?? {})) {
-      this.#isolated.set(name, { name, setup, channel: null, opening: false, attempt: 0, timer: null });
+      this.#isolated.set(name, { name, setup, channel: null, openingOn: null, attempt: 0, timer: null });
     }
   }
 
@@ -159,22 +161,18 @@ export class Broker {
         }),
       );
     }
+    // A channel the broker closes (a refused publish) fails at once: amqplib calls every unconfirmed callback with an error on close.
     let timer: NodeJS.Timeout | undefined;
-    let onClose: (() => void) | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(
         () => reject(new BrokerUnavailableError('the broker did not confirm in time')),
         this.#options.confirmTimeoutMs ?? DEFAULT_CONFIRM_TIMEOUT_MS,
       );
-      // A channel the broker closes (a refused publish) never confirms: fail at once instead of at the timeout.
-      onClose = () => reject(new BrokerUnavailableError('the channel closed before the confirms'));
-      channel.once('close', onClose);
     });
     try {
       await Promise.race([Promise.all(confirms), timeout]);
     } finally {
       clearTimeout(timer);
-      if (onClose !== undefined) channel.removeListener('close', onClose);
     }
   }
 
@@ -184,7 +182,7 @@ export class Broker {
     this.#timer = null;
     this.#firstConnect?.reject(new BrokerUnavailableError('closed before connecting'));
     this.#firstConnect = null;
-    this.#dropIsolated();
+    this.#dropIsolated(null);
     if (this.#connecting !== null) {
       // A connect still pending after the bound finishes on its own: it sees `#closed` and closes its connection.
       let timer: NodeJS.Timeout | undefined;
@@ -243,7 +241,7 @@ export class Broker {
       if (this.#model === model) {
         this.#model = null;
         this.#publisher = null;
-        this.#dropIsolated();
+        this.#dropIsolated(model);
       }
       if (!this.#closed) {
         this.#options.logger.warn('amqp.connection_lost', {});
@@ -277,17 +275,17 @@ export class Broker {
       if (this.#model === model) {
         this.#model = null;
         this.#publisher = null;
-        this.#dropIsolated();
+        this.#dropIsolated(model);
       }
       await model.close().catch(() => undefined);
       throw error;
     }
   }
 
-  /** Opens the isolated channel on `model` unless it is open or opening; a failure schedules the next try, never throws. */
+  /** Opens the isolated channel on `model` unless it is open or opening there; a failure schedules the next try, never throws. */
   async #openIsolated(model: ChannelModel, isolated: IsolatedChannel): Promise<void> {
-    if (this.#closed || this.#model !== model || isolated.channel !== null || isolated.opening) return;
-    isolated.opening = true;
+    if (this.#closed || this.#model !== model || isolated.channel !== null || isolated.openingOn === model) return;
+    isolated.openingOn = model;
     let channel: ConfirmChannel | null = null;
     try {
       const opened = await model.createConfirmChannel();
@@ -310,32 +308,44 @@ export class Broker {
       isolated.channel = opened;
     } catch (error) {
       // Not opening any more before the close below: a retry the close handler schedules must not find it still opening.
-      isolated.opening = false;
+      if (isolated.openingOn === model) isolated.openingOn = null;
       this.#options.logger.warn('amqp.isolated_channel_failed', { channel: isolated.name, reason: reason(error) });
       // A channel that is still open is closed (its close handler schedules the retry); one that never opened is retried from here.
       if (channel === null) this.#scheduleIsolated(model, isolated);
       else await channel.close().catch(() => undefined);
     } finally {
-      isolated.opening = false;
+      if (isolated.openingOn === model) isolated.openingOn = null;
     }
   }
 
+  /** A retry of the isolated channel on `model`, after the backoff; nothing for a connection that is not the current one any more. */
   #scheduleIsolated(model: ChannelModel, isolated: IsolatedChannel): void {
-    if (this.#closed || isolated.timer !== null) return;
+    if (this.#closed || this.#model !== model) return;
+    if (isolated.timer !== null) {
+      if (isolated.timer.model === model) return;
+      clearTimeout(isolated.timer.handle);
+      isolated.timer = null;
+    }
     isolated.attempt += 1;
     const delay = backoffDelay(isolated.attempt, this.#options.backoff ?? RECONNECT_BACKOFF, this.#options.random);
-    isolated.timer = setTimeout(() => {
-      isolated.timer = null;
+    const handle = setTimeout(() => {
+      if (isolated.timer?.handle === handle) isolated.timer = null;
       void this.#openIsolated(model, isolated);
     }, delay);
+    isolated.timer = { handle, model };
   }
 
-  /** The connection is gone (or closing): every isolated channel with it; the next connect opens them again. */
-  #dropIsolated(): void {
+  /**
+   * `model` is gone: its isolated channels and their retries with it (the next connect opens them again). null: the broker closes,
+   * everything goes.
+   */
+  #dropIsolated(model: ChannelModel | null): void {
     for (const isolated of this.#isolated.values()) {
       isolated.channel = null;
-      if (isolated.timer !== null) clearTimeout(isolated.timer);
-      isolated.timer = null;
+      if (isolated.timer !== null && (model === null || isolated.timer.model === model)) {
+        clearTimeout(isolated.timer.handle);
+        isolated.timer = null;
+      }
     }
   }
 }

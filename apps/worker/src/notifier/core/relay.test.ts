@@ -1,12 +1,11 @@
 import type { Row } from '@dozor/database/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { OutgoingMessage } from '../../amqp/broker.ts';
 import { fakeQuery, fakeSystem, memoryLogger } from './fakes.test-support.ts';
 import { CLAIM_LEASE_MS, CLOCK_SKEW_MS } from './params.ts';
 import { OutboxRelay } from './relay.ts';
 import { POLL_SQL } from './rows.ts';
 import { decodeClaim, DELIVER_QUEUE } from './topology.ts';
-import { REALTIME_CLAIM_SQL, RealtimeRelay } from '../realtime/relay.ts';
 
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
 const ORG = '01890000-0000-7000-8000-000000000001';
@@ -126,31 +125,5 @@ describe('OutboxRelay.tick', () => {
 
   it('never polls realtime rows (T-287): they have their own claim, a burst of them cannot fill the batch of pages', () => {
     expect(POLL_SQL).toContain("status = 'pending' AND kind <> 'realtime'");
-  });
-});
-
-describe('OutboxRelay and its realtime relay (T-287)', () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('runs a realtime relay beside it by default, none with realtime: false', () => {
-    const base = { system: fakeSystem(fakeQuery(() => NOW).query), broker: { connected: true, publish: () => Promise.resolve() }, logger: memoryLogger() };
-    expect(new OutboxRelay(base).realtime).toBeInstanceOf(RealtimeRelay);
-    expect(new OutboxRelay({ ...base, realtime: false }).realtime).toBeNull();
-  });
-
-  it('starts and stops the realtime relay with it; tick() stays the notify pass only', async () => {
-    const { query, statements } = fakeQuery(() => NOW);
-    const relay = new OutboxRelay({ system: fakeSystem(query), broker: { connected: true, publish: () => Promise.resolve() }, logger: memoryLogger(), tickMs: 60_000, realtime: { tickMs: 60_000 } });
-    await relay.tick();
-    expect(statements.some((s) => s.sql === REALTIME_CLAIM_SQL)).toBe(false);
-    vi.useFakeTimers();
-    relay.start();
-    // Both first ticks are due at once (setTimeout 0); the next ones only after 60 s, which the fake clock never reaches.
-    await vi.advanceTimersByTimeAsync(0);
-    await relay.stop();
-    expect(statements.filter((s) => s.sql === REALTIME_CLAIM_SQL)).toHaveLength(1);
-    expect(statements.filter((s) => s.sql === POLL_SQL)).toHaveLength(2);
   });
 });

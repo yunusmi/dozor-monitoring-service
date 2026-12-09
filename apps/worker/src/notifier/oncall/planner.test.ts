@@ -60,6 +60,10 @@ const burn = (audience: 'critical_route' | 'admins') =>
 interface World {
   readonly members?: readonly string[];
   readonly admins?: readonly string[];
+  /** A weekly schedule whose primary layer lists these people (rotation order); none by default. */
+  readonly layer?: readonly string[];
+  /** Everybody told has an only-on-shift rule for warnings. */
+  readonly onlyOnShift?: boolean;
 }
 
 /** The statements of load.ts and planner.ts, answering only for the people asked for. */
@@ -72,7 +76,18 @@ function answer(world: World = {}): Answer {
   ];
   const asked = (list: unknown): readonly unknown[] => (Array.isArray(list) ? list : []);
   return (sql, values) => {
+    // the members among the ids asked (load.ts membersAmong), else the admins of the company (loadCompanyAdmins)
+    if (sql.includes('FROM memberships WHERE') && sql.includes('user_id = ANY')) return members.filter((id) => asked(values[1]).includes(id)).map((user_id) => ({ user_id }));
     if (sql.includes('FROM memberships WHERE')) return (world.admins ?? [ADMIN]).map((user_id) => ({ user_id }));
+    if (world.layer !== undefined && sql.includes('FROM schedules')) {
+      return [{ id: SCHEDULE, timezone: 'UTC', handoff_dow: 1, handoff_time: '09:00:00', anchor_date: '2026-12-07', same_person_both_layers: true }];
+    }
+    if (world.layer !== undefined && sql.includes('FROM schedule_layers')) {
+      return [{ schedule_id: SCHEDULE, kind: 'primary', rotation_days: 7, members: world.layer, offset_days: 0, restrictions: null }];
+    }
+    if (world.onlyOnShift === true && sql.includes('FROM user_rules')) {
+      return asked(values[1]).map((user_id) => ({ user_id, severity: 'warning', steps: [{ channel: 'email', delay_s: 0 }], quiet_hours: null, only_on_shift: true }));
+    }
     if (sql.includes('FROM users u')) return members.filter((id) => asked(values[1]).includes(id)).map((id) => ({ id, timezone: 'UTC' }));
     if (sql.includes('FROM user_contacts')) return contacts.filter((c) => asked(values[0]).includes(c.user_id));
     if (sql.includes('FROM notification_channels')) return [{ id: CHANNEL, type: 'email', enabled: true, config: { addresses: ['ops@example.test'] } }];
@@ -207,5 +222,48 @@ describe('PersonNoticePlanner', () => {
     const { logger } = await plan({ kind: 'digest', payload: digest }, {});
     const noRoute = await plan({ kind: 'slo_burn', payload: burn('admins') }, { admins: [FROM] });
     expect(JSON.stringify([...logger.lines, ...noRoute.logger.lines])).not.toMatch(/example\.test|Moscow|device/);
+  });
+});
+
+// T-335: on shift for a person's only-on-shift rule is read as the escalation and GET /me/shift read it: a layer member who left the
+// company is on vacation and the next member covers, so the cover is on shift; the one who left is told nothing.
+describe('PersonNoticePlanner: members who left (T-335)', () => {
+  const muting: NotifierPolicy = { ...policy, shiftAndQuiet: { ...policy.shiftAndQuiet, onlyOnShiftMutesDirectlyNamed: true } };
+  const reminder = (userId: string) => shiftReminderPayload({ userId, scheduleId: SCHEDULE, layer: 'primary', shiftStart: NOW + 24 * HOUR, remindAt: NOW });
+
+  async function told(userId: string, world: World) {
+    const { query, statements } = fakeQuery(() => NOW, answer({ onlyOnShift: true, layer: [FROM, TO], ...world }));
+    const logger = memoryLogger();
+    const planner = new PersonNoticePlanner({ app: fakeTenant(query), logger, policy: muting, notices: INTERIM_PERSON_NOTICE_POLICY, channels: new Set(['email']) });
+    const outcome = await planner.handle(row({ kind: 'shift_reminder', payload: reminder(userId) }));
+    const written = statements.filter((s) => s.sql.startsWith('INSERT INTO outbox')).map((s) => readMessage(String(s.values[1]), JSON.parse(String(s.values[2]))));
+    const problems = logger.lines.find((l) => l.event === 'notifier.notice_problems')?.fields['problems'];
+    return { outcome, targets: targets(written), problems: Array.isArray(problems) ? problems : [] };
+  }
+
+  it('control: while FROM is a member FROM is on call, and the only-on-shift rule of TO mutes the notice', async () => {
+    const off = await told(TO, { members: [FROM, TO, ADMIN] });
+    expect(off.targets).toEqual([]);
+    expect(off.problems).toEqual(['notifier.person_not_on_shift']);
+    expect((await told(FROM, { members: [FROM, TO, ADMIN] })).targets).toEqual([{ type: 'contact', userId: FROM, contactId: CONTACT_FROM }]);
+  });
+
+  it('FROM left: TO covers and is on shift, so the notice reaches TO; FROM gets nothing', async () => {
+    const cover = await told(TO, { members: [TO, ADMIN] });
+    expect(cover.outcome).toEqual({ kind: 'sent' });
+    expect(cover.targets).toEqual([{ type: 'contact', userId: TO, contactId: CONTACT_TO }]);
+    expect(cover.problems).toEqual([]);
+    const gone = await told(FROM, { members: [TO, ADMIN] });
+    expect(gone).toMatchObject({ outcome: { kind: 'cancelled', reason: 'recipient_gone' }, targets: [] });
+  });
+
+  it('a schedule core cannot use is reported with the notice problems (codes only)', async () => {
+    const { query } = fakeQuery(() => NOW, (sql, values) =>
+      sql.includes('FROM schedules') ? [{ id: SCHEDULE, timezone: 'UTC', handoff_dow: 1, handoff_time: '09:00:00', anchor_date: '2026-12-07', same_person_both_layers: null }] : answer({ layer: [FROM, TO] })(sql, values),
+    );
+    const logger = memoryLogger();
+    const planner = new PersonNoticePlanner({ app: fakeTenant(query), logger, policy, notices: INTERIM_PERSON_NOTICE_POLICY, channels: new Set(['email']) });
+    expect(await planner.handle(row({ kind: 'shift_reminder', payload: reminder(TO) }))).toEqual({ kind: 'sent' });
+    expect(logger.lines.find((l) => l.event === 'notifier.notice_problems')?.fields['problems']).toEqual(['notifier.schedule_problems', 'notifier.schedule_unreadable']);
   });
 });

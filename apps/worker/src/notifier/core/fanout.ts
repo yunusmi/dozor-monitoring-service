@@ -6,12 +6,13 @@
 // children that are missing, so a parent never makes two copies of one delivery.
 import { lookupStep, OnCallError, onCallAt, type Recipient, resolveTargets, type Schedule, type Target } from '@dozor/core/oncall';
 import { uuidv7 } from '@dozor/database/client';
+import { adminsInstead } from '../../escalation/resolver.ts';
 import type { Logger } from '../../logger.ts';
 import { publishAutoUpdates, triggers } from '../status/auto.ts';
 import { AUTO_UPDATE_PARAMS, type AutoUpdateParams } from '../status/params.ts';
 import { ADMINS_PAGE_INTERIM_Q103, type AdminsPagePolicy, type NotifierPolicy, type Plan, planAdminPage, planIncident } from './audience.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from './consumer.ts';
-import { loadAdmins, loadChannels, loadIncident, loadPeople, loadRoutes, loadSchedules } from './load.ts';
+import { loadAdmins, loadChannels, loadIncident, loadPeople, loadRoutes, loadSchedules, membersAmong } from './load.ts';
 import { SCOPE_TIMEOUT_MS } from './params.ts';
 import { type Audience, type Delivery, type DeliveryChannel, type IncidentNotify, kindOf, type Notice, type RoundInvalid } from './payload.ts';
 import type { Query, TenantRunner } from './rows.ts';
@@ -135,6 +136,8 @@ export class FanoutHandler implements MessageHandler {
     const admins = await loadAdmins(query, row.orgId, incident.envId);
     const problems: string[] = [];
     let targets: Target[] | null = null;
+    // The targets come from the step of the plan (not the admins put in its place): direct users who left are taken out (below).
+    let fromPlan = false;
     if (payload.audience === 'admins') {
       // The escalation could not decide its timer (escalation_invalid): the admins of the environment are paged, whatever the plan says.
       problems.push('notifier.escalation_invalid');
@@ -142,6 +145,7 @@ export class FanoutHandler implements MessageHandler {
     } else if (index !== null) {
       try {
         targets = [...(lookupStep(incident.snapshot, index, { planBase: Math.min(planBase, index) })?.targets ?? [])];
+        fromPlan = true;
       } catch (error) {
         if (!(error instanceof OnCallError)) throw error;
         // A damaged copy of the policy never silences an incident: the admins are paged (Q-40) and the problem is reported.
@@ -167,9 +171,20 @@ export class FanoutHandler implements MessageHandler {
       });
       return { deliveries: page.deliveries, problems: [...problems, ...page.problems] };
     }
-    const schedules = await loadSchedules(query, row.orgId, at);
-    const recipients: Recipient[] =
-      targets === null ? [] : [...resolveTargets(targets, at, { schedules, severity, onNobody: 'notify_admins', admins }).recipients];
+    // The schedules as the escalation reads them (load.ts): a layer member who left is on vacation and the next member covers, both for
+    // who is paged through a schedule and for who is on shift (only_on_shift).
+    const { schedules, problems: scheduleProblems } = await loadSchedules(query, row.orgId, at);
+    problems.push(...scheduleProblems);
+    let recipients: Recipient[] = [];
+    if (targets !== null) {
+      const { reachable, departed } = fromPlan ? await withoutDeparted(query, row.orgId, targets) : { reachable: targets, departed: 0 };
+      if (departed > 0) problems.push('notifier.departed_targets');
+      // As the escalation resolver: a step whose every target left pages the admins in their place (Q-40), shaped as core's fallback.
+      recipients =
+        reachable.length === 0 && departed > 0
+          ? adminsInstead(admins).recipients
+          : [...resolveTargets(reachable, at, { schedules, severity, onNobody: 'notify_admins', admins }).recipients];
+    }
     // T-268: a person who snoozed the incident hears no repeat of it until the snooze ends (the escalation itself goes on).
     const muted = (this.#o.snooze ?? SNOOZE_INTERIM).mutes.includes(payload.audience);
     const snoozed = muted ? await snoozedPeople(query, row.orgId, payload.incidentId) : new Set<string>();
@@ -218,7 +233,24 @@ export class FanoutHandler implements MessageHandler {
   }
 }
 
-/** Users on call right now in a layer of any schedule; a schedule core cannot read adds nobody. */
+/**
+ * The targets of a step without the direct users who are no longer members of the company (or whose id can never be one), as the
+ * escalation resolver takes them out before resolving; `departed` counts them (reported, never their ids).
+ */
+export async function withoutDeparted(query: Query, orgId: string, targets: readonly Target[]): Promise<{ reachable: Target[]; departed: number }> {
+  const direct = [...new Set(targets.flatMap((t) => (t.type === 'user' ? [t.userId] : [])))];
+  if (direct.length === 0) return { reachable: [...targets], departed: 0 };
+  const members = await membersAmong(query, orgId, direct);
+  return {
+    reachable: targets.filter((t) => t.type !== 'user' || members.has(t.userId)),
+    departed: direct.filter((userId) => !members.has(userId)).length,
+  };
+}
+
+/**
+ * Users on call right now in a layer of any schedule; a schedule core cannot read adds nobody. The schedules must come from
+ * loadSchedules (members who left on vacation), the same reading as the escalation and GET /me/shift.
+ */
 export function onShiftNow(schedules: Readonly<Record<string, Schedule>>, at: number): Set<string> {
   const out = new Set<string>();
   for (const schedule of Object.values(schedules)) {

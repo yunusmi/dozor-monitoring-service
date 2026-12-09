@@ -1,5 +1,5 @@
 import { ApiError } from '../../app/public';
-import { type CreatePageInput, type PageRow, type PagePatch, type PreviewFeed, type PreviewState, type ServiceOption, type StatusPagesSource, type VerifyOutcome } from './source';
+import { type CreatePageInput, type DnsChallengeRow, type PageRow, type PagePatch, type PreviewFeed, type PreviewState, type ServiceOption, type StatusPagesSource, type VerifyOutcome } from './source';
 
 export interface FakeStatusPages extends StatusPagesSource {
   readonly calls: string[];
@@ -52,8 +52,8 @@ export function createFakeStatusPages(initial: readonly PageRow[], options: Fake
     },
     async create(input: CreatePageInput) {
       await enter('create');
-      if (rows.some((r) => r.slug === input.slug)) throw new ApiError({ code: 'conflict', status: 409, message: 'conflict', field: 'slug' });
-      const row: PageRow = { id: `sp-${String(next++)}`, name: input.name, slug: input.slug, customDomain: null, domainVerifiedAt: null, options: {}, components: [] };
+      if (rows.some((r) => r.slug === input.slug)) throw slugTaken();
+      const row: PageRow = { id: `sp-${String(next++)}`, name: input.name, slug: input.slug, customDomain: null, domainVerifiedAt: null, options: {}, components: [], domainChallenge: null };
       rows = [...rows, row];
       return row;
     },
@@ -61,7 +61,7 @@ export function createFakeStatusPages(initial: readonly PageRow[], options: Fake
       await enter('update');
       patched = patch;
       const old = find(id);
-      if (patch.slug !== undefined && rows.some((r) => r.id !== id && r.slug === patch.slug)) throw new ApiError({ code: 'conflict', status: 409, message: 'conflict', field: 'slug' });
+      if (patch.slug !== undefined && rows.some((r) => r.id !== id && r.slug === patch.slug)) throw slugTaken();
       const domainChanged = patch.customDomain !== undefined && patch.customDomain !== old.customDomain;
       const components = patch.components === undefined
         ? old.components
@@ -76,6 +76,7 @@ export function createFakeStatusPages(initial: readonly PageRow[], options: Fake
         slug: patch.slug ?? old.slug,
         customDomain: patch.customDomain === undefined ? old.customDomain : patch.customDomain,
         domainVerifiedAt: domainChanged ? null : old.domainVerifiedAt,
+        domainChallenge: domainChanged ? challengeFor(patch.customDomain ?? null) : old.domainChallenge,
         options: patch.options ?? old.options,
         components,
       });
@@ -86,8 +87,8 @@ export function createFakeStatusPages(initial: readonly PageRow[], options: Fake
       await enter('verify');
       const row = find(id);
       if (row.customDomain === null) throw new ApiError({ code: 'validation_failed', status: 422, message: 'no domain' });
-      if (options.takenDomains?.includes(row.customDomain) === true) throw new ApiError({ code: 'conflict', status: 409, message: 'conflict', field: 'custom_domain' });
-      if (!ready) return { verified: false, verifiedAt: null, challenge: { name: `_dozor-challenge.${row.customDomain}`, content: 'dozor-verify=demo-token' } };
+      if (options.takenDomains?.includes(row.customDomain) === true) throw new ApiError({ code: 'conflict', status: 409, message: 'conflict', field: 'body.custom_domain' });
+      if (!ready) return { verified: false, verifiedAt: null, challenge: challengeFor(row.customDomain) };
       const verifiedAt = new Date().toISOString();
       put({ ...row, domainVerifiedAt: verifiedAt });
       return { verified: true, verifiedAt, challenge: null };
@@ -101,6 +102,14 @@ export function createFakeStatusPages(initial: readonly PageRow[], options: Fake
       return options.preview ?? SAMPLE_PREVIEW;
     },
   };
+}
+
+// the answers of the real API (apps/api status module): a taken slug is `slug_taken` on `body.slug`
+const slugTaken = (): ApiError => new ApiError({ code: 'slug_taken', status: 409, message: 'this address is taken', field: 'body.slug' });
+
+/** The TXT proof the API names for a domain (the domains module: `_dozor-verification.<domain>`). */
+export function challengeFor(domain: string | null): DnsChallengeRow | null {
+  return domain === null ? null : { name: `_dozor-verification.${domain}`, content: 'dozor-verification=demo-token' };
 }
 
 export const SAMPLE_SERVICES: readonly ServiceOption[] = [
@@ -147,5 +156,6 @@ export const SAMPLE_PAGES: readonly PageRow[] = [
       { id: 'cmp-chats', name: 'Чаты', serviceIds: ['svc-chats'] },
       { id: 'cmp-mail', name: 'Почта', serviceIds: ['svc-mailer'] },
     ],
+    domainChallenge: challengeFor('status.padelapp.club'),
   },
 ];

@@ -13,15 +13,32 @@ import { CNAME_TARGET, type DnsChallengeRow, type PageRow, type StatusPagesSourc
 
 type Failure = 'verifyFail' | 'verifyMaybe' | 'verifyTaken' | 'verifyForbidden' | null;
 
-/** The custom domain: the field, the CNAME the customer must set and the state of the check (none, pending, verified, failed). */
-export function DomainPanel({ source, page, value, onChange, error, state, canEdit, canVerify, onVerified, onFailedChange, onStale }: {
-  source: StatusPagesSource;
-  page: PageRow;
+/** The custom domain field; in the mockup it stands next to the name. Admins and the owner change it (rbac `status_page.domain`). */
+export function DomainField({ value, onChange, error, canEdit, canDomain }: {
   value: string;
   onChange: (v: string) => void;
   error: DraftErrorKey | undefined;
-  state: DomainState;
   canEdit: boolean;
+  canDomain: boolean;
+}) {
+  const t = messages.useT();
+  return (
+    <Field label={t('fieldDomain')} hint={canEdit && !canDomain ? t('hintDomainRole') : t('hintDomain')} {...(error !== undefined ? { error: t(error) } : {})}>
+      {(c) => <Input {...c} value={value} disabled={!canDomain} maxLength={253} autoComplete="off" spellCheck={false} placeholder={t('placeholderDomain')} onChange={(e) => { onChange(e.target.value); }} />}
+    </Field>
+  );
+}
+
+/**
+ * The state of the saved custom domain (none, pending, verified, failed), the DNS records the customer must publish and the check. The TXT
+ * proof comes with the page answer (T-273); after a check, the answer of the check is used when the page has none (an older server).
+ */
+export function DomainStatus({ source, page, value, state, canVerify, onVerified, onFailedChange, onStale }: {
+  source: StatusPagesSource;
+  page: PageRow;
+  /** The domain in the draft: while it differs from the saved one, the saved state is not shown. */
+  value: string;
+  state: DomainState;
   canVerify: boolean;
   /** The server answered; the page it reports (or the old one) is refreshed by the parent. */
   onVerified: (verified: boolean) => void;
@@ -32,12 +49,15 @@ export function DomainPanel({ source, page, value, onChange, error, state, canEd
   const action = useActionKey();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure>(null);
-  const [challenge, setChallenge] = useState<DnsChallengeRow | null>(null);
+  // the record of the last check, kept with the domain it was for: after the domain changes it is never shown for the new one
+  const [checked, setChecked] = useState<{ readonly domain: string; readonly record: DnsChallengeRow } | null>(null);
   const [note, setNote] = useState('');
   const edited = normalizeDomain(value) !== (page.customDomain ?? '');
+  const challenge = page.domainChallenge ?? (checked !== null && checked.domain === page.customDomain ? checked.record : null);
 
   const verify = (): void => {
-    if (busy) return;
+    if (busy || page.customDomain === null) return;
+    const domain = page.customDomain;
     setBusy(true);
     setFailure(null);
     setNote('');
@@ -45,7 +65,7 @@ export function DomainPanel({ source, page, value, onChange, error, state, canEd
       (out) => {
         action.settle();
         setBusy(false);
-        setChallenge(out.challenge);
+        setChecked(out.challenge === null ? null : { domain, record: out.challenge });
         onFailedChange(!out.verified);
         onVerified(out.verified);
         setNote(out.verified ? t('verifyOkNote') : t('verifyNoProofNote'));
@@ -60,47 +80,36 @@ export function DomainPanel({ source, page, value, onChange, error, state, canEd
     );
   };
 
-  const icon = state === 'verified' ? <CheckCircle size={16} aria-hidden="true" /> : state === 'failed' ? <WarningCircle size={16} aria-hidden="true" /> : <Clock size={16} aria-hidden="true" />;
+  const icon = state === 'verified' ? <CheckCircle size={14} aria-hidden="true" /> : state === 'failed' ? <WarningCircle size={14} aria-hidden="true" /> : <Clock size={14} aria-hidden="true" />;
+  const open = state !== 'none' && !edited && state !== 'verified';
   return (
     <div className="status-domain">
-      <Field label={t('fieldDomain')} hint={canEdit && !canVerify ? t('hintDomainRole') : t('hintDomain')} {...(error !== undefined ? { error: t(error) } : {})}>
-        {(c) => <Input {...c} value={value} disabled={!canVerify} maxLength={253} autoComplete="off" spellCheck={false} placeholder={t('placeholderDomain')} onChange={(e) => { onChange(e.target.value); }} />}
-      </Field>
       {edited ? (
-        <p className="status-domain-line dz-text-muted">{t('domainUnsaved')}</p>
+        <p className="status-domain-line">{t('domainUnsaved')}</p>
       ) : (
         state !== 'none' && (
-          <div className={state === 'failed' ? 'status-domain-line status-domain-problem' : 'status-domain-line'} data-state={state}>
+          <p className={state === 'failed' ? 'status-domain-line status-domain-problem' : 'status-domain-line'} data-state={state}>
             {icon}
             <span>{t(state === 'verified' ? 'domainVerified' : state === 'failed' ? 'domainFailed' : 'domainPending', { target: CNAME_TARGET })}</span>
-          </div>
+          </p>
         )
       )}
-      {state !== 'none' && !edited && state !== 'verified' && (
-        <p className="status-domain-sub dz-text-muted">{t('hintApex')}</p>
-      )}
-      {state !== 'none' && !edited && state !== 'verified' && (
+      {open && <p className="status-domain-sub dz-text-muted">{t('hintApex')}</p>}
+      {open && (
         <dl className="status-dns">
           <dt>{t('dnsRecord')}</dt>
           <dd><code>{`CNAME  ${page.customDomain ?? ''}  →  ${CNAME_TARGET}`}</code></dd>
-          {challenge !== null && (
-            <>
-              <dt>{t('dnsChallenge')}</dt>
-              <dd><code>{`TXT  ${challenge.name}  ${challenge.content}`}</code></dd>
-            </>
-          )}
+          <dt>{t('dnsChallenge')}</dt>
+          <dd>{challenge === null ? <span className="dz-text-muted">{t('dnsChallengeLater')}</span> : <code>{`TXT  ${challenge.name}  ${challenge.content}`}</code>}</dd>
         </dl>
       )}
-      {state === 'verified' && !edited && (
-        <p className="status-domain-sub dz-text-muted">{t('domainVerifiedSub', { target: CNAME_TARGET })}</p>
-      )}
-      {canVerify && state !== 'none' && state !== 'verified' && !edited && (
+      {canVerify && open && (
         <div>
           <Button variant="secondary" loading={busy} onClick={verify}>{t('verifyDomain')}</Button>
         </div>
       )}
       <p role="status" className="dz-sr-only">{note}</p>
-      {failure !== null && <p role="alert" className="status-domain-line status-domain-problem"><WarningCircle size={16} aria-hidden="true" /><span>{t(failure)}</span></p>}
+      {failure !== null && <p role="alert" className="status-domain-line status-domain-problem"><WarningCircle size={14} aria-hidden="true" /><span>{t(failure)}</span></p>}
     </div>
   );
 }

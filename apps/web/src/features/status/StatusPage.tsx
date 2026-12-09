@@ -2,6 +2,7 @@ import { Button } from '@dozor/ui/button';
 import { EmptyState } from '@dozor/ui/empty-state';
 import { Dialog } from '@dozor/ui/dialog';
 import { Select } from '@dozor/ui/select';
+import { Tag } from '@dozor/ui/tag';
 import { Broadcast } from '@phosphor-icons/react/dist/ssr/Broadcast';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -90,7 +91,7 @@ function PageBody({ source, page, onSaved, onStale, onVerified, onDirtyChange }:
         onStale={onStale}
         onVerified={onVerified}
       />
-      <Preview draft={draft} load={load} />
+      <Preview draft={draft} saved={base} load={load} />
     </div>
   );
 }
@@ -165,6 +166,9 @@ export function StatusView({ source }: { source: StatusPagesSource }) {
     <div className="status-page">
       <div className="status-head">
         <h1 className="status-title">{t('title')}</h1>
+        {/* The API has no draft or unpublished page: what is saved is public. The tag tells whether the editor holds unpublished edits;
+            grey either way (nothing here is a problem). */}
+        {page !== undefined && list.isSuccess && <Tag variant={dirty ? 'outline' : 'neutral'} data-testid="status-published">{t(dirty ? 'tagDirty' : 'tagPublished')}</Tag>}
         {pages.length > 1 && page !== undefined && (
           <Select aria-label={t('pickPage')} className="status-pick" value={page.id} onChange={(e) => { const id = e.target.value; guard(() => { setChosen(id); setDirty(false); }); }}>
             {pages.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}

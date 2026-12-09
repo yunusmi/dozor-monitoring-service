@@ -10096,7 +10096,8 @@
         "infra/dev/rabbitmq/**",
         "apps/api/src/modules/agents/session.ts",
         "apps/api/src/modules/agents/incidents.ts",
-        "apps/api/src/modules/agents/session.test.ts"
+        "apps/api/src/modules/agents/session.test.ts",
+        "apps/api/src/modules/agents/agents.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -5,6 +5,7 @@
 //   kind notify, source round_invalid  a round whose input is invalid (engine log incident.round_invalid): pages the company admins
 //   kind notify, source delivery       one email to one address (a child of a fan-out)
 //   kind webhook, source delivery      one webhook request to one channel (a child of a fan-out)
+//   kind notify, source oncall_swap    a notice of an on-call swap to one person (T-260): schema and builder only, not read yet (below)
 //
 // Payloads hold keys; a child of an email channel also holds the address (the channel may change later, the message was meant for the
 // address it had). No payload is ever logged.
@@ -137,6 +138,55 @@ export function readMessage(kind: string, payload: unknown): Message | null {
     return { kind: 'delivery', payload: parsed.data };
   }
   return null;
+}
+
+/**
+ * The notices of on-call swaps (core/oncall swap.ts SwapNotification): one row of kind notify per person, written by the API (request,
+ * accept; apps/api/src/modules/oncall/swaps.ts) and by the expiry sweep of the worker (src/oncall). Ids and instants only.
+ * Who is told is core's rule, checked here so a row never addresses somebody outside the swap: requested and cancelled go to the person
+ * asked, declined and expired to the person who asked, accepted to both (one row each).
+ * NOT DELIVERED YET (T-260): readMessage does not read this source, so such a row still fails as unreadable (fail closed). Delivering it
+ * needs a swap subject in the senders (email, push, telegram) and in the fan-out, which are outside the owns of T-260 (see its report).
+ */
+export const SWAP_EVENTS = ['oncall.swap.requested', 'oncall.swap.accepted', 'oncall.swap.declined', 'oncall.swap.cancelled', 'oncall.swap.expired'] as const;
+export type SwapEvent = (typeof SWAP_EVENTS)[number];
+
+/** The person of the swap a notice of `event` goes to; `accepted` goes to both. */
+const SWAP_ADDRESSEE: Readonly<Record<SwapEvent, 'from' | 'to' | 'both'>> = {
+  'oncall.swap.requested': 'to',
+  'oncall.swap.accepted': 'both',
+  'oncall.swap.declined': 'from',
+  'oncall.swap.cancelled': 'to',
+  'oncall.swap.expired': 'from',
+};
+
+export const OncallSwapSchema = z
+  .strictObject({
+    v: z.literal(1),
+    source: z.literal('oncall_swap'),
+    event: z.enum(SWAP_EVENTS),
+    /** The person told. */
+    userId: uuid,
+    requestId: uuid,
+    scheduleId: uuid,
+    fromUserId: uuid,
+    toUserId: uuid,
+    startsAt: epochMs,
+    endsAt: epochMs,
+  })
+  .refine((p) => p.endsAt > p.startsAt && p.fromUserId !== p.toUserId, { message: 'not a swap' })
+  .refine(
+    (p) => {
+      const to = SWAP_ADDRESSEE[p.event];
+      return (to !== 'to' && p.userId === p.fromUserId) || (to !== 'from' && p.userId === p.toUserId);
+    },
+    { message: 'the notice is not for this person' },
+  );
+export type OncallSwap = z.infer<typeof OncallSwapSchema>;
+
+/** The payload of one swap notice, built through the schema the notifier will read (writer and reader cannot drift apart). */
+export function oncallSwapPayload(input: Omit<OncallSwap, 'v' | 'source'>): OncallSwap {
+  return OncallSwapSchema.parse({ v: 1, source: 'oncall_swap', ...input });
 }
 
 /** The outbox kind of a child. */

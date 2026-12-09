@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { PROBE_DELAY_MS } from './AddressRow';
-import { createFakeServicesSource, FAKE_ENVS, sampleServices, type FakeOptions } from './fake';
+import { createFakeServicesSource, FAKE_ENVS, sampleChecks, sampleServices, type FakeOptions } from './fake';
 import { renderServices, type Member } from './harness.test-utils';
 
 afterEach(() => {
@@ -132,6 +132,30 @@ describe('S3 a service and its tabs', () => {
     await screen.findByRole('heading', { name: /gateway/, level: 1 });
     return source;
   }
+
+  it('a saved check opens in K1 from its row and from the SSL tab; a viewer gets no edit link', async () => {
+    await openOne();
+    const table = await screen.findByRole('table', { name: 'Эндпоинты' });
+    const edit = within(table).getByRole('link', { name: 'Изменить проверку GET /push-api/health' });
+    expect(edit.getAttribute('href')).toMatch(new RegExp(`^/services/${GATEWAY?.id ?? 'x'}/checks/[0-9a-f-]+/edit$`));
+    fireEvent.click(screen.getByRole('tab', { name: 'SSL' }));
+    expect((await screen.findByRole('link', { name: 'Изменить проверку gateway.padelapp.club' })).getAttribute('href')).toMatch(/\/checks\/[0-9a-f-]+\/edit$/);
+    cleanup();
+    await openOne({ role: 'viewer' });
+    await screen.findByRole('table', { name: 'Эндпоинты' });
+    expect(screen.queryByRole('link', { name: /Изменить проверку/ })).toBeNull();
+  });
+
+  it('a check of a kind this client cannot edit is shown without an edit link', async () => {
+    const id = GATEWAY?.id ?? '';
+    const sample = sampleChecks()[id] ?? [];
+    const http = sample[0];
+    if (http === undefined) throw new Error('fixture');
+    await openOne(OWNER, { checks: { [id]: [http, { ...http, id: '00000000-0000-4000-8000-000000000999', kind: 'smtp', http: null }] } });
+    const table = await screen.findByRole('table', { name: 'Эндпоинты' });
+    expect(within(table).getByText('Проверка')).toBeTruthy();
+    expect(within(table).getAllByRole('link', { name: /Изменить проверку/ }).map((l) => l.getAttribute('aria-label'))).toEqual(['Изменить проверку GET /api']);
+  });
 
   it('endpoints: method, path, conditions, strip, p95 and interval; the failing row carries the accent', async () => {
     await openOne();

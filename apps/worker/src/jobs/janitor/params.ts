@@ -11,8 +11,14 @@ export const ORPHAN_CLOSE_DAYS = 7;
 export const RAW_RESULTS_RETENTION_MS = 30 * DAY_MS;
 /** Q-62 (decided on the owner's request, 2026-12-03): ended sessions and used or expired tokens are kept 90 days. */
 export const ENDED_TOKENS_RETENTION_MS = 90 * DAY_MS;
-/** Q-65: 30 days after the archive (the restore window, apps/api services/archive.ts) the janitor deletes what belonged to it. */
-export const ARCHIVED_ENV_PURGE_AFTER_MS = 30 * DAY_MS;
+/**
+ * Q-65: "more than 30 days" after the archive (the restore window, apps/api services/archive.ts) the janitor deletes what belonged to it.
+ * 31 days, not 30: the API restore judges isRestorable(archivedAt, now) with the clock of the app taken BEFORE it waits for the lock of
+ * the environment, while the purge judges by the clock of the database under FOR SHARE. A restore that starts just inside 30 days and
+ * waits for a purge would otherwise succeed after the purge emptied the environment. The extra day keeps every purge well past any restore
+ * that can still be accepted (clock skew and lock waits are seconds, not a day).
+ */
+export const ARCHIVED_ENV_PURGE_AFTER_MS = 31 * DAY_MS;
 /**
  * Technical: decided rounds per check and environment that are never pruned, whatever their age. The engine reads at most
  * 3 x max(flap_n, flap_m) rounds back from the first undecided one (incidents/engine.ts historyLimitOf), and flap_m <= 20 (checks_flap_check).

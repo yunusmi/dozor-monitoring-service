@@ -18,11 +18,19 @@ describe('janitor parameters', () => {
     expect(ORPHAN_CLOSE_DAYS).toBe(7);
     expect(RAW_RESULTS_RETENTION_MS).toBe(30 * 86_400_000);
     expect(ENDED_TOKENS_RETENTION_MS).toBe(90 * 86_400_000);
-    expect(ARCHIVED_ENV_PURGE_AFTER_MS).toBe(30 * 86_400_000);
+    expect(ARCHIVED_ENV_PURGE_AFTER_MS).toBe(31 * 86_400_000);
     // 3 x max(flap_n, flap_m), flap_m <= 20: what the engine may read back
     expect(KEEP_NEWEST_ROUNDS).toBe(60);
     expect('heartbeatRunsRetentionMs' in ANSWERED_JANITOR_PARAMS).toBe(false);
     expect(checkJanitorParams(valid)).toEqual(valid);
+  });
+
+  it('keeps at least the window the engine may read: 3 x the largest flap_m', () => {
+    // No constant is exported for it: flap_m <= 20 is the CHECK checks_flap_check (migration 0001-03-services), and the engine reads
+    // back min(historyLimit, 3 x max(flap_n, flap_m)) rounds (incidents/engine.ts historyLimitOf). Raising either limit must raise this.
+    const MAX_FLAP_M = 20;
+    expect(KEEP_NEWEST_ROUNDS).toBeGreaterThanOrEqual(3 * MAX_FLAP_M);
+    expect(() => checkJanitorParams({ ...valid, keepNewestRounds: 3 * MAX_FLAP_M - 1 })).toThrow(/keepNewestRounds/);
   });
 
   it('refuses a missing open window instead of falling back to a value', () => {

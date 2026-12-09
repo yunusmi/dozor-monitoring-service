@@ -2,9 +2,14 @@
 //  - is bounded: at most $limit rows, chosen in a CTE and locked FOR UPDATE SKIP LOCKED (backend rules: a row you delete takes FOR
 //    UPDATE). A row another transaction holds (a request, a second worker) is skipped and found again by a later pass, so two workers
 //    split the work instead of waiting for each other or deleting twice (heartbeat_runs: see its statement);
-//  - states its age rule against a cutoff passed in ($2), computed from the clock of the database by the caller; strict `<`, so a row
-//    exactly at the cutoff stays;
-//  - is idempotent: the rule is evaluated again by the DELETE's own snapshot, and a second run finds nothing more to do.
+//  - states its age rule against a cutoff passed in, computed from the clock of the database by the caller. The retention deletes
+//    (rounds, heartbeat runs, ack tokens, invites) use a strict `<`: a row exactly at the cutoff stays. Two rules are inclusive on
+//    purpose: ORPHANS_SQL (`<=`, exactly what core decideOrphanClosures closes: at - since >= orphanDays) and the archived
+//    environments (`<=`, "31 days or more", params.ts ARCHIVED_ENV_PURGE_AFTER_MS);
+//  - is idempotent: the DELETE checks the rule again on its own snapshot, and a second run finds nothing more to do. For rounds and
+//    heartbeat runs the DELETE re-checks only the age and the verdict, not the keep rules (60 newer decided rounds; a newer signal of
+//    the same event, a terminal signal after a start). That is safe because these conditions only become more true over time: what makes
+//    a row deletable is newer rows of its check, which keep being added, and the newest ones are never deletable themselves.
 // Nothing here reads or writes audit_log rows except the read of their times in ORPHANS_SQL.
 import { INCIDENT_COLUMNS } from '../../incidents/rows.ts';
 
@@ -16,7 +21,7 @@ export const COMPANIES_SQL = 'SELECT id FROM orgs WHERE ($1::uuid IS NULL OR id 
 
 /** dozor_system: environments archived before $1, after the key ($2, $3) (NULLs = from the first), $4 at most. */
 export const ARCHIVED_ENVS_SQL = `SELECT org_id, id FROM environments
-  WHERE archived_at IS NOT NULL AND archived_at < $1
+  WHERE archived_at IS NOT NULL AND archived_at <= $1
     AND ($2::uuid IS NULL OR (org_id, id) > ($2::uuid, $3::uuid))
   ORDER BY org_id, id LIMIT $4`;
 
@@ -137,12 +142,12 @@ export const PRUNE_INVITES_SQL = `WITH target AS (
   RETURNING 1 AS deleted`;
 
 /**
- * Environment $2 of company $1, only while it is archived before $3, locked FOR SHARE SKIP LOCKED: a restore (UPDATE of archived_at)
+ * Environment $2 of company $1, only while it is archived at or before $3, locked FOR SHARE SKIP LOCKED: a restore (UPDATE of archived_at)
  * waits for the purge that holds it, and a purge never starts on an environment a restore holds. Read under the lock, so a restore that
  * committed first leaves nothing to find.
  */
 export const LOCK_ARCHIVED_ENV_SQL = `SELECT id FROM environments
-  WHERE org_id = $1 AND id = $2 AND archived_at IS NOT NULL AND archived_at < $3
+  WHERE org_id = $1 AND id = $2 AND archived_at IS NOT NULL AND archived_at <= $3
   FOR SHARE SKIP LOCKED`;
 
 /** Per-environment secret values of environment $2 of company $1, at most $3 (run only after LOCK_ARCHIVED_ENV_SQL found it). */

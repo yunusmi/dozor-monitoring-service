@@ -8,7 +8,7 @@ waits for one bounded statement and then deletes nothing twice. Granting `UPDATE
 | File | What |
 |---|---|
 | `params.ts` | answered values with their source; the open heartbeat window has no value (required, checked) |
-| `statements.ts` | every statement, one per step; strict `<` against a cutoff, so a row exactly at it stays |
+| `statements.ts` | every statement, one per step; retention deletes use a strict `<` (a row exactly at the cutoff stays), orphans and archived environments `<=` (see the file) |
 | `tasks.ts` | one bounded step per function, in the caller's tenant transaction |
 | `janitor.ts` | the timer, the company and environment cursors, counting after commit, errors per step |
 
@@ -21,7 +21,11 @@ waits for one bounded statement and then deletes nothing twice. Granting `UPDATE
 | `heartbeat_runs` | older than the window (OPEN, no value) | the newest signal of each event per check; starts no ping, finish or fail follows |
 | `ack_tokens` | expired or used more than 90 days ago (Q-62) | |
 | `invites` | expired or accepted more than 90 days ago (Q-62) | |
-| archived environment | archived more than 30 days ago (Q-65): its per-environment secret values | the environment row (see below) |
+| archived environment | archived 31 days ago or earlier (Q-65 "more than 30 days"): its per-environment secret values | the environment row (see below) |
+
+Why 31 and not 30 days: the API restore checks `isRestorable(archivedAt, now)` with the app clock taken before it waits for the
+environment lock, while the purge uses the database clock under `FOR SHARE`. At exactly 30 days a restore could wait for a purge and then
+succeed on an emptied environment; the extra day keeps every purge far from any restore that can still be accepted.
 
 The "last sign" of an orphan is the newest of: incident start, last failing round, round cursor of the check in the environment, newest
 audit entry on the check or its service. The deletion time itself is not stored; an `orphaned_at` would make it exact.

@@ -94,8 +94,8 @@ describe('Janitor', () => {
     expect(callsOf(f.calls, PRUNE_HEARTBEAT_RUNS_SQL)[0]?.values).toEqual([ORG1, new Date(NOW - 14 * DAY_MS), 500]);
     expect(callsOf(f.calls, PRUNE_ACK_TOKENS_SQL)[0]?.values).toEqual([ORG1, new Date(NOW - 90 * DAY_MS), 500]);
     expect(callsOf(f.calls, PRUNE_INVITES_SQL)[0]?.values).toEqual([ORG1, new Date(NOW - 90 * DAY_MS), 500]);
-    expect(callsOf(f.calls, ARCHIVED_ENVS_SQL)[0]?.values).toEqual([new Date(NOW - 30 * DAY_MS), null, null, 100]);
-    expect(callsOf(f.calls, LOCK_ARCHIVED_ENV_SQL)[0]).toEqual({ scope: ORG1, sql: LOCK_ARCHIVED_ENV_SQL, values: [ORG1, ENV, new Date(NOW - 30 * DAY_MS)] });
+    expect(callsOf(f.calls, ARCHIVED_ENVS_SQL)[0]?.values).toEqual([new Date(NOW - 31 * DAY_MS), null, null, 100]);
+    expect(callsOf(f.calls, LOCK_ARCHIVED_ENV_SQL)[0]).toEqual({ scope: ORG1, sql: LOCK_ARCHIVED_ENV_SQL, values: [ORG1, ENV, new Date(NOW - 31 * DAY_MS)] });
     // not archived long enough any more (or held by a restore): nothing is deleted
     expect(callsOf(f.calls, PURGE_SECRET_VALUES_SQL)).toHaveLength(0);
     // nothing touches the audit log except the read of its times by the orphan statement

@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type App, appDatabase, type Company, createCompany, type System, systemDatabase } from '../../integration/support.ts';
 import { silentLogger } from '../../logger.ts';
 import { Janitor, janitorDatabases } from './janitor.ts';
-import { ANSWERED_JANITOR_PARAMS, DAY_MS } from './params.ts';
+import { ANSWERED_JANITOR_PARAMS, ARCHIVED_ENV_PURGE_AFTER_MS, DAY_MS } from './params.ts';
 import { CLOCK_SQL } from './statements.ts';
 import { closeOrphans, pruneAckTokens, pruneHeartbeatRuns, pruneInvites, pruneRounds, purgeArchivedEnv, type Query } from './tasks.ts';
 
@@ -403,26 +403,41 @@ async function secretFor(c: Company, envIds: readonly (string | null)[]): Promis
 const valuesOf = (c: Company): Promise<(string | null)[]> =>
   tenant(c, async (q) => (await q('SELECT env_id FROM secret_values WHERE org_id = $1', [c.orgId])).map((r) => (typeof r['env_id'] === 'string' ? r['env_id'] : null)));
 
-describe('archived environments (Q-65: after 30 days)', () => {
-  it('deletes the secret values of an environment archived before the cutoff only; the default, live, boundary and restored ones stay', async () => {
+describe('archived environments (Q-65: more than 30 days, purged from 31 days)', () => {
+  it('deletes the secret values of an environment archived 31 days ago or earlier only; younger, live, default and restored ones stay', async () => {
     const c = await createCompany(app, 0);
-    const [gone, boundary, restored] = [await addEnv(c, 'gone'), await addEnv(c, 'boundary'), await addEnv(c, 'restored')];
-    await secretFor(c, [null, c.envId, gone, boundary, restored]);
-    await secretFor(c, [gone]);
-    const cutoff = (await dbNow(c)) - 30 * DAY_MS;
-    await archive(c, gone, cutoff - 1);
-    await archive(c, boundary, cutoff);
-    await archive(c, restored, cutoff - DAY_MS);
-    await archive(c, restored, null);
+    const envs = {
+      exactly31: await addEnv(c, 'exactly-31'),
+      older: await addEnv(c, 'older'),
+      inside31: await addEnv(c, 'inside-31'),
+      past30: await addEnv(c, 'past-30'),
+      restored: await addEnv(c, 'restored'),
+    };
+    await secretFor(c, [null, c.envId, ...Object.values(envs)]);
+    await secretFor(c, [envs.older]);
+    const now = await dbNow(c);
+    const cutoff = now - ARCHIVED_ENV_PURGE_AFTER_MS;
+    expect(ARCHIVED_ENV_PURGE_AFTER_MS).toBe(31 * DAY_MS);
+    await archive(c, envs.exactly31, cutoff);
+    await archive(c, envs.older, cutoff - DAY_MS);
+    await archive(c, envs.inside31, cutoff + 1);
+    // 30 days and a bit: past the restore window of the API, still inside the margin of the purge
+    await archive(c, envs.past30, now - 30 * DAY_MS - MIN);
+    await archive(c, envs.restored, cutoff - DAY_MS);
+    await archive(c, envs.restored, null);
     const audit = await auditCount(c);
+    const purge = (envId: string, limit: number): Promise<number | null> => tenant(c, (q) => purgeArchivedEnv(q, c.orgId, envId, d(cutoff), limit));
 
-    expect(await tenant(c, (q) => purgeArchivedEnv(q, c.orgId, gone, d(cutoff), 1))).toBe(1);
-    expect(await tenant(c, (q) => purgeArchivedEnv(q, c.orgId, gone, d(cutoff), 500))).toBe(1);
-    expect(await tenant(c, (q) => purgeArchivedEnv(q, c.orgId, gone, d(cutoff), 500))).toBe(0);
-    expect(await tenant(c, (q) => purgeArchivedEnv(q, c.orgId, boundary, d(cutoff), 500))).toBeNull();
-    expect(await tenant(c, (q) => purgeArchivedEnv(q, c.orgId, restored, d(cutoff), 500))).toBeNull();
-    expect(await tenant(c, (q) => purgeArchivedEnv(q, c.orgId, c.envId, d(cutoff), 500))).toBeNull();
-    expect((await valuesOf(c)).sort()).toEqual([null, c.envId, boundary, restored].sort());
+    expect(await purge(envs.exactly31, 500)).toBe(1);
+    expect(await purge(envs.older, 1)).toBe(1);
+    expect(await purge(envs.older, 500)).toBe(1);
+    expect(await purge(envs.older, 500)).toBe(0);
+    expect(await purge(envs.inside31, 500)).toBeNull();
+    expect(await purge(envs.past30, 500)).toBeNull();
+    expect(await purge(envs.restored, 500)).toBeNull();
+    expect(await purge(c.envId, 500)).toBeNull();
+    expect((await valuesOf(c)).sort()).toEqual([null, c.envId, envs.inside31, envs.past30, envs.restored].sort());
+    const gone = envs.older;
     // the environment row itself stays (see README: its deletion waits for T-177 and the incident cascade)
     expect(await tenant(c, async (q) => (await q('SELECT id FROM environments WHERE org_id = $1 AND id = $2', [c.orgId, gone])).length)).toBe(1);
     expect(await auditCount(c)).toBe(audit);
@@ -432,7 +447,7 @@ describe('archived environments (Q-65: after 30 days)', () => {
     const c = await createCompany(app, 0);
     const env = await addEnv(c, 'racing');
     await secretFor(c, [env]);
-    const cutoff = (await dbNow(c)) - 30 * DAY_MS;
+    const cutoff = (await dbNow(c)) - ARCHIVED_ENV_PURGE_AFTER_MS;
     await archive(c, env, cutoff - DAY_MS);
     const held = gate();
     const updated = gate();
@@ -458,7 +473,7 @@ describe('Janitor.tick with the real roles', () => {
     await tenant(c, (q) => q('DELETE FROM checks WHERE org_id = $1 AND id = $2', [c.orgId, check]));
     const env = await addEnv(c, 'old');
     await secretFor(c, [env]);
-    await archive(c, env, at - 31 * DAY_MS);
+    await archive(c, env, at - 32 * DAY_MS);
     const janitor = new Janitor({
       db: janitorDatabases(app, system, 30_000),
       logger: silentLogger,

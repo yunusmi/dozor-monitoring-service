@@ -62,7 +62,16 @@ incident's environment, `data: {incident_id, number, status, severity}` as store
 ## Publishing: the realtime relay (`relay.ts`)
 
 Runs beside the notify relay in every worker instance that runs the relay (`OutboxRelay` creates and starts it; `realtime: false`
-turns it off). Its own timer (500 ms), its own claim and its own transactions:
+turns it off). Its own timer (500 ms), its own claim and its own transactions.
+
+**Invariant: some instance of the deployment runs the relay.** The rows are written by every instance that stores results or sweeps
+agents, but the realtime relay runs only where `WORKER_NOTIFIER=on` (worker.ts starts the notifier, hence `OutboxRelay`, only
+there). config.ts already requires at least one such worker per deployment (the pages need it too); with none, pending realtime rows
+(and pages) pile up in the outbox, about 500 rows/s, unbounded. FOLLOW-UP outside T-287's files (worker.ts, notifier/core/index.ts):
+start a `RealtimeRelay({system, broker, logger})` on every instance that has a broker, independent of `WORKER_NOTIFIER`, and pass
+`realtime: false` to the `OutboxRelay` of `startNotifier`, so the invariant no longer depends on the notifier flag.
+
+How it works:
 
 - The notify poll (core/rows.ts `POLL_SQL`) says `AND kind <> 'realtime'` literally; the realtime claim takes only that kind, through
   `outbox_realtime_pending_idx (created_at, id) WHERE status = 'pending' AND kind = 'realtime'` (T-310). A burst of check results never
@@ -71,13 +80,16 @@ turns it off). Its own timer (500 ms), its own claim and its own transactions:
   after this worker is deployed (a migration of its own, 0003-92 DEPLOY NOTE): narrow it to `WHERE status = 'pending' AND kind <>
   'realtime'`, which the literal predicate of the poll then matches, so the poll no longer steps over pending realtime rows (at most
   60 s of them while the broker is away).
-- One round = one dozor_system transaction: up to 500 pending realtime rows, oldest first, locked `FOR UPDATE SKIP LOCKED` (several
+- One round = one dozor_system transaction: up to 500 pending realtime rows, oldest first within the round, locked `FOR UPDATE SKIP LOCKED` (several
   relays share the work) and **deleted** in the same statement (T-310 grants dozor_system DELETE on the outbox; the trigger
   `outbox_delete_realtime_only` refuses any other kind). A row older than 60 s by the database clock comes back marked expired and is
   not sent; every other payload is read again with the rules above (refused: counted, not published). The batch is published to
   `dozor.realtime`, routing key `event.<org_id>`, body `{"kind":"event","event":...}`, not persistent, `expiration` 60 s, with
   publisher confirms, **before** the commit. A failed publish rolls back the round: the rows are pending again (at least once; a copy
-  is possible when the commit fails after the confirms, events are invalidation hints).
+  is possible when the commit fails after the confirms).
+- **Order and completeness.** Events leave oldest first only within one round of one instance. Rounds of several instances run side
+  by side (SKIP LOCKED) and a rolled-back round goes out later, so events of one company may arrive out of order, twice, or (expired,
+  refused) not at all. They are invalidation hints, as the API README says: the panel refetches; nothing may read them as a log.
 - A full round is followed at once by the next one, at most 10 per tick: 5 000 rows per tick (10 000 per second) per instance.
 - While the broker is down nothing is sent; rows older than 60 s are still deleted (counted as expired), so the backlog stays bounded
   (rate x 60 s, at most 30 000 rows at 500/s).
@@ -115,7 +127,19 @@ declaration as the API, so either may start first).
   rabbitmqctl set_permissions -p <vhost> <worker user> '^(<existing configure>|dozor\.realtime)$' '^(<existing write>|dozor\.realtime)$' '<existing read>'
   ```
 
-  Without `write` the publish is refused (the channel closes with ACCESS_REFUSED): the realtime relay logs
-  `realtime.publish_failed`, the rows stay pending and expire after 60 s; the broker connection is re-established by the worker.
-  Without `configure` the worker's topology declaration fails and the broker does not connect at all, so the permission must be in
-  place before the worker of T-287 is rolled out.
+  **Blast radius of a missing permission.** The realtime relay publishes on the broker's single confirm channel, the one the
+  scheduler, the run consumers' deferrals and the notify relay publish on (amqp/broker.ts). Without `write` the broker refuses the
+  publish by closing that channel with ACCESS_REFUSED, and the broker drops and re-establishes the whole connection: every realtime
+  tick with pending rows (every 500 ms) then interrupts all publishing and consuming of the instance, not only the panel's events
+  (logs `amqp.channel_error`, `amqp.connection_lost`, `realtime.publish_failed` in a loop; the rows expire after 60 s). Without
+  `configure` the topology declaration fails and the broker never connects at all. So the permission must be in place **before** the
+  worker of T-287 is rolled out (see the deploy order below). FOLLOW-UP outside T-287's files (amqp/broker.ts): a confirm channel of
+  its own for the realtime publishes, so a refusal closes only that channel.
+
+## Deploy order
+
+1. Migration `0003-92-outbox-realtime` (T-310): the `realtime` kind, `outbox_realtime_pending_idx`, DELETE for dozor_system and the
+   trigger. A worker of T-287 on an older schema fails every result write (the outbox check refuses the kind).
+2. Broker permissions of the worker user on every vhost: `configure` and `write` on `dozor\.realtime` (above).
+3. This worker, with at least one instance on `WORKER_NOTIFIER=on` (the invariant above).
+4. Afterwards, the follow-up migration that narrows `outbox_pending_idx` (above).

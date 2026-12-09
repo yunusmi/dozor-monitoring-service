@@ -1,5 +1,5 @@
 import type { Row } from '@dozor/database/client';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OutgoingMessage } from '../../amqp/broker.ts';
 import { fakeQuery, fakeSystem, memoryLogger } from './fakes.test-support.ts';
 import { CLAIM_LEASE_MS, CLOCK_SKEW_MS } from './params.ts';
@@ -130,6 +130,10 @@ describe('OutboxRelay.tick', () => {
 });
 
 describe('OutboxRelay and its realtime relay (T-287)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('runs a realtime relay beside it by default, none with realtime: false', () => {
     const base = { system: fakeSystem(fakeQuery(() => NOW).query), broker: { connected: true, publish: () => Promise.resolve() }, logger: memoryLogger() };
     expect(new OutboxRelay(base).realtime).toBeInstanceOf(RealtimeRelay);
@@ -141,8 +145,10 @@ describe('OutboxRelay and its realtime relay (T-287)', () => {
     const relay = new OutboxRelay({ system: fakeSystem(query), broker: { connected: true, publish: () => Promise.resolve() }, logger: memoryLogger(), tickMs: 60_000, realtime: { tickMs: 60_000 } });
     await relay.tick();
     expect(statements.some((s) => s.sql === REALTIME_CLAIM_SQL)).toBe(false);
+    vi.useFakeTimers();
     relay.start();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Both first ticks are due at once (setTimeout 0); the next ones only after 60 s, which the fake clock never reaches.
+    await vi.advanceTimersByTimeAsync(0);
     await relay.stop();
     expect(statements.filter((s) => s.sql === REALTIME_CLAIM_SQL)).toHaveLength(1);
     expect(statements.filter((s) => s.sql === POLL_SQL)).toHaveLength(2);

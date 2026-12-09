@@ -150,7 +150,9 @@ export class RealtimeRelay {
         // Asked once per round: a broker lost during the round fails the publish, and the round rolls back.
         const send = this.#o.broker.connected;
         const rows = await query(REALTIME_CLAIM_SQL, [batch, maxAgeMs, send]);
-        // RETURNING has no order: oldest first, so that the events of one company leave in the order they were written.
+        // RETURNING has no order: oldest first within this round. That is the only order there is: several instances claim side by side
+        // (SKIP LOCKED) and a rolled-back round is published again later, so events may leave out of order across rounds and
+        // instances. They are invalidation hints (the panel refetches), never a log.
         const ordered = rows
           .map((row) => ({ orgId: String(row['org_id']), id: String(row['id']), expired: row['expired'], payload: row['payload'] }))
           .sort((a, b) => compareIds(a.id, b.id));

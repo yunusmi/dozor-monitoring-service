@@ -127,8 +127,39 @@ describe('announcements (live region) and the three states', () => {
     await waitFor(() => { expect(live().textContent).toMatch(/^Найдено \d+ результат/); });
     type(input, 'zzz');
     await waitFor(() => { expect(live().textContent).toBe('Ничего не нашлось по запросу «zzz»'); });
-    expect(screen.getByRole('heading', { level: 2, name: 'Ничего не нашлось' })).toBeTruthy();
+    expect(screen.getByText(/поиск идёт только в выбранном/)).toBeTruthy();
     expect(screen.queryAllByRole('option')).toHaveLength(0);
+  });
+
+  it('loading: says "searching" until the answer comes', async () => {
+    const { input } = await mountBox(OWNER, createFakeSearchSource(SAMPLE_HITS, { delayMs: 30 }));
+    type(input, 'gateway');
+    await waitFor(() => { expect(live().textContent).toBe('Ищем…'); });
+    await waitFor(() => { expect(live().textContent).toMatch(/Найдено/); });
+  });
+
+  it('error: an alert with a retry that asks again and recovers; the field stays usable', async () => {
+    let failing = true;
+    const source = createFakeSearchSource(SAMPLE_HITS, { fail: () => (failing ? new Error('boom') : null) });
+    const { input } = await mountBox(OWNER, source);
+    input.focus();
+    type(input, 'gateway');
+    const alert = await screen.findByRole('alert', {}, { timeout: 4000 });
+    expect(alert.textContent).toContain('Поиск не сработал');
+    failing = false;
+    fireEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
+    await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull(); });
+    expect((await screen.findAllByRole('option')).length).toBeGreaterThan(0);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('English: labels, group titles and the count', async () => {
+    const { input } = await mountBox({ role: 'owner', locale: 'en' });
+    expect(input.getAttribute('aria-label')).toBe('What are you looking for');
+    type(input, 'gateway');
+    await screen.findAllByRole('option');
+    expect(screen.getByRole('group', { name: 'Services' })).toBeTruthy();
+    expect(live().textContent).toMatch(/results found$/);
   });
 });
 

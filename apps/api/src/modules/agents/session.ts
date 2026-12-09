@@ -84,7 +84,11 @@ export interface SessionDeps {
   readonly logger: Logger;
   readonly params: AgentParams;
   readonly now: () => number;
-  /** A committed status change (online/offline) for the realtime feed. */
+  /**
+   * A committed status change (online/offline) for the realtime feed. `at` is the database time the store wrote (T-287, from the T-246
+   * review): the last_seen_at of the connection or frame that brought the agent back, so the panel's event time matches the stored
+   * times. An offline judgement still passes the time of this process: the store's report has no time of the judgement yet.
+   */
   readonly onStatus?: (agent: AgentPrincipal, status: 'online' | 'offline', at: number) => void;
   /** Where results go (T-215, handoff.ts): the broker for the worker. Absent: store.writeResult (no broker, no incident engine). */
   readonly results?: ResultSink;
@@ -172,7 +176,7 @@ export class AgentSession implements LiveConnection {
       }
       this.stored = state.lastSeenAt;
       this.lastSeenWrite = at;
-      if (state.wasOffline) this.deps.onStatus?.(this.agent, 'online', at);
+      if (state.wasOffline) this.deps.onStatus?.(this.agent, 'online', state.lastSeenAt);
       await this.sync();
     }, 0, false);
     this.resync = setInterval(() => this.enqueue(async () => void (await this.sync()), 0, false), this.deps.params.resyncMs);
@@ -386,7 +390,8 @@ export class AgentSession implements LiveConnection {
     const { outcome } = result;
     if (result.lastSeenAt !== null) this.stored = result.lastSeenAt;
     if (outcome === 'gone') this.close(AGENT_CLOSE.removed, 'removed');
-    else if (outcome === 'back_online') this.deps.onStatus?.(this.agent, 'online', at);
+    // The time the store wrote (store.seen always returns it with back_online); the time of this process only if it ever did not.
+    else if (outcome === 'back_online') this.deps.onStatus?.(this.agent, 'online', result.lastSeenAt ?? at);
   }
 
   private received(data: unknown, isBinary: boolean): void {

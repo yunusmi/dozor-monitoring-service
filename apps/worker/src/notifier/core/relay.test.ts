@@ -6,6 +6,7 @@ import { CLAIM_LEASE_MS, CLOCK_SKEW_MS } from './params.ts';
 import { OutboxRelay } from './relay.ts';
 import { POLL_SQL } from './rows.ts';
 import { decodeClaim, DELIVER_QUEUE } from './topology.ts';
+import { REALTIME_CLAIM_SQL, RealtimeRelay } from '../realtime/relay.ts';
 
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
 const ORG = '01890000-0000-7000-8000-000000000001';
@@ -121,5 +122,29 @@ describe('OutboxRelay.tick', () => {
     const t = setup([row({ status: 'weird' })]);
     expect((await t.relay.tick()).skipped).toBe(1);
     expect(t.updates()).toEqual([]);
+  });
+
+  it('never polls realtime rows (T-287): they have their own claim, a burst of them cannot fill the batch of pages', () => {
+    expect(POLL_SQL).toContain("status = 'pending' AND kind <> 'realtime'");
+  });
+});
+
+describe('OutboxRelay and its realtime relay (T-287)', () => {
+  it('runs a realtime relay beside it by default, none with realtime: false', () => {
+    const base = { system: fakeSystem(fakeQuery(() => NOW).query), broker: { connected: true, publish: () => Promise.resolve() }, logger: memoryLogger() };
+    expect(new OutboxRelay(base).realtime).toBeInstanceOf(RealtimeRelay);
+    expect(new OutboxRelay({ ...base, realtime: false }).realtime).toBeNull();
+  });
+
+  it('starts and stops the realtime relay with it; tick() stays the notify pass only', async () => {
+    const { query, statements } = fakeQuery(() => NOW);
+    const relay = new OutboxRelay({ system: fakeSystem(query), broker: { connected: true, publish: () => Promise.resolve() }, logger: memoryLogger(), tickMs: 60_000, realtime: { tickMs: 60_000 } });
+    await relay.tick();
+    expect(statements.some((s) => s.sql === REALTIME_CLAIM_SQL)).toBe(false);
+    relay.start();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await relay.stop();
+    expect(statements.filter((s) => s.sql === REALTIME_CLAIM_SQL)).toHaveLength(1);
+    expect(statements.filter((s) => s.sql === POLL_SQL)).toHaveLength(2);
   });
 });

@@ -13,6 +13,12 @@
 //
 // Every queue is durable and of type quorum. The arguments are fixed: a queue declared again with other arguments closes the channel
 // (PRECONDITION_FAILED), so a change needs a new queue name and a migration of the broker, never an edit here.
+//
+//   dozor.realtime (topic, durable)                  -> no queue of the worker; every API instance binds an exclusive auto-delete queue
+//                                                       of its own (apps/api ws/relay.ts). The worker's realtime relay publishes the
+//                                                       committed `realtime` outbox rows there (notifier/realtime/relay.ts), routing key
+//                                                       `event.<org_id>`. Declared exactly as the API declares it (same type, durable,
+//                                                       no arguments): either side may come first.
 import type { Channel } from 'amqplib';
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
 
@@ -21,6 +27,8 @@ export const RETRY_EXCHANGE = 'dozor.run.retry';
 // Not `x-`: a headers exchange ignores headers that start with `x-` when it matches.
 export const DELAY_HEADER = 'dozor-delay';
 export const DEAD_EXCHANGE = 'dozor.run.dead';
+/** The realtime feed of the panel (apps/api ws/relay.ts REALTIME_EXCHANGE). */
+export const REALTIME_EXCHANGE = 'dozor.realtime';
 
 /** Delay tiers in milliseconds, ascending. A delay is rounded up to the next tier, the longest is the cap. */
 export const DELAY_TIERS_MS = [1_000, 5_000, 15_000, 60_000] as const;
@@ -77,6 +85,7 @@ export async function assertTopology(channel: Channel): Promise<void> {
   await channel.assertExchange(RUN_EXCHANGE, 'direct', { durable: true });
   await channel.assertExchange(RETRY_EXCHANGE, 'headers', { durable: true });
   await channel.assertExchange(DEAD_EXCHANGE, 'fanout', { durable: true });
+  await channel.assertExchange(REALTIME_EXCHANGE, 'topic', { durable: true });
   await channel.assertQueue(DEAD_QUEUE, { durable: true, arguments: { ...DEAD_QUEUE_ARGUMENTS } });
   await channel.bindQueue(DEAD_QUEUE, DEAD_EXCHANGE, '');
   for (const tier of DELAY_TIERS_MS) {

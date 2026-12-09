@@ -12,7 +12,8 @@
 // row and the check in one statement; the duplicate test, the insert, the round of the result (planned by the engine) and the cursor in
 // the next one (it must start after the lock, to see what the writer it waited for committed); then the engine (incidents/engine.ts
 // afterStored). Every round trip here is made while the due row is held, and the other location of the same round waits for all of them.
-// writer.statements.integration.ts counts them.
+// writer.statements.integration.ts counts them. T-287 adds one statement per stored result: its realtime events (check.result, and
+// service.state after an incident change, which reads the state first: one more), outbox rows in the same transaction (realtime.ts).
 //
 // A conflict of the engine (a row changed by another transaction since it was read) rolls everything back, the result too, and the
 // whole transaction runs again (incidents/conflict.ts). The price of the one transaction: an engine error that repeats on every attempt
@@ -20,12 +21,13 @@
 import type { AppDatabase } from '@dozor/database/client';
 import type { NewResult } from '@dozor/database/models/ops';
 import { asConflict, retryOnConflict } from '../incidents/conflict.ts';
-import { IncidentEngine } from '../incidents/engine.ts';
+import { type EngineReport, IncidentEngine } from '../incidents/engine.ts';
 import { lockForResult, RESULT_LOOKBACK_MS, type RoundToCreate, type StoredResult, storeResultOnce } from '../incidents/store.ts';
 import type { RunJob } from '../jobs/job.ts';
 import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
 import type { RunResult } from '../runner/runner.ts';
+import { incidentsChanged, writeResultEvents } from './realtime.ts';
 
 const MAX_ERROR = 1000;
 const MAX_LATENCY = 600_000;
@@ -44,6 +46,8 @@ export interface WriterOptions {
   readonly logger?: Logger;
   /** Processing clock of the engine (core/incidents `at`). */
   readonly now?: () => number;
+  /** Realtime events of each stored result (results/realtime.ts, T-287); default true. */
+  readonly realtime?: boolean;
 }
 
 export class ResultWriter {
@@ -52,6 +56,7 @@ export class ResultWriter {
   readonly #engine: IncidentEngine | null;
   readonly #logger: Logger;
   readonly #now: () => number;
+  readonly #realtime: boolean;
 
   constructor(db: AppDatabase<unknown>, options: WriterOptions = {}) {
     this.#db = db;
@@ -59,6 +64,7 @@ export class ResultWriter {
     this.#logger = options.logger ?? silentLogger;
     this.#engine = options.engine === undefined ? new IncidentEngine({ logger: this.#logger }) : options.engine;
     this.#now = options.now ?? Date.now;
+    this.#realtime = options.realtime ?? true;
   }
 
   /** True when the run of this job already has its result (a redelivered or repeated job is acknowledged without running). */
@@ -111,8 +117,9 @@ export class ResultWriter {
             throw error;
           }
           if (!stored.inserted) return 'duplicate';
+          let report: EngineReport | undefined;
           try {
-            await this.#engine?.afterStored(
+            report = await this.#engine?.afterStored(
               scope,
               { lock, stored, planned: plan !== null },
               { checkId: job.checkId, envId: job.envId, roundAt: job.slotAt },
@@ -121,6 +128,15 @@ export class ResultWriter {
           } catch (error) {
             engine.failed = true;
             throw error;
+          }
+          if (this.#realtime) {
+            await writeResultEvents(query, this.#logger, {
+              orgId: job.orgId,
+              row,
+              serviceId: lock.check?.serviceId ?? null,
+              incidentsChanged: incidentsChanged(report),
+              decidedAt: now,
+            });
           }
           return 'written';
         }),

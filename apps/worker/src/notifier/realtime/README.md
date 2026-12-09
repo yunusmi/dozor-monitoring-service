@@ -1,0 +1,115 @@
+# Realtime events of the worker (T-287)
+
+The panel learns of what the worker commits through `dozor.realtime`, the exchange the API ws relay consumes
+(`apps/api/src/modules/ws/README.md`, "Feeding from the worker"). The worker never publishes an event directly: it writes an
+**outbox row of kind `realtime`** in the transaction of the change, and the realtime relay publishes committed rows. An event exists
+if and only if its change commits.
+
+## Writing an event: `writeRealtime(query, orgId, event)` (`write.ts`)
+
+```ts
+import { writeRealtime } from '../notifier/realtime/write.ts';
+
+// inside the tenant scope (dozor_app) of the change, with ITS query:
+await app.tenant(orgId, { timeoutMs }, async ({ query }) => {
+  ...change...
+  await writeRealtime(query, orgId, { type: 'incident.acked', org_id: orgId, env_id: envId, at: new Date(at).toISOString(),
+    data: { incident_id: id, number, status: 'acknowledged', severity } });
+});
+```
+
+- `event` is a `WsServerEvent` of `@dozor/contracts/ws`, or an array of them (one INSERT for up to 100).
+- **Fail closed.** Every event is checked before any statement (`event.ts` `realtimeEvent`), with the rules of the API relay: the
+  contract, no field the contract does not know (at any depth), `org_id` equal to `orgId` (`foreign_org`), at most 16 KiB on the wire.
+  A failure throws `RealtimeEventError {code, paths}` (paths, never values) and nothing is written; the caller's transaction is not
+  touched by it, the caller decides whether its change goes on.
+- `writeRealtimeHints(query, orgId, events, logger)`: for a change that must never fail because of a hint (a stored result, an offline
+  judgement). A refused event is logged as `realtime.event_refused {code, type}` and skipped; the rest is written.
+- Ids are lower-cased (envelope and `data`): the API compares them as strings with its own lower-case ids.
+- `at` is the time of the change as it is stored (the database clock or the decision instant that went into the rows), so the panel's
+  event time matches what it refetches.
+- The row is `INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'realtime', $2::jsonb)`, payload `{v: 1, event}` (T-310 schema,
+  `outbox_kind_check` with `realtime`). `dozor_app` may insert exactly these columns.
+
+### For the incident engine and the escalation timer (T-339, T-268 or a later round)
+
+Their emission points are not written yet. When they are:
+
+| Change | Event | Where |
+|---|---|---|
+| incident opened | `incident.opened` | engine, with the opening (incidents/store.ts insertIncident) |
+| severity, maintenance label, other fields | `incident.updated` | engine, with the conditional update |
+| acknowledged | `incident.acked` | API (already via `realtime.publish`) |
+| escalation step sent | `incident.escalated` | escalation timer, with the step |
+| resolved | `incident.resolved` | engine, with the closing |
+| timeline entry | `incident.event` (`event_type` text of 32) | wherever an incident event row is appended, if the panel shall see it live |
+
+Use `writeRealtime` in the same transaction (or `writeRealtimeHints` where a broken hint must not cost the change), env_id = the
+incident's environment, `data: {incident_id, number, status, severity}` as stored after the change.
+
+## What the worker emits today
+
+- `agent.status offline` (agents/sweep.ts): one per offline judgement, in its transaction, `env_id: null`, `at` = the judgement time
+  (database clock, as in the incidents and the no_data results). The same shape as the API's own (`apps/api agents/module.ts`).
+- `check.result` (results/writer.ts, results/agent-writer.ts): one per stored result (also an agent's `extra_run`), not for a
+  duplicate or a gone check; `at` = the stored `time`; `data` = check_id, location, ok (`outcome = ok`), latency_ms, status.
+  `kind` (optional in the contract) is left out to keep the row small.
+- `service.state` (same writers): when the engine opened, changed or closed an incident in the transaction; the state of the check's
+  service in the result's environment by the API's rule (worst open incident, else `ok` with data in the last 24 hours, else
+  `no_data`), `at` = the engine's decision instant. Not emitted: the change of an incident of another service that the check feeds
+  (the incident events above cover it once they exist), and `ok -> no_data` after 24 silent hours (nobody commits anything then).
+
+## Publishing: the realtime relay (`relay.ts`)
+
+Runs beside the notify relay in every worker instance that runs the relay (`OutboxRelay` creates and starts it; `realtime: false`
+turns it off). Its own timer (500 ms), its own claim and its own transactions:
+
+- The notify poll (core/rows.ts `POLL_SQL`) skips `kind = 'realtime'`; the realtime claim takes only that kind. A burst of check
+  results never fills or delays the batch of pages, and pages never delay the panel.
+- One round = one dozor_system transaction: up to 500 pending realtime rows locked `FOR NO KEY UPDATE SKIP LOCKED` (several relays
+  share the work) and set in the same statement to `expired` (older than 60 s by the database clock) or `sent`; each sent payload is
+  read again with the rules above (refused: written `failed`, counted, never published); the batch is published to `dozor.realtime`,
+  routing key `event.<org_id>`, body `{"kind":"event","event":...}`, not persistent, `expiration` 60 s, with publisher confirms,
+  **before** the commit. A failed publish rolls back the round: the rows stay pending (at least once; a copy is possible when the
+  commit fails after the confirms, events are invalidation hints).
+- A full round is followed at once by the next one, at most 10 per tick: 5 000 rows per tick (10 000 per second) per instance.
+- While the broker is down nothing is sent; rows older than 60 s are still written `expired`, so the backlog stays bounded.
+- Logs: `realtime.publish_failed {reason}`, `realtime.expired {count}`, `realtime.invalid {count}`, `realtime.relay_failed`. Never a
+  payload.
+
+### Volume (10 000 checks at 60 s)
+
+One `check.result` row per stored result: 10 000 / 60 s = 167 rows/s per location of a check; with the usual 1 to 3 locations
+**167 to 500 rows/s**, about 0.3 KB each (≈ 150 KB/s of outbox, ≈ 13 to 43 million rows a day). `service.state` adds a row only on
+an incident change (a few per minute). Every row is inserted once (one more statement in the result's transaction) and updated once
+by the relay. At 500 rows/s the relay runs one round of ≈ 250 rows per 500 ms tick per instance, far below its 10 000/s.
+
+**Retention is required before production**: sent and expired realtime rows stay in the outbox (no retention exists yet, see
+0003-21-outbox-children DEPLOY NOTE). See the report of T-287 for the request.
+
+## Broker permissions
+
+The worker publishes to `dozor.realtime` and declares it (amqp/topology.ts `assertTopology`, `topic`, durable, no arguments, the same
+declaration as the API, so either may start first).
+
+- **Dev stand:** every slot user has `configure`, `write` and `read` `.*` on its own vhost (`infra/dev/db.sh create`), so the worker of a
+  slot may declare and publish `dozor.realtime` there without a change.
+- **Production** (per vhost; RabbitMQ permissions are three regexes on resource names, `configure`, `write`, `read`). What T-287 adds
+  to the patterns the worker user already has for its own topology:
+
+  | User | configure | write | read |
+  |---|---|---|---|
+  | worker | `dozor\.realtime` (declares the exchange) | `dozor\.realtime` (publishes) | nothing (binds and consumes nothing there) |
+
+  For the API (T-172, T-188; listed here so the vhost is set up in one go): configure `dozor\.realtime` and `amq\.gen-.*` (its
+  server-named queues), write `dozor\.realtime` and `amq\.gen-.*` (publish, bind), read `dozor\.realtime` and `amq\.gen-.*` (bind,
+  consume). Example for the worker, with `<existing>` the patterns it has today (anchored alternatives):
+
+  ```sh
+  rabbitmqctl set_permissions -p <vhost> <worker user> '^(<existing configure>|dozor\.realtime)$' '^(<existing write>|dozor\.realtime)$' '<existing read>'
+  ```
+
+  Without `write` the publish is refused (the channel closes with ACCESS_REFUSED): the realtime relay logs
+  `realtime.publish_failed`, the rows stay pending and expire after 60 s; the broker connection is re-established by the worker.
+  Without `configure` the worker's topology declaration fails and the broker does not connect at all, so the permission must be in
+  place before the worker of T-287 is rolled out.

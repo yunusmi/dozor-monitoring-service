@@ -102,3 +102,8 @@ Each item: task it came from, where, what. Strike through when done.
 - `tokens/access.ts` archivedEnvIds `.filter(row.archivedAt instanceof Date)` exists for another module's stub and fails open; the query already filters non-null, drop the filter and fix the stub.
 - archivedEnvIds implemented three times (tokens/access.ts, secrets/store.ts, slo/store.ts); `apps/worker/src/janitor` sits beside `apps/worker/src/jobs/janitor`.
 - janitor COMPANIES_SQL returns every company that ever archived an environment (rows are kept after purge), one tenant transaction each per pass; T-238 should size the run interval.
+
+## T-345 (channels API gaps) round 1
+- `oncall/policies.controller.ts:96-99` validates policy channels before lockCompany, so a create racing a channel DELETE can store a target that no longer exists; the worker cancels such deliveries (channel_gone). Fix: lock the company before validating.
+- `apps/api/src/modules/alerting/README.md` route table and Channels section do not list delivery-stats, DELETE and test-all yet.
+- `packages/openapi/src/terraform/index.ts`: dozor_channel still says "no delete yet"; map channels.delete.

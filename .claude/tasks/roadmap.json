@@ -6812,7 +6812,7 @@
         "apps/api/src/modules/secrets/README.md",
         "apps/api/src/modules/secrets/secrets.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "packages/database/README.md lists secret_values.not_after in the grant matrix and the column table and says updated_at moves only on value_enc",
         "the secrets README has a deploy note: no mixed old/new API instances after 0003-03, roll the code back before running down",
@@ -6820,7 +6820,9 @@
         "the unlocked path re-reads only rows whose secret is still ca_cert (no false secrets.value_unreadable not_a_ca_bundle)",
         "integration tests for the notAfter-written-since-first-read branch and for a limited reader filling only visible rows"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus; README minors 1-2 applied by the orchestrator); orchestrator after merging main: secrets integration 36/36 on fresh dozor_t182x,y, secrets unit 23/23; agent: api lint/typecheck clean, unit 1099; check-diff OK 4 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

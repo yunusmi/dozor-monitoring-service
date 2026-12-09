@@ -17,7 +17,7 @@ import { issueToken } from '@dozor/crypto/tokens';
 import { uuidv7 } from '@dozor/database/client';
 import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
-import { loadContact, loadRoundPlace, loadTemplate } from '../core/load.ts';
+import { loadContact, loadRoundPlace, loadTemplate, loadUserLocale } from '../core/load.ts';
 import { MAX_VALUE_LENGTH, SCOPE_TIMEOUT_MS } from '../core/params.ts';
 import type { Delivery } from '../core/payload.ts';
 import { builtInText, type MessageFacts, normaliseTemplate, subjectOf, templateContext } from '../core/render.ts';
@@ -174,6 +174,7 @@ export class PushSender implements MessageHandler {
     if (reachable.length === 0) return { status: 'retry', reason: 'push.no_provider_for_devices' };
     const now = await databaseNow(query);
     const timeZone = await orgTimeZone(query, orgId);
+    const locale = await loadUserLocale(query, orgId, target.userId);
     let facts: MessageFacts;
     let incident: PushIncidentRow | null = null;
     if (subject.type === 'incident') {
@@ -189,6 +190,7 @@ export class PushSender implements MessageHandler {
         serviceName: incident.serviceName,
         startedAtMs: incident.startedAtMs,
         timeZone,
+        locale,
       };
     } else {
       const place = await loadRoundPlace(query, orgId, subject.checkId, subject.envId);
@@ -201,6 +203,7 @@ export class PushSender implements MessageHandler {
         serviceName: place.serviceName,
         startedAtMs: subject.roundAt,
         timeZone,
+        locale,
       };
     }
     const builtIn = delivery.event === 'round_invalid' || delivery.event === 'escalation_invalid';

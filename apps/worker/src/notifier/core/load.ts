@@ -205,6 +205,13 @@ export async function loadTemplate(query: Query, orgId: string, event: string, c
   return typeof body === 'string' ? body : null;
 }
 
+/** users.locale of a member of the company as stored ('ru' | 'en'); null when the member or the value is missing. The texts treat anything but 'en' as Russian. */
+export async function loadUserLocale(query: Query, orgId: string, userId: string): Promise<string | null> {
+  const rows = await query('SELECT u.locale FROM users u JOIN memberships m ON m.user_id = u.id AND m.org_id = $1 WHERE u.id = $2', [orgId, userId]);
+  const locale = rows[0]?.['locale'];
+  return typeof locale === 'string' ? locale : null;
+}
+
 /** A contact of a member of this company, as it is now. */
 export async function loadContact(query: Query, userId: string, contactId: string): Promise<ContactRow | null> {
   const rows = await query('SELECT id, type, value, verified_at FROM user_contacts WHERE user_id = $1 AND id = $2', [userId, contactId]);

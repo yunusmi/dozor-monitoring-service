@@ -2,7 +2,7 @@
 name: frontend
 description: Zone agent - web frontend. Use for tasks that own UI paths.
 tools: Read, Edit, Write, Bash, Grep, Glob, Skill
-model: sonnet
+model: opus
 maxTurns: 80
 ---
 

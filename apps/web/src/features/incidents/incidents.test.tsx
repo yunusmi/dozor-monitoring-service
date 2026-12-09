@@ -272,10 +272,14 @@ describe('I1: the list', () => {
         </>
       );
     }
-    await mount(<Again />, OWNER, manualClock());
+    const app = await mount(<Again />, OWNER, manualClock());
     const table = await screen.findByRole('table', { name: 'Инциденты' });
     await waitFor(() => { expect(within(table).getAllByText('Участник')).toHaveLength(1); });
     expect(source.calls.members).toHaveLength(1);
+    // the refusal never goes stale (not only for the 5 minutes of a list): read the staleTime as wired
+    const members = app.app.queryClient.getQueryCache().getAll().find((q) => q.queryKey[3] === 'incident-members' && q.observers.length > 0);
+    const stale = members?.observers[0]?.options.staleTime;
+    expect(typeof stale === 'function' && members !== undefined ? stale(members) : stale).toBe(Number.POSITIVE_INFINITY);
     fireEvent.click(screen.getByRole('button', { name: 'again' }));
     await waitFor(() => { expect(table.isConnected).toBe(false); });
     const again = await screen.findByRole('table', { name: 'Инциденты' });

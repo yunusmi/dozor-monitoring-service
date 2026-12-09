@@ -444,6 +444,12 @@ describe('A2: the chain, the last error, the names', () => {
     await liveCheckResult(app.app.queryClient);
     expect(source.calls.graphs).toHaveLength(1);
     expect(source.calls.results).toHaveLength(1);
+    // both refusals never go stale (no re-read on the next mount): the staleTime as wired
+    for (const resource of ['incident-graph', 'incident-last-error']) {
+      const query = app.app.queryClient.getQueryCache().getAll().find((q) => q.queryKey[3] === resource && q.observers.length > 0);
+      const stale = query?.observers[0]?.options.staleTime;
+      expect(typeof stale === 'function' && query !== undefined ? stale(query) : stale, resource).toBe(Number.POSITIVE_INFINITY);
+    }
   });
   it('a check.result does not re-read the graph or the 100 results (their own resources)', async () => {
     const source = fakeOf();

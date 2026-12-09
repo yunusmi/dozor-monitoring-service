@@ -131,6 +131,8 @@ describe('alert rules in the incident engine', () => {
     for (const n of [0, 1, 2]) await round(wq, quiet, n, { fra: fail, hel: fail });
     expect(await reasons(quiet)).toEqual(['opened']);
 
+    // the same slots for the second company: the processing clock starts again (a clock past the deadline of round 0 judges it blind)
+    clock = 0;
     const loud = await company();
     await setDefaults(loud, { cooldown_critical_min: 0 });
     const wl = writer();

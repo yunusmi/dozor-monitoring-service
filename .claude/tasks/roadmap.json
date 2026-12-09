@@ -9501,7 +9501,7 @@
         "apps/worker/src/escalation/**",
         "apps/web/src/features/status/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "contract incidentsStatusPage served",
         "status_updates row and incident event in one transaction",

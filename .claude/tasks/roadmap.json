@@ -9204,7 +9204,7 @@
       "id": "T-260",
       "phase": 1,
       "priority": "P2",
-      "title": "On-call swap notices, swap expiry and janitor wiring (coverage map package 3; T-262 and T-327 folded in): the notifier delivers oncall_swap outbox rows, a worker sweep expires pending swap requests whose shift has started, the T-058 janitor runs in the worker",
+      "title": "On-call swap notices, swap expiry and janitor wiring (coverage map package 3; T-262 and T-327 folded in): the oncall_swap payload schema and texts (delivery in T-340), a worker sweep expires pending swap requests whose shift has started, the T-058 janitor runs in the worker",
       "agent": "backend",
       "model": "opus",
       "deps": [
@@ -9236,12 +9236,12 @@
       ],
       "status": "IN_REVIEW",
       "acceptance": [
-        "requested swap tells the recipient, accepted swap tells both people",
-        "localized ru/en text",
+        "(moved to T-340) requested swap tells the recipient, accepted swap tells both people",
+        "(moved to T-340) localized ru/en text",
         "unknown source still fails closed",
-        "unit + notifier integration test",
+        "(moved to T-340) unit + notifier integration test",
         "(T-262) a pending request past its start becomes expired exactly once",
-        "(T-262) the expiry notification is sent",
+        "(moved to T-340) (T-262) the expiry notification is sent",
         "(T-262) integration test",
         "(T-327) the janitor runs on exactly one worker (or is safe on all, documented)",
         "(T-327) stop() awaited on shutdown within the stop budget",
@@ -11737,7 +11737,9 @@
         "ru/en by recipient locale",
         "unknown source still fails closed",
         "notifier integration test",
-        "the expiry rows of the T-260 sweep are delivered"
+        "the expiry rows of the T-260 sweep are delivered",
+        "from the T-260 review m3 (owner question): no notice for a request whose shift started more than 60 minutes ago or already ended (the row still expires), so a deploy after downtime sends no burst of stale notices (BUSINESS_LOGIC 6)",
+        "from the T-260 review m7: until delivery, oncall_swap rows fail as notifier.message_unreadable at error level"
       ],
       "evidence": [],
       "review": null,

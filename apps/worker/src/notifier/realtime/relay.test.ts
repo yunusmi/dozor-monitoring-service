@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OutgoingMessage } from '../../amqp/broker.ts';
 import { fakeQuery, memoryLogger } from '../core/fakes.test-support.ts';
 import type { Query, SystemRunner } from '../core/rows.ts';
-import { REALTIME_BATCH, REALTIME_CLAIM_SQL, REALTIME_MAX_AGE_MS, RealtimeRelay } from './relay.ts';
+import { REALTIME_BATCH, REALTIME_CLAIM_SQL, REALTIME_MAX_AGE_MS, RealtimeRelay, realtimePublisher } from './relay.ts';
 
 const ORG = '01890000-0000-7000-8000-000000000001';
 const ORG2 = '01890000-0000-7000-8000-000000000002';
@@ -187,5 +187,20 @@ describe('RealtimeRelay start/stop', () => {
     expect(seen).toBeGreaterThanOrEqual(3);
     expect(calls).toBe(seen);
     expect(logger.events()).toContain('realtime.relay_failed');
+  });
+});
+
+describe('realtimePublisher', () => {
+  it("is the broker's isolated realtime channel, never its main publisher", async () => {
+    const open = { value: false };
+    const publishOn = vi.fn<(name: string, messages: readonly OutgoingMessage[]) => Promise<void>>(() => Promise.resolve());
+    const connectedOn = vi.fn<(name: string) => boolean>(() => open.value);
+    const publisher = realtimePublisher({ connectedOn, publishOn });
+    expect(publisher.connected).toBe(false);
+    open.value = true;
+    expect(publisher.connected).toBe(true);
+    await publisher.publish([]);
+    expect(connectedOn).toHaveBeenCalledWith('realtime');
+    expect(publishOn).toHaveBeenCalledWith('realtime', []);
   });
 });

@@ -59,8 +59,10 @@ export function startNotifier(deps: NotifierDeps): RunningNotifier {
     },
     ...(deps.prefetch === undefined ? {} : { prefetch: deps.prefetch }),
   });
+  // realtime: false: the worker runs one realtime relay per instance itself, on the isolated channel, whatever WORKER_NOTIFIER says
+  // (worker.ts, T-287); the notify relay must not run a second one on the main channel.
   const relay = deps.relay
-    ? new OutboxRelay({ system: deps.system, broker: deps.broker, logger: deps.logger, ...(deps.relayTickMs === undefined ? {} : { tickMs: deps.relayTickMs }) })
+    ? new OutboxRelay({ system: deps.system, broker: deps.broker, logger: deps.logger, realtime: false, ...(deps.relayTickMs === undefined ? {} : { tickMs: deps.relayTickMs }) })
     : null;
   const sweep = deps.relay
     ? new MaintenanceSweep({ system: deps.system, app: deps.app, logger: deps.logger, ...(deps.sweepTickMs === undefined ? {} : { tickMs: deps.sweepTickMs }) })

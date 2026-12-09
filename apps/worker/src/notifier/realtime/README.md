@@ -61,15 +61,12 @@ incident's environment, `data: {incident_id, number, status, severity}` as store
 
 ## Publishing: the realtime relay (`relay.ts`)
 
-Runs beside the notify relay in every worker instance that runs the relay (`OutboxRelay` creates and starts it; `realtime: false`
-turns it off). Its own timer (500 ms), its own claim and its own transactions.
-
-**Invariant: some instance of the deployment runs the relay.** The rows are written by every instance that stores results or sweeps
-agents, but the realtime relay runs only where `WORKER_NOTIFIER=on` (worker.ts starts the notifier, hence `OutboxRelay`, only
-there). config.ts already requires at least one such worker per deployment (the pages need it too); with none, pending realtime rows
-(and pages) pile up in the outbox, about 500 rows/s, unbounded. FOLLOW-UP outside T-287's files (worker.ts, notifier/core/index.ts):
-start a `RealtimeRelay({system, broker, logger})` on every instance that has a broker, independent of `WORKER_NOTIFIER`, and pass
-`realtime: false` to the `OutboxRelay` of `startNotifier`, so the invariant no longer depends on the notifier flag.
+**One per worker instance, whatever `WORKER_NOTIFIER` says.** Every instance writes realtime rows (results, offline judgements), so
+every instance drains them: worker.ts starts one `RealtimeRelay` after the broker connects and stops it with the other producers
+(`RunningWorker.realtime`). startNotifier passes `realtime: false` to its `OutboxRelay`, so the notify relay runs no second one
+(built directly, as in tests, an `OutboxRelay` runs one beside it on the broker it is given). Its own timer (500 ms), its own claim
+and its own transactions; the relays of several instances share the rows (SKIP LOCKED). In the worker it publishes on the broker's
+**isolated realtime channel** (`realtimePublisher`, below), never on the channel of the runs and pages.
 
 How it works:
 
@@ -107,8 +104,8 @@ tuples for autovacuum at the same rate as the inserts.
 
 ## Broker permissions
 
-The worker publishes to `dozor.realtime` and declares it (amqp/topology.ts `assertTopology`, `topic`, durable, no arguments, the same
-declaration as the API, so either may start first).
+The worker publishes to `dozor.realtime` and declares it (amqp/topology.ts `assertRealtimeTopology`, `topic`, durable, no arguments,
+the same declaration as the API, so either may start first), both on the isolated realtime channel of its broker connection.
 
 - **Dev stand:** every slot user has `configure`, `write` and `read` `.*` on its own vhost (`infra/dev/db.sh create`), so the worker of a
   slot may declare and publish `dozor.realtime` there without a change.
@@ -127,19 +124,21 @@ declaration as the API, so either may start first).
   rabbitmqctl set_permissions -p <vhost> <worker user> '^(<existing configure>|dozor\.realtime)$' '^(<existing write>|dozor\.realtime)$' '<existing read>'
   ```
 
-  **Blast radius of a missing permission.** The realtime relay publishes on the broker's single confirm channel, the one the
-  scheduler, the run consumers' deferrals and the notify relay publish on (amqp/broker.ts). Without `write` the broker refuses the
-  publish by closing that channel with ACCESS_REFUSED, and the broker drops and re-establishes the whole connection: every realtime
-  tick with pending rows (every 500 ms) then interrupts all publishing and consuming of the instance, not only the panel's events
-  (logs `amqp.channel_error`, `amqp.connection_lost`, `realtime.publish_failed` in a loop; the rows expire after 60 s). Without
-  `configure` the topology declaration fails and the broker never connects at all. So the permission must be in place **before** the
-  worker of T-287 is rolled out (see the deploy order below). FOLLOW-UP outside T-287's files (amqp/broker.ts): a confirm channel of
-  its own for the realtime publishes, so a refusal closes only that channel.
+  **Blast radius of a missing permission: the panel's events only.** The broker opens a confirm channel of its own for realtime
+  (amqp/broker.ts `isolated`, `REALTIME_CHANNEL`; same publisher confirms and 5 s timeout as the main channel), declares the
+  exchange on it and publishes only realtime there. RabbitMQ answers a refused declaration or publish (ACCESS_REFUSED, 403) with a
+  close of that channel, not of the connection: the realtime publish fails at once, the channel is reopened alone with the reconnect
+  backoff (250 ms .. 30 s, growing while the refusals go on, reset by a confirmed publish), and the connection, the main publisher
+  (scheduler, deferrals, notify relay) and every consumer stay up. Meanwhile the realtime relay sends nothing and only deletes the
+  rows older than 60 s. Logs: `amqp.isolated_channel_error {channel, reason}`, `amqp.isolated_channel_closed`,
+  `amqp.isolated_channel_failed` (a setup that failed), `realtime.publish_failed`, `realtime.expired`. Still grant the permission
+  before rolling out the worker of T-287 (deploy order below), or the panel gets no events from it.
 
 ## Deploy order
 
 1. Migration `0003-92-outbox-realtime` (T-310): the `realtime` kind, `outbox_realtime_pending_idx`, DELETE for dozor_system and the
    trigger. A worker of T-287 on an older schema fails every result write (the outbox check refuses the kind).
-2. Broker permissions of the worker user on every vhost: `configure` and `write` on `dozor\.realtime` (above).
-3. This worker, with at least one instance on `WORKER_NOTIFIER=on` (the invariant above).
+2. Broker permissions of the worker user on every vhost: `configure` and `write` on `dozor\.realtime` (above). Without them the
+   worker runs, but the panel gets no events from it.
+3. This worker (every instance runs a realtime relay).
 4. Afterwards, the follow-up migration that narrows `outbox_pending_idx` (above).

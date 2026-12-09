@@ -7,8 +7,9 @@
 // The retry state lives only in Postgres. A publish that fails, a broker that loses the message or a consumer that dies leaves the row
 // claimed: when the claim runs out the row is due again and published again. While the broker is down nothing is claimed.
 //
-// Rows of kind `realtime` (T-287) are not polled here (rows.ts POLL_SQL): the relay runs a RealtimeRelay beside it (realtime/relay.ts),
-// with its own timer, claim and transactions, started and stopped with this one. Pass `realtime: false` to run without it.
+// Rows of kind `realtime` (T-287) are not polled here (rows.ts POLL_SQL). In the worker they have a RealtimeRelay of their own per
+// instance (worker.ts, on the broker's isolated realtime channel) and startNotifier passes `realtime: false`. Built directly (tests,
+// tools) the relay runs a RealtimeRelay beside it on the broker it is given, started and stopped with this one.
 import { decideSend } from '@dozor/core/notify';
 import { type Broker, reason } from '../../amqp/broker.ts';
 import type { Logger } from '../../logger.ts';
@@ -24,7 +25,7 @@ export interface RelayOptions {
   readonly tickMs?: number;
   readonly batch?: number;
   readonly claimLeaseMs?: number;
-  /** The realtime relay beside this one (default: on, with its own defaults); false: none in this process. */
+  /** The realtime relay beside this one (default: on, with its own defaults); false: none (the worker runs its own, worker.ts). */
   readonly realtime?: false | Partial<Pick<RealtimeRelayOptions, 'tickMs' | 'batch' | 'roundsPerTick' | 'maxAgeMs'>>;
 }
 

@@ -16,8 +16,8 @@
 //     confirms (events are invalidation hints, the API README "Order and loss").
 // A full batch is followed at once by the next round, at most `roundsPerTick` rounds per tick. While the broker is down nothing is sent;
 // rows older than `maxAgeMs` are still deleted (counted as expired), so the pending set stays bounded (rate x maxAgeMs).
-import { type Broker, type OutgoingMessage, reason } from '../../amqp/broker.ts';
-import { REALTIME_EXCHANGE } from '../../amqp/topology.ts';
+import { type Broker, type OutgoingMessage, type Publisher, reason } from '../../amqp/broker.ts';
+import { REALTIME_CHANNEL, REALTIME_EXCHANGE } from '../../amqp/topology.ts';
 import type { Logger } from '../../logger.ts';
 import type { SystemRunner } from '../core/rows.ts';
 import { readRealtimePayload, relayBody, relayRoutingKey } from './event.ts';
@@ -52,7 +52,8 @@ export const REALTIME_CLAIM_SQL = `WITH picked AS (
 
 export interface RealtimeRelayOptions {
   readonly system: SystemRunner;
-  readonly broker: Pick<Broker, 'publish' | 'connected'>;
+  /** The isolated realtime channel of the broker in the worker (realtimePublisher). */
+  readonly broker: Publisher;
   readonly logger: Logger;
   readonly tickMs?: number;
   readonly batch?: number;
@@ -203,6 +204,16 @@ export class RealtimeRelay {
         });
     }, delayMs);
   }
+}
+
+/** The broker's isolated realtime channel (REALTIME_CHANNEL, opened by worker.ts with assertRealtimeTopology) as a Publisher. */
+export function realtimePublisher(broker: Pick<Broker, 'connectedOn' | 'publishOn'>): Publisher {
+  return {
+    get connected() {
+      return broker.connectedOn(REALTIME_CHANNEL);
+    },
+    publish: (messages) => broker.publishOn(REALTIME_CHANNEL, messages),
+  };
 }
 
 /** bigint ids as decimal strings, compared by value (a malformed one sorts last). */

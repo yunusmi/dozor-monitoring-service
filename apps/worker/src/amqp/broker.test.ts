@@ -2,14 +2,12 @@ import { EventEmitter } from 'node:events';
 import type { ChannelModel } from 'amqplib';
 import { describe, expect, it, vi } from 'vitest';
 import { silentLogger } from '../logger.ts';
-import { Broker, BrokerUnavailableError, CONNECT_TIMEOUT_MS, withHeartbeat } from './broker.ts';
+import { Broker, type BrokerOptions, BrokerUnavailableError, CONNECT_TIMEOUT_MS, withHeartbeat } from './broker.ts';
 
-/** A connection with a confirm channel that accepts the topology and confirms (or refuses) every publish. */
-class FakeModel extends EventEmitter {
-  confirm: (error: Error | null) => void = () => undefined;
-  readonly published: string[] = [];
-  nack = false;
-  readonly channel = Object.assign(new EventEmitter(), {
+/** A confirm channel that accepts the topology and confirms (or refuses) every publish. */
+function fakeChannel(model: FakeModel) {
+  const channel = Object.assign(new EventEmitter(), {
+    closed: false,
     assertExchange: () => Promise.resolve({}),
     assertQueue: () => Promise.resolve({}),
     bindQueue: () => Promise.resolve({}),
@@ -20,23 +18,52 @@ class FakeModel extends EventEmitter {
       _options: object,
       callback: (error: Error | null) => void,
     ) => {
-      this.published.push(routingKey);
-      queueMicrotask(() => callback(this.nack ? new Error('nack') : null));
+      model.published.push(routingKey);
+      queueMicrotask(() => callback(model.nack ? new Error('nack') : null));
       return true;
     },
+    close: vi.fn(() => {
+      channel.shut();
+      return Promise.resolve();
+    }),
+    /** Closed (by the broker, or by close()): emits close once. */
+    shut(error?: Error): void {
+      if (channel.closed) return;
+      channel.closed = true;
+      if (error !== undefined) channel.emit('error', error);
+      channel.emit('close');
+    },
   });
-  createConfirmChannel = () => Promise.resolve(this.channel);
+  return channel;
+}
+
+/** A connection whose first channel is the publisher; every further one (isolated channels) is kept in `channels`. */
+class FakeModel extends EventEmitter {
+  readonly published: string[] = [];
+  nack = false;
+  readonly channels: ReturnType<typeof fakeChannel>[] = [];
+  get channel(): ReturnType<typeof fakeChannel> {
+    return this.channels[0] ?? this.#first;
+  }
+  readonly #first = fakeChannel(this);
+  createConfirmChannel = vi.fn(() => {
+    const channel = this.channels.length === 0 ? this.#first : fakeChannel(this);
+    this.channels.push(channel);
+    return Promise.resolve(channel);
+  });
   close = vi.fn(() => {
+    for (const channel of this.channels) channel.shut();
     this.emit('close');
     return Promise.resolve();
   });
   /** The broker went away. */
   lose(): void {
+    for (const channel of this.channels) channel.shut();
     this.emit('close', new Error('connection lost'));
   }
 }
 
-function setup(failures = 0) {
+function setup(failures = 0, isolated?: BrokerOptions['isolated']) {
   const models: FakeModel[] = [];
   let left = failures;
   const connect = vi.fn(() => {
@@ -54,6 +81,7 @@ function setup(failures = 0) {
     connectionName: 'test',
     backoff: { initialMs: 1, maxMs: 4, factor: 2 },
     connect,
+    ...(isolated === undefined ? {} : { isolated }),
   });
   return { broker, connect, models };
 }
@@ -237,5 +265,96 @@ describe('Broker confirms', () => {
     broker.onConnect(() => broker.publish([message]));
     await broker.start();
     await broker.close();
+  });
+});
+
+describe('Broker isolated channels (T-287)', () => {
+  const realtime = { exchange: 'dozor.realtime', routingKey: 'event.org', body: Buffer.from('{}'), options: {} };
+
+  it('opens each isolated channel on connect with its setup, apart from the publisher', async () => {
+    const declared = vi.fn(() => Promise.resolve());
+    const { broker, models } = setup(0, { realtime: declared });
+    await broker.start();
+    const model = models[0]!;
+    expect(model.channels).toHaveLength(2);
+    expect(declared).toHaveBeenCalledWith(model.channels[1]);
+    expect(broker.connectedOn('realtime')).toBe(true);
+    const onMain = vi.spyOn(model.channels[0]!, 'publish');
+    const onIsolated = vi.spyOn(model.channels[1]!, 'publish');
+    await broker.publishOn('realtime', [realtime]);
+    expect(onIsolated).toHaveBeenCalledTimes(1);
+    expect(onMain).not.toHaveBeenCalled();
+    expect(() => broker.connectedOn('other')).toThrow(RangeError);
+    await broker.close();
+    expect(broker.connectedOn('realtime')).toBe(false);
+  });
+
+  it('a refused publish closes only the isolated channel: connection, publisher and consumers stay up; it comes back alone after a backoff', async () => {
+    const declared = vi.fn(() => Promise.resolve());
+    const { broker, connect, models } = setup(0, { realtime: declared });
+    const consumers = vi.fn(() => Promise.resolve());
+    broker.onConnect(consumers);
+    await broker.start();
+    const model = models[0]!;
+    const refused = model.channels[1]!;
+    // The broker answers the publish with a channel close (403 ACCESS_REFUSED) and never confirms it.
+    refused.publish = (_e: string, routingKey: string) => {
+      model.published.push(routingKey);
+      queueMicrotask(() => refused.shut(Object.assign(new Error('ACCESS_REFUSED'), { code: 403 })));
+      return true;
+    };
+    vi.useFakeTimers();
+    try {
+      const failed = expect(broker.publishOn('realtime', [realtime])).rejects.toThrow(BrokerUnavailableError);
+      await vi.advanceTimersByTimeAsync(0);
+      await failed;
+      expect(broker.connectedOn('realtime')).toBe(false);
+      await expect(broker.publishOn('realtime', [realtime])).rejects.toThrow('the channel is not open');
+      expect(broker.connected).toBe(true);
+      expect(model.close).not.toHaveBeenCalled();
+      await broker.publish([message]);
+      // Reopened after the backoff (1..4 ms here), on the same connection, with its setup; the consumers were not set up again.
+      await vi.advanceTimersByTimeAsync(10);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(broker.connectedOn('realtime')).toBe(true);
+    expect(model.channels).toHaveLength(3);
+    expect(declared).toHaveBeenCalledTimes(2);
+    expect(consumers).toHaveBeenCalledTimes(1);
+    expect(connect).toHaveBeenCalledTimes(1);
+    await broker.publishOn('realtime', [realtime]);
+    await broker.close();
+  });
+
+  it('a setup the broker refuses never fails the connect: the channel is retried alone with backoff until it succeeds', async () => {
+    let refusals = 2;
+    const declared = vi.fn(() => (refusals-- > 0 ? Promise.reject(Object.assign(new Error('ACCESS_REFUSED'), { code: 403 })) : Promise.resolve()));
+    const { broker, connect, models } = setup(0, { realtime: declared });
+    await broker.start();
+    expect(broker.connected).toBe(true);
+    expect(broker.connectedOn('realtime')).toBe(false);
+    await vi.waitFor(() => expect(broker.connectedOn('realtime')).toBe(true));
+    expect(declared).toHaveBeenCalledTimes(3);
+    expect(models[0]!.channels[1]!.close).toHaveBeenCalled();
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(models[0]!.close).not.toHaveBeenCalled();
+    await broker.close();
+  });
+
+  it('goes down with a lost connection and comes back with the next one; no retry timer survives close', async () => {
+    const declared = vi.fn(() => Promise.resolve());
+    const { broker, models } = setup(0, { realtime: declared });
+    await broker.start();
+    models[0]!.lose();
+    expect(broker.connectedOn('realtime')).toBe(false);
+    await expect(broker.publishOn('realtime', [realtime])).rejects.toThrow(BrokerUnavailableError);
+    await vi.waitFor(() => expect(broker.connectedOn('realtime')).toBe(true));
+    expect(models).toHaveLength(2);
+    expect(declared).toHaveBeenCalledTimes(2);
+    models[1]!.channels[1]!.shut(new Error('ACCESS_REFUSED'));
+    await broker.close();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(models[1]!.createConfirmChannel).toHaveBeenCalledTimes(2);
   });
 });

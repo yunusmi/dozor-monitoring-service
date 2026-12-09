@@ -2,7 +2,7 @@
 name: qa
 description: Automated tests and live QA - writes tests, runs e2e/visual/a11y checks in browsers, simulators and emulators against a LOCAL stand, reports defects. Never edits product code.
 tools: Read, Edit, Write, Bash, Grep, Glob, Skill
-model: sonnet
+model: opus
 maxTurns: 80
 ---
 

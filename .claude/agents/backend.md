@@ -2,7 +2,7 @@
 name: backend
 description: Zone agent - backend, i.e. API, worker, agent, database, domain logic. Use for tasks that own server-side paths.
 tools: Read, Edit, Write, Bash, Grep, Glob, Skill
-model: sonnet
+model: opus
 maxTurns: 80
 ---
 

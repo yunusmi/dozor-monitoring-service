@@ -2,7 +2,7 @@
 name: Explore
 description: Fast read-only discovery in code and docs (replaces the built-in Explore with a cheaper model). Returns conclusions with paths and line numbers, not file contents.
 tools: Read, Grep, Glob, Bash
-model: haiku
+model: opus
 maxTurns: 40
 ---
 

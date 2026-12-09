@@ -59,3 +59,6 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-338 (web A2 incident)
 - The graph is not refreshed by realtime or polling; a dependency edit shows after 5 min on refocus or remount.
 - The 1 h window margin assumes the client clock is at most 1 h behind the server.
+
+## T-328 (digest, reminders, SLO burn)
+- Cursors and the once-only problem log live in process memory: a restart starts from the first page and logs a problem once more.

@@ -13,10 +13,10 @@ import { MAX_SERVICES_AT_ONCE } from './contract';
 import { messages, type OnboardingT } from './messages';
 import { useFocusOnMount } from './focus';
 import { keyMayRenew, outcomeOf } from './outcome';
+import { createProbeLane, RATE_LIMIT_WAIT_MS } from './probeLane';
 import { currentVerdict, nameFromUrl, parseAddress, rowProblem, savableRows, splitPasted, type RowProblem, type RowResult, type ServiceRow } from './rules';
 import type { OnboardingSource } from './source';
 
-const PROBES_AT_ONCE = 4;
 
 const problemText = (t: OnboardingT, p: RowProblem): string =>
   p === 'https' ? t('rowNeedHttps') : p === 'internal' ? t('rowInternal') : p === 'name' ? t('rowBadName') : p === 'duplicate' ? t('rowDuplicate') : t('rowBadUrl');
@@ -49,13 +49,9 @@ function httpText(t: OnboardingT, a: HttpAnswer): string {
   return a.latencyMs === null ? t('httpStatus', { status: a.status }) : t('httpStatusTime', { status: a.status, ms: msOf(a.latencyMs) });
 }
 
-/** Runs `job` over `items` with at most `width` at once. */
-async function pool<T>(items: readonly T[], width: number, job: (item: T) => Promise<void>): Promise<void> {
-  const queue = [...items];
-  const worker = async (): Promise<void> => {
-    for (let item = queue.shift(); item !== undefined; item = queue.shift()) await job(item);
-  };
-  await Promise.all(Array.from({ length: Math.min(width, queue.length) }, worker));
+/** Runs `job` over `items` one after another (the API runs one test per caller and company at a time). */
+async function oneByOne<T>(items: readonly T[], job: (item: T) => Promise<void>): Promise<void> {
+  for (const item of items) await job(item);
 }
 
 /** O3: the quick list of http addresses. Next is blocked until one address answers; an address that does not answer is not saved. */
@@ -64,12 +60,15 @@ export function ServicesStep({
   productionId,
   onDone,
   onSkip,
+  rateLimitWaitMs = RATE_LIMIT_WAIT_MS,
 }: {
   source: OnboardingSource;
   /** null: the company has no production environment (nothing to check or save). */
   productionId: string | null;
   onDone: () => void;
   onSkip: () => void;
+  /** The wait after a 429 of a probe before it is asked again (tests make it short). */
+  rateLimitWaitMs?: number;
 }) {
   const t = messages.useT();
   const heading = useFocusOnMount<HTMLHeadingElement>();
@@ -88,6 +87,8 @@ export function ServicesStep({
   const [error, setError] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
   const aborter = useRef(new AbortController());
+  // every probe of the step goes through one lane: the tcp ones of "check all" and the http ones after the save never overlap
+  const [lane] = useState(() => createProbeLane(rateLimitWaitMs));
   // one Idempotency-Key per (row, content): a retry after an unknown outcome repeats the same request, an edit is a new one
   const keys = useRef(new Map<string, string>());
   const keyFor = (scope: string): string => {
@@ -100,7 +101,9 @@ export function ServicesStep({
   };
 
   useEffect(() => {
-    const controller = aborter.current;
+    // made here, not at the first render: StrictMode runs the effect twice and the first cleanup must not abort the live controller
+    const controller = new AbortController();
+    aborter.current = controller;
     return () => { controller.abort(); };
   }, []);
 
@@ -114,7 +117,9 @@ export function ServicesStep({
     const forUrl = row.url.trim();
     setResult(row.id, { verdict: 'checking', latencyMs: null, forUrl });
     try {
-      const answer = await source.probe({ kind: 'tcp', config: { host: address.value.host, port: address.value.port }, env_id: productionId, run_from: 'fra' }, aborter.current.signal);
+      const signal = aborter.current.signal;
+      const env = productionId;
+      const answer = await lane.run(() => source.probe({ kind: 'tcp', config: { host: address.value.host, port: address.value.port }, env_id: env, run_from: 'fra' }, signal), signal);
       setResult(row.id, { verdict: answer.ok ? 'ok' : 'down', latencyMs: answer.latencyMs, forUrl });
     } catch (e) {
       if (!isAbort(e)) setResult(row.id, { verdict: 'unknown', latencyMs: null, forUrl });
@@ -123,7 +128,7 @@ export function ServicesStep({
 
   const checkAll = async (): Promise<void> => {
     setTouched(true);
-    await pool(rows.filter((r) => saved.get(r.id) === undefined && rowProblem(r, rows) === null), PROBES_AT_ONCE, probeRow);
+    await oneByOne(rows.filter((r) => saved.get(r.id) === undefined && rowProblem(r, rows) === null), probeRow);
   };
 
   // the http probe of a saved service: the server joins the path to the service's own address (T-201 needs service_id for http)
@@ -132,9 +137,11 @@ export function ServicesStep({
     setHttp((cur) => new Map(cur).set(rowId, { state: 'checking' }));
     let answer: HttpAnswer;
     try {
-      const a = await source.probe(
-        { kind: 'http', config: { method: 'GET', path: entry.path, expect: { status: '2xx' } }, env_id: productionId, run_from: 'fra', service_id: entry.serviceId },
-        aborter.current.signal,
+      const signal = aborter.current.signal;
+      const env = productionId;
+      const a = await lane.run(
+        () => source.probe({ kind: 'http', config: { method: 'GET', path: entry.path, expect: { status: '2xx' } }, env_id: env, run_from: 'fra', service_id: entry.serviceId }, signal),
+        signal,
       );
       answer = { state: 'done', ok: a.ok, status: a.status, latencyMs: a.latencyMs };
     } catch (e) {
@@ -226,7 +233,7 @@ export function ServicesStep({
     setSaving(false);
     if (failed) setError((cur) => cur ?? t('saveFailed'));
     // the step stays: the rows now show the http status and time of each saved service, and "Next" goes on
-    await pool(checkedNow, PROBES_AT_ONCE, probeHttp);
+    await oneByOne(checkedNow, probeHttp);
   };
 
   // saveAll retries every row that waits, not one: the label says so

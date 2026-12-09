@@ -10,7 +10,14 @@ import { OnboardingView } from './OnboardingPage';
 import type { OnboardingSource } from './source';
 
 const probeMessages = defineMessages('ob-probe', { ru: { title: 'Проба' }, en: { title: 'Probe' } });
-const holder: { source: OnboardingSource | null; channels: AlertingSource; maxWaitMs: number | undefined } = { source: null, channels: createFakeAlertingSource(), maxWaitMs: undefined };
+/** The wait after a 429 of a probe in the tests. */
+export const RATE_WAIT_MS = 20;
+const holder: { source: OnboardingSource | null; channels: AlertingSource; maxWaitMs: number | undefined; rateWaitMs: number } = {
+  source: null,
+  channels: createFakeAlertingSource(),
+  maxWaitMs: undefined,
+  rateWaitMs: RATE_WAIT_MS,
+};
 
 const loaders: ModuleLoaders = {
   '/src/features/onboarding/feature.ts': () => import('./feature'),
@@ -28,7 +35,7 @@ const loaders: ModuleLoaders = {
             access: { kind: 'signed-in' },
             layout: 'bare',
             title: probeMessages.ref('title'),
-            component: () => Promise.resolve({ default: () => (holder.source === null ? null : <OnboardingView source={holder.source} channels={holder.channels} pollMs={20} {...(holder.maxWaitMs === undefined ? {} : { maxWaitMs: holder.maxWaitMs })} />) }),
+            component: () => Promise.resolve({ default: () => (holder.source === null ? null : <OnboardingView source={holder.source} channels={holder.channels} pollMs={20} rateLimitWaitMs={holder.rateWaitMs} {...(holder.maxWaitMs === undefined ? {} : { maxWaitMs: holder.maxWaitMs })} />) }),
           },
         ],
       }),
@@ -44,7 +51,7 @@ export const apiError = (status: number, code: 'conflict' | 'forbidden' | 'inter
 
 /**
  * Mounts the wizard. `afterCreate`: the session the next load answers once the company has been created. `channels`: the channels API
- * of step 4 (default: the alerting fake with its channels).
+ * of step 4 (default: the alerting fake with its channels). `rateWaitMs`: the wait after a 429 of a probe.
  */
 export async function mountWizard(
   source: OnboardingSource,
@@ -52,8 +59,10 @@ export async function mountWizard(
   afterCreate: SessionSnapshot | { error: Error } = WITH_COMPANY,
   maxWaitMs?: number,
   channels: AlertingSource = createFakeAlertingSource(),
+  rateWaitMs: number = RATE_WAIT_MS,
 ): Promise<TestApp> {
   holder.maxWaitMs = maxWaitMs;
+  holder.rateWaitMs = rateWaitMs;
   holder.channels = channels;
   let app: TestApp | null = null;
   holder.source = {

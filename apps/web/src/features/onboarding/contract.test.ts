@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertProbeBody, MAX_DISCOVERED, parseDiscovered, parseProbe, type HttpProbeBody } from './contract';
+import { assertProbeBody, parseProbe, type HttpProbeBody } from './contract';
 
 const ENV = '00000000-0000-4000-8000-000000000e01';
 const SERVICE = '00000000-0000-4000-8000-000000000501';
@@ -44,29 +44,5 @@ describe('the http probe body', () => {
   it('a path the contract refuses is never sent', () => {
     expect(() => { assertProbeBody({ ...body, config: { ...body.config, path: '//evil' } }); }).toThrow();
     expect(() => { assertProbeBody({ ...body, service_id: 'not-a-uuid' }); }).toThrow();
-  });
-});
-
-describe('what the agent found (discover.result items)', () => {
-  it('reads host, port and kind', () => {
-    expect(parseDiscovered([{ kind: 'postgres', host: '10.0.4.12', port: 5432 }])).toEqual([{ kind: 'postgres', host: '10.0.4.12', port: 5432 }]);
-    expect(parseDiscovered([])).toEqual([]);
-  });
-
-  it('one bad row makes the answer unreadable: no port, a port out of range, an empty host, not a list', () => {
-    expect(parseDiscovered([{ kind: 'redis', host: 'h' }])).toBeNull();
-    expect(parseDiscovered([{ kind: 'redis', host: 'h', port: 0 }])).toBeNull();
-    expect(parseDiscovered([{ kind: 'redis', host: 'h', port: 65_536 }])).toBeNull();
-    expect(parseDiscovered([{ kind: 'redis', host: 'h', port: 1.5 }])).toBeNull();
-    expect(parseDiscovered([{ kind: 'redis', host: '', port: 6379 }])).toBeNull();
-    expect(parseDiscovered([{ kind: 'redis', host: 'h'.repeat(254), port: 6379 }])).toBeNull();
-    expect(parseDiscovered([{ kind: 'redis', host: 'h'.repeat(253), port: 1 }, { kind: 'redis', host: 'h', port: 65_535 }])).toHaveLength(2);
-    expect(parseDiscovered({ items: [] })).toBeNull();
-  });
-
-  it('a list longer than the protocol allows is refused', () => {
-    const row = { kind: 'redis', host: 'h', port: 6379 };
-    expect(parseDiscovered(Array.from({ length: MAX_DISCOVERED }, () => row))).toHaveLength(MAX_DISCOVERED);
-    expect(parseDiscovered(Array.from({ length: MAX_DISCOVERED + 1 }, () => row))).toBeNull();
   });
 });

@@ -1,7 +1,6 @@
 // The only file of this feature that imports @dozor/contracts. Everything else imports from here.
 import { EnvKey, IanaTimeZone, LIMITS, Name, REGIONS, toClient } from '@dozor/contracts/common';
 import { Agent, CreateAgentRequest, CreatedAgent } from '@dozor/contracts/agents';
-import { DiscoveredItem } from '@dozor/contracts/agent-protocol';
 import { CreateCheckRequest, TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
 import { CreateOrgRequest, MAX_ENVIRONMENTS_AT_CREATE, Org, PRODUCTION_KEY } from '@dozor/contracts/orgs';
 import { CreateServiceRequest, Service } from '@dozor/contracts/services';
@@ -98,30 +97,11 @@ export function parseProbe(raw: unknown): ProbeAnswer | null {
   return isHttpStatus(status) && isTime(latencyMs) ? { ok, status, latencyMs } : null;
 }
 
-/** One host:port the agent found in its network (the agent protocol's `discover.result` item). */
+/** One host:port the agent found in its network (as the agent protocol's `discover.result` item; the REST shape is T-252's). */
 export interface DiscoveredEntry {
   readonly kind: string;
   readonly host: string;
   readonly port: number;
-}
-
-const CLIENT_DISCOVERED = toClient(DiscoveredItem);
-/** At most this many found items are shown (the agent protocol caps one report at 1000). */
-export const MAX_DISCOVERED = 1000;
-const MAX_HOST = 253;
-
-/** A list of found items; one row that does not match the contract makes the whole answer unreadable. */
-export function parseDiscovered(raw: unknown): readonly DiscoveredEntry[] | null {
-  if (!Array.isArray(raw) || raw.length > MAX_DISCOVERED) return null;
-  const out: DiscoveredEntry[] = [];
-  for (const row of raw as unknown[]) {
-    const parsed = CLIENT_DISCOVERED.safeParse(row);
-    if (!parsed.success) return null;
-    const { kind, host, port } = parsed.data;
-    if (host === '' || host.length > MAX_HOST || !Number.isInteger(port) || port < 1 || port > 65_535) return null;
-    out.push({ kind, host, port });
-  }
-  return out;
 }
 
 /** A registered agent as the wizard needs it. The token and the commands are shown once and kept only in the memory of the screen. */

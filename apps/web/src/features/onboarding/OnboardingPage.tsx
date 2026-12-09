@@ -36,7 +36,20 @@ function Progress({ step }: { step: Step }) {
  * The wizard: company (O2), services (O3), agent (O4), notifications (step 4 of 4). It works on a fresh account (no company yet) and on
  * one that already has a company (starts at the services). `channels` is the channels API of the notification settings (alerting).
  */
-export function OnboardingView({ source, channels, pollMs, maxWaitMs }: { source: OnboardingSource; channels: AlertingSource; pollMs?: number; maxWaitMs?: number }) {
+export function OnboardingView({
+  source,
+  channels,
+  pollMs,
+  maxWaitMs,
+  rateLimitWaitMs,
+}: {
+  source: OnboardingSource;
+  channels: AlertingSource;
+  pollMs?: number;
+  maxWaitMs?: number;
+  /** The wait of a probe refused with 429 before it is asked again (tests make it short). */
+  rateLimitWaitMs?: number;
+}) {
   const t = messages.useT();
   const { company } = useSession();
   const actions = useSessionActions();
@@ -55,7 +68,7 @@ export function OnboardingView({ source, channels, pollMs, maxWaitMs }: { source
       <Banner tone="problem" announce="assertive" title={t('sessionFailed')} action={<Button variant="secondary" onClick={() => { void actions.refresh(); }}>{t('reload')}</Button>} />
     );
   } else if (step === 2) {
-    body = <ServicesStep source={source} productionId={production?.id ?? null} onDone={() => { setStep(3); }} onSkip={() => { setStep(3); }} />;
+    body = <ServicesStep source={source} productionId={production?.id ?? null} onDone={() => { setStep(3); }} onSkip={() => { setStep(3); }} {...(rateLimitWaitMs === undefined ? {} : { rateLimitWaitMs })} />;
   } else if (step === 3) {
     body = <AgentStep source={source} envs={environments} onNext={() => { setStep(4); }} {...(pollMs === undefined ? {} : { pollMs })} {...(maxWaitMs === undefined ? {} : { maxWaitMs })} />;
   } else {

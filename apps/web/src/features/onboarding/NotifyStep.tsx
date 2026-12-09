@@ -7,15 +7,21 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { isAbort, queryKey, useCompanyScope } from '../../app/public';
 import { ChannelDialog } from '../alerting/ChannelDialog';
+import { messages as alertingMessages } from '../alerting/messages';
 import { isForbidden, readSaveProblem, useRights } from '../alerting/problems';
 import type { AlertingSource, ChannelView } from '../alerting/source';
 import { messages } from './messages';
 import { useFocusOnMount } from './focus';
+// the channel dialog of the settings is styled by the alerting stylesheet, which only its own pages load otherwise
+import '../alerting/alerting.css';
 
 /** The longest reason of a failed test shown (the server's own sentence, shown as data). */
 const REASON_MAX = 300;
 
 const readRetry = (n: number, e: unknown): boolean => !isAbort(e) && !isForbidden(e) && n < 1;
+
+/** A telegram channel without its own bot token goes through the shared Dozor bot, whose test never sends (Q-114). Same rule as G3. */
+const usesSharedBot = (c: ChannelView): boolean => c.config.type === 'telegram' && c.config.botToken === null;
 
 /**
  * Step 4: where alerts go. The company channels (`GET /channels`), a new one through the dialog of the notification settings (G3,
@@ -24,6 +30,8 @@ const readRetry = (n: number, e: unknown): boolean => !isAbort(e) && !isForbidde
  */
 export function NotifyStep({ channels: source, onFinish }: { channels: AlertingSource; onFinish: () => void }) {
   const t = messages.useT();
+  // the words of a test are those of the notification settings (G3): one wording for the same action
+  const ta = alertingMessages.useT();
   const heading = useFocusOnMount<HTMLHeadingElement>();
   const scope = useCompanyScope();
   const { canEdit } = useRights('admin');
@@ -35,18 +43,23 @@ export function NotifyStep({ channels: source, onFinish }: { channels: AlertingS
   const test = useMutation({
     mutationFn: (c: ChannelView) => source.testChannel(c.id).then((r) => ({ r, c })),
     onSuccess: ({ r, c }) => {
-      setNotice(r.ok ? t('notifyTestOk', { name: c.name }) : t('notifyTestFailed', { name: c.name }));
-      setReason(!r.ok && r.error !== null ? t('notifyTestReason', { reason: r.error.slice(0, REASON_MAX) }) : '');
+      const shared = usesSharedBot(c);
+      if (r.ok) setNotice(ta('testOk', { name: c.name }));
+      else setNotice(shared ? ta('testSharedBot', { name: c.name }) : ta('testFailed', { name: c.name }));
+      // the server's own sentence, as data; the shared-bot case is already said in our words
+      setReason(!r.ok && !shared && r.error !== null ? ta('testReason', { reason: r.error.slice(0, REASON_MAX) }) : '');
     },
     onError: (e, c) => {
       setReason('');
-      setNotice(readSaveProblem(e).kind === 'forbidden' ? t('notifyTestForbidden', { name: c.name }) : t('notifyTestUnknown', { name: c.name }));
+      const p = readSaveProblem(e);
+      setNotice(p.kind === 'forbidden' ? ta('testForbidden', { name: c.name }) : p.kind === 'other' ? ta('testRejected', { name: c.name }) : ta('testUnknown', { name: c.name }));
     },
   });
 
   const channels = list.data ?? [];
   let body;
   if (list.isPending) body = <p className="ob-note dz-text-muted" role="status" aria-busy="true">{t('notifyLoading')}</p>;
+  else if (list.isError && isForbidden(list.error)) body = <Banner tone="problem" title={t('notifyForbidden')} />;
   else if (list.isError) {
     body = <Banner tone="problem" announce="assertive" title={t('notifyLoadFailed')} action={<Button variant="secondary" onClick={() => { void list.refetch(); }}>{t('notifyRetry')}</Button>} />;
   } else if (channels.length === 0) body = <p className="ob-note ob-bad">{t('notifyEmpty')}</p>;
@@ -58,6 +71,7 @@ export function NotifyStep({ channels: source, onFinish }: { channels: AlertingS
             <span className="ob-channel-text">
               <span>{c.name}</span>
               {c.detail !== '' && <span className="ob-note dz-text-muted ob-mono">{c.detail}</span>}
+              {canEdit && usesSharedBot(c) && <span className="ob-note dz-text-muted">{ta('testSharedBotHint')}</span>}
             </span>
             <Tag variant="neutral">{c.enabled ? t('notifyOn') : t('notifyOff')}</Tag>
             {canEdit && (
@@ -66,7 +80,7 @@ export function NotifyStep({ channels: source, onFinish }: { channels: AlertingS
                 icon={<PaperPlaneTilt size={16} />}
                 disabled={!c.enabled}
                 loading={test.isPending && test.variables?.id === c.id}
-                aria-label={t('notifyTestLabel', { name: c.name })}
+                aria-label={ta('testLabel', { name: c.name })}
                 onClick={() => { setNotice(''); setReason(''); test.mutate(c); }}
               >
                 {t('notifyTest')}

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NetworkError } from '../../app/api/errors';
+import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { createFakeAlertingSource, FAKE_CHANNELS } from '../alerting/fake';
 import type { AlertingSource } from '../alerting/source';
@@ -242,6 +243,55 @@ describe('O3 first services', () => {
     expect(await screen.findByText('добавлен · 204')).toBeTruthy();
     expect(await screen.findByText('добавлен · HTTP-ответ проверить не удалось')).toBeTruthy();
     expect(screen.queryByText(/200/)).toBeNull();
+  });
+
+  it('probes run one at a time: an API that refuses a second concurrent probe with 429 refuses none (tcp and http)', async () => {
+    const source = await services({ oneProbeAtATime: true });
+    const hosts = ['a', 'b', 'c', 'd', 'e'];
+    hosts.forEach((h, i) => {
+      if (i > 0) click(button('+ строка'));
+      fillRow(i + 1, h, `https://${h}.padelapp.club/${h}`);
+    });
+    click(button('Проверить все'));
+    await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(5); });
+    click(button('Добавить 5 сервисов'));
+    await waitFor(() => { expect(screen.getAllByText('добавлен · 200 · 90 мс')).toHaveLength(5); });
+    expect(source.refused).toEqual([]);
+    expect(source.calls.filter((c) => c.startsWith('probe '))).toHaveLength(5);
+    expect(source.calls.filter((c) => c.startsWith('probeHttp'))).toHaveLength(5);
+  });
+
+  it('a 429 that still comes is waited out and the probe asked again', async () => {
+    let refusals = 0;
+    const busy = (): ApiError => new ApiError({ code: 'rate_limited', status: 429, message: 'busy' });
+    const source = await services({ fail: (call) => (call.startsWith('probe') && (refusals += 1) <= 2 ? busy() : null) });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    expect(await screen.findByText('отвечает · 40 мс')).toBeTruthy();
+    expect(source.calls.filter((c) => c === 'probe auth.padelapp.club:443')).toHaveLength(3);
+  });
+
+  it('the retries after 429 are bounded: then the row says "could not check" and stays unsaveable', async () => {
+    const source = await services({ fail: (call) => (call.startsWith('probe') ? new ApiError({ code: 'rate_limited', status: 429, message: 'busy' }) : null) });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    expect(await screen.findByText('не удалось проверить')).toBeTruthy();
+    // the first try and 3 retries (RATE_LIMIT_RETRIES); the API client's own single retry is below this source
+    expect(source.calls.filter((c) => c.startsWith('probe'))).toHaveLength(4);
+    expect(addBtn().disabled).toBe(true);
+  });
+
+  it('leaving the step during a 429 wait stops it: nothing is asked afterwards', async () => {
+    const source = createFakeOnboardingSource({ fail: (call) => (call.startsWith('probe') ? new ApiError({ code: 'rate_limited', status: 429, message: 'busy' }) : null) });
+    await mountWizard(source, WITH_COMPANY, undefined, undefined, undefined, 60_000);
+    await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    await waitFor(() => { expect(source.calls.filter((c) => c.startsWith('probe'))).toHaveLength(1); });
+    click(button('Пропустить'));
+    await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(source.calls.filter((c) => c.startsWith('probe'))).toHaveLength(1);
   });
 
   it('a failed save keeps what was saved and retries only the rest', async () => {
@@ -648,7 +698,9 @@ describe('step 4 notifications', () => {
 
   it('lists the company channels from the API and sends a test; a failed delivery says the server reason as data', async () => {
     const channels = createFakeAlertingSource();
-    const test = vi.spyOn(channels, 'testChannel');
+    const real = channels.testChannel.bind(channels);
+    const email = FAKE_CHANNELS[3]?.id;
+    const test = vi.spyOn(channels, 'testChannel').mockImplementation((id) => (id === email ? Promise.resolve({ ok: false, error: 'smtp refused' }) : real(id)));
     await notifyStep(channels);
     const list = await screen.findByRole('list', { name: 'Каналы компании' });
     expect(within(list).getByText('Telegram alerts')).toBeTruthy();
@@ -657,12 +709,41 @@ describe('step 4 notifications', () => {
     expect(screen.queryByText(/token=FAKE/)).toBeNull();
     click(button('Отправить тестовый алерт в канал Telegram alerts'));
     expect(await screen.findByText('Тестовый алерт отправлен: Telegram alerts.')).toBeTruthy();
-    click(button('Отправить тестовый алерт в канал Telegram critical'));
-    expect(await screen.findByText('Тестовый алерт не доставлен: Telegram critical.')).toBeTruthy();
-    expect(screen.getByText(/Причина: a test through the shared Dozor bot/)).toBeTruthy();
-    expect(test.mock.calls.map((c) => c[0])).toEqual([FAKE_CHANNELS[0]?.id, FAKE_CHANNELS[1]?.id]);
+    click(button('Отправить тестовый алерт в канал Email'));
+    expect(await screen.findByText('Тестовый алерт не доставлен: Email.')).toBeTruthy();
+    expect(screen.getByText(/Ответ сервера: smtp refused/)).toBeTruthy();
+    expect(test.mock.calls.map((c) => c[0])).toEqual([FAKE_CHANNELS[0]?.id, email]);
     // a disabled channel cannot be tested
     expect((button('Отправить тестовый алерт в канал Webhook') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('a channel on the shared Dozor bot: the hint is shown, its test says why nothing was sent and hides the raw reason (Q-114)', async () => {
+    await notifyStep(createFakeAlertingSource());
+    const list = await screen.findByRole('list', { name: 'Каналы компании' });
+    // channel 2 has no bot token of its own, channel 1 has one
+    expect(within(list).getAllByText('Общий бот: тест не отправляется')).toHaveLength(1);
+    click(button('Отправить тестовый алерт в канал Telegram critical'));
+    expect(await screen.findByText(/Тест не отправлен: «Telegram critical» работает через общий бот Дозора/)).toBeTruthy();
+    expect(screen.queryByText(/Ответ сервера/)).toBeNull();
+    expect(screen.queryByText(/shared Dozor bot/)).toBeNull();
+    expect(screen.queryByText('Тестовый алерт не доставлен: Telegram critical.')).toBeNull();
+  });
+
+  it('a definite refusal of the test (404, 409, 429) says "rejected", never "unknown"', async () => {
+    for (const error of [
+      new ApiError({ code: 'not_found', status: 404, message: 'not found' }),
+      apiError(409, 'conflict'),
+      new ApiError({ code: 'rate_limited', status: 429, message: 'busy' }),
+    ]) {
+      const channels = createFakeAlertingSource();
+      vi.spyOn(channels, 'testChannel').mockRejectedValue(error);
+      await notifyStep(channels);
+      await screen.findByRole('list', { name: 'Каналы компании' });
+      click(button('Отправить тестовый алерт в канал Telegram alerts'));
+      expect(await screen.findByText('Сервер отклонил тестовый алерт: Telegram alerts.')).toBeTruthy();
+      expect(screen.queryByText(/Неизвестно, дошёл ли/)).toBeNull();
+      cleanup();
+    }
   });
 
   it('no channels: says nobody learns of an outage; a channel added through the dialog appears in the list', async () => {
@@ -683,16 +764,26 @@ describe('step 4 notifications', () => {
     expect(create.mock.calls[0]?.[0]).toEqual({ type: 'telegram', name: 'Дежурный чат', enabled: true, config: { chat_id: '-100500' } });
   });
 
-  it('a failed read is said with a retry that asks again', async () => {
+  it('a 403 on the channel list says "no access" without a useless retry', async () => {
+    const channels = createFakeAlertingSource();
+    const list = vi.spyOn(channels, 'listChannels').mockRejectedValue(apiError(403, 'forbidden'));
+    await notifyStep(channels);
+    expect(await screen.findByText('Нет доступа к каналам компании.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it('a 5xx on the channel list is said with a retry that asks again', async () => {
     const channels = createFakeAlertingSource();
     const real = channels.listChannels.bind(channels);
     let n = 0;
-    const list = vi.spyOn(channels, 'listChannels').mockImplementation((signal) => ((n += 1) === 1 ? Promise.reject(apiError(403, 'forbidden')) : real(signal)));
+    // the first read and its one automatic retry fail, the asked retry succeeds
+    const list = vi.spyOn(channels, 'listChannels').mockImplementation((signal) => ((n += 1) <= 2 ? Promise.reject(apiError(500, 'internal')) : real(signal)));
     await notifyStep(channels);
-    expect(await screen.findByText('Не удалось загрузить каналы.')).toBeTruthy();
+    expect(await screen.findByText('Не удалось загрузить каналы.', undefined, { timeout: 4000 })).toBeTruthy();
     click(button('Повторить'));
     expect(await screen.findByRole('list', { name: 'Каналы компании' })).toBeTruthy();
-    expect(list).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenCalledTimes(3);
   });
 
   it('a member below admin sees the channels but cannot add or test; the step says who can', async () => {
@@ -711,7 +802,7 @@ describe('step 4 notifications', () => {
     const app = await notifyStep(channels);
     await screen.findByRole('list', { name: 'Каналы компании' });
     click(button('Отправить тестовый алерт в канал Telegram alerts'));
-    expect(await screen.findByText('Нет права отправить тест в канал Telegram alerts.')).toBeTruthy();
+    expect(await screen.findByText('Нет права отправлять тестовый алерт: Telegram alerts.')).toBeTruthy();
     click(button('Открыть Dozor'));
     await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/'); });
   });
@@ -722,7 +813,7 @@ describe('step 4 notifications', () => {
     await notifyStep(channels);
     await screen.findByRole('list', { name: 'Каналы компании' });
     click(button('Отправить тестовый алерт в канал Telegram alerts'));
-    expect(await screen.findByText('Не удалось узнать, ушёл ли тест в канал Telegram alerts.')).toBeTruthy();
+    expect(await screen.findByText('Неизвестно, дошёл ли тестовый алерт: Telegram alerts.')).toBeTruthy();
     expect(screen.queryByText(/Тестовый алерт отправлен/)).toBeNull();
   });
 });

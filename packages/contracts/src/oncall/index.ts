@@ -94,7 +94,8 @@ const IdParams = z.strictObject({ id: Uuid });
 
 /**
  * "Am I on call now" of the person of the request in this company (T-311, web T-066 and the desktop alerts of the shell): on call in a
- * layer (primary or reserve) of any schedule of the company right now, overrides applied, as the notifier's only_on_shift reads it.
+ * layer (primary or reserve) of any schedule of the company right now, overrides applied, as the notifier's only_on_shift reads it
+ * (except members who left the company: here they count as on vacation, the notifier does not yet, T-335).
  * `until`: the end of the continuous stretch of on-call time that holds now, over every schedule and layer; null when the person is
  * not on call, or when the stretch reaches past the horizon the server looks at (the client asks again, it polls).
  */

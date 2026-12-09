@@ -84,3 +84,14 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-287 round 4 (review of 4d82b3cb)
 - `apps/worker/src/amqp/broker.test.ts`: the refusal-on-live-connection test checks retry and backoff but not that `amqp.isolated_channel_closed` is still logged; add a `warned` assertion.
 - `apps/worker/src/amqp/broker.ts` publisher close handler: same ordering issue as the isolated one (on connection loss `lost` is still false when the publisher channel closes, so `model.close()` is called during `toClosed`; on a blocked connection channels close twice). A one-microtask deferral would fix it.
+
+## T-343 (web history, overview, X8) round 1
+- `services/logic.ts:213` HISTORY_BATCH.want = 20 is documented as items per "show more", but `source.ts:262` asks for limit 50; align or fix the doc.
+- `HistoryTab.tsx:44` shows raw API setting names (`timeout_ms, expect`) for changed fields, untranslated.
+- `HistoryTab.tsx:56` "сегодня" uses the browser time zone while dates use the profile zone from useFormat; wrong near midnight if they differ.
+- Heading levels differ between the Deploys tab (h2) and the History tab (h3, no "История · gateway" heading from the mockup).
+- `Banners.tsx:46,49` NoticeBannerProps changed non-additively (secret dependents -> checks, agent checks nullable); re-exported via app/public.
+- `overview/source.ts` is on the contracts-boundary TO_MIGRATE list but gains new `@dozor/contracts/services` imports; belong in overview/contract.ts.
+- `overview/present.ts` KIND_LABEL and 11 kind* keys duplicate `services/present.tsx` kindLabelKey.
+- `DozorNotices.tsx:26` scope.orgId falls back to '' so a query can run with an empty org id.
+- API gaps for X8/A1 (not faked): no checks count per agent, secret used_by is ids not names, telegram/problems not registered, no Dozor version endpoint, no free-text A1 "where".

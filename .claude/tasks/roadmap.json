@@ -11874,7 +11874,7 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/deploys/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "S3/K6 history as a tab of the service screen (deploys a tab, not a link) per the mockup from GET /services/{id}/history with a fake source",
         "A1 overview reads GET /overview",
@@ -11884,7 +11884,7 @@
         "web lint, typecheck, test green"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 X8 agents/secrets queries not gated on unrestrictedScope (403 every 60s for limited members); I2 infinite history query refetches every loaded batch on each check.result",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

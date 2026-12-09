@@ -64,3 +64,10 @@ Each item: task it came from, where, what. Strike through when done.
 - Cursors and the once-only problem log live in process memory: a restart starts from the first page and logs a problem once more.
 - T-342: no test pins the ascending order and the 5000 cap of deleted checks in history.
 - T-342: the hidden-changes integration test adds 5 PATCHes to a shared fixture and depends on test order.
+
+## T-347 (web P1 status editor)
+- The preview signature check never triggers in the running app (the signature is in the key and there is no placeholderData); fix the comment at Preview.tsx:59 or keep the notice with keepPreviousData.
+- The preview answer cannot say which services the server used; a focus refetch before the list refetch can show new states under the old signature briefly (needs the API to return component service ids).
+- The preview invalidation before the re-render refetches the key about to go inactive (one wasted request per publish or rebase).
+- The fake preview always returns SAMPLE_PREVIEW, so the final assertion of the moved-services tests proves the redraw, not the state.
+- T-347: the leave-guard focus test ("Stay is focused") failed once in the full web run under load and passes alone (74/74); same class as the onboarding focus flake.

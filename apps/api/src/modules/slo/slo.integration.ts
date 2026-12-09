@@ -331,3 +331,47 @@ describe('analytics in the database', () => {
     expect(AnalyticsRecords.parse((await call(`/api/v1/analytics/records?${old}`, owner)).body).previous_available).toBe(false);
   });
 });
+
+// Runs last: it archives development (Q-65, T-177) and restores it at the end.
+describe('an archived environment counts for nobody', () => {
+  const setArchived = (at: Date | null): Promise<unknown> =>
+    db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt: at }, { where: { id: devEnv }, transaction }));
+
+  it('SLO budget and analytics leave it out, for an unlimited member too; a member limited to it is refused', async () => {
+    const created = await call('/api/v1/slos', owner, {
+      method: 'POST',
+      body: { name: 'archived', service_ids: [serviceId], sli: { kind: 'availability', check_ids: [checkId] }, target: 99.5 },
+    });
+    expect(created.status).toBe(201);
+    const budgetPath = `/api/v1/slos/${String(created.body['id'])}/budget`;
+    const range = `from=${new Date(now.getTime() - 2 * 86_400_000).toISOString()}&to=${now.toISOString()}`;
+    const live = await call(budgetPath, owner);
+    // Development counts while it is live: its 10 failed results are in the numbers.
+    expect(live.body).toMatchObject({ observed_min: observedMinutes([checkId], [a.envId, devEnv], 'availability') });
+    const allRecords = AnalyticsRecords.parse((await call(`/api/v1/analytics/records?${range}`, owner)).body);
+    expect(allRecords.incidents).toHaveLength(3);
+
+    await setArchived(new Date(now.getTime() - MIN));
+    try {
+      const budget = await call(budgetPath, owner);
+      expect(budget.status).toBe(200);
+      const observedMin = observedMinutes([checkId], [a.envId], 'availability');
+      expect(budget.body).toEqual(sloBudget(99_500, 30, { good: 195, total: 200, observedMin }, [{ good: 95, total: 100 }, { good: 95, total: 100 }]));
+      expect((await call(`/api/v1/slos/${String(created.body['id'])}/budget`, devOnly)).body).toMatchObject({ error: { code: 'env_scope_denied' } });
+
+      const analytics = await call('/api/v1/analytics?period=1d', owner);
+      expect(analytics).toMatchObject({ status: 200, body: { count: 2, noisy_checks: [{ check_id: checkId, count: 3 }] } });
+      const records = AnalyticsRecords.parse((await call(`/api/v1/analytics/records?${range}`, owner)).body);
+      expect(records.incidents).toHaveLength(2);
+      expect(allRecords.incidents.map((i) => i.id)).toEqual(expect.arrayContaining(records.incidents.map((i) => i.id)));
+      expect(records.alerts).toHaveLength(3);
+      expect(records.alerts.some((alert) => alert.check_id === otherCheck)).toBe(false);
+      expect((await call('/api/v1/analytics?period=1d', devOnly)).body).toMatchObject({ error: { code: 'env_scope_denied' } });
+    } finally {
+      await setArchived(null);
+    }
+    // Restored: everything is back.
+    expect((await call(budgetPath, owner)).body).toEqual(live.body);
+    expect((await call('/api/v1/analytics?period=1d', devOnly)).status).toBe(200);
+  });
+});

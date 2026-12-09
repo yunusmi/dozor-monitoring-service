@@ -28,6 +28,31 @@ export interface Reader {
 
 const inside = (scope: readonly string[], envId: string | null): boolean => envId !== null && scope.includes(envId);
 
+/**
+ * Archived environments (Q-65, T-177). A value of an archived environment stays stored during the restore window (a restore brings it
+ * back; the janitor of T-058 deletes it after 30 days), is never written, and grants nothing to a reader limited to that environment.
+ * OPEN for the owner: whether the list still shows WHERE such values are (values themselves are never answered). INTERIM 'hidden': the
+ * environment is hidden everywhere, so are the places of its values and their CA expiry. 'listed' would show the places to an unlimited
+ * reader (a limited one never sees them: an archived environment is not in their scope).
+ */
+export type ArchivedValuePlaces = 'hidden' | 'listed';
+export const ARCHIVED_VALUE_PLACES: ArchivedValuePlaces = 'hidden';
+
+/** A scope without archived environments: a list only ever narrows (an empty one grants nothing); null stays every environment. */
+export function liveScope(scope: EnvScope, archived: ReadonlySet<string>): EnvScope {
+  return scope === null || archived.size === 0 ? scope : scope.filter((envId) => !archived.has(envId));
+}
+
+/** The secret as readers are shown it: without the values of archived environments, unless `places` lists them. */
+export function shownSecret<T extends { readonly values: readonly { readonly envId: string | null }[] }>(
+  secret: T,
+  archived: ReadonlySet<string>,
+  places: ArchivedValuePlaces = ARCHIVED_VALUE_PLACES,
+): T {
+  if (places === 'listed' || archived.size === 0) return secret;
+  return { ...secret, values: secret.values.filter((value) => value.envId === null || !archived.has(value.envId)) };
+}
+
 /** Whether the reader sees the secret at all. */
 export function seesSecret(scope: EnvScope, valueEnvIds: readonly (string | null)[]): boolean {
   return scope === null || valueEnvIds.some((envId) => inside(scope, envId));

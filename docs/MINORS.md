@@ -84,3 +84,37 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-287 round 4 (review of 4d82b3cb)
 - `apps/worker/src/amqp/broker.test.ts`: the refusal-on-live-connection test checks retry and backoff but not that `amqp.isolated_channel_closed` is still logged; add a `warned` assertion.
 - `apps/worker/src/amqp/broker.ts` publisher close handler: same ordering issue as the isolated one (on connection loss `lost` is still false when the publisher channel closes, so `model.close()` is called during `toClosed`; on a blocked connection channels close twice). A one-microtask deferral would fix it.
+
+## T-343 (web history, overview, X8) round 1
+- `services/logic.ts:213` HISTORY_BATCH.want = 20 is documented as items per "show more", but `source.ts:262` asks for limit 50; align or fix the doc.
+- `HistoryTab.tsx:44` shows raw API setting names (`timeout_ms, expect`) for changed fields, untranslated.
+- `HistoryTab.tsx:56` "сегодня" uses the browser time zone while dates use the profile zone from useFormat; wrong near midnight if they differ.
+- Heading levels differ between the Deploys tab (h2) and the History tab (h3, no "История · gateway" heading from the mockup).
+- `Banners.tsx:46,49` NoticeBannerProps changed non-additively (secret dependents -> checks, agent checks nullable); re-exported via app/public.
+- `overview/source.ts` is on the contracts-boundary TO_MIGRATE list but gains new `@dozor/contracts/services` imports; belong in overview/contract.ts.
+- `overview/present.ts` KIND_LABEL and 11 kind* keys duplicate `services/present.tsx` kindLabelKey.
+- `DozorNotices.tsx:26` scope.orgId falls back to '' so a query can run with an empty org id.
+- API gaps for X8/A1 (not faked): no checks count per agent, secret used_by is ids not names, telegram/problems not registered, no Dozor version endpoint, no free-text A1 "where".
+
+## T-177 round 2 (archived environments)
+- `0003-95-archived-env-scopes.cjs:6` header says "more than 30 days"; code and README use 31.
+- `tokens.integration.ts` archived `lone` branch accepts 201 [] or 403; pin the actual status.
+- `tokens/access.ts` archivedEnvIds `.filter(row.archivedAt instanceof Date)` exists for another module's stub and fails open; the query already filters non-null, drop the filter and fix the stub.
+- archivedEnvIds implemented three times (tokens/access.ts, secrets/store.ts, slo/store.ts); `apps/worker/src/janitor` sits beside `apps/worker/src/jobs/janitor`.
+- janitor COMPANIES_SQL returns every company that ever archived an environment (rows are kept after purge), one tenant transaction each per pass; T-238 should size the run interval.
+
+## T-345 (channels API gaps) round 1
+- `oncall/policies.controller.ts:96-99` validates policy channels before lockCompany, so a create racing a channel DELETE can store a target that no longer exists; the worker cancels such deliveries (channel_gone). Fix: lock the company before validating.
+- `apps/api/src/modules/alerting/README.md` route table and Channels section do not list delivery-stats, DELETE and test-all yet.
+- `packages/openapi/src/terraform/index.ts`: dozor_channel still says "no delete yet"; map channels.delete.
+
+## T-343 round 2
+- History is not refreshed by local edits: `useServices.ts:92` useRefreshServices, `DeploysPage.tsx:131` stale() and `checks/CheckFormPage.tsx:346` do not touch the new `service-history` resource, so a deploy or check change appears only after the 60 s staleTime. Add HISTORY_RESOURCE to those refreshes.
+- `services.test.tsx:320` copies the matchesKey predicate instead of calling matchesKey/InvalidationBatcher.
+- `HistoryTab.tsx:116` no test for the profile time zone part of "сегодня".
+- X8: agents that never connected get no banner; the uptime KPI turns accent below the SLO target; 90 days shown as 45 bars per the mockup (implementer's calls).
+
+## T-340 (person-addressed deliveries) round 1
+- `notifier/oncall/plan.ts:117-121`: a notice whose step quiet hours push beyond MAX_WAIT_MS (60 min) is dropped and logged as notifier.step_beyond_max_wait, as for incidents; a night swap request to someone with quiet hours is never delivered (owner question with noticeRule).
+- `notifier/oncall/planner.ts:87`: staleness and swap state are checked only when the parent is planned; a delayed step can be sent after the swap was decided (bounded by MAX_WAIT_MS).
+- Webhook and company push channels get no notice (`notifier.channel_unsupported.<type>`); telegram has a notice branch but is not in NOTICE_SENDERS because telegram is not wired yet.

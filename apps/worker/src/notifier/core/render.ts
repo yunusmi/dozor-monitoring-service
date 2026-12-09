@@ -4,7 +4,7 @@
 // Subjects go through core safeSubject; an empty one gets a fallback title, so the mailer's checkSubject never refuses it.
 import { MAX_SUBJECT_LENGTH, N5_VARIABLES, renderTemplate, safeSubject, type TemplateContext } from '@dozor/core/notify';
 import { EMAIL_BODY_LIMIT, MAX_VALUE_LENGTH } from './params.ts';
-import type { MessageEvent } from './payload.ts';
+import type { MessageEvent, SwapEvent } from './payload.ts';
 
 /** Line ends of a template become LF. The API calls this before it stores a template (T-061); the renderer calls it again. */
 export function normaliseTemplate(source: string): string {
@@ -137,4 +137,107 @@ export function emailTexts(facts: MessageFacts, template: string | null): EmailT
   });
   if (!result.ok) return { subject, text, problems: ['notifier.template_unrenderable', ...result.errors.map((e) => e.code)] };
   return { subject, text, html: result.text, problems: result.problems.map((p) => p.code) };
+}
+
+// ---- On-call swap notices (T-260) ----
+// Built-in texts only (no tenant template exists for them), in the recipient's users.locale; instants in the recipient's users.timezone.
+// Names come from users.name (nullable): a person without a name is "участник"/"a member", never an address.
+
+/** What a swap notice is about, as the texts need it. */
+export interface SwapNoticeFacts {
+  readonly event: SwapEvent;
+  /** The recipient is the person who asked (fromUserId); otherwise the person asked. Only `accepted` goes to both. */
+  readonly toRequester: boolean;
+  readonly scheduleName: string | null;
+  readonly fromName: string | null;
+  readonly toName: string | null;
+  readonly startsAtMs: number;
+  readonly endsAtMs: number;
+  readonly timeZone: string;
+  readonly locale?: string | null | undefined;
+}
+
+interface SwapWords {
+  readonly head: (event: SwapEvent, toRequester: boolean, from: string, to: string) => string;
+  readonly member: string;
+  readonly schedule: string;
+  readonly shift: string;
+  readonly unnamedSchedule: string;
+  readonly intl: string;
+}
+
+const SWAP_WORDS: Readonly<Record<TextLocale, SwapWords>> = {
+  ru: {
+    head: (event, toRequester, from, to) => {
+      switch (event) {
+        case 'oncall.swap.requested':
+          return `Запрос на обмен сменой от ${from}`;
+        case 'oncall.swap.accepted':
+          return toRequester ? `Обмен сменой принят: ${to} дежурит вместо вас` : `Обмен сменой принят: вы дежурите вместо ${from}`;
+        case 'oncall.swap.declined':
+          return `Запрос на обмен сменой отклонён: ${to}`;
+        case 'oncall.swap.cancelled':
+          return `Запрос на обмен сменой отменён: ${from}`;
+        case 'oncall.swap.expired':
+          return `Запрос на обмен сменой истёк: смена началась, ${to} не ответил(а)`;
+      }
+    },
+    member: 'участник',
+    schedule: 'Расписание',
+    shift: 'Смена',
+    unnamedSchedule: 'без названия',
+    intl: 'ru-RU',
+  },
+  en: {
+    head: (event, toRequester, from, to) => {
+      switch (event) {
+        case 'oncall.swap.requested':
+          return `Shift swap request from ${from}`;
+        case 'oncall.swap.accepted':
+          return toRequester ? `Shift swap accepted: ${to} is on call instead of you` : `Shift swap accepted: you are on call instead of ${from}`;
+        case 'oncall.swap.declined':
+          return `Shift swap request declined: ${to}`;
+        case 'oncall.swap.cancelled':
+          return `Shift swap request cancelled: ${from}`;
+        case 'oncall.swap.expired':
+          return `Shift swap request expired: the shift has started, ${to} did not answer`;
+      }
+    },
+    member: 'a member',
+    schedule: 'Schedule',
+    shift: 'Shift',
+    unnamedSchedule: 'untitled',
+    intl: 'en-GB',
+  },
+};
+
+/** Stored text as one safe line: controls, surrogates and bidi controls become spaces, at most MAX_VALUE_LENGTH characters. */
+const oneLine = (value: string | null): string | null => {
+  if (value === null) return null;
+  const line = value.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}]/gu, ' ').trim().slice(0, MAX_VALUE_LENGTH);
+  return line === '' ? null : line;
+};
+
+/** An instant in the zone of the recipient; a zone the runtime does not know falls back to UTC (named). */
+function instant(ms: number, timeZone: string, intl: string): string {
+  const options = { dateStyle: 'medium', timeStyle: 'short' } as const;
+  try {
+    return `${new Intl.DateTimeFormat(intl, { ...options, timeZone }).format(ms)} (${timeZone})`;
+  } catch {
+    return `${new Intl.DateTimeFormat(intl, { ...options, timeZone: 'UTC' }).format(ms)} (UTC)`;
+  }
+}
+
+/** Subject and plain text of a swap notice, in the recipient's language. */
+export function swapNoticeTexts(facts: SwapNoticeFacts): { readonly subject: string; readonly text: string } {
+  const words = SWAP_WORDS[textLocaleOf(facts.locale)];
+  const from = oneLine(facts.fromName) ?? words.member;
+  const to = oneLine(facts.toName) ?? words.member;
+  const subject = safeSubject(words.head(facts.event, facts.toRequester, from, to), MAX_SUBJECT_LENGTH);
+  const lines = [
+    subject,
+    `${words.schedule}: ${oneLine(facts.scheduleName) ?? words.unnamedSchedule}`,
+    `${words.shift}: ${instant(facts.startsAtMs, facts.timeZone, words.intl)} — ${instant(facts.endsAtMs, facts.timeZone, words.intl)}`,
+  ];
+  return { subject, text: lines.join('\n') };
 }

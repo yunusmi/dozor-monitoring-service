@@ -1,9 +1,12 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
+import { resourcesForEvent } from '../../app/api/invalidation';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { PROBE_DELAY_MS } from './AddressRow';
-import { createFakeServicesSource, FAKE_ENVS, sampleChecks, sampleServices, type FakeOptions } from './fake';
+import { createFakeServicesSource, FAKE_ENVS, historyDays, sampleChecks, sampleServices, type FakeOptions } from './fake';
+import type { HistoryItem } from './source';
+import { createFakeServiceOpsSource, SAMPLE_DEPLOYS } from '../deploys/fake';
 import { renderServices, type Member } from './harness.test-utils';
 
 afterEach(() => {
@@ -177,7 +180,7 @@ describe('S3 a service and its tabs', () => {
   it('tabs: the arrow keys move and show the panel', async () => {
     await openOne();
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((x) => x.textContent)).toEqual(['Эндпоинты', 'Зависимости', 'SSL', 'История']);
+    expect(tabs.map((x) => x.textContent)).toEqual(['Эндпоинты', 'Зависимости', 'SSL', 'Деплои', 'История']);
     tabs[0]?.focus();
     fireEvent.keyDown(tabs[0] as HTMLElement, { key: 'ArrowRight' });
     expect(await screen.findByRole('list', { name: 'Зависимости сервиса' })).toBeTruthy();
@@ -240,31 +243,142 @@ describe('S3 a service and its tabs', () => {
     expect(items[1]?.querySelector('.dz-tag')).toBeNull();
   });
 
-  it('history (K6): uptime, 90 cells, legend and the events', async () => {
-    await openOne();
+  const TODAY: Member = { ...OWNER, now: new Date('2026-12-03T12:00:00Z') };
+  const deployItems = (n: number): HistoryItem[] =>
+    Array.from({ length: n }, (_, i) => ({ kind: 'deploy', id: `00000000-0000-4000-8000-${String(700 + i).padStart(12, '0')}`, at: new Date(Date.UTC(2026, 11, 1, 12 - (i % 12))).toISOString(), envId: PROD.id, version: `v${String(i + 1)}`, deployedBy: 'ci', source: 'ci' }));
+
+  it('history (K6): uptime of the whole days, 91 cells 13 to a row, legend and the timeline of the mockup', async () => {
+    const source = await openOne(TODAY);
     fireEvent.click(screen.getByRole('tab', { name: 'История' }));
     expect(await screen.findByText(/99,93\s?% за 90 дней/)).toBeTruthy();
-    const map = screen.getByRole('group', { name: /Тепловая карта за 90 дней: 3 с простоем, 2 с деградацией/ });
-    expect(map.querySelectorAll('.svc-heat-cell')).toHaveLength(90);
+    const map = screen.getByRole('group', { name: /Тепловая карта за 91 день: 3 с простоем, 3 с деградацией/ });
+    expect(map.querySelectorAll('.svc-heat-cell')).toHaveLength(91);
     expect(map.querySelectorAll('.svc-heat-down')).toHaveLength(3);
-    // every day is read on its own, not only by a tooltip; the first day (Friday, 4 Sep) is padded to its weekday
+    // every day is read on its own, not only by a tooltip; the last one is today, with its uptime
     expect(within(map).getAllByRole('img', { name: /простой/ })).toHaveLength(3);
-    expect(map.querySelectorAll('.svc-heat-pad')).toHaveLength(4);
+    expect(within(map).getByRole('img', { name: 'сегодня: деградация, аптайм 99,4%' })).toBeTruthy();
     expect(screen.getByText('нет данных', { selector: '.svc-legend-item' })).toBeTruthy();
     const events = screen.getByRole('list', { name: 'События сервиса' });
-    expect(within(events).getAllByRole('listitem')).toHaveLength(4);
-    expect(events.textContent).toContain('14 мин');
-    expect(events.textContent).toContain('48 мин');
+    const rows = within(events).getAllByRole('listitem').map((li) => li.textContent);
+    expect(rows).toEqual([
+      'сегодняINC-147 · /push-api/health → 50314 мин',
+      expect.stringMatching(/^27 нояб\.?INC-144 · рост 5xx после 1\.4\.048 мин$/),
+      expect.stringMatching(/^27 нояб\.?Деплой 1\.4\.0 · github-actionsиз CI$/),
+      expect.stringMatching(/^12 нояб\.?Плановые работы · API-шлюз20 мин$/),
+      expect.stringMatching(/^3 нояб\.?Проверка GET \/push-api\/health изменена: timeout_ms, expectучастник$/),
+    ]);
+    expect(within(events).getByRole('link', { name: 'INC-147 · /push-api/health → 503' }).getAttribute('href')).toBe('/incidents/INC-147');
+    // one request was enough (5 items, no cursor)
+    expect(source.calls.history).toEqual([{ serviceId: GATEWAY?.id, envId: PROD.id, cursor: null }]);
+    expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
   });
 
-  it('history: empty and error states', async () => {
-    await openOne(OWNER, { history: { [GATEWAY?.id ?? '']: { uptime90d: null, days: [], incidents: [] } } });
+  it('history: an open incident is the accent and says "идёт"; English texts', async () => {
+    const open: HistoryItem = { kind: 'incident', id: '00000000-0000-4000-8000-000000000999', at: '2026-12-03T11:00:00Z', envId: PROD.id, number: 150, title: 'gateway down', severity: 'critical', status: 'triggered', endedAt: null };
+    const history = { [GATEWAY?.id ?? '']: { uptime: 99.5, days: historyDays('2026-12-03'), items: [open] } };
+    await openOne(TODAY, { history });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    const side = await screen.findByText('идёт');
+    expect(side.className).toContain('svc-problem');
+    cleanup();
+    await openOne({ ...TODAY, locale: 'en' }, { history });
+    fireEvent.click(screen.getByRole('tab', { name: 'History' }));
+    expect(await screen.findByText('ongoing')).toBeTruthy();
+    expect(screen.getByText(/99\.50% over 90 days/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'INC-150 · gateway down' })).toBeTruthy();
+  });
+
+  it('history: short and empty pages are followed up to the cap, the rest comes with "show more"', async () => {
+    // pages alternate: empty, three items; one batch makes at most 5 requests (2 full pages = 6 items)
+    const history = { [GATEWAY?.id ?? '']: { uptime: 99.5, days: historyDays('2026-12-03'), items: deployItems(20), pageSizes: [0, 3] } };
+    const source = await openOne(TODAY, { history });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    const events = await screen.findByRole('list', { name: 'События сервиса' });
+    expect(within(events).getAllByRole('listitem')).toHaveLength(6);
+    expect(source.calls.history).toHaveLength(5);
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
+    // the second batch starts where the first stopped: 3 + 0 + 3 + 0 + 3 more
+    await waitFor(() => { expect(within(events).getAllByRole('listitem')).toHaveLength(15); });
+    expect(source.calls.history[5]?.cursor).toBe('p6.5');
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
+    await waitFor(() => { expect(within(events).getAllByRole('listitem')).toHaveLength(20); });
+    expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
+  });
+
+  it('history: a check.result (and any other server event) does not read the history again', async () => {
+    const history = { [GATEWAY?.id ?? '']: { uptime: 99.5, days: historyDays('2026-12-03'), items: deployItems(30), pageSizes: [0, 3] } };
+    const source = make({ history });
+    const app = await renderServices(source, TODAY, `/probe/${GATEWAY?.id ?? ''}`);
+    await screen.findByRole('heading', { name: /gateway/, level: 1 });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    await screen.findByRole('list', { name: 'События сервиса' });
+    const before = source.calls.history.length;
+    expect(before).toBe(5);
+    const client = app.app.queryClient;
+    for (const type of ['check.result', 'service.state', 'incident.resolved', 'agent.status']) {
+      const resources = new Set(resourcesForEvent(type));
+      await act(async () => { await client.invalidateQueries({ predicate: (q) => typeof q.queryKey[3] === 'string' && resources.has(q.queryKey[3]) }); });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(source.calls.history).toHaveLength(before);
+  });
+
+  it('history: a batch stops as soon as it has enough items', async () => {
+    const history = { [GATEWAY?.id ?? '']: { uptime: 99.5, days: historyDays('2026-12-03'), items: deployItems(30), pageSizes: [7] } };
+    const source = await openOne(TODAY, { history });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    const events = await screen.findByRole('list', { name: 'События сервиса' });
+    expect(within(events).getAllByRole('listitem')).toHaveLength(21);
+    expect(source.calls.history.map((c) => c.cursor)).toEqual([null, 'p7.1', 'p14.2']);
+    expect(screen.getByRole('button', { name: 'Показать ещё' })).toBeTruthy();
+  });
+
+  it('history: a failed "show more" keeps what was read and offers a retry', async () => {
+    let broken = false;
+    const history = { [GATEWAY?.id ?? '']: { uptime: 99.5, days: historyDays('2026-12-03'), items: deployItems(25), pageSizes: [20] } };
+    await openOne(TODAY, { history, fail: (c) => (c === 'history' && broken ? new Error('boom') : null) });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    const events = await screen.findByRole('list', { name: 'События сервиса' });
+    expect(within(events).getAllByRole('listitem')).toHaveLength(20);
+    broken = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
+    expect(await screen.findByText('Не удалось загрузить продолжение истории', {}, { timeout: 4000 })).toBeTruthy();
+    expect(within(events).getAllByRole('listitem')).toHaveLength(20);
+    broken = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    await waitFor(() => { expect(within(events).getAllByRole('listitem')).toHaveLength(25); });
+    expect(screen.queryByText('Не удалось загрузить продолжение истории')).toBeNull();
+  });
+
+  it('history: empty, days without events, and error states', async () => {
+    await openOne(TODAY, { history: { [GATEWAY?.id ?? '']: { uptime: null, days: [], items: [] } } });
     fireEvent.click(screen.getByRole('tab', { name: 'История' }));
     expect(await screen.findByText('Истории пока нет')).toBeTruthy();
     cleanup();
-    await openOne(OWNER, { fail: (c) => (c === 'history' ? new Error('boom') : null) });
+    await openOne(TODAY, { history: { [GATEWAY?.id ?? '']: { uptime: 100, days: historyDays('2026-12-03'), items: [] } } });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    expect(await screen.findByText('За этот период событий не было.')).toBeTruthy();
+    expect(screen.getByText(/100,00\s?% за 90 дней/)).toBeTruthy();
+    cleanup();
+    await openOne(TODAY, { fail: (c) => (c === 'history' ? new Error('boom') : null) });
     fireEvent.click(screen.getByRole('tab', { name: 'История' }));
     expect(await screen.findByText('Не удалось загрузить раздел', {}, { timeout: 4000 })).toBeTruthy();
+  });
+
+  it('deploys (K5) are a tab of the service, in the order of the mockup, read for the environment in view', async () => {
+    const first = SAMPLE_DEPLOYS[0];
+    if (first === undefined) throw new Error('fixture');
+    const deploys = createFakeServiceOpsSource([{ ...first, envId: PROD.id }, { ...first, id: 'd-stage', envId: STAGE.id, version: '9.9.9' }]);
+    await openOne({ ...OWNER, deploys });
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Эндпоинты', 'Зависимости', 'SSL', 'Деплои', 'История']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Деплои' }));
+    expect(await screen.findByRole('heading', { level: 2, name: 'Деплои · gateway' })).toBeTruthy();
+    const list = await screen.findByRole('list', { name: 'Деплои сервиса' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+    expect(list.textContent).toContain('1.4.2');
+    expect(list.textContent).not.toContain('9.9.9');
+    // an owner may mark a deploy from the tab
+    expect(screen.getByRole('button', { name: 'Отметить деплой' })).toBeTruthy();
   });
 
   it('endpoints: empty and error states', async () => {
@@ -326,22 +440,23 @@ describe('S3 links to the other screens of the service', () => {
   const id = GATEWAY.id;
   const hrefOf = (name: string): string | null => screen.getByRole('link', { name }).getAttribute('href');
 
-  it('links to metrics, deploys and heartbeat in the order of the screen map, with the service id', async () => {
+  it('links to metrics and heartbeat in the order of the screen map, with the service id; deploys are a tab, not a link', async () => {
     await renderServices(make(), { role: 'viewer' }, `/probe/${id}`);
     await screen.findByRole('heading', { name: /gateway/, level: 1 });
     const nav = screen.getByRole('navigation', { name: 'Связанные разделы сервиса' });
     expect(within(nav).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['Метрики', `/services/${id}/metrics`],
-      ['Деплои', `/services/${id}/deploys`],
       ['Heartbeat', `/services/${id}/heartbeat`],
     ]);
+    expect(screen.getByRole('tab', { name: 'Деплои' })).toBeTruthy();
   });
 
   it('has English messages', async () => {
     await renderServices(make(), { role: 'viewer', locale: 'en' }, `/probe/${id}`);
     await screen.findByRole('heading', { name: /gateway/, level: 1 });
     expect(hrefOf('Metrics')).toBe(`/services/${id}/metrics`);
-    expect(hrefOf('Deploys')).toBe(`/services/${id}/deploys`);
+    expect(screen.queryByRole('link', { name: 'Deploys' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Deploys' })).toBeTruthy();
     expect(hrefOf('Heartbeat')).toBe(`/services/${id}/heartbeat`);
   });
 

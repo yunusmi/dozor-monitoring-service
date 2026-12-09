@@ -109,8 +109,11 @@ function MarkDialog({ source, serviceId, envs, defaultEnv, onClose, onDone, onSt
   );
 }
 
-/** K5. `source` and `serviceId` are explicit parameters of the API: tests bring both. */
-export function DeploysView({ source, serviceId }: { source: ServiceOpsSource; serviceId: string }) {
+/**
+ * K5: the deploys of a service with the "mark a deploy" dialog. The body of the Deploys tab of S3 (features/services) and of the page
+ * /services/{id}/deploys. `name` is the service name of the heading.
+ */
+export function DeploysList({ source, serviceId, name }: { source: ServiceOpsSource; serviceId: string; name: string }) {
   const t = messages.useT();
   const format = useFormat();
   const client = useQueryClient();
@@ -130,75 +133,83 @@ export function DeploysView({ source, serviceId }: { source: ServiceOpsSource; s
   const envName = new Map((company?.environments ?? []).map((e) => [e.id, e.name]));
   const defaultEnv = markable.find((e) => e.id === envId)?.id ?? markable[0]?.id ?? '';
 
+  const state = QueryState({ query: list, texts });
+  const rows = list.data ?? [];
+  let body;
+  if (state !== null) body = state;
+  else if (rows.length === 0) {
+    body = (
+      <EmptyState
+        icon={<RocketLaunch size={30} />}
+        titleLevel={2}
+        title={t('emptyDeploysTitle')}
+        description={`${t('emptyDeploysText')} ${environment === null ? '' : t('emptyEnvNote', { env: environment.name })}`.trim()}
+      />
+    );
+  } else {
+    body = (
+      <ul className="dp-list" aria-label={t('listLabel')}>
+        {rows.map((d) => {
+          const incident = d.firstIncident;
+          return (
+            <li key={d.id} className="dp-row">
+              <Tag variant="neutral" className="dp-version" aria-label={t('versionLabel', { version: d.version })}>{d.version}</Tag>
+              <span className="dp-main">
+                <span className="dp-msg">{d.message ?? t('noValue')}</span>
+                <span className="dp-meta">
+                  {t('metaLine', { when: format.dateTime(d.atMs), source: d.source === 'ci' ? t('srcCi') : t('srcManual'), who: d.deployedBy })}
+                  {envName.get(d.envId) !== undefined && ` · ${envName.get(d.envId) ?? ''}`}
+                </span>
+              </span>
+              {incident === null && <span className="dp-after">{t('noIncident')}</span>}
+              {incident !== null && incident !== undefined && <span className="dp-after dv-problem">{t('incidentAfter', { title: incident.title, span: spanText(t, incident.afterS) })}</span>}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+  return (
+    <>
+      <div className="dv-head">
+        <h2 className="dp-subtitle">{t('deploysHeading', { name })}</h2>
+        {markable.length > 0 && <Button variant="secondary" className="dv-push" icon={<Plus size={16} aria-hidden="true" />} onClick={() => { setDialog(true); }}>{t('mark')}</Button>}
+      </div>
+      <p role="status" className="dz-sr-only dp-notice">{notice}</p>
+      {body}
+      {dialog && (
+        <MarkDialog
+          source={source}
+          serviceId={serviceId}
+          envs={markable.map((e) => ({ id: e.id, name: e.name }))}
+          defaultEnv={defaultEnv}
+          onStale={stale}
+          onClose={() => { setDialog(false); }}
+          onDone={(row) => { setDialog(false); setNotice(t('marked', { version: row.version })); stale(); }}
+        />
+      )}
+    </>
+  );
+}
+
+/** K5 as a page of its own (the section links of K3 lead here). `source` and `serviceId` are explicit parameters of the API: tests bring both. */
+export function DeploysView({ source, serviceId }: { source: ServiceOpsSource; serviceId: string }) {
   return (
     <ServiceFrame source={source} serviceId={serviceId} current="deploys">
-      {(name) => {
-        const state = QueryState({ query: list, texts });
-        const rows = list.data ?? [];
-        let body;
-        if (state !== null) body = state;
-        else if (rows.length === 0) {
-          body = (
-            <EmptyState
-              icon={<RocketLaunch size={30} />}
-              titleLevel={2}
-              title={t('emptyDeploysTitle')}
-              description={`${t('emptyDeploysText')} ${environment === null ? '' : t('emptyEnvNote', { env: environment.name })}`.trim()}
-            />
-          );
-        } else {
-          body = (
-            <ul className="dp-list" aria-label={t('listLabel')}>
-              {rows.map((d) => {
-                const incident = d.firstIncident;
-                return (
-                  <li key={d.id} className="dp-row">
-                    <Tag variant="neutral" className="dp-version" aria-label={t('versionLabel', { version: d.version })}>{d.version}</Tag>
-                    <span className="dp-main">
-                      <span className="dp-msg">{d.message ?? t('noValue')}</span>
-                      <span className="dp-meta">
-                        {t('metaLine', { when: format.dateTime(d.atMs), source: d.source === 'ci' ? t('srcCi') : t('srcManual'), who: d.deployedBy })}
-                        {envName.get(d.envId) !== undefined && ` · ${envName.get(d.envId) ?? ''}`}
-                      </span>
-                    </span>
-                    {incident === null && <span className="dp-after">{t('noIncident')}</span>}
-                    {incident !== null && incident !== undefined && <span className="dp-after dv-problem">{t('incidentAfter', { title: incident.title, span: spanText(t, incident.afterS) })}</span>}
-                  </li>
-                );
-              })}
-            </ul>
-          );
-        }
-        return (
-          <>
-            <div className="dv-head">
-              <h2 className="dp-subtitle">{t('deploysHeading', { name })}</h2>
-              {markable.length > 0 && <Button variant="secondary" className="dv-push" icon={<Plus size={16} aria-hidden="true" />} onClick={() => { setDialog(true); }}>{t('mark')}</Button>}
-            </div>
-            <p role="status" className="dz-sr-only dp-notice">{notice}</p>
-            {body}
-            {dialog && (
-              <MarkDialog
-                source={source}
-                serviceId={serviceId}
-                envs={markable.map((e) => ({ id: e.id, name: e.name }))}
-                defaultEnv={defaultEnv}
-                onStale={stale}
-                onClose={() => { setDialog(false); }}
-                onDone={(row) => { setDialog(false); setNotice(t('marked', { version: row.version })); stale(); }}
-              />
-            )}
-          </>
-        );
-      }}
+      {(name) => <DeploysList source={source} serviceId={serviceId} name={name} />}
     </ServiceFrame>
   );
 }
 
-export default function DeploysPage() {
+/** The source of K5/K3: HTTP in the app, the fake in demo mode (null for a moment while it loads). Also used by the Deploys tab of S3. */
+export function useServiceOpsSource(): ServiceOpsSource | null {
   const api = useApi();
-  const serviceId = useServiceId();
   const loadDemo = import.meta.env.DEV && import.meta.env.MODE === 'demo' ? () => import('./fake').then((m) => m.createFakeServiceOpsSource()) : null;
-  const source = useDemoOrHttp<ServiceOpsSource>(() => createHttpServiceOpsSource(api), loadDemo, [api]);
+  return useDemoOrHttp<ServiceOpsSource>(() => createHttpServiceOpsSource(api), loadDemo, [api]);
+}
+
+export default function DeploysPage() {
+  const serviceId = useServiceId();
+  const source = useServiceOpsSource();
   return source === null || serviceId === undefined ? null : <DeploysView source={source} serviceId={serviceId} />;
 }

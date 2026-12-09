@@ -9,6 +9,7 @@ import type { StatusUpdateState } from '@dozor/contracts/common';
 import { ApiError, FoundationError } from '../../app/index.ts';
 import { publishStatusUpdate } from '../status/updates.ts';
 import type { Tenant } from '../status/store.ts';
+import type { Query } from './escalate.ts';
 import type { Row } from './rows.ts';
 
 export interface IncidentPageParams {
@@ -49,26 +50,26 @@ const pagesOf = (rows: readonly Row[], max: number): PageTargets => ({
  * The pages an update of the incident goes to, share-locked (KEY SHARE: the inserts name them; a page deleted meanwhile waits for the
  * commit). `rootServiceId` null: the incident is about no service.
  */
-export async function targetPages(tenant: Tenant, rootServiceId: string | null, params: IncidentPageParams): Promise<PageTargets> {
+export async function targetPages(query: Query, orgId: string, rootServiceId: string | null, params: IncidentPageParams): Promise<PageTargets> {
   const limit = params.maxPages + 1;
   if (rootServiceId !== null) {
-    const rows = await tenant.query(
+    const rows = await query(
       `SELECT p.id, p.slug FROM status_pages p
         WHERE p.org_id = $1 AND EXISTS (SELECT 1 FROM status_components c WHERE c.org_id = p.org_id AND c.page_id = p.id AND $2::uuid = ANY (c.service_ids))
         ORDER BY p.id LIMIT $3 FOR KEY SHARE OF p`,
-      [tenant.orgId, rootServiceId, limit],
+      [orgId, rootServiceId, limit],
     );
     if (rows.length > 0 || params.whenNoPage === 'refuse') return pagesOf(rows, params.maxPages);
   }
   if (params.whenNoPage === 'refuse') return { pages: [], cut: false };
-  const rows = await tenant.query('SELECT p.id, p.slug FROM status_pages p WHERE p.org_id = $1 ORDER BY p.id LIMIT $2 FOR KEY SHARE OF p', [tenant.orgId, limit]);
+  const rows = await query('SELECT p.id, p.slug FROM status_pages p WHERE p.org_id = $1 ORDER BY p.id LIMIT $2 FOR KEY SHARE OF p', [orgId, limit]);
   return pagesOf(rows, params.maxPages);
 }
 
 /** The environment of the incident may be published (INCIDENT_PAGE_PARAMS.environments); refused with 409 invalid_state. */
-export async function assertPublishable(tenant: Tenant, envId: string, params: IncidentPageParams): Promise<void> {
+export async function assertPublishable(query: Query, orgId: string, envId: string, params: IncidentPageParams): Promise<void> {
   if (params.environments === 'any') return;
-  const [env] = await tenant.query('SELECT name, key FROM environments WHERE org_id = $1 AND id = $2', [tenant.orgId, envId]);
+  const [env] = await query('SELECT name, key FROM environments WHERE org_id = $1 AND id = $2', [orgId, envId]);
   if (env === undefined) throw new ApiError('invalid_state', 'the environment of this incident is gone');
   const production = isProductionEnvironment({ name: String(env['name']), key: String(env['key']) });
   if (!production) throw new ApiError('invalid_state', 'status pages show production environments only; this incident is in another environment');

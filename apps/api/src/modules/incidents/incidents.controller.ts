@@ -238,8 +238,8 @@ export class IncidentsController {
     const place = await placeOf(tenant.query, tenant.orgId, locked.incident.envId, locked.incident.rootServiceId);
     if (!seeIncident(ctx, place, envIds).visible) throw incidentNotFound();
     const actorId = await assertMayPublish(ctx, place, envIds);
-    await assertPublishable(tenant, locked.incident.envId, INCIDENT_PAGE_PARAMS);
-    const targets = await targetPages(tenant, locked.incident.rootServiceId, INCIDENT_PAGE_PARAMS);
+    await assertPublishable(tenant.query, tenant.orgId, locked.incident.envId, INCIDENT_PAGE_PARAMS);
+    const targets = await targetPages(tenant.query, tenant.orgId, locked.incident.rootServiceId, INCIDENT_PAGE_PARAMS);
     if (targets.pages.length === 0) throw new ApiError('invalid_state', 'no status page shows the service of this incident');
     if (targets.cut) this.logger.warn('incident.status_pages_cut', { orgId: tenant.orgId, incidentId: id, max: INCIDENT_PAGE_PARAMS.maxPages });
     const published = await publishIncidentUpdate(tenant, targets.pages, { incidentId: id, actorId, state: ctx.body.state, message: ctx.body.message }, uuidv7);

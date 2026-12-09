@@ -10,7 +10,8 @@ interface Seen {
   readonly dials: { address: string; port: number }[];
 }
 
-type Answer = readonly string[] | string | 'HANG' | 'THROW_PLAIN';
+/** Records, a c-ares code to fail with, or the special words HANG (until aborted) and THROW_PLAIN (an error without a code). */
+type Answer = readonly string[] | string;
 
 function fakeNet(answers: Readonly<Record<string, Answer>>): { dns: DnsTransport; dialer: Dialer; seen: Seen } {
   const seen: Seen = { queries: [], dials: [] };

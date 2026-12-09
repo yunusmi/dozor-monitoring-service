@@ -17,6 +17,8 @@ import {
   type HttpCheckOptions,
   type HttpCheckResult,
   MAX_HEADER_CHARS,
+  nodeDialer,
+  nodeDnsTransport,
   type ProbeEnv,
   runHttpCheck,
   systemClock,
@@ -149,4 +151,9 @@ export class DomainProofProbe implements ProofProbe {
     );
     return fileOutcome(result, request.challenge);
   }
+}
+
+/** The probe of the running worker: the resolvers of the machine, real sockets, the system CAs. Default time-out as the API's (5 s). */
+export function productionProofProbe(settings: { readonly timeoutMs?: number; readonly denyCidrs: readonly string[] }): ProofProbe {
+  return new DomainProofProbe({ timeoutMs: settings.timeoutMs ?? 5_000, denyCidrs: settings.denyCidrs, dns: nodeDnsTransport, dialer: nodeDialer, trust: { kind: 'system' } });
 }

@@ -24,7 +24,7 @@ describe('status pages', () => {
     expect(keepIds(old, [{ id: 'b', name: 'API', serviceIds: [] }, { id: 'a', name: 'Web', serviceIds: [] }], next)).toEqual(['b', 'a']);
   });
 
-  it('assertComponentIds: an id of another page or named twice is 422 on its entry; a new page takes no id', () => {
+  it('assertComponentIds: an id of another page or named twice is refused on its entry; a new page takes no id', () => {
     const old = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
     expect(() => assertComponentIds(old, [{ id: 'a', name: 'A', serviceIds: [] }, { name: 'B', serviceIds: [] }])).not.toThrow();
     const refusal = (fn: () => void): unknown => {

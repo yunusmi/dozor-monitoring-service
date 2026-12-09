@@ -19,7 +19,7 @@ import type { DomainVerifier, VerifyOutcome, VerifyRequest } from '../domains/ve
 import type { AnySubscriptionMail, ManageSubscriptionMail, SubscriptionMail, SubscriptionMailer } from '../public/mail.ts';
 import { readLink } from '../public/links.ts';
 import { publicModule } from '../public/module.ts';
-import { StatusPageView } from '@dozor/contracts/status-pages';
+import { PreviewFeed, StatusPageView } from '@dozor/contracts/status-pages';
 import { statusModule } from './module.ts';
 import { publishStatusUpdate, statusUpdatePayload } from './updates.ts';
 import { readStatusMessage } from '../../../../worker/src/notifier/status/payload.ts';
@@ -203,6 +203,37 @@ describe('status pages (editor)', () => {
     const components = preview.body['components'] as Record<string, { state: string; days: string[] }>;
     expect(components[componentId]?.state).toBe('operational');
     expect(components[componentId]?.days).toHaveLength(90);
+    expect(PreviewFeed.safeParse(preview.body).success).toBe(true);
+  });
+
+  it('T-269 ComponentInput.id: a named id is kept through a rename and a reorder; a foreign or repeated id is 400 validation_failed on its entry, nothing written', async () => {
+    const created = await call('/api/v1/status-pages', { method: 'POST', body: { name: 'Ids', slug: `ids-${randomUUID().slice(0, 6)}`, components: [{ name: 'One', service_ids: [] }, { name: 'Two', service_ids: [] }] } });
+    expect(created.status, created.text).toBe(201);
+    const id = String(created.body['id']);
+    const [one, two] = created.body['components'] as { id: string; name: string }[];
+    if (one === undefined || two === undefined) throw new Error('two components were created');
+    const renamed = await call(`/api/v1/status-pages/${id}`, {
+      method: 'PATCH',
+      body: { components: [{ id: two.id.toUpperCase(), name: 'Second', service_ids: [] }, { id: one.id, name: 'First', service_ids: [] }, { name: 'One', service_ids: [] }] },
+    });
+    expect(renamed.status, renamed.text).toBe(200);
+    const after = renamed.body['components'] as { id: string; name: string; position: number }[];
+    expect(after.map((c) => [c.name, c.position])).toEqual([['Second', 0], ['First', 1], ['One', 2]]);
+    expect(after[0]?.id).toBe(two.id);
+    expect(after[1]?.id).toBe(one.id);
+    // a new entry called like the old name of `one` does not take its id
+    expect([one.id, two.id]).not.toContain(after[2]?.id);
+    const foreign = await call(`/api/v1/status-pages/${id}`, { method: 'PATCH', body: { name: 'Changed', components: [{ id: componentId, name: 'Stolen', service_ids: [] }] } });
+    expect(foreign.status, foreign.text).toBe(400);
+    expect(foreign.body.error).toMatchObject({ code: 'validation_failed', field: 'body.components.0.id' });
+    const twice = await call(`/api/v1/status-pages/${id}`, { method: 'PATCH', body: { components: [{ id: one.id, name: 'A', service_ids: [] }, { id: one.id, name: 'B', service_ids: [] }] } });
+    expect(twice.body.error).toMatchObject({ code: 'validation_failed', field: 'body.components.1.id' });
+    const list = await call('/api/v1/status-pages', { user: viewer });
+    const stored = (list.body['items'] as { id: string; name: string; components: { id: string; name: string }[] }[]).find((p) => p.id === id);
+    expect(stored?.name).toBe('Ids');
+    expect(stored?.components.map((c) => c.id)).toEqual(after.map((c) => c.id));
+    const fresh = await call('/api/v1/status-pages', { method: 'POST', body: { name: 'New', slug: `new-${randomUUID().slice(0, 6)}`, components: [{ id: one.id, name: 'One', service_ids: [] }] } });
+    expect(fresh.body.error).toMatchObject({ code: 'validation_failed', field: 'body.components.0.id' });
   });
 });
 
@@ -246,6 +277,13 @@ describe('public status API', () => {
     expect(rss.text).toContain('We are looking into it');
     expect((await call('/public/v1/no-such-page/status', { user: null })).status).toBe(404);
     expect((await call('/public/v1/no-such-page/feed.rss', { user: null })).status).toBe(404);
+    // T-269: the feed is a controller route; HEAD answers the headers without a body, the cache and CORS of the edge stay
+    const head = await fetch(`${base}/public/v1/${slug}/feed.rss`, { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-type')).toBe('application/rss+xml; charset=utf-8');
+    expect(head.headers.get('cache-control')).toBe('public, max-age=30');
+    expect(head.headers.get('access-control-allow-origin')).toBe('*');
+    expect(await head.text()).toBe('');
   });
 
   it('subscribe: double opt-in by mail after the commit; confirm; unsubscribe; an old confirm link cannot subscribe again', async () => {

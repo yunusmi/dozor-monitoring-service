@@ -151,7 +151,7 @@ export class StatusPagesController {
     const customDomain = readCustomDomain(ctx.body.custom_domain ?? null);
     const options = readOptions(ctx.body.options ?? {});
     const components = componentsOf(ctx.body.components);
-    // A new page has no components: an entry that names an id is refused (422) before anything is written.
+    // A new page has no components: an entry that names an id is refused (400) before anything is written.
     assertComponentIds([], components);
     await shareCompany(tenant);
     await assertServicesExist(tenant, components);

@@ -8,7 +8,7 @@ export const Component = z.object({ id: Uuid, name: Name, position: z.int().min(
 /**
  * One component of the list a create or a change sends (the list replaces the page's components; its order is the display order).
  * `id` (optional, T-269): the id of a component of THIS page that the entry keeps, so subscriptions to it survive a rename and a
- * reorder; an id the page does not have, or one named twice, is 422 on `body.components.<n>.id` (a new page has no components yet).
+ * reorder; an id the page does not have, or one named twice, is 400 validation_failed on `body.components.<n>.id` (a new page has no components yet).
  * Without `id` the server keeps the id of a component whose name is unchanged (first come first served), else makes a new one.
  */
 export const ComponentInput = z.strictObject({ id: Uuid.optional(), name: Name, service_ids: z.array(Uuid).max(1000) });

@@ -144,7 +144,7 @@ export async function assertServicesExist(tenant: Tenant, components: readonly C
 }
 
 /**
- * The ids the entries name (ComponentInput.id) must be components of this page, each at most once: 422 on
+ * The ids the entries name (ComponentInput.id) must be components of this page, each at most once: 400 validation_failed on
  * `body.components.<n>.id` otherwise (a new page has no components, so any id is refused there). Before anything is written.
  */
 export function assertComponentIds(old: readonly Pick<StoredComponent, 'id'>[], next: readonly ComponentWrite[]): void {

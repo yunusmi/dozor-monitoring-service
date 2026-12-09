@@ -89,13 +89,13 @@ describe('A2 chain card', () => {
   });
   it('not for this member (a limited member, or a 403): a placeholder, no retry', async () => {
     const card = await chain(loaded<ServiceGraphData | Denied>(DENIED));
-    expect(within(card).getByText('Цепочка недоступна при ограниченном доступе.')).toBeTruthy();
+    expect(within(card).getByText('Цепочка зависимостей недоступна при вашем доступе.')).toBeTruthy();
     expect(within(card).queryByRole('button')).toBeNull();
     expect(within(card).queryByRole('status')).toBeNull();
     cleanup();
     expect(takeUnexpectedErrors()).toEqual([]);
     const en = await chain(loaded<ServiceGraphData | Denied>(DENIED), [], SERVICE.gateway, EN);
-    expect(within(en).getByText('The chain is not available with limited access.')).toBeTruthy();
+    expect(within(en).getByText('The dependency chain is not available with your access.')).toBeTruthy();
   });
   it('no service: a placeholder, no retry', async () => {
     const card = await chain(loaded<ServiceGraphData>(undefined), [], null);

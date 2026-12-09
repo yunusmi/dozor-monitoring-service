@@ -9,7 +9,7 @@ import { retryOnce, useIncidentScope } from './useIncidents';
 //  - Each query has its OWN resource name (not `services`/`checks`): `check.result` arrives many times a second and would re-read the
 //    graph and 100 results each time. The graph is kept a few minutes; the results of an open incident are re-read on the incident's own
 //    fallback period; the window of a resolved incident is fixed, so its results are read once.
-//  - A 403 is an answer, not a failure: it is kept as DENIED (no retry, no polling, no re-read on the next mount).
+//  - A 403 is an answer, not a failure: it is kept as DENIED and never goes stale (no retry, no polling, no re-read on the next mount).
 //  - A member limited to some environments gets 403 env_scope_denied from the company-wide graph and members: those are not asked at all.
 
 /** The part of a query result the cards read: data, a failure, and a way to ask again. */
@@ -41,6 +41,10 @@ export function useLimitedScope(): boolean {
   return company !== null && company.unrestrictedScope !== true;
 }
 
+/** A staleTime that keeps DENIED for good and anything else for `ms`. */
+export const staleUnlessDenied = (ms: number) => (query: { readonly state: { readonly data: unknown } }): number =>
+  (query.state.data === DENIED ? Number.POSITIVE_INFINITY : ms);
+
 const noop = (): undefined => undefined;
 /** What a card gets for data a limited member is never asked for. */
 const deniedHere: Loaded<Denied> = { data: DENIED, isError: false, refetch: noop };
@@ -56,7 +60,7 @@ export function useIncidentGraph(source: IncidentsSource, incident: Pick<Inciden
     queryKey: queryKey(scope, 'incident-graph', incident.env_id),
     queryFn: ({ signal }) => orDenied(() => source.graph(incident.env_id, signal)),
     enabled: incident.root_service_id !== null && !limited,
-    staleTime: GRAPH_STALE_MS,
+    staleTime: staleUnlessDenied(GRAPH_STALE_MS),
     retry: retryOnce,
   });
   if (limited) return deniedHere;
@@ -74,15 +78,23 @@ export interface ResultsWindow {
 }
 
 /**
- * The window of the last error: from the start of the incident (at most 30 days back) up to its resolution, or up to `now` while open.
- * A time that does not parse is not sent. `from` is never at or after the end (the server refuses that window).
+ * Without `to` the server ends the window at ITS now, later than the client's (the request takes time, the clocks differ): an open
+ * window is kept this much shorter than 30 days, so the span the server sees never exceeds what it serves (it refuses that with 400).
+ */
+export const OPEN_WINDOW_MARGIN_MS = 60 * 60_000;
+
+/**
+ * The window of the last error: from the start of the incident (at most 30 days back) up to its resolution, or up to `now` while open
+ * (then at most 30 days less OPEN_WINDOW_MARGIN_MS back). A time that does not parse is not sent. `from` is never at or after the end
+ * (the server refuses that window).
  */
 export function resultsWindow(startedAt: string, resolvedAt: string | null, now: number): ResultsWindow {
   const resolved = resolvedAt === null ? Number.NaN : Date.parse(resolvedAt);
   const to = Number.isNaN(resolved) ? null : new Date(resolved).toISOString();
   const end = Number.isNaN(resolved) ? now : resolved;
+  const span = to === null ? RESULTS_SPAN_MS - OPEN_WINDOW_MARGIN_MS : RESULTS_SPAN_MS;
   const started = Date.parse(startedAt);
-  const from = Number.isNaN(started) ? end - RESULTS_SPAN_MS : Math.max(started, end - RESULTS_SPAN_MS);
+  const from = Number.isNaN(started) ? end - span : Math.max(started, end - span);
   return { from: Number.isFinite(from) && from < end ? new Date(from).toISOString() : null, to };
 }
 
@@ -92,6 +104,7 @@ export function resultsWindow(startedAt: string, resolvedAt: string | null, now:
  */
 export function resultsRefresh(open: boolean): { readonly staleTime: number; readonly poll: (data: unknown) => number | false } {
   return {
+    // DENIED is kept for good by staleUnlessDenied where this is used
     staleTime: open ? POLL_MS : Number.POSITIVE_INFINITY,
     poll: (data) => (open && data !== DENIED ? POLL_MS : false),
   };
@@ -116,7 +129,7 @@ export function useLastResults(
       return orDenied(() => source.results({ checkId: checkId ?? '', envId: incident.env_id, from: window.from, to: window.to, signal }));
     },
     enabled: checkId !== null,
-    staleTime: refresh.staleTime,
+    staleTime: staleUnlessDenied(refresh.staleTime),
     refetchInterval: (q) => refresh.poll(q.state.data),
     retry: retryOnce,
   });

@@ -422,7 +422,7 @@ describe('A2: the chain, the last error, the names', () => {
     const source = fakeOf();
     await openIncident(ACKED, { role: 'engineer', unrestricted: false }, source);
     const chain = await screen.findByRole('region', { name: 'Цепочка зависимостей' });
-    expect(within(chain).getByText('Цепочка недоступна при ограниченном доступе.')).toBeTruthy();
+    expect(within(chain).getByText('Цепочка зависимостей недоступна при вашем доступе.')).toBeTruthy();
     expect(within(chain).queryByRole('button')).toBeNull();
     const last = screen.getByRole('region', { name: 'Последняя ошибка' });
     expect(await within(last).findByText('сертификат истекает через 9 дней')).toBeTruthy();
@@ -436,7 +436,7 @@ describe('A2: the chain, the last error, the names', () => {
     const source = fakeOf({ fail: (call) => (call === 'graph' || call === 'results' ? denied() : null) });
     const { app } = await openIncident(WAITING, OWNER, source);
     const chain = await screen.findByRole('region', { name: 'Цепочка зависимостей' });
-    expect(await within(chain).findByText('Цепочка недоступна при ограниченном доступе.')).toBeTruthy();
+    expect(await within(chain).findByText('Цепочка зависимостей недоступна при вашем доступе.')).toBeTruthy();
     expect(within(chain).queryByRole('button')).toBeNull();
     const last = screen.getByRole('region', { name: 'Последняя ошибка' });
     expect(await within(last).findByText('Результаты проверки недоступны при вашем доступе.')).toBeTruthy();
@@ -470,6 +470,16 @@ describe('A2: the chain, the last error, the names', () => {
     const second = await openIncident(WAITING, OWNER, denied);
     await screen.findByText('Результаты проверки недоступны при вашем доступе.');
     expect(pollOf(second.app.app.queryClient)).toBe(false);
+  });
+  it('an open incident older than 30 days: the window fits the server\'s 30 days even with its clock 5 minutes later', async () => {
+    const rows = sampleIncidents(T0).map((r) => (r.id === WAITING ? { ...r, started_at: new Date(T0 - 40 * 86_400_000).toISOString() } : r));
+    const fail = { time: new Date(T0 - 86_400_000).toISOString(), env_id: uuid(900), location: 'fra', ok: false, outcome: 'fail', status: 503, latency_ms: 90, error: 'old but in the window' } as const;
+    const source = fakeOf({ serverLagMs: 5 * 60_000, results: { [uuid(801)]: [fail] } }, rows);
+    await openIncident(WAITING, OWNER, source);
+    const last = await screen.findByRole('region', { name: 'Последняя ошибка' });
+    expect(await within(last).findByText('old but in the window')).toBeTruthy();
+    expect(within(last).queryByText('Не удалось загрузить результаты проверки.')).toBeNull();
+    expect(source.calls.results[0]).toMatchObject({ from: new Date(T0 - 30 * 86_400_000 + 60 * 60_000).toISOString(), to: null });
   });
   it('a resolved incident opened again does not re-read its results: the window is fixed', async () => {
     const source = fakeOf();

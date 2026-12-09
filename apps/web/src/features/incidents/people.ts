@@ -5,7 +5,7 @@ import type { MemberRecord } from './contract';
 import { messages } from './messages';
 import type { IncidentsSource } from './source';
 import { cleanForDisplay } from './text';
-import { DENIED, orDenied, useLimitedScope, type Denied, type Loaded } from './useContextData';
+import { DENIED, orDenied, staleUnlessDenied, useLimitedScope, type Denied, type Loaded } from './useContextData';
 import { retryOnce, useIncidentScope } from './useIncidents';
 
 /**
@@ -63,7 +63,7 @@ export function useMembers(source: IncidentsSource): Loaded<readonly MemberRecor
     queryKey: queryKey({ orgId: scope.orgId, envId: null }, 'incident-members'),
     queryFn: ({ signal }) => orDenied(() => source.members(scope.orgId, signal)),
     enabled: scope.orgId !== '' && !limited,
-    staleTime: MEMBERS_STALE_MS,
+    staleTime: staleUnlessDenied(MEMBERS_STALE_MS),
     retry: retryOnce,
   });
   return { data: limited ? DENIED : query.data, isError: !limited && query.isError, refetch: query.refetch };

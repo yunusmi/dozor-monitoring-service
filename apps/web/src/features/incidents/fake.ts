@@ -38,6 +38,8 @@ export interface FakeOptions {
   results?: Readonly<Record<string, readonly ResultPoint[]>>;
   /** The members of the company (default: sampleMembers()). */
   members?: readonly MemberRecord[];
+  /** How much later than the client's clock the server's now is, for a results window without `to` (default 0). */
+  serverLagMs?: number;
 }
 
 export const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -273,9 +275,12 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
       gate('results', request.checkId);
       await pause(0, request.signal);
       // as the server: the environment asked for, `from` (or a day before the end) up to `to` (or now), newest first, at most RESULTS_LIMIT
-      const end = request.to === null ? clock() : Date.parse(request.to);
+      // without `to` the server ends the window at ITS now, which runs later than the client's (serverLagMs)
+      const end = request.to === null ? clock() + (options.serverLagMs ?? 0) : Date.parse(request.to);
       const start = request.from === null ? end - 86_400_000 : Date.parse(request.from);
       if (!(start < end)) throw new ApiError({ code: 'validation_failed', status: 400, message: 'from must be before to' });
+      // as the server (checks/results.ts MAX_SPAN_MS.raw): a raw window longer than 30 days is refused
+      if (end - start > 30 * 86_400_000) throw new ApiError({ code: 'validation_failed', status: 400, message: 'the window is longer than the results are kept' });
       return (resultsBy[request.checkId] ?? [])
         .filter((p) => p.env_id === request.envId && Date.parse(p.time) <= end && Date.parse(p.time) >= start)
         .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))

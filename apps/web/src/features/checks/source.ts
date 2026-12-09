@@ -1,4 +1,5 @@
 import type { useApi } from '../../app/public';
+import { createHttpLatestResultSource, type LatestResultSource } from './allSource';
 import {
   parseAgents,
   parseCreated,
@@ -34,8 +35,10 @@ import {
  *  - Editing reads the check with `GET /checks/{id}` and saves with `PATCH /checks/{id}` (idempotent by nature: no Idempotency-Key). The
  *    contract has no version or ETag of a check, so an edit made elsewhere in between is not detected by the client: the server may
  *    answer 409 `conflict`, which the form shows with a way to reload; otherwise the last save wins.
+ *  - K4 on a saved SSL check reads the newest result per environment (`GET /checks/{id}/results?env=&limit=1`, contract), see cert.ts
+ *    for what it can and cannot say (issuer and expiry are not served: a GAP).
  */
-export interface CheckFormSource {
+export interface CheckFormSource extends LatestResultSource {
   service(id: string, signal: AbortSignal): Promise<ServiceInfo>;
   agents(signal: AbortSignal): Promise<readonly AgentInfo[]>;
   secrets(signal: AbortSignal): Promise<readonly SecretInfo[]>;
@@ -59,6 +62,7 @@ function parseOneService(raw: unknown): ServiceInfo {
 
 export function createHttpCheckFormSource(api: ReturnType<typeof useApi>): CheckFormSource {
   return {
+    ...createHttpLatestResultSource(api),
     service: (id, signal) => api.request({ path: `/services/${one(id)}`, signal, parse: parseOneService }),
     agents: (signal) => api.request({ path: '/agents', signal, parse: parseAgents }),
     secrets: (signal) => api.request({ path: '/secrets', signal, parse: parseSecrets }),

@@ -162,6 +162,7 @@ describe('G1 data', () => {
     let inFlight = 0;
     let peak = 0;
     const source: AllChecksSource = {
+      latest: () => Promise.resolve(null),
       services: () => Promise.resolve(services),
       checks: (id, _env, signal) => {
         inFlight += 1;
@@ -240,7 +241,7 @@ describe('G1 data', () => {
     expect(stateOf({ service, check: check({ stats: { p95Ms: null, recent: ['down', 'up'] } }) }, NOW.getTime()).state).toBe('up');
     expect(stateOf({ service, check: check({ stats: { p95Ms: null, recent: [] } }) }, NOW.getTime()).state).toBe('none');
     const ssl = check({ kind: 'ssl', config: { host: 'h', port: 443, warn_days: 14, crit_days: 3 }, stats: null, cert: { issuer: null, expiresAt: new Date(NOW.getTime() + 86_400_000).toISOString() } });
-    expect(stateOf({ service, check: ssl }, NOW.getTime())).toEqual({ state: 'down', sslDaysLeft: 1 });
+    expect(stateOf({ service, check: ssl }, NOW.getTime())).toMatchObject({ state: 'down', sslDaysLeft: 1, cert: { source: 'cert', level: 'critical', daysLeft: 1 } });
     expect(stateOf({ service, check: { ...ssl, cert: { issuer: null, expiresAt: 'nope' } } }, NOW.getTime()).state).toBe('none');
   });
 

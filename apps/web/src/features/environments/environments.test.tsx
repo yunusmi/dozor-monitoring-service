@@ -602,7 +602,7 @@ describe('an unknown outcome is not a refusal', () => {
 
   it('readServerProblem classifies by code and status', () => {
     expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: 'x', field: 'key' }))).toEqual({ kind: 'conflict', field: 'key' });
-    expect(readServerProblem(new ApiError({ code: 'env_scope_denied', status: 403, message: 'x' }))).toEqual({ kind: 'forbidden' });
+    expect(readServerProblem(new ApiError({ code: 'env_scope_denied', status: 403, message: 'x' }))).toEqual({ kind: 'forbidden', scopeDenied: true });
     expect(readServerProblem(new ApiError({ code: 'validation_failed', status: 400, message: 'x' }))).toEqual({ kind: 'other' });
     expect(readServerProblem(new ApiError({ code: 'internal', status: 500, message: 'x' }))).toEqual({ kind: 'unknown' });
     expect(readServerProblem(new ApiError({ code: 'invalid_response', status: 200, message: 'x', mayHaveBeenApplied: true }))).toEqual({ kind: 'unknown' });

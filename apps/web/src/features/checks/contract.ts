@@ -12,6 +12,7 @@ import {
   HTTP_CHECK_METHODS,
   MIN_INTERVAL_S,
   MAX_INTERVAL_S,
+  ResultsResponse,
 } from '@dozor/contracts/checks';
 import { Agent } from '@dozor/contracts/agents';
 import { Secret, SECRET_TYPES } from '@dozor/contracts/secrets';
@@ -25,6 +26,7 @@ const CLIENT_SECRETS = toClient(list(Secret, 1000));
 const CLIENT_CHECK = toClient(Check);
 const CLIENT_CHECK_LIST = toClient(list(Check, 1000));
 const CLIENT_TEST = toClient(TestCheckResponse);
+const CLIENT_RESULTS = toClient(ResultsResponse);
 
 export type CheckKind = (typeof CHECK_KINDS)[number];
 export type SecretType = (typeof SECRET_TYPES)[number];
@@ -217,6 +219,32 @@ export interface TestOutcome {
   readonly bodyPreview: string | null;
   readonly assertions: readonly { readonly name: string; readonly ok: boolean }[];
   readonly error: string | null;
+}
+
+/** The newest raw result of a check (`GET /checks/{id}/results?limit=1`, newest first). */
+export interface RawResult {
+  readonly time: string;
+  readonly outcome: 'ok' | 'fail' | 'no_data';
+  readonly error: string | null;
+}
+
+/**
+ * The first point of a page of raw results, or null when the window holds none. An answer off the contract, or a page of aggregates
+ * (asked for raw points, so it is not what was asked), is an error: it must never read as "nothing wrong".
+ */
+export function parseLatestResult(raw: unknown): RawResult | null {
+  const parsed = CLIENT_RESULTS.safeParse(raw);
+  if (!parsed.success || parsed.data.step !== null) throw new TypeError('checks: the results do not match the contract');
+  const first: unknown = parsed.data.points[0];
+  if (first === undefined) return null;
+  if (!isPlainObject(first)) throw new TypeError('checks: a raw result was expected');
+  const time = first['time'];
+  const outcome = first['outcome'];
+  const error = first['error'];
+  if (typeof time !== 'string' || Number.isNaN(Date.parse(time)) || typeof outcome !== 'string') throw new TypeError('checks: a raw result was expected');
+  // an outcome of a newer server says nothing this client understands: no reading, never "ok"
+  const known = outcome === 'ok' || outcome === 'fail' ? outcome : 'no_data';
+  return { time, outcome: known, error: typeof error === 'string' ? error : null };
 }
 
 export function parseTestOutcome(raw: unknown): TestOutcome {

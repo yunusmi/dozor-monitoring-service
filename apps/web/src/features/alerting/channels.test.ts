@@ -14,7 +14,16 @@ import {
 } from './channels';
 import { MAX_EMAIL_ADDRESSES } from './contract';
 import { FAKE_CHANNELS } from './fake';
-import { createHttpAlertingSource, parseSecretOptions, parseTestOutcome, toChannelView, type ChannelView } from './source';
+import {
+  createHttpAlertingSource,
+  parseDeliveryStatsView,
+  parseSecretOptions,
+  parseTestAllOutcome,
+  parseTestOutcome,
+  TEST_ALL_TIMEOUT_MS,
+  toChannelView,
+  type ChannelView,
+} from './source';
 
 const byName = (name: string): ChannelView => {
   const c = FAKE_CHANNELS.find((x) => x.name === name);
@@ -195,13 +204,15 @@ describe('channel answers', () => {
     expect(() => parseSecretOptions({})).toThrow();
   });
 
-  it('HTTP: create is a POST with the action key, change a PATCH, test a POST, secrets a GET; no DELETE exists (API gap)', () => {
-    const calls: { method: string; path: string; body: unknown; key?: string }[] = [];
+  it('HTTP: create is a POST with the action key, change a PATCH, delete a DELETE, tests POSTs, counters and secrets GETs', async () => {
+    const calls: { method: string; path: string; body: unknown; key?: string; timeoutMs?: number; parsed?: unknown }[] = [];
     const api = {
       newIdempotencyKey: () => 'fresh-key-123',
-      request: (o: { method?: string; path: string; body?: unknown; idempotencyKey?: string }) => {
-        calls.push({ method: o.method ?? 'GET', path: o.path, body: o.body, ...(o.idempotencyKey === undefined ? {} : { key: o.idempotencyKey }) });
-        return Promise.resolve(undefined);
+      request: (o: { method?: string; path: string; body?: unknown; idempotencyKey?: string; timeoutMs?: number; parse: (raw: unknown) => unknown }) => {
+        const call = { method: o.method ?? 'GET', path: o.path, body: o.body, ...(o.idempotencyKey === undefined ? {} : { key: o.idempotencyKey }), ...(o.timeoutMs === undefined ? {} : { timeoutMs: o.timeoutMs }) };
+        calls.push(call);
+        // a 204 reaches parse as undefined (client.ts); the delete must take it
+        return Promise.resolve(o.method === 'DELETE' ? o.parse(undefined) : undefined);
       },
     };
     const source = createHttpAlertingSource(api as never);
@@ -210,12 +221,57 @@ describe('channel answers', () => {
     void source.updateChannel('id/1', { type: 'push', name: 'Q' });
     void source.testChannel('c1');
     void source.listSecretOptions(signal);
+    const remove = source.deleteChannel;
+    if (remove === undefined) throw new Error('the HTTP source deletes since T-345');
+    await expect(remove('id/2')).resolves.toBeUndefined();
+    void source.testAllChannels();
+    void source.getDeliveryStats(signal);
     expect(calls).toEqual([
       { method: 'POST', path: '/channels', body: { type: 'push', name: 'P', enabled: true, config: {} }, key: 'action-key-1' },
       { method: 'PATCH', path: '/channels/id%2F1', body: { type: 'push', name: 'Q' } },
       { method: 'POST', path: '/channels/c1/test', body: undefined, key: 'fresh-key-123' },
       { method: 'GET', path: '/secrets', body: undefined },
+      { method: 'DELETE', path: '/channels/id%2F2', body: undefined },
+      { method: 'POST', path: '/channels/test', body: undefined, key: 'fresh-key-123', timeoutMs: TEST_ALL_TIMEOUT_MS },
+      { method: 'GET', path: '/channels/delivery-stats', body: undefined },
     ]);
-    expect(source.deleteChannel).toBeUndefined();
+    // the web waits longer than the server's own deadline of the test of every channel (5 rounds of 10 s, and the slot's 1 s)
+    expect(TEST_ALL_TIMEOUT_MS).toBeGreaterThan(51_000);
+  });
+});
+
+describe('delivery counters and the test of every channel: answers', () => {
+  const C1 = '00000000-0000-4000-8000-000000000001';
+  const C2 = '00000000-0000-4000-8000-00000000000A';
+  const stats = { window_hours: 24, since: '2026-12-02T09:00:00Z', truncated: true, totals: { queued: 3, expired: 2, errors: 1 }, channels: [{ channel_id: C1, queued: 1, expired: 0, errors: 1 }, { channel_id: C2, queued: 0, expired: 2, errors: 0 }] };
+
+  it('counters: per channel by id in lower case, the totals and the window; an unknown field of a newer server is ignored', () => {
+    const view = parseDeliveryStatsView({ ...stats, extra: 1 });
+    expect(view).toEqual({ windowHours: 24, truncated: true, totals: { queued: 3, expired: 2, errors: 1 }, byChannel: new Map([[C1, { queued: 1, expired: 0, errors: 1 }], [C2.toLowerCase(), { queued: 0, expired: 2, errors: 0 }]]) });
+  });
+
+  it('counters: a negative, fractional or missing number, or no list, is an error (never shown as a number)', () => {
+    for (const bad of [-1, 1.5, '1', null]) {
+      expect(() => parseDeliveryStatsView({ ...stats, totals: { ...stats.totals, queued: bad } }), JSON.stringify(bad)).toThrow(TypeError);
+      expect(() => parseDeliveryStatsView({ ...stats, channels: [{ channel_id: C1, queued: 0, expired: bad, errors: 0 }] }), JSON.stringify(bad)).toThrow(TypeError);
+    }
+    expect(() => parseDeliveryStatsView({ ...stats, channels: undefined })).toThrow(TypeError);
+    expect(() => parseDeliveryStatsView({ ...stats, window_hours: 0 })).toThrow(TypeError);
+  });
+
+  it('test of every channel: one result per channel with the sentence or null; not_tested kept; malformed is an error', () => {
+    expect(parseTestAllOutcome({ results: [{ channel_id: C1, ok: true }, { channel_id: C2, ok: false, error: 'the webhook did not answer' }, { channel_id: C1, ok: false, error: '' }], not_tested: 2 })).toEqual({
+      results: [
+        { channelId: C1, ok: true, error: null },
+        { channelId: C2, ok: false, error: 'the webhook did not answer' },
+        { channelId: C1, ok: false, error: null },
+      ],
+      notTested: 2,
+    });
+    expect(() => parseTestAllOutcome({ results: [{ channel_id: 5, ok: true }], not_tested: 0 })).toThrow(TypeError);
+    expect(() => parseTestAllOutcome({ results: [{ channel_id: C1, ok: 'yes' }], not_tested: 0 })).toThrow(TypeError);
+    expect(() => parseTestAllOutcome({ results: [], not_tested: 1.5 })).toThrow(TypeError);
+    expect(() => parseTestAllOutcome({ results: [], not_tested: -1 })).toThrow(TypeError);
+    expect(() => parseTestAllOutcome([])).toThrow(TypeError);
   });
 });

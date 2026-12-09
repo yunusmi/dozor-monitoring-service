@@ -39,6 +39,12 @@
 .al-ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .al-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .al-reason { display: block; }
+.al-head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.al-test-all { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--color-neutral-300); }
+.al-test-all p { margin: 0; }
+.al-test-all-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-left: 18px; }
+.al-counters-total { display: flex; flex-direction: column; gap: 4px; }
+.al-counters-total p { margin: 0; font-size: 13px; }
 .al-dialog-form { display: flex; flex-direction: column; gap: 12px; }
 .al-scroll { overflow-x: auto; }
 .al-matrix { width: 100%; border-collapse: collapse; font-size: 13px; }

@@ -47,3 +47,5 @@ Each item: task it came from, where, what. Strike through when done.
 - Escape or Back discards a filled dialog without asking; the leave guard ignores the dialog draft.
 - The URL field asked again in edit mode has no aria-required.
 - No suite-level tests for Escape, edit focus and focus return of ChannelDialog.
+- T-339: the second settle history read (warm cache at a short window, rules raised to a longer one) has no test; worst case one round late once.
+- T-339: a one-location check with rules above its column logs both quorum_clamped and quorum_misconfigured.

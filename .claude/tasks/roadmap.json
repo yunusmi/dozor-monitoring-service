@@ -11700,7 +11700,7 @@
         "apps/worker/src/integration/alert-rules.integration.ts",
         "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "rules read per check environment: company defaults merged with the environment override, falling back to the interim values only for fields the company never set",
         "thresholds, flapping, cooldowns, lifecycle per BUSINESS_LOGIC 4 and the rule fields of the contracts",
@@ -11710,8 +11710,10 @@
         "engine unit and integration tests at the boundaries",
         "open questions Q-16 Q-27 Q-29 Q-31 Q-41 stay parameters"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - B1 extra round trip per settle (fold rules into settleLoad), B2 lifecycle orphan_close_days/max_open_days not applied (janitor now in owns), I1 rules quorum above a check's locations blocks alerting (interim clamp, owner question), minors M1-M5 | round 2 (opus): CHANGES_REQUESTED - I1 clamp overrode Q-20 block for checks at default min_locations (clamp only when rules raise above the check own value); minors: no clamp without clouds, history read size test | round 2 fix 42d82c10 checked by the orchestrator: clamp only above the check own column, no clamp without clouds, flap 10 test",
+      "evidence": [
+        "review round 3 APPROVED; worker lint+typecheck clean; worker unit 820/820; worker integration t339c alert-rules 10, incidents 14, heartbeat-incidents 7, round-invalid 3, janitor 16, writer.statements 3; api unit 983, alerting integration 30"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED - B1 extra round trip per settle (fold rules into settleLoad), B2 lifecycle orphan_close_days/max_open_days not applied (janitor now in owns), I1 rules quorum above a check's locations blocks alerting (interim clamp, owner question), minors M1-M5 | round 2 (opus): CHANGES_REQUESTED - I1 clamp overrode Q-20 block for checks at default min_locations (clamp only when rules raise above the check own value); minors: no clamp without clouds, history read size test | round 2 fix 42d82c10 checked by the orchestrator: clamp only above the check own column, no clamp without clouds, flap 10 test | round 3 (opus): APPROVED (42d82c10), two minors in docs/MINORS.md",
       "blockers": [],
       "retries": 2,
       "claimedBy": "backend",

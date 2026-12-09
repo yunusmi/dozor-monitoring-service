@@ -9815,7 +9815,7 @@
         "apps/worker/README.md",
         "apps/worker/src/worker.stop.test.ts"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a verified domain whose proof disappeared for a grace period is released",
         "the new owner can verify",
@@ -9824,7 +9824,7 @@
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 file rows of a lost host never released (every non-response is unreachable); I2 page claims with no confirmed row (API revoke/delete) never released",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-09T22:16:07.130Z"
     },

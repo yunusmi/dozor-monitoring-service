@@ -9812,7 +9812,8 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/config.ts",
         "apps/worker/src/config.test.ts",
-        "apps/worker/README.md"
+        "apps/worker/README.md",
+        "apps/worker/src/worker.stop.test.ts"
       ],
       "status": "CHANGES_REQUESTED",
       "acceptance": [

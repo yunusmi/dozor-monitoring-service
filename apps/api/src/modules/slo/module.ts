@@ -28,7 +28,8 @@ function viewerOf(ctx: RequestContext): Viewer {
 
 /**
  * A viewing route (`slo.view`, reach `shown`): the foundation's `viewScope` for the member itself (the pipeline checks that it was
- * asked for a limited member). It refuses a member none of whose environments exists; the budget then filters per check.
+ * asked for a limited member). It refuses a member none of whose environments exists (an archived one does not count: the store gives
+ * the environments that are not archived); the budget then filters per check.
  */
 async function viewed(ctx: RequestContext, store: SloStore, t: Tenant): Promise<Viewer> {
   const member = viewerOf(ctx);
@@ -122,7 +123,9 @@ export class SloController {
       throw new ApiError('invalid_state', 'the latency threshold of this SLO is above 10000 ms; lower it to see the budget');
     }
     const checkIds = storedCheckIds(slo);
-    const query = { kind: sli.kind, checkIds, envs: await this.#envs(t, viewer, checkIds), thresholdMs: sli.threshold_ms ?? null };
+    // Archived environments count for nobody (Q-65), the unlimited viewer included: the results of an archived environment are left out.
+    const skipEnvIds = await this.store.archivedEnvIds(t);
+    const query = { kind: sli.kind, checkIds, envs: await this.#envs(t, viewer, checkIds), skipEnvIds, thresholdMs: sli.threshold_ms ?? null };
     return { t, slo, targetMilli, query };
   }
 

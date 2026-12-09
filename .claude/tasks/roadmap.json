@@ -6646,7 +6646,7 @@
         "packages/database/README.md",
         "packages/database/migrations/0003-04-*"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "tokens.controller, ws/access, slo, analytics and secrets ignore archived environments (a token cannot name only an archived environment)",
         "the accessChanged recheck after an archive drops subscriptions of the archived environment",
@@ -6656,8 +6656,10 @@
         "split: pipeline companyEnvIdsOf, app/access.ts, orgs/data.ts companyEnvIds, checks/deploys access, the worker scheduler and engine, and the janitor wiring are T-238",
         "found during T-339: apps/api/src/modules/secrets/usage.ts webhookUses counts the webhook channels that sign with a secret (webhookChannelsSigningWith, alerting README section T-310), so replacing or deleting such a secret is checked"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "api unit 544, api integration 65/65, worker integration 22/22, database integration catalog/constraints/scopes/rls/models 1899/1899 on fresh slots t177x/t177y, migration up/down/up, check-diff 27 files in owns, gate GREEN"
+      ],
+      "review": "round 2 APPROVED (opus reviewer, e6ce1a6e)",
       "blockers": [],
       "retries": 2,
       "claimedBy": "backend",
@@ -10411,9 +10413,15 @@
         "apps/api/src/modules/deploys/module.ts",
         "apps/api/src/modules/services/archive.ts",
         "apps/worker/src/janitor/scopes.ts",
-        "packages/core/src/environments/**"
+        "packages/core/src/environments/**",
+        "apps/api/src/modules/services/environments.controller.ts",
+        "apps/api/src/modules/services/services.test.ts",
+        "apps/api/src/modules/services/services.integration.ts",
+        "apps/api/src/modules/deploys/http.test.ts",
+        "apps/api/src/modules/deploys/deploys.integration.ts",
+        "apps/api/src/modules/deploys/testing.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "archived environments grant nothing in maintenance and deploys",
         "one RESTORE_MS in core",
@@ -10424,8 +10432,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-09T17:13:12.835Z"
     },
     {
       "id": "T-297",
@@ -11874,7 +11882,7 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/deploys/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "S3/K6 history as a tab of the service screen (deploys a tab, not a link) per the mockup from GET /services/{id}/history with a fake source",
         "A1 overview reads GET /overview",
@@ -11884,7 +11892,7 @@
         "web lint, typecheck, test green"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 X8 agents/secrets queries not gated on unrestrictedScope (403 every 60s for limited members); I2 infinite history query refetches every loaded batch on each check.result",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -11946,7 +11954,7 @@
         "apps/api/src/modules/alerting/channels*.ts",
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "GET counters per channel over 24 h from the outbox and deliveries (bounded query, tenant scope)",
         "DELETE /channels/{id} admin only, audited, refuses or detaches a channel still used by routing or policies per DATA_MODEL",
@@ -11956,7 +11964,7 @@
         "unit and integration tests"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 delivery totals count status_email subscriber mails (no kind filter); minors test-all 4x concurrency comment, CTE materializes whole payloads, policy-create vs channel-delete race (worker cancels channel_gone), interim params to DECISIONS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -11976,7 +11984,8 @@
       "owns": [
         "packages/database/migrations/0003-94-*",
         "packages/database/src/models/ops/recorded.ts",
-        "packages/database/src/client/integration/migrations.integration.ts"
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "packages/database/src/models/ops/storage-p23.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12121,6 +12130,35 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-351",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web R1 on-call per the handoff (coverage map package 4): reorder layer members through PATCH /schedules/{id}/layers/{kind}, list vacations from GET /schedules/{id}/vacations, delete an override (no DELETE endpoint in API.md: reported as a gap, not faked)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-062"
+      ],
+      "owns": [
+        "apps/web/src/features/oncall/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "reorder layer members per the mockup with the API's errors",
+        "vacations listed per the mockup",
+        "override deletion: the missing API reported, UI not faked",
+        "ru/en",
+        "tests",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-09T17:13:13.524Z"
     }
   ]
 }

@@ -1,48 +1,51 @@
 # Status
 
-**2026-12-06. Paused by the owner: all agents are stopped.** The roadmap is `.claude/tasks/roadmap.json`; read it in `TASKS.md`. Decisions are in `docs/DECISIONS.md`.
+**2026-12-10, morning.** Packages 2-4 of the coverage map (`docs/COVERAGE.md`) are being finished by parallel Opus agents; package 5
+(mobile) starts with the owner today, package 6 (platform) later. The roadmap is `.claude/tasks/roadmap.json`; read it in `TASKS.md`.
+Decisions are in `docs/DECISIONS.md`, deferred review minors in `docs/MINORS.md`, **owner questions with recommendations in
+`docs/OWNER_QUESTIONS.md`**.
 
 ## Checkpoint
-- The integration branch is `main` (local). Nothing is pushed without the owner's request.
-- Tracker: 215 tasks CONFIGURED, 5 IN_REVIEW, 2 IN_PROGRESS, 3 BLOCKED, 91 TODO.
-  - Merged on 2026-12-05/06: T-304, T-103, T-305, T-061, T-315, T-256, T-215, T-084, T-112 (Android critical alerts), T-318 (agent results
-    queue), T-201 (checks contract and results history), T-085 (web import Q3), T-094 (OpenAPI document), T-264 (notifier ru/en per
-    recipient), T-223 (migration step test by catalog dump).
-- **Main api typecheck is still red** until T-200 merges (`services/copy.ts(131)`).
-- Load-flaky tests (pass alone): T-278. Seen again: web onboarding under a 30-min full run, worker notifier-wiring end to end.
+- The integration branch is `main` (local, not pushed). Pushes of `feat/*` to origin are allowed (owner, 2026-12-09); main is not pushed.
+- Tracker: about 260 CONFIGURED; the rest is mobile, platform, owner-blocked or batched minors (see `TASKS.md`).
+- Merged overnight 2026-12-09/10: T-287, T-348, T-177, T-343, T-345, T-296, T-340, T-351, T-335, T-279, T-350, T-344 (menu and X7),
+  T-238 (archived environments, rest), T-282 (refresh race), T-213 (unverified-domain limits), T-254 (invite to an unconfirmed address),
+  T-352 (K4 SAN, SSL tab), T-269 (status/public contracts), T-346 (outbox index 0003-94), T-277 (domain re-verification).
+- Data-correctness bugs found and fixed overnight: T-335 (the notifier never paged the cover of an on-call member who left the
+  company), T-282 (refresh race losers stalled 30 s and answered 503).
 - iOS and Android code has never been compiled here. The full gate, qa-live and e2e are deferred to the end (owner's decision).
 
-## Stopped mid-work (resume here)
+## In flight (resume here)
 | Task | State | Next step |
 |---|---|---|
-| T-220 engine round_invalid page | review ACCEPT; full migration test was running on slots t220f/t220g (about 2.5 h) | read `scratchpad/mig-T-220.log` or rerun `mig-long.sh T-220 t220f t220g`; if green merge, then T-314 (widen owns, apply patch), T-177, T-310 |
-| T-200 services auto SSL checks | review ACCEPT; integration with T-084 fixed in accba66, but `imports.integration.ts` Q-06 test answers 503 | implementer was diagnosing (no change yet); retry once, then the orchestrator decides |
-| T-058 janitor (split: T-327, T-328, T-329, Q-120, Q-121) | review ACCEPT with minors | **uncommitted, unchecked** fixes in the worktree: purge after 31 days (restore race m1), comment wording, KEEP_NEWEST_ROUNDS test; run worker tests and `src/jobs/janitor` integration on t058, commit, merge |
-| T-271 status page subscriber mail | in review; the reviewer was stopped after noting **worker typecheck errors on the branch** (main is clean) | fix the typecheck, rerun the review |
-| T-311 alerting against the real API (split: T-332..T-335, Q-122) | in review; the reviewer stalled and was stopped | rerun the review |
+| T-252 agent discoveries (migration 0003-96, gateway, GET) | implementer | review, DB + agents integration on fresh slots, merge; then wire the onboarding discovery card (T-244 seam) and T-349 (indexes, now 0003-97) |
+| T-244 onboarding O3/O4 | round 1 CHANGES_REQUESTED (probe concurrency vs API limit 1, shared-bot test send) | round 2 review, full web run, merge |
+| T-354 notify queue declared before the relay publishes | implementer | review, notifier-wiring on a fresh slot, merge |
+| T-182 secrets follow-ups, T-229 notifier follow-ups | implementers | review, merge |
 
 ## Next
-- Data correctness first: T-323 (p95 on the services overview, after T-200), T-335 (only_on_shift and members who left).
-- Spec features: T-268 (status-page update from an incident, after T-271), T-260 (oncall swap notices, after T-271), T-327 (janitor wiring),
-  T-333 (channel test sends), T-334 (shared built-in templates), T-312, T-313, T-317 (after T-314).
-- Batched minors at the end: T-306, T-308, T-309, T-316, T-319, T-320, T-321, T-322, T-325, T-326, T-330, T-331, T-332, T-278;
-  then T-121 security review, T-120 E2E, qa-live, full gate.
+- T-205 (verify-email password_kept) after T-252 frees `endpoint-table.ts`; T-349 after T-252.
+- Waiting for the owner: T-353 (checks on a revoked domain, Q-06).
+- Batched minors at the end (`docs/MINORS.md` and the minors tasks), then T-121 security review, T-120 E2E, qa-live, full gate.
 
 ## Waits for the owner
-- Open questions are in `TASKS.md`. Blocking features now:
-  - Q-46 (company on paths without {org}, token scopes): T-167, the main web screens against the real API.
-  - Q-114 (Telegram chat ownership): T-300, T-303, Telegram channel tests.
-  - Q-13 (AI model for RU): T-082. Q-119 (Go Terraform provider, new dependency): T-324.
-  - New: Q-120 (heartbeat_runs retention, interim 30 days), Q-121 (company, account and archived environment deletion; interim:
-    nothing is deleted), Q-122 (what the G4 integrations switches do).
-  - Still: Q-98 (T-197), Q-58 (T-178), Q-84 (T-179), Q-116/Q-117/Q-118 (interim choices recorded).
-- Q-83: the main checkout's node_modules is stale; fix with `pnpm install --frozen-lockfile --force` when no agent runs.
-- Operations notes for production: redact `/api/v1/heartbeat/*` in proxy logs; admin app CSP (T-206); migrations 0003-21 and 0003-70
-  build plain indexes (quiet window); every worker sets `WORKER_NOTIFIER=on|off`; status mail needs `STATUS_LINK_KEYS` and
-  `STATUS_PUBLIC_URL` on the worker (T-271).
-- Deletion, only on a yes: stray test databases and slots of finished tasks, `dozor-sequelize-*` in `%TEMP%`, merged worktrees and branches.
+- `docs/OWNER_QUESTIONS.md`: every interim choice of the night with a recommendation.
+- Older open questions are in `TASKS.md`: Q-46 (T-167 web screens against the real API), Q-114 (Telegram), Q-13 (AI model, T-082),
+  Q-119 (Terraform), Q-120, Q-121, Q-122, Q-98, Q-58, Q-84, Q-24 (deny list), Q-62 (audit sources), Q-102 (company size).
+- Mac runner (`dozor-mac`): agreed, the owner sets it up when ready; then `mac-checks.yml`.
+- Operations notes for production: redact `/api/v1/heartbeat/*` in proxy logs; admin app CSP (T-206); migrations 0003-21, 0003-70 and
+  0003-94 build plain indexes (quiet window; 0003-94 only after the T-287 worker runs everywhere); every worker sets
+  `WORKER_NOTIFIER=on|off`; status mail needs `STATUS_LINK_KEYS` and `STATUS_PUBLIC_URL`; scheduled sends `WORKER_SCHEDULED_SENDS`;
+  domain re-verification `DOMAIN_REVERIFY_*` (T-277).
+- Deletion, only on a yes: stray test databases and slots of finished tasks, `dozor-sequelize-*` in `%TEMP%`, merged worktrees and
+  branches (about 250 worktrees under `.claude/worktrees`), the leftover `.claude/worktrees/diag-notify` directory.
+
+## Test notes
+- A full database integration run on a loaded machine needs `DOZOR_IT_NESTED_TIMEOUT_MS` above the 40-minute default (7200000 worked).
+- `notifier-wiring.integration.ts` end to end fails on the first run against a fresh RabbitMQ vhost (T-354 fixes the cause).
+- Load-flaky (pass alone): web onboarding focus test under a full run, worker T-210 escalation after push.integration (MINORS), T-278.
 
 ## Harness
-- G-HARNESS refuses a subagent's read-only `node -e` on roadmap.json; reviewers cannot run tsc, integration or check-diff (the orchestrator does).
+- G-HARNESS refuses a subagent's read-only `node -e` on roadmap.json; reviewers cannot run node (the orchestrator runs tests and check-diff).
 - Subagents may not merge main; the orchestrator merges main into worktrees.
-- Agents often hit the 80-turn limit on large tasks; a resumed agent may deliver its last report only in the transcript.
+- Agents sometimes leave a hung `python -` process (a stray heredoc); check `tasklist | grep python` after a wave.

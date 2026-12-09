@@ -1,8 +1,9 @@
+import { decideSend } from '@dozor/core/notify';
 import type { Row } from '@dozor/database/client';
-import { describe, expect, it } from 'vitest';
-import { DeliveryConsumer, type DeliveryOutcome, type MessageHandler } from './consumer.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DeliveryConsumer, type DeliveryOutcome, expiredAtTake, type MessageHandler } from './consumer.ts';
 import { fakeQuery, fakeSystem, memoryLogger } from './fakes.test-support.ts';
-import { NO_SENDER_WAIT_MS, TAKE_LEASE_MS, TAKE_MARGIN_MS } from './params.ts';
+import { NO_SENDER_WAIT_MS, policyOf, SCOPE_TIMEOUT_MS, TAKE_LEASE_MS, TAKE_MARGIN_MS } from './params.ts';
 import { encodeClaim } from './topology.ts';
 
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
@@ -133,32 +134,138 @@ describe('DeliveryConsumer guards', () => {
     expect(t.logger.lines.find((l) => l.event === 'notifier.no_sender')?.fields).toMatchObject({ kind: 'notice', channel: 'telegram' });
   });
 
-  it('the handler signal aborts before the take lapses, and a take too short for that is refused', async () => {
-    let signal: AbortSignal | null = null;
-    const { query } = fakeQuery(() => NOW, (sql) => (sql.includes('RETURNING kind, payload') ? [taken()] : sql.includes('RETURNING 1 AS written') ? [{ written: 1 }] : undefined));
-    const takeLeaseMs = TAKE_MARGIN_MS + 20_000 + 200;
-    const consumer = new DeliveryConsumer({
+  it('a take too short for the handler, the margin and the result write is refused', () => {
+    const { query } = fakeQuery(() => NOW);
+    const options = (takeLeaseMs: number) => ({
       system: fakeSystem(query),
       broker: { onConnect: () => undefined },
       logger: memoryLogger(),
       takeLeaseMs,
-      handlers: {
-        fanout: { handle: () => Promise.resolve({ kind: 'sent' }) },
-        channels: {
-          email: {
-            handle: async (_row, given) => {
-              signal = given;
-              await new Promise((resolve) => setTimeout(resolve, takeLeaseMs - TAKE_MARGIN_MS + 100));
-              return { kind: 'sent' };
-            },
-          },
-        },
-      },
+      handlers: { fanout: { handle: () => Promise.resolve<DeliveryOutcome>({ kind: 'sent' }) }, channels: {} },
     });
-    await consumer.process(encodeClaim(claim));
+    for (const bad of [TAKE_MARGIN_MS, TAKE_MARGIN_MS + SCOPE_TIMEOUT_MS, Number.NaN, 1.5e5 + 0.5]) expect(() => new DeliveryConsumer(options(bad))).toThrow(RangeError);
+    expect(() => new DeliveryConsumer(options(TAKE_MARGIN_MS + SCOPE_TIMEOUT_MS + 1))).not.toThrow();
+  });
+});
+
+describe('DeliveryConsumer handler deadline (fake timers)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A consumer whose email handler is `handle`; `order` gets 'write' for every result write. */
+  function deadlineSetup(handle: MessageHandler['handle']) {
+    const order: string[] = [];
+    const writes: (readonly unknown[])[] = [];
+    const { query } = fakeQuery(
+      () => NOW,
+      (sql, values) => {
+        if (sql.includes('RETURNING kind, payload')) return [taken()];
+        if (sql.includes('RETURNING 1 AS written')) {
+          order.push('write');
+          writes.push(values);
+          return [{ written: 1 }];
+        }
+        return undefined;
+      },
+    );
+    const consumer = new DeliveryConsumer({
+      system: fakeSystem(query),
+      broker: { onConnect: () => undefined },
+      logger: memoryLogger(),
+      handlers: { fanout: { handle: () => Promise.resolve({ kind: 'failed', reason: 'not_a_fanout' }) }, channels: { email: { handle } } },
+    });
+    return { consumer, order, writes };
+  }
+
+  it('the signal aborts exactly TAKE_MARGIN_MS before the take lapses; the result is written after the abort, while the take holds', async () => {
+    let signal: AbortSignal | null = null;
+    let started: () => void = () => undefined;
+    const running = new Promise<void>((resolve) => (started = resolve));
+    const t = deadlineSetup((_row, given) => {
+      signal = given;
+      started();
+      return new Promise<DeliveryOutcome>((resolve) => {
+        // a consumer that never aborted would let this handler end only when the take lapses, with 'sent'
+        const lapse = setTimeout(() => resolve({ kind: 'sent' }), TAKE_LEASE_MS);
+        given.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(lapse);
+            t.order.push('abort');
+            resolve({ kind: 'retry', reason: 'aborted' });
+          },
+          { once: true },
+        );
+      });
+    });
+    const done = t.consumer.process(encodeClaim(claim));
+    await running;
+    await vi.advanceTimersByTimeAsync(TAKE_LEASE_MS - TAKE_MARGIN_MS - 1);
+    expect((signal as AbortSignal | null)?.aborted).toBe(false);
+    expect(t.order).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
     expect((signal as AbortSignal | null)?.aborted).toBe(true);
-    expect(() => new DeliveryConsumer({ system: fakeSystem(query), broker: { onConnect: () => undefined }, logger: memoryLogger(), takeLeaseMs: TAKE_MARGIN_MS, handlers: { fanout: { handle: () => Promise.resolve({ kind: 'sent' }) }, channels: {} } })).toThrow(RangeError);
-  }, 30_000);
+    expect(await done).toBe('done');
+    expect(t.order).toEqual(['abort', 'write']);
+    // the outcome of the aborted handler, conditional on the take values
+    expect(state(t.writes[0]!)).toEqual({ status: 'pending', attempts: 1, nextRetryAt: new Date(NOW + 30_000) });
+    expect(t.writes[0]?.slice(7)).toEqual([new Date(NOW), new Date(NOW + TAKE_LEASE_MS)]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a handler that ends in time leaves no deadline timer behind and is never aborted', async () => {
+    let signal: AbortSignal | null = null;
+    const t = deadlineSetup((_row, given) => {
+      signal = given;
+      return Promise.resolve({ kind: 'sent' });
+    });
+    expect(await t.consumer.process(encodeClaim(claim))).toBe('done');
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(TAKE_LEASE_MS);
+    expect((signal as AbortSignal | null)?.aborted).toBe(false);
+    expect(t.order).toEqual(['write']);
+  });
+});
+
+describe('expiry at the take (stricter than decideSend of the relay)', () => {
+  it('exactly the expiry age is still handled, one millisecond more is expired', async () => {
+    const alive = setup([taken({ created_at: new Date(NOW - 60 * 60_000) })], { kind: 'sent' });
+    expect(await alive.consumer.process(encodeClaim(claim))).toBe('done');
+    expect(alive.calls).toEqual(['17']);
+    const old = setup([taken({ created_at: new Date(NOW - 60 * 60_000 - 1) })], { kind: 'sent' });
+    expect(await old.consumer.process(encodeClaim(claim))).toBe('expired');
+    expect(old.calls).toEqual([]);
+  });
+
+  it('the expiry counts from the due time, capped at MAX_WAIT_MS after the creation', () => {
+    expect(expiredAtTake(NOW - 90 * 60_000, NOW - 30 * 60_000, NOW, 5)).toBe(false);
+    // due 3 h after the creation: only MAX_WAIT_MS of it counts, the anchor is 60 min after the creation
+    expect(expiredAtTake(NOW - 121 * 60_000, NOW, NOW, 5)).toBe(true);
+    expect(expiredAtTake(NOW - 120 * 60_000, NOW + 60 * 60_000, NOW, 5)).toBe(false);
+  });
+
+  it('a time that is not a number is expired (fails closed)', () => {
+    expect(expiredAtTake(Number.NaN, null, NOW, 5)).toBe(true);
+    expect(expiredAtTake(NOW, null, Number.NaN, 5)).toBe(true);
+    expect(expiredAtTake(NOW, Number.NaN, NOW, 5)).toBe(true);
+  });
+
+  it('a row the relay sent only by restartCost (wait restarted after a clock step back) is expired at the take, never sent', async () => {
+    // before the claim: one attempt, its wait started 5 min "in the future" (the database clock went back) and was restarted,
+    // the restarted end stored in next_retry_at is now due; 60 min 10 s old, within the expiry plus one retry delay (30 s)
+    const createdAtMs = NOW - 60 * 60_000 - 10_000;
+    const beforeClaim = { status: 'pending', attempts: 1, createdAtMs, dueAtMs: null, nextRetryAtMs: NOW - 1000, lastAttemptAtMs: NOW + 5 * 60_000, retryDelayMs: 30_000 } as const;
+    expect(decideSend(beforeClaim, NOW, policyOf(5))).toMatchObject({ action: 'send' });
+    // after the claim that trace is gone: the take counts the plain age
+    const t = setup([taken({ attempts: 1, created_at: new Date(createdAtMs) })], { kind: 'sent' });
+    expect(await t.consumer.process(encodeClaim(claim))).toBe('expired');
+    expect(t.calls).toEqual([]);
+    expect(state(t.writes[0]!)).toEqual({ status: 'expired', attempts: 1, nextRetryAt: null });
+  });
 });
 
 describe('DeliveryConsumer.process', () => {

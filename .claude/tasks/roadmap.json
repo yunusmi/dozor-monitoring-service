@@ -10421,15 +10421,17 @@
         "apps/api/src/modules/deploys/deploys.integration.ts",
         "apps/api/src/modules/deploys/testing.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "archived environments grant nothing in maintenance and deploys",
         "one RESTORE_MS in core",
         "tests",
         "from the T-177 review: archive and restore write and compare archived_at on the database clock (now() in SQL), not ctx.now, so API/DB skew cannot strip scopes early"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "after main merge: check-diff 13 files in owns, core test, api typecheck/lint, api unit 70 files/1060, worker typecheck, janitor 11/11, api integration deploys+services 31/31 on dozor_t296,t296b incl. clock-skew tests; gate GREEN (implementer)"
+      ],
+      "review": "round 1 APPROVED (opus reviewer, 6f9e13ba)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

@@ -119,3 +119,11 @@ Each item: task it came from, where, what. Strike through when done.
 - `notifier/oncall/planner.ts:87`: staleness and swap state are checked only when the parent is planned; a delayed step can be sent after the swap was decided (bounded by MAX_WAIT_MS).
 - Webhook and company push channels get no notice (`notifier.channel_unsupported.<type>`); telegram has a notice branch but is not in NOTICE_SENDERS because telegram is not wired yet.
 - channels.integration.ts:240-246 bounded test: the 3 newest rows are now status_email, so the sum<=3 check can never fail; insert one fresh delivery row and assert sum >= 1 (T-345 round 2).
+
+## T-296 (archived environments, maintenance and deploys)
+- `apps/worker/src/jobs/janitor/params.ts:16` and `jobs/janitor/README.md:27` still say restore uses isRestorable with the app clock; it is now SQL on the database clock. `apps/api/src/modules/services/README.md` does not mention it.
+- `packages/core/src/environments/index.ts:20` isRestorable is used only by tests; mark it as the reference the SQL must match or drop it. `archive.ts:13` re-exports RESTORE_DAYS unused.
+- "Live environments of the company" now queried in deploys/module.ts:39 and maintenance/module.ts:30 as well as the three archivedEnvIds copies (T-177); one shared helper later.
+- `deploys/testing.ts:29` treats an undefined WHERE value as NULL while Sequelize throws; make the stand-in throw.
+- SQL restore boundary pinned only by a text match (services.test.ts:191) plus ±60 s integration cases.
+- Incidents resolved by an archive still use ctx.now for resolved_at.

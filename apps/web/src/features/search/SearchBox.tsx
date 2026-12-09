@@ -6,7 +6,6 @@ import { Tag } from '@dozor/ui/tag';
 import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { ListEmpty, useSession } from '../../app/public';
 import { messages } from './messages';
 import type { SearchSource } from './source';
 import { ICONS } from './icons';
@@ -31,10 +30,7 @@ export function SearchBox({ source, debounceMs = 200, autoFocus = false, onEscap
   const [index, setIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const baseId = useId();
-  // X7 "Сбросить фильтры": the only filter of the search is the chosen environment; reset, it searches every environment of the member
-  const [everywhere, setEverywhere] = useState(false);
-  const { environment } = useSession();
-  const { term, envId, rows, result, settled, failed } = useSearchRows(source, query, debounceMs, everywhere);
+  const { term, envId, rows, result, settled, failed } = useSearchRows(source, query, debounceMs);
 
   const activeIndex = Math.min(index, Math.max(0, rows.length - 1));
   const active = rows[activeIndex];
@@ -152,21 +148,10 @@ export function SearchBox({ source, debounceMs = 200, autoFocus = false, onEscap
       <p role="status" className={term === '' ? 'search-status dz-text-muted' : 'search-status'}>
         {status}
       </p>
-      {everywhere && environment !== null && (
-        <p className="search-status search-scope dz-text-muted">
-          {t('scopeEvery')}{' '}
-          <Button variant="ghost" onClick={() => { setEverywhere(false); inputRef.current?.focus(); }}>{t('scopeBack', { env: environment.name })}</Button>
-        </p>
-      )}
       {settled && rows.length === 0 && !failed && (
+        // X7 without its step «Сбросить фильтры» (see messages.emptyTitle): the title of the mockup and a hint that is true for this search
         <div className="search-empty">
-          {envId !== null ? (
-            // X7: the environment filter hides the rest; its one step searches every environment of the member
-            <ListEmpty kind="search" onAction={() => { setEverywhere(true); inputRef.current?.focus(); }} />
-          ) : (
-            // nothing is filtered any more: the same title, no step to offer, and the honest hint instead of "reset the filters"
-            <EmptyState className="search-empty-state" icon={<MagnifyingGlass size={30} />} titleLevel={2} title={t('emptyTitle')} description={t('nothingHintAll')} />
-          )}
+          <EmptyState icon={<MagnifyingGlass size={30} />} titleLevel={2} title={t('emptyTitle')} description={t(envId === null ? 'nothingHintAll' : 'nothingHint')} />
         </div>
       )}
     </div>

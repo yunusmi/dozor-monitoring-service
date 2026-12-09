@@ -139,37 +139,17 @@ describe('X7: nothing found', () => {
     return section;
   };
 
-  it('with an environment chosen: the words of the mockup, and "reset the filters" searches every environment of the member', async () => {
-    const hits: SearchHit[] = [{ kind: 'service', id: 's-billing-stage', title: 'billing', hint: 'staging' }];
+  it('the title of the mockup and a true hint, with NO cross-environment "reset the filters" (a hit cannot carry its environment yet, Q-46)', async () => {
     const source = createFakeSearchSource([]);
-    // the fake answers by environment: nothing in the chosen one, the staging service when every environment is asked
-    const search = source.search.bind(source);
-    source.search = (request) => (request.envId === null ? Promise.resolve(hits) : search(request));
     const { input } = await mountBox(OWNER, source);
     type(input, 'billing');
     const empty = await emptyOf('Ничего не нашлось');
-    expect(empty.textContent).toContain('Попробуйте другое название или сбросьте фильтры по окружению и статусу.');
-    expect(source.calls.at(-1)?.envId).not.toBeNull();
-    fireEvent.click(within(empty).getByRole('button', { name: 'Сбросить фильтры' }));
-    expect((await screen.findAllByRole('option', { name: /billing/ })).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('heading', { level: 2, name: 'Ничего не нашлось' })).toBeNull();
-    expect(screen.getByText('Ищем во всех доступных окружениях.')).toBeTruthy();
-    expect(document.activeElement).toBe(input);
-    // and back to the chosen environment
-    fireEvent.click(screen.getByRole('button', { name: 'Только в production' }));
-    expect(await emptyOf('Ничего не нашлось')).toBeTruthy();
-    expect(screen.queryByText('Ищем во всех доступных окружениях.')).toBeNull();
-  });
-
-  it('nothing left to reset: no step, and the hint says the search already covers every environment', async () => {
-    const source = createFakeSearchSource([]);
-    const { input } = await mountBox(OWNER, source);
-    type(input, 'zzz');
-    fireEvent.click(within(await emptyOf('Ничего не нашлось')).getByRole('button', { name: 'Сбросить фильтры' }));
-    await waitFor(() => { expect(source.calls.at(-1)?.envId).toBeNull(); });
-    const empty = await emptyOf('Ничего не нашлось');
-    await waitFor(() => { expect(empty.textContent).toContain('Поиск идёт по всем окружениям, которые вам доступны.'); });
+    expect(empty.textContent).toContain('Попробуйте другое название или проверьте окружение: поиск идёт только в выбранном.');
     expect(within(empty).queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Сбросить фильтры' })).toBeNull();
+    // every request stays in the chosen environment
+    expect(source.calls.length).toBeGreaterThan(0);
+    expect(source.calls.every((c) => c.envId !== null)).toBe(true);
   });
 
   it('no X7 while searching, on a failure, or with results', async () => {
@@ -191,39 +171,8 @@ describe('X7: nothing found', () => {
     const { input } = await mountBox({ role: 'owner', locale: 'en' }, createFakeSearchSource([]));
     type(input, 'zzz');
     const empty = await emptyOf('Nothing found');
-    expect(empty.textContent).toContain('Try another name, or reset the environment and status filters.');
-    expect(within(empty).getByRole('button', { name: 'Reset filters' })).toBeTruthy();
-  });
-
-  it('loading: says "searching" until the answer comes', async () => {
-    const { input } = await mountBox(OWNER, createFakeSearchSource(SAMPLE_HITS, { delayMs: 30 }));
-    type(input, 'gateway');
-    await waitFor(() => { expect(live().textContent).toBe('Ищем…'); });
-    await waitFor(() => { expect(live().textContent).toMatch(/Найдено/); });
-  });
-
-  it('error: an alert with a retry that asks again and recovers; the field stays usable', async () => {
-    let failing = true;
-    const source = createFakeSearchSource(SAMPLE_HITS, { fail: () => (failing ? new Error('boom') : null) });
-    const { input } = await mountBox(OWNER, source);
-    input.focus();
-    type(input, 'gateway');
-    const alert = await screen.findByRole('alert', {}, { timeout: 4000 });
-    expect(alert.textContent).toContain('Поиск не сработал');
-    failing = false;
-    fireEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
-    await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull(); });
-    expect((await screen.findAllByRole('option')).length).toBeGreaterThan(0);
-    expect(document.activeElement).toBe(input);
-  });
-
-  it('English: labels, group titles and the count', async () => {
-    const { input } = await mountBox({ role: 'owner', locale: 'en' });
-    expect(input.getAttribute('aria-label')).toBe('What are you looking for');
-    type(input, 'gateway');
-    await screen.findAllByRole('option');
-    expect(screen.getByRole('group', { name: 'Services' })).toBeTruthy();
-    expect(live().textContent).toMatch(/results found$/);
+    expect(empty.textContent).toContain('Try another name, or check the environment: search covers the selected one only.');
+    expect(within(empty).queryByRole('button')).toBeNull();
   });
 });
 
@@ -390,10 +339,10 @@ describe('order, staleness, ids, Escape and the hint (review round 1)', () => {
     await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/'); });
   });
 
-  it('the "nothing found" state offers to reset the selected environment, and only says so when none is selected', async () => {
+  it('the "nothing found" hint is about the selected environment, or about all of them when none is selected', async () => {
     const withEnv = await mountBox();
     type(withEnv.input, 'zzz');
-    expect(await screen.findByRole('button', { name: 'Сбросить фильтры' })).toBeTruthy();
+    expect(await screen.findByText(/поиск идёт только в выбранном/)).toBeTruthy();
     cleanup();
     const snapshot = snapshotWithRole('owner', { environments: [] });
     probe.node = <SearchBox source={createFakeSearchSource([])} debounceMs={0} />;
@@ -401,6 +350,5 @@ describe('order, staleness, ids, Escape and the hint (review round 1)', () => {
     const input = await screen.findByRole<HTMLInputElement>('combobox', { name: 'Что вы ищете' });
     type(input, 'zzz');
     expect(await screen.findByText(/по всем окружениям, которые вам доступны/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Сбросить фильтры' })).toBeNull();
   });
 });

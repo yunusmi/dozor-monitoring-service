@@ -19,11 +19,11 @@ export const messages = defineMessages('search', {
     searching: 'Ищем…',
     found: { one: 'Найден {count} результат', few: 'Найдено {count} результата', many: 'Найдено {count} результатов', other: 'Найдено {count} результата' },
     nothing: 'Ничего не нашлось по запросу «{query}»',
+    nothingHint: 'Попробуйте другое название или проверьте окружение: поиск идёт только в выбранном.',
     nothingHintAll: 'Попробуйте другое название. Поиск идёт по всем окружениям, которые вам доступны.',
-    // X7 when no filter is left to reset (the title of the mockup; the text of the mockup is in the shared empty state)
+    // X7: the title of the mockup. Its step «Сбросить фильтры» is not offered: the only filter is the environment, and a hit of another
+    // environment cannot be opened yet (the assumed API gives it no environment, Q-46)
     emptyTitle: 'Ничего не нашлось',
-    scopeEvery: 'Ищем во всех доступных окружениях.',
-    scopeBack: 'Только в {env}',
     errorTitle: 'Поиск не сработал',
     errorText: 'Не удалось получить результаты. Остальное приложение работает.',
     retry: 'Повторить',
@@ -53,10 +53,9 @@ export const messages = defineMessages('search', {
     searching: 'Searching…',
     found: { one: '{count} result found', other: '{count} results found' },
     nothing: 'Nothing found for "{query}"',
+    nothingHint: 'Try another name, or check the environment: search covers the selected one only.',
     nothingHintAll: 'Try another name. Search covers every environment you may see.',
     emptyTitle: 'Nothing found',
-    scopeEvery: 'Searching every environment you may see.',
-    scopeBack: 'Only in {env}',
     errorTitle: 'Search failed',
     errorText: 'Results could not be loaded. The rest of the app works.',
     retry: 'Try again',

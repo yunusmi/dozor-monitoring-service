@@ -1,16 +1,18 @@
 // The re-verification of confirmed domains (T-277) against the slot database (DOZOR_IT_SLOT): a confirmation whose TXT proof stayed gone
 // for the grace is released with the status page's unique claim, and the new owner can then confirm the name; a DNS failure never
-// releases; a proof found again restarts the wait; two workers look once; an API look meanwhile wins; RLS keeps companies apart.
-// DNS goes through DomainProofProbe with a fake transport: no network. The clock of the sweep is a variable of the test.
+// releases; a proof found again (by the sweep or by an API look) restarts the wait; a lost file host is released; page claims no
+// confirmed domain covers are released; two workers look once; a row locked elsewhere is skipped; an API look meanwhile wins; RLS
+// keeps companies apart; the tick budget. DNS goes through DomainProofProbe with a fake transport: no network. The clock of the sweep
+// is a variable of the test, reset before each test. Ticks see only the companies of this file (the slot database may be shared).
 import { randomUUID } from 'node:crypto';
 import type { Dialer, DnsTransport } from '@dozor/checkers/cloud';
 import { DbError, uuidv7 } from '@dozor/database/client';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type App, appDatabase, type System, systemDatabase } from '../integration/support.ts';
 import { silentLogger } from '../logger.ts';
 import { REVERIFY_ACTIONS } from './decide.ts';
 import { DomainProofProbe, expectedValue, type ProofProbe, TXT_PREFIX } from './probe.ts';
-import { PAGE_RELEASED_ACTION, ReverifySweep } from './sweep.ts';
+import { PAGE_RELEASED_ACTION, ReverifySweep, type ReverifySweepOptions } from './sweep.ts';
 
 const H = 60 * 60 * 1000;
 const PARAMS = { intervalMs: H, graceMs: 2 * H };
@@ -18,7 +20,7 @@ const PARAMS = { intervalMs: H, graceMs: 2 * H };
 let app: App;
 let system: System;
 
-/** TXT answers by record name: a list of records, or a c-ares code to fail with. Unknown names: SERVFAIL (never "gone"). */
+/** DNS answers by name (any type): a list of records, or a c-ares code to fail with. Unknown names: SERVFAIL (never "gone"). */
 const answers = new Map<string, readonly string[] | string>();
 const dns: DnsTransport = {
   query: (query) => {
@@ -31,8 +33,26 @@ const dialer: Dialer = { dial: () => Promise.reject(Object.assign(new Error('no 
 const probe = new DomainProofProbe({ timeoutMs: 2_000, denyCidrs: [], dns, dialer, trust: { kind: 'system' } });
 
 let now = Date.now();
-const sweep = (overrides: { probe?: ProofProbe } = {}): ReverifySweep =>
-  new ReverifySweep({ system, app, logger: silentLogger, probe: overrides.probe ?? probe, params: PARAMS, clock: () => now, looksPerTick: 10_000, companiesPerTick: 10_000, looksPerCompany: 100 });
+/** The companies this file created, in id order (uuidv7). */
+const mine: string[] = [];
+const onlyMine =
+  (ids: readonly string[] = mine) =>
+  (after: string | null, limit: number): Promise<readonly string[]> =>
+    Promise.resolve([...ids].sort().filter((id) => after === null || id > after).slice(0, limit));
+const sweep = (overrides: Partial<ReverifySweepOptions> = {}): ReverifySweep =>
+  new ReverifySweep({
+    system,
+    app,
+    logger: silentLogger,
+    probe,
+    params: PARAMS,
+    clock: () => now,
+    looksPerTick: 10_000,
+    companiesPerTick: 10_000,
+    looksPerCompany: 100,
+    companies: onlyMine(),
+    ...overrides,
+  });
 
 const CHALLENGE_A = 'a'.repeat(43);
 const CHALLENGE_B = 'b'.repeat(43);
@@ -47,6 +67,7 @@ async function company(): Promise<string> {
     await query('INSERT INTO orgs (id, name, slug, region, timezone) VALUES ($1, $2, $3, $4, $5)', [orgId, 'Reverify IT', `it-${randomUUID().slice(0, 8)}`, 'eu', 'Europe/Berlin']);
     await query(`INSERT INTO memberships (org_id, user_id, role, scope_kind, env_scope) VALUES ($1, $2, 'owner', 'all', '{}')`, [orgId, userId]);
   });
+  mine.push(orgId);
   return orgId;
 }
 
@@ -115,6 +136,11 @@ const fresh = (): string => `rv-${randomUUID().slice(0, 12)}.example.org`;
 beforeAll(() => {
   app = appDatabase();
   system = systemDatabase();
+});
+
+beforeEach(() => {
+  now = Date.now();
+  answers.clear();
 });
 
 afterAll(async () => {
@@ -298,6 +324,7 @@ describe('two workers, the API and other companies', () => {
     const rowB = await domainRow(b, domainB, 'dns', CHALLENGE_B, true);
     const seen: string[] = [];
     const s = sweep({
+      companies: onlyMine([a, b]),
       probe: {
         look: (request) => {
           seen.push(request.domain);
@@ -306,12 +333,166 @@ describe('two workers, the API and other companies', () => {
         },
       },
     });
-    let report = await s.tick();
-    while (!report.wrapped) report = await s.tick();
-    expect(seen).toEqual(expect.arrayContaining([domainA, domainB]));
+    const report = await s.tick();
+    expect(report).toEqual({ companies: 2, looked: 2, unreachable: 1, released: 0, pagesReleased: 0, failed: 0, wrapped: true });
+    expect(seen).toEqual([domainA, domainB]);
     expect(await actions(a, rowA)).toEqual([`${REVERIFY_ACTIONS.missing}/system/api`]);
     expect(await actions(b, rowB)).toEqual([]);
     expect(await domainState(b, rowB)).toEqual({ verified: true, lastCheckedAt: now });
     expect(s.cursor).toBeNull();
+  });
+
+  it('the company list of dozor_system (no seam) pages company ids in order', async () => {
+    const a = await company();
+    const ids = await system.system(async ({ query }) => (await query('SELECT id FROM orgs WHERE ($1::uuid IS NULL OR id > $1::uuid) ORDER BY id LIMIT $2', [null, 100_000])).map((row) => String(row['id'])));
+    expect(ids).toContain(a);
+    expect([...ids].sort()).toEqual(ids);
+  });
+
+  it('a row locked by another transaction is skipped without a look (SKIP LOCKED), not waited for', async () => {
+    const a = await company();
+    const row = await domainRow(a, fresh(), 'dns', CHALLENGE_A, true);
+    let looks = 0;
+    const counting: ProofProbe = {
+      look: () => {
+        looks += 1;
+        return Promise.resolve('not_found');
+      },
+    };
+    let release = (): void => undefined;
+    let locked = (): void => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const isLocked = new Promise<void>((resolve) => (locked = resolve));
+    const holder = app.tenant(a, async ({ query }) => {
+      await query('SELECT id FROM domain_verifications WHERE id = $1 FOR NO KEY UPDATE', [row]);
+      locked();
+      await gate;
+    });
+    await isLocked;
+    try {
+      const started = Date.now();
+      expect(await sweep({ probe: counting, scopeTimeoutMs: 5_000 }).reverify(a, row)).toEqual({ status: 'skipped', reason: 'busy_or_gone' });
+      expect(Date.now() - started).toBeLessThan(3_000);
+      expect(looks).toBe(0);
+    } finally {
+      release();
+      await holder;
+    }
+    expect(await domainState(a, row)).toEqual({ verified: true, lastCheckedAt: null });
+  });
+
+  it('the tick budget and looksPerCompany: a company never takes more than its share, the cursor resumes where the budget ended', async () => {
+    const [a, b] = [await company(), await company()];
+    for (let i = 0; i < 3; i += 1) await domainRow(a, fresh(), 'dns', CHALLENGE_A, true);
+    await domainRow(b, fresh(), 'dns', CHALLENGE_B, true);
+    const looked: string[] = [];
+    const recording: ProofProbe = {
+      look: (request) => {
+        looked.push(request.domain);
+        return Promise.resolve('unreachable');
+      },
+    };
+    const wide = sweep({ probe: recording, companies: onlyMine([a, b]), looksPerTick: 3, looksPerCompany: 2 });
+    expect(await wide.tick()).toMatchObject({ companies: 2, looked: 3, unreachable: 3, wrapped: true });
+    // The third row of A waited for the next pass.
+    expect(await wide.tick()).toMatchObject({ companies: 2, looked: 1, wrapped: true });
+    expect(new Set(looked).size).toBe(4);
+
+    now += H;
+    const narrow = sweep({ probe: recording, companies: onlyMine([a, b]), looksPerTick: 1, looksPerCompany: 5 });
+    expect(await narrow.tick()).toMatchObject({ companies: 1, looked: 1, wrapped: false });
+    expect(narrow.cursor).toBe(a);
+    expect(await narrow.tick()).toMatchObject({ companies: 1, looked: 1, wrapped: true });
+    expect(narrow.cursor).toBeNull();
+  });
+});
+
+describe('file hosts, uncovered page claims and API looks', () => {
+  it('a file-confirmed host that no longer exists is released after the grace; a resolver failure on the way is no answer', async () => {
+    const host = fresh();
+    const a = await company();
+    const row = await domainRow(a, host, 'file', CHALLENGE_A, true);
+    const pageA = await page(a, host, true);
+    const s = sweep();
+    const t0 = now;
+    answers.set(host, 'ENOTFOUND');
+    expect(await s.reverify(a, row)).toMatchObject({ look: 'not_found', decision: 'missing' });
+    now = t0 + H;
+    answers.set(host, 'ESERVFAIL');
+    expect(await s.reverify(a, row)).toMatchObject({ look: 'unreachable', decision: 'keep' });
+    now = t0 + 2 * H;
+    answers.set(host, 'ENODATA');
+    expect(await s.reverify(a, row)).toEqual({ status: 'looked', look: 'not_found', decision: 'release', pagesReleased: 1 });
+    expect(await domainState(a, row)).toMatchObject({ verified: false });
+    expect(await pageVerified(a, pageA)).toBe(false);
+  });
+
+  it('a file-confirmed host with an address that refuses connections is never released', async () => {
+    const host = fresh();
+    const a = await company();
+    const row = await domainRow(a, host, 'file', CHALLENGE_A, true);
+    answers.set(host, ['93.184.216.34']);
+    const s = sweep();
+    const t0 = now;
+    for (let i = 0; i < 4; i += 1) {
+      now = t0 + i * H;
+      expect(await s.reverify(a, row)).toMatchObject({ look: 'unreachable', decision: 'keep' });
+    }
+    expect(await domainState(a, row)).toMatchObject({ verified: true });
+    expect(await actions(a, row)).toEqual([]);
+  });
+
+  it('page claims no confirmed domain covers (row revoked by the API, row deleted) are released at once; a covered claim stays', async () => {
+    const a = await company();
+    const [revokedName, deletedName, coveredName] = [fresh(), fresh(), fresh()];
+    await domainRow(a, revokedName, 'dns', CHALLENGE_A, false);
+    const revokedPage = await page(a, revokedName, true);
+    const deletedPage = await page(a, `status.${deletedName}`, true);
+    await domainRow(a, coveredName, 'dns', CHALLENGE_A, true);
+    const coveredPage = await page(a, `status.${coveredName}`, true);
+    // Another company that waits for the name.
+    const b = await company();
+    const waiting = await page(b, revokedName, false);
+    expect(await claim(b, waiting)).toBe('23505 status_pages_custom_domain_key');
+
+    const report = await sweep({ companies: onlyMine([a]), probe: { look: () => Promise.resolve('verified') } }).tick();
+    expect(report).toMatchObject({ companies: 1, pagesReleased: 2 });
+    expect(await pageVerified(a, revokedPage)).toBe(false);
+    expect(await pageVerified(a, deletedPage)).toBe(false);
+    expect(await pageVerified(a, coveredPage)).toBe(true);
+    expect(await actions(a, revokedPage)).toEqual([`${PAGE_RELEASED_ACTION}/system/api`]);
+    expect(await actions(a, deletedPage)).toEqual([`${PAGE_RELEASED_ACTION}/system/api`]);
+    expect(await actions(a, coveredPage)).toEqual([]);
+    expect(await claim(b, waiting)).toBe('ok');
+    // Nothing left to release: a second pass writes nothing.
+    expect(await sweep({ companies: onlyMine([a]) }).companyPass(a, 1)).toMatchObject({ pagesReleased: 0 });
+  });
+
+  it('an API look that found the proof ends the wait; an API look without an answer does not', async () => {
+    const domain = fresh();
+    const a = await company();
+    const row = await domainRow(a, domain, 'dns', CHALLENGE_A, true);
+    const apiLook = (action: string, outcome: string): Promise<unknown> =>
+      app.tenant(a, ({ query }) =>
+        query(`INSERT INTO audit_log (org_id, id, actor_type, actor_id, action, object_type, object_id, env_id, diff, source) VALUES ($1, $2, 'system', NULL, $3, 'domain', $4, NULL, $5::jsonb, 'api')`, [
+          a,
+          uuidv7(),
+          action,
+          row,
+          JSON.stringify({ before: {}, after: { outcome } }),
+        ]),
+      );
+    answers.set(txt(domain), []);
+    const s = sweep();
+    const t0 = now;
+    expect(await s.reverify(a, row)).toMatchObject({ decision: 'missing' });
+    await apiLook('statusPages.verifyDomain.outcome', 'verified');
+    now = t0 + 2 * H;
+    // The grace from t0 is over, but the API found the proof since: a new wait starts.
+    expect(await s.reverify(a, row)).toMatchObject({ look: 'not_found', decision: 'missing' });
+    await apiLook('domains.verify.outcome', 'unreachable');
+    await apiLook('domains.verify.outcome', 'not_found');
+    now = t0 + 4 * H;
+    expect(await s.reverify(a, row)).toMatchObject({ look: 'not_found', decision: 'release' });
   });
 });

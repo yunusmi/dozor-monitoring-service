@@ -10104,9 +10104,12 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/notifier/core/index.ts",
         "apps/worker/src/amqp/broker.ts",
-        "apps/worker/src/amqp/broker.test.ts"
+        "apps/worker/src/amqp/broker.test.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts",
+        "apps/worker/src/escalation/escalation.integration.ts",
+        "apps/worker/src/integration/round-invalid.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "a sweep judgement sends exactly one agent.status offline event of the same shape as the API's, iff the judgement commits",
         "the panel receives it through the existing API ws relay (integration test across worker and API relay or a broker-level assertion)",
@@ -10117,7 +10120,7 @@
         "writeRealtime(query, orgId, event) helper documented for the engine and escalation (their emission points follow in T-339 / T-268 or a later round)"
       ],
       "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 agent writer realtime events untested; minors: realtime rows pile up where no relay runs, shared confirm channel blast radius, order claim, deploy order 0003-92 first, timer test, api ws README stale",
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 agent writer realtime events untested; minors: realtime rows pile up where no relay runs, shared confirm channel blast radius, order claim, deploy order 0003-92 first, timer test, api ws README stale | round 2 (opus): CHANGES_REQUESTED - I1 OutboxRelay default realtime relay publishes on the main channel to an exchange the main topology no longer declares (three integration tests); minors redundant close listener, stale isolated timer across connections, two tests cannot fail",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

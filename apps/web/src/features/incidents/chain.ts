@@ -58,7 +58,9 @@ export function buildChain(rootId: string, graph: ServiceGraphData, grouped: rea
   const edges = graph.edges.map((e) => ({ ...e, from: e.from.toLowerCase(), to: e.to.toLowerCase() }));
   const dependents = transitiveDependents(edges, root);
   const depthOf = new Map(dependents.map((d) => [d.id, d.depth] as const));
-  const drawn = grouped.filter((id) => id !== root).slice(0, MAX_GROUPED);
+  // the grouped ids are compared lower-cased too, once each, without the root
+  const others = [...new Set(grouped.map((id) => id.toLowerCase()))].filter((id) => id !== root);
+  const drawn = others.slice(0, MAX_GROUPED);
   const inChain = new Map<string, number>();
   const apart: ChainNode[] = [];
   for (const id of drawn) {
@@ -82,7 +84,7 @@ export function buildChain(rootId: string, graph: ServiceGraphData, grouped: rea
   return {
     levels: [...levels, [{ id: root, node: nodes.get(root) ?? null, depth: 0 }]],
     apart: apart.sort(byName),
-    hidden: Math.max(0, grouped.filter((id) => id !== root).length - MAX_GROUPED),
+    hidden: Math.max(0, others.length - MAX_GROUPED),
     rootCause: drawn.length > 0,
   };
 }

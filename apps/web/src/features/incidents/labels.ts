@@ -6,7 +6,7 @@ import { cleanForDisplay, durationParts } from './text';
 
 export type TagKind = 'accent' | 'outline' | 'neutral';
 
-/** Words for statuses, severities, owners and durations, shared by the list and the incident. `userId` is the signed-in member. */
+/** Words for statuses, severities and durations, shared by the list and the incident (owners: people.ts). `userId` is the signed-in member. */
 export function useIncidentWords(userId: string) {
   const t = messages.useT();
   const f = useFormat();
@@ -29,10 +29,6 @@ export function useIncidentWords(userId: string) {
         }
       },
       severity: (severity: string): string => (severity === 'critical' ? t('sevCritical') : severity === 'warning' ? t('sevWarning') : cleanForDisplay(severity, 40)),
-      owner(ackedBy: string | null): string {
-        if (ackedBy === null) return t('ownerNone');
-        return ackedBy === userId ? t('ownerMe') : t('ownerMember');
-      },
       duration,
       /** How long an incident lasted (resolved) or lasts (open, against `now`). null when the times do not parse. */
       lasted(i: Pick<IncidentRecord, 'started_at' | 'resolved_at'>, now: number): string | null {

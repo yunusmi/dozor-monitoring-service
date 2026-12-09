@@ -151,7 +151,8 @@ export function LastErrorCard({ incident, results }: LastErrorCardProps) {
       try { when = f.dateTime(point.time); } catch { when = point.time; }
       const meta = [
         error !== '' && point.status !== null ? t('lastStatus', { status: point.status }) : null,
-        point.latency_ms === null ? null : t('lastLatency', { ms: f.number(point.latency_ms) }),
+        // the client schema is open (no bounds): a latency that is not a real duration is not shown
+        point.latency_ms === null || !Number.isFinite(point.latency_ms) || point.latency_ms < 0 ? null : t('lastLatency', { ms: f.number(point.latency_ms) }),
       ].filter((part): part is string => part !== null);
       body = (
         <div className="inc-error">

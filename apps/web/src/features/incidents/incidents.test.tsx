@@ -4,7 +4,7 @@ import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { clockText, hasForbiddenCharacters, secondsUntil, toLf } from './text';
 import { allowedActions, canWriteIncidents } from './rules';
-import { createFakeIncidentsSource, sampleIncidents, uuid, type FakeIncidents, type FakeOptions } from './fake';
+import { createFakeIncidentsSource, FORMER, MEMBER, sampleIncidents, uuid, type FakeIncidents, type FakeOptions } from './fake';
 import { IncidentsView } from './IncidentsPage';
 import { createHttpIncidentsSource, type IncidentsSource } from './source';
 import { readSummary } from './present';
@@ -105,6 +105,18 @@ describe('the HTTP source', () => {
     await source.list({ view: 'resolved', envId: null, assignee: null, from: null, cursor: null, signal });
     expect(calls[1]?.query).not.toHaveProperty('assignee');
   });
+  it('A2 context: the graph by environment, the raw results of the check (ended at the resolution), the members of the company', async () => {
+    const { calls, source } = stub([{ nodes: [], edges: [] }, { points: [] }, { points: [] }, []]);
+    await source.graph(ENV_ID, signal);
+    await source.results({ checkId: uuid(801), envId: ENV_ID, to: null, signal });
+    await source.results({ checkId: uuid(801), envId: ENV_ID, to: '2026-12-03T03:00:00.000Z', signal });
+    await source.members('org/1', signal);
+    expect(calls[0]).toEqual({ path: '/services/graph', query: { env: ENV_ID } });
+    expect(calls[1]).toEqual({ path: `/checks/${uuid(801)}/results`, query: { env: ENV_ID, limit: 100 } });
+    expect(calls[2]?.query).toEqual({ env: ENV_ID, limit: 100, to: '2026-12-03T03:00:00.000Z' });
+    // an id goes into the path encoded
+    expect(calls[3]).toEqual({ path: '/orgs/org%2F1/members' });
+  });
   it('escalate sends the level the screen saw as expect_level; without one it sends no body', async () => {
     const { calls, source } = stub([row(8), row(8)]);
     await source.escalate(uuid(8), 'k1', 2);
@@ -184,7 +196,7 @@ describe('I1: the list', () => {
     expect((within(first).getByRole('link', { name: 'gateway: /push-api/health отвечает 503' })).getAttribute('href')).toBe(`/incidents/${WAITING}`);
     expect(within(first).getByText('Ждёт подтверждения')).toBeTruthy();
     expect(within(first).getByText('INC-147')).toBeTruthy();
-    expect(within(second).getByText('Участник')).toBeTruthy();
+    expect(await within(second).findByText('Игорь Савин')).toBeTruthy();
   });
   it('switches to resolved and all, filters by severity and by "me"', async () => {
     await openList();
@@ -200,6 +212,37 @@ describe('I1: the list', () => {
     await waitFor(() => { expect(screen.queryByText('mailer: timeout 5000 ms')).toBeNull(); });
     expect(await screen.findByText('Диск / на main: 91%')).toBeTruthy();
     expect(screen.getByLabelText('Период')).toBeTruthy();
+  });
+  it('the owner column names people: you, a name, an e-mail, a former member; the members are read once', async () => {
+    const rows = sampleIncidents(T0).map((r, i) => (i === 0 ? { ...r, status: 'acknowledged', acked_by: FORMER, acked_at: r.started_at } : i === 1 ? { ...r, acked_by: MEMBER.oleg } : r));
+    const source = fakeOf({}, rows);
+    await openList(source);
+    const table = await screen.findByRole('table', { name: 'Инциденты' });
+    expect(await within(table).findByText('oleg@acme.test')).toBeTruthy();
+    expect(within(table).getByText('Бывший участник')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'Решённые' }));
+    // INC-144 was acknowledged by the signed-in member, INC-145 by nobody
+    const own = (await screen.findByText('Диск / на main: 91%')).closest('tr') as HTMLElement;
+    expect(within(own).getByText('Вы')).toBeTruthy();
+    const nobody = screen.getByText('mailer: timeout 5000 ms').closest('tr') as HTMLElement;
+    expect(within(nobody).getByText('не назначен')).toBeTruthy();
+    expect(source.calls.members).toHaveLength(1);
+  });
+  it('the members failed: an owner is "a member", never "former", and the list still shows', async () => {
+    const rows = sampleIncidents(T0).map((r, i) => (i === 0 ? { ...r, status: 'acknowledged', acked_by: FORMER, acked_at: r.started_at } : r));
+    const source = fakeOf({ fail: (call) => (call === 'members' ? new ApiError({ code: 'forbidden', status: 403, message: 'no' }) : null) }, rows);
+    await openList(source);
+    const table = await screen.findByRole('table', { name: 'Инциденты' });
+    await waitFor(() => { expect(source.calls.members).toHaveLength(1); });
+    await waitFor(() => { expect(within(table).getAllByText('Участник')).toHaveLength(2); });
+    expect(within(table).queryByText('Бывший участник')).toBeNull();
+    expect(within(table).queryByText('Игорь Савин')).toBeNull();
+  });
+  it('in English the owner column says "Former member"', async () => {
+    const rows = sampleIncidents(T0).map((r, i) => (i === 0 ? { ...r, status: 'acknowledged', acked_by: FORMER, acked_at: r.started_at } : r));
+    await openList(fakeOf({}, rows), { role: 'owner', locale: 'en' });
+    expect(await screen.findByText('Former member')).toBeTruthy();
+    expect(screen.getByText('Игорь Савин')).toBeTruthy();
   });
   it('an empty list says so and stays quiet', async () => {
     await openList(createFakeIncidentsSource([], { now: () => T0 }));

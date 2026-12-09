@@ -11946,7 +11946,7 @@
         "apps/web/src/features/imports/imports.test.tsx",
         "apps/web/src/features/profile/profile.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "menu sections, order and entries match the handoff",
         "X7 empty states per the mockup",

@@ -9562,7 +9562,7 @@
         "apps/worker/src/config.ts",
         "apps/worker/src/config.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "confirmed subscribers get updates",
         "unconfirmed never",
@@ -9571,7 +9571,9 @@
         "integration test",
         "owns widened by the orchestrator 2026-12-05: the status module writes the status_email outbox rows when an update is published, the maintenance module or a notifier/status scheduler sends the 24 h reminders, the core consumer/relay route the status_email kind, worker.ts wires it; telegram and webhook subscriptions stay 422 unsupported unless Q-114 is answered (record it as not done)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT with minors (I-1 fixed by the orchestrator with a stop test that fails without the guard); worker unit 717, tsc 0, lint 0; worker notifier+status integration green, notifier-wiring 9/9 alone (flaky under load, T-278); api unit 981, lint 0; api status/public/maintenance integration 25/25; check-diff ok"
+      ],
       "review": "2026-12-06 review stopped by the owner pause; the reviewer had found worker typecheck errors on the branch (main clean) - fix and rerun the review",
       "blockers": [],
       "retries": 1,

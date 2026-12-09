@@ -13,3 +13,11 @@ Each item: task it came from, where, what. Strike through when done.
 
 ## T-336 (web route clash)
 - `apps/web/src/features/search/actions.ts:36`: the "silence" action goes to `/maintenance/new`, which X4 does not register (only `/maintenance`); the search test checks only the pathname. Other action targets there are assumed paths too (Q-46); fix with the menu task.
+
+## T-271 (status page subscriber mail)
+- M-1 `apps/worker/src/notifier/core/index.ts:58`: children are written even when no instance can send status mail (each deferred every 60 s until expiry); document next to notifier.status_email_off or skip the write.
+- M-2 `apps/worker/src/notifier/status/sweep.ts:122-138`: a pass takes ceil(N/100) x 10 s; a window created less than one pass before its start is never announced. Fix: SELECT grant for dozor_system on maintenance_windows columns + index on starts_at (migration).
+- M-4 `sweep.ts` announceDue: lock order window then company; take KEY SHARE on the company first.
+- M-5 `apps/worker/src/notifier/status/mail.ts:44-46`: StatusMailSender does not check messageIdDomain like EmailSender.
+- M-6 `apps/api/src/modules/public/mail.ts:43`: manage-mail subject only collapses whitespace; use core safeSubject/stripUnsafe.
+- T-1 no concurrent test of the fan-out page lock (fanout.ts:60); T-3 touchedComponents, subscriptions=false and untouchedUpdate='nobody' never run against the database; T-4 MaintenanceSweep cursor and per-company failure untested; T-5 worker unsubscribe link not opened through the API route.

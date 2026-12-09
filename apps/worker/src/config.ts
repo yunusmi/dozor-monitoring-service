@@ -12,7 +12,8 @@
 //                        NOTIFIER_WEBHOOK=on; checked whenever it is set (a typo never waits for the first run).
 //
 // The janitor (T-058, wired by T-260; jobs/janitor) runs with the scheduler (WORKER_SCHEDULER=on). It needs no leader: every statement
-// locks its rows (SKIP LOCKED, heartbeat_runs waits one bounded statement), so several workers split the work and never do a thing twice.
+// locks its rows (SKIP LOCKED, heartbeat_runs waits one bounded statement), so janitors on several workers, which walk the same
+// companies (they do not split the work), never do a thing twice.
 // Both are read and checked whenever they are set, also with WORKER_SCHEDULER=off (a typo never waits for the next deploy).
 //   JANITOR_HEARTBEAT_RUNS_DAYS   INTERIM Q-120 (open)  days heartbeat_runs are kept, 1..3650, default 30 (as the raw check results,
 //                                 Q-62); the newest signal of each event per check and open starts are kept whatever the window

@@ -135,15 +135,16 @@ with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new varia
   `{v: 1, source: 'oncall_swap', event: 'oncall.swap.expired', userId: <the person who asked>, ...}` is written per request in the same
   transaction. A request starting exactly now is not expired (the API may still accept it). Two workers never expire a request twice;
   an accept of the API racing it changes nothing once the sweep wrote first (and the other way round). A tick walks the companies after
-  a cursor until its time budget (10 s) is spent, so many companies take more ticks, not longer ones; tick 30 s. A stop ends the pass
+  a cursor, page by page (500 per list statement), until its time budget (10 s) is spent, so many companies take more ticks, not longer ones; tick 30 s. A stop ends the pass
   after the company in flight. No audit row (like the janitor: `audit_log.source` has no worker value, Q-62 item 5).
 - **Swap notices are not delivered yet.** The payload of `source: 'oncall_swap'` (requested, accepted, declined, cancelled, expired) is a
   strict schema in `src/notifier/core/payload.ts` (`OncallSwapSchema`, `oncallSwapPayload`; it checks that the person told is the one
   core names), but `readMessage` does not read it: the notifier fails such a row at once as unreadable, like any unknown source. The
   delivery needs a swap subject in the fan-out and in the email, push and Telegram senders (outside T-260's owns; see its report).
 - **Janitor** (`src/jobs/janitor`, T-058, wired by T-260): starts and stops with the scheduler (`WORKER_SCHEDULER=on`). It is safe on every
-  such worker at once: every statement locks its rows (`SKIP LOCKED`; `heartbeat_runs` waits for one bounded statement), so several
-  janitors split the work and never do a thing twice. Settings: `JANITOR_HEARTBEAT_RUNS_DAYS` (INTERIM Q-120, default 30 days, said in
+  such worker at once, but it does not split the work: each janitor walks the same companies with its own cursor. Every statement
+  locks its rows (`SKIP LOCKED`; `heartbeat_runs` waits for one bounded statement) and evaluates its rule again, so two janitors never
+  do a thing twice; the second mostly finds nothing left to do. Settings: `JANITOR_HEARTBEAT_RUNS_DAYS` (INTERIM Q-120, default 30 days, said in
   `worker.started`) and `JANITOR_COMPANIES_PER_TICK` (a page of the company list, default 100; tick 60 s).
   **Throughput (T-058 review m2, T-260):** a tick visits companies page by page after a cursor until its time budget (30 s) is spent, so
   a pass over many companies takes more ticks, not a fixed 100 companies per tick; the first company of a tick is always visited. In a

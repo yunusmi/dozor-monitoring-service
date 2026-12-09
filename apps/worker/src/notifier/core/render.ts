@@ -211,10 +211,16 @@ const SWAP_WORDS: Readonly<Record<TextLocale, SwapWords>> = {
   },
 };
 
-/** Stored text as one safe line: controls, surrogates and bidi controls become spaces, at most MAX_VALUE_LENGTH characters. */
+/** Stored text as one safe line: controls, lone surrogates, line and paragraph separators and bidi controls become spaces; at most
+ * MAX_VALUE_LENGTH code points. */
 const oneLine = (value: string | null): string | null => {
   if (value === null) return null;
-  const line = value.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}]/gu, ' ').trim().slice(0, MAX_VALUE_LENGTH);
+  // Line and paragraph separators (U+2028, U+2029) break a line as much as LF; the cut counts code points, so it never leaves half of
+  // a surrogate pair (T-260 review m6).
+  const line = Array.from(value.replace(/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, ' ').trim())
+    .slice(0, MAX_VALUE_LENGTH)
+    .join('')
+    .trim();
   return line === '' ? null : line;
 };
 

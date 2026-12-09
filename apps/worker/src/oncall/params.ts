@@ -4,7 +4,7 @@
 
 /** A pending request is expired at most about this long after its shift started (plus a pass over the companies, README). */
 export const SWAP_EXPIRY_TICK_MS = 30_000;
-/** Companies read per tick (one statement of dozor_system); how many of them are visited is bounded by the time budget. */
+/** Companies read by one list statement of dozor_system (a page); a tick reads further pages while its time budget lasts. */
 export const SWAP_EXPIRY_ORGS = 500;
 /** Requests expired per statement in one company; a full page is followed by another while the budget lasts. */
 export const SWAP_EXPIRY_ROWS = 100;

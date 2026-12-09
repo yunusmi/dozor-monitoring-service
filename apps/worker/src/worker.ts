@@ -102,7 +102,8 @@ export interface RunningWorker {
   readonly swapExpiry: SwapExpirySweep | null;
   /**
    * Closes orphaned incidents and deletes what the retention rules say is over (T-058, wired by T-260); runs with the scheduler
-   * (config.janitor). Safe on several workers at once: every statement locks its rows, so they split the work (jobs/janitor/README.md).
+   * (config.janitor). Safe on several workers at once (they walk the same companies; every statement locks its rows SKIP LOCKED, so nothing is done
+   * twice), though it does not split the work (jobs/janitor/README.md).
    */
   readonly janitor: Janitor | null;
   readonly consumer: RunConsumer | null;

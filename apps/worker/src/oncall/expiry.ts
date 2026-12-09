@@ -10,13 +10,13 @@
 // pending. An accept of the API racing the sweep: whichever writes first wins, the other changes nothing (both UPDATEs need pending).
 // No audit row: like the janitor, the worker has no audit source of its own (audit_log.source, Q-62 item 5); the request keeps its
 // status and decided_at.
-// Companies come from dozor_system (orgs.id); a tick visits them after a cursor until its time budget is spent, so a pass over many
-// companies takes more ticks instead of longer ones. stop() ends the pass after the current company (as the status sweep, T-271).
+// Companies come from dozor_system (orgs.id), page by page; a tick visits them after a cursor until its time budget is spent, so a
+// pass over many companies takes more ticks instead of longer ones. stop() ends the pass after the current company (as the status sweep, T-271).
 import { performance } from 'node:perf_hooks';
 import { expireSwapRequests, type SwapRequest } from '@dozor/core/oncall';
 import type { Logger } from '../logger.ts';
 import { SCOPE_TIMEOUT_MS } from '../notifier/core/params.ts';
-import { oncallSwapPayload } from '../notifier/core/payload.ts';
+import { type OncallSwap, OncallSwapSchema } from '../notifier/core/payload.ts';
 import { databaseNow, type Query, type SystemRunner, type TenantRunner } from '../notifier/core/rows.ts';
 import { SWAP_EXPIRY_BUDGET_MS, SWAP_EXPIRY_ORGS, SWAP_EXPIRY_ROWS, SWAP_EXPIRY_TICK_MS } from './params.ts';
 
@@ -71,15 +71,25 @@ function requestOf(row: Readonly<Record<string, unknown>>): SwapRequest {
   return { id, scheduleId, fromUserId, toUserId, startsAt, endsAt, createdAt, status: 'pending' };
 }
 
-/** One statement of the sweep in the scope (transaction) of one company. */
-export async function expireDue(query: Query, orgId: string, limit: number): Promise<ExpiryStep> {
+/**
+ * One statement of the sweep in the scope (transaction) of one company. A request whose notice the payload schema refuses (the
+ * database does not forbid a swap with oneself) is still expired, without a notice, and logged with its id only: one bad row never
+ * rolls back the expiry of the others (T-260 review m1).
+ */
+export async function expireDue(query: Query, orgId: string, limit: number, logger: Pick<Logger, 'warn'>): Promise<ExpiryStep> {
   const now = await databaseNow(query);
   const rows = await query(DUE_SQL, [orgId, new Date(now), limit]);
   const { expired, notify } = expireSwapRequests(rows.map(requestOf), now);
   if (expired.length === 0) return { read: rows.length, expired: 0, notices: 0 };
   const written = await query(EXPIRE_SQL, [orgId, expired.map((r) => r.id), new Date(now)]);
   const ids = new Set(written.map((row) => String(row['id'])));
-  const notices = notify.filter((n) => ids.has(n.params.requestId)).map((n) => oncallSwapPayload({ event: n.key, userId: n.userId, ...n.params }));
+  const notices: OncallSwap[] = [];
+  for (const n of notify) {
+    if (!ids.has(n.params.requestId)) continue;
+    const parsed = OncallSwapSchema.safeParse({ v: 1, source: 'oncall_swap', event: n.key, userId: n.userId, ...n.params });
+    if (parsed.success) notices.push(parsed.data);
+    else logger.warn('oncall.swap_notice_invalid', { orgId, requestId: n.params.requestId });
+  }
   if (notices.length > 0) {
     // Every insert that references orgs takes FOR KEY SHARE on the row (backend rules).
     await query('SELECT id FROM orgs WHERE id = $1 FOR KEY SHARE', [orgId]);
@@ -142,35 +152,48 @@ export class SwapExpirySweep {
   async tick(): Promise<SwapExpiryReport> {
     const { logger } = this.#o;
     const started = this.#clock();
-    const rows = await this.#o.system.system(({ query }) => query('SELECT id FROM orgs WHERE id > $1 ORDER BY id LIMIT $2', [this.#cursor, this.#orgs]), {
-      timeoutMs: SCOPE_TIMEOUT_MS,
-    });
-    const orgs = rows.map((row) => row['id']).filter(isId);
     const within = (): boolean => !this.#halted && this.#clock() - started < this.#budgetMs;
     let visited = 0;
     let expired = 0;
     let notices = 0;
     let failed = 0;
-    for (const orgId of orgs) {
-      if (visited > 0 && !within()) break;
-      if (this.#halted) break;
-      visited += 1;
-      try {
-        // A full page is followed by another while the budget lasts; what is left waits for the next pass.
-        for (;;) {
-          const step = await this.#o.app.tenant(orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => expireDue(query, orgId, this.#rows));
-          expired += step.expired;
-          notices += step.notices;
-          if (step.read < this.#rows || step.expired === 0 || !within()) break;
+    // Pages of companies after the cursor while the budget lasts (T-260 review m5, as the janitor). The cursor moves to each company as
+    // it is visited, so a spent budget or a stop leaves it at the last one; a short page ends the pass (the next tick starts again at the
+    // beginning). A pass never wraps around within one tick.
+    let passEnded = false;
+    while (!passEnded && !this.#halted && (visited === 0 || within())) {
+      const rows = await this.#o.system.system(({ query }) => query('SELECT id FROM orgs WHERE id > $1 ORDER BY id LIMIT $2', [this.#cursor, this.#orgs]), {
+        timeoutMs: SCOPE_TIMEOUT_MS,
+      });
+      const orgs = rows.map((row) => row['id']).filter(isId);
+      // orgs.id is a NOT NULL uuid: anything else is a defect, never skipped (a page that cannot move the cursor would never end).
+      if (orgs.length !== rows.length) throw new Error('an orgs row cannot be read');
+      let visitedAll = true;
+      for (const orgId of orgs) {
+        if (this.#halted || (visited > 0 && !within())) {
+          visitedAll = false;
+          break;
         }
-      } catch (error) {
-        failed += 1;
-        logger.error('oncall.swap_expiry_failed', error, { orgId });
+        visited += 1;
+        try {
+          // A full page of requests is followed by another while the budget lasts; what is left waits for the next pass.
+          for (;;) {
+            const step = await this.#o.app.tenant(orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => expireDue(query, orgId, this.#rows, logger));
+            expired += step.expired;
+            notices += step.notices;
+            if (step.read < this.#rows || step.expired === 0 || !within()) break;
+          }
+        } catch (error) {
+          failed += 1;
+          logger.error('oncall.swap_expiry_failed', error, { orgId });
+        }
+        this.#cursor = orgId;
+      }
+      if (visitedAll && rows.length < this.#orgs) {
+        this.#cursor = FIRST;
+        passEnded = true;
       }
     }
-    // Every company of the list visited and the list shorter than a page: the next pass starts again at the beginning. Otherwise the
-    // next tick goes on after the last company visited (also after a stop or a spent budget).
-    this.#cursor = visited === orgs.length && rows.length < this.#orgs ? FIRST : (orgs[visited - 1] ?? this.#cursor);
     if (expired > 0 || failed > 0) logger.info('oncall.swaps_expired', { orgs: visited, expired, notices, failed });
     return { orgs: visited, expired, notices, failed };
   }

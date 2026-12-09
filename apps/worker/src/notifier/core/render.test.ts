@@ -265,3 +265,26 @@ describe('swapNoticeTexts', () => {
     expect(swapNoticeTexts(swapFacts({ timeZone: 'Mars/Olympus', locale: 'en' })).text).toContain('10 Dec 2026, 09:00 (UTC)');
   });
 });
+
+describe('swapNoticeTexts: one safe line per value (T-260 review m6)', () => {
+  const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+  it('line and paragraph separators never start a new line', () => {
+    const t = swapNoticeTexts(swapFacts({ fromName: 'Eve\u2028Bcc: x@y', scheduleName: 'P\u2029Q' }));
+    expect(t.text.split(/\r\n|[\n\r\u2028\u2029]/)).toHaveLength(3);
+    expect(t.text).not.toMatch(/[\u2028\u2029]/);
+    expect(t.text).toContain('Расписание: P Q');
+    expect(swapNoticeTexts(swapFacts({ fromName: '\u2028\u2029', locale: 'en' })).subject).toBe('Shift swap request from a member');
+  });
+
+  it('the cut counts code points: an emoji at the limit stays whole, a lone surrogate never appears', () => {
+    const name = `${'a'.repeat(999)}\u{1F600}tail`;
+    const line = swapNoticeTexts(swapFacts({ scheduleName: name })).text.split('\n')[1] ?? '';
+    expect(line).toBe(`Расписание: ${'a'.repeat(999)}\u{1F600}`);
+    expect(line).not.toMatch(LONE);
+    // a lone surrogate in the stored value itself is replaced, not passed on
+    const lone = swapNoticeTexts(swapFacts({ scheduleName: 'x\uD83Dy', fromName: '\uDE00z' }));
+    expect(lone.text).not.toMatch(LONE);
+    expect(lone.subject).not.toMatch(LONE);
+  });
+});

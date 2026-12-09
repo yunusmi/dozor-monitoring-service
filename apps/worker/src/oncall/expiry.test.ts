@@ -11,6 +11,7 @@ const ORG = '0190a1b2-c3d4-7e5f-8a9b-0000000000a0';
 const FROM = '0190a1b2-c3d4-7e5f-8a9b-000000000001';
 const TO = '0190a1b2-c3d4-7e5f-8a9b-000000000002';
 const SCHEDULE = '0190a1b2-c3d4-7e5f-8a9b-000000000004';
+const FIRST = '00000000-0000-0000-0000-000000000000';
 const id = (n: number): string => `0190a1b2-c3d4-7e5f-8a9b-${String(n).padStart(12, '0')}`;
 
 const request = (n: number, startsAt: number): Row => ({
@@ -44,7 +45,7 @@ const outboxOf = (statements: readonly { sql: string; values: readonly unknown[]
 describe('expireDue', () => {
   it('locks the started pending requests, writes them expired at the database time and tells the person who asked, once each', async () => {
     const db = company([request(1, NOW - 1), request(2, NOW - 3_600_000)]);
-    expect(await expireDue(db.query, ORG, 100)).toEqual({ read: 2, expired: 2, notices: 2 });
+    expect(await expireDue(db.query, ORG, 100, memoryLogger())).toEqual({ read: 2, expired: 2, notices: 2 });
     const due = db.statements.find((s) => s.sql === DUE_SQL);
     expect(due?.values).toEqual([ORG, new Date(NOW), 100]);
     expect(due?.sql).toMatch(/status = 'pending' AND starts_at < \$2/);
@@ -71,27 +72,37 @@ describe('expireDue', () => {
 
   it('a request starting exactly now is not expired (it may still be accepted): nothing written', async () => {
     const db = company([request(1, NOW)]);
-    expect(await expireDue(db.query, ORG, 100)).toEqual({ read: 1, expired: 0, notices: 0 });
+    expect(await expireDue(db.query, ORG, 100, memoryLogger())).toEqual({ read: 1, expired: 0, notices: 0 });
     expect(db.statements.some((s) => s.sql === EXPIRE_SQL)).toBe(false);
     expect(outboxOf(db.statements)).toEqual([]);
   });
 
+  it('a request whose notice the schema refuses (a swap with oneself) is still expired, without a notice, and logged by id only (m1)', async () => {
+    const self = { ...request(2, NOW - 10), to_user_id: FROM };
+    const db = company([request(1, NOW - 10), self, request(3, NOW - 10)]);
+    const logger = memoryLogger();
+    expect(await expireDue(db.query, ORG, 100, logger)).toEqual({ read: 3, expired: 3, notices: 2 });
+    expect(db.statements.find((s) => s.sql === EXPIRE_SQL)?.values[1]).toEqual([id(1), id(2), id(3)]);
+    expect(outboxOf(db.statements)).toMatchObject([{ requestId: id(1) }, { requestId: id(3) }]);
+    expect(logger.lines).toEqual([{ level: 'warn', event: 'oncall.swap_notice_invalid', fields: { orgId: ORG, requestId: id(2) } }]);
+  });
+
   it('a request the API accepted meanwhile (the UPDATE skipped it) gets no expiry notice', async () => {
     const db = company([request(1, NOW - 10), request(2, NOW - 10)], (ids) => ids.filter((value) => value !== id(1)));
-    expect(await expireDue(db.query, ORG, 100)).toEqual({ read: 2, expired: 1, notices: 1 });
+    expect(await expireDue(db.query, ORG, 100, memoryLogger())).toEqual({ read: 2, expired: 1, notices: 1 });
     expect(outboxOf(db.statements)).toMatchObject([{ requestId: id(2) }]);
   });
 
   it('nothing due: no update, no lock on the company, no outbox row', async () => {
     const db = company([]);
-    expect(await expireDue(db.query, ORG, 100)).toEqual({ read: 0, expired: 0, notices: 0 });
+    expect(await expireDue(db.query, ORG, 100, memoryLogger())).toEqual({ read: 0, expired: 0, notices: 0 });
     expect(db.statements.map((s) => s.sql)).toEqual(['SELECT now() AS now', DUE_SQL]);
   });
 
   it('an unreadable row throws before anything is written (never guessed at)', async () => {
     for (const broken of [{ starts_at: null }, { starts_at: new Date(Number.NaN) }, { id: 'x' }, { to_user_id: undefined }, { created_at: '2026-01-01' }]) {
       const db = company([{ ...request(1, NOW - 10), ...broken }]);
-      await expect(expireDue(db.query, ORG, 100)).rejects.toThrow('a swap request row cannot be read');
+      await expect(expireDue(db.query, ORG, 100, memoryLogger())).rejects.toThrow('a swap request row cannot be read');
       expect(db.statements.some((s) => s.sql === EXPIRE_SQL || s.sql.startsWith('INSERT'))).toBe(false);
     }
   });
@@ -101,9 +112,11 @@ describe('expireDue', () => {
 function world(n: number, options: { stepMs?: number; due?: (org: string) => Row[]; failing?: string } = {}) {
   let clock = 0;
   const orgs = Array.from({ length: n }, (_, i) => id(1000 + i));
+  const lists: string[] = [];
   const listQuery: Query = (sql, values = []) => {
     if (!sql.startsWith('SELECT id FROM orgs WHERE id > $1')) throw new Error(`unexpected ${sql}`);
     const after = String(values[0]);
+    lists.push(after);
     return Promise.resolve(orgs.filter((org) => org > after).slice(0, Number(values[1])).map((org) => ({ id: org })));
   };
   const visited: string[] = [];
@@ -118,20 +131,38 @@ function world(n: number, options: { stepMs?: number; due?: (org: string) => Row
       return fn({ query: db.query });
     },
   };
-  return { orgs, visited, system: fakeSystem(listQuery), app: tenant, clock: () => clock };
+  return { orgs, lists, visited, system: fakeSystem(listQuery), app: tenant, clock: () => clock };
 }
 
 describe('SwapExpirySweep', () => {
-  it('walks all companies and starts again at the beginning after the last page', async () => {
+  it('reads further pages of companies while the budget lasts (review m5); a short page ends the pass, the next tick starts again', async () => {
     const w = world(5);
     const logger = memoryLogger();
     const sweep = new SwapExpirySweep({ system: w.system, app: w.app, logger, orgsPerTick: 2, clock: w.clock });
-    expect(await sweep.tick()).toEqual({ orgs: 2, expired: 2, notices: 2, failed: 0 });
-    expect(await sweep.tick()).toMatchObject({ orgs: 2 });
-    expect(await sweep.tick()).toMatchObject({ orgs: 1 });
-    expect(await sweep.tick()).toMatchObject({ orgs: 2 });
-    expect(w.visited).toEqual([...w.orgs, w.orgs[0], w.orgs[1]]);
+    expect(await sweep.tick()).toEqual({ orgs: 5, expired: 5, notices: 5, failed: 0 });
+    expect(w.lists).toEqual([FIRST, w.orgs[1], w.orgs[3]]);
+    expect(await sweep.tick()).toMatchObject({ orgs: 5 });
+    expect(w.lists.at(3)).toBe(FIRST);
+    expect(w.visited).toEqual([...w.orgs, ...w.orgs]);
     expect(logger.events()).toContain('oncall.swaps_expired');
+  });
+
+  it('a spent budget stops before the next page and the next tick goes on after the last company visited', async () => {
+    const w = world(6, { stepMs: 400 });
+    const sweep = new SwapExpirySweep({ system: w.system, app: w.app, logger: memoryLogger(), orgsPerTick: 2, budgetMs: 1_000, clock: w.clock });
+    expect((await sweep.tick()).orgs).toBe(3);
+    expect(w.lists).toEqual([FIRST, w.orgs[1]]);
+    expect((await sweep.tick()).orgs).toBe(3);
+    expect(w.lists.at(2)).toBe(w.orgs[2]);
+    expect(w.visited).toEqual(w.orgs);
+  });
+
+  it('a company id it cannot read fails the tick before any company is touched', async () => {
+    const w = world(2);
+    const broken = fakeSystem(() => Promise.resolve([{ id: 'not-a-uuid' }, { id: w.orgs[0] }]));
+    const sweep = new SwapExpirySweep({ system: broken, app: w.app, logger: memoryLogger(), clock: w.clock });
+    await expect(sweep.tick()).rejects.toThrow('an orgs row cannot be read');
+    expect(w.visited).toEqual([]);
   });
 
   it('a spent time budget ends the tick; the next one goes on after the last company visited', async () => {

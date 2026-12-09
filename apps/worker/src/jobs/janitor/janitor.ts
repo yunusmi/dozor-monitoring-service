@@ -7,8 +7,8 @@
 //     3. heartbeat_runs past their window (keeping what the heartbeat sweep reads);
 //     4. ack tokens and invites ended more than 90 days ago (Q-62);
 //   then the environments archived more than 30 days ago (Q-65): their per-environment secret values.
-// Two workers at the same time split the rows (FOR UPDATE / FOR NO KEY UPDATE SKIP LOCKED in every statement, statements.ts) and never
-// do a thing twice: every rule is evaluated again by the statement that changes the row. A failed step is logged and the next one goes
+// Two workers at the same time walk the same companies (they do not split the work); FOR UPDATE / FOR NO KEY UPDATE SKIP LOCKED in every
+// statement (statements.ts) makes that safe, never doing a thing twice: every rule is evaluated again by the statement that changes the row. A failed step is logged and the next one goes
 // on; it is tried again on a later pass. A tick visits companies after a cursor until its time budget is spent (T-260, T-058 review
 // m2: a pass over many companies takes more ticks, not a fixed number of companies per tick), and `rounds` goes on past `stepsPerTask`
 // while the budget lasts. A stop ends the tick after the step in flight; the cursor stays at the last company visited, and the

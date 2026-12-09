@@ -91,15 +91,15 @@ describe('swap expiry', () => {
     const accepted = await request(s, -HOUR, 'accepted');
     let second: Awaited<ReturnType<typeof expireDue>> | null = null;
     const first = await app.tenant(s.c.orgId, async ({ query }) => {
-      const done = await expireDue(query, s.c.orgId, 100);
+      const done = await expireDue(query, s.c.orgId, 100, memoryLogger());
       // the first still holds its row locks: the second runs now, in its own transaction
-      second = await app.tenant(s.c.orgId, ({ query: other }) => expireDue(other, s.c.orgId, 100));
+      second = await app.tenant(s.c.orgId, ({ query: other }) => expireDue(other, s.c.orgId, 100, memoryLogger()));
       return done;
     });
     expect(first).toEqual({ read: 2, expired: 2, notices: 2 });
     expect(second).toEqual({ read: 0, expired: 0, notices: 0 });
     // and after the commit there is nothing left to expire
-    expect(await app.tenant(s.c.orgId, ({ query }) => expireDue(query, s.c.orgId, 100))).toEqual({ read: 0, expired: 0, notices: 0 });
+    expect(await app.tenant(s.c.orgId, ({ query }) => expireDue(query, s.c.orgId, 100, memoryLogger()))).toEqual({ read: 0, expired: 0, notices: 0 });
     for (const id of started) {
       const state = await stateOf(s, id);
       expect(state).toMatchObject({ status: 'expired', decided: true });
@@ -137,11 +137,29 @@ describe('swap expiry', () => {
     expect((await stateOf(b, ahead)).status).toBe('pending');
   });
 
+  it('a swap with oneself (no CHECK forbids it) is expired without a notice; the other requests of the company expire with theirs', async () => {
+    const s = await setup();
+    const self = uuidv7();
+    await app.tenant(s.c.orgId, ({ query }) =>
+      query(
+        `INSERT INTO swap_requests (org_id, id, schedule_id, from_user_id, to_user_id, starts_at, ends_at)
+         VALUES ($1, $2, $3, $4, $4, now() - interval '1 hour', now() + interval '1 hour')`,
+        [s.c.orgId, self, s.scheduleId, s.from],
+      ),
+    );
+    const normal = await request(s, -HOUR);
+    const logger = memoryLogger();
+    expect(await app.tenant(s.c.orgId, ({ query }) => expireDue(query, s.c.orgId, 100, logger))).toEqual({ read: 2, expired: 2, notices: 1 });
+    expect(await stateOf(s, self)).toEqual({ status: 'expired', decided: true, notices: [] });
+    expect((await stateOf(s, normal)).notices).toHaveLength(1);
+    expect(logger.lines).toEqual([{ level: 'warn', event: 'oncall.swap_notice_invalid', fields: { orgId: s.c.orgId, requestId: self } }]);
+  });
+
   it('RLS: a company scope never sees or expires the requests of another company', async () => {
     const a = await setup();
     const b = await setup();
     const theirs = await request(b, -HOUR);
-    expect(await app.tenant(a.c.orgId, ({ query }) => expireDue(query, b.c.orgId, 100))).toEqual({ read: 0, expired: 0, notices: 0 });
+    expect(await app.tenant(a.c.orgId, ({ query }) => expireDue(query, b.c.orgId, 100, memoryLogger()))).toEqual({ read: 0, expired: 0, notices: 0 });
     expect((await stateOf(b, theirs)).status).toBe('pending');
   });
 });

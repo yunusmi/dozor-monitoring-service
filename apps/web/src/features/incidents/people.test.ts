@@ -14,7 +14,10 @@ describe('personOf', () => {
   });
   it('a member of the list by name, the id in any case', () => {
     expect(personOf(MEMBER.igor, ACTOR, index)).toEqual({ kind: 'named', name: 'Игорь Савин' });
-    expect(personOf(MEMBER.igor.toUpperCase(), ACTOR, indexMembers([member(MEMBER.igor.toUpperCase(), 'i@acme.test', 'Игорь')]))).toEqual({ kind: 'named', name: 'Игорь' });
+    // an id with letters (the sample uuid() has digits only, where case changes nothing): stored upper, asked lower, and back
+    const hex = 'abcdef00-aaaa-4bbb-8ccc-dddddddddddd';
+    expect(personOf(hex, ACTOR, indexMembers([member(hex.toUpperCase(), 'i@acme.test', 'Игорь')]))).toEqual({ kind: 'named', name: 'Игорь' });
+    expect(personOf(hex.toUpperCase(), ACTOR, indexMembers([member(hex, 'i@acme.test', 'Игорь')]))).toEqual({ kind: 'named', name: 'Игорь' });
   });
   it('a member with no name (or only blanks and invisible characters) by e-mail', () => {
     expect(personOf(MEMBER.oleg, ACTOR, index)).toEqual({ kind: 'named', name: 'oleg@acme.test' });

@@ -8,6 +8,9 @@ let seq = 0;
 const ev = (type: string, data: IncidentEventRecord['data']): IncidentEventRecord => ({ id: uuid(5000 + seq++), at: new Date(T).toISOString(), type, actor_id: null, data });
 const grouped = (serviceId: string): IncidentEventRecord => ev('grouped', { checkId: uuid(800), serviceId });
 
+/** Ids with letters, lower case: only these can tell a case-sensitive comparison from a lower-cased one. */
+const HEX = { root: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', mid: 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff', leaf: 'cccccccc-dddd-4eee-8fff-aaaaaaaaaaaa' } as const;
+
 /** The chain as ids, farthest first, the root last. */
 const ids = (chain: Chain): string[][] => chain.levels.map((level) => level.map((n) => n.id));
 
@@ -27,8 +30,9 @@ describe('groupedServiceIds', () => {
     const hex = `${SERVICE.push.slice(0, 24)}ABCDEF000000`;
     const events = [ev('grouped', { service_id: SERVICE.web }), ev('grouped', { serviceId: hex }), ev('grouped', { serviceId: hex.toLowerCase() })];
     expect(groupedServiceIds(events, SERVICE.gateway.toUpperCase())).toEqual([SERVICE.web, hex.toLowerCase()]);
-    // the root in another case is still the root
-    expect(groupedServiceIds([grouped(SERVICE.gateway.toUpperCase())], SERVICE.gateway)).toEqual([]);
+    // the root in another case is still the root (ids with letters: the sample uuid() has digits only, where case changes nothing)
+    expect(groupedServiceIds([grouped(HEX.root.toUpperCase()), grouped(HEX.leaf)], HEX.root)).toEqual([HEX.leaf]);
+    expect(groupedServiceIds([grouped(HEX.root), grouped(HEX.leaf.toUpperCase())], HEX.root.toUpperCase())).toEqual([HEX.leaf]);
   });
   it('skips data that is not an id: missing, a name, a number, blank, a list', () => {
     const events = [ev('grouped', {}), ev('grouped', { serviceId: 'gateway' }), ev('grouped', { serviceId: 42 }), ev('grouped', { serviceId: '  ' }), ev('grouped', { serviceId: [SERVICE.push] })];
@@ -100,14 +104,23 @@ describe('buildChain', () => {
     expect(buildChain(SERVICE.gateway, graph, many.slice(0, MAX_GROUPED + 1)).hidden).toBe(1);
   });
   it('compares ids of the incident, the events and the graph lower-cased; repeats and the root among the grouped count once', () => {
-    const base = sampleGraph();
+    const up = (id: string): string => id.toUpperCase();
+    // the graph in upper case (one edge mixed), the incident in upper case, the grouped ids mixed
     const graph: ServiceGraphData = {
-      nodes: base.nodes.map((n) => ({ ...n, id: n.id.toUpperCase() })),
-      edges: base.edges.map((e) => ({ ...e, from: e.from.toUpperCase(), to: e.to.toUpperCase() })),
+      nodes: [
+        { id: up(HEX.root), name: 'gateway', type: 'http', state: 'critical' },
+        { id: up(HEX.mid), name: 'push-worker', type: 'k8s', state: 'critical' },
+        { id: up(HEX.leaf), name: 'checkout-web', type: 'http', state: 'warning' },
+      ],
+      edges: [
+        { from: up(HEX.leaf), to: HEX.mid, source: 'manual', confirmed: true },
+        { from: up(HEX.mid), to: up(HEX.root), source: 'manual', confirmed: true },
+      ],
     };
-    const chain = buildChain(SERVICE.gateway.toUpperCase(), graph, [SERVICE.web.toUpperCase(), SERVICE.web, SERVICE.gateway]);
-    expect(ids(chain)).toEqual([[SERVICE.web], [SERVICE.push], [SERVICE.gateway]]);
-    expect(chain.levels[2]?.[0]?.node?.name).toBe('gateway');
+    const chain = buildChain(up(HEX.root), graph, [up(HEX.leaf), HEX.leaf, HEX.root]);
+    expect(ids(chain)).toEqual([[HEX.leaf], [HEX.mid], [HEX.root]]);
+    expect(chain.levels.map((l) => l[0]?.node?.name)).toEqual(['checkout-web', 'push-worker', 'gateway']);
+    expect(chain.apart).toEqual([]);
     expect(chain.hidden).toBe(0);
   });
   it('a root the graph does not hold is drawn with no node', () => {

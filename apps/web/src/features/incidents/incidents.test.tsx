@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
@@ -226,6 +227,26 @@ describe('I1: the list', () => {
     expect(within(own).getByText('Вы')).toBeTruthy();
     const nobody = screen.getByText('mailer: timeout 5000 ms').closest('tr') as HTMLElement;
     expect(within(nobody).getByText('не назначен')).toBeTruthy();
+    expect(source.calls.members).toHaveLength(1);
+  });
+  it('the members are kept: the screen opened again does not read them again', async () => {
+    const source = fakeOf();
+    function Again() {
+      const [n, setN] = useState(0);
+      return (
+        <>
+          <button type="button" onClick={() => { setN(n + 1); }}>again</button>
+          <IncidentsView key={n} source={source} />
+        </>
+      );
+    }
+    await mount(<Again />, OWNER, manualClock());
+    const before = await screen.findByText('Игорь Савин');
+    expect(source.calls.members).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'again' }));
+    // a new screen: the old row is gone and the name is shown again, from the kept members
+    await waitFor(() => { expect(before.isConnected).toBe(false); });
+    expect(await screen.findByText('Игорь Савин')).toBeTruthy();
     expect(source.calls.members).toHaveLength(1);
   });
   it('the members failed: an owner is "a member", never "former", and the list still shows', async () => {

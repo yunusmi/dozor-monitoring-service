@@ -6636,20 +6636,21 @@
         "apps/api/src/modules/secrets/**",
         "apps/api/src/modules/slo/**",
         "apps/api/src/modules/analytics/**",
-        "packages/database/migrations/0003-04-*",
+        "packages/database/migrations/0003-95-*",
         "packages/database/src/models/core/recorded.ts",
         "apps/worker/src/janitor/**",
         "packages/database/src/models/core/access.ts",
         "packages/database/src/client/integration/constraints.integration.ts",
         "packages/database/src/models/core/access-loaders.ts",
         "apps/api/src/modules/ws/access.test.ts",
-        "packages/database/README.md"
+        "packages/database/README.md",
+        "packages/database/migrations/0003-04-*"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "tokens.controller, ws/access, slo, analytics and secrets ignore archived environments (a token cannot name only an archived environment)",
         "the accessChanged recheck after an archive drops subscriptions of the archived environment",
-        "a reversible migration 0003-04 grants UPDATE(env_scope) on invites and api_tokens to the role the janitor uses and fixes the env-refs trigger to ignore archived environments; catalog recorded; up/down/up on slot t177 (database-migration skill)",
+        "a reversible migration 0003-95 (renumbered from 0003-04 so it sorts after the applied 0003-93) grants UPDATE(env_scope) on invites and api_tokens to the role the janitor uses and fixes the env-refs trigger to ignore archived environments; catalog recorded; up/down/up on slot t177 (database-migration skill)",
         "a janitor module in apps/worker/src/janitor removes archived ids from env scopes 30 days after the archive (one statement per table, idempotent, bounded batch); wiring into worker.ts goes to T-238",
         "tests per reader",
         "split: pipeline companyEnvIdsOf, app/access.ts, orgs/data.ts companyEnvIds, checks/deploys access, the worker scheduler and engine, and the janitor wiring are T-238",
@@ -10104,7 +10105,10 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/notifier/core/index.ts",
         "apps/worker/src/amqp/broker.ts",
-        "apps/worker/src/amqp/broker.test.ts"
+        "apps/worker/src/amqp/broker.test.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts",
+        "apps/worker/src/escalation/escalation.integration.ts",
+        "apps/worker/src/integration/round-invalid.integration.ts"
       ],
       "status": "CHANGES_REQUESTED",
       "acceptance": [
@@ -10117,9 +10121,9 @@
         "writeRealtime(query, orgId, event) helper documented for the engine and escalation (their emission points follow in T-339 / T-268 or a later round)"
       ],
       "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 agent writer realtime events untested; minors: realtime rows pile up where no relay runs, shared confirm channel blast radius, order claim, deploy order 0003-92 first, timer test, api ws README stale",
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 agent writer realtime events untested; minors: realtime rows pile up where no relay runs, shared confirm channel blast radius, order claim, deploy order 0003-92 first, timer test, api ws README stale | round 2 (opus): CHANGES_REQUESTED - I1 OutboxRelay default realtime relay publishes on the main channel to an exchange the main topology no longer declares (three integration tests); minors redundant close listener, stale isolated timer across connections, two tests cannot fail",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T12:04:10.537Z"
     },
@@ -11390,7 +11394,7 @@
         "apps/worker/src/jobs/slo-burn/**",
         "apps/worker/src/notifier/digest/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "CONFIGURED",
       "acceptance": [
         "digest settings from the T-310 table (GET/PUT /digest served by T-339): local time and zone, sections per BUSINESS_LOGIC 6 (services, infrastructure, resources, SSL, alerts in 24 h)",
         "shift reminder 24 h before a shift, from core on-call logic, once per shift",
@@ -11399,10 +11403,12 @@
         "payload schemas and ru/en texts for digest, shift_reminder, slo_burn exported for T-340 delivery",
         "tests at the time boundary and across a DST change; integration on a slot; recipients that the spec leaves open are parameters"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 reminder cap counts already-sent reminders and never moves past 500; I2 walk throughput fixed 100 companies/min drops late digests and delays burn alerts; minors: per-SLO statements in the digest, caps of 200 silent, permanent problems logged every pass, epoch buckets double page, remindAt comment, override-end reminder, integration test walks all companies, burn time in UTC",
+      "evidence": [
+        "review round 2 APPROVED; worker lint+typecheck clean, worker unit 72 files 912 tests; integration scheduled.integration.ts 6/6 on t328c incl. exact latency/availability counts; gate green; check-diff OK"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 reminder cap counts already-sent reminders and never moves past 500; I2 walk throughput fixed 100 companies/min drops late digests and delays burn alerts; minors: per-SLO statements in the digest, caps of 200 silent, permanent problems logged every pass, epoch buckets double page, remindAt comment, override-end reminder, integration test walks all companies, burn time in UTC | round 2 (opus): APPROVED (1656549f); minors fixed in b3fbef8d incl. latency counts asserted on Postgres",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T13:15:35.704Z"
     },
@@ -11676,7 +11682,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "A2 shows the dependency chain with the root cause marked per the mockup from existing API data (incident, services graph, check results), the last error (status, message, time) of the failing check, and people by name from the members list",
         "missing data degrades to a clear placeholder, never a crash",
@@ -11685,10 +11691,12 @@
         "web lint, typecheck, test green",
         "any API field that does not exist is reported, not invented"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - 1 token actors shown as former member, 2 limited members get a 403 card with retry and polling, 3 graph node state never served (record GAP, fake without state); minors wording, refetch on every check.result, last-error window, owner case",
+      "evidence": [
+        "review round 3 APPROVED; web lint+typecheck clean, web vitest 76 files 1942 tests passed after merging main; mutation run killed all mutants"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED - 1 token actors shown as former member, 2 limited members get a 403 card with retry and polling, 3 graph node state never served (record GAP, fake without state); minors wording, refetch on every check.result, last-error window, owner case | round 2 (opus): CHANGES_REQUESTED - I1 open incident older than 30 days sends from = now - 30d without to, the server refuses the span (400 every 30 s); minors DENIED staleTime comment, chainDenied wording, graph not refreshed",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T11:13:21.627Z"
     },
@@ -11737,7 +11745,8 @@
       "deps": [
         "T-260",
         "T-268",
-        "T-328"
+        "T-328",
+        "T-287"
       ],
       "owns": [
         "apps/worker/src/notifier/core/payload.ts",
@@ -11750,7 +11759,11 @@
         "apps/worker/src/notifier/email/**",
         "apps/worker/src/notifier/telegram/**",
         "apps/worker/src/notifier/push/sender.ts",
-        "apps/worker/src/notifier/push/sender.test.ts"
+        "apps/worker/src/notifier/push/sender.test.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/notifier/digest/index.ts",
+        "apps/worker/src/notifier/digest/README.md"
       ],
       "status": "TODO",
       "acceptance": [
@@ -11761,7 +11774,9 @@
         "notifier integration test",
         "the expiry rows of the T-260 sweep are delivered",
         "from the T-260 review m3 (owner question): no notice for a request whose shift started more than 60 minutes ago or already ended (the row still expires), so a deploy after downtime sends no burst of stale notices (BUSINESS_LOGIC 6)",
-        "from the T-260 review m7: until delivery, oncall_swap rows fail as notifier.message_unreadable at error level"
+        "from the T-260 review m7: until delivery, oncall_swap rows fail as notifier.message_unreadable at error level",
+        "digest, shift_reminder and slo_burn rows (T-328 payloads) are delivered: digest to the digest route channels, reminder to the person by person channels and personal rules, burn to the critical route (interim BurnPolicy.audience); texts from notifier/digest/render.ts by recipient locale and company zone",
+        "the T-328 jobs (DigestJob, reminders, burn) are started in worker.ts per the notifier/digest/README wiring snippet behind a config switch and stopped on shutdown; worker integration test that a due digest is written and delivered once"
       ],
       "evidence": [],
       "review": null,
@@ -11817,13 +11832,13 @@
       ],
       "owns": [
         "packages/contracts/src/services/**",
-        "packages/contracts/src/overview/**",
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/all-endpoints.ts",
         "apps/api/src/modules/services/**",
-        "apps/api/src/modules/overview/**"
+        "apps/api/src/modules/overview/**",
+        "packages/contracts/src/actions.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "contracts for GET /services/{id}/history (incidents, deploys, check changes per the S3/K6 mockup) and GET /overview (A1 blocks) with endpoint-table rows",
         "routes served with tenant and environment scope (limited members see only their environments)",
@@ -11831,10 +11846,12 @@
         "unit and integration tests",
         "contracts additive"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "review round 2 APPROVED; api lint+typecheck clean, api 1024 tests, contracts 314, openapi 55; integration services+overview 31 on dozor_t342a,dozor_t342b; gate --base main green"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 hidden check changes read before the visibility filter (empty pages); I2 unindexed scans (audit deletions by service, incidents by root, maintenance windows) -> T-349 and a correct header; minors: deletion cap order, cause env check, SSL cap without order, day cells from current checks | round 2 (opus): APPROVED (8bf92be9)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T13:49:01.026Z"
     },
@@ -11855,7 +11872,7 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/deploys/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "S3/K6 history as a tab of the service screen (deploys a tab, not a link) per the mockup from GET /services/{id}/history with a fake source",
         "A1 overview reads GET /overview",
@@ -11868,8 +11885,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-09T16:03:23.319Z"
     },
     {
       "id": "T-344",
@@ -11927,7 +11944,7 @@
         "apps/api/src/modules/alerting/channels*.ts",
         "apps/web/src/features/alerting/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "GET counters per channel over 24 h from the outbox and deliveries (bounded query, tenant scope)",
         "DELETE /channels/{id} admin only, audited, refuses or detaches a channel still used by routing or policies per DATA_MODEL",
@@ -11940,8 +11957,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-09T16:03:23.539Z"
     },
     {
       "id": "T-346",
@@ -11987,7 +12004,7 @@
       "owns": [
         "apps/web/src/features/status/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "P1 matches the mockup: editor and live preview side by side from the local draft",
         "draft vs published per the API (any missing API field is reported, not invented)",
@@ -11997,7 +12014,7 @@
         "web lint, typecheck, test green"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 preview shows a state computed from other services after a publish or an external change (feed not tied to the base it was read for); minors verify-answer challenge not name-checked, maintenance as a button not a link, formatting, tag colour deviation; GAP no server draft (owner question)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -12017,7 +12034,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/environments/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "K4: SSL checks show issuer, expiry and days left per the mockup from existing API data",
         "S1: rename, archive and restore an environment with confirmation and the API's errors",
@@ -12032,6 +12049,72 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T14:55:19.003Z"
+    },
+    {
+      "id": "T-349",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Indexes for the service history reads (found during the T-342 review): audit_log check deletions by service, incidents (org_id, root_service_id, started_at DESC, id DESC), maintenance_windows service_ids and starts_at",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-342",
+        "T-177"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-96-*",
+        "packages/database/src/models/core/recorded.ts",
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a reversible migration adds the indexes",
+        "EXPLAIN of the T-342 history statements uses them on a slot with data",
+        "catalog and migration tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-350",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API for K4 and S1 (found during T-348): certificate fields (issuer, valid_to, days_left, SAN, TLS version) on SSL check rows or results from the stored result details, and the environment summary (services, checks, open incidents) on GET /environments; web shows them",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-348",
+        "T-345"
+      ],
+      "owns": [
+        "packages/contracts/src/checks/**",
+        "packages/contracts/src/environments/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/modules/checks/**",
+        "apps/api/src/modules/services/environments.controller.ts",
+        "apps/api/src/modules/services/environments*.ts",
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/environments/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "SSL check rows (or results) carry cert {issuer, valid_to, days_left, san, tls} from the newest stored result, scoped",
+        "GET /environments carries summary counts in one bounded query",
+        "contracts additive with endpoint-table rows",
+        "the web K4 card and S1 summary read them",
+        "unit and integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

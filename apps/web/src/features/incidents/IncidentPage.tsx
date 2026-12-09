@@ -11,19 +11,29 @@ import { Link, useParams } from '@tanstack/react-router';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, IncidentActions, OfflineBanner, isApiError, useLayout, useSession } from '../../app/public';
 import { useNow } from './clock';
+import { ChainCard, LastErrorCard } from './Context';
+import type { IncidentRecord } from './contract';
 import { ConfirmDialog, Failure, NoteDialog, StatusPageDialog } from './Dialogs';
 import { EscalationCard } from './Escalation';
 import { Events } from './Events';
 import { useIncidentWords } from './labels';
 import { messages } from './messages';
+import { sameId, usePeople } from './people';
 import { incidentLabel, looksLikeId, str } from './present';
 import { allowedActions } from './rules';
 import type { IncidentsSource } from './source';
 import { SummaryCard } from './Summary';
+import { cleanForDisplay } from './text';
 import { useIncidentActions, type ActionKind } from './useActions';
+import { DENIED, useIncidentGraph, useLastResults } from './useContextData';
 import { useIncidentDetail, useMoreEvents, type ServerProblem } from './useIncidents';
 import { useIncidentsSource } from './useSource';
 import './incidents.css';
+
+/** Stands in for the incident while it loads: no service and no check, so the graph and the results are not asked for. */
+const NO_INCIDENT: Pick<IncidentRecord, 'env_id' | 'root_service_id' | 'root_check_id' | 'status' | 'started_at' | 'resolved_at'> = {
+  env_id: '', root_service_id: null, root_check_id: null, status: 'resolved', started_at: '', resolved_at: null,
+};
 
 type Dialogs = { kind: 'escalate' | 'resolve' | 'note' } | { kind: 'status'; message: string } | null;
 type Feedback = { kind: 'ok'; text: string } | { kind: 'fail'; problem: ServerProblem } | null;
@@ -39,6 +49,15 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
   const query = useIncidentDetail(source, incidentId, valid);
   const detail = query.data;
   const more = useMoreEvents(source, detail);
+  const people = usePeople(source, userId);
+  // the hooks run before the incident is there: a placeholder record keeps them off until it is (no service, no check)
+  const graph = useIncidentGraph(source, detail ?? NO_INCIDENT);
+  const results = useLastResults(source, detail ?? NO_INCIDENT);
+  const graphData = graph.data === DENIED ? undefined : graph.data;
+  const serviceName = useMemo(() => {
+    const names = new Map((graphData?.nodes ?? []).map((n) => [n.id.toLowerCase(), cleanForDisplay(n.name, 120)] as const));
+    return (id: string): string | null => names.get(id.toLowerCase()) ?? null;
+  }, [graphData]);
   const actions = useIncidentActions(source, incidentId);
   const [dialog, setDialog] = useState<Dialogs>(null);
   const [feedback, setFeedback] = useState<Feedback>(null);
@@ -70,7 +89,7 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
   const label = incidentLabel(detail.number);
   const status = words.status(detail);
   const lasted = words.lasted(detail, now);
-  const mine = detail.acked_by !== null && detail.acked_by === userId;
+  const mine = sameId(detail.acked_by, userId);
   const lastStatusPage = [...more.events].reverse().find((e) => e.type === 'status_page');
   const checks = new Set(detail.alerts.map((a) => a.check_id)).size;
   const times = detail.alerts.reduce((sum, a) => sum + a.count, 0);
@@ -131,13 +150,14 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
             {mine && detail.status !== 'acknowledged' && <Tag variant="accent">{t('tagYouLead')}</Tag>}
           </div>
           <h1 ref={heading} tabIndex={-1} className="inc-title">{detail.title}</h1>
+          {detail.acked_by !== null && !mine && <p className="inc-lead">{t('leadOwner', { name: people.owner(detail.acked_by) })}</p>}
 
           <section aria-labelledby={`${feedbackId}-tl`}>
             <div className="inc-section-head">
               <h2 id={`${feedbackId}-tl`} className="inc-h2">{t('timeline')}</h2>
               {allowed.note && <Button variant="ghost" icon={<NotePencil size={16} aria-hidden="true" />} onClick={() => { setDialog({ kind: 'note' }); }}>{t('actNote')}</Button>}
             </div>
-            {more.events.length === 0 ? <p className="inc-quiet">{t('noEvents')}</p> : <Events events={more.events} number={detail.number} userId={userId} />}
+            {more.events.length === 0 ? <p className="inc-quiet">{t('noEvents')}</p> : <Events events={more.events} number={detail.number} userId={userId} who={people.who} serviceName={serviceName} />}
             {more.hasMore && (
               <div className="inc-more">
                 <Button variant="secondary" loading={more.loading} onClick={() => { void more.loadMore(); }}>{t('moreEvents')}</Button>
@@ -148,6 +168,8 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
         </div>
 
         <aside className="inc-side">
+          <ChainCard incident={detail} events={more.events} graph={graph} />
+          <LastErrorCard incident={detail} results={results} />
           <EscalationCard
             incident={detail}
             onDue={onDue}

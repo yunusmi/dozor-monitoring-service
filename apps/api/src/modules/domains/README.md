@@ -21,7 +21,9 @@ companies may confirm the same one, each with its own challenge).
   the same stamp (`settleLook`: deleted -> 404, stamped again -> 409, nothing written) and audits it (`domains.verify.outcome`).
 - Gate (`gate.ts`): before any lock, per process: at most 2 stamps at once, 1 per company, 10 looks per minute per company, and a
   cooldown per (company, domain name) that survives deleting and creating the domain again. The caps are checked before the name is
-  counted. A refusal is 429 with Retry-After at once, never a queue. The numbers are in `VERIFY_POLICY`.
+  counted. A refusal is 429 with Retry-After at once, never a queue. The numbers are in `VERIFY_POLICY`. One gate per process
+  (`VERIFY_GATE`, T-272) is shared with the status pages' verify-domain, as `VERIFY_CAPS` are: alternating the two routes does not
+  double a company's looks.
 - Tests: `domains.test.ts` (names, SSRF of the look-up with fake DNS and dialer, limits), `gate.test.ts` (the gate, and the file
   look-up end to end through a real local TLS server with a test root: 200 -> checker -> preview -> verified),
   `domains.integration.ts` (HTTP on a slot database, stand-in verifier), `probe-steps.integration.ts` (T-202: a pool of two

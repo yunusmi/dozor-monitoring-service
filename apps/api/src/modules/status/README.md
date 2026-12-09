@@ -34,6 +34,10 @@ the API: reads and writes are raw SQL with `org_id` (store.ts).
   caller's transaction; the worker mails it to the confirmed subscribers (apps/worker/src/notifier/status). No route here publishes yet:
   POST /incidents/{id}/status-page (T-268) must publish through it.
 
-Known gaps: this module has its own `ProbeGate`, so a process may run the gate's numbers once for domains and once for status pages
-(the caps of the look-up itself are shared); a domain row with method `file` is looked up by DNS here and marked verified on that
+- The gate before the stamp (rate per company, cooldown of a name, stamps at once) is the domains module's `VERIFY_GATE`, the same
+  object for both routes (T-272): a company's looks through /domains and through /status-pages count together, as the caps do.
+  `status-probe.integration.ts`: a pool of ONE connection is free while the look-up waits, no transaction of the API is open, and the
+  caps and the rate hold across both routes.
+
+Known gaps: the gate and the caps are per process (several API processes multiply them; the row cooldown holds across them); a domain row with method `file` is looked up by DNS here and marked verified on that
 row; routing (CNAME to the pages host) is not checked (Q-67).

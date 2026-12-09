@@ -106,8 +106,13 @@ export class PersonNoticePlanner implements MessageHandler {
       case 'digest':
         return this.#channels(query, row, message.payload, 'digest');
       case 'slo_burn':
-        if (message.payload.audience === 'critical_route') return this.#channels(query, row, message.payload, 'critical');
-        return this.#people(query, row, message.payload, await loadCompanyAdmins(query, row.orgId), 'critical', 'no_admins');
+        // BurnPolicy.audience (digest/params.ts): an audience added there without a branch here does not compile
+        switch (message.payload.audience) {
+          case 'critical_route':
+            return this.#channels(query, row, message.payload, 'critical');
+          case 'admins':
+            return this.#people(query, row, message.payload, await loadCompanyAdmins(query, row.orgId), 'critical', 'no_admins');
+        }
     }
   }
 

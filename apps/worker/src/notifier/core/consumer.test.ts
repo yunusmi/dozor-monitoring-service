@@ -59,8 +59,30 @@ function setup(rows: Row[] | null, outcome: DeliveryOutcome | Error) {
     handlers: { fanout: handler, channels: { email: handler } },
     logger,
   });
-  return { consumer, writes, calls, logger, statements };
+  return { consumer, writes, calls, logger, statements, query, handler };
 }
+
+// T-340: a notice of a swap request to a personal contact, on `channel`
+const notice = (channel: string) => ({
+  v: 1,
+  source: 'notice',
+  parent: '3',
+  key: 'k',
+  channel,
+  about: {
+    v: 1,
+    source: 'oncall_swap',
+    event: 'oncall.swap.requested',
+    userId: INCIDENT,
+    requestId: INCIDENT,
+    scheduleId: INCIDENT,
+    fromUserId: ORG,
+    toUserId: INCIDENT,
+    startsAt: NOW + 3_600_000,
+    endsAt: NOW + 7_200_000,
+  },
+  target: { type: 'contact', userId: INCIDENT, contactId: ORG },
+});
 
 const state = (values: readonly unknown[]) => ({ status: values[2], attempts: values[3], nextRetryAt: values[4] });
 
@@ -78,6 +100,37 @@ describe('DeliveryConsumer guards', () => {
     expect(t.calls).toEqual([]);
     expect(state(t.writes[0]!)).toEqual({ status: 'pending', attempts: 2, nextRetryAt: new Date(NOW + NO_SENDER_WAIT_MS) });
     expect(t.logger.events()).toContain('notifier.no_sender');
+  });
+
+  it('a notice (T-340) is sent by the sender of its channel, never by the fan-out', async () => {
+    const t = setup([taken({ payload: notice('email') })], { kind: 'sent' });
+    const fanned: string[] = [];
+    const consumer = new DeliveryConsumer({
+      system: fakeSystem(t.query),
+      broker: { onConnect: () => undefined },
+      handlers: {
+        fanout: {
+          handle: (row) => {
+            fanned.push(row.id);
+            return Promise.resolve({ kind: 'failed', reason: 'not_a_fanout' });
+          },
+        },
+        channels: { email: t.handler },
+      },
+      logger: t.logger,
+    });
+    expect(await consumer.process(encodeClaim(claim))).toBe('done');
+    expect(t.calls).toEqual(['17']);
+    expect(fanned).toEqual([]);
+    expect(state(t.writes[0]!)).toEqual({ status: 'sent', attempts: 1, nextRetryAt: null });
+  });
+
+  it('a notice without a sender here waits for another instance without counting an attempt, like a delivery', async () => {
+    const t = setup([taken({ attempts: 2, payload: notice('telegram') })], { kind: 'sent' });
+    expect(await t.consumer.process(encodeClaim(claim))).toBe('done');
+    expect(t.calls).toEqual([]);
+    expect(state(t.writes[0]!)).toEqual({ status: 'pending', attempts: 2, nextRetryAt: new Date(NOW + NO_SENDER_WAIT_MS) });
+    expect(t.logger.lines.find((l) => l.event === 'notifier.no_sender')?.fields).toMatchObject({ kind: 'notice', channel: 'telegram' });
   });
 
   it('the handler signal aborts before the take lapses, and a take too short for that is refused', async () => {

@@ -1,12 +1,12 @@
-// T-340: the router of notifier/core/index.ts and the refusal of the fan-out. Every kind of message has exactly one handler; a notice goes
-// to the sender of its channel; the fan-out refuses every message that is not an incident or a round_invalid page.
+// T-340: the router of notifier/core/index.ts and the refusal of the fan-out. Every kind of message has exactly one handler; a notice is
+// sent on its channel by the consumer (core/consumer.test.ts), never routed; the fan-out refuses every message that is not an incident
+// or a round_invalid page.
 import { describe, expect, it } from 'vitest';
 import type { NotifierPolicy } from '../core/audience.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
 import { fakeQuery, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
 import { FanoutHandler } from '../core/fanout.ts';
 import { MessageRouter, NOTICE_SENDERS } from '../core/index.ts';
-import { NO_SENDER_WAIT_MS } from '../core/params.ts';
 import { incidentNotifyPayload, type Message, type Notice, oncallSwapPayload, readMessage, roundInvalidPayload } from '../core/payload.ts';
 import { digestPayload, shiftReminderPayload, sloBurnPayload } from '../digest/payload.ts';
 
@@ -51,34 +51,17 @@ const policy: NotifierPolicy = {
 };
 
 describe('MessageRouter', () => {
-  it('sends incidents and round_invalid pages to the fan-out, the person-addressed messages to the planner, a notice to its sender', async () => {
+  it('sends incidents and round_invalid pages to the fan-out, the person-addressed messages to the planner', async () => {
     const seen: string[] = [];
-    const router = new MessageRouter({
-      fanout: recorder('fanout', seen),
-      planner: recorder('planner', seen),
-      senders: { email: recorder('email', seen), push: recorder('push', seen), webhook: recorder('webhook', seen) },
-    });
-    for (const message of messages) expect(await router.handle(row(message), new AbortController().signal)).toEqual({ kind: 'sent' });
-    expect(seen).toEqual([
-      'fanout:incident',
-      'fanout:round_invalid',
-      'planner:oncall_swap',
-      'planner:digest',
-      'planner:shift_reminder',
-      'planner:slo_burn',
-      'email:notice',
-      'push:notice',
-    ]);
+    const router = new MessageRouter({ fanout: recorder('fanout', seen), planner: recorder('planner', seen) });
+    for (const message of messages.slice(0, 6)) expect(await router.handle(row(message), new AbortController().signal)).toEqual({ kind: 'sent' });
+    expect(seen).toEqual(['fanout:incident', 'fanout:round_invalid', 'planner:oncall_swap', 'planner:digest', 'planner:shift_reminder', 'planner:slo_burn']);
   });
 
-  it('a notice without a sender here waits (a counted retry after the no-sender wait); a channel delivery never belongs to it', async () => {
+  it('a notice and a channel delivery never belong to it (the consumer sends them on their channel)', async () => {
     const seen: string[] = [];
-    const router = new MessageRouter({ fanout: recorder('fanout', seen), planner: recorder('planner', seen), senders: { email: recorder('email', seen) } });
-    expect(await router.handle(row({ kind: 'notice', payload: notice('telegram') }), new AbortController().signal)).toEqual({
-      kind: 'retry',
-      reason: 'no_sender',
-      retryAfterMs: NO_SENDER_WAIT_MS,
-    });
+    const router = new MessageRouter({ fanout: recorder('fanout', seen), planner: recorder('planner', seen) });
+    for (const message of messages.slice(6)) expect(await router.handle(row(message), new AbortController().signal)).toEqual({ kind: 'failed', reason: 'not_a_fanout' });
     const delivery = readMessage('notify', { v: 1, source: 'delivery', parent: '1', key: 'k', channel: 'email', event: 'critical', subject: { type: 'round_invalid', checkId: ID, envId: ID, roundAt: NOW, field: 'x' }, target: { type: 'channel', channelId: ID, address: 'a@example.test' }, cancelOnAck: false });
     if (delivery === null) throw new Error('the delivery is not readable');
     expect(await router.handle(row(delivery), new AbortController().signal)).toEqual({ kind: 'failed', reason: 'not_a_fanout' });
@@ -97,7 +80,6 @@ describe('MessageRouter', () => {
           return Promise.resolve(outcome);
         },
       },
-      senders: {},
     });
     expect(await router.handle(row({ kind: 'digest', payload: digest }), controller.signal)).toBe(outcome);
     expect(got).toBe(controller.signal);

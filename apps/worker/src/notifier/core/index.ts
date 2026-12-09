@@ -2,9 +2,9 @@
 // the databases, the broker, the senders this deployment has and the explicit policy of the open questions (Q-21, Q-30).
 // Status page mail (T-271, notifier/status): the fan-out of published updates runs in every consumer, the mail to a subscriber where
 // the composition gives `statusMail`, the maintenance sweep wherever the relay runs.
-// Person-addressed messages (T-340): the consumer hands every message that is not a channel delivery to the router below, which sends
-// incident and round_invalid messages to the fan-out, swap notices and the scheduled sends (digest, shift reminder, SLO burn) to the
-// planner of notifier/oncall, and their notices to the sender of the notice's channel.
+// Person-addressed messages (T-340): the consumer sends deliveries and notices to the sender of their channel and hands every other
+// message to the router below: incident and round_invalid messages to the fan-out, swap notices and the scheduled sends (digest,
+// shift reminder, SLO burn) to the planner of notifier/oncall, which writes the notices.
 import type { Broker } from '../../amqp/broker.ts';
 import type { Logger } from '../../logger.ts';
 import { StatusFanout } from '../status/fanout.ts';
@@ -14,7 +14,6 @@ import { PersonNoticePlanner } from '../oncall/planner.ts';
 import type { PersonNoticePolicy } from '../oncall/params.ts';
 import { DeliveryConsumer, type DeliveryOutcome, type MessageHandler, type StatusHandler, type TakenRow } from './consumer.ts';
 import { FanoutHandler } from './fanout.ts';
-import { NO_SENDER_WAIT_MS } from './params.ts';
 import { DELIVERY_CHANNELS, type DeliveryChannel, type NoticeChannel } from './payload.ts';
 import { OutboxRelay } from './relay.ts';
 import type { SystemRunner, TenantRunner } from './rows.ts';
@@ -62,12 +61,10 @@ export interface RouterOptions {
   readonly fanout: MessageHandler;
   /** oncall_swap, digest, shift_reminder and slo_burn messages (notifier/oncall). */
   readonly planner: MessageHandler;
-  /** The senders of this instance: a notice goes to the sender of its channel. */
-  readonly senders: Partial<Readonly<Record<DeliveryChannel | NoticeChannel, MessageHandler>>>;
 }
 
 /**
- * The handler of every message that is not a channel delivery (the consumer sends those to the senders itself). Exhaustive over the
+ * The handler of every message that is not a channel delivery or notice (the consumer sends those to the senders itself). Exhaustive over the
  * kinds of payload.ts: a kind added there without a branch here does not compile. Unknown sources never get here: readMessage gives
  * null for them and the consumer fails the row as unreadable.
  */
@@ -89,13 +86,8 @@ export class MessageRouter implements MessageHandler {
       case 'shift_reminder':
       case 'slo_burn':
         return this.#o.planner.handle(row, signal);
-      case 'notice': {
-        const sender = this.#o.senders[message.payload.channel];
-        // The consumer defers a delivery without a sender without counting an attempt; a notice reaches it through this router (consumer.ts
-        // is outside T-340), so it waits the same time as a counted retry, bounded by the attempts and the 60 min expiry.
-        if (sender === undefined) return Promise.resolve({ kind: 'retry', reason: 'no_sender', retryAfterMs: NO_SENDER_WAIT_MS });
-        return sender.handle(row, signal);
-      }
+      // sent on their channel by the consumer itself (a missing sender waits there without counting an attempt)
+      case 'notice':
       case 'delivery':
         return Promise.resolve({ kind: 'failed', reason: 'not_a_fanout' });
     }
@@ -111,7 +103,6 @@ export function startNotifier(deps: NotifierDeps): RunningNotifier {
   const router = new MessageRouter({
     fanout: new FanoutHandler({ app: deps.app, logger: deps.logger, policy: deps.policy, senders: deliverable }),
     planner: new PersonNoticePlanner({ app: deps.app, logger: deps.logger, policy: deps.policy, notices: deps.notices, channels: NOTICE_SENDERS }),
-    senders: deps.senders,
   });
   const consumer = new DeliveryConsumer({
     system: deps.system,

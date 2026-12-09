@@ -493,7 +493,6 @@ describe('notifier and the person-addressed messages (T-340)', () => {
     const router = new MessageRouter({
       fanout: new FanoutHandler({ app, logger, policy, senders: new Set(['email']) }),
       planner: new PersonNoticePlanner({ app, logger, policy, notices: INTERIM_PERSON_NOTICE_POLICY, channels: new Set(['email']) }),
-      senders: { email },
     });
     const n = await instance('notifier-it-person', { email, fanout: router });
     const rows = async () => app.tenant(c.orgId, async ({ query }) => query("SELECT id, status, payload FROM outbox WHERE kind <> 'realtime' ORDER BY id"));

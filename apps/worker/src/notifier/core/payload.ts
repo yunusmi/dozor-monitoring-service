@@ -13,9 +13,8 @@
 // Payloads hold keys; a child of an email channel also holds the address (the channel may change later, the message was meant for the
 // address it had). No payload is ever logged.
 import { z } from 'zod';
-// The order of these statements matters: ../digest/payload.ts reads DECISION_AT_* from this file (an import cycle). They are re-exported
-// from ../oncall/instants.ts BEFORE the import of ../digest/payload.ts, so they are set when that module is evaluated, whichever module of
-// the cycle is loaded first (see ../oncall/instants.ts and its test payload.cycle.test.ts).
+// DECISION_AT_* are defined in ../oncall/instants.ts, which ../digest/payload.ts imports too: that module never imports this one, so
+// there is no import cycle and the schemas below are built from set bindings whichever module is loaded first (payload.cycle.test.ts).
 import { DECISION_AT_MAX, DECISION_AT_MIN } from '../oncall/instants.ts';
 /** T-212: the plausible range of a decision instant (epoch ms), 2020-01-01 .. 2100-01-01; the writer uses the same bound (isDecisionAt). */
 export { DECISION_AT_MAX, DECISION_AT_MIN } from '../oncall/instants.ts';

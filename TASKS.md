@@ -251,6 +251,9 @@
 | T-339 | Alert rules in effect (coverage map package 2): GET/PUT /alert-rules and /digest served from the T-310 tables (RulesController registered), the incident engine reads the company defaults and the per-… | backend | T-220 | 🟡 IN_PROGRESS |  |  |
 | T-340 | Person-addressed deliveries: swap notices (rest of T-260), digest, shift reminder, SLO burn (T-328 payloads): readMessage reads oncall_swap, a router in notifier/core/index.ts sends it to a person-ad… | backend | T-260, T-268, T-328 | ⬜ TODO |  |  |
 | T-341 | Web G3 notifications per the handoff (coverage map package 4): add and edit channels (telegram, email, webhook, push), routing matrix event type x channel, delivery reliability and counters as far as… | frontend | T-311 | 🟡 IN_PROGRESS |  |  |
+| T-342 | Service history and overview API (coverage map package 4, S3/K6 and A1): contracts and routes GET /services/{id}/history and GET /overview per API.md and the mockups | backend | T-201 | 🟡 IN_PROGRESS |  |  |
+| T-343 | Web S3/K6 service history tab and A1 overview on the real API with X8 Dozor degradation banners (coverage map package 4) | frontend | T-342, T-337 | ⬜ TODO |  |  |
+| T-344 | Web menu per the spec and X7 empty states (coverage map package 4): Environments, Settings and All checks entries, extra items removed; empty states for incidents, agents, channels, search | frontend | T-337, T-338, T-341, T-343 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

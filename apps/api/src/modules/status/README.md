@@ -2,11 +2,11 @@
 
 | Endpoint | Who | What |
 |---|---|---|
-| `GET /api/v1/status-pages` | `status_page.view` | pages, newest first (keyset by created_at, id), each with its components and `domain_challenge` |
+| `GET /api/v1/status-pages` | `status_page.view` | pages, newest first (keyset by created_at, id), each with its components and `domain_challenge` (`StatusPageView`) |
 | `POST /api/v1/status-pages` | `status_page.manage` (engineer; `custom_domain` admin) | create with components (array order = display order) |
 | `PATCH /api/v1/status-pages/{id}` | same | change; `components` replaces the list |
 | `POST /api/v1/status-pages/{id}/verify-domain` | `status_page.domain` (admin) | looks for the TXT proof now |
-| `GET /api/v1/status-pages/{id}/preview` | `status_page.view` | TODO-contract: the live preview of the T-092 editor |
+| `GET /api/v1/status-pages/{id}/preview` | `status_page.view` | the live preview of the T-092 editor (`statusPages.preview`) |
 
 All changes are audited (`status_page`, and `domain` when a domain row is created or looked at). The ops tables have no models in
 the API: reads and writes are raw SQL with `org_id` (store.ts).
@@ -16,7 +16,9 @@ the API: reads and writes are raw SQL with `org_id` (store.ts).
   a page first names the domain. So the page answer carries the challenge before the first check (T-092 review). A domain a confirmed
   domain of the company covers (itself, or a parent confirmed by DNS) is confirmed at once. Another company that confirmed the same
   name first wins: 409 `conflict` on `body.custom_domain` (unique index of verified domains).
-- Components keep their id when their name is unchanged (TODO-contract: `ComponentInput` has no id).
+- Components: an entry with `id` (ComponentInput.id, T-269) keeps that id through a rename or a reorder; the id must be a component of
+  this page, named once (400 `validation_failed` on `body.components.<n>.id`; a new page takes none). An entry without `id` keeps the id
+  of a component whose name is unchanged and that no other entry named; any other gets a new id.
 - Slug taken (in any company): 409 `slug_taken` on `body.slug`.
 
 - Verify-domain runs in three steps (T-291, the pattern of T-202 in app/probe-steps.ts): (1) the request transaction reads the page and

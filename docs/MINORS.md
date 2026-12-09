@@ -62,3 +62,5 @@ Each item: task it came from, where, what. Strike through when done.
 
 ## T-328 (digest, reminders, SLO burn)
 - Cursors and the once-only problem log live in process memory: a restart starts from the first page and logs a problem once more.
+- T-342: no test pins the ascending order and the 5000 cap of deleted checks in history.
+- T-342: the hidden-changes integration test adds 5 PATCHes to a shared fixture and depends on test order.

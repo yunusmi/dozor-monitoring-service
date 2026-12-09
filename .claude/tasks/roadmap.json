@@ -11837,7 +11837,7 @@
         "apps/api/src/modules/overview/**",
         "packages/contracts/src/actions.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "contracts for GET /services/{id}/history (incidents, deploys, check changes per the S3/K6 mockup) and GET /overview (A1 blocks) with endpoint-table rows",
         "routes served with tenant and environment scope (limited members see only their environments)",
@@ -11845,8 +11845,10 @@
         "unit and integration tests",
         "contracts additive"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 hidden check changes read before the visibility filter (empty pages); I2 unindexed scans (audit deletions by service, incidents by root, maintenance windows) -> T-349 and a correct header; minors: deletion cap order, cause env check, SSL cap without order, day cells from current checks",
+      "evidence": [
+        "review round 2 APPROVED; api lint+typecheck clean, api 1024 tests, contracts 314, openapi 55; integration services+overview 31 on dozor_t342a,dozor_t342b; gate --base main green"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 hidden check changes read before the visibility filter (empty pages); I2 unindexed scans (audit deletions by service, incidents by root, maintenance windows) -> T-349 and a correct header; minors: deletion cap order, cause env check, SSL cap without order, day cells from current checks | round 2 (opus): APPROVED (8bf92be9)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

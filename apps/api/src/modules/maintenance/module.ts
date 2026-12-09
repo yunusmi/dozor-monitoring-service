@@ -25,7 +25,9 @@ class MaintenanceController {
     const { MaintenanceWindow: Windows } = maintenanceModels(tenant);
     const { transaction } = tenant;
     // `maintenance.view` is a `shown` action: the foundation requires `viewScope` for a limited member (null: every environment).
-    const companyEnvIds = (await tenant.models.Environment.findAll({ attributes: ['id'], transaction })).map((row) => row.id);
+    // An archived environment grants nothing (Q-65, T-177): it is not an environment of the company here, so a scope that names it
+    // shows nothing through it, and a scope that names only archived ones is refused like one whose environments are gone.
+    const companyEnvIds = (await tenant.models.Environment.findAll({ attributes: ['id'], where: { archivedAt: null }, transaction })).map((row) => row.id);
     const envIds = viewScope(member, 'maintenance.view', companyEnvIds);
     let visible: ReadonlySet<string> | null = null;
     if (envIds !== null) {

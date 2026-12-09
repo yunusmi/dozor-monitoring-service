@@ -2,15 +2,53 @@
 // (`resolve`, reason `environment_archived`) and written as core says: one conditional UPDATE per incident (compare-and-set on the
 // columns of `expect`) and its events, in the transaction of the archive. Incidents have no model in the API (ApiModels are the core
 // models), so they are read and written with raw statements of the scope (sql-guard, RLS of the company).
+import { RESTORE_S } from '@dozor/core/environments';
 import { type Incident, type IncidentPatch, resolve, type AckOnResolve } from '@dozor/core/incidents';
 import { Op, uuidv7 } from '@dozor/database/client';
 import { ApiError, FoundationError } from '../../app/index.ts';
 import type { EnvironmentHolders } from './environment-rules.ts';
 import type { Tenant } from './store.ts';
 
-/** How long an archived environment can be restored; then the janitor deletes what belongs to it. */
-export const RESTORE_DAYS = 30;
-export const RESTORE_MS = RESTORE_DAYS * 24 * 60 * 60 * 1000;
+/** How long an archived environment can be restored; then the janitor deletes what belongs to it. One value in core (T-296). */
+export { RESTORE_DAYS, RESTORE_MS } from '@dozor/core/environments';
+
+/**
+ * The restore window, judged on the database clock (T-296): `archived_at` is written by `now()` and compared with `now()`, the clock the
+ * scope janitor of the worker strips by, so a skew between the API host and the database never ends the window early or late. `now()` is
+ * the start of the transaction: the check and the write of one request agree. Inclusive, as core `isRestorable`.
+ */
+const RESTORABLE = `archived_at IS NOT NULL AND archived_at >= now() - make_interval(secs => ${String(RESTORE_S)})`;
+
+const instantOf = (value: unknown): Date | null => {
+  const at = value instanceof Date ? value : typeof value === 'string' ? new Date(value) : null;
+  return at !== null && Number.isFinite(at.getTime()) ? at : null;
+};
+
+/**
+ * Archives a live environment at the time of the database and answers that time. The caller holds the row (`loadEnvironment` 'change');
+ * anything but exactly one row changed is a defect of the server, never a silent success.
+ */
+export async function markArchived(tenant: Tenant, envId: string): Promise<Date> {
+  const rows = await tenant.query('UPDATE public.environments SET archived_at = now() WHERE org_id = $1 AND id = $2 AND archived_at IS NULL RETURNING archived_at', [tenant.orgId, envId]);
+  const at = rows.length === 1 ? instantOf(rows[0]?.['archived_at']) : null;
+  if (at === null) throw new FoundationError('the environment to archive was not archived');
+  return at;
+}
+
+/** The archived environments of the company that a restore still accepts now (database clock). */
+export async function restorableIds(tenant: Tenant): Promise<ReadonlySet<string>> {
+  const rows = await tenant.query(`SELECT id FROM public.environments WHERE org_id = $1 AND ${RESTORABLE}`, [tenant.orgId]);
+  return new Set(rows.map((row) => String(row['id']).toLowerCase()));
+}
+
+/**
+ * Restores an archived environment if the database still judges it within the window; false when it is not (archived longer ago, or
+ * not archived at all), and nothing is written then.
+ */
+export async function restoreArchived(tenant: Tenant, envId: string): Promise<boolean> {
+  const rows = await tenant.query(`UPDATE public.environments SET archived_at = NULL WHERE org_id = $1 AND id = $2 AND ${RESTORABLE} RETURNING id`, [tenant.orgId, envId]);
+  return rows.length === 1;
+}
 
 /**
  * MTTA of an incident resolved straight from "triggered" (core AckOnResolve): an archive is no acknowledgement, so `acked_at` stays

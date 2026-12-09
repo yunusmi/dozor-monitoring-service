@@ -14,6 +14,7 @@ const OTHER = '0190a5b0-0000-7000-8000-0000000000cc';
 const PROD = '0190a5b0-0000-7000-8000-0000000000e1';
 const STAGE = '0190a5b0-0000-7000-8000-0000000000e2';
 const FOREIGN_ENV = '0190a5b0-0000-7000-8000-0000000000e9';
+const ARCHIVED = '0190a5b0-0000-7000-8000-0000000000e3';
 const GATEWAY = '0190a5b0-0000-7000-8000-0000000000b1';
 const DB = '0190a5b0-0000-7000-8000-0000000000b2';
 const LONELY = '0190a5b0-0000-7000-8000-0000000000b3';
@@ -21,6 +22,8 @@ const ENGINEER = '0190a5b0-0000-7000-8000-000000000001';
 const LIMITED = '0190a5b0-0000-7000-8000-000000000002';
 const VIEWER = '0190a5b0-0000-7000-8000-000000000003';
 const NAMELESS = '0190a5b0-0000-7000-8000-000000000004';
+const MIXED = '0190a5b0-0000-7000-8000-000000000005';
+const IN_ARCHIVED = '0190a5b0-0000-7000-8000-000000000006';
 const PATH = '/api/v1/deploys';
 
 const TOKEN = '0190a5b0-0000-7000-8000-00000000a0a0';
@@ -43,6 +46,8 @@ function seed(): void {
   db.insert('Environment', { orgId: ORG, id: PROD, key: 'production', name: 'Production' });
   db.insert('Environment', { orgId: ORG, id: STAGE, key: 'staging', name: 'Staging' });
   db.insert('Environment', { orgId: OTHER, id: FOREIGN_ENV, key: 'abroad', name: 'Abroad' });
+  // Archived a day ago (Q-65): it grants nothing until it is restored. No service is in it unless a test says so.
+  db.insert('Environment', { orgId: ORG, id: ARCHIVED, key: 'old', name: 'Old', archivedAt: new Date(db.now.getTime() - 24 * 3_600_000) });
   db.insert('Service', { orgId: ORG, id: GATEWAY, name: 'gateway' });
   db.insert('Service', { orgId: ORG, id: DB, name: 'postgresql' });
   db.insert('Service', { orgId: ORG, id: LONELY, name: 'lonely' });
@@ -58,6 +63,8 @@ function seed(): void {
   member(LIMITED, 'engineer', [STAGE], 'Limited');
   member(VIEWER, 'viewer', null, 'Viewer');
   member(NAMELESS, 'admin', null, null);
+  member(MIXED, 'engineer', [ARCHIVED, STAGE], 'Mixed');
+  member(IN_ARCHIVED, 'engineer', [ARCHIVED], 'Archived only');
 }
 
 const incident = (id: string, envId: string, rootServiceId: string | null, startsAfterMs: number) =>
@@ -379,5 +386,72 @@ describe('two transactions at once (the unique index)', () => {
 
   it('any other unique violation is not swallowed', async () => {
     await expect(raced('incident_events_pkey')).rejects.toBeInstanceOf(DbError);
+  });
+});
+
+describe('archived environments grant nothing (T-296)', () => {
+  const D5 = '0190a5b0-0000-7000-8000-0000000000d5';
+  const METRICS = (service: string, query = '') => `/api/v1/services/${service}/metrics${query}`;
+  const ids = (res: { body: unknown }): string[] => (res.body as { items: { id: string }[] }).items.map((d) => d.id);
+  beforeEach(() => {
+    db.onQuery = lateral;
+    db.insert('ServiceEnv', { orgId: ORG, serviceId: GATEWAY, envId: ARCHIVED });
+    db.insert('ServiceEnv', { orgId: ORG, serviceId: DB, envId: ARCHIVED });
+    db.insert('ServiceEnv', { orgId: ORG, serviceId: LONELY, envId: ARCHIVED });
+    deploy(D3, STAGE, GATEWAY, 5 * H);
+    deploy(D5, ARCHIVED, GATEWAY, 3 * H);
+  });
+
+  it('POST: an archived environment is answered like a missing one, by key and by id, for a caller of every environment too', async () => {
+    const as = { user: ENGINEER, org: ORG };
+    const missing = await call(base, PATH, as, { method: 'POST', body: body({ env: 'nowhere' }) });
+    expect(missing).toMatchObject({ status: 404, body: { error: { code: 'not_found', field: 'body.env' } } });
+    expect(await call(base, PATH, as, { method: 'POST', body: body({ env: 'old' }) })).toEqual(missing);
+    expect(await call(base, PATH, as, { method: 'POST', body: body({ env: ARCHIVED }) })).toEqual(missing);
+    expect(await call(base, PATH, { token: token(['deploys:write']) }, { method: 'POST', body: body({ env: 'old' }) })).toMatchObject({ status: 404 });
+    expect(db.rows('Deploy').map((d) => d['id'])).toEqual([D3, D5]);
+    expect(db.audits).toHaveLength(0);
+  });
+
+  it('POST: a scope of staging + archived is a scope of staging; a service seen only through the archived one does not exist', async () => {
+    const as = { user: MIXED, org: ORG };
+    expect((await call(base, PATH, as, { method: 'POST', body: body({ env: 'staging' }) })).status).toBe(201);
+    // postgresql is in production and the archived environment: for this member it is like a service that does not exist.
+    const hidden = await call(base, PATH, as, { method: 'POST', body: body({ service: 'postgresql', env: 'staging' }) });
+    expect(hidden).toEqual(await call(base, PATH, as, { method: 'POST', body: body({ service: 'nothing', env: 'staging' }) }));
+    expect(hidden).toMatchObject({ status: 404, body: { error: { code: 'not_found', field: 'body.service' } } });
+    // The archived environment of the scope is outside it, like one that does not exist.
+    expect(await call(base, PATH, as, { method: 'POST', body: body({ env: 'old' }) })).toMatchObject({ status: 403, body: { error: { code: 'env_scope_denied', field: 'body.env' } } });
+    // A scope of archived environments only: nothing is seen, never everything (no service exists for it).
+    expect(await call(base, PATH, { user: IN_ARCHIVED, org: ORG }, { method: 'POST', body: body({ env: 'old' }) })).toMatchObject({ status: 404, body: { error: { code: 'not_found', field: 'body.service' } } });
+    expect(db.rows('Deploy')).toHaveLength(3);
+  });
+
+  it('POST: a token of staging + archived is held to staging; one of the archived environment only gets nothing', async () => {
+    const mixed = await call(base, PATH, { token: token(['deploys:write'], [ARCHIVED, STAGE]) }, { method: 'POST', body: body({ env: 'old' }) });
+    expect(mixed).toMatchObject({ status: 403, body: { error: { code: 'env_scope_denied' } } });
+    db.tables['ApiToken'] = [];
+    const only = await call(base, PATH, { token: token(['deploys:write'], [ARCHIVED]) }, { method: 'POST', body: body({ env: 'old' }) });
+    expect(only).toMatchObject({ status: 404, body: { error: { code: 'not_found', field: 'body.service' } } });
+    expect(db.rows('Deploy')).toHaveLength(2);
+  });
+
+  it('GET deploys: those of an archived environment are shown to nobody; ?env= of it is empty, or 404 for a limited member', async () => {
+    expect(ids(await call(base, LIST(GATEWAY), { user: VIEWER, org: ORG }))).toEqual([D3]);
+    const asked = await call(base, LIST(GATEWAY, `?env=${ARCHIVED}`), { user: VIEWER, org: ORG });
+    expect(asked).toMatchObject({ status: 200, body: { items: [], next_cursor: null } });
+    expect(ids(await call(base, LIST(GATEWAY), { user: MIXED, org: ORG }))).toEqual([D3]);
+    expect(await call(base, LIST(GATEWAY, `?env=${ARCHIVED}`), { user: MIXED, org: ORG })).toMatchObject({ status: 404, body: { error: { code: 'not_found', field: 'query.env' } } });
+    // lonely is in the archived environment only: a limited member does not see it, an unlimited one sees an empty list.
+    expect(await call(base, LIST(LONELY), { user: MIXED, org: ORG })).toMatchObject({ status: 404 });
+    expect(await call(base, LIST(LONELY), { user: VIEWER, org: ORG })).toMatchObject({ status: 200, body: { items: [] } });
+    expect((await call(base, LIST(GATEWAY), { user: IN_ARCHIVED, org: ORG })).status).toBe(403);
+  });
+
+  it('GET metrics: an archived environment of the service cannot be read, by anyone', async () => {
+    expect(await call(base, METRICS(GATEWAY, `?env=${ARCHIVED}`), { user: VIEWER, org: ORG })).toMatchObject({ status: 404, body: { error: { code: 'not_found', field: 'query.env' } } });
+    expect(await call(base, METRICS(GATEWAY, `?env=${ARCHIVED}`), { user: MIXED, org: ORG })).toMatchObject({ status: 404 });
+    expect((await call(base, METRICS(GATEWAY, `?env=${STAGE}`), { user: MIXED, org: ORG })).status).toBe(200);
+    expect(await call(base, METRICS(LONELY), { user: MIXED, org: ORG })).toMatchObject({ status: 404 });
   });
 });

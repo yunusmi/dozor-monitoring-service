@@ -2,6 +2,7 @@
 // statement. The routes themselves run against the database in status-page.integration.ts.
 import { MAX_SNOOZE_MINUTES } from '@dozor/contracts/incidents';
 import { describe, expect, it } from 'vitest';
+import { DbError } from '@dozor/database/client';
 import { ApiError, FoundationError } from '../../app/index.ts';
 import type { Query } from './escalate.ts';
 import { isSnoozeMinutes, snoozeIncident } from './snooze.ts';
@@ -109,6 +110,14 @@ describe('snooze', () => {
     expect(statements[0]?.sql).toMatch(/INSERT INTO incident_snoozes \(org_id, incident_id, user_id, until\) VALUES \(\$1, \$2, \$3, now\(\) \+ make_interval\(mins => \$4::int\)\)/);
     expect(statements[0]?.sql).toMatch(/ON CONFLICT \(org_id, incident_id, user_id\) DO UPDATE SET until = EXCLUDED\.until/);
     expect(statements[0]?.values).toEqual([ORG, 'inc', 'user', 30]);
+  });
+
+  it('a person who is not a member (the membership foreign key of T-310) is 403 forbidden; any other database error stays one', async () => {
+    const failing = (error: Error): Query => () => Promise.reject(error);
+    const refused = await snoozeIncident(failing(new DbError('foreign_key_violation')), ORG, 'inc', 'user', 5).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(ApiError);
+    expect(refused instanceof ApiError ? refused.code : null).toBe('forbidden');
+    await expect(snoozeIncident(failing(new DbError('unique_violation')), ORG, 'inc', 'user', 5)).rejects.toBeInstanceOf(DbError);
   });
 
   it('fails closed: minutes outside the bounds write nothing; a missing or broken end is a server fault', async () => {

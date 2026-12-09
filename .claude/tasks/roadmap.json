@@ -8530,7 +8530,7 @@
     {
       "id": "T-238",
       "title": "Archived environments, rest (split from T-177): pipeline companyEnvIdsOf and app/access.ts, orgs/data.ts companyEnvIds (member PATCH and invite cannot name only an archived environment), checks and deploys access, the worker scheduler does not schedule and the engine does not open incidents in an archived environment, janitor wired into worker.ts",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "agent": "backend",
       "deps": [
         "T-177",
@@ -8561,7 +8561,9 @@
         "agent offline incidents (API markOffline and the worker sweep of T-216) are not opened in archived environments (found during T-216)",
         "the agents API maps or prevents 23503 (agents_env_refs) when an update adds an archived environment (found during T-177)",
         "from the T-177 review: a member PATCH or invite create naming an archived environment answers 400 validation_failed on body.env_scope instead of the interim 409"
-      ]
+      ],
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-09T20:49:30.662Z"
     },
     {
       "id": "T-239",
@@ -11942,7 +11944,7 @@
         "apps/web/src/features/alerting/**",
         "apps/web/src/features/search/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "menu sections, order and entries match the handoff",
         "X7 empty states per the mockup",
@@ -11954,8 +11956,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-09T20:49:30.446Z"
     },
     {
       "id": "T-345",
@@ -12188,6 +12190,38 @@
       "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T17:13:13.524Z"
+    },
+    {
+      "id": "T-352",
+      "phase": 1,
+      "priority": "P2",
+      "title": "K4 SAN and the services SSL tab (found during T-350): the worker (checks/result.ts) and the agent (results/map.ts) store chain[0].alt_names, so the API serves san; features/services reads the certificate from result points like features/checks instead of a row-level cert no endpoint serves",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-350",
+        "T-344"
+      ],
+      "owns": [
+        "apps/worker/src/checks/result.ts",
+        "apps/worker/src/checks/result.test.ts",
+        "apps/agent/src/results/map.ts",
+        "apps/agent/src/results/map.test.ts",
+        "apps/web/src/features/services/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "alt_names stored bounded (MAX_CERT_SAN) by worker and agent",
+        "the API serves san with no API change",
+        "services SSL tab reads result points",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

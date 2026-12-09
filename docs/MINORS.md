@@ -35,3 +35,7 @@ Each item: task it came from, where, what. Strike through when done.
 - A persistent failure of the automatic status-page update retries the parent fan-out until its attempt limit, so the parent ends failed or expired although the people were paged; catch and log after bounded tries (apps/worker/src/notifier/core/fanout.ts).
 - The concurrent automatic-update test does not force the two transactions to overlap; hold the first open after its page select with a barrier (apps/worker/src/notifier/status/auto.integration.ts).
 - The automatic `status_page` event (actor null, auto true) is not sent over realtime and the incident timeline does not mark it as automatic.
+
+## T-287 / T-339
+- T-339: no two-worker test for the janitor over-age close (closeOverAge); same SKIP LOCKED pattern as orphans, which has one.
+- T-287: hot path: the check.result realtime INSERT could fold into the storeResultOnce statement.

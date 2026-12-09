@@ -9200,31 +9200,47 @@
       "id": "T-260",
       "phase": 1,
       "priority": "P2",
-      "title": "Notifier oncall_swap source (found during T-060): the worker notifier reads outbox rows {v:1, source:'oncall_swap', event:'oncall.swap.requested'|'oncall.swap.accepted', userId, requestId, scheduleId, fromUserId, toUserId, startsAt, endsAt} and delivers them to that person instead of failing them as unreadable",
+      "title": "On-call swap notices, swap expiry and janitor wiring (coverage map package 3; T-262 and T-327 folded in): the notifier delivers oncall_swap outbox rows, a worker sweep expires pending swap requests whose shift has started, the T-058 janitor runs in the worker",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-060",
-        "T-245"
+        "T-245",
+        "T-058"
       ],
       "owns": [
         "apps/worker/src/notifier/core/payload.ts",
         "apps/worker/src/notifier/core/payload.test.ts",
-        "apps/worker/src/notifier/oncall/**"
+        "apps/worker/src/notifier/oncall/**",
+        "apps/worker/src/oncall/**",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/worker.stop.test.ts",
+        "apps/worker/src/main.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/README.md",
+        "apps/worker/.env.example"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "requested swap tells the recipient, accepted swap tells both people",
         "localized ru/en text",
         "unknown source still fails closed",
-        "unit + notifier integration test"
+        "unit + notifier integration test",
+        "(T-262) a pending request past its start becomes expired exactly once",
+        "(T-262) the expiry notification is sent",
+        "(T-262) integration test",
+        "(T-327) the janitor runs on exactly one worker (or is safe on all, documented)",
+        "(T-327) stop() awaited on shutdown within the stop budget",
+        "(T-327) heartbeat window is an explicit setting with the Q-120 interim value",
+        "(T-327) from the T-058 review m2: the janitor throughput is sized for many companies (a time budget per tick instead of a fixed 100 companies), so a company with many check environments cannot grow check_rounds without bound"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-09T11:55:05.152Z",
       "notes": "Starts after T-271 merges (T-271 owns payload.ts for the status_email route)."
     },
     {
@@ -9273,14 +9289,14 @@
       "owns": [
         "apps/worker/src/oncall/**"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "a pending request past its start becomes expired exactly once",
         "the expiry notification is sent",
         "integration test"
       ],
       "evidence": [],
-      "review": null,
+      "review": "folded into T-260 (2026-12-09, owner: fewer larger tasks)",
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
@@ -9562,7 +9578,7 @@
         "apps/worker/src/config.ts",
         "apps/worker/src/config.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "confirmed subscribers get updates",
         "unconfirmed never",
@@ -9571,7 +9587,9 @@
         "integration test",
         "owns widened by the orchestrator 2026-12-05: the status module writes the status_email outbox rows when an update is published, the maintenance module or a notifier/status scheduler sends the 24 h reminders, the core consumer/relay route the status_email kind, worker.ts wires it; telegram and webhook subscriptions stay 422 unsupported unless Q-114 is answered (record it as not done)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT with minors (I-1 fixed by the orchestrator with a stop test that fails without the guard); worker unit 717, tsc 0, lint 0; worker notifier+status integration green, notifier-wiring 9/9 alone (flaky under load, T-278); api unit 981, lint 0; api status/public/maintenance integration 25/25; check-diff ok"
+      ],
       "review": "2026-12-06 review stopped by the owner pause; the reviewer had found worker typecheck errors on the branch (main clean) - fix and rerun the review",
       "blockers": [],
       "retries": 1,
@@ -11303,7 +11321,7 @@
         "apps/worker/src/config.ts",
         "apps/worker/src/config.test.ts"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "the janitor runs on exactly one worker (or is safe on all, documented)",
         "stop() awaited on shutdown within the stop budget",
@@ -11311,7 +11329,7 @@
         "from the T-058 review m2: the janitor throughput is sized for many companies (a time budget per tick instead of a fixed 100 companies), so a company with many check environments cannot grow check_rounds without bound"
       ],
       "evidence": [],
-      "review": null,
+      "review": "folded into T-260 (2026-12-09, owner: fewer larger tasks)",
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
@@ -11555,16 +11573,19 @@
       "deps": [],
       "owns": [
         "apps/web/src/features/states/**",
-        "apps/web/src/app/features/registry.real.test.ts"
+        "apps/web/src/app/features/registry.real.test.ts",
+        "apps/web/src/features/deploys/feature.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "X4 keeps /maintenance",
         "the states pages get their own paths",
         "a test loads the real feature set (not fixtures) and fails on any path clash",
         "/offline and /server-error render"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT with minors; web full suite 67 files 1721 tests green; tsc 0; eslint 0; real-registry test fails on main (clash) and passes on the branch"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

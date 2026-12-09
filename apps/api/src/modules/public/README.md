@@ -23,7 +23,9 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
 - Text fields are cut by characters to the contract's UTF-16 bounds (`fit`, rows.ts): Postgres bounds text by code points. CORS: any origin,
   no credentials, preflight answered (edge.ts). `Cross-Origin-Resource-Policy: cross-origin` on these paths only.
 - Subscriptions: the mail goes after the COMMIT (`ctx.afterCommit`). Links are signed, not stored (links.ts; the subscribers table
-  has no token column). A confirmed subscriber asking again gets the same 202 and no mail. A stop voids older confirm links.
+  has no token column). A confirmed subscriber asking again gets the same 202 and the manage mail (T-271: its unsubscribe link and the
+  page; the choice of components does not change), so the answer and the number of mails are the same for every address. A stop voids
+  older confirm links. Update and maintenance mails are the worker's (apps/worker/src/notifier/status, signing the same unsubscribe links).
   Limits (`SUBSCRIBE_LIMITS`): POSTs per address (IPv6 /64) at the edge, subscriptions per email address (hashed) in the handler.
 - Settings (PROVISIONAL names, Q-24): `STATUS_LINK_KEYS` (base64 keys >= 32 bytes, comma separated, the first signs),
   `STATUS_PUBLIC_URL` (origin of apps/status; links are `<origin>/<slug>/subscription?confirm=` / `?unsubscribe=`, the page there POSTs

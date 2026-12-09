@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   LIMITS,
   NONE,
+  Name,
   NoContent,
   RunFrom,
   Severity,
@@ -107,7 +108,16 @@ const storedHeartbeatFields = {
 export const Check = checkVariants('res', storedFields, storedHeartbeatFields);
 
 // ---- test run (POST /checks/test) ----
-export const TestCheckRequest = checkVariants('req', { env_id: Uuid, run_from: RunFrom }, { env_id: Uuid });
+/**
+ * An HTTP check is `base_url` of its service in `env_id` + `path` (DATA_MODEL), so a run needs the service: `service_id` is optional
+ * (required by the server for `http`, and for the stored environments of the service in the rights check). `timeout_ms` is optional
+ * too: 5000 ms when absent, at most what the server allows for a test. Both are additive: a body without them keeps working.
+ */
+export const TestCheckRequest = checkVariants(
+  'req',
+  { env_id: Uuid, run_from: RunFrom, service_id: Uuid.optional(), timeout_ms: TimeoutMs.optional() },
+  { env_id: Uuid, service_id: Uuid.optional() },
+);
 export const TestPhases = z.object({
   dns: z.number().min(0).nullable(),
   tcp: z.number().min(0).nullable(),
@@ -140,6 +150,8 @@ export const RawResultPoint = z.object({
   env_id: Uuid,
   location: text(64),
   ok: z.boolean(),
+  /** `no_data`: the probe produced nothing (an agent offline); it is not a failure of the target, and `ok` is false for it. */
+  outcome: z.enum(['ok', 'fail', 'no_data']),
   latency_ms: z.int().min(0).nullable(),
   status: z.int().nullable(),
   error: text(1000).nullable(),
@@ -158,6 +170,23 @@ export const ResultsResponse = z.object({
   next_cursor: text(512, 1).nullable(),
   points: list(z.union([AggregatedResultPoint, RawResultPoint]), MAX_RESULT_POINTS),
 });
+
+// ---- checks that run nowhere (GET /checks/not-running, Q-62) ----
+/** Why a check runs nowhere: it is kept and shown, never deleted. */
+export const NOT_RUNNING_REASONS = ['no_environments', 'agent_removed', 'agent_offline'] as const;
+export const NotRunningReason = z.enum(NOT_RUNNING_REASONS);
+/** At most this many rows; `truncated` says there are more. */
+export const MAX_NOT_RUNNING = 1000;
+export const NotRunningCheck = z.object({
+  id: Uuid,
+  kind: z.string().max(20),
+  /** A label made from the kind and the config (a check has no name of its own): `GET /health`, `db.example.com:5432`. */
+  name: text(200),
+  service_id: Uuid,
+  service_name: Name,
+  reason: NotRunningReason,
+});
+export const NotRunningResponse = z.object({ items: list(NotRunningCheck, MAX_NOT_RUNNING), truncated: z.boolean() });
 
 const CHECKS = userOrToken('checks:write');
 const CheckIdParams = z.strictObject({ id: Uuid });
@@ -190,5 +219,11 @@ export const checksTest = defineEndpoint({ ...NONE, id: 'checks.test', action: '
 /** Results: raw or aggregated by step */
 export const checksResults = defineEndpoint({ ...NONE, id: 'checks.results', action: 'checks.view', method: 'GET', path: '/api/v1/checks/{id}/results', auth: USER, params: CheckIdParams, query: ResultsQuery, response: ResultsResponse, summary: 'Results: raw or aggregated by step' });
 
-export const endpoints = [checksList, checksCreate, checksUpdate, checksDelete, checksTest, checksResults] as const;
+/** One check (the form of a check cannot edit without it). Visible as in the list of its service. */
+export const checksGet = defineEndpoint({ ...NONE, id: 'checks.get', action: 'checks.view', method: 'GET', path: '/api/v1/checks/{id}', auth: CHECKS, params: CheckIdParams, response: Check, summary: 'One check' });
+
+/** Checks that run nowhere, with the reason (Q-62). Routed before `/checks/{id}`. */
+export const checksNotRunning = defineEndpoint({ ...NONE, id: 'checks.notRunning', action: 'checks.view', method: 'GET', path: '/api/v1/checks/not-running', auth: USER, response: NotRunningResponse, summary: 'Checks that run nowhere, with the reason' });
+
+export const endpoints = [checksList, checksCreate, checksUpdate, checksDelete, checksTest, checksResults, checksNotRunning, checksGet] as const;
 

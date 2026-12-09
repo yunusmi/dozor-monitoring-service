@@ -32,6 +32,7 @@ interface Setup {
   readonly contactVerified?: boolean;
   readonly answer?: { status: number; body: unknown };
   readonly sharedBot?: string | null;
+  readonly locale?: unknown;
 }
 
 function setup(options: Setup = {}) {
@@ -42,6 +43,7 @@ function setup(options: Setup = {}) {
     (sql) => {
       if (sql.includes('FROM notification_channels')) return [{ id: CHANNEL, type: 'telegram', enabled: true, config: options.config ?? { chat_id: CHAT, topic_id: 42 } }];
       if (sql.includes('FROM user_contacts')) return [{ id: CONTACT, type: 'telegram', value: PERSON_CHAT, verified_at: options.contactVerified === false ? null : new Date(NOW) }];
+      if (sql.includes('FROM users u')) return [{ locale: options.locale }];
       if (sql.includes('FROM secrets')) return [{ secret_id: SECRET_ID, env_id: null, value_enc: envelope }];
       if (sql.includes('SELECT timezone FROM orgs')) return [{ timezone: 'Europe/Moscow' }];
       if (sql.includes('FROM incidents i'))
@@ -150,6 +152,25 @@ describe('TelegramSender', () => {
     expect(claim?.kind).toBe('personal');
     expect(claim !== null && verifyCallback([KEY], claim, USER)).toBe(true);
     expect(claim !== null && verifyCallback([KEY], claim, '01890000-0000-7000-8000-0000000000b2')).toBe(false);
+  });
+
+  it('a person gets the text in their language: en is English, ru and anything else Russian', async () => {
+    const english = setup({ locale: 'en' });
+    await english.sender.handle(row(toContact), signal);
+    expect(String(english.calls[0]?.body['text'])).toBe('<b>Critical incident #12: API down</b>\nService: API\nEnvironment: Prod\nStarted: 2026-12-05T12:00:00.000Z');
+    expect(english.statements.filter((s) => s.sql.includes('FROM users u'))).toHaveLength(1);
+    for (const locale of ['ru', null, undefined, 'de', 5, 'EN']) {
+      const t = setup({ locale });
+      await t.sender.handle(row(toContact), signal);
+      expect(String(t.calls[0]?.body['text'])).toContain('<b>Критический инцидент #12: API down</b>\nСервис: API');
+    }
+  });
+
+  it('a company chat has no language: Russian, and no user locale is read', async () => {
+    const t = setup({ locale: 'en' });
+    await t.sender.handle(row(toChannel), signal);
+    expect(String(t.calls[0]?.body['text'])).toContain('<b>Критический инцидент #12: API down</b>');
+    expect(t.statements.some((s) => s.sql.includes('FROM users u'))).toBe(false);
   });
 
   it('INTERIM Q-11: a channel naming a bot secret sends with that company bot', async () => {

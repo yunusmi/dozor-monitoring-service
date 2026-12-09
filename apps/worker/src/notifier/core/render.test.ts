@@ -1,7 +1,8 @@
 import { safeSubject } from '@dozor/core/notify';
 import { checkSubject } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
-import { builtInText, emailTexts, FALLBACK_TITLE, type MessageFacts, normaliseTemplate, subjectOf, templateContext } from './render.ts';
+import { loadUserLocale } from './load.ts';
+import { builtInText, emailTexts, fallbackTitleOf, FALLBACK_TITLE, type MessageFacts, normaliseTemplate, subjectOf, templateContext, textLocaleOf } from './render.ts';
 
 const facts = (over: Partial<MessageFacts> = {}): MessageFacts => ({
   event: 'critical',
@@ -114,5 +115,89 @@ describe('templates', () => {
   it('the built-in text has no control characters of the title', () => {
     expect(builtInText(facts({ serviceName: 'a\u0000b‮c' }))).not.toMatch(/[\u0000‮]/);
     expect(builtInText(facts())).toContain('Сервис: gateway');
+  });
+});
+
+describe('locale of the built-in texts', () => {
+  const EVENTS = ['warning', 'critical', 'escalation', 'recovery', 'round_invalid', 'escalation_invalid'] as const;
+
+  it('en gives English for every event and ru gives Russian; the two differ', () => {
+    for (const event of EVENTS) {
+      const ru = subjectOf(facts({ event, locale: 'ru' }));
+      const en = subjectOf(facts({ event, locale: 'en' }));
+      expect(ru).toMatch(/[А-Яа-я]/u);
+      expect(en).not.toMatch(/[А-Яа-я]/u);
+      expect(en).toContain('API down');
+      expect(en).not.toBe(ru);
+    }
+  });
+
+  it('exact English subjects', () => {
+    expect(subjectOf(facts({ locale: 'en' }))).toBe('Critical incident #12: API down');
+    expect(subjectOf(facts({ event: 'recovery', locale: 'en' }))).toBe('Recovered #12: API down');
+    expect(subjectOf(facts({ event: 'escalation_invalid', locale: 'en' }))).toBe(
+      'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: API down',
+    );
+  });
+
+  it('missing, null, unknown or malformed locale gives the Russian text, unchanged', () => {
+    const russian = subjectOf(facts());
+    expect(russian).toBe('Критический инцидент #12: API down');
+    for (const locale of [undefined, null, '', 'ru', 'EN', 'en ', 'en-US', 'de', 'english', '\u0000']) {
+      expect(subjectOf(facts({ locale }))).toBe(russian);
+      expect(builtInText(facts({ locale }))).toBe(builtInText(facts()));
+    }
+  });
+
+  it('textLocaleOf accepts only the exact en', () => {
+    expect(textLocaleOf('en')).toBe('en');
+    for (const value of ['ru', 'EN', undefined, null, 5, {}, ['en']]) expect(textLocaleOf(value)).toBe('ru');
+  });
+
+  it('English plain text has English labels, Russian keeps the old ones', () => {
+    expect(builtInText(facts({ locale: 'en' }))).toBe(
+      ['Critical incident #12: API down', 'Service: gateway', 'Environment: Production', 'Started: 2026-12-05T10:00:00.000Z'].join('\n'),
+    );
+    expect(builtInText(facts())).toBe(
+      ['Критический инцидент #12: API down', 'Сервис: gateway', 'Окружение: Production', 'Начало: 2026-12-05T10:00:00.000Z'].join('\n'),
+    );
+  });
+
+  it('the fallback title follows the locale and the English subject is never empty or unsafe', () => {
+    expect(subjectOf(facts({ title: ' ', locale: 'en' }))).toBe(`Critical incident #12: ${fallbackTitleOf('en')}`);
+    expect(fallbackTitleOf('ru')).toBe(FALLBACK_TITLE);
+    for (const title of NASTY) for (const event of EVENTS) expect(checkSubject(subjectOf(facts({ title, event, locale: 'en' })))).toBeNull();
+  });
+
+  it('a tenant template renders the same whatever the locale', () => {
+    const template = '<p>{{check.title}} in {{env.name}}</p>';
+    const ru = emailTexts(facts({ locale: 'ru' }), template);
+    const en = emailTexts(facts({ locale: 'en' }), template);
+    expect(en.html).toBe(ru.html);
+    expect(en.problems).toEqual(ru.problems);
+    expect(en.subject).toBe('Critical incident #12: API down');
+  });
+});
+
+describe('loadUserLocale', () => {
+  const asking = (rows: Record<string, unknown>[]) => {
+    const seen: unknown[][] = [];
+    return { seen, query: (_sql: string, values?: readonly unknown[]) => {
+        seen.push([...(values ?? [])]);
+        return Promise.resolve(rows);
+      },
+    };
+  };
+
+  it('reads the locale of a member of the company', async () => {
+    const q = asking([{ locale: 'en' }]);
+    expect(await loadUserLocale(q.query, 'org-1', 'user-1')).toBe('en');
+    expect(q.seen).toEqual([['org-1', 'user-1']]);
+  });
+
+  it('no row, a null or a non-string value gives null (the texts then stay Russian)', async () => {
+    expect(await loadUserLocale(asking([]).query, 'o', 'u')).toBeNull();
+    expect(await loadUserLocale(asking([{ locale: null }]).query, 'o', 'u')).toBeNull();
+    expect(await loadUserLocale(asking([{ locale: 5 }]).query, 'o', 'u')).toBeNull();
   });
 });

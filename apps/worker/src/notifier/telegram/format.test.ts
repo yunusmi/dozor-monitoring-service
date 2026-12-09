@@ -16,6 +16,14 @@ const FACTS: MessageFacts = {
 };
 
 describe('telegram texts', () => {
+  it('the built-in text follows the locale of the facts; no locale is Russian', () => {
+    const english = builtInHtml({ ...FACTS, locale: 'en' });
+    expect(english.split(String.fromCharCode(10))[0]).toBe('<b>Critical incident #12: gateway &lt;5xx&gt; &amp; &quot;timeouts&quot;</b>');
+    expect(english).toContain('Service: api');
+    expect(telegramText({ ...FACTS, locale: 'en' }, null).text).toBe(english);
+    expect(builtInHtml({ ...FACTS, locale: null })).toBe(builtInHtml(FACTS));
+  });
+
   it('the built-in text: the subject in bold, the facts below, every value escaped for parse_mode HTML', () => {
     const html = builtInHtml(FACTS);
     expect(html.split('\n')[0]).toBe('<b>Критический инцидент #12: gateway &lt;5xx&gt; &amp; &quot;timeouts&quot;</b>');

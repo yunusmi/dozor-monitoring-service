@@ -42,14 +42,13 @@ import { runPostgres } from '@dozor/checkers/postgres';
 import { runRabbit } from '@dozor/checkers/rabbitmq';
 import { runRedis } from '@dozor/checkers/redis';
 import type { z } from 'zod';
-import type { TestCheckResponse } from '@dozor/contracts/checks';
+import type { TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
 import type { Secret as Hidden } from '@dozor/crypto/redact';
 import { type Detached, detached, type ProbeCaps } from '../../app/index.ts';
 import { SECRET_IN_HEADER } from '../secrets/header-rule.ts';
-import type { TestCheckRequestWithService } from './descriptors.ts';
 import { TEST_RUN_LIMITS } from './gate.ts';
 
-export type TestDraft = z.output<typeof TestCheckRequestWithService>;
+export type TestDraft = z.output<typeof TestCheckRequest>;
 
 export type TestAnswer = z.output<typeof TestCheckResponse>;
 

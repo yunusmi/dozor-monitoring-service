@@ -21,31 +21,75 @@ export interface MessageFacts {
   readonly serviceName: string | null;
   readonly startedAtMs: number | null;
   readonly timeZone: string;
+  /** The recipient's users.locale; absent (a channel recipient has none) or not 'en' gives Russian. */
+  readonly locale?: string | null | undefined;
 }
 
-const HEAD: Readonly<Record<MessageEvent, string>> = {
-  warning: 'Предупреждение',
-  critical: 'Критический инцидент',
-  escalation: 'Эскалация',
-  recovery: 'Восстановлено',
-  round_invalid: 'Проверка не работает: неверные данные раунда',
-  // the number follows the head (" #N"), so the sentence reads: "Копия политики эскалации инцидента #N повреждена: ..."
-  escalation_invalid: 'Копия политики эскалации инцидента',
+/** Language of the built-in texts. Russian is the default: only an exact 'en' (users.locale) gives English. */
+export type TextLocale = 'ru' | 'en';
+
+/** The locale of a recipient from a stored value; missing, unknown or malformed gives Russian. */
+export function textLocaleOf(value: unknown): TextLocale {
+  return value === 'en' ? 'en' : 'ru';
+}
+
+interface BuiltInWords {
+  readonly head: Readonly<Record<MessageEvent, string>>;
+  /** The words after the number and before the title, for events whose head is a sentence. */
+  readonly tail: Readonly<Partial<Record<MessageEvent, string>>>;
+  readonly fallbackTitle: string;
+  readonly service: string;
+  readonly environment: string;
+  readonly started: string;
+}
+
+const WORDS: Readonly<Record<TextLocale, BuiltInWords>> = {
+  ru: {
+    head: {
+      warning: 'Предупреждение',
+      critical: 'Критический инцидент',
+      escalation: 'Эскалация',
+      recovery: 'Восстановлено',
+      round_invalid: 'Проверка не работает: неверные данные раунда',
+      // the number follows the head (" #N"), so the sentence reads: "Копия политики эскалации инцидента #N повреждена: ..."
+      escalation_invalid: 'Копия политики эскалации инцидента',
+    },
+    tail: { escalation_invalid: ' повреждена, таймер эскалации остановлен, займитесь инцидентом вручную' },
+    fallbackTitle: 'без названия',
+    service: 'Сервис',
+    environment: 'Окружение',
+    started: 'Начало',
+  },
+  en: {
+    head: {
+      warning: 'Warning',
+      critical: 'Critical incident',
+      escalation: 'Escalation',
+      recovery: 'Recovered',
+      round_invalid: 'Check is not working: invalid round data',
+      escalation_invalid: 'Escalation policy copy of incident',
+    },
+    tail: { escalation_invalid: ' is damaged, the escalation timer is stopped, handle the incident manually' },
+    fallbackTitle: 'untitled',
+    service: 'Service',
+    environment: 'Environment',
+    started: 'Started',
+  },
 };
 
-/** The words after the number and before the title, for events whose head is a sentence. */
-const TAIL: Readonly<Partial<Record<MessageEvent, string>>> = {
-  escalation_invalid: ' повреждена, таймер эскалации остановлен, займитесь инцидентом вручную',
-};
+/** The title of a message whose own title is empty once made safe (blank, only control characters). Russian; see fallbackTitleOf. */
+export const FALLBACK_TITLE = WORDS.ru.fallbackTitle;
 
-/** The title of a message whose own title is empty once made safe (blank, only control characters). */
-export const FALLBACK_TITLE = 'без названия';
+export function fallbackTitleOf(locale: TextLocale): string {
+  return WORDS[locale].fallbackTitle;
+}
 
 /** The subject: fixed words and the title (or the fallback title), made safe by core as a whole; never empty. */
 export function subjectOf(facts: MessageFacts): string {
+  const words = WORDS[textLocaleOf(facts.locale)];
   const number = facts.incidentNumber === null ? '' : ` #${facts.incidentNumber}`;
-  const title = safeSubject(facts.title, MAX_SUBJECT_LENGTH) === '' ? FALLBACK_TITLE : facts.title;
-  return safeSubject(`${HEAD[facts.event]}${number}${TAIL[facts.event] ?? ''}: ${title}`, MAX_SUBJECT_LENGTH);
+  const title = safeSubject(facts.title, MAX_SUBJECT_LENGTH) === '' ? words.fallbackTitle : facts.title;
+  return safeSubject(`${words.head[facts.event]}${number}${words.tail[facts.event] ?? ''}: ${title}`, MAX_SUBJECT_LENGTH);
 }
 
 /** The context of a template: only the variables of the product list, from the facts. */
@@ -63,10 +107,11 @@ export function templateContext(facts: MessageFacts): TemplateContext {
 
 /** The built-in plain text: fixed words and the facts, one per line. */
 export function builtInText(facts: MessageFacts): string {
+  const words = WORDS[textLocaleOf(facts.locale)];
   const lines = [subjectOf(facts)];
-  if (facts.serviceName !== null) lines.push(`Сервис: ${facts.serviceName}`);
-  if (facts.envName !== null) lines.push(`Окружение: ${facts.envName}`);
-  if (facts.startedAtMs !== null) lines.push(`Начало: ${new Date(facts.startedAtMs).toISOString()}`);
+  if (facts.serviceName !== null) lines.push(`${words.service}: ${facts.serviceName}`);
+  if (facts.envName !== null) lines.push(`${words.environment}: ${facts.envName}`);
+  if (facts.startedAtMs !== null) lines.push(`${words.started}: ${new Date(facts.startedAtMs).toISOString()}`);
   return lines.map((line) => line.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}]/gu, ' ')).join('\n');
 }
 

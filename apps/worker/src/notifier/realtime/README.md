@@ -64,9 +64,13 @@ incident's environment, `data: {incident_id, number, status, severity}` as store
 Runs beside the notify relay in every worker instance that runs the relay (`OutboxRelay` creates and starts it; `realtime: false`
 turns it off). Its own timer (500 ms), its own claim and its own transactions:
 
-- The notify poll (core/rows.ts `POLL_SQL`) says `kind <> 'realtime'` literally, so it uses `outbox_pending_idx` (T-310: partial,
-  `WHERE status = 'pending' AND kind <> 'realtime'`); the realtime claim uses `outbox_realtime_pending_idx (created_at, id)`. A burst
-  of check results never fills or delays the batch of pages, and pages never delay the panel.
+- The notify poll (core/rows.ts `POLL_SQL`) says `AND kind <> 'realtime'` literally; the realtime claim takes only that kind, through
+  `outbox_realtime_pending_idx (created_at, id) WHERE status = 'pending' AND kind = 'realtime'` (T-310). A burst of check results never
+  fills or delays the batch of pages, and pages never delay the panel. `outbox_pending_idx` still covers every pending row (T-310 keeps
+  it as it was, so the worker of before T-287 runs on the same schema); the poll uses it and filters the realtime rows out. FOLLOW-UP
+  after this worker is deployed (a migration of its own, 0003-92 DEPLOY NOTE): narrow it to `WHERE status = 'pending' AND kind <>
+  'realtime'`, which the literal predicate of the poll then matches, so the poll no longer steps over pending realtime rows (at most
+  60 s of them while the broker is away).
 - One round = one dozor_system transaction: up to 500 pending realtime rows, oldest first, locked `FOR UPDATE SKIP LOCKED` (several
   relays share the work) and **deleted** in the same statement (T-310 grants dozor_system DELETE on the outbox; the trigger
   `outbox_delete_realtime_only` refuses any other kind). A row older than 60 s by the database clock comes back marked expired and is

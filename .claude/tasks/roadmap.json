@@ -10838,16 +10838,18 @@
         "packages/database/src/models/ops/**",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
-        "migrations 0003-60.. reversible, up/down/up on a slot (database-migration skill); full migrations.integration green (orchestrator runs the long test)",
+        "migrations 0003-90.. reversible, up/down/up on a slot (database-migration skill); full migrations.integration green (orchestrator runs the long test)",
         "RLS (FORCE) and tenant policy on every new table, grants as narrow as the readers need (dozor_app; dozor_system only where a sweep lists companies)",
         "models and ops recorded.ts catalog updated",
         "outbox_kind_check accepts realtime; existing kinds unchanged",
         "database unit and integration (constraints, rls, models) green"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): ACCEPT with minors on condition - I-1 0003-62 rebuilt the notify index so old code seq-scans (make it order-independent), I-2 numbers before applied 0003-70/80 (renumber 9x), I-3 rollback order note, trigger WHEN, quiet-window note, digest enabled/enabled_at check, owner-cascade and down-with-realtime tests",
+      "evidence": [
+        "review round 2 APPROVED; database unit 543/543 and typecheck; migrations integration 120/120 on fresh slots t310p/t310q (up, down-up, failure at the last statement leaves nothing)"
+      ],
+      "review": "round 1 (opus): ACCEPT with minors on condition - I-1 0003-62 rebuilt the notify index so old code seq-scans (make it order-independent), I-2 numbers before applied 0003-70/80 (renumber 9x), I-3 rollback order note, trigger WHEN, quiet-window note, digest enabled/enabled_at check, owner-cascade and down-with-realtime tests | round 2 (opus): APPROVED (db2dcb33)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -11382,7 +11384,7 @@
         "apps/worker/src/jobs/slo-burn/**",
         "apps/worker/src/notifier/digest/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "digest settings from the T-310 table (GET/PUT /digest served by T-339): local time and zone, sections per BUSINESS_LOGIC 6 (services, infrastructure, resources, SSL, alerts in 24 h)",
         "shift reminder 24 h before a shift, from core on-call logic, once per shift",
@@ -11392,7 +11394,7 @@
         "tests at the time boundary and across a DST change; integration on a slot; recipients that the spec leaves open are parameters"
       ],
       "evidence": [],
-      "review": "built on feat/T-310 before it merges (schema fixed); worker.ts wiring after T-260 merges",
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 reminder cap counts already-sent reminders and never moves past 500; I2 walk throughput fixed 100 companies/min drops late digests and delays burn alerts; minors: per-SLO statements in the digest, caps of 200 silent, permanent problems logged every pass, epoch buckets double page, remindAt comment, override-end reminder, integration test walks all companies, burn time in UTC",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -11700,7 +11702,7 @@
         "apps/worker/src/integration/alert-rules.integration.ts",
         "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "CONFIGURED",
       "acceptance": [
         "rules read per check environment: company defaults merged with the environment override, falling back to the interim values only for fields the company never set",
         "thresholds, flapping, cooldowns, lifecycle per BUSINESS_LOGIC 4 and the rule fields of the contracts",
@@ -11710,10 +11712,12 @@
         "engine unit and integration tests at the boundaries",
         "open questions Q-16 Q-27 Q-29 Q-31 Q-41 stay parameters"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - B1 extra round trip per settle (fold rules into settleLoad), B2 lifecycle orphan_close_days/max_open_days not applied (janitor now in owns), I1 rules quorum above a check's locations blocks alerting (interim clamp, owner question), minors M1-M5 | round 2 (opus): CHANGES_REQUESTED - I1 clamp overrode Q-20 block for checks at default min_locations (clamp only when rules raise above the check own value); minors: no clamp without clouds, history read size test",
+      "evidence": [
+        "review round 3 APPROVED; worker lint+typecheck clean; worker unit 820/820; worker integration t339c alert-rules 10, incidents 14, heartbeat-incidents 7, round-invalid 3, janitor 16, writer.statements 3; api unit 983, alerting integration 30"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED - B1 extra round trip per settle (fold rules into settleLoad), B2 lifecycle orphan_close_days/max_open_days not applied (janitor now in owns), I1 rules quorum above a check's locations blocks alerting (interim clamp, owner question), minors M1-M5 | round 2 (opus): CHANGES_REQUESTED - I1 clamp overrode Q-20 block for checks at default min_locations (clamp only when rules raise above the check own value); minors: no clamp without clouds, history read size test | round 2 fix 42d82c10 checked by the orchestrator: clamp only above the check own column, no clamp without clouds, flap 10 test | round 3 (opus): APPROVED (42d82c10), two minors in docs/MINORS.md",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T12:04:10.084Z"
     },
@@ -11773,7 +11777,7 @@
       "owns": [
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "G3 per the mockup (designs: Dozor - настройки, G3) on the real API with a fake source",
         "add-channel dialog per type with validation and secret references (never values)",
@@ -11786,7 +11790,9 @@
         "tests",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (minors in docs/MINORS.md); after merging main: web lint+typecheck clean, web vitest 71 files 1848 tests passed; gate green in the worktree"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -11923,6 +11929,36 @@
         "contracts additive with endpoint-table rows",
         "web G3 shows counters, the delete button and the header test button",
         "unit and integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-346",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Narrow outbox_pending_idx to kind <> 'realtime' after the T-287 worker is deployed (found during the T-310 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-287",
+        "T-310"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-94-*",
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a migration rebuilds outbox_pending_idx WHERE status = 'pending' AND kind <> 'realtime' concurrently-safe in a quiet window",
+        "the notify POLL_SQL plan uses it",
+        "down restores the old index",
+        "catalog and migration tests"
       ],
       "evidence": [],
       "review": null,

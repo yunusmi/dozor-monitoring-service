@@ -407,18 +407,37 @@ describe('G3 states', () => {
     await screen.findByRole('list', { name: 'Каналы' });
   });
 
-  it('no channels: "nobody learns about an outage" with the one next step for an admin, none for a viewer', async () => {
+  it('X7 no channels: "nobody learns about an outage" with the one next step for an admin, none for a viewer', async () => {
     const none = (s: AlertingSource): AlertingSource => ({ ...s, listChannels: () => Promise.resolve([]) });
     await open(ADMIN, none);
-    await screen.findByText('Некуда отправлять алерты');
-    expect(screen.getAllByText('Подключите канал, иначе о сбое никто не узнает.').length).toBeGreaterThan(0);
-    expect(screen.getAllByRole('button', { name: 'Добавить канал' })).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить канал' }));
+    const empty = (await screen.findByRole('heading', { level: 2, name: 'Некуда отправлять алерты' })).closest('section');
+    if (empty === null) throw new Error('no empty state');
+    expect(empty.textContent).toContain('Подключите Telegram, email или приложение — иначе о сбое никто не узнает.');
+    // the one step of the mockup; the header does not offer a second "add" next to it
+    expect(within(empty).getAllByRole('button')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Добавить канал' })).toBeNull();
+    fireEvent.click(within(empty).getByRole('button', { name: 'Настроить уведомления' }));
     await dialog('Новый канал');
     cleanup();
     await open(VIEWER, none);
-    await screen.findByText('Некуда отправлять алерты');
-    expect(screen.queryByRole('button', { name: 'Добавить канал' })).toBeNull();
+    const quiet = (await screen.findByRole('heading', { level: 2, name: 'Некуда отправлять алерты' })).closest('section');
+    if (quiet === null) throw new Error('no empty state');
+    expect(within(quiet).queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Настроить уведомления' })).toBeNull();
+  });
+
+  it('X7 no channels in English', async () => {
+    await open({ ...ADMIN, locale: 'en' }, (s) => ({ ...s, listChannels: () => Promise.resolve([]) }));
+    const empty = (await screen.findByRole('heading', { level: 2, name: 'Nowhere to send alerts' })).closest('section');
+    if (empty === null) throw new Error('no empty state');
+    expect(empty.textContent).toContain('Connect Telegram, email or the app, otherwise nobody learns about an outage.');
+    expect(within(empty).getByRole('button', { name: 'Set up notifications' })).toBeTruthy();
+  });
+
+  it('the message templates (N5, not in the settings menu) are linked from the page, for a viewer too', async () => {
+    await open(VIEWER);
+    const link = await screen.findByRole('link', { name: 'Шаблоны сообщений' });
+    expect(link.getAttribute('href')).toBe('/settings/templates');
   });
 
   it('a viewer reads only: no add, edit, test or delete, and the forms are disabled', async () => {

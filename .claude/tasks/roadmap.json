@@ -7782,7 +7782,7 @@
         "apps/api/src/modules/services/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a services change that moves checks onto unconfirmed hosts is refused (or the checks are paused, per Q-06) with the same errors as checks",
         "deleting a confirmed domain re-judges",
@@ -7794,8 +7794,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:15:58.532Z"
     },
     {
       "id": "T-214",
@@ -8530,7 +8530,7 @@
     {
       "id": "T-238",
       "title": "Archived environments, rest (split from T-177): pipeline companyEnvIdsOf and app/access.ts, orgs/data.ts companyEnvIds (member PATCH and invite cannot name only an archived environment), checks and deploys access, the worker scheduler does not schedule and the engine does not open incidents in an archived environment, janitor wired into worker.ts",
-      "status": "CHANGES_REQUESTED",
+      "status": "CONFIGURED",
       "agent": "backend",
       "deps": [
         "T-177",
@@ -8580,7 +8580,11 @@
       ],
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T20:49:30.662Z",
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 agents 23503 mapping never matches (no savepoint); I2 scope janitor stop waits for a whole run (breaks the 25 s producer budget); I3 no test fails without the pipeline live filter; m4 oncall store reads archived environments"
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 agents 23503 mapping never matches (no savepoint); I2 scope janitor stop waits for a whole run (breaks the 25 s producer budget); I3 no test fails without the pipeline live filter; m4 oncall store reads archived environments",
+      "retries": 1,
+      "evidence": [
+        "review round 2 APPROVED (opus); api+worker lint/typecheck/unit green (agent: 1086, 1070); orchestrator on fresh slots: api integration agents/checks/oncall/orgs/services 173/173 (dozor_t238x,y), worker janitor/sweep/runner/scheduler 31/31 (t238w); check-diff OK 26 files"
+      ]
     },
     {
       "id": "T-239",
@@ -9067,9 +9071,10 @@
       ],
       "owns": [
         "apps/api/src/modules/orgs/accept.controller.ts",
-        "apps/api/src/modules/orgs/accept.ts"
+        "apps/api/src/modules/orgs/accept.ts",
+        "apps/api/src/modules/orgs/accept.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "consistent with T-030 verify-email precedence",
         "test",
@@ -9079,8 +9084,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:16:01.484Z"
     },
     {
       "id": "T-255",
@@ -9804,18 +9809,18 @@
       "owns": [
         "apps/worker/src/domains/**"
       ],
-      "status": "TODO",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "a verified domain whose proof disappeared for a grace period is released",
         "the new owner can verify",
         "integration test"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 file rows of a lost host never released (every non-response is unreachable); I2 page claims with no confirmed row (API revoke/delete) never released",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:16:07.130Z"
     },
     {
       "id": "T-278",
@@ -9949,7 +9954,7 @@
         "apps/api/src/modules/auth/sessions.ts",
         "apps/api/src/modules/auth/security.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the loser ends the session through the connection the request already holds (no second acquire while one is held)",
         "the 2-racer 30 s stall traced with pg_locks/pg_stat_activity and explained",
@@ -9961,8 +9966,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:16:04.256Z"
     },
     {
       "id": "T-283",
@@ -11968,7 +11973,7 @@
         "apps/web/src/features/oncall/messages.ts",
         "apps/web/src/features/oncall/oncall.test.tsx"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "CONFIGURED",
       "acceptance": [
         "menu sections, order and entries match the handoff",
         "X7 empty states per the mockup",
@@ -11976,10 +11981,12 @@
         "tests",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 screens out of the menu lose their section (env switch jumps to Обзор, nothing marked, settings pages show the app menu); I2 escalation policies, security and sessions reachable only via ⌘K; I3 search reset opens other-env hits in the current env; I4 test fixes uncommitted",
+      "evidence": [
+        "review round 2 APPROVED (opus, after confirm of 40dc69d3); web lint+typecheck green; full web 2168/2168; check-diff OK 37 files"
+      ],
+      "review": "round 2 confirm (opus): APPROVED - the three search tests restored (40dc69d3); minors in MINORS",
       "blockers": [],
-      "retries": 0,
+      "retries": 2,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T20:49:30.446Z"
     },
@@ -12038,7 +12045,7 @@
         "packages/database/src/client/integration/migrations.integration.ts",
         "packages/database/src/models/ops/storage-p23.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a migration rebuilds outbox_pending_idx WHERE status = 'pending' AND kind <> 'realtime' concurrently-safe in a quiet window",
         "the notify POLL_SQL plan uses it",
@@ -12233,7 +12240,7 @@
         "apps/agent/src/results/map.test.ts",
         "apps/web/src/features/services/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "alt_names stored bounded (MAX_CERT_SAN) by worker and agent",
         "the API serves san with no API change",
@@ -12244,8 +12251,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:35:03.175Z"
     }
   ]
 }

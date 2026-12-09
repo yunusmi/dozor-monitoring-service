@@ -7,6 +7,7 @@ import { Select } from '@dozor/ui/select';
 import { Tag } from '@dozor/ui/tag';
 import { Envelope } from '@phosphor-icons/react/dist/ssr/Envelope';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createBrowserDesktopApi, ErrorScreen, isAbort, isApiError, queryKey, useApi, useI18n, useSession, type DesktopApi } from '../../app/public';
 import { DesktopCard } from './DesktopCard';
@@ -231,7 +232,11 @@ export function ProfileView({ source, desktop, clock }: ProfileViewProps) {
           onSaved={(next) => { client.setQueryData(key, next); }}
           onStale={() => { void client.invalidateQueries({ queryKey: key }); }}
         />
-        <p className="profile-meta">{t('sessionsLink')}</p>
+        <nav className="profile-meta" aria-label={t('accessLinks')}>
+          <Link to="/settings/security">{t('securityLink')}</Link>
+          {' · '}
+          <Link to="/settings/sessions">{t('sessionsLink')}</Link>
+        </nav>
       </div>
       <aside className="profile-side">
         <PairingCard source={source} {...(clock === undefined ? {} : { clock })} />

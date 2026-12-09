@@ -1,5 +1,6 @@
 import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
+import { EmptyState } from '@dozor/ui/empty-state';
 import { Input } from '@dozor/ui/input';
 import { Tag } from '@dozor/ui/tag';
 import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
@@ -147,7 +148,12 @@ export function SearchBox({ source, debounceMs = 200, autoFocus = false, onEscap
       <p role="status" className={term === '' ? 'search-status dz-text-muted' : 'search-status'}>
         {status}
       </p>
-      {settled && rows.length === 0 && !failed && <p className="search-status dz-text-muted">{t(envId === null ? 'nothingHintAll' : 'nothingHint')}</p>}
+      {settled && rows.length === 0 && !failed && (
+        // X7 without its step «Сбросить фильтры» (see messages.emptyTitle): the title of the mockup and a hint that is true for this search
+        <div className="search-empty">
+          <EmptyState icon={<MagnifyingGlass size={30} />} titleLevel={2} title={t('emptyTitle')} description={t(envId === null ? 'nothingHintAll' : 'nothingHint')} />
+        </div>
+      )}
     </div>
   );
 }

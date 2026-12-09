@@ -53,10 +53,12 @@ export const messages = defineMessages('incidents', {
     loadingMore: 'Загружаем…',
     partialNote: 'Показаны не все открытые инциденты: список ограничен {count}.',
     emptyOpenTitle: 'Открытых инцидентов нет',
-    emptyOpenText: 'Когда проверка упадёт, инцидент появится здесь.',
     emptyResolvedTitle: 'Решённых инцидентов нет',
     emptyAllTitle: 'Инцидентов пока нет',
     emptyFilteredText: 'Измените фильтры или период.',
+    // X7: the line after "Всё работает." of the empty list (the mockup: «Последний инцидент закрыт 2 дня назад за 22 минуты.»)
+    lastResolved: 'Последний инцидент закрыт {ago} за {lasted}.',
+    analyticsLink: 'Аналитика',
     readOnlyNote: 'Подтверждать, эскалировать и закрывать инциденты могут инженеры и выше. Вам он доступен для просмотра.',
 
     createTitle: 'Новый инцидент',
@@ -277,10 +279,11 @@ export const messages = defineMessages('incidents', {
     loadingMore: 'Loading…',
     partialNote: 'Not every open incident is shown: the list is limited to {count}.',
     emptyOpenTitle: 'No open incidents',
-    emptyOpenText: 'When a check fails, the incident appears here.',
     emptyResolvedTitle: 'No resolved incidents',
     emptyAllTitle: 'No incidents yet',
     emptyFilteredText: 'Change the filters or the period.',
+    lastResolved: 'The last incident was resolved {ago} in {lasted}.',
+    analyticsLink: 'Analytics',
     readOnlyNote: 'Engineers and above can acknowledge, escalate and close incidents. You can only view them.',
 
     createTitle: 'New incident',

@@ -9843,7 +9843,7 @@
         "apps/worker/src/integration/incidents.integration.ts",
         "apps/worker/src/incidents/pure.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an opening that waited for an archive's company lock opens nothing in the archived environment",
         "integration test with a side transaction",
@@ -9853,8 +9853,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-09T19:21:32.082Z"
     },
     {
       "id": "T-280",
@@ -11606,20 +11606,32 @@
       ],
       "owns": [
         "apps/worker/src/notifier/core/audience.ts",
-        "apps/worker/src/notifier/core/audience.test.ts"
+        "apps/worker/src/notifier/core/audience.test.ts",
+        "apps/worker/src/notifier/core/load.ts",
+        "apps/worker/src/notifier/core/load.test.ts",
+        "apps/worker/src/notifier/core/fanout.ts",
+        "apps/worker/src/notifier/core/fanout.test.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts",
+        "apps/worker/src/notifier/oncall/planner.ts",
+        "apps/worker/src/notifier/oncall/planner.test.ts",
+        "apps/worker/src/notifier/core/fanout.decision.test.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "one definition of on shift across notifier, escalation and /me/shift",
         "a test with a departed member and a cover person",
-        "data correctness: nobody covering misses only_on_shift pages"
+        "data correctness: nobody covering misses only_on_shift pages",
+        "found during T-335: loadSchedules (notifier/core/load.ts) turns layer members who left into vacations exactly like escalation (reuse escalation/schedules.ts toCoreSchedule), so schedule targets resolve to the cover and incident pages reach them (fanout resolveTargets) as well as only_on_shift and person notices",
+        "a step whose direct users all left falls back as escalation does (resolver.ts admin fallback) or the gap is reported with a test pinning current behaviour"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "check-diff 8 files in owns, worker typecheck/lint, worker unit 86 files/1056, worker integration notifier+escalation+round-invalid 39/39 on fresh slot t335x"
+      ],
+      "review": "round 1 APPROVED (opus reviewer, 47b62426)",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-09T19:21:31.854Z"
     },
     {
       "id": "T-336",
@@ -11780,7 +11792,7 @@
         "apps/worker/src/notifier/core/consumer.ts",
         "apps/worker/src/notifier/core/consumer.test.ts"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "CONFIGURED",
       "acceptance": [
         "requested swap tells the recipient, accepted tells both, declined/cancelled/expired per core addressee rule",
         "person channels and personal rules as incident deliveries",
@@ -11793,10 +11805,12 @@
         "digest, shift_reminder and slo_burn rows (T-328 payloads) are delivered: digest to the digest route channels, reminder to the person by person channels and personal rules, burn to the critical route (interim BurnPolicy.audience); texts from notifier/digest/render.ts by recipient locale and company zone",
         "the T-328 jobs (DigestJob, reminders, burn) are started in worker.ts per the notifier/digest/README wiring snippet behind a config switch and stopped on shutdown; worker integration test that a due digest is written and delivered once"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 core/payload <-> digest/payload import cycle unsafe when digest/payload loads first (NoticeAboutSchema union of undefined); minors counted retry without sender, quiet-hours drop, delayed steps not rechecked, burn audience not exhaustive",
+      "evidence": [
+        "after main merge: check-diff 34 files in owns, worker typecheck/lint, worker unit 85 files/1033, worker integration full run on fresh t340x 163/164 (the 1 failure is the known cross-file escalation.invalid pollution from push.integration, recorded in MINORS) and worker.integration.ts alone on fresh t340y 6/6; gate GREEN (implementer)"
+      ],
+      "review": "round 2 APPROVED (opus reviewer, a7fcea6d); round 1 I1 import cycle and m1/m4 fixed",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T16:54:20.773Z"
     },
@@ -12125,7 +12139,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/environments/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "SSL check rows (or results) carry cert {issuer, valid_to, days_left, san, tls} from the newest stored result, scoped",
         "GET /environments carries summary counts in one bounded query",
@@ -12134,9 +12148,9 @@
         "unit and integration tests"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 certOf can return a reading the contract rejects (valid_to before 1970, blank SAN) -> 500 for the whole results page; minors open-incident count index, web contract comment, mixed dates on the card, services row-level cert leftover, summary tests",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T18:32:07.724Z"
     },
@@ -12153,7 +12167,7 @@
       "owns": [
         "apps/web/src/features/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "reorder layer members per the mockup with the API's errors",
         "vacations listed per the mockup",
@@ -12162,10 +12176,12 @@
         "tests",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "after main merge: check-diff 9 files in owns, web lint/typecheck/test 81 files/2117 pass; gate GREEN (implementer, round 1)"
+      ],
+      "review": "round 2 APPROVED (opus reviewer, 1136a157); round 1 I1 false Q-40 block fixed",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T17:13:13.524Z"
     }

@@ -39,6 +39,8 @@
 .oncall-kicker { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--color-neutral-400); }
 .oncall-restriction { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .oncall-restriction svg { flex: none; color: var(--color-neutral-400); }
+.oncall-vacations { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0 0 0 26px; list-style: none; font-size: 13px; color: var(--color-neutral-300); }
+.oncall-vacations-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-left: 26px; }
 .oncall-rotation { display: flex; flex-direction: column; gap: 8px; }
 .oncall-rotation-title { font-size: 12px; color: var(--color-neutral-300); }
 .oncall-rotation-actions { display: flex; justify-content: flex-end; gap: 8px; }

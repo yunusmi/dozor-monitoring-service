@@ -1,5 +1,5 @@
 import type { LayerKind } from '@dozor/core/oncall';
-import type { OnCallSource, OverrideInput, OverrideRow, PersonRow, ScheduleRow, VacationRow } from './source';
+import type { OnCallSource, OverrideInput, OverrideRow, PersonRow, ScheduleRow, VacationItem } from './source';
 
 export interface FakeOnCall extends OnCallSource {
   readonly calls: string[];
@@ -11,10 +11,11 @@ export interface FakeOptions {
   delayMs?: number;
   /** Instants for created overrides (tests inject a clock). */
   now?: () => number;
-  /** An error for the call of the named action ("list", "people", "window", "override", "reorder"); null = work. */
+  /** An error for the call of the named action ("list", "people", "window", "override", "reorder", "vacations"); null = work. */
   fail?: (action: string) => Error | null;
   overrides?: readonly OverrideRow[];
-  vacations?: readonly VacationRow[];
+  /** Served by window() (the core checks) and by vacations() (the list). */
+  vacations?: readonly VacationItem[];
 }
 
 /** Stand-in for the missing API (tests, demo mode). */
@@ -54,7 +55,14 @@ export function createFakeOnCallSource(schedules: readonly ScheduleRow[], people
     },
     async reorderMembers(scheduleId: string, kind: LayerKind, members: readonly string[]) {
       await enter('reorder');
-      rows = rows.map((r) => (r.id === scheduleId ? { ...r, layers: r.layers.map((l) => (l.kind === kind ? { ...l, members } : l)) } : r));
+      rows = rows.map((r) => (r.id === scheduleId ? { ...r, layers: r.layers.map((l) => (l.kind === kind ? { ...l, members: [...members] } : l)) } : r));
+      const saved = rows.find((r) => r.id === scheduleId);
+      if (saved === undefined) throw new Error('fake: no such schedule');
+      return saved;
+    },
+    async vacations(_id, from, to) {
+      await enter('vacations');
+      return (options.vacations ?? []).filter((v) => v.startsAt < to && from < v.endsAt);
     },
   };
 }

@@ -1,7 +1,9 @@
 // Rows the fan-out and the senders read, in the scope of one company (dozor_app, app.org_id set). Rows are turned into the shapes of
 // core without trusting them: core validates what it reads and reports, nothing here throws for a bad value.
 import { NOTIFY_EVENTS, type RouteRow, type RuleSeverity, type RuleStep, type UserRule } from '@dozor/core/notify';
-import { type Layer, MAX_ADMINS, type Override, type Restriction, type Schedule } from '@dozor/core/oncall';
+import { MAX_ADMINS, type Schedule } from '@dozor/core/oncall';
+import { isUuid } from '@dozor/database/client';
+import { toCoreSchedule } from '../../escalation/schedules.ts';
 import type { ChannelRow, ContactRow, Person } from './audience.ts';
 import type { Query } from './rows.ts';
 
@@ -139,63 +141,55 @@ export async function loadPeople(query: Query, orgId: string, userIds: readonly 
   return people;
 }
 
-function restrictions(value: unknown): Restriction[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.flatMap((item): Restriction[] =>
-    isRecord(item) && item['type'] === 'critical_only' && typeof item['from'] === 'string' && typeof item['to'] === 'string'
-      ? [{ type: 'critical_only', from: item['from'], to: item['to'] }]
-      : [],
-  );
+/** The user ids among `userIds` that are members of the company now (the statement of the escalation resolver). Not a uuid: no member. */
+export async function membersAmong(query: Query, orgId: string, userIds: readonly string[]): Promise<Set<string>> {
+  const ids = [...new Set(userIds.filter(isUuid))];
+  if (ids.length === 0) return new Set();
+  const rows = await query('SELECT user_id FROM memberships WHERE org_id = $1 AND user_id = ANY ($2::uuid[])', [orgId, ids]);
+  return new Set(rows.map((row) => str(row['user_id'])));
 }
 
-/** Every schedule of the company with its layers and the overrides around `atMs`, as core/oncall Schedule (vacations: none stored). */
-export async function loadSchedules(query: Query, orgId: string, atMs: number): Promise<Record<string, Schedule>> {
-  const at = new Date(atMs);
-  const schedules = await query(
+export interface LoadedSchedules {
+  /** The schedules core can use, by id. A schedule that cannot be read is missing (its targets page the admins, as in the escalation). */
+  readonly schedules: Record<string, Schedule>;
+  /** Codes to be logged (never values): `notifier.schedule_unreadable`, `notifier.schedule_problems` (a part left out). */
+  readonly problems: readonly string[];
+}
+
+/**
+ * Every schedule of the company with its layers and the overrides around `atMs`, as core/oncall reads them: converted by the escalation's
+ * toCoreSchedule, so the notifier, the escalation, the timeline and GET /me/shift share one definition of who is on call. A layer member
+ * who left the company is on vacation over [at - 1 day, at + 1 day]: core skips them and the next member covers (Q-40, T-335).
+ */
+export async function loadSchedules(query: Query, orgId: string, atMs: number): Promise<LoadedSchedules> {
+  const heads = await query(
     `SELECT id, timezone, handoff_dow, handoff_time::text AS handoff_time, anchor_date::text AS anchor_date, same_person_both_layers
        FROM schedules WHERE org_id = $1`,
     [orgId],
   );
-  const layers = await query('SELECT schedule_id, kind, rotation_days, members, offset_days, restrictions FROM schedule_layers WHERE org_id = $1', [orgId]);
+  if (heads.length === 0) return { schedules: {}, problems: [] };
+  const layers = await query(
+    'SELECT schedule_id, kind, rotation_days, members, offset_days, restrictions FROM schedule_layers WHERE org_id = $1 ORDER BY schedule_id, kind, id',
+    [orgId],
+  );
   const overrides = await query(
     `SELECT id, schedule_id, kind, user_id, starts_at, ends_at, created_by, created_at FROM schedule_overrides
       WHERE org_id = $1 AND starts_at <= $2 AND ends_at > $2`,
-    [orgId, at],
+    [orgId, new Date(atMs)],
   );
-  const out: Record<string, Schedule> = {};
-  for (const row of schedules) {
-    const id = str(row['id']);
-    const own = (other: Readonly<Record<string, unknown>>): boolean => other['schedule_id'] === id;
-    out[id] = {
-      id,
-      timezone: str(row['timezone']),
-      handoffDow: Number(row['handoff_dow']),
-      handoffTime: str(row['handoff_time']),
-      anchorDate: str(row['anchor_date']),
-      rules: { samePersonBothLayers: row['same_person_both_layers'] === true ? 'allow' : 'forbid' },
-      layers: layers.filter(own).map((layer): Layer => {
-        const restricted = restrictions(layer['restrictions']);
-        return {
-          kind: layer['kind'] === 'secondary' ? 'secondary' : 'primary',
-          rotationDays: Number(layer['rotation_days']),
-          members: Array.isArray(layer['members']) ? layer['members'].map(str) : [],
-          offsetDays: Number(layer['offset_days']),
-          ...(restricted === undefined ? {} : { restrictions: restricted }),
-        };
-      }),
-      overrides: overrides.filter(own).map((o): Override => ({
-        id: str(o['id']),
-        kind: o['kind'] === 'swap' ? 'swap' : 'manual',
-        createdAt: ms(o['created_at']) ?? Number.NaN,
-        userId: str(o['user_id']),
-        startsAt: ms(o['starts_at']) ?? Number.NaN,
-        endsAt: ms(o['ends_at']) ?? Number.NaN,
-        ...(typeof o['created_by'] === 'string' ? { createdBy: o['created_by'] } : {}),
-      })),
-      vacations: [],
-    };
+  const listed = layers.flatMap((row) => (Array.isArray(row['members']) ? row['members'].filter((m): m is string => typeof m === 'string') : []));
+  const members = await membersAmong(query, orgId, listed);
+  const schedules: Record<string, Schedule> = {};
+  const problems = new Set<string>();
+  for (const head of heads) {
+    const id = str(head['id']);
+    const own = (row: Readonly<Record<string, unknown>>): boolean => row['schedule_id'] === id;
+    const converted = toCoreSchedule({ schedule: head, layers: layers.filter(own), overrides: overrides.filter(own) }, members, atMs);
+    if (converted.problems.length > 0) problems.add('notifier.schedule_problems');
+    if (converted.schedule === null) problems.add('notifier.schedule_unreadable');
+    else schedules[id] = converted.schedule;
   }
-  return out;
+  return { schedules, problems: [...problems] };
 }
 
 /** The template body of an event and channel, or null. */

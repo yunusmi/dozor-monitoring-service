@@ -2,6 +2,8 @@ import { checkSubject, type MailMessage, MailerError } from '@dozor/mailer/maile
 import { describe, expect, it } from 'vitest';
 import type { TakenRow } from '../core/consumer.ts';
 import { fakeQuery, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
+import { type Notice, oncallSwapPayload } from '../core/payload.ts';
+import { digestPayload } from '../digest/payload.ts';
 import { EmailSender, mailOutcome, messageIdOf } from './email.ts';
 
 const ORG = '01890000-0000-7000-8000-000000000001';
@@ -179,5 +181,98 @@ describe('EmailSender', () => {
     const t = setup({ addresses: ['a@example.test'], fail: new MailerError('rejected', { outcome: 'permanent', stage: 'envelope' }) });
     expect(await t.sender.handle(row('a@example.test'), signal)).toEqual({ kind: 'failed', reason: 'mail.rejected' });
     expect(t.statements.some((s) => s.sql.includes('incident_events'))).toBe(false);
+  });
+});
+
+// ---- notices (T-340): swap notices, digests, shift reminders, SLO burn alerts ----
+
+describe('EmailSender notices', () => {
+  const FROM = '01890000-0000-7000-8000-0000000000b2';
+  const SCHEDULE = '01890000-0000-7000-8000-0000000000e1';
+  const STARTS = Date.UTC(2026, 11, 10, 9);
+  const swap = oncallSwapPayload({ event: 'oncall.swap.requested', userId: USER, requestId: SCHEDULE, scheduleId: SCHEDULE, fromUserId: FROM, toUserId: USER, startsAt: STARTS, endsAt: STARTS + 86_400_000 });
+  const digest = digestPayload({ date: '2026-12-09', slotAt: NOW, timezone: 'Europe/Moscow', sections: [], envs: [], moreEnvs: 0, sloWarnings: [], moreSloWarnings: 0, sloSkipped: 0, sloUnavailable: false });
+
+  function noticeSetup(options: { locale?: string; member?: boolean; verified?: boolean; addresses?: readonly string[]; fail?: MailerError } = {}) {
+    const { query, statements } = fakeQuery(
+      () => NOW,
+      (sql) => {
+        if (sql.includes('FROM notification_channels')) return [{ id: CHANNEL, type: 'email', enabled: true, config: { addresses: options.addresses ?? ['ops@example.test'] } }];
+        if (sql.includes('FROM user_contacts'))
+          return [{ id: CONTACT, type: 'email', value: 'person@example.test', verified_at: options.verified === false ? null : new Date(NOW - 1000) }];
+        if (sql.includes('SELECT u.locale, u.timezone')) return options.member === false ? [] : [{ locale: options.locale ?? 'ru', timezone: 'UTC' }];
+        if (sql.includes('SELECT u.id, u.name')) return [{ id: FROM, name: 'Anna' }];
+        if (sql.includes('FROM schedules')) return [{ name: 'Backend' }];
+        return undefined;
+      },
+    );
+    const sent: MailMessage[] = [];
+    const sender = new EmailSender({
+      app: fakeTenant(query),
+      logger: memoryLogger(),
+      messageIdDomain: 'notify.dozor.example',
+      mailer: {
+        send: (message) => {
+          if (options.fail !== undefined) return Promise.reject(options.fail);
+          sent.push(message);
+          return Promise.resolve({ status: 'sent', messageId: message.messageId ?? '', kind: 'notification' });
+        },
+      },
+    });
+    return { sender, sent, statements };
+  }
+
+  const noticeRow = (notice: Notice): TakenRow => ({ orgId: ORG, id: '91', kind: 'notify', attempts: 0, maxAttempts: 5, createdAtMs: NOW, dueAtMs: null, nowMs: NOW, message: { kind: 'notice', payload: notice } });
+  const toPerson = (about: Notice['about']): Notice => ({ v: 1, source: 'notice', parent: '90', key: 'k', channel: 'email', about, target: { type: 'contact', userId: USER, contactId: CONTACT } });
+  const toChannel = (about: Notice['about'], address = 'ops@example.test'): Notice => ({
+    v: 1,
+    source: 'notice',
+    parent: '90',
+    key: 'k',
+    channel: 'email',
+    about,
+    target: { type: 'channel', channelId: CHANNEL, address },
+  });
+
+  it('mails a swap notice to the verified address of the person, plain text in their language, with the Message-ID of the row', async () => {
+    const { sender, sent } = noticeSetup({ locale: 'en' });
+    expect(await sender.handle(noticeRow(toPerson(swap)), new AbortController().signal)).toEqual({ kind: 'sent' });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ to: 'person@example.test', subject: 'Shift swap request from Anna', messageId: '<dozor-91@notify.dozor.example>', kind: 'notification' });
+    expect(sent[0]?.html).toBeUndefined();
+    expect(sent[0]?.text.split('\n')[0]).toBe('Shift swap request from Anna');
+    expect(checkSubject(sent[0]?.subject ?? '')).toBeNull();
+  });
+
+  it('mails the digest to an address of the channel, in Russian', async () => {
+    const { sender, sent } = noticeSetup();
+    expect(await sender.handle(noticeRow(toChannel(digest)), new AbortController().signal)).toEqual({ kind: 'sent' });
+    expect(sent.map((m) => [m.to, m.subject])).toEqual([['ops@example.test', 'Дайджест Dozor за 09.12.2026']]);
+  });
+
+  it('cancels a notice whose recipient is gone: a contact unverified, a member who left, an address no longer on the channel', async () => {
+    for (const [notice, options] of [
+      [toPerson(swap), { verified: false }],
+      [toPerson(swap), { member: false }],
+      [toChannel(digest, 'old@example.test'), {}],
+    ] as const) {
+      const { sender, sent } = noticeSetup(options);
+      expect(await sender.handle(noticeRow(notice), new AbortController().signal)).toEqual({ kind: 'cancelled', reason: 'recipient_gone' });
+      expect(sent).toEqual([]);
+    }
+  });
+
+  it('a mailer error is the outcome of the mailer, and an unknown result writes no note (there is no incident)', async () => {
+    const unknown = noticeSetup({ fail: new MailerError('timeout', { outcome: 'unknown', stage: 'data' }) });
+    expect(await unknown.sender.handle(noticeRow(toPerson(swap)), new AbortController().signal)).toEqual({ kind: 'unknown', reason: 'mail.timeout' });
+    expect(unknown.statements.some((s) => s.sql.includes('incident_events'))).toBe(false);
+    const temporary = noticeSetup({ fail: new MailerError('timeout', { outcome: 'temporary', stage: 'connect' }) });
+    expect(await temporary.sender.handle(noticeRow(toChannel(digest)), new AbortController().signal)).toEqual({ kind: 'retry', reason: 'mail.timeout' });
+  });
+
+  it('a notice of another channel is not an email', async () => {
+    const { sender, sent } = noticeSetup();
+    expect(await sender.handle(noticeRow({ ...toPerson(swap), channel: 'push' }), new AbortController().signal)).toEqual({ kind: 'failed', reason: 'not_an_email' });
+    expect(sent).toEqual([]);
   });
 });

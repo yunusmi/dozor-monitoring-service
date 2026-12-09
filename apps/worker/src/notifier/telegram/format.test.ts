@@ -1,7 +1,7 @@
 import { TELEGRAM_MAX_LENGTH } from '@dozor/core/notify';
 import { describe, expect, it } from 'vitest';
 import type { MessageFacts } from '../core/render.ts';
-import { ACK_LABEL, builtInHtml, keyboardOf, OPEN_LABEL, sendMessageBody, telegramText } from './format.ts';
+import { ACK_LABEL, builtInHtml, keyboardOf, noticeHtml, OPEN_LABEL, sendMessageBody, telegramText } from './format.ts';
 
 const INCIDENT = '01890000-0000-7000-8000-000000000002';
 const FACTS: MessageFacts = {
@@ -84,5 +84,14 @@ describe('sendMessage body', () => {
     });
     expect(sendMessageBody({ chatId: '@dozor_alerts', topicId: null }, 't', null)).not.toHaveProperty('message_thread_id');
     expect(sendMessageBody({ chatId: '@dozor_alerts', topicId: null }, 't', null)).not.toHaveProperty('reply_markup');
+  });
+});
+
+describe('noticeHtml (T-340)', () => {
+  it('the subject in bold, every line escaped, no empty line for an empty body, cut to the Telegram limit', () => {
+    expect(noticeHtml('A <b> & B', 'x < y\nz > w')).toBe('<b>A &lt;b&gt; &amp; B</b>\nx &lt; y\nz &gt; w');
+    expect(noticeHtml('Only', '')).toBe('<b>Only</b>');
+    const long = noticeHtml('S', 'é'.repeat(TELEGRAM_MAX_LENGTH * 2));
+    expect([...long.replace(/<[^>]+>/g, '')].length).toBeLessThanOrEqual(TELEGRAM_MAX_LENGTH);
   });
 });

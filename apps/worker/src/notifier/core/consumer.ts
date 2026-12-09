@@ -5,7 +5,7 @@
 //     Of two consumers with the same message exactly one takes the row: this is what keeps two instances from sending twice.
 //     A taken row past its expiry is written expired and not handled (the relay checked it, but the message may have waited).
 //  3. the handler of the message runs (fan-out, email, webhook) and says what happened; its signal aborts TAKE_MARGIN_MS before
-//     the take lapses. A delivery of a channel this instance has no sender for waits NO_SENDER_WAIT_MS for another instance
+//     the take lapses. A delivery or notice of a channel this instance has no sender for waits NO_SENDER_WAIT_MS for another instance
 //     (written like a claim: no attempt counted, the expiry bounds the wait), so instances with different senders lose nothing.
 //  4. core applyAttempt turns that into the next state, written only while the take still holds (status, attempts, next retry)
 //  5. ack
@@ -18,7 +18,7 @@ import { type Broker, reason } from '../../amqp/broker.ts';
 import type { Logger } from '../../logger.ts';
 import { readStatusMessage, STATUS_KIND, type StatusMessage } from '../status/payload.ts';
 import { MAX_WAIT_MS, NO_SENDER_WAIT_MS, policyOf, SCOPE_TIMEOUT_MS, TAKE_LEASE_MS, TAKE_MARGIN_MS } from './params.ts';
-import { type DeliveryChannel, type Message, readMessage } from './payload.ts';
+import { type DeliveryChannel, type Message, type NoticeChannel, readMessage } from './payload.ts';
 import { databaseNow, lease, type Query, type SystemRunner, writeState } from './rows.ts';
 import { assertNotifierTopology, type Claim, decodeClaim, DELIVER_QUEUE } from './topology.ts';
 
@@ -67,10 +67,13 @@ export interface StatusHandlers {
 }
 
 export interface Handlers {
-  /** incident and round_invalid messages: the fan-out into deliveries. */
+  /** Every message that is not sent on a channel: incident and round_invalid (the fan-out), the person-addressed ones (T-340 planner). */
   readonly fanout: MessageHandler;
-  /** One handler per channel this process can send to; a delivery of another channel waits (no attempt counted) for an instance that can. */
-  readonly channels: Partial<Readonly<Record<DeliveryChannel, MessageHandler>>>;
+  /**
+   * One handler per channel this process can send to, for deliveries and notices (T-340) alike; a delivery or notice of another channel
+   * waits (no attempt counted) for an instance that can.
+   */
+  readonly channels: Partial<Readonly<Record<DeliveryChannel | NoticeChannel, MessageHandler>>>;
   /** status_email rows (T-271). A missing handler is like a missing sender: the row waits (no attempt counted) for an instance that has it. */
   readonly status?: StatusHandlers;
 }
@@ -267,8 +270,10 @@ export class DeliveryConsumer {
     }
     const { row } = taken;
     const { message } = row;
-    const handler = message.kind === 'delivery' ? this.#o.handlers.channels[message.payload.channel] : this.#o.handlers.fanout;
-    return { run: handler === undefined ? null : (signal) => handler.handle(row, signal), channel: message.kind === 'delivery' ? message.payload.channel : null };
+    // a delivery and a notice (T-340) are sent on their channel; everything else is fanned out or planned
+    const channel = message.kind === 'delivery' || message.kind === 'notice' ? message.payload.channel : null;
+    const handler = channel === null ? this.#o.handlers.fanout : this.#o.handlers.channels[channel];
+    return { run: handler === undefined ? null : (signal) => handler.handle(row, signal), channel };
   }
 
   async #run(taken: Taken): Promise<DeliveryOutcome | Deferred> {

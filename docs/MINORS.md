@@ -127,3 +127,28 @@ Each item: task it came from, where, what. Strike through when done.
 - `deploys/testing.ts:29` treats an undefined WHERE value as NULL while Sequelize throws; make the stand-in throw.
 - SQL restore boundary pinned only by a text match (services.test.ts:191) plus ±60 s integration cases.
 - Incidents resolved by an archive still use ctx.now for resolved_at.
+
+## T-351 (web R1) round 1
+- `Rotation.tsx:70-74` parent drafts[kind] is not cleared when the saved order replaces the draft (no visible effect).
+- `fake.ts:13-18` the fake serves vacations from both window() and vacations(); core gets each twice in demo mode.
+- The vacations list under "Отпуска из календаря пропускают смену" is the implementer's reading; the mockup shows only that line.
+- GET /schedules/{id}/overrides still not read; the override list is rebuilt from timeline segments.
+- Test pollution: `notifier/push/push.integration.ts` leaves incidents with escalate_at = now()+5 min and an empty policy snapshot; a later `integration/worker.integration.ts` run on the same slot (5+ min later) sees escalation.invalid (seen in T-287 and T-340). Clear escalate_at in the push test teardown.
+- `notifier/core/params.ts:37` NO_SENDER_WAIT_MS comment still says "A delivery"; it applies to notices too. `oncall/payload.cycle.test.ts` source check matches only single-quoted '../core/payload' (T-340 round 2). The full worker integration run on a fresh slot (t340x) failed the T-210 escalation test with escalation.invalid x3 from earlier files' incidents (push.integration pollution above); alone on fresh t340y it passes 6/6.
+
+## T-351 round 2
+- `OnCallPage.tsx:197` placeholderData can be older than the previous hour (H ok, H+1 failed, H+2 loading uses H) and counts as success; only matters with complete === true (fake/demo). Require !isPlaceholderData for blocking.
+- `fake.ts:47` returns complete: true while giving only the window's overrides, but the Q-40 check looks 120 days ahead (demo only).
+- No test for placeholderData across an hour change or a schedule switch while the ahead read loads; `openPair` 'ok' unused (r1.test.tsx:231).
+- "120 дней" hard-coded in vacationsAheadFailed; the non-blocking warning uses role="alert" and the error style (Rotation.tsx:144).
+
+## T-350 (K4 certificate, S1 summary) round 1
+- `environments-summary.ts:26` open_incidents counts through incidents_env_idx (org_id, env_id) and checks every incident ever for status <> 'resolved'; cost grows with history (GET /environments is used by S1, agents, iOS). A partial index on unresolved incidents needs a migration.
+- `features/services/source.ts:64-71,154,188` still reads a row-level `cert {issuer, expires_at}` that no endpoint serves; K4 now comes from result points.
+- Issuer shown as the stored DN ("CN=R11, O=Let's Encrypt, C=US"), not the mockup's "Let's Encrypt R11".
+- SAN always null: the worker (checks/result.ts) and the agent (results/map.ts) do not store alt_names.
+
+## T-335 (notifier departed members) round 1
+- `notifier/core/load.ts:188-189` schedule problems are collected over all company schedules, so one broken unrelated schedule adds notifier.schedule_problems to every fan-out, with no schedule id; log once per schedule with its id (escalation does).
+- `load.ts:176` notifier overrides query has no MAX_OVERRIDES cap/order (escalation and /me/shift cap); schedules query unbounded (pre-existing).
+- First notifier.integration.ts departed test uses the real clock with a weekly handoff (negligible flake).

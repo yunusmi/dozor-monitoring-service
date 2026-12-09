@@ -107,3 +107,5 @@
 .svc-sections { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; }
 .svc-section-link { color: var(--color-neutral-300); text-decoration: none; }
 .svc-section-link:hover { text-decoration: underline; color: var(--color-text); }
+.svc-edit-link { display: inline-flex; padding: 4px; border-radius: var(--radius-md); color: var(--color-neutral-400); }
+.svc-edit-link:hover { color: var(--color-text); }

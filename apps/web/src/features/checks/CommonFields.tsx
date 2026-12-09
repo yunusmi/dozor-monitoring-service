@@ -41,6 +41,10 @@ export function CommonFields({ values, errors, heartbeat, runFrom, envIds, envs,
   const text = useProblemText();
   const runError = text(errors['runFrom']);
   const envError = text(errors['envIds']);
+  const offered = agents.list.filter((a) => a.envIds.some((id) => envIds.includes(id)));
+  // a saved location the form does not offer (an agent that is gone or not listed) stays visible, so it is never kept or dropped unseen
+  const known = new Set<string>([...CLOUD_REGIONS, ...offered.map((a) => `agent:${a.id}`)]);
+  const unlisted = runFrom.filter((f) => !known.has(f));
   return (
     <section className="chk-section" aria-labelledby="chk-run">
       <h2 id="chk-run" className="chk-kicker">{t('secRun')}</h2>
@@ -81,10 +85,13 @@ export function CommonFields({ values, errors, heartbeat, runFrom, envIds, envs,
             {CLOUD_REGIONS.map((r) => (
               <Checkbox key={r} label={t(REGION_LABEL[r])} checked={runFrom.includes(r)} onChange={(e) => { onRunFrom(toggle(runFrom, r, e.target.checked)); }} />
             ))}
-            {agents.list.filter((a) => a.envIds.some((id) => envIds.includes(id))).map((a) => {
+            {offered.map((a) => {
               const id = `agent:${a.id}`;
               return <Checkbox key={id} label={t(a.online ? 'agentName' : 'agentOffline', { name: a.name })} checked={runFrom.includes(id)} onChange={(e) => { onRunFrom(toggle(runFrom, id, e.target.checked)); }} />;
             })}
+            {unlisted.map((id) => (
+              <Checkbox key={id} label={t('runFromUnlisted', { id: id.startsWith('agent:') ? id.slice('agent:'.length) : id })} checked onChange={(e) => { onRunFrom(toggle(runFrom, id, e.target.checked)); }} />
+            ))}
           </div>
           {agents.status === 'loading' && <p className="chk-quiet" role="status">{t('runFromLoading')}</p>}
           {agents.status === 'error' && <p className="chk-quiet" role="status">{t('runFromAgentsError')}</p>}

@@ -1,9 +1,12 @@
 import { EmptyState } from '@dozor/ui/empty-state';
 import { Tag } from '@dozor/ui/tag';
+import { PencilSimple } from '@phosphor-icons/react/dist/ssr/PencilSimple';
 import { ShieldCheck } from '@phosphor-icons/react/dist/ssr/ShieldCheck';
+import { Link } from '@tanstack/react-router';
 import { useMemo } from 'react';
 import { useFormat } from '../../app/public';
 import { evaluateSsl } from '@dozor/core/checks';
+import { isEditableCheckKind } from './contract';
 import { belongsTo, isNotRunning } from './logic';
 import { messages } from './messages';
 import { TabState } from './states';
@@ -18,7 +21,7 @@ export const sslOf = (checks: readonly CheckRow[], envId: string | null): CheckR
 
 /** K4. Healthy is grey and quiet; only a certificate close to its end carries the accent. */
 /** `now` is injected: the days left are a function of the clock, so a test (or a preview) brings its own. */
-export function SslTab({ source, serviceId, envId, now }: { source: ServicesSource; serviceId: string; envId: string | null; now: Date }) {
+export function SslTab({ source, serviceId, envId, now, mayChange = false }: { source: ServicesSource; serviceId: string; envId: string | null; now: Date; mayChange?: boolean }) {
   const t = messages.useT();
   const format = useFormat();
   const query = useCheckList(source, serviceId, envId, true);
@@ -51,6 +54,11 @@ export function SslTab({ source, serviceId, envId, now }: { source: ServicesSour
             </span>
             {isNotRunning(row) && (
               <span className="svc-list-tags"><Tag variant="outline" title={t('notRunningHint')}>{t('notRunning')}</Tag></span>
+            )}
+            {mayChange && isEditableCheckKind(row.kind) && (
+              <Link to="/services/$serviceId/checks/$checkId/edit" params={{ serviceId, checkId: row.id }} className="svc-edit-link" aria-label={t('editCheck', { name: host })}>
+                <PencilSimple size={16} aria-hidden="true" />
+              </Link>
             )}
             {days !== null && level !== null && (
               <span className="svc-list-tags">

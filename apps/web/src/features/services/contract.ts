@@ -1,5 +1,5 @@
 // The only file of this feature that imports @dozor/contracts (services, checks, common). Everything else imports from here.
-import { Page, SERVICE_TYPES, list, toClient } from '@dozor/contracts/common';
+import { CHECK_KINDS, Page, SERVICE_TYPES, list, toClient } from '@dozor/contracts/common';
 import { Check, TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
 import { BaseUrl, CreateServiceRequest, Service, UpdateServiceRequest } from '@dozor/contracts/services';
 
@@ -17,6 +17,9 @@ export type ProbeAnswer = NonNullable<ReturnType<typeof parseProbe>>;
 
 /** Service types in the order of the wizard of the mockup (S5). */
 export const KNOWN_SERVICE_TYPES: readonly string[] = SERVICE_TYPES;
+
+/** A kind of check the form of features/checks (K1) can edit: a kind of a newer server is shown, never offered for editing. */
+export const isEditableCheckKind = (kind: string): boolean => (CHECK_KINDS as readonly string[]).includes(kind);
 
 export function parseService(raw: unknown) {
   const parsed = CLIENT_SERVICE.safeParse(raw);

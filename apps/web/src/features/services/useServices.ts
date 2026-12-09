@@ -6,7 +6,9 @@ import type { CheckRow, HistoryRecord, ServiceRow, ServicesSource } from './sour
 /** A refusal (4xx) is final; only a flaky network or a 5xx is worth one more try. An abort is not a failure. */
 export const retryOnce = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
 
-export const isForbidden = (error: unknown): boolean => isApiError(error) && (error.status === 403 || error.code === 'forbidden');
+/** No right: the codes the API refuses with for a role or a scope (env_scope_denied: an environment outside the member's scope), or any 403. */
+export const FORBIDDEN_CODES: readonly string[] = ['forbidden', 'env_scope_denied', 'insufficient_scope'];
+export const isForbidden = (error: unknown): boolean => isApiError(error) && (error.status === 403 || FORBIDDEN_CODES.includes(error.code));
 
 /** The scope of services: `['dozor', org, env | 'all', 'services', ...]`. A list of one environment carries its id, so a switch of the environment refetches. */
 export function useServicesScope(envId: string | null) {
@@ -84,7 +86,6 @@ export type ServerProblem =
   | { kind: 'other' };
 
 const UNKNOWN_CODES: readonly string[] = ['idempotency_conflict', 'idempotency_in_progress'];
-const FORBIDDEN_CODES: readonly string[] = ['forbidden', 'env_scope_denied', 'insufficient_scope'];
 
 /** What a failed write means for the form. The code decides, never the message text. */
 export function readServerProblem(error: unknown): ServerProblem {

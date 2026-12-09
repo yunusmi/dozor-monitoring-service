@@ -192,3 +192,4 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-254 round 1
 - `orgs/accept.controller.ts` lock order users -> credentials -> reset/email-code rows vs reset (reset row -> credentials -> users) and verify-email (code -> users): a simultaneous takeover and reset by the mailbox owner can end in 40P01 -> 409 try again (benign; note in the header comment).
 - No mail to the mailbox after a takeover (reset sends password_changed); a forwarded invite letter silently replaces an unconfirmed sign-up (recoverable by reset). Product call.
+- T-213 r1: the refusal from DELETE /domains and restore carries field body.interval_s and names no blocking check (additive follow-up: blocking check id in details); no integration test for limit_reached on PUT envs or for copy not re-judging an already-unconfirmed host; the shared createSslChecks refactor (MAX_CHECKS_PER_SERVICE out of checks.controller.ts) not done.

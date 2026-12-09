@@ -153,3 +153,9 @@ Each item: task it came from, where, what. Strike through when done.
 - `load.ts:176` notifier overrides query has no MAX_OVERRIDES cap/order (escalation and /me/shift cap); schedules query unbounded (pre-existing).
 - First notifier.integration.ts departed test uses the real clock with a weekly handoff (negligible flake).
 - `checks.integration.ts:639` asserts `p.cert?.issuer ?? null`, which also passes when the cert key is missing; assert toBeNull. `CertInfo.tsx:177` comment says "newer result" but the deciding result can be older. A blank SAN entry discards the whole reading (fail-closed by design). (T-350 round 2)
+
+## T-279 (engine opening vs archive) round 1
+- `incidents/store.ts:719-720` comment says a change of the services of the environment takes the company row; service delete does not (safe through the checks cascade). The unbind integration test models a writer that does not exist today.
+- `integration/incidents.integration.ts` openWhileHeld: `written` is awaited after held.done, so a write rejection during polling may surface as an unhandled rejection first.
+- `insertIncident` (agent offline sweep) does not re-check the place under the lock (same race kind).
+- `apps/worker/src/escalation/README.md:52` and `incidents/notifications.ts` Notified.stamp comment still say the engine writers are unstamped until T-279.

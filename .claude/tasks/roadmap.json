@@ -9843,14 +9843,16 @@
         "apps/worker/src/integration/incidents.integration.ts",
         "apps/worker/src/incidents/pure.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "an opening that waited for an archive's company lock opens nothing in the archived environment",
         "integration test with a side transaction",
         "from T-212 (contract after the T-212 review): engine.ts about() passes stamp {planBase: incident.planBase} to notificationsOf (lines ~359 and ~442), which stamps the plan base only; pass at: true only if the engine event time is proven to be on the database clock (as the agent sweep does with statement_timestamp()); pure.test.ts expectations updated; decide whether recoveryOf is stamped"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "after main merge: check-diff 4 files in owns, worker typecheck/lint, worker unit 86 files/1059, api typecheck, worker integration incidents+writer statements+heartbeat incidents+alert rules+escalation+notifier 63/63 on fresh slot t279x"
+      ],
+      "review": "round 1 APPROVED (opus reviewer, 9593f69b)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

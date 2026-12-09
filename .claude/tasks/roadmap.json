@@ -7715,7 +7715,7 @@
       "owns": [
         "apps/api/src/app/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a body-less route reads at most a few bytes",
         "heartbeat ping with curl -d succeeds or answers a documented error",
@@ -7725,8 +7725,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:55:19.027Z"
     },
     {
       "id": "T-212",
@@ -8246,13 +8246,15 @@
         "apps/api/src/modules/services/copy.ts",
         "apps/api/src/modules/services/services.integration.ts"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "api typecheck green on main",
         "environment copy keeps not_after of copied CA certificate values (integration test)",
         "no other caller left with the old signature"
       ],
-      "evidence": [],
+      "evidence": [
+        "done inside T-200: services/copy.ts:126-131 reads notAfter and passes it to writeValue (checked 2026-12-10)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -9686,7 +9688,7 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no pooled connection held during the DNS look-up",
         "one shared per-company/per-process cap",
@@ -9696,8 +9698,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:55:19.247Z"
     },
     {
       "id": "T-273",
@@ -9738,7 +9740,7 @@
       "owns": [
         "apps/api/src/modules/public/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "day boundaries follow the page time zone",
         "subscriber cap with a refusal",
@@ -9748,8 +9750,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:55:19.465Z"
     },
     {
       "id": "T-275",

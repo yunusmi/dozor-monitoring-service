@@ -2484,7 +2484,7 @@
       "owns": [
         "apps/worker/src/jobs/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "orphans closed after 7 days",
         "digest at configured time and timezone",
@@ -9562,7 +9562,7 @@
         "apps/worker/src/config.ts",
         "apps/worker/src/config.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "confirmed subscribers get updates",
         "unconfirmed never",
@@ -10825,14 +10825,16 @@
         "apps/api/src/modules/oncall/**",
         "packages/contracts/src/oncall/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "each gap closed or recorded as an owner question",
         "web T-064/T-066 screens work against the real API (qa-live later)",
         "owns widened 2026-12-05: GET /me/shift lives in the oncall module (apps/api/src/modules/me is T-314s); telegram test sends follow Q-114 (record, do not decide)",
         "split by the orchestrator 2026-12-05: this run delivers GET /me/shift, personal rules for env-limited members (interim action org.leave, T-332), the shared-bot test refused under Q-114, and the /integrations contract only (server after Q-122); test sends are T-333, built-in templates T-334, the only_on_shift mismatch T-335"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT with minors (docs/MINORS.md); contracts 307, api unit 979, api oncall+alerting integration 44 green; lint 0; web tsc ok; check-diff ok; api tsc red only at services/copy.ts(131) from main (T-200)"
+      ],
       "review": "2026-12-06 review stalled and stopped by the owner pause - rerun",
       "blockers": [
         "waits for T-315 (apps/api/src/modules/alerting/**) and T-201 (endpoint-table.ts); claimed by mistake before they finish"
@@ -11568,6 +11570,64 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T11:02:54.013Z"
+    },
+    {
+      "id": "T-337",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web checks per the handoff (coverage map, package 4): G1 'All checks' list across services with filters and status, editing a saved check from S4/K1 on the existing checks CRUD API",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-201"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/services/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "G1 list per the mockup (columns, filters, status, empty state) from the real API with a fake source too",
+        "a saved check opens in the K1 form prefilled and saves with the update endpoint, conflict and validation errors shown",
+        "ru/en messages",
+        "tests for list, edit, errors",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-09T11:13:08.547Z"
+    },
+    {
+      "id": "T-338",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web A2 incident per the handoff (coverage map, package 4): dependency chain with the root cause, last-error block of the failing check, member names instead of ids",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-057"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "A2 shows the dependency chain with the root cause marked per the mockup from existing API data (incident, services graph, check results), the last error (status, message, time) of the failing check, and people by name from the members list",
+        "missing data degrades to a clear placeholder, never a crash",
+        "ru/en",
+        "tests",
+        "web lint, typecheck, test green",
+        "any API field that does not exist is reported, not invented"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-09T11:13:21.627Z"
     }
   ]
 }

@@ -183,7 +183,7 @@
 | T-268 | Incident status-page update POST /incidents/{id}/status-page (found during T-090): writes status_updates and an incident event so the T-057 button works and public incidents get updates | backend | T-090, T-233, T-271 | ⬜ TODO |  |  |
 | T-269 | Status pages and public API contracts (found during T-090): move the six local TODO-contracts (StatusPage.domain_challenge, preview, ComponentInput.id, confirm/unsubscribe, application/rss+xml, opaqu… | backend | T-090 | ⬜ TODO |  |  |
 | T-270 | Durable status subscriber link tokens (found during T-090): token-hash columns on subscribers (migration) or a crypto keyring label for the link MAC, replacing STATUS_LINK_KEYS whose rotation breaks … | backend | T-090 | ⬜ TODO |  |  |
-| T-271 | Status page subscriber delivery (found during T-090): the worker notifier delivers status updates and maintenance mails (24 h ahead) to confirmed subscribers via the status_email outbox kind; manage-… | backend | T-090, T-245 | 🟡 IN_PROGRESS |  |  |
+| T-271 | Status page subscriber delivery (found during T-090): the worker notifier delivers status updates and maintenance mails (24 h ahead) to confirmed subscribers via the status_email outbox kind; manage-… | backend | T-090, T-245 | 🔍 IN_REVIEW |  |  |
 | T-272 | Status verify-domain probe outside the request transaction (found during T-090): use the T-202 probe steps and share one probe gate with the domains module | backend | T-090, T-202 | ⬜ TODO |  |  |
 | T-273 | Web status editor reads domain_challenge from the page answer (found during T-090) | frontend | T-090, T-269 | ⬜ TODO |  |  |
 | T-274 | Status feed: days in the page time zone from check_results_1h and a cap on subscribers per page (found during T-090) | backend | T-090 | ⬜ TODO |  |  |
@@ -223,7 +223,7 @@
 | T-308 | Invite page minors (found during the T-204 review): an old ?token= invite link shows an 'expired, ask for a new invitation' text like the reset page legacyQuery (new ru/en keys); remove the unused re… | frontend | T-204 | ⬜ TODO |  |  |
 | T-309 | Status domain cache eviction (found during the T-294 review): the status controller's afterCommit calls DomainCache.evict for the old and new custom_domain when a page's domain is changed, verified o… | backend | T-294 | ⬜ TODO |  |  |
 | T-310 | Alert rules and digest storage (found during T-061): migration alert_rules, alert_rule_overrides (FK environments, cascade) and digest_settings with RLS and grants (snippet in apps/api/src/modules/al… | backend | T-061, T-256, T-177 | ⬜ TODO |  |  |
-| T-311 | Alerting screens against the real API (found during T-061): contracts and endpoints the web screens use but the API lacks - GET/PUT /integrations (G4), GET /me/shift (T-066); personal notification ru… | backend | T-061, T-315, T-201 | 🔍 IN_REVIEW |  | waits for T-315 (apps/api/src/modules/alerting/**) and T-201 (endpoint-table.ts); claimed by mistake before they finish |
+| T-311 | Alerting screens against the real API (found during T-061): contracts and endpoints the web screens use but the API lacks - GET/PUT /integrations (G4), GET /me/shift (T-066); personal notification ru… | backend | T-061, T-315, T-201 | ⚙️ CONFIGURED | review ACCEPT with minors (docs/MINORS.md); contracts 307, api unit 979, api oncall+alerting integration 44 green; lint 0; web tsc ok; check-diff ok; api tsc red only at services/copy.ts(131) from ma… | waits for T-315 (apps/api/src/modules/alerting/**) and T-201 (endpoint-table.ts); claimed by mistake before they finish |
 | T-312 | Push carries the escalation level (found during T-112): the APNs dozor block and the FCM data gain escalation_level (string in FCM), additive in contracts push; the mobile apps send it as expect_leve… | backend | T-304 | ⬜ TODO |  |  |
 | T-313 | Live Activity with the app closed (found during T-103): APNs liveactivity pushes (push-to-start on iOS 17.2+ via pushToStartTokenUpdates, update and end) from the worker push sender; the app register… | backend | T-103, T-304 | ⬜ TODO |  |  |
 | T-314 | Push token ownership: a token registered by a new user leaves the previous owner (found during T-103 review); DELETE /me/devices/{id} if Q-116(4) says unregister on sign-out | backend | T-305 | 🟡 IN_PROGRESS |  |  |
@@ -249,6 +249,8 @@
 | T-334 | Built-in notification templates shared by worker and API (split from T-311): default templates per event, channel and locale in packages/core/notify; the worker renders its built-in text from them; G… | backend | T-311 | ⬜ TODO |  |  |
 | T-335 | Alerting only_on_shift and /me/shift agree on members who left (found during T-311): the notifier's onShiftNow does not treat a departed member as on vacation like the timeline, escalation and /me/sh… | backend | T-311 | ⬜ TODO |  |  |
 | T-336 | Web route clash: /maintenance is registered by features/maintenance (X4) and features/states (public maintenance page), so the registry rejects the states feature and /offline and /server-error disap… | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-337 | Web checks per the handoff (coverage map, package 4): G1 'All checks' list across services with filters and status, editing a saved check from S4/K1 on the existing checks CRUD API | frontend | T-201 | 🟡 IN_PROGRESS |  |  |
+| T-338 | Web A2 incident per the handoff (coverage map, package 4): dependency chain with the root cause, last-error block of the failing check, member names instead of ids | frontend | T-057 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 
@@ -301,7 +303,7 @@
 | T-055 | API incidents | backend | T-025, T-012, T-051, T-147, T-144 | ⚙️ CONFIGURED | merged main d2f6adc: api 678/678, lint 0, tsc only the known copy.ts error (T-200); incidents integration 15/15 on dozor_t055; check-diff OK 10 files; rest of the module in T-232..T-235, T-237, T-239… |  |
 | T-056 | WebSocket gateway | backend | T-151 | ⚙️ CONFIGURED | security round 2 ACCEPT (a208ea289d2633cc1); adapted to T-151 in 554ee91; merged 24a37b3; api 236/236, tc/lint clean after main merge; check-diff OK 14 files |  |
 | T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged; on main 28 web files, 628 tests, tsc clean, production build ok |  |
-| T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | 🔍 IN_REVIEW |  |  |
+| T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | ⚙️ CONFIGURED |  |  |
 
 ## Phase 4 — On-call and settings
 

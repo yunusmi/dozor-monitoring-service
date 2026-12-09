@@ -9805,7 +9805,7 @@
       "owns": [
         "apps/worker/src/domains/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a verified domain whose proof disappeared for a grace period is released",
         "the new owner can verify",

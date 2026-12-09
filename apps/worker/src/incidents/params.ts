@@ -1,16 +1,31 @@
 // The parameters of the incident engine. Most of them are open product questions (core/incidents has no defaults on purpose): the
 // values below are INTERIM, one place for all of them, until the owner answers. They follow the letter of BUSINESS_LOGIC where it
 // speaks and the baseline the core tests are written against where it does not. Changing one is a product decision, not a refactor.
+//
+// The company's alert rules (T-339, alert-rules.ts) set flap_n / flap_m / min_locations and the cooldowns per environment; the values of
+// `repeat.cooldownMs` below are then only the fallback of the interim rules (alert-rules.ts INTERIM_ALERT_RULES has the same 15 / 5 min).
+// Everything else here stays a parameter of the engine: the rules never change an open question.
 import type { FlapWindow, LiftParams, QuorumParams, RepeatParams, RoundParams, SuppressWhen } from '@dozor/core/incidents';
+import type { CheckColumnsVsRules } from './alert-rules.ts';
+
+export interface RulesParams {
+  /** OPEN (T-339): the check's own flap_n / flap_m / min_locations against the company rules, see alert-rules.ts. */
+  readonly checkColumns: CheckColumnsVsRules;
+  /** A cooldown of 0 minutes (the contract allows it) as core takes it: a positive number of ms, see alert-rules.ts cooldownsMs. */
+  readonly zeroCooldownMs: number;
+}
 
 export interface EngineParams {
   /** Q-16, Q-27, Q-29, Q-31, Q-41 and the closing parameters of core/incidents. */
   readonly round: RoundParams;
-  /** The quorum without min_locations, which is a column of the check. */
+  /** The quorum without min_locations, which comes from the check and the alert rules. */
   readonly quorum: Omit<QuorumParams, 'minLocations'>;
-  /** Q-04. flap_n and flap_m are columns of the check. */
+  /** Q-04. flap_n and flap_m come from the check and the alert rules. */
   readonly flapWindow: FlapWindow;
+  /** cooldownMs is replaced per environment by the alert rules (alert-rules.ts cooldownsMs). */
   readonly repeat: RepeatParams;
+  /** How the alert rules are applied. */
+  readonly rules: RulesParams;
   readonly lift: LiftParams;
   /** How the root service of a check incident is matched against windows (one service: both readings agree). */
   readonly suppressWhen: SuppressWhen;
@@ -61,6 +76,13 @@ export const INTERIM_ENGINE_PARAMS: EngineParams = Object.freeze({
     muteExistingDuringWindow: true,
     repeatsForDeletedCheck: 'keep' as const,
     repeatsWhileNoData: 'keep' as const,
+  }),
+  rules: Object.freeze({
+    // OPEN (T-339 report): a column the check changed from its DATA_MODEL default wins, otherwise the company rules. Keeps what every
+    // check did before the rules (all columns at their defaults equal the interim rules) and a one-location check's min_locations 1.
+    checkColumns: 'check_when_changed' as const,
+    // "No cooldown" (0 min): a repeat may go with every failing round.
+    zeroCooldownMs: 1,
   }),
   // Q-29 open.
   lift: Object.freeze({ onWindowEnd: 'lift_and_notify' as const }),

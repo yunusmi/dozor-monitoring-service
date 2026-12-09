@@ -19,6 +19,7 @@ import { EngineConflict } from './conflict.ts';
 import type { RoundInvalid } from '../notifier/core/payload.ts';
 import type { NotifyPayload } from './notifications.ts';
 import type { BindingRow, OpeningPolicy, PolicyRows } from './policy.ts';
+import type { KnownStamps, RulesRead, StoredRulesDoc } from './rules-cache.ts';
 import { changeStatement, eventsStatement, INCIDENT_COLUMNS, ms, toIncident, toRound } from './rows.ts';
 
 export type Query = (sql: string, values?: readonly unknown[]) => Promise<Row[]>;
@@ -469,6 +470,25 @@ export class IncidentStore {
     );
     const row = rows[0] ?? {};
     return { lastRoundAt: ms(row['last_round_at']), closedRoundAt: ms(row['closed_round_at']) };
+  }
+
+  /**
+   * The alert rules of the company and of the environment (T-310 tables, SELECT of dozor_app) with their row versions (`xmin`, a new
+   * one for every committed INSERT or UPDATE, so for every change of the rules): a document is sent only when its version is not the
+   * `known` one (rules-cache.ts). One round trip, two primary key lookups.
+   */
+  async alertRules(envId: string, known: KnownStamps | null): Promise<RulesRead> {
+    const rows = await this.#query(
+      `SELECT d.xmin::text AS d_stamp, CASE WHEN d.xmin::text IS DISTINCT FROM $3::text THEN d.defaults END AS d_doc,
+              o.xmin::text AS o_stamp, CASE WHEN o.xmin::text IS DISTINCT FROM $4::text THEN o.rules END AS o_doc
+         FROM (SELECT 1 AS one) AS one
+         LEFT JOIN alert_rules d ON d.org_id = $1
+         LEFT JOIN alert_rule_overrides o ON o.org_id = $1 AND o.env_id = $2`,
+      [this.#orgId, envId, known?.defaults ?? null, known?.override ?? null],
+    );
+    const row = rows[0] ?? {};
+    const doc = (stamp: unknown, value: unknown): StoredRulesDoc => ({ stamp: typeof stamp === 'string' ? stamp : null, doc: value ?? undefined });
+    return { defaults: doc(row['d_stamp'], row['d_doc']), override: doc(row['o_stamp'], row['o_doc']) };
   }
 
   /** Creates the round once; a round that exists already keeps what it froze. */

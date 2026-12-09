@@ -34,6 +34,8 @@ import { roundInvalidPayload } from '../notifier/core/payload.ts';
 import { notificationsOf, recoveryOf } from './notifications.ts';
 import { ADMINS_POLICY_ID, chooseBinding, gapAfterStepZero, NO_GAP, type OpeningPolicy, openingPolicy } from './policy.ts';
 import { type EngineParams, INTERIM_ENGINE_PARAMS } from './params.ts';
+import { type AlertRules, type CheckColumns, cooldownsMs, effectiveColumns } from './alert-rules.ts';
+import { RulesCache, type RulesCacheOptions } from './rules-cache.ts';
 import { agentOf, expectedLocations, heartbeatRound, roundDeadline, trimHistory } from './rounds.ts';
 import {
   type CheckRow,
@@ -54,6 +56,8 @@ export interface EngineOptions {
   readonly historyLimit?: number;
   /** Undecided rounds of one check and environment decided in one transaction at most. */
   readonly settleLimit?: number;
+  /** The cache of the alert rules (rules-cache.ts): TTL and size. */
+  readonly rulesCache?: RulesCacheOptions;
 }
 
 /** What one call did (for logs and tests). */
@@ -79,6 +83,7 @@ export class IncidentEngine {
   readonly #misconfigured = new Set<string>();
   /** Heartbeat checks already reported as having no valid grace (once per check and process). */
   readonly #graceless = new Set<string>();
+  readonly #rules: RulesCache;
 
   constructor(options: EngineOptions = {}) {
     this.#params = options.params ?? INTERIM_ENGINE_PARAMS;
@@ -86,6 +91,7 @@ export class IncidentEngine {
     this.#newId = options.newId ?? (() => uuidv7());
     this.#historyLimit = Math.min(options.historyLimit ?? 200, MAX_ROUNDS);
     this.#settleLimit = options.settleLimit ?? 20;
+    this.#rules = new RulesCache(options.rulesCache);
   }
 
   /**
@@ -200,15 +206,17 @@ export class IncidentEngine {
     return check === null ? emptyReport() : this.#settle(store, check, envId, now);
   }
 
-  async #settle(store: IncidentStore, check: CheckRow, envId: string, now: number, cursor?: Cursor): Promise<EngineReport> {
+  async #settle(store: IncidentStore, stored: CheckRow, envId: string, now: number, cursor?: Cursor): Promise<EngineReport> {
     const report = emptyReport();
+    // The alert rules of the environment, read in this transaction (a change committed before it applies to every round settled here).
+    const { check, params } = await this.#withRules(store, stored, envId);
     // The undecided rounds and the history of the first one in one statement; a later round reads its own (the first changed them).
     const load = await store.settleLoad(check.id, envId, this.#settleLimit, this.#historyLimitOf(check));
     let first = true;
     for (const round of load.undecided) {
       const preload = first ? { history: load.history, ...(cursor === undefined ? {} : { cursor }) } : {};
       first = false;
-      const status = await this.#decideOne(store, check, envId, round, now, report, preload);
+      const status = await this.#decideOne(store, check, params, envId, round, now, report, preload);
       if (status === 'pending') break;
     }
     return report;
@@ -219,16 +227,34 @@ export class IncidentEngine {
     return Math.min(this.#historyLimit, Math.max(check.flapN, check.flapM) * 3);
   }
 
+  /**
+   * The check and the parameters with the alert rules of the environment applied (alert-rules.ts): flap_n, flap_m and min_locations
+   * (params.rules.checkColumns), the cooldowns of the repeats. An unusable stored document gives the interim rules and is logged by its
+   * part and top-level field only (never its content).
+   */
+  async #withRules(store: IncidentStore, check: CheckRow, envId: string): Promise<{ check: CheckRow; params: EngineParams }> {
+    const { rules, problem } = await this.#rules.lookup(store.orgId, envId, (known) => store.alertRules(envId, known));
+    if (problem !== null) {
+      this.#logger.error('incident.alert_rules_unusable', new Error('stored alert rules are not usable, the interim rules apply'), {
+        orgId: store.orgId,
+        envId,
+        part: problem.part,
+        field: problem.field,
+      });
+    }
+    return applyAlertRules(check, this.#params, rules);
+  }
+
   async #decideOne(
     store: IncidentStore,
     check: CheckRow,
+    p: EngineParams,
     envId: string,
     target: { readonly at: number; readonly deadlineAt: number },
     now: number,
     report: EngineReport,
     preload: { readonly cursor?: Cursor; readonly history?: Round[] },
   ): Promise<RoundDecision['status']> {
-    const p = this.#params;
     const quorum = { ...p.quorum, minLocations: check.minLocations };
     const where = { orgId: store.orgId, checkId: check.id, envId };
     const cursor = preload.cursor ?? (await store.cursor(check.id, envId));
@@ -387,7 +413,7 @@ export class IncidentEngine {
         break;
       }
     }
-    if (decision.judged.verdict === 'fail') await this.#afterFailure(store, check, envId, now, windows, report, fed);
+    if (decision.judged.verdict === 'fail') await this.#afterFailure(store, check, p, envId, now, windows, report, fed);
     return 'decided';
   }
 
@@ -395,13 +421,13 @@ export class IncidentEngine {
   async #afterFailure(
     store: IncidentStore,
     check: CheckRow,
+    p: EngineParams,
     envId: string,
     now: number,
     windows: readonly MaintenanceWindow[],
     report: EngineReport,
     fed: readonly Incident[] | null,
   ): Promise<void> {
-    const p = this.#params;
     const mute = (i: Incident): MuteScope => ({
       windows,
       serviceIds: i.rootServiceId === null ? [] : [i.rootServiceId],
@@ -478,6 +504,17 @@ export class IncidentEngine {
     const copy = await store.policyCopy(incident.id);
     return copy === null ? { kind: 'unknown' as const } : gapAfterStepZero(copy.snapshot, incident.planBase, copy.policyId);
   }
+}
+
+/**
+ * The check and the engine parameters with the alert rules of an environment: the flapping pair and the quorum (params.rules.checkColumns)
+ * and the cooldowns of the repeats. Nothing else changes: the open questions (Q-16, Q-27, Q-29, Q-31, Q-41, ...) stay the engine's.
+ */
+export function applyAlertRules<C extends CheckColumns>(check: C, params: EngineParams, rules: AlertRules): { check: C; params: EngineParams } {
+  return {
+    check: { ...check, ...effectiveColumns(check, rules, params.rules.checkColumns) },
+    params: { ...params, repeat: { ...params.repeat, cooldownMs: cooldownsMs(rules, params.rules.zeroCooldownMs) } },
+  };
 }
 
 /** core round.ts inFuture: an instant on the round clock further in the future than clocks can disagree is broken. Mirrored exactly

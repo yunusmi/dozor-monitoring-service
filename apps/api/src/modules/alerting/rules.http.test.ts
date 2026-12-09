@@ -136,6 +136,29 @@ describe('alert rules: per-environment overrides', () => {
     expect((await put(ENGINEER, { defaults: defaults(), overrides: [{ env_id: ENV1, rules: {} }, { env_id: ENV1, rules: {} }] })).status).toBe(400);
   });
 
+  it('an env_id in upper case is the same environment: stored and answered in lower case; a repeat differing by case is refused', async () => {
+    const upper = await put(ENGINEER, { defaults: defaults(), overrides: [{ env_id: ENV1.toUpperCase(), rules: { flap_m: 5 } }] });
+    expect(upper.status).toBe(200);
+    expect(upper.body['overrides']).toEqual([{ env_id: ENV1, rules: { flap_m: 5 } }]);
+    expect([...scene.overrides.keys()]).toEqual([ENV1]);
+    // sent back in upper case unchanged: nothing changes, nothing is written
+    const writes = scene.writes;
+    expect((await put(ENGINEER, { defaults: defaults(), overrides: [{ env_id: ENV1.toUpperCase(), rules: { flap_m: 5 } }] })).status).toBe(200);
+    expect(scene.writes).toBe(writes);
+    const twice = await put(ENGINEER, { defaults: defaults(), overrides: [{ env_id: ENV1, rules: {} }, { env_id: ENV1.toUpperCase(), rules: {} }] });
+    expect(twice.status).toBe(400);
+    expect(fieldOf(twice)).toBe('body.overrides.1.env_id');
+  });
+
+  it('a limited member names their own environment in upper case: it is theirs (the scope compares lower case ids)', async () => {
+    scene.defaults = defaults();
+    const own = await put(LIMITED, { defaults: defaults(), overrides: [{ env_id: ENV1.toUpperCase(), rules: { flap_m: 6 } }] });
+    expect(own.status).toBe(200);
+    expect([...scene.overrides.keys()]).toEqual([ENV1]);
+    const other = await put(LIMITED, { defaults: defaults(), overrides: [{ env_id: ENV1, rules: { flap_m: 6 } }, { env_id: ENV2.toUpperCase(), rules: { flap_m: 6 } }] });
+    expect(errorCode(other)).toBe('env_scope_denied');
+  });
+
   it('an unchanged override of an archived environment is sent back as read and passes', async () => {
     scene.defaults = defaults();
     scene.overrides.set(ARCHIVED, { flap_m: 5 });

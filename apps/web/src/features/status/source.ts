@@ -6,7 +6,8 @@ import type { useApi } from '../../app/public';
  * P1 = `packages/contracts/src/status-pages` (GET/POST /status-pages, PATCH /status-pages/{id}, POST /status-pages/{id}/verify-domain);
  * paths are relative to the api base. ASSUMPTIONS, one place to change:
  *  - `options` is a free JSON object in the contract. This screen reads and writes four switches in it (`auto_status`, `critical_template`,
- *    `subscriptions`, `show_response_time`); any other key a newer server keeps there is carried through unchanged.
+ *    `subscriptions`, `show_response_time`) and the text `critical_message`; any other key a newer server keeps there is carried through
+ *    unchanged. `critical_template` + `critical_message` are read by the server (contracts StatusPageServerOptions, T-268): off when missing.
  *  - The CNAME target is not in the contract; it is the constant CNAME_TARGET (mockup P1: pages.dozor.dev).
  *  - Domain states: none (no domain), verified (`domain_verified_at` set), pending (set, not verified yet), failed (the last
  *    verify-domain answered `verified: false`; known to this screen only, the server stores no "failed" state).
@@ -29,19 +30,39 @@ export interface OptionToggles {
   readonly subscriptions: boolean;
   readonly showResponseTime: boolean;
 }
-export const DEFAULT_TOGGLES: OptionToggles = { autoStatus: true, criticalTemplate: true, subscriptions: true, showResponseTime: false };
+/** criticalTemplate is off when missing: the server publishes nothing for a page without `critical_template: true` (BUSINESS_LOGIC 7, T-268). */
+export const DEFAULT_TOGGLES: OptionToggles = { autoStatus: true, criticalTemplate: false, subscriptions: true, showResponseTime: false };
 const TOGGLE_KEYS = { autoStatus: 'auto_status', criticalTemplate: 'critical_template', subscriptions: 'subscriptions', showResponseTime: 'show_response_time' } as const;
 
+/**
+ * The switches as stored. `criticalTemplate` reads on only with a non-blank `critical_message`: a page saved before T-268 kept
+ * `critical_template: true` without a text (the server publishes nothing for it), so it is shown off; saving another field then does not
+ * stop on a missing template, and the next save writes it off, so a text added later never turns it on silently.
+ */
 export function readToggles(options: Readonly<Record<string, unknown>>): OptionToggles {
   const pick = (k: keyof OptionToggles): boolean => {
     const v = options[TOGGLE_KEYS[k]];
     return typeof v === 'boolean' ? v : DEFAULT_TOGGLES[k];
   };
-  return { autoStatus: pick('autoStatus'), criticalTemplate: pick('criticalTemplate'), subscriptions: pick('subscriptions'), showResponseTime: pick('showResponseTime') };
+  const text = options['critical_message'];
+  const hasText = typeof text === 'string' && text.trim() !== '';
+  return { autoStatus: pick('autoStatus'), criticalTemplate: pick('criticalTemplate') && hasText, subscriptions: pick('subscriptions'), showResponseTime: pick('showResponseTime') };
 }
 export function writeToggles(options: Readonly<Record<string, unknown>>, toggles: OptionToggles): Record<string, unknown> {
   const out: Record<string, unknown> = { ...options };
   for (const k of Object.keys(TOGGLE_KEYS) as (keyof OptionToggles)[]) out[TOGGLE_KEYS[k]] = toggles[k];
+  return out;
+}
+
+/** The text of the automatic update of a Critical incident (`critical_message`); '' when missing. */
+export function readTemplate(options: Readonly<Record<string, unknown>>): string {
+  const v = options['critical_message'];
+  return typeof v === 'string' ? v : '';
+}
+/** The options with the switches and the template written; the template key is written only when it changed (unknown keys survive). */
+export function writeOptions(options: Readonly<Record<string, unknown>>, toggles: OptionToggles, template: string): Record<string, unknown> {
+  const out = writeToggles(options, toggles);
+  if (template !== readTemplate(options)) out['critical_message'] = template;
   return out;
 }
 

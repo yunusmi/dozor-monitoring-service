@@ -34,6 +34,8 @@ import { roundInvalidPayload } from '../notifier/core/payload.ts';
 import { notificationsOf, recoveryOf } from './notifications.ts';
 import { ADMINS_POLICY_ID, chooseBinding, gapAfterStepZero, NO_GAP, type OpeningPolicy, openingPolicy } from './policy.ts';
 import { type EngineParams, INTERIM_ENGINE_PARAMS } from './params.ts';
+import { type AlertRules, type CheckColumns, clampQuorum, cooldownsMs, effectiveColumns, RULE_BOUNDS } from './alert-rules.ts';
+import { RulesCache, type RulesCacheOptions, type RulesLookup } from './rules-cache.ts';
 import { agentOf, expectedLocations, heartbeatRound, roundDeadline, trimHistory } from './rounds.ts';
 import {
   type CheckRow,
@@ -54,6 +56,8 @@ export interface EngineOptions {
   readonly historyLimit?: number;
   /** Undecided rounds of one check and environment decided in one transaction at most. */
   readonly settleLimit?: number;
+  /** The cache of the alert rules (rules-cache.ts): TTL and size. */
+  readonly rulesCache?: RulesCacheOptions;
 }
 
 /** What one call did (for logs and tests). */
@@ -65,6 +69,9 @@ export interface EngineReport {
   messages: number;
 }
 
+/** Checks remembered for the once-per-version warnings, at most (the oldest forgotten first: it may warn once more). */
+const WARNED_MAX = 10_000;
+
 const emptyReport = (): EngineReport => ({ decided: 0, opened: 0, changed: 0, closed: 0, messages: 0 });
 
 const TITLE_MAX = 300;
@@ -75,10 +82,13 @@ export class IncidentEngine {
   readonly #newId: () => string;
   readonly #historyLimit: number;
   readonly #settleLimit: number;
-  /** Checks already reported as having fewer locations than min_locations (once per check and process). */
-  readonly #misconfigured = new Set<string>();
+  /** Checks already reported as having fewer locations than min_locations: the rules version of the report (once per check and version). */
+  readonly #misconfigured = new Map<string, string>();
+  /** Checks whose rules quorum was clamped (params.rules.quorumAboveLocations): the rules version of the report. */
+  readonly #clampedWarned = new Map<string, string>();
   /** Heartbeat checks already reported as having no valid grace (once per check and process). */
   readonly #graceless = new Set<string>();
+  readonly #rules: RulesCache;
 
   constructor(options: EngineOptions = {}) {
     this.#params = options.params ?? INTERIM_ENGINE_PARAMS;
@@ -86,6 +96,7 @@ export class IncidentEngine {
     this.#newId = options.newId ?? (() => uuidv7());
     this.#historyLimit = Math.min(options.historyLimit ?? 200, MAX_ROUNDS);
     this.#settleLimit = options.settleLimit ?? 20;
+    this.#rules = new RulesCache(options.rulesCache);
   }
 
   /**
@@ -200,15 +211,28 @@ export class IncidentEngine {
     return check === null ? emptyReport() : this.#settle(store, check, envId, now);
   }
 
-  async #settle(store: IncidentStore, check: CheckRow, envId: string, now: number, cursor?: Cursor): Promise<EngineReport> {
+  async #settle(store: IncidentStore, stored: CheckRow, envId: string, now: number, cursor?: Cursor): Promise<EngineReport> {
     const report = emptyReport();
-    // The undecided rounds and the history of the first one in one statement; a later round reads its own (the first changed them).
-    const load = await store.settleLoad(check.id, envId, this.#settleLimit, this.#historyLimitOf(check));
+    // The undecided rounds, the history of the first one and the alert rules of the environment in ONE statement (T-222, T-339): a
+    // later round reads its own history (the first changed them). The flap pair of the rules is known only after the statement: the
+    // history is read as far as the cached rules ask (the usual case: they did not change), or as far as any rules can ask (3 x the
+    // largest flap, or the check's own) without a cached entry, and cut after. Rules changed to a longer window than was read, with a
+    // full read: the history is read again with the right limit (one statement more, only right after such a change).
+    const ticket = this.#rules.begin(store.orgId, envId);
+    const read = ticket.entry === undefined ? this.#historyReadOf(stored) : this.#historyLimitOf(applyAlertRules(stored, this.#params, ticket.entry.rules).check);
+    const load = await store.settleLoad(stored.id, envId, this.#settleLimit, read, ticket.known);
+    const { check, params, version } = this.#withRules(store, stored, envId, this.#rules.finish(ticket, load.rules));
+    const limit = this.#historyLimitOf(check);
+    const firstAt = load.undecided[0]?.at;
+    const history =
+      limit > read && load.history.length >= read && firstAt !== undefined
+        ? await store.history(check.id, envId, firstAt, limit)
+        : load.history.slice(-limit);
     let first = true;
     for (const round of load.undecided) {
-      const preload = first ? { history: load.history, ...(cursor === undefined ? {} : { cursor }) } : {};
+      const preload = first ? { history, ...(cursor === undefined ? {} : { cursor }) } : {};
       first = false;
-      const status = await this.#decideOne(store, check, envId, round, now, report, preload);
+      const status = await this.#decideOne(store, check, params, version, envId, round, now, report, preload);
       if (status === 'pending') break;
     }
     return report;
@@ -219,16 +243,64 @@ export class IncidentEngine {
     return Math.min(this.#historyLimit, Math.max(check.flapN, check.flapM) * 3);
   }
 
+  /** What the settle statement reads before the rules are known: the history limit of any rules (largest flap) or of the check's columns. */
+  #historyReadOf(check: CheckRow): number {
+    return Math.min(this.#historyLimit, Math.max(RULE_BOUNDS.flap[1], check.flapN, check.flapM) * 3);
+  }
+
+  /**
+   * The check and the parameters with the alert rules of the environment applied (alert-rules.ts): flap_n, flap_m and min_locations
+   * (params.rules.checkColumns), the cooldowns of the repeats. An unusable stored document gives the interim rules and is logged by its
+   * part and top-level field only (never its content).
+   */
+  #withRules(store: IncidentStore, stored: CheckRow, envId: string, looked: RulesLookup): { check: CheckRow; params: EngineParams; version: string } {
+    const { rules, problem, version } = looked;
+    if (problem !== null) {
+      this.#logger.error('incident.alert_rules_unusable', new Error('stored alert rules are not usable, the interim rules apply'), {
+        orgId: store.orgId,
+        envId,
+        part: problem.part,
+        field: problem.field,
+      });
+    }
+    const applied = applyAlertRules(stored, this.#params, rules);
+    // The warnings of a check are given once per check and rules version (a change of the rules re-arms them, review M3).
+    const key = `${store.orgId}/${stored.id}/${envId}`;
+    if (applied.clamped && this.#clampedWarned.get(key) !== version) {
+      this.#remember(this.#clampedWarned, key, version);
+      this.#logger.warn('incident.quorum_clamped', {
+        orgId: store.orgId,
+        checkId: stored.id,
+        envId,
+        rules: rules.minLocations,
+        used: applied.check.minLocations,
+      });
+    }
+    return { check: applied.check, params: applied.params, version };
+  }
+
+  /** A bounded map of the warnings already given: the oldest key goes first. */
+  #remember(map: Map<string, string>, key: string, version: string): void {
+    map.delete(key);
+    map.set(key, version);
+    while (map.size > WARNED_MAX) {
+      const oldest = map.keys().next();
+      if (oldest.done === true) break;
+      map.delete(oldest.value);
+    }
+  }
+
   async #decideOne(
     store: IncidentStore,
     check: CheckRow,
+    p: EngineParams,
+    rulesVersion: string,
     envId: string,
     target: { readonly at: number; readonly deadlineAt: number },
     now: number,
     report: EngineReport,
     preload: { readonly cursor?: Cursor; readonly history?: Round[] },
   ): Promise<RoundDecision['status']> {
-    const p = this.#params;
     const quorum = { ...p.quorum, minLocations: check.minLocations };
     const where = { orgId: store.orgId, checkId: check.id, envId };
     const cursor = preload.cursor ?? (await store.cursor(check.id, envId));
@@ -324,9 +396,10 @@ export class IncidentEngine {
     if (decision.window.counted < decision.window.needed && read.length >= limit) {
       this.#logger.warn('incident.window_short', { ...where, counted: decision.window.counted, needed: decision.window.needed });
     }
-    if (decision.judged.misconfigured && !this.#misconfigured.has(`${store.orgId}/${check.id}`)) {
+    const misconfiguredKey = `${store.orgId}/${check.id}/${envId}`;
+    if (decision.judged.misconfigured && this.#misconfigured.get(misconfiguredKey) !== rulesVersion) {
       // Fewer locations than min_locations: under "block" the quorum is never met (core quorum.ts). Once per check and process.
-      this.#misconfigured.add(`${store.orgId}/${check.id}`);
+      this.#remember(this.#misconfigured, misconfiguredKey, rulesVersion);
       this.#logger.warn('incident.quorum_misconfigured', { ...where, required: check.minLocations, selected: selectedLocations(current, p) });
     }
 
@@ -387,7 +460,7 @@ export class IncidentEngine {
         break;
       }
     }
-    if (decision.judged.verdict === 'fail') await this.#afterFailure(store, check, envId, now, windows, report, fed);
+    if (decision.judged.verdict === 'fail') await this.#afterFailure(store, check, p, envId, now, windows, report, fed);
     return 'decided';
   }
 
@@ -395,13 +468,13 @@ export class IncidentEngine {
   async #afterFailure(
     store: IncidentStore,
     check: CheckRow,
+    p: EngineParams,
     envId: string,
     now: number,
     windows: readonly MaintenanceWindow[],
     report: EngineReport,
     fed: readonly Incident[] | null,
   ): Promise<void> {
-    const p = this.#params;
     const mute = (i: Incident): MuteScope => ({
       windows,
       serviceIds: i.rootServiceId === null ? [] : [i.rootServiceId],
@@ -478,6 +551,37 @@ export class IncidentEngine {
     const copy = await store.policyCopy(incident.id);
     return copy === null ? { kind: 'unknown' as const } : gapAfterStepZero(copy.snapshot, incident.planBase, copy.policyId);
   }
+}
+
+/**
+ * The check and the engine parameters with the alert rules of an environment: the flapping pair and the quorum (params.rules.checkColumns)
+ * and the cooldowns of the repeats. Nothing else changes: the open questions (Q-16, Q-27, Q-29, Q-31, Q-41, ...) stay the engine's.
+ */
+export function applyAlertRules<C extends CheckColumns & Pick<CheckRow, 'kind' | 'runFrom'>>(
+  check: C,
+  params: EngineParams,
+  rules: AlertRules,
+): { check: C; params: EngineParams; clamped: boolean } {
+  const { quorumFromRules, ...columns } = effectiveColumns(check, rules, params.rules.checkColumns);
+  const quorum = clampQuorum({ ...columns, quorumFromRules }, check.minLocations, countedLocations(check, params), params.rules.quorumAboveLocations);
+  return {
+    check: { ...check, ...columns, minLocations: quorum.minLocations },
+    params: { ...params, repeat: { ...params.repeat, cooldownMs: cooldownsMs(rules, params.rules.zeroCooldownMs) } },
+    clamped: quorum.clamped,
+  };
+}
+
+/**
+ * The locations a check's quorum is counted over, from its configuration (core quorum.ts `selected`, as selectedLocations reads a
+ * round): cloud locations alone when there are agents too (agents confirm alone, Q-41), unless agents count as locations. null: no
+ * quorum (no cloud location: an agent-only check or a heartbeat, core confirms with any one agent whatever min_locations says).
+ */
+export function countedLocations(check: Pick<CheckRow, 'kind' | 'runFrom'>, params: Pick<EngineParams, 'quorum'>): number | null {
+  if (check.kind === 'heartbeat') return null;
+  const agents = check.runFrom.filter((location) => agentOf(location) !== null).length;
+  const clouds = check.runFrom.length - agents;
+  if (clouds === 0) return null;
+  return params.quorum.agentWithClouds === 'counts_as_location' ? clouds + agents : clouds;
 }
 
 /** core round.ts inFuture: an instant on the round clock further in the future than clocks can disagree is broken. Mirrored exactly

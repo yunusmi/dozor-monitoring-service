@@ -49,3 +49,6 @@ Each item: task it came from, where, what. Strike through when done.
 - No suite-level tests for Escape, edit focus and focus return of ChannelDialog.
 - T-339: the second settle history read (warm cache at a short window, rules raised to a longer one) has no test; worst case one round late once.
 - T-339: a one-location check with rules above its column logs both quorum_clamped and quorum_misconfigured.
+
+## T-310 (storage packages 2-3)
+- DigestSetting.enabledAt is CreationOptional<Date | null> although the database requires it when enabled is true; document on the model or tighten the type.

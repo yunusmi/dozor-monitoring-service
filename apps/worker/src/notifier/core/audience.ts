@@ -106,6 +106,12 @@ export interface IncidentPlanInput {
   /** Channels this notifier can deliver to. */
   readonly senders: ReadonlySet<DeliveryChannel>;
   readonly policy: NotifierPolicy;
+  /**
+   * T-268: users who snoozed the incident, still snoozed now, when the audience of the message is one a snooze mutes (fan-out
+   * SnoozePolicy); empty or missing otherwise. They are left out of the people (reported as `notifier.person_snoozed`); company channels
+   * and every other person are paged as before.
+   */
+  readonly snoozed?: ReadonlySet<string>;
 }
 
 const isDeliveryChannel = (value: string): value is DeliveryChannel => DELIVERY_CHANNELS.some((channel) => channel === value);
@@ -279,6 +285,10 @@ export function planIncident(input: IncidentPlanInput): Plan {
   for (const recipient of input.recipients) {
     if (recipient.type === 'nobody') out.problems.add(`notifier.nobody.${recipient.reason}`);
     if (recipient.type !== 'user' || recipient.muted) continue;
+    if (input.snoozed?.has(recipient.userId) === true) {
+      out.problems.add('notifier.person_snoozed');
+      continue;
+    }
     const steps = personSteps(input, recipient, out);
     if (steps !== null) paged.push(steps);
   }

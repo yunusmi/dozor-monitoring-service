@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { ADMINS_PAGE_INTERIM_Q103, type AdminsPagePolicy, type NotifierPolicy } from './audience.ts';
 import type { TakenRow } from './consumer.ts';
 import { type Answer, fakeQuery, fakeTenant, memoryLogger } from './fakes.test-support.ts';
-import { eventOf, FanoutHandler, stepIndexOf } from './fanout.ts';
+import type { AutoUpdateParams } from '../status/params.ts';
+import { eventOf, FanoutHandler, SNOOZE_INTERIM, type SnoozePolicy, stepIndexOf } from './fanout.ts';
 import { incidentNotifyPayload } from './payload.ts';
 
 const ORG = '0190a1b2-c3d4-7e5f-8a9b-000000000001';
@@ -146,5 +147,107 @@ describe('admins audience', () => {
     expect(inserted).toEqual([
       expect.objectContaining({ source: 'delivery', channel: 'email', event: 'escalation_invalid', target: { type: 'contact', userId: ADMIN_A, contactId: CONTACT_A } }),
     ]);
+  });
+});
+
+// ---- T-268: a snooze mutes the repeats to the person who snoozed (BUSINESS_LOGIC 4); the escalation goes on ----
+
+describe('snooze', () => {
+  type Audience = 'step0' | 'repeat' | 'escalation' | 'incident' | 'recovery';
+  const snoozedAnswer =
+    (snoozed: readonly string[]): Answer =>
+    (sql, values) => {
+      if (sql.includes('FROM incident_snoozes')) return snoozed.map((user_id) => ({ user_id }));
+      return answer(sql, values);
+    };
+  async function run(audience: Audience, snoozed: readonly string[], options: { snooze?: SnoozePolicy } = {}) {
+    const { query, statements } = fakeQuery(() => NOW, snoozedAnswer(snoozed));
+    const logger = memoryLogger();
+    const handler = new FanoutHandler({ app: fakeTenant(query), logger, policy, senders: new Set(['email']), statusAuto: null, ...options });
+    const taken = row('escalation');
+    if (taken.message.kind !== 'incident') throw new Error('expected an incident row');
+    const outcome = await handler.handle({ ...taken, message: { kind: 'incident', payload: { ...taken.message.payload, reason: audience, audience } } });
+    const inserted = statements.filter((s) => s.sql.startsWith('INSERT INTO outbox')).map((s) => JSON.parse(String(s.values[2])) as { target: { userId?: string } });
+    const read = statements.filter((s) => s.sql.includes('FROM incident_snoozes'));
+    const problems = logger.lines.find((line) => line.event === 'notifier.fanout_problems')?.fields['problems'];
+    return { outcome, users: inserted.map((d) => d.target.userId), read, problems };
+  }
+
+  it('INTERIM: repeats and escalation steps are muted; the first notice, a severity raise and the recovery are not', () => {
+    expect(SNOOZE_INTERIM.mutes).toEqual(['repeat', 'escalation']);
+  });
+
+  it('a repeat and an escalation step skip the snoozed person (reported); others are paged; the snooze is read on the database clock', async () => {
+    for (const audience of ['repeat', 'escalation'] as const) {
+      const muted = await run(audience, [ENGINEER]);
+      expect(muted.outcome).toEqual({ kind: 'sent' });
+      expect(muted.users).toEqual([]);
+      expect(muted.problems).toEqual(expect.arrayContaining(['notifier.person_snoozed']));
+      expect(muted.read).toHaveLength(1);
+      expect(muted.read[0]?.sql).toMatch(/until > now\(\)/);
+      expect(muted.read[0]?.values).toEqual([ORG, INCIDENT]);
+      // control: nobody snoozed, or somebody else snoozed -> the engineer is paged
+      expect((await run(audience, [])).users).toEqual([ENGINEER]);
+      expect((await run(audience, [ADMIN_A])).users).toEqual([ENGINEER]);
+    }
+  });
+
+  it('the audiences a snooze does not mute never read the snoozes and page the person', async () => {
+    for (const audience of ['step0', 'incident', 'recovery'] as const) {
+      const sent = await run(audience, [ENGINEER]);
+      expect(sent.read).toHaveLength(0);
+      expect(sent.users).toEqual([ENGINEER]);
+    }
+  });
+
+  it('the policy is one parameter: muting nothing pages a snoozed person', async () => {
+    expect((await run('repeat', [ENGINEER], { snooze: { mutes: [] } })).users).toEqual([ENGINEER]);
+    expect((await run('recovery', [ENGINEER], { snooze: { mutes: ['recovery'] } })).users).toEqual([]);
+  });
+});
+
+describe('automatic status page update (T-268)', () => {
+  const opening = (over: Partial<{ severity: 'warning' | 'critical'; reason: string; audience: 'step0' | 'repeat' }> = {}) => {
+    const taken = row('escalation');
+    if (taken.message.kind !== 'incident') throw new Error('expected an incident row');
+    return { ...taken, message: { kind: 'incident' as const, payload: { ...taken.message.payload, reason: 'opened', audience: 'step0' as const, ...over } } };
+  };
+  async function run(taken: TakenRow, statusAuto?: AutoUpdateParams | null) {
+    const { query, statements } = fakeQuery(() => NOW, answer);
+    const tenant = fakeTenant(query);
+    const logger = memoryLogger();
+    const handler = new FanoutHandler({ app: tenant, logger, policy, senders: new Set(['email']), ...(statusAuto === undefined ? {} : { statusAuto }) });
+    const outcome = await handler.handle(taken);
+    return { outcome, scopes: tenant.orgs.length, events: logger.events(), statements };
+  }
+
+  it('the opening of a Critical incident runs it in a transaction of its own, after the people were paged', async () => {
+    const { outcome, scopes, events, statements } = await run(opening());
+    expect(outcome).toEqual({ kind: 'sent' });
+    expect(scopes).toBe(2);
+    const firstChild = statements.findIndex((s) => s.sql.startsWith('INSERT INTO outbox'));
+    const auto = statements.findIndex((s) => s.sql.includes('e.archived_at'));
+    expect(firstChild).toBeGreaterThanOrEqual(0);
+    expect(auto).toBeGreaterThan(firstChild);
+    // the incident of the fake has no root service: nothing to publish, reported
+    expect(events).toContain('notifier.status_auto_skipped');
+  });
+
+  it('a warning, another reason, another audience or the parameter null never touch the status pages', async () => {
+    for (const taken of [opening({ severity: 'warning' }), opening({ reason: 'first_notice' }), opening({ audience: 'repeat', reason: 'repeat' })]) {
+      expect((await run(taken)).scopes).toBe(1);
+    }
+    expect((await run(opening(), null)).scopes).toBe(1);
+  });
+
+  it('a failing status page step throws after the people were paged (retry: the children are written once by key)', async () => {
+    const fakeWithService = fakeQuery(() => NOW, (sql, values) => {
+      if (sql.includes('e.archived_at')) return [{ status: 'triggered', root_service_id: ENV, env_name: 'Production', env_key: 'production', archived_at: null }];
+      if (sql.includes('FROM status_pages')) throw new Error('database down');
+      return answer(sql, values);
+    });
+    const handler = new FanoutHandler({ app: fakeTenant(fakeWithService.query), logger: memoryLogger(), policy, senders: new Set(['email']) });
+    await expect(handler.handle(opening())).rejects.toThrow('database down');
+    expect(fakeWithService.statements.some((s) => s.sql.startsWith('INSERT INTO outbox'))).toBe(true);
   });
 });

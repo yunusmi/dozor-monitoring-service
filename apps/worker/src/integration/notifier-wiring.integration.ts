@@ -1,13 +1,14 @@
 // The notifier started by startWorker (T-221) against the dev stand: a built worker relays the notify row the incident engine wrote and
 // delivers its mails through the mailer the worker made from the SMTP config (a fake transport: no SMTP, no network); close() stops the
 // relay, then the delivery consumer, then closes the mailer and the broker, and a failing step does not skip the rest; a start that
-// fails closes the mailer, and when the relay was already ticking it is stopped before the broker closes. An opt-in block at the end
+// fails closes the mailer, and when the relay was already ticking it is stopped before the broker closes; on a vhost without the notify
+// queue the relay's first claims are not dropped (T-354: the broker declares it before it counts as connected). An opt-in block at the end
 // sends through the real mailer to the dev stand's Mailpit.
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { uuidv7 } from '@dozor/database/client';
 import type { MailMessage } from '@dozor/mailer/mailer';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
-import { Broker } from '../amqp/broker.ts';
+import { Broker, type Setup } from '../amqp/broker.ts';
 import { loadConfig } from '../config.ts';
 import { EscalationTimer } from '../escalation/timer.ts';
 import { IncidentEngine } from '../incidents/engine.ts';
@@ -17,11 +18,12 @@ import { DeliveryConsumer } from '../notifier/core/consumer.ts';
 import { memoryLogger } from '../notifier/core/fakes.test-support.ts';
 import type { ApnsTransport } from '../notifier/push/apns.ts';
 import { OutboxRelay } from '../notifier/core/relay.ts';
+import { DELIVER_QUEUE } from '../notifier/core/topology.ts';
 import { ResultWriter } from '../results/writer.ts';
 import type { RunResult } from '../runner/runner.ts';
 import { runKey } from '../schedule/slots.ts';
 import { startWorker, type WorkerMailer } from '../worker.ts';
-import { AMQP_URL, type App, appDatabase, type Company, createCompany, DATABASE, REDIS_URL, removeAllChecks, type System, systemDatabase, waitFor } from './support.ts';
+import { AMQP_URL, type App, appDatabase, type Company, createCompany, DATABASE, REDIS_URL, removeAllChecks, type System, systemDatabase, waitFor, withAmqp } from './support.ts';
 
 const KEY = `k1:active:${randomBytes(32).toString('base64')}`;
 
@@ -158,6 +160,51 @@ describe('notifier wiring (T-221)', () => {
     // a second close is the same stop
     await worker.close(1_000);
     expect(mailer.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('a vhost without the notify queue: the first claims are not dropped, delivery takes far less than a claim lease (T-354)', async () => {
+    const { c } = await openedIncident();
+    await withAmqp(async (model) => {
+      const channel = await model.createChannel();
+      await channel.deleteQueue(DELIVER_QUEUE);
+      await channel.close();
+    });
+    // The window of the race made wide: every setup of the broker (the delivery consumer's declaration among them) starts only
+    // SETUP_DELAY_MS after the broker counts as connected, while the relay ticks every 50 ms and publishes as soon as it is connected.
+    const SETUP_DELAY_MS = 500;
+    const original: unknown = Reflect.get(Broker.prototype, 'onConnect');
+    if (typeof original !== 'function') throw new Error('Broker.prototype.onConnect is not a function');
+    const onConnect = vi.spyOn(Broker.prototype, 'onConnect').mockImplementation(function (this: Broker, setup: Setup): void {
+      const slow: Setup = async (model) => {
+        await new Promise((resolve) => setTimeout(resolve, SETUP_DELAY_MS));
+        await setup(model);
+      };
+      Reflect.apply(original, this, [slow]);
+    });
+    const mailer = fakeMailer();
+    const logger = memoryLogger();
+    const startedAt = Date.now();
+    let worker: Awaited<ReturnType<typeof startWorker>> | null = null;
+    try {
+      worker = await startWorker(loadConfig(env()), { logger, runner: null, relayTickMs: 50, mailer: () => mailer });
+      // a claim the broker dropped would wait CLAIM_LEASE_MS (60 s) before it is published again
+      await waitFor(async () => {
+        const all = await rowsOf(c);
+        return all.length === 3 && all.every((row) => row['status'] === 'sent');
+      }, 15_000, 'the notify row and its two mails to be sent').catch(async (error: unknown) => {
+        const seen = (await rowsOf(c)).map((row) => row['status']);
+        throw new Error(`${error instanceof Error ? error.message : 'timeout'}: ${JSON.stringify({ seen, events: logger.events() })}`);
+      });
+      expect(Date.now() - startedAt).toBeLessThan(15_000);
+      const events = logger.events();
+      // the test hit the window: the relay published before the setups were done (amqp.connected is logged after them)
+      expect(events.indexOf('notifier.published')).toBeGreaterThanOrEqual(0);
+      expect(events.indexOf('notifier.published')).toBeLessThan(events.indexOf('amqp.connected'));
+      expect(mailer.sent.map((m) => m.to).sort()).toEqual(['cto@example.test', 'ops@example.test']);
+    } finally {
+      onConnect.mockRestore();
+      await worker?.close(1_000);
+    }
   });
 
   it('WORKER_NOTIFIER off: no relay, no delivery consumer, no mailer', async () => {

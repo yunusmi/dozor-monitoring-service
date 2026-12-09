@@ -99,8 +99,12 @@ async function loadSchedules(query: Query, orgId: string, nowMs: number, once: O
     }
     const version = versionOf(head['updated_at']);
     const converted = toCoreSchedule({ schedule: head, layers: of(layers, id), overrides: of(overrides, id) }, members, at);
-    // A permanent problem of the stored schedule: once per schedule and version, not on every pass.
-    if (converted.problems.length > 0) once.warn('reminders.schedule_problems', `${orgId}:${id}`, version, { orgId, scheduleId: id, problems: converted.problems });
+    // A permanent problem of the stored schedule: once per schedule, version and problem list, not on every pass. The list is part of the
+    // key because a layer or an override can break without changing schedules.updated_at.
+    if (converted.problems.length > 0) {
+      const object = `${orgId}:${id}:${[...converted.problems].sort().join(',')}`;
+      once.warn('reminders.schedule_problems', object, version, { orgId, scheduleId: id, problems: converted.problems });
+    }
     if (converted.schedule === null) unreadable += 1;
     else schedules.push({ schedule: converted.schedule, version });
   }
@@ -133,7 +137,7 @@ export async function remindCompany(query: Query, orgId: string, nowMs: number, 
     } catch (error) {
       if (!(error instanceof OnCallError)) throw error;
       broken += 1;
-      once.warn('reminders.schedule_unusable', `${orgId}:${schedule.id}`, version, { orgId, scheduleId: schedule.id, code: error.code });
+      once.warn('reminders.schedule_unusable', `${orgId}:${schedule.id}:${error.code}`, version, { orgId, scheduleId: schedule.id, code: error.code });
     }
   }
   const keyed = due.map((r) => ({ r, key: reminderKey(r.scheduleId, r.layer, r.userId, r.shiftStart) }));

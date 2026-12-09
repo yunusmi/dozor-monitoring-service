@@ -5,7 +5,8 @@
 //   - a tick starts no new company after `budgetMs` (the cursor stays there), so a slow batch never overlaps the next tick;
 //   - a tick that left work behind (a full batch before the end of the list, or the budget spent) is followed by the next tick at once,
 //     so the throughput is not bound to `orgsPerTick` per `tickMs`; a tick that reached the end of the list waits `tickMs`;
-//   - stop() halts the pass after the current company, so a stop waits for at most one company;
+//   - stop() halts the pass after the current company, so a stop waits for at most one company visit (up to three scopes of it: the
+//     digest opens three transactions);
 //   - a company that fails is logged and skipped (the others go on); the list of companies failing fails the tick.
 import { performance } from 'node:perf_hooks';
 import type { Logger } from '../../logger.ts';

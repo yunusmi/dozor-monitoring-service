@@ -11,7 +11,8 @@ import { OnceLog } from '../../notifier/digest/once-log.ts';
 import { INTERIM_BURN_POLICY, INTERIM_DIGEST_POLICY } from '../../notifier/digest/params.ts';
 import { readScheduledMessage, type ScheduledMessage } from '../../notifier/digest/payload.ts';
 import { remindCompany } from '../reminders/reminders.ts';
-import { burnCompany } from '../slo-burn/burn.ts';
+import { burnCompany, countedUntil } from '../slo-burn/burn.ts';
+import { readSlos, sliCounts } from '../slo-burn/store.ts';
 import { DigestJob, digestCompany } from './digest.ts';
 
 let app: App;
@@ -296,5 +297,69 @@ describe('SLO burn', () => {
     if (written?.kind !== 'digest') throw new Error('no digest');
     expect(written.payload.sloWarnings).toEqual([{ sloId, name: 'API', ruleId: 'x1-3d', windowMs: 72 * HOUR, factor: 1, rate: 100 }]);
     expect(written.payload).toMatchObject({ sloSkipped: 0, sloUnavailable: false });
+  });
+
+  it('the counts of the statements: latency per SLO threshold from the raw results, availability from the minute aggregate', async () => {
+    const c = await createCompany(app, 1);
+    const check = c.checkIds[0];
+    if (check === undefined) throw new Error('fixture');
+    const counts = await app.tenant(c.orgId, async ({ query }) => {
+      const insertSlo = (name: string, sli: object) =>
+        query("INSERT INTO slos (org_id, id, name, service_ids, sli, target, window_days) VALUES ($1, $2, $3, $4::uuid[], $5::jsonb, 99.5, 30)", [
+          c.orgId,
+          uuidv7(),
+          name,
+          [c.serviceId],
+          JSON.stringify(sli),
+        ]);
+      // three SLOs on the same check, made in this order (ids by time): latency < 100 ms, latency < 300 ms, availability
+      await insertSlo('fast', { kind: 'latency', check_ids: [check], threshold_ms: 100 });
+      await insertSlo('usable', { kind: 'latency', check_ids: [check], threshold_ms: 300 });
+      await insertSlo('up', { kind: 'availability', check_ids: [check] });
+      const at = (await query('SELECT now() AS now'))[0]?.['now'];
+      if (!(at instanceof Date)) throw new Error('no time');
+      const to = countedUntil(at.getTime());
+      // [ms before the end of the windows, outcome, latency]
+      const seeded: [number, string, number | null][] = [
+        // in the last hour: 50, 150, 300 (exactly the threshold: not fast), 350, and a failure without a latency
+        [10 * MIN, 'ok', 50],
+        [10 * MIN, 'ok', 150],
+        [9 * MIN, 'ok', 300],
+        [9 * MIN, 'ok', 350],
+        [8 * MIN, 'fail', null],
+        // in the 6 h only
+        [3 * HOUR, 'ok', 80],
+        [3 * HOUR, 'fail', 400],
+        // outside: before the 6 h, and in the current minute (after the end of the windows)
+        [7 * HOUR, 'ok', 10],
+        [-10_000, 'fail', 10],
+      ];
+      await query(
+        `INSERT INTO check_results_of_org (time, org_id, check_id, env_id, location, outcome, latency_ms)
+         SELECT r.t, $1, $2, $3, 'fra', r.o, r.l FROM (SELECT unnest($4::timestamptz[]) AS t, unnest($5::text[]) AS o, unnest($6::integer[]) AS l) AS r`,
+        [c.orgId, check, c.envId, seeded.map(([ago]) => new Date(to - ago)), seeded.map(([, o]) => o), seeded.map(([, , l]) => l)],
+      );
+      const page = await readSlos(query, c.orgId, 10);
+      const slos = page.reads.flatMap((r) => (r.ok ? [r.slo] : []));
+      expect(slos.map((s) => s.name)).toEqual(['fast', 'usable', 'up']);
+      return sliCounts(query, slos, to, [HOUR, 6 * HOUR]);
+    });
+    expect(counts).toEqual([
+      // < 100 ms: 1 h fast 50 of 4 measured; 6 h fast 50, 80 of 6 measured
+      [
+        { windowMs: HOUR, bad: 3, total: 4 },
+        { windowMs: 6 * HOUR, bad: 4, total: 6 },
+      ],
+      // < 300 ms: 1 h fast 50, 150 of 4; 6 h fast 50, 150, 80 of 6
+      [
+        { windowMs: HOUR, bad: 2, total: 4 },
+        { windowMs: 6 * HOUR, bad: 3, total: 6 },
+      ],
+      // availability: 1 h 1 failed of 5; 6 h 2 failed of 7
+      [
+        { windowMs: HOUR, bad: 1, total: 5 },
+        { windowMs: 6 * HOUR, bad: 2, total: 7 },
+      ],
+    ]);
   });
 });

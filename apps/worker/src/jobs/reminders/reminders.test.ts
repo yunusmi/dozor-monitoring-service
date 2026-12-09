@@ -170,6 +170,12 @@ describe('remindCompany', () => {
     const changed = db({ heads: [head({ same_person_both_layers: 'yes', updated_at: new Date(2) })] });
     await remindCompany(changed.query, ORG, B_START - 22 * HOUR, log);
     expect(logger.lines).toHaveLength(2);
+    // a layer that breaks leaves schedules.updated_at as it is: the new problem list is logged all the same, once
+    const layerBroken = db({ heads: [head({ same_person_both_layers: 'yes', updated_at: new Date(2) })], layers: [{ ...layer(S), restrictions: 'x' }] });
+    await remindCompany(layerBroken.query, ORG, B_START - 22 * HOUR, log);
+    await remindCompany(layerBroken.query, ORG, B_START - 21 * HOUR, log);
+    expect(logger.lines).toHaveLength(3);
+    expect(logger.lines[2]?.fields['problems']).toEqual(['layers[0].restrictions', 'same_person_both_layers']);
     const none = db({ heads: [] });
     expect((await remindCompany(none.query, ORG, B_START, once())).counts).toEqual({ schedules: 0, unreadable: 0, due: 0, before: 0, sent: 0, deferred: 0 });
     expect(none.statements).toHaveLength(1);

@@ -15,7 +15,8 @@ not evaluate (past 200, unreadable, refused by core) are counted in `sloSkipped`
 The digest of a company runs in three transactions of its scope: (1) settings, decision, sent before; (2) the SLO warnings alone; (3) the
 rest of the content and the once-only send. A database error in (2) (a statement timeout over many results) cannot abort the digest: it
 goes out with `sloUnavailable: true` (the text says the SLOs were not checked), the visit counts `slo_failed`, and
-`digest.slo_part_failed` is logged (orgId only).
+`digest.slo_part_failed` is logged (orgId only). The decision of (1) can be up to about 40 s old when (3) sends (two scope timeouts
+in between); the content is gathered as of the slot and the once-only key is the local date, so this changes nothing that is sent.
 
 ## Once only
 

@@ -153,6 +153,26 @@ with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new varia
   archived environments list starts, and the cursor stays at the last company visited; every statement has a scope timeout of 20 s
   (`JANITOR_SCOPE_TIMEOUT_MS`), inside the 25 s of the producers.
 
+## Re-verification of confirmed domains (T-277)
+
+`ReverifySweep` ([src/domains/README.md](src/domains/README.md)) runs with the scheduler (`WORKER_SCHEDULER=on`), next to the scope
+janitor; no leader (the stamp locks the row `SKIP LOCKED`, the outcome is a compare-and-set on it). It looks at every confirmed domain
+again and releases a confirmation (and the status page claims it covered) whose proof stayed definitely gone; page claims no
+confirmed domain of the company covers any more are released at once. DNS and HTTP failures never count as gone.
+
+| Variable | Value |
+|---|---|
+| `DOMAIN_REVERIFY_INTERVAL_HOURS` | 1..720, **INTERIM 6** (not in the spec, open): a confirmed domain is looked at again after this long. |
+| `DOMAIN_REVERIFY_GRACE_HOURS` | 0..2160, **INTERIM 72** (not in the spec, open): a proof gone this long (still gone at a later look) releases. |
+| `DOMAIN_REVERIFY_DENY_CIDRS` | CIDRs the file look-up never connects to, added to the deny list of `CLOUD_POLICY`; PROVISIONAL Q-24 (e.g. the public addresses of Dozor itself). |
+
+All three are read and checked whenever set, also with `WORKER_SCHEDULER=off`. The interval and grace are logged in `worker.started`
+(`domainReverify`). The first tick comes a tick (60 s) after the start, then one tick a minute: at most 100 companies and 20 look-ups
+(5 per company) per tick, look-ups one after another with a 5 s time-out. **Stop:** the statement and the look-up in flight are
+cancelled (the transaction rolls back; a row already stamped is looked at again after the interval), well inside the 25 s of the
+producers. Open: a file-confirmed host that resolves only to denied addresses is never released (Q-24); the audit source `api` of
+worker jobs.
+
 ## Agent results: rollout, dead letters, failover (T-215, T-318)
 
 The API reads a result of an agent, publishes it to `dozor.agent.results` with a publisher confirm and answers the agent's ping

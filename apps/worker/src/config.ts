@@ -20,6 +20,15 @@
 //   JANITOR_COMPANIES_PER_TICK    companies one list statement of the janitor reads (a page), 1..10000, default 100. How many a
 //                                 tick (60 s) visits is bounded by its time budget (30 s, jobs/janitor), not by this
 //
+// The re-verification of confirmed domains (T-277, domains/README.md) runs with the scheduler (WORKER_SCHEDULER=on); no leader (row
+// locks SKIP LOCKED, compare-and-set on the stamp). Read and checked whenever set, also with WORKER_SCHEDULER=off.
+//   DOMAIN_REVERIFY_INTERVAL_HOURS  INTERIM (open, not in the spec)  a confirmed domain is looked at again after this many hours,
+//                                   1..720, default 6
+//   DOMAIN_REVERIFY_GRACE_HOURS     INTERIM (open, not in the spec)  a proof definitely gone this many hours (still gone at a later look)
+//                                   releases the confirmation and the status page claim, 0..2160, default 72
+//   DOMAIN_REVERIFY_DENY_CIDRS      networks the file look-up never connects to, comma separated, added to the deny list of the cloud
+//                                   checks (CLOUD_POLICY), e.g. the public addresses of Dozor itself (PROVISIONAL Q-24); public only anyway
+//
 // The notifier (T-052, wired by T-221): the outbox relay and the delivery consumer with the senders of this instance.
 //   WORKER_NOTIFIER      'on' or 'off', required (no default): this process runs the relay and the delivery consumer; at least one
 //                        worker of a deployment must run with it on, otherwise nothing is delivered
@@ -63,6 +72,7 @@ import { type Keyring, KeyringError, parseKeyring } from '@dozor/crypto/keyring'
 import { type DatabaseOptions, DatabaseConfigError, parseDatabaseUrl } from '@dozor/database/client';
 import { type MailerConfig, MailerError, secret, type TlsMode, validateConfig } from '@dozor/mailer/mailer';
 import { CLOUD_POLICY } from './checks/rules.ts';
+import { INTERIM_REVERIFY_PARAMS, validParams } from './domains/params.ts';
 import { type PushConfig, PushConfigError, pushConfigFromEnv } from './notifier/push/index.ts';
 import { EMAIL_BODY_LIMIT, MAIL_TOTAL_TIMEOUT_MS } from './notifier/core/params.ts';
 import { LinkKeyError, publicOrigin, readLinkKeys, type StatusLinks } from './notifier/status/links.ts';
@@ -88,6 +98,11 @@ export interface WorkerConfig {
    */
   readonly janitor?: JanitorConfig | null;
   /**
+   * The re-verification of confirmed domains of this process (T-277). null: it runs none (WORKER_SCHEDULER=off). loadConfig always
+   * sets it; absent is null (configurations built before T-277).
+   */
+  readonly domainReverify?: DomainReverifyConfig | null;
+  /**
    * The jobs of the scheduled sends (T-328) run in this process (WORKER_SCHEDULED_SENDS=on, only with the notifier). loadConfig always
    * sets it; absent is false (configurations built before T-340).
    */
@@ -106,6 +121,20 @@ export interface JanitorConfig {
   /** JANITOR_HEARTBEAT_RUNS_DAYS in milliseconds (JanitorParams.heartbeatRunsRetentionMs). */
   readonly heartbeatRunsRetentionMs: number;
   readonly companiesPerTick: number;
+}
+
+const HOUR_MS = 3_600_000;
+
+/** The INTERIM defaults of domains/params.ts in whole hours (6 and 72). */
+export const DOMAIN_REVERIFY_INTERVAL_HOURS = INTERIM_REVERIFY_PARAMS.intervalMs / HOUR_MS;
+export const DOMAIN_REVERIFY_GRACE_HOURS = INTERIM_REVERIFY_PARAMS.graceMs / HOUR_MS;
+
+export interface DomainReverifyConfig {
+  /** ReverifyParams of domains/params.ts. */
+  readonly intervalMs: number;
+  readonly graceMs: number;
+  /** CLOUD_POLICY.denyCidrs and DOMAIN_REVERIFY_DENY_CIDRS: never connected to by the file look-up. */
+  readonly denyCidrs: readonly string[];
 }
 
 export interface EmailConfig {
@@ -337,10 +366,25 @@ function ports(value: string | undefined): NetworkPolicySpec['ports'] {
   });
 }
 
-function denyCidrs(value: string | undefined): string[] {
-  const extra = value === undefined || value.trim() === '' ? [] : list('NOTIFIER_WEBHOOK_DENY_CIDRS', value);
-  if (extra.some((cidr) => parseCidr(cidr) === null)) throw new ConfigError('NOTIFIER_WEBHOOK_DENY_CIDRS: not a CIDR (address/prefix)');
+function denyCidrs(value: string | undefined, name = 'NOTIFIER_WEBHOOK_DENY_CIDRS'): string[] {
+  const extra = value === undefined || value.trim() === '' ? [] : list(name, value);
+  if (extra.some((cidr) => parseCidr(cidr) === null)) throw new ConfigError(`${name}: not a CIDR (address/prefix)`);
   return [...new Set([...CLOUD_POLICY.denyCidrs, ...extra])];
+}
+
+function domainReverify(env: Readonly<Record<string, string | undefined>>): DomainReverifyConfig {
+  const intervalHours = integer('DOMAIN_REVERIFY_INTERVAL_HOURS', env['DOMAIN_REVERIFY_INTERVAL_HOURS'], DOMAIN_REVERIFY_INTERVAL_HOURS, 1, 720);
+  const graceHours = integer('DOMAIN_REVERIFY_GRACE_HOURS', env['DOMAIN_REVERIFY_GRACE_HOURS'], DOMAIN_REVERIFY_GRACE_HOURS, 0, 2160);
+  const cidrs = denyCidrs(env['DOMAIN_REVERIFY_DENY_CIDRS'], 'DOMAIN_REVERIFY_DENY_CIDRS');
+  // A second line, as for the webhooks: the policy of the checkers parses the list again (the look-up builds the same policy).
+  try {
+    createNetworkPolicy({ addresses: { kind: 'public_only' }, denyCidrs: cidrs, ports: [443] });
+  } catch {
+    throw new ConfigError('DOMAIN_REVERIFY_DENY_CIDRS: the network policy refuses this value');
+  }
+  // validParams checks the bounds of the sweep itself (the hours above are inside them).
+  const params = validParams({ intervalMs: intervalHours * HOUR_MS, graceMs: graceHours * HOUR_MS });
+  return { ...params, denyCidrs: cidrs };
 }
 
 function webhook(env: Readonly<Record<string, string | undefined>>, keyring: Keyring): WebhookConfig {
@@ -412,6 +456,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
   const needsKey = [runs.length > 0 ? 'WORKER_LOCATIONS' : null, webhookOn ? 'NOTIFIER_WEBHOOK=on' : null].filter((name) => name !== null);
   const scheduler = flag('WORKER_SCHEDULER', env['WORKER_SCHEDULER'], true);
   const cleaning = janitor(env);
+  const reverify = domainReverify(env);
   const scheduledSends = flag('WORKER_SCHEDULED_SENDS', env['WORKER_SCHEDULED_SENDS'], false);
   // the jobs run where the relay runs (notifier/digest/README.md): a switch that would write rows nobody here relays is refused
   if (scheduledSends && !notifierOn) throw new ConfigError('WORKER_SCHEDULED_SENDS: on needs WORKER_NOTIFIER=on');
@@ -426,6 +471,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
     prefetch: integer('WORKER_PREFETCH', env['WORKER_PREFETCH'], 16, 1, 256),
     notifier: null,
     janitor: scheduler ? cleaning : null,
+    domainReverify: scheduler ? reverify : null,
     scheduledSends,
   };
   const keyring = readKeyring(env['ENCRYPTION_KEY'], needsKey.length === 0 ? null : needsKey.join(' or '));

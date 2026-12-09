@@ -6,6 +6,9 @@
 //  4. a row to send is claimed (a wait of CLAIM_LEASE_MS, rows.ts lease) and, after the commit, published with publisher confirms.
 // The retry state lives only in Postgres. A publish that fails, a broker that loses the message or a consumer that dies leaves the row
 // claimed: when the claim runs out the row is due again and published again. While the broker is down nothing is claimed.
+//
+// Rows of kind `realtime` (T-287) are not polled here (rows.ts POLL_SQL): the realtime relay (realtime/relay.ts) claims them, one per
+// worker instance, started by worker.ts whatever WORKER_NOTIFIER says and publishing on the broker's isolated realtime channel.
 import { decideSend } from '@dozor/core/notify';
 import { type Broker, reason } from '../../amqp/broker.ts';
 import type { Logger } from '../../logger.ts';

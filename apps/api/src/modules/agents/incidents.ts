@@ -192,6 +192,11 @@ export interface OfflineReport {
   readonly lastSeenAt: number | null;
   /** On a skip with a lastSeenAt: ms until the threshold passes, by the clock of the database (when to judge again); else null. */
   readonly retryInMs: number | null;
+  /**
+   * The time of the judgement (epoch ms, the database clock read after the lock; the started_at of the incidents and the time of the
+   * no_data results) when the agent was marked offline; null on a skip. The realtime agent.status event carries it (T-287).
+   */
+  readonly judgedAt: number | null;
 }
 
 /**
@@ -201,15 +206,15 @@ export interface OfflineReport {
  */
 export async function markOffline(query: Query, orgId: string, agentId: string, params: AgentParams): Promise<OfflineReport> {
   const [agent] = await query(AGENT_LOCK_SQL, [orgId, agentId]);
-  if (agent === undefined || agent['status'] !== 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null };
+  if (agent === undefined || agent['status'] !== 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null, judgedAt: null };
   const lastSeenAt = ms(agent['last_seen_at']);
-  if (lastSeenAt === null || !Number.isFinite(lastSeenAt)) return { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null };
+  if (lastSeenAt === null || !Number.isFinite(lastSeenAt)) return { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null, judgedAt: null };
   // The time of the judgement is the clock of the database that wrote last_seen_at, read after the lock (as the worker sweep does): a
   // write that was waiting for the lock is older than this and counts.
   const [clock] = await query("SELECT date_trunc('milliseconds', statement_timestamp()) AS now_at");
   const now = ms(clock?.['now_at']);
   if (now === null || !Number.isFinite(now)) throw new RangeError('the database returned no clock');
-  if (now - lastSeenAt <= params.lostAfterMs) return { opened: 0, noData: 0, skipped: true, lastSeenAt, retryInMs: Math.max(0, params.lostAfterMs - (now - lastSeenAt)) };
+  if (now - lastSeenAt <= params.lostAfterMs) return { opened: 0, noData: 0, skipped: true, lastSeenAt, retryInMs: Math.max(0, params.lostAfterMs - (now - lastSeenAt)), judgedAt: null };
   const envIds = (Array.isArray(agent['env_ids']) ? agent['env_ids'] : []).map(str);
   const location = agentLocation(agentId);
   // Checks of this agent with the environments they cover here (env_ids NULL: every environment of the service).
@@ -246,7 +251,7 @@ export async function markOffline(query: Query, orgId: string, agentId: string, 
     params: { severity: params.offlineSeverity, suppressWhen: params.suppressWhen },
   });
   if (decision.status === 'invalid') throw new RangeError(`agent offline input refused by core: ${decision.field}`);
-  if (decision.status === 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt, retryInMs: null };
+  if (decision.status === 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt, retryInMs: null, judgedAt: null };
   await query(AGENT_MARK_OFFLINE_SQL, [orgId, agentId]);
   let opened = 0;
   for (const env of decision.envs) {
@@ -290,7 +295,7 @@ export async function markOffline(query: Query, orgId: string, agentId: string, 
     );
     noData += 1;
   }
-  return { opened, noData, skipped: false, lastSeenAt, retryInMs: null };
+  return { opened, noData, skipped: false, lastSeenAt, retryInMs: null, judgedAt: now };
 }
 
 /** The agent is back (a connection was accepted at `seenAt`): its open offline incidents close, with recovery messages per core. */

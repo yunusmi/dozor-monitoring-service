@@ -71,6 +71,22 @@ function message(c: Company, agentId: string, checkId: string, at: number, outco
   };
 }
 
+/** The check.result realtime events of the company (T-287), oldest first. */
+const realtimeOf = async (c: Pick<Company, 'orgId'>): Promise<unknown[]> =>
+  (await q(c, "SELECT payload FROM outbox WHERE kind = 'realtime' ORDER BY id")).map((r) => r['payload']);
+
+/** The realtime payload of an agent's check.result as the writer stores it. */
+const resultEvent = (c: Company, agentId: string, checkId: string, at: number) => ({
+  v: 1,
+  event: {
+    type: 'check.result',
+    org_id: c.orgId,
+    env_id: c.envId,
+    at: new Date(at).toISOString(),
+    data: { check_id: checkId, location: `agent:${agentId}`, ok: false, latency_ms: 12, status: null },
+  },
+});
+
 const stored = (c: Company, checkId: string) =>
   q(c, 'SELECT time, location, round_at, outcome, error FROM check_results_of_org WHERE check_id = $1 ORDER BY time', [checkId]);
 
@@ -110,6 +126,9 @@ describe('agent results in the worker', () => {
       [at + 5_000, true],
     ]);
     expect(await q(c, 'SELECT 1 FROM check_rounds WHERE check_id = $1', [checkId])).toHaveLength(1);
+    // T-287: one check.result event per stored row, the written one and the extra run (stored with round_at NULL), at the stored times
+    // and the agent's location; the duplicates wrote none
+    expect(await realtimeOf(c)).toEqual([resultEvent(c, agentId, checkId, at), resultEvent(c, agentId, checkId, at + 5_000)]);
   });
 
   it('the company is checked against the agent row: a message naming another company, its agent or its check stores nothing', async () => {
@@ -130,6 +149,9 @@ describe('agent results in the worker', () => {
     expect(await stored(b.c, b.checkId)).toHaveLength(0);
     expect(await q(a.c, 'SELECT 1 FROM check_due')).toHaveLength(0);
     expect(await q(b.c, 'SELECT 1 FROM check_due')).toHaveLength(0);
+    // T-287: nothing stored, no realtime event in either company
+    expect(await realtimeOf(a.c)).toEqual([]);
+    expect(await realtimeOf(b.c)).toEqual([]);
     // a removed agent: its results are dropped
     await q(a.c, 'UPDATE checks SET run_from = $2 WHERE org_id = $1', [a.c.orgId, ['fra']]);
     await q(a.c, 'DELETE FROM agents WHERE id = $1', [a.agentId]);

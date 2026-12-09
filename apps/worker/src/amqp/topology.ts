@@ -13,6 +13,14 @@
 //
 // Every queue is durable and of type quorum. The arguments are fixed: a queue declared again with other arguments closes the channel
 // (PRECONDITION_FAILED), so a change needs a new queue name and a migration of the broker, never an edit here.
+//
+//   dozor.realtime (topic, durable)                  -> no queue of the worker; every API instance binds an exclusive auto-delete queue
+//                                                       of its own (apps/api ws/relay.ts). The worker's realtime relay publishes the
+//                                                       committed `realtime` outbox rows there (notifier/realtime/relay.ts), routing key
+//                                                       `event.<org_id>`. Declared exactly as the API declares it (same type, durable,
+//                                                       no arguments): either side may come first. Declared and published on a channel of
+//                                                       its own (REALTIME_CHANNEL, assertRealtimeTopology), never with the rest: a missing
+//                                                       permission on it closes only that channel (amqp/broker.ts, isolated channels).
 import type { Channel } from 'amqplib';
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
 
@@ -21,6 +29,10 @@ export const RETRY_EXCHANGE = 'dozor.run.retry';
 // Not `x-`: a headers exchange ignores headers that start with `x-` when it matches.
 export const DELAY_HEADER = 'dozor-delay';
 export const DEAD_EXCHANGE = 'dozor.run.dead';
+/** The realtime feed of the panel (apps/api ws/relay.ts REALTIME_EXCHANGE). */
+export const REALTIME_EXCHANGE = 'dozor.realtime';
+/** The isolated confirm channel of the broker that declares and publishes REALTIME_EXCHANGE (amqp/broker.ts BrokerOptions.isolated). */
+export const REALTIME_CHANNEL = 'realtime';
 
 /** Delay tiers in milliseconds, ascending. A delay is rounded up to the next tier, the longest is the cap. */
 export const DELAY_TIERS_MS = [1_000, 5_000, 15_000, 60_000] as const;
@@ -72,7 +84,15 @@ export const DEAD_QUEUE_ARGUMENTS = {
   'x-overflow': 'drop-head',
 } as const;
 
-/** Declares everything (idempotent). Queues of every cloud region exist even without a consumer, so a run is never unroutable. */
+/** The setup of the realtime channel (REALTIME_CHANNEL): the exchange only, as the API declares it. */
+export async function assertRealtimeTopology(channel: Channel): Promise<void> {
+  await channel.assertExchange(REALTIME_EXCHANGE, 'topic', { durable: true });
+}
+
+/**
+ * Declares everything but the realtime exchange (assertRealtimeTopology, on its own channel); idempotent. Queues of every cloud region
+ * exist even without a consumer, so a run is never unroutable.
+ */
 export async function assertTopology(channel: Channel): Promise<void> {
   await channel.assertExchange(RUN_EXCHANGE, 'direct', { durable: true });
   await channel.assertExchange(RETRY_EXCHANGE, 'headers', { durable: true });

@@ -119,6 +119,11 @@ describe('parseRulesPart: a stored document read field by field', () => {
     expect(t({ node: metrics(RULE_BOUNDS.metricsPerKind + 1) })).toBe('thresholds');
     expect(t({ node: { ['x'.repeat(RULE_BOUNDS.metricName)]: { warning: 1, critical: 2 } } })).toBeNull();
     expect(t({ node: { ['x'.repeat(RULE_BOUNDS.metricName + 1)]: { warning: 1, critical: 2 } } })).toBe('thresholds');
+    // a key "__proto__" (JSON.parse makes it an own key) stays a metric, it never becomes a prototype
+    const proto = ok(JSON.parse('{"thresholds": {"node": {"__proto__": {"warning": 1, "critical": 2}}}}'));
+    const node = proto.part.thresholds?.['node'];
+    expect(node === undefined ? null : Object.getPrototypeOf(node)).toBe(Object.prototype);
+    expect(node === undefined ? [] : Object.keys(node)).toEqual(['__proto__']);
   });
 
   it('the bounds are the contract\'s: the contract accepts a value exactly when the engine does', () => {

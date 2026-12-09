@@ -110,14 +110,15 @@ function thresholdsOf(value: unknown): Thresholds | null {
     if (!KINDS.has(kind) || !isRecord(metrics)) return null;
     const entries = Object.entries(metrics);
     if (entries.length > RULE_BOUNDS.metricsPerKind) return null;
-    const pairs: Record<string, ThresholdPair> = {};
+    const pairs: [string, ThresholdPair][] = [];
     for (const [metric, pair] of entries) {
       if (metric.length === 0 || metric.length > RULE_BOUNDS.metricName || !isRecord(pair)) return null;
       const { warning, critical } = pair;
       if (!level(warning) || !level(critical)) return null;
-      pairs[metric] = Object.freeze({ warning, critical });
+      pairs.push([metric, Object.freeze({ warning, critical })]);
     }
-    out[kind] = Object.freeze(pairs);
+    // fromEntries defines own properties: a metric named "__proto__" stays a key and never becomes the prototype.
+    out[kind] = Object.freeze(Object.fromEntries(pairs));
   }
   return Object.freeze(out);
 }

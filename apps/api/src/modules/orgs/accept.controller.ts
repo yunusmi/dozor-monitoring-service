@@ -1,7 +1,13 @@
 // `POST /invites/{token}/accept` (public): the binding of the company part (accept.ts) to the sign-in of T-030.
 //   - Without a session: `name` and `password` make the account of the invited address, confirmed (the link came to that mailbox), and
 //     a session starts: the cookie for the web, access and refresh tokens in the body for the apps (`X-Dozor-Client`), as at sign-in.
-//     An address that already has an account is refused (409): sign in first, or reset the password; nothing of that account changes.
+//     An address that already has a CONFIRMED account is refused (409): sign in first, or reset the password; nothing of that account
+//     changes. An address whose account was never confirmed (T-254) is taken over by the invitee, by the rules of T-030 for a proof of
+//     the mailbox (verify-email, OAuth link, reset): that sign-up was made by whoever typed the address, maybe not its owner
+//     (pre-hijack). The invite link came to the mailbox, so it is such a proof: the account gets the name and the password of this
+//     request and is confirmed; everything the sign-up set up goes (password, second factor, OAuth identities, reset links, email
+//     and pairing codes, sessions). The answer is the same as for a new account; only a confirmed address answers 409, so the route
+//     tells no more about an address than before (less: unconfirmed and no account now answer alike).
 //   - Signed in (session cookie, or the access token of an app): the invite joins that account, which must have the invited address;
 //     no name or password, no new session (the answer names the account).
 // The token: only its SHA-256 is looked up (lookup scope `hash`), and compared again in constant time; it is never logged or stored.
@@ -20,13 +26,13 @@ import { invitesAccept, invitesPreview } from '@dozor/contracts/orgs';
 import type { PasswordHasher } from '@dozor/crypto/password';
 import { parseToken } from '@dozor/crypto/tokens';
 import { type TenantScope, type UserScope, uuidv7 } from '@dozor/database/client';
-import { findUserIdByEmail } from '@dozor/database/models/core';
 import { addressKey, ApiError, type ApiModels, Ctx, type PublicScopes, readCookie, type RequestContext, Route } from '../../app/index.ts';
 import { bearerValue } from '../auth/authenticators.ts';
 import { assertCookieRequestAllowed, assertNotCrossSite, sessionCookieName } from '../auth/http.ts';
 import { assertNewPassword, hashPassword } from '../auth/passwords.ts';
+import { SESSION_EVENTS, type SessionEvents } from '../auth/realtime.ts';
 import { clearSessionCookie, deliverSession, localeOf, sessionInput } from '../auth/respond.ts';
-import { SessionService, sessionUser } from '../auth/sessions.ts';
+import { SessionService, sessionUser, voidPendingProofs } from '../auth/sessions.ts';
 import type { AuthSettings } from '../auth/settings.ts';
 import type { LoginThrottle } from '../auth/throttle.ts';
 import { AUTH_SETTINGS, PASSWORD_HASHER } from '../auth/tokens.ts';
@@ -47,6 +53,71 @@ interface FoundInvite {
   readonly hash: Buffer;
   readonly orgId: string;
   readonly email: string;
+}
+
+/**
+ * The account of an invited address: none, one whose address was never confirmed (made by a sign-up, maybe not by the mailbox owner),
+ * or a confirmed one. Only the last one is refused.
+ */
+export type AddressAccount = { readonly kind: 'none' } | { readonly kind: 'unconfirmed'; readonly userId: string } | { readonly kind: 'confirmed' };
+
+/** What the invitee gives the account (the address is the invite's). */
+interface NewOwner {
+  readonly name: string;
+  readonly locale: 'ru' | 'en';
+  readonly passwordHash: string;
+}
+
+const addressTaken = (): ApiError => new ApiError('conflict', 'this address already has an account: sign in, then accept the invite');
+
+/**
+ * The account of the invited address, read before the writing scope (public-scopes.ts). The lookup scope `email` sees exactly the row
+ * of that address (citext: case-insensitive).
+ */
+export async function addressAccount(scopes: PublicScopes, email: string): Promise<AddressAccount> {
+  return scopes.lookup('email', email, async ({ models, transaction }): Promise<AddressAccount> => {
+    const row = await models.User.findOne({ where: { email }, attributes: ['id', 'emailVerifiedAt'], transaction });
+    if (row === null) return { kind: 'none' };
+    return row.emailVerifiedAt === null ? { kind: 'unconfirmed', userId: row.id } : { kind: 'confirmed' };
+  });
+}
+
+/**
+ * The invitee takes over the unconfirmed account of the address (`scope.userId`), in the transaction of the acceptance. The row is
+ * locked and read again: confirmed since the lookup (verify-email, a reset or an OAuth link of the mailbox owner won the race), it is
+ * refused like any confirmed address and nothing changes. Otherwise, as the OAuth link of T-030 does with an unconfirmed account:
+ * the name, the locale and the password of this request, the address confirmed, and nothing of the sign-up survives (its password,
+ * any second factor and backup codes, OAuth identities, reset links, email and pairing codes, sessions and refresh tokens). Returns
+ * the number of sessions ended.
+ */
+export async function takeOverUnconfirmed(scope: UserScope<ApiModels>, owner: NewOwner, sessions: SessionService, now: Date): Promise<number> {
+  const { models, transaction, userId } = scope;
+  const row = await models.User.findOne({ where: { id: userId }, attributes: ['id', 'emailVerifiedAt'], transaction, lock: transaction.LOCK.UPDATE });
+  if (row === null) throw new ApiError('conflict', 'the account of this address changed meanwhile, try again');
+  if (row.emailVerifiedAt !== null) throw addressTaken();
+  const [confirmed] = await models.User.update(
+    { name: owner.name, locale: owner.locale, timezone: 'Europe/Moscow', emailVerifiedAt: now },
+    { where: { id: userId, emailVerifiedAt: null }, transaction },
+  );
+  if (confirmed !== 1) throw addressTaken();
+  const credentials = {
+    passwordHash: owner.passwordHash,
+    passwordChangedAt: now,
+    failedPasswordAttempts: 0,
+    passwordLockedUntil: null,
+    totpSecretEnc: null,
+    totpEnabledAt: null,
+    totpLastStep: null,
+    failedMfaAttempts: 0,
+    mfaLockedUntil: null,
+  };
+  const [updated] = await models.UserCredential.update(credentials, { where: { userId }, transaction });
+  if (updated === 0) await models.UserCredential.create({ userId, passwordHash: owner.passwordHash, passwordChangedAt: now }, { transaction });
+  await models.BackupCode.destroy({ where: { userId }, transaction });
+  await models.UserIdentity.destroy({ where: { userId }, transaction });
+  await models.PairingCode.update({ usedAt: now }, { where: { userId, usedAt: null }, transaction });
+  await voidPendingProofs(scope, now);
+  return sessions.revokeAll(scope, now, null);
 }
 
 function scopesOf(ctx: RequestContext): PublicScopes {
@@ -81,6 +152,7 @@ export class AcceptInviteController {
     @Inject(ACCEPT_THROTTLE) private readonly throttle: LoginThrottle,
     @Inject(ACCESS_CHANGES) private readonly access: AccessChanges,
     @Inject(PREVIEW_EMAIL) private readonly previewEmail: PreviewEmail,
+    @Inject(SESSION_EVENTS) private readonly events: SessionEvents,
   ) {}
 
   @Route(invitesAccept)
@@ -148,25 +220,33 @@ export class AcceptInviteController {
     if (name === undefined) throw new ApiError('validation_failed', 'a name is needed for the new account', { field: 'body.name' });
     if (password === undefined) throw new ApiError('validation_failed', 'a password is needed for the new account', { field: 'body.password' });
     assertNotCrossSite(request.headers);
-    // The address of the invite is the address of the account (not editable). One that has an account already is not taken over.
-    if ((await findUserIdByEmail(scopes, invite.email)) !== null) {
-      throw new ApiError('conflict', 'this address already has an account: sign in, then accept the invite');
-    }
+    // The address of the invite is the address of the account (not editable). A confirmed account is not taken over (sign in first);
+    // an unconfirmed one is (see the top). Checked before the password work: a confirmed address costs no argon2 hash.
+    const existing = await addressAccount(scopes, invite.email);
+    if (existing.kind === 'confirmed') throw addressTaken();
     assertNewPassword(password, invite.email);
     const passwordHash = await hashPassword(this.hasher, password);
-    const userId = uuidv7(now.getTime());
+    const userId = existing.kind === 'unconfirmed' ? existing.userId : uuidv7(now.getTime());
     const locale = localeOf(request);
     const outcome = await scopes.tenant(invite.orgId, { userId }, async (scope) => {
       const { models, transaction } = scope;
       const account = accountScopeOf(scope, userId);
-      // A second acceptance of the same address at once fails on the unique address (409), and on the conditional accepted_at.
-      await models.User.create({ id: userId, email: invite.email, name, locale, timezone: 'Europe/Moscow', emailVerifiedAt: now }, { transaction });
-      await models.UserCredential.create({ userId, passwordHash, passwordChangedAt: now }, { transaction });
-      await ctx.audit.recordIn(account, { action: 'auth.signup', objectType: 'user', objectId: userId, after: { locale, email_verified: true, via: 'invite' } });
+      let ended = 0;
+      if (existing.kind === 'unconfirmed') {
+        ended = await takeOverUnconfirmed(account, { name, locale, passwordHash }, this.sessions, now);
+      } else {
+        // A second acceptance of the same address at once fails on the unique address (409), and on the conditional accepted_at.
+        await models.User.create({ id: userId, email: invite.email, name, locale, timezone: 'Europe/Moscow', emailVerifiedAt: now }, { transaction });
+        await models.UserCredential.create({ userId, passwordHash, passwordChangedAt: now }, { transaction });
+      }
+      const after = existing.kind === 'unconfirmed' ? { took_over: 'unconfirmed_address', sessions_ended: ended } : {};
+      await ctx.audit.recordIn(account, { action: 'auth.signup', objectType: 'user', objectId: userId, after: { locale, email_verified: true, via: 'invite', ...after } });
       await acceptInvite(scope, userId, invite.id, invite.hash, now, record);
       const started = await this.sessions.start(account, sessionInput(request, userId, false, now));
-      return { started, user: await sessionUser(account, userId) };
+      return { started, user: await sessionUser(account, userId), ended };
     });
+    // The sockets of the ended sign-up sessions check again after the COMMIT.
+    if (outcome.ended > 0) this.events.sessionEnded(ctx, userId);
     this.access.accessChanged(ctx, invite.orgId, userId);
     return deliverSession(response, this.settings, outcome.started, outcome.user);
   }

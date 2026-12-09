@@ -11,6 +11,7 @@ import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../a
 import { createLogger } from '../../app/logger.ts';
 import { insertResults } from '@dozor/database/models/ops';
 import { uuidv7 } from '@dozor/database/client';
+import { writeValue } from '../secrets/store.ts';
 import { apiModule as tokens } from '../tokens/module.ts';
 import { apiModule as ws } from '../ws/module.ts';
 import { apiModule as services } from './module.ts';
@@ -408,5 +409,185 @@ describe('what blocks an archive (Q-65 (3))', () => {
       const answer = await (archive as unknown as Promise<Answer>);
       expect(answer.body.error).toMatchObject({ code: 'conflict', field: 'agents' });
     }
+  });
+});
+
+describe('SSL checks that follow an address (T-200)', () => {
+  // example.com is a confirmed domain of the company: its hosts are not under the limits of unconfirmed domains (Q-06).
+  beforeAll(async () => {
+    await db.tenant(a.orgId, ({ models, transaction, orgId }) => models.DomainVerification.create({ orgId, domain: 'example.com', method: 'dns', challenge: 'c'.repeat(43), verifiedAt: new Date() }, { transaction }));
+  });
+  const sslOf = (serviceId: string) =>
+    db.tenant(a.orgId, async ({ models, transaction }) =>
+      (await models.Check.findAll({ where: { serviceId, kind: 'ssl' }, order: [['createdAt', 'ASC'], ['id', 'ASC']], transaction })).map((c) => ({
+        host: c.config['host'],
+        port: c.config['port'],
+        warn: c.config['warn_days'],
+        crit: c.config['crit_days'],
+        intervalS: c.intervalS,
+        timeoutMs: c.timeoutMs,
+        runFrom: c.runFrom,
+        envIds: c.envIds,
+        flapN: c.flapN,
+        flapM: c.flapM,
+        minLocations: c.minLocations,
+        severity: c.severity,
+        id: c.id,
+      })),
+    );
+  const addHttp = (serviceId: string, intervalS = 120) =>
+    db.tenant(a.orgId, async ({ models, transaction, orgId }) =>
+      (await models.Check.create({ orgId, serviceId, kind: 'http', config: {}, intervalS, timeoutMs: 7000, runFrom: ['fra', 'hel'], envIds: null, flapN: 3, flapM: 5, minLocations: 2 }, { transaction })).id,
+    );
+  const put = (serviceId: string, env: string, baseUrl: string | null, options: { user?: Person; token?: string; enabled?: boolean } = {}) =>
+    call(`/services/${serviceId}/envs/${env}`, { method: 'PUT', body: { base_url: baseUrl, enabled: options.enabled ?? true }, ...(options.user === undefined ? {} : { user: options.user }), ...(options.token === undefined ? {} : { token: options.token }) });
+
+  it('a new https address gets one SSL check per host:port the service lacks, from its HTTP check, audited', async () => {
+    const svc = await newService('ssl-auto', []);
+    expect(await sslOf(svc)).toEqual([]);
+    await addHttp(svc);
+    // A change of address plans; the HTTP check follows every environment of its service.
+    expect((await put(svc, devEnv, 'https://ssl-b.example.com:8443')).status).toBe(200);
+    const [first, ...rest] = await sslOf(svc);
+    expect(rest).toEqual([]);
+    expect(first).toMatchObject({ host: 'ssl-b.example.com', port: 8443, warn: 14, crit: 3, intervalS: 120, timeoutMs: 7000, runFrom: ['fra', 'hel'], envIds: [devEnv], flapN: 3, flapM: 5, minLocations: 2, severity: 'critical' });
+    const audit = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findAll({ where: { action: 'checks.sslAuto', objectId: first?.id }, transaction }));
+    expect(audit).toHaveLength(1);
+    // The same address again, and the same host:port in another environment: nothing new (never widened).
+    expect((await put(svc, devEnv, 'https://ssl-b.example.com:8443')).status).toBe(200);
+    expect((await put(svc, a.envId, 'https://SSL-B.example.com:8443')).status).toBe(200);
+    expect(await sslOf(svc)).toHaveLength(1);
+    // A different port is a different certificate; the prod address first set here also makes its own.
+    expect((await put(svc, a.envId, 'https://ssl-b.example.com')).status).toBe(200);
+    expect((await sslOf(svc)).map((c) => [c.host, c.port])).toEqual([['ssl-b.example.com', 8443], ['ssl-b.example.com', 443]]);
+    // Removing, switching off or replacing an address deletes nothing.
+    expect((await put(svc, devEnv, null)).status).toBe(200);
+    expect((await put(svc, a.envId, 'https://ssl-b.example.com', { enabled: false })).status).toBe(200);
+    expect((await put(svc, a.envId, 'https://ssl-c.example.com', { enabled: false })).status).toBe(200);
+    expect(await sslOf(svc)).toHaveLength(2);
+  });
+
+  it('a service without an HTTP check gets no SSL check', async () => {
+    const svc = await newService('ssl-none', [inProd('ssl-n.example.com')]);
+    expect((await put(svc, devEnv, 'https://ssl-n2.example.com')).status).toBe(200);
+    expect(await sslOf(svc)).toEqual([]);
+  });
+
+  it('an HTTP check with an own list that lacks the environment does not bring an SSL check there', async () => {
+    const svc = await newService('ssl-own', [inProd('ssl-o.example.com')]);
+    await db.tenant(a.orgId, ({ models, transaction, orgId }) => models.Check.create({ orgId, serviceId: svc, kind: 'http', config: {}, runFrom: ['fra'], envIds: [a.envId] }, { transaction }));
+    expect((await put(svc, devEnv, 'https://ssl-o2.example.com')).status).toBe(200);
+    expect((await sslOf(svc)).map((c) => [c.host, c.envIds])).toEqual([['ssl-o.example.com', [a.envId]]]);
+  });
+
+  it('a token without checks rights still sets the address and creates no SSL check; a failed change creates none', async () => {
+    const made = await call(`/orgs/${a.orgId}/api-tokens`, { method: 'POST', body: { name: 'TF ssl', scopes: ['services:write'], env_scope: null, expires_at: null } });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const token = made.body['token'] as string;
+    const svc = await newService('ssl-token', [inProd('ssl-t.example.com')]);
+    await addHttp(svc);
+    expect((await put(svc, devEnv, 'https://ssl-t2.example.com', { token })).status).toBe(200);
+    expect(await sslOf(svc)).toEqual([]);
+    // An engineer (checks.manage) gets them.
+    expect((await put(svc, devEnv, 'https://ssl-t3.example.com', { user: engineer })).status).toBe(200);
+    expect(await sslOf(svc)).toHaveLength(2);
+  });
+
+  it('an agent deleted after the HTTP check was saved is left out of the copied locations; none left, no SSL check; the address is set (Q-62)', async () => {
+    const agentId = await addAgent([a.envId]);
+    const mixed = await newService('ssl-stale-mixed', [inProd('ssl-m.example.com')]);
+    const only = await newService('ssl-stale-only', [inProd('ssl-s.example.com')]);
+    await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+      await models.Check.create({ orgId, serviceId: mixed, kind: 'http', config: {}, runFrom: ['fra', `agent:${agentId}`], minLocations: 2 }, { transaction });
+      await models.Check.create({ orgId, serviceId: only, kind: 'http', config: {}, runFrom: [`agent:${agentId}`] }, { transaction });
+    });
+    await db.tenant(a.orgId, ({ models, transaction }) => models.Agent.destroy({ where: { id: agentId }, transaction }));
+    const answer = await put(mixed, devEnv, 'https://ssl-m2.example.com');
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(answer.body).toMatchObject({ env_id: devEnv, base_url: 'https://ssl-m2.example.com' });
+    expect((await sslOf(mixed)).map((c) => [c.host, c.runFrom, c.minLocations])).toEqual([['ssl-m.example.com', ['fra'], 1], ['ssl-m2.example.com', ['fra'], 1]]);
+    expect((await put(only, devEnv, 'https://ssl-s2.example.com')).status).toBe(200);
+    expect(await sslOf(only)).toEqual([]);
+    const envs = Service.parse((await call(`/services/${only}`)).body).envs;
+    expect(envs.find((e) => e.env_id === devEnv)?.base_url).toBe('https://ssl-s2.example.com');
+  });
+
+  it('a service at the check limit: the change fails after one SSL check was written, and both the address and that check are gone; a token that may not manage checks is not told of the limit', async () => {
+    const made = await call(`/orgs/${a.orgId}/api-tokens`, { method: 'POST', body: { name: 'TF full', scopes: ['services:write'], env_scope: null, expires_at: null } });
+    const token = made.body['token'] as string;
+    const svc = await newService('ssl-full', [inProd('ssl-f.example.com')]);
+    // 998 fillers and one HTTP check: one slot left, two SSL checks wanted (prod's host and the new dev host).
+    await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+      await models.Check.bulkCreate(
+        Array.from({ length: 998 }, (_, i) => ({ orgId, serviceId: svc, kind: 'tcp' as const, config: { host: 'filler.example.com', port: 1000 + i }, runFrom: ['fra'] })),
+        { transaction },
+      );
+      await models.Check.create({ orgId, serviceId: svc, kind: 'http', config: {}, runFrom: ['fra'] }, { transaction });
+    });
+    expect((await put(svc, devEnv, 'https://ssl-f2.example.com', { token })).status).toBe(200);
+    expect(await sslOf(svc)).toEqual([]);
+    const failed = await put(svc, devEnv, 'https://ssl-f3.example.com', { user: engineer });
+    expect(failed.body.error?.code).toBe('limit_reached');
+    expect(await sslOf(svc)).toEqual([]);
+    const envs = Service.parse((await call(`/services/${svc}`)).body).envs;
+    expect(envs.find((e) => e.env_id === devEnv)?.base_url).toBe('https://ssl-f2.example.com');
+  });
+
+  it('Q-06: an address on an unconfirmed domain is judged as a saved check is; at the company cap the change fails and nothing changes', async () => {
+    // The HTTP check reaches the new host from now on: an interval under the limit is refused (the same error as the checks module).
+    const fast = await newService('q06-fast', [inProd('q06-fast.example.com')]);
+    await addHttp(fast, 120);
+    const tooFast = await put(fast, devEnv, 'https://victim.unconfirmed.test');
+    expect(tooFast.body.error?.code).toBe('domain_not_verified');
+    expect(Service.parse((await call(`/services/${fast}`)).body).envs.map((e) => e.env_id)).toEqual([a.envId]);
+    // A confirmed domain passes with the same interval.
+    expect((await put(fast, devEnv, 'https://fine.example.com')).status).toBe(200);
+
+    // The company already has 21 checks of unconfirmed hosts: the cap of 20 is reached.
+    const full = await newService('q06-full', [inProd('q06-full.unconfirmed.test')]);
+    await db.tenant(a.orgId, ({ models, transaction, orgId }) =>
+      models.Check.bulkCreate(Array.from({ length: 21 }, (_, i) => ({ orgId, serviceId: full, kind: 'tcp' as const, config: { host: 'cap.unconfirmed.test', port: 2000 + i }, runFrom: ['fra'] })), { transaction }),
+    );
+    const slow = await newService('q06-slow', [inProd('q06-slow.example.com')]);
+    await addHttp(slow, 600);
+    const refused = await put(slow, devEnv, 'https://victim.unconfirmed.test');
+    expect(refused.body.error?.code).toBe('limit_reached');
+    expect(Service.parse((await call(`/services/${slow}`)).body).envs.map((e) => e.env_id)).toEqual([a.envId]);
+    expect(await sslOf(slow)).toEqual([]);
+    // A confirmed host of the same service is still allowed at the cap.
+    expect((await put(slow, devEnv, 'https://ok.example.com')).status).toBe(200);
+  });
+
+  it('Q-06: the SSL check itself is judged: an unchanged address that still lacks its SSL check fails at the cap and leaves nothing', async () => {
+    const svc = await newService('q06-ssl', [inProd('q06-ssl.unconfirmed.test')]);
+    await addHttp(svc, 600);
+    // The address is unchanged, so only the SSL check is planned; the company is over the cap (see the test above).
+    const refused = await put(svc, a.envId, 'https://q06-ssl.unconfirmed.test');
+    expect(refused.body.error?.code).toBe('limit_reached');
+    expect(await sslOf(svc)).toEqual([]);
+  });
+});
+
+describe('environment copy of secret values (T-227)', () => {
+  it('keeps the not_after of a CA certificate value', async () => {
+    const notAfter = new Date('2031-03-04T05:06:07.000Z');
+    const secretId = await db.tenant(a.orgId, async (tenant) => {
+      const row = await tenant.models.Secret.create({ orgId: tenant.orgId, name: 'copy-ca', type: 'ca_cert' }, { transaction: tenant.transaction });
+      await writeValue(tenant, parseKeyring(KEY), row.id, a.envId, 'pem-text', notAfter);
+      await writeValue(tenant, parseKeyring(KEY), row.id, devEnv, 'dev-pem', null);
+      return row.id;
+    });
+    const body = { name: 'CopyCa', key: 'copyca', rewrite: { from: 'x', to: 'y' }, copy: { secrets: true } };
+    const copied = await call(`/environments/${a.envId}/copy`, { method: 'POST', body });
+    expect(copied.status, JSON.stringify(copied.body)).toBe(201);
+    const copyId = copied.body['id'] as string;
+    const values = await db.tenant(a.orgId, ({ models, transaction }) => models.SecretValue.findAll({ where: { secretId }, attributes: ['envId', 'notAfter'], transaction }));
+    expect(values.find((v) => v.envId === copyId)?.notAfter?.toISOString()).toBe(notAfter.toISOString());
+    // The source keeps its own, and a value without an expiry stays without one.
+    expect(values.find((v) => v.envId === a.envId)?.notAfter?.toISOString()).toBe(notAfter.toISOString());
+    const dev = await call(`/environments/${devEnv}/copy`, { method: 'POST', body: { ...body, name: 'CopyDev', key: 'copydev' } });
+    expect(dev.status, JSON.stringify(dev.body)).toBe(201);
+    const again = await db.tenant(a.orgId, ({ models, transaction }) => models.SecretValue.findAll({ where: { secretId, envId: dev.body['id'] as string }, attributes: ['notAfter'], transaction }));
+    expect(again.map((v) => v.notAfter)).toEqual([null]);
   });
 });

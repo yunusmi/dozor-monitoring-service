@@ -46,7 +46,7 @@ export function importsModule(options: ImportsOptions): Type<unknown> {
         useFactory: (keyring: Keyring, logger: Logger, slots: ProbeSlots): Creators => {
           const store = sqlOnCallStore(() => uuidv7());
           const creators: Creators = {
-            services: new ServicesController(),
+            services: new ServicesController(scanLimit),
             checks: new ChecksController(keyring, logger, options.fetch.tools, new TestRuns(), scanLimit, slots),
             oncall: { schedules: new SchedulesController(store, logger), policies: new PoliciesController(store, logger), store },
           };

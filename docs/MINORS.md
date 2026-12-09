@@ -21,3 +21,4 @@ Each item: task it came from, where, what. Strike through when done.
 - M-5 `apps/worker/src/notifier/status/mail.ts:44-46`: StatusMailSender does not check messageIdDomain like EmailSender.
 - M-6 `apps/api/src/modules/public/mail.ts:43`: manage-mail subject only collapses whitespace; use core safeSubject/stripUnsafe.
 - T-1 no concurrent test of the fan-out page lock (fanout.ts:60); T-3 touchedComponents, subscriptions=false and untouchedUpdate='nobody' never run against the database; T-4 MaintenanceSweep cursor and per-company failure untested; T-5 worker unsubscribe link not opened through the API route.
+- `apps/web/src/app/features/registry.real.test.ts:1`: `// @vitest-environment jsdom` has no effect (the file runs in the node project); drop it or rename to .test.tsx.

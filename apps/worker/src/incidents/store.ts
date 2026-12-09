@@ -15,6 +15,7 @@ import {
   type Round,
   type RoundVerdict,
 } from '@dozor/core/incidents';
+import { openingRefusal, type PlaceRefusal } from './access.ts';
 import { EngineConflict } from './conflict.ts';
 import type { RoundInvalid } from '../notifier/core/payload.ts';
 import type { NotifyPayload } from './notifications.ts';
@@ -193,12 +194,14 @@ export interface DecisionContext {
   readonly admins: string[];
 }
 
-/** The result of an opening (IncidentStore.openIncident). */
-export interface Opened {
-  readonly number: number;
-  /** IncidentStore.fedBy of the check after the opening, the new incident included. */
-  readonly fed: Incident[];
-}
+/**
+ * The result of an opening (IncidentStore.openIncident). `fed` is IncidentStore.fedBy of the check after the statement, the new incident
+ * included. Not opened: the place of the environment, read again after the company row was granted, refuses it (T-279, `refusal`);
+ * nothing of the incident was written.
+ */
+export type Opened =
+  | { readonly opened: true; readonly number: number; readonly fed: Incident[] }
+  | { readonly opened: false; readonly refusal: PlaceRefusal; readonly fed: Incident[] };
 
 const byId = (a: Incident, b: Incident): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const orNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
@@ -256,12 +259,21 @@ const adminsSql = (env: string): string =>
  * The one INSERT of an incident (IncidentStore.insertIncident, openIncident): $1 the company, then incidentValues from $2. The number is
  * max + 1 of the company; the caller holds the company row FOR NO KEY UPDATE, in an EARLIER statement than this one.
  */
-const INCIDENT_INSERT = `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, agent_id, severity, status,
+const INCIDENT_INTO = `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, agent_id, severity, status,
    title, started_at, acked_at, acked_by, resolved_at, escalated, escalation_level, escalation_plan_base, last_notified_at, last_step_at,
    last_alert_at, policy_id, escalate_at, escalation_waits, maintenance, grouped_into, opened_round_at, closed_round_at,
-   escalation_policy_snapshot)
- VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-   $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28::jsonb)`;
+   escalation_policy_snapshot)`;
+const INCIDENT_ROW = `$1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), $3, $4, $5, $6, $7, $8, $9, $10, $11,
+   $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28::jsonb`;
+const INCIDENT_INSERT = `${INCIDENT_INTO} VALUES (${INCIDENT_ROW})`;
+
+/**
+ * The place of the incident of incidentValues ($4 the environment, $6 the root service), as decisionContext reads it, for an opening
+ * (openIncident): read by the statement of the insert, so after the company row was granted (T-279).
+ */
+const OPENING_PLACE = `SELECT e.archived_at IS NOT NULL AS archived,
+         EXISTS (SELECT 1 FROM service_envs se WHERE se.org_id = e.org_id AND se.service_id = $6 AND se.env_id = e.id) AS in_service
+    FROM environments e WHERE e.org_id = $1 AND e.id = $4`;
 
 /** The values $1..$28 of INCIDENT_INSERT. */
 function incidentValues(orgId: string, n: NewIncident): unknown[] {
@@ -309,6 +321,16 @@ function graceOf(kind: unknown, config: unknown): number | null {
   if (kind !== 'heartbeat') return null;
   const parsed = HeartbeatConfig('req').safeParse(config);
   return parsed.success ? parsed.data.grace_min : null;
+}
+
+/**
+ * The place of an environment as decisionContext and openIncident read it: {archived, in_service}, or null when it is not there. Anything
+ * but the booleans that allow an opening refuses it.
+ */
+function placeOf(value: unknown): EnvPlace {
+  return typeof value === 'object' && value !== null
+    ? { exists: true, archived: Reflect.get(value, 'archived') !== false, inService: Reflect.get(value, 'in_service') === true }
+    : { exists: false, archived: false, inService: false };
 }
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : []);
 
@@ -464,10 +486,7 @@ export class IncidentStore {
         .map((row) => ({ incidentId: String(row['alert_incident_id']), checkId, wake: row['alert_wake'] as ExistingAlert['wake'] })),
       windows,
       dependsOn,
-      place:
-        typeof place === 'object' && place !== null
-          ? { exists: true, archived: Reflect.get(place, 'archived') === true, inService: Reflect.get(place, 'in_service') === true }
-          : { exists: false, archived: false, inService: false },
+      place: placeOf(place),
       bindings: bindings.map((b) => ({
         policyId: String(b['policy_id']),
         serviceId: orNull(b['service_id']),
@@ -697,6 +716,10 @@ export class IncidentStore {
    * older than the lock and miss the number of the opening it waited for. fedBy is read after the lock as before; the new incident comes
    * from RETURNING, the others from the snapshot of this statement (they do not see the rows this statement inserts, which belong only
    * to the new incident).
+   * T-279: the place the engine judged (decisionContext) was read BEFORE the company row was granted; an archive (or a change of the
+   * services of the environment) takes that row before it writes, so the same statement reads the place again after the lock (OPENING_PLACE)
+   * and inserts the incident only where openingRefusal would open it. The events, the alert row and the outbox rows are inserted only with
+   * the incident (they select from `inc`): a refused opening writes nothing.
    */
   async openIncident(
     n: NewIncident,
@@ -710,22 +733,30 @@ export class IncidentStore {
     if (!alert.isNew) throw new RangeError('openIncident inserts a new alert row only');
     if (!locked) await this.#query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [this.#orgId]);
     const values = incidentValues(this.#orgId, n);
-    const parts = [`inc AS (${INCIDENT_INSERT} RETURNING ${INCIDENT_COLUMNS}, number)`];
+    const parts = [
+      `place AS MATERIALIZED (${OPENING_PLACE})`,
+      `inc AS (${INCIDENT_INTO} SELECT ${INCIDENT_ROW} WHERE EXISTS (SELECT 1 FROM place WHERE NOT archived AND in_service)
+               RETURNING ${INCIDENT_COLUMNS}, number)`,
+    ];
     if (events.length > 0) {
       const tuples = events.map((event) => {
         const [id, type, actor, data] = params(values, this.#newId(), event.type, event.actorId, JSON.stringify(event.data));
-        return `($1, ${id}, $2, ${type}, ${actor}, ${data}::jsonb)`;
+        return `(${id}::uuid, ${type}::text, ${actor}::uuid, ${data}::jsonb)`;
       });
-      parts.push(`ev AS (INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ${tuples.join(', ')})`);
+      // The columns of a VALUES list keep their default names (column1, ...): the sql guard reads `v (` as a call of a function v.
+      parts.push(
+        `ev AS (INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data)
+                SELECT $1, v.column1, inc.id, v.column2, v.column3, v.column4 FROM inc, (VALUES ${tuples.join(', ')}) AS v)`,
+      );
     }
     const [incidentId, checkId, at, wake] = params(values, alert.incidentId, alert.checkId, date(alert.at), alert.wake);
     parts.push(
       `al AS (INSERT INTO incident_alerts (org_id, incident_id, check_id, first_at, last_at, count, wake)
-              VALUES ($1, ${incidentId}, ${checkId}, ${at}, ${at}, 1, ${wake}))`,
+              SELECT $1, ${incidentId}::uuid, ${checkId}::uuid, ${at}::timestamptz, ${at}::timestamptz, 1, ${wake}::text FROM inc)`,
     );
     if (payloads.length > 0) {
-      const tuples = payloads.map((payload) => `($1, 'notify', ${params(values, JSON.stringify(payload))[0] ?? ''}::jsonb)`);
-      parts.push(`ob AS (INSERT INTO outbox (org_id, kind, payload) VALUES ${tuples.join(', ')})`);
+      const tuples = payloads.map((payload) => `(${params(values, JSON.stringify(payload))[0] ?? ''}::jsonb)`);
+      parts.push(`ob AS (INSERT INTO outbox (org_id, kind, payload) SELECT $1, 'notify', v.column1 FROM inc, (VALUES ${tuples.join(', ')}) AS v)`);
     }
     const [fedCheck, fedEnv] = params(values, fed.checkId, fed.envId);
     parts.push(
@@ -734,21 +765,31 @@ export class IncidentStore {
                   AND ((i.kind = 'check' AND i.root_check_id = ${fedCheck})
                     OR EXISTS (SELECT 1 FROM incident_alerts a WHERE a.org_id = i.org_id AND a.incident_id = i.id AND a.check_id = ${fedCheck})))`,
     );
+    const none = INCIDENT_COLUMNS.split(',').map(() => 'NULL').join(', ');
     const rows = await this.#query(
       `WITH ${parts.join(',\n')}
-       SELECT true AS created, number, ${INCIDENT_COLUMNS} FROM inc
+       SELECT 'i' AS part, number, ${INCIDENT_COLUMNS}, NULL::json AS place FROM inc
        UNION ALL
-       SELECT false, NULL, ${INCIDENT_COLUMNS} FROM fed`,
+       SELECT 'f', NULL, ${INCIDENT_COLUMNS}, NULL FROM fed
+       UNION ALL
+       SELECT 'p', NULL, ${none}, (SELECT json_build_object('archived', archived, 'in_service', in_service) FROM place)`,
       values,
     );
-    const created = rows.find((row) => row['created'] === true);
+    const created = rows.find((row) => row['part'] === 'i');
     // The new incident as fedBy would read it after the insert: open, in the environment, the check's own or holding its alert row.
     const feeds = (row: Row): boolean =>
       String(row['env_id']).toLowerCase() === fed.envId.toLowerCase() &&
       row['status'] !== 'resolved' &&
       ((row['kind'] === 'check' && row['root_check_id'] === fed.checkId) || (alert.checkId === fed.checkId && alert.incidentId === row['id']));
-    const found = rows.filter((row) => row['created'] !== true || feeds(row));
-    return { number: Number(created?.['number']), fed: found.map(toIncident).sort(byId) };
+    const found = rows
+      .filter((row) => row['part'] === 'f' || (row === created && feeds(row)))
+      .map(toIncident)
+      .sort(byId);
+    const refusal = openingRefusal(placeOf(rows.find((row) => row['part'] === 'p')?.['place']));
+    if (created !== undefined) return { opened: true, number: Number(created['number']), fed: found };
+    // The insert is guarded by the same place: a place that allows it with nothing inserted is a defect, never a silent non-opening.
+    if (refusal === null) throw new Error('an opening its place allows inserted no incident');
+    return { opened: false, refusal, fed: found };
   }
 
   /**

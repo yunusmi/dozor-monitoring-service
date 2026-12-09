@@ -188,3 +188,7 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-282 round 1
 - `auth/security.integration.ts` 12-racer test asserts wall time under 10 s (may flake on slow runners).
 - `auth/README.md:46-49` does not say the reuse rule is enforced in one transaction.
+
+## T-254 round 1
+- `orgs/accept.controller.ts` lock order users -> credentials -> reset/email-code rows vs reset (reset row -> credentials -> users) and verify-email (code -> users): a simultaneous takeover and reset by the mailbox owner can end in 40P01 -> 409 try again (benign; note in the header comment).
+- No mail to the mailbox after a takeover (reset sends password_changed); a forwarded invite letter silently replaces an unconfirmed sign-up (recoverable by reset). Product call.

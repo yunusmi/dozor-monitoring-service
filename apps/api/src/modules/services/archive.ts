@@ -8,9 +8,8 @@ import { ApiError, FoundationError } from '../../app/index.ts';
 import type { EnvironmentHolders } from './environment-rules.ts';
 import type { Tenant } from './store.ts';
 
-/** How long an archived environment can be restored; then the janitor deletes what belongs to it. */
-export const RESTORE_DAYS = 30;
-export const RESTORE_MS = RESTORE_DAYS * 24 * 60 * 60 * 1000;
+/** How long an archived environment can be restored; then the janitor deletes what belongs to it. One value in core (T-296). */
+export { RESTORE_DAYS, RESTORE_MS } from '@dozor/core/environments';
 
 /**
  * MTTA of an incident resolved straight from "triggered" (core AckOnResolve): an archive is no acknowledgement, so `acked_at` stays

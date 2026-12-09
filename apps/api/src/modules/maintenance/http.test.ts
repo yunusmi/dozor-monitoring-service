@@ -11,10 +11,14 @@ const PROD = '0190a5b0-0000-7000-8000-0000000000e1';
 const STAGE = '0190a5b0-0000-7000-8000-0000000000e2';
 const GATEWAY = '0190a5b0-0000-7000-8000-0000000000b1';
 const DB = '0190a5b0-0000-7000-8000-0000000000b2';
+const CACHE = '0190a5b0-0000-7000-8000-0000000000b3';
+const ARCHIVED = '0190a5b0-0000-7000-8000-0000000000e3';
 const FOREIGN_SERVICE = '0190a5b0-0000-7000-8000-0000000000b9';
 const ENGINEER = '0190a5b0-0000-7000-8000-000000000001';
 const LIMITED = '0190a5b0-0000-7000-8000-000000000002';
 const VIEWER = '0190a5b0-0000-7000-8000-000000000003';
+const IN_ARCHIVED = '0190a5b0-0000-7000-8000-000000000004';
+const MIXED = '0190a5b0-0000-7000-8000-000000000005';
 const PATH = '/api/v1/maintenance';
 const H = 3_600_000;
 
@@ -28,15 +32,19 @@ const NOW = Date.parse('2026-12-04T12:00:00.000Z');
 function seed(): void {
   db.tables = {};
   db.audits.length = 0;
-  db.insert('Environment', { orgId: ORG, id: PROD, key: 'production' });
-  db.insert('Environment', { orgId: ORG, id: STAGE, key: 'staging' });
+  db.insert('Environment', { orgId: ORG, id: PROD, key: 'production', archivedAt: null });
+  db.insert('Environment', { orgId: ORG, id: STAGE, key: 'staging', archivedAt: null });
+  db.insert('Environment', { orgId: ORG, id: ARCHIVED, key: 'old', archivedAt: new Date(NOW - 24 * H) });
   db.insert('Service', { orgId: ORG, id: GATEWAY, name: 'gateway' });
   db.insert('Service', { orgId: ORG, id: DB, name: 'postgresql' });
+  db.insert('Service', { orgId: ORG, id: CACHE, name: 'redis' });
   db.insert('Service', { orgId: OTHER, id: FOREIGN_SERVICE, name: 'abroad' });
   db.insert('ServiceEnv', { orgId: ORG, serviceId: GATEWAY, envId: PROD });
   db.insert('ServiceEnv', { orgId: ORG, serviceId: GATEWAY, envId: STAGE });
   db.insert('ServiceEnv', { orgId: ORG, serviceId: DB, envId: PROD });
-  for (const [userId, role, envScope] of [[ENGINEER, 'engineer', null], [LIMITED, 'engineer', [STAGE]], [VIEWER, 'viewer', null]] as const) {
+  db.insert('ServiceEnv', { orgId: ORG, serviceId: DB, envId: ARCHIVED });
+  db.insert('ServiceEnv', { orgId: ORG, serviceId: CACHE, envId: ARCHIVED });
+  for (const [userId, role, envScope] of [[ENGINEER, 'engineer', null], [LIMITED, 'engineer', [STAGE]], [VIEWER, 'viewer', null], [IN_ARCHIVED, 'engineer', [ARCHIVED]], [MIXED, 'engineer', [ARCHIVED, STAGE]]] as const) {
     db.insert('Membership', { orgId: ORG, userId, role, scopeKind: envScope === null ? 'all' : 'list', envScope: envScope ?? [], teams: [] });
   }
 }
@@ -143,6 +151,29 @@ describe('GET /maintenance', () => {
     const res = await call(base, PATH, { user: LIMITED, org: ORG });
     expect(ids(res.body)).toEqual(['f001', 'f003', 'f004']);
     expect((res.body as { items: { service_ids: string[] }[] }).items[0]?.service_ids).toEqual([GATEWAY]);
+  });
+
+  it('an archived environment of the scope grants nothing (T-296): only the live part of the scope counts', async () => {
+    stored('0190a5b0-0000-7000-8000-00000000f005', NOW + 12 * H, NOW + 13 * H, [CACHE]); // a service only in the archived environment
+    stored('0190a5b0-0000-7000-8000-00000000f006', NOW + 13 * H, NOW + 14 * H, [DB, CACHE]); // production and the archived one
+    // Scope staging + archived: exactly what a member of staging alone sees, with only the services seen through staging.
+    const mixed = await call(base, PATH, { user: MIXED, org: ORG });
+    expect(mixed.status).toBe(200);
+    expect(ids(mixed.body)).toEqual(['f001', 'f003', 'f004']);
+    expect((mixed.body as { items: { service_ids: string[] }[] }).items.map((w) => w.service_ids)).toEqual([[GATEWAY], [GATEWAY], [GATEWAY]]);
+    expect(mixed.body).toEqual((await call(base, PATH, { user: LIMITED, org: ORG })).body);
+  });
+
+  it('a scope of archived environments only is refused like one whose environments are gone, never every window (T-296)', async () => {
+    const res = await call(base, PATH, { user: IN_ARCHIVED, org: ORG });
+    expect(res).toMatchObject({ status: 403, body: { error: { code: 'env_scope_denied' } } });
+  });
+
+  it('a window is company-wide: a member of every environment still sees those that name a service of an archived environment', async () => {
+    stored('0190a5b0-0000-7000-8000-00000000f005', NOW + 12 * H, NOW + 13 * H, [CACHE]);
+    const res = await call(base, PATH, { user: VIEWER, org: ORG });
+    expect(ids(res.body)).toEqual(['f005', 'f001', 'f002', 'f003', 'f004']);
+    expect((res.body as { items: { service_ids: string[] }[] }).items[0]?.service_ids).toEqual([CACHE]);
   });
 
   it('another company sees nothing of these', async () => {

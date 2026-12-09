@@ -11711,7 +11711,7 @@
         "open questions Q-16 Q-27 Q-29 Q-31 Q-41 stay parameters"
       ],
       "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - B1 extra round trip per settle (fold rules into settleLoad), B2 lifecycle orphan_close_days/max_open_days not applied (janitor now in owns), I1 rules quorum above a check's locations blocks alerting (interim clamp, owner question), minors M1-M5 | round 2 (opus): CHANGES_REQUESTED - I1 clamp overrode Q-20 block for checks at default min_locations (clamp only when rules raise above the check own value); minors: no clamp without clouds, history read size test",
+      "review": "round 1 (opus): CHANGES_REQUESTED - B1 extra round trip per settle (fold rules into settleLoad), B2 lifecycle orphan_close_days/max_open_days not applied (janitor now in owns), I1 rules quorum above a check's locations blocks alerting (interim clamp, owner question), minors M1-M5 | round 2 (opus): CHANGES_REQUESTED - I1 clamp overrode Q-20 block for checks at default min_locations (clamp only when rules raise above the check own value); minors: no clamp without clouds, history read size test | round 2 fix 42d82c10 checked by the orchestrator: clamp only above the check own column, no clamp without clouds, flap 10 test",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

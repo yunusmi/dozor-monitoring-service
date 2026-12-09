@@ -11,6 +11,14 @@
 //                        the webhook sender the HMAC secrets of webhook channels. Required when WORKER_LOCATIONS is set or
 //                        NOTIFIER_WEBHOOK=on; checked whenever it is set (a typo never waits for the first run).
 //
+// The janitor (T-058, wired by T-260; jobs/janitor) runs with the scheduler (WORKER_SCHEDULER=on). It needs no leader: every statement
+// locks its rows (SKIP LOCKED, heartbeat_runs waits one bounded statement), so several workers split the work and never do a thing twice.
+// Both are read and checked whenever they are set, also with WORKER_SCHEDULER=off (a typo never waits for the next deploy).
+//   JANITOR_HEARTBEAT_RUNS_DAYS   INTERIM Q-120 (open)  days heartbeat_runs are kept, 1..3650, default 30 (as the raw check results,
+//                                 Q-62); the newest signal of each event per check and open starts are kept whatever the window
+//   JANITOR_COMPANIES_PER_TICK    companies one janitor tick (60 s) reads, 1..10000, default 100: a pass over N companies takes
+//                                 N / this ticks (README, "Janitor"; a time budget per tick needs a change in jobs/janitor)
+//
 // The notifier (T-052, wired by T-221): the outbox relay and the delivery consumer with the senders of this instance.
 //   WORKER_NOTIFIER      'on' or 'off', required (no default): this process runs the relay and the delivery consumer; at least one
 //                        worker of a deployment must run with it on, otherwise nothing is delivered
@@ -68,6 +76,25 @@ export interface WorkerConfig {
   readonly prefetch: number;
   /** null: WORKER_NOTIFIER=off, this process runs no relay and no delivery consumer. */
   readonly notifier: NotifierConfig | null;
+  /**
+   * The janitor of this process (T-260). null: it runs none (WORKER_SCHEDULER=off). loadConfig always sets it; absent is null
+   * (configurations built before T-260).
+   */
+  readonly janitor?: JanitorConfig | null;
+}
+
+/** A day in milliseconds (the janitor's windows are whole days). */
+const DAY_MS = 86_400_000;
+
+/** INTERIM Q-120 (open): heartbeat_runs are kept 30 days, the window of the raw check results (Q-62), until the owner gives one. */
+export const HEARTBEAT_RUNS_DAYS_INTERIM_Q120 = 30;
+/** The janitor's own default (jobs/janitor janitor.ts): companies per tick. */
+export const JANITOR_COMPANIES_PER_TICK = 100;
+
+export interface JanitorConfig {
+  /** JANITOR_HEARTBEAT_RUNS_DAYS in milliseconds (JanitorParams.heartbeatRunsRetentionMs). */
+  readonly heartbeatRunsRetentionMs: number;
+  readonly companiesPerTick: number;
 }
 
 export interface EmailConfig {
@@ -357,6 +384,14 @@ function push(env: Readonly<Record<string, string | undefined>>): PushConfig {
   }
 }
 
+function janitor(env: Readonly<Record<string, string | undefined>>): JanitorConfig {
+  const days = integer('JANITOR_HEARTBEAT_RUNS_DAYS', env['JANITOR_HEARTBEAT_RUNS_DAYS'], HEARTBEAT_RUNS_DAYS_INTERIM_Q120, 1, 3650);
+  return {
+    heartbeatRunsRetentionMs: days * DAY_MS,
+    companiesPerTick: integer('JANITOR_COMPANIES_PER_TICK', env['JANITOR_COMPANIES_PER_TICK'], JANITOR_COMPANIES_PER_TICK, 1, 10_000),
+  };
+}
+
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): WorkerConfig {
   const runs = locations(env['WORKER_LOCATIONS']);
   // No default: a worker that silently delivers nothing must not be possible (DECISIONS, T-221).
@@ -364,6 +399,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
   const emailOn = notifierOn && requiredFlag('NOTIFIER_EMAIL', env['NOTIFIER_EMAIL'], 'WORKER_NOTIFIER=on');
   const webhookOn = notifierOn && requiredFlag('NOTIFIER_WEBHOOK', env['NOTIFIER_WEBHOOK'], 'WORKER_NOTIFIER=on');
   const needsKey = [runs.length > 0 ? 'WORKER_LOCATIONS' : null, webhookOn ? 'NOTIFIER_WEBHOOK=on' : null].filter((name) => name !== null);
+  const scheduler = flag('WORKER_SCHEDULER', env['WORKER_SCHEDULER'], true);
+  const cleaning = janitor(env);
   const config: WorkerConfig = {
     appDatabase: database('DATABASE_URL', env['DATABASE_URL'], 'dozor-worker'),
     systemDatabase: database('DATABASE_SYSTEM_URL', env['DATABASE_SYSTEM_URL'], 'dozor-scheduler'),
@@ -371,9 +408,10 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
     amqpUrl: brokerUrl('AMQP_URL', env['AMQP_URL'], ['amqp:', 'amqps:']),
     redisUrl: brokerUrl('REDIS_URL', env['REDIS_URL'], ['redis:', 'rediss:']),
     locations: runs,
-    scheduler: flag('WORKER_SCHEDULER', env['WORKER_SCHEDULER'], true),
+    scheduler,
     prefetch: integer('WORKER_PREFETCH', env['WORKER_PREFETCH'], 16, 1, 256),
     notifier: null,
+    janitor: scheduler ? cleaning : null,
   };
   const keyring = readKeyring(env['ENCRYPTION_KEY'], needsKey.length === 0 ? null : needsKey.join(' or '));
   if (!notifierOn) return config;

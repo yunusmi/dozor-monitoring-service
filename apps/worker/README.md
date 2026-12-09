@@ -24,7 +24,7 @@ the run queues of the slot's vhost: a slot belongs to one run at a time.
 ## Variables
 
 `DATABASE_URL` (dozor_app), `DATABASE_SYSTEM_URL` (dozor_system), `AMQP_URL`, `REDIS_URL`, `WORKER_LOCATIONS` (`fra,hel,msk`, empty = no
-runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_KEY`. A remote broker or Redis needs TLS (`amqps:`,
+runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_KEY`, `JANITOR_HEARTBEAT_RUNS_DAYS` (1..3650, INTERIM Q-120 30) and `JANITOR_COMPANIES_PER_TICK` (1..10000, 100; see "On-call swaps and the janitor"). A remote broker or Redis needs TLS (`amqps:`,
 `rediss:`). Template: [.env.example](.env.example).
 
 - `ENCRYPTION_KEY`: the keyring of the API (same value, `<id>:active:<base64 of 32 bytes>[,<id>:decrypt:...]`). The check runner
@@ -105,7 +105,7 @@ with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new varia
   (`os.totalmem()`), whatever else runs on it: set a memory limit on the container, or a `WORKER_PREFETCH` small enough that
   `prefetch x locations x 64 MB + 512 MB` fits what the worker may really use.
 - **Shutdown**: SIGTERM/SIGINT stop claiming and consuming, in this order: all producers at once (scheduler, round sweep, heartbeat sweep,
-  agent offline sweep, escalation timer, outbox relay: told to stop together and settled together, so the longest counts, not the sum),
+  agent offline sweep, escalation timer, swap expiry sweep, janitor, outbox relay: told to stop together and settled together, so the longest counts, not the sum),
   then the run consumers and the delivery consumer together (one grace of 12 s for runs and deliveries, not two), then
   close the check runner (`runner.close()`: its threads and its database), the mailer, the broker and the databases. Every step runs
   even when an earlier one fails (each failure is logged under its own event, the first is thrown at the end as it is, also an
@@ -126,6 +126,30 @@ with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new varia
   **Deploy note:** the index is built inside the migration's transaction (plain `CREATE INDEX`), so it blocks writes to the outbox
   (new notifications, delivery results) while it builds. The outbox keeps its final rows and has no retention yet: on a large
   production outbox, run this migration in a quiet window.
+
+## On-call swaps and the janitor (T-260)
+
+- **Swap expiry sweep** (`src/oncall/expiry.ts`, former T-262): starts and stops with the scheduler (`WORKER_SCHEDULER=on`), no leader. In
+  the scope of one company it locks the pending swap requests whose shift has started (`FOR NO KEY UPDATE SKIP LOCKED`, database clock),
+  core `expireSwapRequests` decides, each is written `expired` (with `decided_at`) only while it is still pending, and one outbox row
+  `{v: 1, source: 'oncall_swap', event: 'oncall.swap.expired', userId: <the person who asked>, ...}` is written per request in the same
+  transaction. A request starting exactly now is not expired (the API may still accept it). Two workers never expire a request twice;
+  an accept of the API racing it changes nothing once the sweep wrote first (and the other way round). A tick walks the companies after
+  a cursor until its time budget (10 s) is spent, so many companies take more ticks, not longer ones; tick 30 s. A stop ends the pass
+  after the company in flight. No audit row (like the janitor: `audit_log.source` has no worker value, Q-62 item 5).
+- **Swap notices are not delivered yet.** The payload of `source: 'oncall_swap'` (requested, accepted, declined, cancelled, expired) is a
+  strict schema in `src/notifier/core/payload.ts` (`OncallSwapSchema`, `oncallSwapPayload`; it checks that the person told is the one
+  core names), but `readMessage` does not read it: the notifier fails such a row at once as unreadable, like any unknown source. The
+  delivery needs a swap subject in the fan-out and in the email, push and Telegram senders (outside T-260's owns; see its report).
+- **Janitor** (`src/jobs/janitor`, T-058, wired by T-260): starts and stops with the scheduler (`WORKER_SCHEDULER=on`). It is safe on every
+  such worker at once: every statement locks its rows (`SKIP LOCKED`; `heartbeat_runs` waits for one bounded statement), so several
+  janitors split the work and never do a thing twice. Settings: `JANITOR_HEARTBEAT_RUNS_DAYS` (INTERIM Q-120, default 30 days, said in
+  `worker.started`) and `JANITOR_COMPANIES_PER_TICK` (default 100; tick 60 s). Every statement has a scope timeout of 8 s
+  (`JANITOR_SCOPE_TIMEOUT_MS`), so a stop waits at most 24 s (the statement in flight and the two list statements after it).
+  **Throughput (known gap, T-058 review m2):** a company is visited once per pass, and a pass over N companies takes N / 100 ticks of
+  60 s; one visit deletes at most 10 x 500 decided rounds. A company with many check environments can produce more rounds per pass than
+  that. Raise `JANITOR_COMPANIES_PER_TICK` with the number of companies; a time budget per tick (and a stop guard before the archived
+  environments list) needs a change in `src/jobs/janitor/janitor.ts`, not done here.
 
 ## Agent results: rollout, dead letters, failover (T-215, T-318)
 

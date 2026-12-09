@@ -9072,7 +9072,8 @@
       "owns": [
         "apps/api/src/modules/orgs/accept.controller.ts",
         "apps/api/src/modules/orgs/accept.ts",
-        "apps/api/src/modules/orgs/accept.integration.ts"
+        "apps/api/src/modules/orgs/accept.integration.ts",
+        "apps/api/src/modules/orgs/orgs.integration.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -9807,7 +9808,11 @@
         "T-202"
       ],
       "owns": [
-        "apps/worker/src/domains/**"
+        "apps/worker/src/domains/**",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/README.md"
       ],
       "status": "CHANGES_REQUESTED",
       "acceptance": [

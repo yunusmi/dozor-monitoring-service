@@ -6812,7 +6812,7 @@
         "apps/api/src/modules/secrets/README.md",
         "apps/api/src/modules/secrets/secrets.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "packages/database/README.md lists secret_values.not_after in the grant matrix and the column table and says updated_at moves only on value_enc",
         "the secrets README has a deploy note: no mixed old/new API instances after 0003-03, roll the code back before running down",

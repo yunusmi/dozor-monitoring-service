@@ -237,7 +237,7 @@
 | T-324 | Terraform provider in Go (split from T-094; blocked by Q-119): resources from the OpenAPI x-dozor-terraform map, managed_by enforced by the API, GET /api/v1/openapi.json served | backend | T-094 | ⬜ TODO |  |  |
 | T-325 | OpenAPI minors (found during T-094 review): schema-fidelity test covers parameters and all responses, z.record body not dropped as empty, recursive-schema guard, regression test that subtrees differi… | backend | T-094 | ⬜ TODO |  |  |
 | T-326 | Notifier locale minors (found during T-264 review): Telegram buttons in the contact's language, English escalation_invalid wording, locale read folded into the push membership query and after cancelO… | backend | T-264 | ⬜ TODO |  |  |
-| T-328 | Digest and shift reminders (split from T-058): digest at the company time and zone, shift reminder 24 h ahead, once per day/shift across two workers | backend | T-058, T-310 | ⬜ TODO |  |  |
+| T-328 | Digest, shift reminder and SLO burn alerts (coverage map package 3): producers that write once-only outbox rows (scheduled_sends from T-310) - the daily digest at the company time and zone, the shift… | backend | T-058 | 🟡 IN_PROGRESS |  |  |
 | T-329 | Retention grants (split from T-058): DELETE and narrow SELECT for dozor_system on sessions, refresh_tokens, password_reset_tokens, pairing_codes, email_codes; DELETE on deploys for dozor_app; audit s… | backend | T-058, T-220 | ⬜ TODO |  |  |
 | T-330 | Janitor minors (found during T-058 review): heartbeat prune not quadratic for start-only jobs, purged archived environments not revisited every pass, a page of corrupt incidents does not block later … | backend | T-058 | ⬜ TODO |  |  |
 | T-331 | Heartbeat sweep and the rest agree on a service without service_envs rows (found during T-058 review): checks/heartbeat/sweep.ts treats it as present in every environment, escalation checkState, api … | backend | T-058 | ⬜ TODO |  |  |
@@ -249,7 +249,8 @@
 | T-337 | Web checks per the handoff (coverage map, package 4): G1 'All checks' list across services with filters and status, editing a saved check from S4/K1 on the existing checks CRUD API | frontend | T-201 | 🔍 IN_REVIEW |  |  |
 | T-338 | Web A2 incident per the handoff (coverage map, package 4): dependency chain with the root cause, last-error block of the failing check, member names instead of ids | frontend | T-057 | 🟡 IN_PROGRESS |  |  |
 | T-339 | Alert rules in effect (coverage map package 2): GET/PUT /alert-rules and /digest served from the T-310 tables (RulesController registered), the incident engine reads the company defaults and the per-… | backend | T-220 | 🟡 IN_PROGRESS |  |  |
-| T-340 | Swap notice delivery (rest of T-260): readMessage reads oncall_swap, a router in notifier/core/index.ts sends it to a person-addressed planner in notifier/oncall, email/telegram/push sender branches … | backend | T-260, T-268 | ⬜ TODO |  |  |
+| T-340 | Person-addressed deliveries: swap notices (rest of T-260), digest, shift reminder, SLO burn (T-328 payloads): readMessage reads oncall_swap, a router in notifier/core/index.ts sends it to a person-ad… | backend | T-260, T-268, T-328 | ⬜ TODO |  |  |
+| T-341 | Web G3 notifications per the handoff (coverage map package 4): add and edit channels (telegram, email, webhook, push), routing matrix event type x channel, delivery reliability and counters as far as… | frontend | T-311 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

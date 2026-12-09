@@ -11613,7 +11613,8 @@
         "apps/worker/src/notifier/core/fanout.test.ts",
         "apps/worker/src/notifier/core/notifier.integration.ts",
         "apps/worker/src/notifier/oncall/planner.ts",
-        "apps/worker/src/notifier/oncall/planner.test.ts"
+        "apps/worker/src/notifier/oncall/planner.test.ts",
+        "apps/worker/src/notifier/core/fanout.decision.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -160,3 +160,7 @@ Each item: task it came from, where, what. Strike through when done.
 - `insertIncident` (agent offline sweep) does not re-check the place under the lock (same race kind).
 - `apps/worker/src/escalation/README.md:52` and `incidents/notifications.ts` Notified.stamp comment still say the engine writers are unstamped until T-279.
 - Load flake seen again: web onboarding.test.tsx "each step puts the focus on its heading" failed in the T-350 full web run (2124/2125), passes alone 36/36.
+
+## T-344 (menu, X7) round 1
+- X7 search text mentions environment and status filters; search has only the environment (mockup text).
+- `alerting/NotificationsPage.tsx:505` templates link uses raw `dz-btn dz-btn-ghost` classes instead of the Button API.

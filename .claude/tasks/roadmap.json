@@ -8530,7 +8530,7 @@
     {
       "id": "T-238",
       "title": "Archived environments, rest (split from T-177): pipeline companyEnvIdsOf and app/access.ts, orgs/data.ts companyEnvIds (member PATCH and invite cannot name only an archived environment), checks and deploys access, the worker scheduler does not schedule and the engine does not open incidents in an archived environment, janitor wired into worker.ts",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "agent": "backend",
       "deps": [
         "T-177",
@@ -8552,7 +8552,19 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/agents/sweep.ts",
         "apps/api/src/modules/agents/incidents.ts",
-        "apps/api/src/modules/agents/agents.controller.ts"
+        "apps/api/src/modules/agents/agents.controller.ts",
+        "apps/api/src/app/access.test.ts",
+        "apps/api/src/modules/agents/agents.controller.test.ts",
+        "apps/api/src/modules/agents/agents.integration.ts",
+        "apps/api/src/modules/checks/access.test.ts",
+        "apps/api/src/modules/checks/checks.integration.ts",
+        "apps/api/src/modules/deploys/access.test.ts",
+        "apps/api/src/modules/orgs/orgs.integration.ts",
+        "apps/worker/src/agents/sweep.integration.ts",
+        "apps/worker/src/agents/sweep.test.ts",
+        "apps/worker/src/checks/runner.integration.ts",
+        "apps/worker/src/integration/scheduler.integration.ts",
+        "apps/worker/src/worker.stop.test.ts"
       ],
       "acceptance": [
         "every listed reader ignores archived environments with a test each",
@@ -11942,9 +11954,16 @@
         "apps/web/src/features/incidents/**",
         "apps/web/src/features/agents/**",
         "apps/web/src/features/alerting/**",
-        "apps/web/src/features/search/**"
+        "apps/web/src/features/search/**",
+        "apps/web/src/features/imports/imports.test.tsx",
+        "apps/web/src/features/profile/profile.test.tsx",
+        "apps/web/src/features/profile/ProfilePage.tsx",
+        "apps/web/src/features/profile/messages.ts",
+        "apps/web/src/features/oncall/OnCallPage.tsx",
+        "apps/web/src/features/oncall/messages.ts",
+        "apps/web/src/features/oncall/oncall.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "menu sections, order and entries match the handoff",
         "X7 empty states per the mockup",
@@ -11953,7 +11972,7 @@
         "web lint, typecheck, test green"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 screens out of the menu lose their section (env switch jumps to Обзор, nothing marked, settings pages show the app menu); I2 escalation policies, security and sessions reachable only via ⌘K; I3 search reset opens other-env hits in the current env; I4 test fixes uncommitted",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

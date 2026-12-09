@@ -3,8 +3,10 @@
 // although RLS filters as well (store.ts says why).
 //
 // Delivery counters. A delivery to a company channel is an outbox row of the notifier's fan-out (apps/worker notifier core payload.ts
-// DeliverySchema): `payload.source = 'delivery'`, `payload.target = {type: 'channel', channelId}`; a personal contact has
-// `target.type = 'contact'`. The state is the outbox status (pending, sent, failed, expired). The outbox has no index by time or by
+// DeliverySchema): kind `notify` or `webhook` (payload.ts readMessage), `payload.source = 'delivery'`, `payload.target = {type:
+// 'channel', channelId}`; a personal contact has `target.type = 'contact'`. A mail to a status page subscriber is also
+// `source = 'delivery'` but of kind `status_email` (notifier/status/payload.ts): not an alert, never counted (it still counts towards
+// the rows read, so the bound holds). The state is the outbox status (pending, sent, failed, expired). The outbox has no index by time or by
 // channel, so ONE statement walks the newest `scanRows` rows of the company down its primary key (org_id, id), backwards, and counts
 // those created within the window: bounded whatever the size of the outbox. When the oldest row read is still inside the window the
 // window held more rows than were read: `truncated`, every number a lower bound. Ids grow with the inserts, so newest-by-id is
@@ -98,18 +100,19 @@ export function deliveryReadOf(rows: readonly Row[], scanRows: number): Delivery
 export async function readDeliveryCounts(t: Tenant, windowHours: number, scanRows: number): Promise<DeliveryRead> {
   if (!Number.isSafeInteger(windowHours) || windowHours < 1 || !Number.isSafeInteger(scanRows) || scanRows < 1) throw new RangeError('delivery counters: bad bounds');
   const rows = await t.query(
-    `WITH recent AS (SELECT status, created_at, payload FROM outbox WHERE org_id = $1 ORDER BY id DESC LIMIT $2),
+    `WITH recent AS (SELECT kind, status, created_at, payload ->> 'source' AS source, payload -> 'target' AS target
+                       FROM outbox WHERE org_id = $1 ORDER BY id DESC LIMIT $2),
           bound AS (SELECT now() - $3::integer * interval '1 hour' AS since)
      SELECT b.since, (SELECT count(*) FROM recent)::text AS scanned, (SELECT min(created_at) FROM recent) AS oldest,
             x.target, x.queued, x.expired, x.errors
        FROM bound b
        LEFT JOIN LATERAL (
-         SELECT CASE WHEN r.payload -> 'target' ->> 'type' = 'channel' THEN r.payload -> 'target' ->> 'channelId' END AS target,
+         SELECT CASE WHEN r.target ->> 'type' = 'channel' THEN r.target ->> 'channelId' END AS target,
                 (count(*) FILTER (WHERE r.status = 'pending'))::text AS queued,
                 (count(*) FILTER (WHERE r.status = 'expired'))::text AS expired,
                 (count(*) FILTER (WHERE r.status = 'failed'))::text AS errors
            FROM recent r
-          WHERE r.created_at >= b.since AND r.payload ->> 'source' = 'delivery'
+          WHERE r.created_at >= b.since AND r.source = 'delivery' AND r.kind IN ('notify', 'webhook')
           GROUP BY 1
        ) x ON true`,
     [t.orgId, scanRows, windowHours],

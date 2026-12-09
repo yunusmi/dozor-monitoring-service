@@ -202,6 +202,14 @@ describe('delivery counters (GET /channels/delivery-stats)', () => {
     };
     // a parent row of the fan-out is not a delivery
     await db.tenant(a.orgId, (s) => s.query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", [a.orgId, JSON.stringify({ v: 1, source: 'incident', incidentId: randomUUID() })]));
+    // a mail to a status page subscriber is a `delivery` too (worker notifier/status/payload.ts StatusDeliverySchema), but not an alert
+    const subscriberMail = { v: 1, source: 'delivery', parent: '1', pageId: randomUUID(), subscriberId: randomUUID(), subject: { type: 'update' } };
+    const statusRows = await Promise.all(
+      ['failed', 'expired', 'pending'].map(() =>
+        db.tenant(a.orgId, (s) => s.query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'status_email', $2::jsonb) RETURNING id::text AS id", [a.orgId, JSON.stringify(subscriberMail)])),
+      ),
+    );
+    const [statusFailed, statusExpired] = statusRows.map((r) => String(r[0]?.['id']));
     await setOutbox([
       { id: rows.mailFailed, status: 'failed', hoursAgo: 1 },
       { id: rows.mailExpired, status: 'expired', hoursAgo: 23 },
@@ -210,9 +218,12 @@ describe('delivery counters (GET /channels/delivery-stats)', () => {
       { id: rows.hookExpired, status: 'expired', hoursAgo: 2 },
       { id: rows.contactFailed, status: 'failed', hoursAgo: 3 },
       { id: rows.foreignFailed, status: 'failed', hoursAgo: 1 },
+      { id: String(statusFailed), status: 'failed', hoursAgo: 1 },
+      { id: String(statusExpired), status: 'expired', hoursAgo: 1 },
     ]);
     const answer = await call('/api/v1/channels/delivery-stats', viewer);
     expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    // the subscriber mails (one each of failed, expired, pending) would make these 3, 3, 3
     expect(answer.body).toMatchObject({ window_hours: 24, truncated: false, totals: { queued: 2, expired: 2, errors: 2 } });
     const since = Date.parse(String(answer.body['since']));
     expect(Math.abs(Date.now() - 24 * 3_600_000 - since)).toBeLessThan(60_000);

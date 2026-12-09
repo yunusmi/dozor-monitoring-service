@@ -12320,7 +12320,7 @@
         "apps/worker/src/notifier/core/topology.ts",
         "apps/worker/src/integration/notifier-wiring.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the notifier topology is declared before connected becomes true (topology hook in Broker#connectOnce or assertTopology)",
         "the realtime relay checked for the same race",
@@ -12331,8 +12331,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:36:03.026Z"
     }
   ]
 }

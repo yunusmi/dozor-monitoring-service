@@ -262,7 +262,7 @@
 | T-351 | Web R1 on-call per the handoff (coverage map package 4): reorder layer members through PATCH /schedules/{id}/layers/{kind}, list vacations from GET /schedules/{id}/vacations, delete an override (no D… | frontend | T-062 | ⚙️ CONFIGURED | after main merge: check-diff 9 files in owns, web lint/typecheck/test 81 files/2117 pass; gate GREEN (implementer, round 1) |  |
 | T-352 | K4 SAN and the services SSL tab (found during T-350): the worker (checks/result.ts) and the agent (results/map.ts) store chain[0].alt_names, so the API serves san; features/services reads the certifi… | backend | T-350, T-344 | ⚙️ CONFIGURED | review round 1 APPROVED (opus) + confirm of 7a78dcd7 APPROVED; agent: worker/agent/web lint+typecheck clean, full web 2169/2169; orchestrator after merging main: worker checks 65/65, agent 115/115, w… |  |
 | T-353 | Checks on a domain whose confirmation was revoked (found during the T-213 review): a proof-gone look (and the T-277 sweep) revokes a confirmed domain but its fast cloud checks keep running, and the r… | backend | T-213, T-277 | ⬜ TODO |  |  |
-| T-354 | Notify queue declared before the relay can publish (found during the T-277 checks): on a vhost without dozor.notify.deliver the broker sets its publisher (connected) before the delivery consumer decl… | backend |  | ⬜ TODO |  |  |
+| T-354 | Notify queue declared before the relay can publish (found during the T-277 checks): on a vhost without dozor.notify.deliver the broker sets its publisher (connected) before the delivery consumer decl… | backend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

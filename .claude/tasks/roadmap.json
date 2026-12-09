@@ -9234,7 +9234,7 @@
         "apps/worker/src/notifier/push/sender.ts",
         "apps/worker/src/notifier/push/sender.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "requested swap tells the recipient, accepted swap tells both people",
         "localized ru/en text",
@@ -11705,6 +11705,46 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T12:04:10.084Z"
+    },
+    {
+      "id": "T-340",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Swap notice delivery (rest of T-260): readMessage reads oncall_swap, a router in notifier/core/index.ts sends it to a person-addressed planner in notifier/oncall, email/telegram/push sender branches use swapNoticeTexts; fanout.ts:60 refuses every non-incident non-round_invalid message as not_a_fanout",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-260",
+        "T-268"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/payload.test.ts",
+        "apps/worker/src/notifier/core/index.ts",
+        "apps/worker/src/notifier/core/fanout.ts",
+        "apps/worker/src/notifier/core/audience.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts",
+        "apps/worker/src/notifier/oncall/**",
+        "apps/worker/src/notifier/email/**",
+        "apps/worker/src/notifier/telegram/**",
+        "apps/worker/src/notifier/push/sender.ts",
+        "apps/worker/src/notifier/push/sender.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "requested swap tells the recipient, accepted tells both, declined/cancelled/expired per core addressee rule",
+        "person channels and personal rules as incident deliveries",
+        "ru/en by recipient locale",
+        "unknown source still fails closed",
+        "notifier integration test",
+        "the expiry rows of the T-260 sweep are delivered"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

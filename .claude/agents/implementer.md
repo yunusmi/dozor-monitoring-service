@@ -2,7 +2,7 @@
 name: implementer
 description: Generic implementation agent for any zone. Use for a well-scoped task with explicit owns (paths), acceptance criteria and checks. Writes code and tests inside its zone only; does not review its own work.
 tools: Read, Edit, Write, Bash, Grep, Glob, Skill
-model: sonnet
+model: opus
 maxTurns: 80
 ---
 

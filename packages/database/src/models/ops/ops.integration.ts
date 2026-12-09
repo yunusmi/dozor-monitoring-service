@@ -412,6 +412,23 @@ describe('the scheduler and the outbox relay (dozor_system)', () => {
     expect(await tryIn(a.orgId, `UPDATE public.check_rounds SET deadline_at = deadline_at WHERE env_id = $1`, [a.otherEnvId])).toBe('42501');
   });
 
+  it('a round is not invalid by default; the app marks it with the verdict (T-220), the system role cannot read the mark', async () => {
+    const at = new Date(Date.now() - 600_000);
+    await commit(a.orgId, `INSERT INTO check_rounds (org_id, check_id, env_id, at, deadline_at, expected) VALUES ($1, $2, $3, $4, $4, '[]')`, [
+      a.orgId,
+      a.checkId,
+      a.otherEnvId,
+      at,
+    ]);
+    const mark = () => inOrg(a.orgId, () => rows<{ invalid: boolean }>(app, 'SELECT invalid FROM public.check_rounds WHERE env_id = $1 AND at = $2', [a.otherEnvId, at]));
+    expect((await mark())[0]?.invalid).toBe(false);
+    await commit(a.orgId, `UPDATE check_rounds SET verdict = 'blind', invalid = true WHERE env_id = $1 AND at = $2`, [a.otherEnvId, at]);
+    expect((await mark())[0]?.invalid).toBe(true);
+    await withClient('dozor_system', async (system) => {
+      expect(await stateOf(() => system.query('SELECT invalid FROM public.check_rounds LIMIT 1'))).toBe('42501');
+    });
+  });
+
   it('a new outbox row has no next_retry_at and the app cannot write the delivery state; the relay moves it', async () => {
     await inOrg(a.orgId, async () => {
       const made = await rows<{ id: string; status: string; attempts: number; max_attempts: number; next_retry_at: Date | null; last_attempt_at: Date | null; retry_delay_ms: string | null }>(

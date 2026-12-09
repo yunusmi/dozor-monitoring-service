@@ -94,3 +94,32 @@ against the rules of core, field named), `conflict` (taken name or key, `prod`/`
 
 - Readers outside this module skipping `archived_at`, and the janitor: T-177. `copy.rules`: T-179. Token reads in core: T-178.
 - An address only an agent may use (`address_via: agent`, Q-39) cannot be set through the API: the contract has no field for it.
+
+## SSL checks that follow an address (T-200, `ssl-auto.ts`)
+
+`PUT /services/{id}/envs/{env}` calls `plannedSslChecks` of the checks module after the address row is written, in the same
+transaction (service row locked first). Each missing https `host:port` of the enabled addresses gets an SSL check made like the
+checks module makes it (`SSL_DEFAULTS` 14/3 days, severity critical, audited `checks.sslAuto`); existing checks are never changed or
+widened.
+- **Template.** The oldest HTTP check of the service that runs in the environment of the address (own list or the service's). A
+  service with no such HTTP check gets nothing: there is nothing to copy locations, interval, timeout and flapping from, and no
+  default is invented. `POST /services` creates a new service with no checks, so it plans nothing.
+- **Any change plans.** The plan covers every address of the service, so a later change also creates checks missing for older ones.
+- **No right to manage checks** (a token with only `services:write`, a role without `checks.manage`): the address is set, no SSL check
+  is created, no error.
+- **Removal.** Removing, switching off or replacing an address deletes no SSL check (the old one stays until a person deletes it).
+- **Limit.** Over 1000 checks of a service: `limit_reached` for a caller who may manage checks, the whole change rolls back.
+- **Stale locations (Q-62).** An HTTP check may still name an agent that was deleted. The copy leaves such locations out
+  (`minLocations` is capped at what is left); a template with no location left is skipped, and the address change still succeeds.
+- **Order.** `serialiseCompany` first (see the limits below), then the environments, then the service; per planned check authorisation
+  comes before the limit, so a caller who may not manage checks never learns of it.
+- **Imports** (`imports/engine.ts`) create services through `POST /services` with the address in the body and never call `PUT envs`, so
+  this trigger does not run for them: the SSL checks of an import are those `checks.create` adds to an HTTP check, judged there by the
+  same `enforceLimits` (a refusal is a skip of that service in the import's report).
+- **Limits of unconfirmed domains (Q-06).** `PUT envs` takes `serialiseCompany` (NO KEY UPDATE on the company; then the environments, then
+  the service: the order of `checks.create`), because the count of the company's checks must not be passed by two requests at once.
+  Two things are judged with `enforceLimits` of the checks module: (1) every SSL check before it is created (as `addSslChecks` there),
+  (2) every HTTP check that runs in the environment, when its address is new, changed or switched on: the address is the host such a check
+  reaches, so the change moves it to a new host. An unchanged address is not judged again. **Decision:** a refusal (`domain_not_verified`,
+  `limit_reached`, the code of the checks module) fails the address change and rolls the whole transaction back, as `checks.create`.
+  `COUNT_SCAN_LIMIT` is provided by this module with the default of the checks module.

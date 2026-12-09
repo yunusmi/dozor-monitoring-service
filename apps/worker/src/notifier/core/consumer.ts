@@ -11,10 +11,12 @@
 //  5. ack
 // Postgres is the truth: every message is acked, also after an error. A row whose message is gone is claimed again by the relay
 // when its claim or take runs out.
+// Rows of kind status_email (T-271, notifier/status) go through the same claim, take and result; their handlers are `handlers.status`.
 import { type AttemptOutcome, applyAttempt, isExpired } from '@dozor/core/notify';
 import type { Channel, ChannelModel, ConsumeMessage } from 'amqplib';
 import { type Broker, reason } from '../../amqp/broker.ts';
 import type { Logger } from '../../logger.ts';
+import { readStatusMessage, STATUS_KIND, type StatusMessage } from '../status/payload.ts';
 import { MAX_WAIT_MS, NO_SENDER_WAIT_MS, policyOf, SCOPE_TIMEOUT_MS, TAKE_LEASE_MS, TAKE_MARGIN_MS } from './params.ts';
 import { type DeliveryChannel, type Message, readMessage } from './payload.ts';
 import { databaseNow, lease, type Query, type SystemRunner, writeState } from './rows.ts';
@@ -31,11 +33,12 @@ export type DeliveryOutcome =
   /** Not sent and not to be sent any more (a later personal step of an incident acknowledged meanwhile, a channel removed). */
   | { readonly kind: 'cancelled'; readonly reason: string };
 
-export interface TakenRow {
+/** A taken row with its message `M`. */
+export interface TakenOf<M> {
   readonly orgId: string;
   readonly id: string;
   readonly kind: string;
-  readonly message: Message;
+  readonly message: M;
   readonly attempts: number;
   readonly maxAttempts: number;
   readonly createdAtMs: number;
@@ -44,8 +47,23 @@ export interface TakenRow {
   readonly nowMs: number;
 }
 
-export interface MessageHandler {
-  handle(row: TakenRow, signal: AbortSignal): Promise<DeliveryOutcome>;
+/** A taken row of kind notify or webhook. */
+export type TakenRow = TakenOf<Message>;
+/** A taken row of kind status_email (T-271). */
+export type TakenStatusRow = TakenOf<StatusMessage>;
+
+export interface HandlerOf<M> {
+  handle(row: TakenOf<M>, signal: AbortSignal): Promise<DeliveryOutcome>;
+}
+
+export type MessageHandler = HandlerOf<Message>;
+export type StatusHandler = HandlerOf<StatusMessage>;
+
+export interface StatusHandlers {
+  /** A published update: its fan-out into one row per subscriber (needs only the database). */
+  readonly fanout?: StatusHandler;
+  /** The mail to one subscriber (needs SMTP and the link keys). */
+  readonly mail?: StatusHandler;
 }
 
 export interface Handlers {
@@ -53,6 +71,8 @@ export interface Handlers {
   readonly fanout: MessageHandler;
   /** One handler per channel this process can send to; a delivery of another channel waits (no attempt counted) for an instance that can. */
   readonly channels: Partial<Readonly<Record<DeliveryChannel, MessageHandler>>>;
+  /** status_email rows (T-271). A missing handler is like a missing sender: the row waits (no attempt counted) for an instance that has it. */
+  readonly status?: StatusHandlers;
 }
 
 export interface ConsumerOptions {
@@ -71,7 +91,23 @@ interface Held {
   readonly nextRetryAtMs: number;
 }
 
-type Take = { readonly status: 'stale' } | { readonly status: 'unreadable' } | { readonly status: 'expired' } | { readonly status: 'taken'; readonly row: TakenRow; readonly held: Held };
+/** A taken row of one of the two families, told apart for the dispatch. */
+type Taken = { readonly family: 'notify'; readonly row: TakenRow } | { readonly family: 'status'; readonly row: TakenStatusRow };
+
+/** What the result of an attempt needs of a taken row, whatever its family. */
+type TakenAny = TakenOf<{ readonly kind: string }>;
+
+type Take = { readonly status: 'stale' } | { readonly status: 'unreadable' } | { readonly status: 'expired' } | { readonly status: 'taken'; readonly taken: Taken; readonly held: Held };
+
+/** The message of a row: status_email rows are read by notifier/status, every other kind by payload.ts. */
+function readAny(kind: string, payload: unknown): { readonly family: 'notify'; readonly message: Message } | { readonly family: 'status'; readonly message: StatusMessage } | null {
+  if (kind === STATUS_KIND) {
+    const message = readStatusMessage(payload);
+    return message === null ? null : { family: 'status', message };
+  }
+  const message = readMessage(kind, payload);
+  return message === null ? null : { family: 'notify', message };
+}
 
 /** No sender here: the row waits for another instance, written like a claim (no attempt counted). */
 interface Deferred {
@@ -160,9 +196,9 @@ export class DeliveryConsumer {
     // A copy of a message whose row was taken or claimed again meanwhile: nothing to do (counted, so a backlog longer than the claim shows).
     if (take.status === 'stale') this.#o.logger.info('notifier.message_stale', where);
     if (take.status !== 'taken') return take.status;
-    const outcome = await this.#run(take.row);
+    const outcome = await this.#run(take.taken);
     try {
-      await this.#finish(take.row, take.held, outcome);
+      await this.#finish(take.taken.row, take.held, outcome);
     } catch (error) {
       // The row stays taken; when the take runs out the relay publishes it again (one more send is possible).
       this.#o.logger.error('notifier.result_not_written', error, { ...where, outcome: outcome.kind });
@@ -181,13 +217,13 @@ export class DeliveryConsumer {
         if (raw === undefined) return { status: 'stale' };
         const held: Held = { lastAttemptAtMs: now, nextRetryAtMs: now + takeLeaseMs };
         const kind = String(raw['kind']);
-        const message = readMessage(kind, raw['payload']);
+        const read = readAny(kind, raw['payload']);
         const createdAt = raw['created_at'];
         const dueAt = raw['due_at'];
         const attempts = raw['attempts'];
         const maxAttempts = raw['max_attempts'];
         const readable =
-          message !== null &&
+          read !== null &&
           createdAt instanceof Date &&
           (dueAt === null || dueAt instanceof Date) &&
           typeof attempts === 'number' &&
@@ -204,29 +240,43 @@ export class DeliveryConsumer {
           this.#o.logger.warn('notifier.expired', { orgId: claim.orgId, outboxId: claim.id, kind, attempts, written });
           return { status: 'expired' };
         }
-        const row: TakenRow = {
+        const base = {
           orgId: claim.orgId,
           id: claim.id,
           kind,
-          message,
           attempts,
           maxAttempts,
           createdAtMs: createdAt.getTime(),
           dueAtMs: dueAt === null ? null : dueAt.getTime(),
           nowMs: now,
         };
-        return { status: 'taken', row, held };
+        const taken: Taken =
+          read.family === 'status' ? { family: 'status', row: { ...base, message: read.message } } : { family: 'notify', row: { ...base, message: read.message } };
+        return { status: 'taken', taken, held };
       },
       { timeoutMs: SCOPE_TIMEOUT_MS },
     );
   }
 
-  async #run(row: TakenRow): Promise<DeliveryOutcome | Deferred> {
-    const where = { orgId: row.orgId, outboxId: row.id, kind: row.message.kind };
+  /** The handler of a taken row, or the channel it lacks (null: no channel, a fan-out or a status row). */
+  #handlerOf(taken: Taken): { readonly run: ((signal: AbortSignal) => Promise<DeliveryOutcome>) | null; readonly channel: string | null } {
+    if (taken.family === 'status') {
+      const { row } = taken;
+      const handler = row.message.kind === 'status_delivery' ? this.#o.handlers.status?.mail : this.#o.handlers.status?.fanout;
+      return { run: handler === undefined ? null : (signal) => handler.handle(row, signal), channel: null };
+    }
+    const { row } = taken;
     const { message } = row;
     const handler = message.kind === 'delivery' ? this.#o.handlers.channels[message.payload.channel] : this.#o.handlers.fanout;
-    if (handler === undefined) {
-      this.#o.logger.warn('notifier.no_sender', { ...where, channel: message.kind === 'delivery' ? message.payload.channel : null });
+    return { run: handler === undefined ? null : (signal) => handler.handle(row, signal), channel: message.kind === 'delivery' ? message.payload.channel : null };
+  }
+
+  async #run(taken: Taken): Promise<DeliveryOutcome | Deferred> {
+    const { row } = taken;
+    const where = { orgId: row.orgId, outboxId: row.id, kind: row.message.kind };
+    const handler = this.#handlerOf(taken);
+    if (handler.run === null) {
+      this.#o.logger.warn('notifier.no_sender', { ...where, channel: handler.channel });
       return { kind: 'deferred', reason: 'no_sender', waitMs: NO_SENDER_WAIT_MS };
     }
     // the handler ends before the take lapses: its result is written while the row is still ours
@@ -235,7 +285,7 @@ export class DeliveryConsumer {
     const timer = setTimeout(() => deadline.abort(new Error('the take is about to lapse')), takeLeaseMs - TAKE_MARGIN_MS);
     const signal = AbortSignal.any([this.#abort.signal, deadline.signal]);
     try {
-      return await handler.handle(row, signal);
+      return await handler.run(signal);
     } catch (error) {
       this.#o.logger.error('notifier.handler_failed', error, where);
       return { kind: 'retry', reason: 'handler_failed' };
@@ -244,7 +294,7 @@ export class DeliveryConsumer {
     }
   }
 
-  async #finish(row: TakenRow, held: Held, outcome: DeliveryOutcome | Deferred): Promise<void> {
+  async #finish(row: TakenAny, held: Held, outcome: DeliveryOutcome | Deferred): Promise<void> {
     const where = { orgId: row.orgId, outboxId: row.id, kind: row.message.kind, outcome: outcome.kind };
     await this.#o.system.system(
       async ({ query }) => {

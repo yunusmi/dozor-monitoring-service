@@ -1,5 +1,5 @@
-// Composition of the worker process: scheduler, round sweep, heartbeat sweep, agent offline sweep and escalation timer (dozor_system finds the work, dozor_app does it in
-// the scope of the company), run consumers and the consumer of agent results (dozor_app, T-215) and the notifier (outbox relay and delivery consumer, T-052, wired by T-221) on one
+// Composition of the worker process: scheduler, round sweep, heartbeat sweep, agent offline sweep, escalation timer, swap expiry sweep and
+// janitor (T-260; dozor_system finds the work, dozor_app does it in the scope of the company; all of them need no leader), run consumers and the consumer of agent results (dozor_app, T-215) and the notifier (outbox relay and delivery consumer, T-052, wired by T-221) on one
 // reconnecting AMQP connection. The result writer runs the incident engine. startWorker owns the check runner it is given: it closes it after
 // the consumers stopped (and when the start fails).
 import { createNetworkPolicy, type DnsTransport, nodeDnsTransport } from '@dozor/checkers/cloud';
@@ -17,16 +17,20 @@ import { AgentOfflineSweep } from './agents/sweep.ts';
 import { HeartbeatSweep } from './checks/heartbeat/sweep.ts';
 import { RoundSweeper } from './incidents/sweep.ts';
 import { redisClaims } from './jobs/claims.ts';
+import { Janitor, janitorDatabases } from './jobs/janitor/janitor.ts';
+import { ANSWERED_JANITOR_PARAMS } from './jobs/janitor/params.ts';
 import { AgentResultConsumer } from './jobs/agent-consumer.ts';
 import { prefetchWithin, RunConsumer } from './jobs/consumer.ts';
 import type { Logger } from './logger.ts';
-import type { DeliveryOutcome, MessageHandler } from './notifier/core/consumer.ts';
+import type { DeliveryOutcome, MessageHandler, StatusHandler } from './notifier/core/consumer.ts';
 import { type NotifierPolicy, type RunningNotifier, startNotifier } from './notifier/core/index.ts';
 import { INTERIM_NOTIFIER_POLICY, WEBHOOK_TIMEOUT_MS } from './notifier/core/params.ts';
 import type { DeliveryChannel } from './notifier/core/payload.ts';
 import { EmailSender } from './notifier/email/email.ts';
 import { createPushChannel, logPushStart, type PushChannel, type PushDeps, pushEnabled } from './notifier/push/index.ts';
+import { StatusMailSender } from './notifier/status/mail.ts';
 import { WebhookSender } from './notifier/webhook/webhook.ts';
+import { SwapExpirySweep } from './oncall/expiry.ts';
 import { AgentResultWriter } from './results/agent-writer.ts';
 import { ResultWriter } from './results/writer.ts';
 import { closeStateRedis } from './runner/state-store.ts';
@@ -72,7 +76,18 @@ export interface WorkerDeps {
   readonly webhookDns?: DnsTransport;
   /** Transports of the push providers (default: HTTP/2 to APNs, the global fetch for FCM). Tests pass fakes. Closed by the worker. */
   readonly push?: Pick<PushDeps, 'fetch' | 'apnsTransport'>;
+  /** Tick of the swap expiry sweep (default 30 s, oncall/params.ts). */
+  readonly swapExpiryTickMs?: number;
+  /** Tick of the janitor (default 60 s, jobs/janitor). */
+  readonly janitorTickMs?: number;
 }
+
+/**
+ * The scope timeout of every janitor statement (the notifier's SCOPE_TIMEOUT_MS). A stop waits for the statement in flight only: the
+ * janitor starts no step, no list of companies and no list of archived environments after it (jobs/janitor janitor.ts), so 20 s, inside
+ * the 25 s of the producers (main.ts).
+ */
+export const JANITOR_SCOPE_TIMEOUT_MS = 20_000;
 
 export interface RunningWorker {
   readonly scheduler: Scheduler | null;
@@ -83,6 +98,14 @@ export interface RunningWorker {
   readonly agentSweep: AgentOfflineSweep | null;
   /** Fires due escalation steps (incidents.escalate_at); runs with the scheduler (WORKER_SCHEDULER). */
   readonly escalation: EscalationTimer | null;
+  /** Expires pending swap requests whose shift has started (T-260); runs with the scheduler (WORKER_SCHEDULER). */
+  readonly swapExpiry: SwapExpirySweep | null;
+  /**
+   * Closes orphaned incidents and deletes what the retention rules say is over (T-058, wired by T-260); runs with the scheduler
+   * (config.janitor). Safe on several workers at once (they walk the same companies; every statement locks its rows SKIP LOCKED, so nothing is done
+   * twice), though it does not split the work (jobs/janitor/README.md).
+   */
+  readonly janitor: Janitor | null;
   readonly consumer: RunConsumer | null;
   /**
    * Agent results handed over by the API (dozor.agent.results, T-215): stored once with the incident engine in their transaction. Every
@@ -118,9 +141,15 @@ interface Keep {
   push(channel: PushChannel): void;
 }
 
-/** The senders this instance has. */
-function senders(config: NotifierConfig, deps: WorkerDeps, app: () => AppDatabase<unknown>, keep: Keep): Partial<Record<DeliveryChannel, MessageHandler>> {
+/** The senders this instance has: one per channel, and the mail of status pages (T-271; only with email on and the status links set). */
+function senders(
+  config: NotifierConfig,
+  deps: WorkerDeps,
+  app: () => AppDatabase<unknown>,
+  keep: Keep,
+): { readonly channels: Partial<Record<DeliveryChannel, MessageHandler>>; readonly statusMail: StatusHandler | null } {
   const handlers: Partial<Record<DeliveryChannel, MessageHandler>> = {};
+  let statusMail: StatusHandler | null = null;
   if (config.webhook !== null) {
     handlers.webhook = new WebhookSender({
       app: app(),
@@ -139,6 +168,8 @@ function senders(config: NotifierConfig, deps: WorkerDeps, app: () => AppDatabas
     const mailer = (deps.mailer ?? createMailer)(config.email.mailer);
     keep.mailer(mailer);
     handlers.email = new EmailSender({ app: app(), logger: deps.logger, mailer, messageIdDomain: config.email.messageIdDomain });
+    const links = config.statusLinks ?? null;
+    if (links !== null) statusMail = new StatusMailSender({ app: app(), logger: deps.logger, mailer, links, messageIdDomain: config.email.messageIdDomain });
   }
   const push = createPushChannel(config.push, { app: app(), logger: deps.logger, ...deps.push });
   if (push === null) {
@@ -147,7 +178,7 @@ function senders(config: NotifierConfig, deps: WorkerDeps, app: () => AppDatabas
     keep.push(push);
     handlers.push = push.sender;
   }
-  return handlers;
+  return { channels: handlers, statusMail };
 }
 
 /** Waits for all, then throws the first failure: one stop that fails never leaves the others running. */
@@ -180,6 +211,8 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   let heartbeat: HeartbeatSweep | null = null;
   let agentSweep: AgentOfflineSweep | null = null;
   let escalation: EscalationTimer | null = null;
+  let swapExpiry: SwapExpirySweep | null = null;
+  let janitor: Janitor | null = null;
   let consumer: RunConsumer | null = null;
   let agentResults: AgentResultConsumer | null = null;
   let notifier: RunningNotifier | null = null;
@@ -257,7 +290,8 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         broker,
         logger,
         policy: deps.notifierPolicy ?? INTERIM_NOTIFIER_POLICY,
-        senders: handlers,
+        senders: handlers.channels,
+        statusMail: handlers.statusMail,
         relay: true,
         ...(deps.relayTickMs === undefined ? {} : { relayTickMs: deps.relayTickMs }),
       });
@@ -308,6 +342,26 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         ...(deps.escalationTickMs === undefined ? {} : { tickMs: deps.escalationTickMs }),
       });
       escalation.start();
+      // No leader either: the request rows are locked SKIP LOCKED and written only while pending (oncall/expiry.ts).
+      swapExpiry = new SwapExpirySweep({
+        system: system(),
+        app: app(),
+        logger,
+        ...(deps.swapExpiryTickMs === undefined ? {} : { tickMs: deps.swapExpiryTickMs }),
+      });
+      swapExpiry.start();
+      const cleaning = config.janitor ?? null;
+      if (cleaning !== null) {
+        // The parameters are checked by the janitor (checkJanitorParams): a wrong value stops the start here.
+        janitor = new Janitor({
+          db: janitorDatabases(app(), system(), JANITOR_SCOPE_TIMEOUT_MS),
+          logger,
+          params: { ...ANSWERED_JANITOR_PARAMS, heartbeatRunsRetentionMs: cleaning.heartbeatRunsRetentionMs },
+          companiesPerTick: cleaning.companiesPerTick,
+          ...(deps.janitorTickMs === undefined ? {} : { tickMs: deps.janitorTickMs }),
+        });
+        janitor.start();
+      }
     }
   } catch (error) {
     await scheduler?.stop().catch(() => undefined);
@@ -315,6 +369,8 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     await heartbeat?.stop().catch(() => undefined);
     await agentSweep?.stop().catch(() => undefined);
     await escalation?.stop().catch(() => undefined);
+    await swapExpiry?.stop().catch(() => undefined);
+    await janitor?.stop().catch(() => undefined);
     // relay, then the delivery consumer (nothing was taken yet or it ends at once), then the broker
     await notifier?.stop(0).catch(() => undefined);
     await agentResults?.stop(0).catch(() => undefined);
@@ -332,12 +388,17 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
           email: config.notifier.email !== null,
           webhook: config.notifier.webhook !== null,
           push: pushEnabled(config.notifier.push),
+          statusEmail: config.notifier.email !== null && (config.notifier.statusLinks ?? null) !== null,
         };
   // Plain http for webhooks is an explicit choice of the deployment (the owner's, open question); it is said once at every start.
   if (config.notifier?.webhook?.schemes.includes('http:') === true) logger.warn('notifier.webhook_plain_http', {});
   if (config.notifier !== null) logPushStart(config.notifier.push, logger);
-  logger.info('worker.started', { locations: config.locations, scheduler: config.scheduler, prefetch, notifier: notifierInfo });
-  const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, consumer, agentResults, notifier };
+  // Without the status links this instance sends no status page mail: said once at every start (those rows wait for another instance).
+  if (config.notifier !== null && config.notifier.email !== null && (config.notifier.statusLinks ?? null) === null) logger.warn('notifier.status_email_off', {});
+  // The janitor's windows are said at every start: the heartbeat window is an interim answer (Q-120), never a silent default.
+  const janitorInfo = janitor === null ? null : (config.janitor ?? null);
+  logger.info('worker.started', { locations: config.locations, scheduler: config.scheduler, prefetch, notifier: notifierInfo, janitor: janitorInfo });
+  const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, swapExpiry, janitor, consumer, agentResults, notifier };
   let closing: Promise<void> | null = null;
   return {
     ...started,
@@ -365,7 +426,10 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
           step('worker.heartbeat_stop_failed', () => started.heartbeat?.stop()),
           step('worker.agent_sweep_stop_failed', () => started.agentSweep?.stop()),
           step('worker.escalation_stop_failed', () => started.escalation?.stop()),
+          step('worker.swap_expiry_stop_failed', () => started.swapExpiry?.stop()),
+          step('worker.janitor_stop_failed', () => started.janitor?.stop()),
           step('worker.relay_stop_failed', () => started.notifier?.relay?.stop()),
+          step('worker.status_sweep_stop_failed', () => started.notifier?.sweep?.stop()),
         ]);
         // then the consumers stop at once, so the grace is spent once, not three times; before the runner and the databases (closers) go
         await step('worker.consumers_stop_failed', () =>

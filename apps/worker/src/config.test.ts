@@ -5,7 +5,7 @@ import { inspect } from 'node:util';
 import { createNetworkPolicy, NetworkPolicy, parseIp } from '@dozor/checkers/cloud';
 import { describe, expect, it } from 'vitest';
 import { CLOUD_POLICY } from './checks/rules.ts';
-import { ConfigError, loadConfig } from './config.ts';
+import { ConfigError, HEARTBEAT_RUNS_DAYS_INTERIM_Q120, loadConfig } from './config.ts';
 
 const base = {
   DATABASE_URL: 'postgresql://dozor_app:secret-app@127.0.0.1:54329/dozor',
@@ -162,7 +162,7 @@ describe('WORKER_NOTIFIER', () => {
 
   it('on with both senders off: the relay and the fan-out run, no sender, no SMTP and no key needed', () => {
     const config = loadConfig({ ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' });
-    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null } });
+    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null }, statusLinks: null });
   });
 });
 
@@ -335,7 +335,7 @@ describe('the root .env.example', () => {
     expect(values).toMatchObject({ WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' });
     // the key of the file is a placeholder: a real one stands in for it
     const config = loadConfig({ ...base, ...values, ENCRYPTION_KEY: KEY });
-    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null } });
+    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null }, statusLinks: null });
   });
 });
 
@@ -362,5 +362,59 @@ describe('push (T-304, PROVISIONAL Q-17/Q-24)', () => {
       expect(message).toContain(name);
       expect(message).not.toContain(secret);
     }
+  });
+});
+
+describe('status page mail (T-271)', () => {
+  const keyA = randomBytes(32).toString('base64');
+  const keyB = randomBytes(40).toString('base64');
+
+  it('both set with email on: the keys and the origin; neither: off; email off: never read', () => {
+    const on = loadConfig({ ...emailOnly, STATUS_LINK_KEYS: `${keyA}, ${keyB}`, STATUS_PUBLIC_URL: 'https://status.example.com/x/' });
+    expect(on.notifier?.statusLinks?.publicUrl).toBe('https://status.example.com');
+    expect(on.notifier?.statusLinks?.keys.map((key) => key.length)).toEqual([32, 40]);
+    expect(loadConfig(emailOnly).notifier?.statusLinks).toBeNull();
+    expect(loadConfig({ ...webhookOnly, STATUS_LINK_KEYS: 'short', STATUS_PUBLIC_URL: 'ftp://x' }).notifier?.statusLinks).toBeNull();
+  });
+
+  it('one without the other, a short key, a plain http host: start errors that never show the value', () => {
+    expect(failure({ ...emailOnly, STATUS_LINK_KEYS: keyA })).toMatch(/^STATUS_PUBLIC_URL: not set/);
+    expect(failure({ ...emailOnly, STATUS_PUBLIC_URL: 'https://status.example.com' })).toMatch(/^STATUS_LINK_KEYS: not set/);
+    const short = randomBytes(16).toString('base64');
+    const shortError = failure({ ...emailOnly, STATUS_LINK_KEYS: short, STATUS_PUBLIC_URL: 'https://status.example.com' });
+    expect(shortError).toMatch(/^STATUS_LINK_KEYS: /);
+    expect(shortError).not.toContain(short);
+    const plain = failure({ ...emailOnly, STATUS_LINK_KEYS: keyA, STATUS_PUBLIC_URL: 'http://status.secret-host.example' });
+    expect(plain).toMatch(/^STATUS_PUBLIC_URL: /);
+    expect(plain).not.toContain('secret-host');
+    expect(loadConfig({ ...emailOnly, STATUS_LINK_KEYS: keyA, STATUS_PUBLIC_URL: 'http://127.0.0.1:4321' }).notifier?.statusLinks?.publicUrl).toBe('http://127.0.0.1:4321');
+  });
+});
+
+describe('janitor (T-260)', () => {
+  const DAY = 86_400_000;
+
+  it('runs with the scheduler; the heartbeat window is the Q-120 interim 30 days and the companies per tick 100 unless set', () => {
+    expect(loadConfig(base).janitor).toEqual({ heartbeatRunsRetentionMs: 30 * DAY, companiesPerTick: 100 });
+    expect(HEARTBEAT_RUNS_DAYS_INTERIM_Q120).toBe(30);
+    expect(loadConfig({ ...base, WORKER_SCHEDULER: 'off' }).janitor).toBeNull();
+  });
+
+  it('reads both settings, bounds included', () => {
+    const config = loadConfig({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: '7', JANITOR_COMPANIES_PER_TICK: '2500' });
+    expect(config.janitor).toEqual({ heartbeatRunsRetentionMs: 7 * DAY, companiesPerTick: 2500 });
+    expect(loadConfig({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: '1', JANITOR_COMPANIES_PER_TICK: '1' }).janitor).toEqual({ heartbeatRunsRetentionMs: DAY, companiesPerTick: 1 });
+    expect(loadConfig({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: '3650', JANITOR_COMPANIES_PER_TICK: '10000' }).janitor).toEqual({
+      heartbeatRunsRetentionMs: 3650 * DAY,
+      companiesPerTick: 10_000,
+    });
+  });
+
+  it('refuses a malformed or out of range value, also with the scheduler off (a typo never waits for the next deploy)', () => {
+    for (const value of ['0', '3651', '-1', '1.5', '30d', ' 30', 'NaN', '1e3', '0x10']) {
+      expect(failure({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: value })).toBe('JANITOR_HEARTBEAT_RUNS_DAYS: must be 1..3650');
+      expect(failure({ ...base, WORKER_SCHEDULER: 'off', JANITOR_HEARTBEAT_RUNS_DAYS: value })).toBe('JANITOR_HEARTBEAT_RUNS_DAYS: must be 1..3650');
+    }
+    for (const value of ['0', '10001', 'all']) expect(failure({ ...base, JANITOR_COMPANIES_PER_TICK: value })).toBe('JANITOR_COMPANIES_PER_TICK: must be 1..10000');
   });
 });

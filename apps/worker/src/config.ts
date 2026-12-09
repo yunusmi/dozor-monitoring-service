@@ -11,6 +11,15 @@
 //                        the webhook sender the HMAC secrets of webhook channels. Required when WORKER_LOCATIONS is set or
 //                        NOTIFIER_WEBHOOK=on; checked whenever it is set (a typo never waits for the first run).
 //
+// The janitor (T-058, wired by T-260; jobs/janitor) runs with the scheduler (WORKER_SCHEDULER=on). It needs no leader: every statement
+// locks its rows (SKIP LOCKED, heartbeat_runs waits one bounded statement), so janitors on several workers, which walk the same
+// companies (they do not split the work), never do a thing twice.
+// Both are read and checked whenever they are set, also with WORKER_SCHEDULER=off (a typo never waits for the next deploy).
+//   JANITOR_HEARTBEAT_RUNS_DAYS   INTERIM Q-120 (open)  days heartbeat_runs are kept, 1..3650, default 30 (as the raw check results,
+//                                 Q-62); the newest signal of each event per check and open starts are kept whatever the window
+//   JANITOR_COMPANIES_PER_TICK    companies one list statement of the janitor reads (a page), 1..10000, default 100. How many a
+//                                 tick (60 s) visits is bounded by its time budget (30 s, jobs/janitor), not by this
+//
 // The notifier (T-052, wired by T-221): the outbox relay and the delivery consumer with the senders of this instance.
 //   WORKER_NOTIFIER      'on' or 'off', required (no default): this process runs the relay and the delivery consumer; at least one
 //                        worker of a deployment must run with it on, otherwise nothing is delivered
@@ -31,6 +40,12 @@
 //   NOTIFIER_WEBHOOK_DENY_CIDRS networks never reached, comma separated, added to the deny list of the cloud checks (CLOUD_POLICY);
 //                               the addresses are public ones only in any case (the SSRF policy of the checks)
 //
+// Status page mail (T-271, notifier/status). With NOTIFIER_EMAIL=on, never required: on when both are set, off when neither is, one
+// without the other is a start error. Off: the mails to subscribers wait for an instance that has them (they expire after 60 min).
+// The values are the API's (the API verifies the unsubscribe links the worker signs). Never in an error or a log.
+//   STATUS_LINK_KEYS     PROVISIONAL Q-24  comma separated base64 keys of at least 32 bytes (at most 4), the first one signs
+//   STATUS_PUBLIC_URL    PROVISIONAL Q-24  origin of the public status pages (apps/status): https, http only on loopback
+//
 // Push (T-304, wired from T-054; read by pushConfigFromEnv, notifier/push/config.ts). With WORKER_NOTIFIER=on, never required: a provider
 // is on when all of its variables are set, off when none is, anything in between is a start error. No provider at all: push deliveries
 // are cancelled at once (push_off, worker.ts). All instances of one deployment share these (INTERIM). Never in an error or a log.
@@ -45,6 +60,7 @@ import { type MailerConfig, MailerError, secret, type TlsMode, validateConfig } 
 import { CLOUD_POLICY } from './checks/rules.ts';
 import { type PushConfig, PushConfigError, pushConfigFromEnv } from './notifier/push/index.ts';
 import { EMAIL_BODY_LIMIT, MAIL_TOTAL_TIMEOUT_MS } from './notifier/core/params.ts';
+import { LinkKeyError, publicOrigin, readLinkKeys, type StatusLinks } from './notifier/status/links.ts';
 import { type CloudLocation, isCloudLocation } from './schedule/slots.ts';
 
 export class ConfigError extends Error {
@@ -61,6 +77,25 @@ export interface WorkerConfig {
   readonly prefetch: number;
   /** null: WORKER_NOTIFIER=off, this process runs no relay and no delivery consumer. */
   readonly notifier: NotifierConfig | null;
+  /**
+   * The janitor of this process (T-260). null: it runs none (WORKER_SCHEDULER=off). loadConfig always sets it; absent is null
+   * (configurations built before T-260).
+   */
+  readonly janitor?: JanitorConfig | null;
+}
+
+/** A day in milliseconds (the janitor's windows are whole days). */
+const DAY_MS = 86_400_000;
+
+/** INTERIM Q-120 (open): heartbeat_runs are kept 30 days, the window of the raw check results (Q-62), until the owner gives one. */
+export const HEARTBEAT_RUNS_DAYS_INTERIM_Q120 = 30;
+/** The janitor's own default (jobs/janitor janitor.ts): companies per tick. */
+export const JANITOR_COMPANIES_PER_TICK = 100;
+
+export interface JanitorConfig {
+  /** JANITOR_HEARTBEAT_RUNS_DAYS in milliseconds (JanitorParams.heartbeatRunsRetentionMs). */
+  readonly heartbeatRunsRetentionMs: number;
+  readonly companiesPerTick: number;
 }
 
 export interface EmailConfig {
@@ -84,6 +119,12 @@ export interface NotifierConfig {
   readonly webhook: WebhookConfig | null;
   /** Both providers null: this deployment has no push (worker.ts cancels push deliveries at once). PROVISIONAL Q-17/Q-24. */
   readonly push: PushConfig;
+  /**
+   * The links of the status page mails (STATUS_LINK_KEYS, STATUS_PUBLIC_URL; PROVISIONAL Q-24). null: this instance sends no status
+   * page mail (also whenever NOTIFIER_EMAIL=off); those rows wait for an instance that does. loadConfig always sets it; absent is
+   * null (configurations built before T-271).
+   */
+  readonly statusLinks?: StatusLinks | null;
 }
 
 /**
@@ -313,6 +354,27 @@ function webhook(env: Readonly<Record<string, string | undefined>>, keyring: Key
   return { schemes: schemes(env['NOTIFIER_WEBHOOK_SCHEMES']), policy, keyring };
 }
 
+/** Both or neither (see the header). Read only with NOTIFIER_EMAIL=on: the status page mail is a mail. */
+function statusLinks(env: Readonly<Record<string, string | undefined>>): StatusLinks | null {
+  const rawKeys = env['STATUS_LINK_KEYS'] ?? '';
+  const rawUrl = env['STATUS_PUBLIC_URL'] ?? '';
+  if (rawKeys.trim() === '' && rawUrl.trim() === '') return null;
+  if (rawKeys.trim() === '') throw new ConfigError('STATUS_LINK_KEYS: not set (set together with STATUS_PUBLIC_URL, or neither)');
+  if (rawUrl.trim() === '') throw new ConfigError('STATUS_PUBLIC_URL: not set (set together with STATUS_LINK_KEYS, or neither)');
+  let keys: Buffer[] | null;
+  try {
+    keys = readLinkKeys(rawKeys);
+  } catch (error) {
+    // LinkKeyError names the variable and the rule, never a value.
+    if (error instanceof LinkKeyError) throw new ConfigError(error.message);
+    throw new ConfigError('STATUS_LINK_KEYS: invalid');
+  }
+  if (keys === null) throw new ConfigError('STATUS_LINK_KEYS: invalid');
+  const publicUrl = publicOrigin(rawUrl);
+  if (publicUrl === null) throw new ConfigError('STATUS_PUBLIC_URL: must be an https URL (http only on a loopback host)');
+  return { keys, publicUrl };
+}
+
 /** PushConfigError names the variable and never the value: its message is kept as it is. */
 function push(env: Readonly<Record<string, string | undefined>>): PushConfig {
   try {
@@ -323,6 +385,14 @@ function push(env: Readonly<Record<string, string | undefined>>): PushConfig {
   }
 }
 
+function janitor(env: Readonly<Record<string, string | undefined>>): JanitorConfig {
+  const days = integer('JANITOR_HEARTBEAT_RUNS_DAYS', env['JANITOR_HEARTBEAT_RUNS_DAYS'], HEARTBEAT_RUNS_DAYS_INTERIM_Q120, 1, 3650);
+  return {
+    heartbeatRunsRetentionMs: days * DAY_MS,
+    companiesPerTick: integer('JANITOR_COMPANIES_PER_TICK', env['JANITOR_COMPANIES_PER_TICK'], JANITOR_COMPANIES_PER_TICK, 1, 10_000),
+  };
+}
+
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): WorkerConfig {
   const runs = locations(env['WORKER_LOCATIONS']);
   // No default: a worker that silently delivers nothing must not be possible (DECISIONS, T-221).
@@ -330,6 +400,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
   const emailOn = notifierOn && requiredFlag('NOTIFIER_EMAIL', env['NOTIFIER_EMAIL'], 'WORKER_NOTIFIER=on');
   const webhookOn = notifierOn && requiredFlag('NOTIFIER_WEBHOOK', env['NOTIFIER_WEBHOOK'], 'WORKER_NOTIFIER=on');
   const needsKey = [runs.length > 0 ? 'WORKER_LOCATIONS' : null, webhookOn ? 'NOTIFIER_WEBHOOK=on' : null].filter((name) => name !== null);
+  const scheduler = flag('WORKER_SCHEDULER', env['WORKER_SCHEDULER'], true);
+  const cleaning = janitor(env);
   const config: WorkerConfig = {
     appDatabase: database('DATABASE_URL', env['DATABASE_URL'], 'dozor-worker'),
     systemDatabase: database('DATABASE_SYSTEM_URL', env['DATABASE_SYSTEM_URL'], 'dozor-scheduler'),
@@ -337,9 +409,10 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
     amqpUrl: brokerUrl('AMQP_URL', env['AMQP_URL'], ['amqp:', 'amqps:']),
     redisUrl: brokerUrl('REDIS_URL', env['REDIS_URL'], ['redis:', 'rediss:']),
     locations: runs,
-    scheduler: flag('WORKER_SCHEDULER', env['WORKER_SCHEDULER'], true),
+    scheduler,
     prefetch: integer('WORKER_PREFETCH', env['WORKER_PREFETCH'], 16, 1, 256),
     notifier: null,
+    janitor: scheduler ? cleaning : null,
   };
   const keyring = readKeyring(env['ENCRYPTION_KEY'], needsKey.length === 0 ? null : needsKey.join(' or '));
   if (!notifierOn) return config;
@@ -350,6 +423,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
       // readKeyring refused a missing key above when the webhook sender is on
       webhook: webhookOn && keyring !== null ? webhook(env, keyring) : null,
       push: push(env),
+      statusLinks: emailOn ? statusLinks(env) : null,
     },
   };
 }

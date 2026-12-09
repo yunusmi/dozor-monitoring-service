@@ -8530,7 +8530,7 @@
     {
       "id": "T-238",
       "title": "Archived environments, rest (split from T-177): pipeline companyEnvIdsOf and app/access.ts, orgs/data.ts companyEnvIds (member PATCH and invite cannot name only an archived environment), checks and deploys access, the worker scheduler does not schedule and the engine does not open incidents in an archived environment, janitor wired into worker.ts",
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "agent": "backend",
       "deps": [
         "T-177",
@@ -8581,7 +8581,10 @@
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T20:49:30.662Z",
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 agents 23503 mapping never matches (no savepoint); I2 scope janitor stop waits for a whole run (breaks the 25 s producer budget); I3 no test fails without the pipeline live filter; m4 oncall store reads archived environments",
-      "retries": 1
+      "retries": 1,
+      "evidence": [
+        "review round 2 APPROVED (opus); api+worker lint/typecheck/unit green (agent: 1086, 1070); orchestrator on fresh slots: api integration agents/checks/oncall/orgs/services 173/173 (dozor_t238x,y), worker janitor/sweep/runner/scheduler 31/31 (t238w); check-diff OK 26 files"
+      ]
     },
     {
       "id": "T-239",

@@ -113,3 +113,8 @@ Each item: task it came from, where, what. Strike through when done.
 - `services.test.tsx:320` copies the matchesKey predicate instead of calling matchesKey/InvalidationBatcher.
 - `HistoryTab.tsx:116` no test for the profile time zone part of "сегодня".
 - X8: agents that never connected get no banner; the uptime KPI turns accent below the SLO target; 90 days shown as 45 bars per the mockup (implementer's calls).
+
+## T-340 (person-addressed deliveries) round 1
+- `notifier/oncall/plan.ts:117-121`: a notice whose step quiet hours push beyond MAX_WAIT_MS (60 min) is dropped and logged as notifier.step_beyond_max_wait, as for incidents; a night swap request to someone with quiet hours is never delivered (owner question with noticeRule).
+- `notifier/oncall/planner.ts:87`: staleness and swap state are checked only when the parent is planned; a delayed step can be sent after the swap was decided (bounded by MAX_WAIT_MS).
+- Webhook and company push channels get no notice (`notifier.channel_unsupported.<type>`); telegram has a notice branch but is not in NOTICE_SENDERS because telegram is not wired yet.

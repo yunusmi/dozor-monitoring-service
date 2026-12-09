@@ -67,7 +67,7 @@ export const access: AreaAccess = {
     // ---- results and rounds ----
     check_due: tenant(siu(['org_id', 'check_id', 'due_at'], ['due_at']), { select: 'all', insert: ['org_id', 'check_id', 'due_at'], update: ['due_at'] }),
     // The deadline sweep (dozor_system) reads the keys of undecided rounds of all companies, never what was expected.
-    check_rounds: tenant(siud(['org_id', 'check_id', 'env_id', 'at', 'deadline_at', 'expected', 'verdict'], ['verdict']), {
+    check_rounds: tenant(siud(['org_id', 'check_id', 'env_id', 'at', 'deadline_at', 'expected', 'verdict', 'invalid'], ['verdict', 'invalid']), {
       select: ['org_id', 'check_id', 'env_id', 'at', 'deadline_at', 'verdict'],
     }),
     round_cursors: tenant(siud(['org_id', 'check_id', 'env_id', 'last_round_at'], ['last_round_at'])),

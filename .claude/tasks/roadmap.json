@@ -10421,7 +10421,7 @@
         "apps/api/src/modules/deploys/deploys.integration.ts",
         "apps/api/src/modules/deploys/testing.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "archived environments grant nothing in maintenance and deploys",
         "one RESTORE_MS in core",
@@ -11773,9 +11773,12 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/config.ts",
         "apps/worker/src/notifier/digest/index.ts",
-        "apps/worker/src/notifier/digest/README.md"
+        "apps/worker/src/notifier/digest/README.md",
+        "apps/worker/src/notifier/digest/payload.ts",
+        "apps/worker/src/notifier/core/consumer.ts",
+        "apps/worker/src/notifier/core/consumer.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "requested swap tells the recipient, accepted tells both, declined/cancelled/expired per core addressee rule",
         "person channels and personal rules as incident deliveries",
@@ -11789,7 +11792,7 @@
         "the T-328 jobs (DigestJob, reminders, burn) are started in worker.ts per the notifier/digest/README wiring snippet behind a config switch and stopped on shutdown; worker integration test that a due digest is written and delivered once"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 core/payload <-> digest/payload import cycle unsafe when digest/payload loads first (NoticeAboutSchema union of undefined); minors counted retry without sender, quiet-hours drop, delayed steps not rechecked, burn audience not exhaustive",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -11882,7 +11885,7 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/deploys/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "CONFIGURED",
       "acceptance": [
         "S3/K6 history as a tab of the service screen (deploys a tab, not a link) per the mockup from GET /services/{id}/history with a fake source",
         "A1 overview reads GET /overview",
@@ -11891,10 +11894,12 @@
         "tests",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 X8 agents/secrets queries not gated on unrestrictedScope (403 every 60s for limited members); I2 infinite history query refetches every loaded batch on each check.result",
+      "evidence": [
+        "web full run after main merge: lint, typecheck, 80 files / 2067 tests pass; check-diff 31 files in owns; gate GREEN (implementer, a07003b4)"
+      ],
+      "review": "round 2 APPROVED (opus reviewer, 4a31066d); round 1 I1 X8 gating and I2 history resource fixed",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T16:03:23.319Z"
     },
@@ -11954,7 +11959,7 @@
         "apps/api/src/modules/alerting/channels*.ts",
         "apps/web/src/features/alerting/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "CONFIGURED",
       "acceptance": [
         "GET counters per channel over 24 h from the outbox and deliveries (bounded query, tenant scope)",
         "DELETE /channels/{id} admin only, audited, refuses or detaches a channel still used by routing or policies per DATA_MODEL",
@@ -11963,10 +11968,12 @@
         "web G3 shows counters, the delete button and the header test button",
         "unit and integration tests"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 delivery totals count status_email subscriber mails (no kind filter); minors test-all 4x concurrency comment, CTE materializes whole payloads, policy-create vs channel-delete race (worker cancels channel_gone), interim params to DECISIONS",
+      "evidence": [
+        "after main merge: contracts test, api typecheck/lint, api unit 70 files/1049, api integration channels+alerting 28/28 on dozor_t345a,b, web lint/typecheck/test 80 files/2082, check-diff 15 files in owns; gate GREEN (implementer)"
+      ],
+      "review": "round 2 APPROVED (opus reviewer, 496c8bb0); round 1 I1 status_email counted fixed",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T16:03:23.539Z"
     },

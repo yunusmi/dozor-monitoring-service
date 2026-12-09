@@ -1,5 +1,5 @@
-// G3 notifications (T-341): adding, editing, testing and deleting channels, the forbidden and empty states, and what the screen
-// does NOT show (delivery counters, deletion) while the API has no endpoint for them.
+// G3 notifications (T-341, T-345): adding, editing, testing and deleting channels, the test of every channel, the delivery counters,
+// and the forbidden and empty states.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
@@ -236,11 +236,102 @@ describe('G3 channel test', () => {
   });
 });
 
-describe('G3 delete a channel', () => {
-  it('no DELETE in the API: no delete button at all', async () => {
+describe('G3 test of every channel (header button)', () => {
+  const ALL = 'Отправить тестовый алерт во все включённые каналы';
+
+  it('tests every enabled channel at once and lists the result per channel; the shared bot is said in our words', async () => {
+    const { source } = await open();
+    const all = vi.spyOn(source, 'testAllChannels');
+    fireEvent.click(await screen.findByRole('button', { name: ALL }));
+    // the fake: four enabled channels, the shared-bot one is not sent, the disabled webhook is not tested
+    await screen.findByText('Тестовый алерт: отправлен в 3 из 4.');
+    expect(all).toHaveBeenCalledTimes(1);
+    const results = screen.getByRole('list', { name: 'Тестовый алерт по каналам' });
+    expect(within(results).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      '«Telegram alerts»: отправлен',
+      '«Telegram critical»: не отправлен, общий бот Дозора',
+      '«Push»: отправлен',
+      '«Email»: отправлен',
+    ]);
+    expect(screen.queryByText(/Ответ сервера/)).toBeNull();
+  });
+
+  it('a failed channel shows the server sentence as data; channels over the cap are counted; an unknown id is shown as it came', async () => {
+    const { source } = await open();
+    const [first] = await source.listChannels(new AbortController().signal);
+    if (first === undefined) throw new Error('fake channels');
+    const gone = '00000000-0000-4000-8000-000000000999';
+    vi.spyOn(source, 'testAllChannels').mockResolvedValueOnce({
+      results: [{ channelId: first.id, ok: false, error: '<b>the webhook did not answer</b>' }, { channelId: gone, ok: true, error: null }],
+      notTested: 3,
+    });
+    fireEvent.click(await screen.findByRole('button', { name: ALL }));
+    await screen.findByText('Тестовый алерт: отправлен в 1 из 2.');
+    expect(screen.getByText('«Telegram alerts»: не доставлен')).toBeTruthy();
+    expect(screen.getByText('Ответ сервера: <b>the webhook did not answer</b>')).toBeTruthy();
+    expect(document.querySelector('.al-test-all b')).toBeNull();
+    expect(screen.getByText(`«${gone}»: отправлен`)).toBeTruthy();
+    expect(screen.getByText('Ещё 3 канала не проверены: за один раз проверяется ограниченное число каналов.')).toBeTruthy();
+  });
+
+  it.each([
+    [new ApiError({ code: 'rate_limited', status: 429, message: 'busy' }), 'Сервер не стал отправлять тестовый алерт. Возможно, другой тест ещё идёт: попробуйте через минуту.'],
+    [new ApiError({ code: 'forbidden', status: 403, message: 'no' }), 'Нет права отправлять тестовый алерт.'],
+    [new Error('network'), 'Неизвестно, дошёл ли тестовый алерт: сервер не ответил.'],
+  ])('a failure is said without results (%s)', async (error, text) => {
+    const { source } = await open();
+    vi.spyOn(source, 'testAllChannels').mockRejectedValueOnce(error);
+    fireEvent.click(await screen.findByRole('button', { name: ALL }));
+    expect((await screen.findByRole('alert')).textContent).toBe(text);
+    expect(screen.queryByRole('list', { name: 'Тестовый алерт по каналам' })).toBeNull();
+  });
+
+  it('a later single test or an edit clears the report of the test of every channel', async () => {
     await open();
+    fireEvent.click(await screen.findByRole('button', { name: ALL }));
+    await screen.findByText('Тестовый алерт: отправлен в 3 из 4.');
+    fireEvent.click(within(screen.getByRole('list', { name: 'Каналы' })).getByRole('button', { name: 'Отправить тестовый алерт в канал Push' }));
+    await screen.findByText('Тестовый алерт отправлен: Push.');
+    expect(screen.queryByText('Тестовый алерт: отправлен в 3 из 4.')).toBeNull();
+  });
+
+  it('no enabled channel: no header test button (nothing to test); no channel at all: neither', async () => {
+    const off = (s: AlertingSource): AlertingSource => ({ ...s, listChannels: (sig) => s.listChannels(sig).then((l) => l.map((c) => ({ ...c, enabled: false }))) });
+    await open(ADMIN, off);
+    await screen.findByRole('button', { name: 'Добавить канал' });
+    expect(screen.queryByRole('button', { name: ALL })).toBeNull();
+    cleanup();
+    await open(ADMIN, (s) => ({ ...s, listChannels: () => Promise.resolve([]) }));
+    await screen.findByText('Некуда отправлять алерты');
+    expect(screen.queryByRole('button', { name: ALL })).toBeNull();
+  });
+});
+
+describe('G3 delete a channel', () => {
+  it('a source without deleteChannel (an older server): no delete button at all', async () => {
+    await open(ADMIN, (s) => s, { withDelete: false });
     await screen.findByRole('button', { name: 'Изменить канал Email' });
     expect(screen.queryByRole('button', { name: /Удалить канал/ })).toBeNull();
+  });
+
+  it('the fake (and the HTTP source) delete by default: the button is there for an admin', async () => {
+    await open();
+    expect(await screen.findByRole('button', { name: 'Удалить канал Email' })).toBeTruthy();
+  });
+
+  it('a channel an escalation policy names: the 409 says so, with the server sentence as data; the channel stays', async () => {
+    const { source } = await open();
+    vi.spyOn(source as Required<AlertingSource>, 'deleteChannel').mockRejectedValueOnce(
+      new ApiError({ code: 'conflict', status: 409, message: 'escalation policies send to this channel: "<i>Night</i>"; remove it from their steps first' }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Удалить канал Push' }));
+    const confirm = await screen.findByRole('alertdialog');
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Удалить' }));
+    await within(confirm).findByText(/Канал «Push» нельзя удалить: в него отправляют политики эскалации/);
+    expect(within(confirm).getByText('Ответ сервера: escalation policies send to this channel: "<i>Night</i>"; remove it from their steps first')).toBeTruthy();
+    expect(confirm.querySelector('i')).toBeNull();
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Отмена' }));
+    expect(within(await screen.findByRole('list', { name: 'Каналы' })).getByRole('button', { name: 'Изменить канал Push' })).toBeTruthy();
   });
 
   it('with a source that can delete: confirm first; cancel keeps; delete removes the channel and its column', async () => {
@@ -265,7 +356,7 @@ describe('G3 delete a channel', () => {
     const remove = source.deleteChannel;
     if (remove === undefined) throw new Error('fake with delete');
     const spy = vi.spyOn(source as Required<AlertingSource>, 'deleteChannel')
-      .mockRejectedValueOnce(new ApiError({ code: 'conflict', status: 409, message: 'no' }))
+      .mockRejectedValueOnce(new ApiError({ code: 'validation_failed', status: 400, message: 'no' }))
       .mockRejectedValueOnce(new Error('network'));
     const list = vi.spyOn(source, 'listChannels');
     fireEvent.click(await screen.findByRole('button', { name: 'Удалить канал Push' }));
@@ -339,11 +430,49 @@ describe('G3 states', () => {
     expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Время (ЧЧ:ММ)' })).disabled).toBe(true);
   });
 
-  it('delivery: the fixed policy, and no counters (no endpoint serves them)', async () => {
-    await open();
+  it('delivery: the fixed policy and the company totals of the window; a lower bound is said', async () => {
+    const { source } = await open();
     await screen.findByText('Макс. попыток');
     expect(screen.getByText('Надёжная доставка')).toBeTruthy();
-    for (const text of [/В очереди/, /Истекло за/, /Ошибок/]) expect(screen.queryByText(text)).toBeNull();
+    // the fake: 1 queued (Telegram alerts), 2 expired (Telegram critical), 1 error (Webhook)
+    expect(await screen.findByText('В очереди: 1 · Истекло за 24 ч: 2 · Ошибок: 1')).toBeTruthy();
+    expect(screen.getByText('Всего по компании, включая личные контакты участников.')).toBeTruthy();
+    expect(screen.queryByText(/Не меньше показанного/)).toBeNull();
+    cleanup();
+    const truncated = { ...(await source.getDeliveryStats(new AbortController().signal)), truncated: true, windowHours: 12 };
+    await open(ADMIN, (s) => ({ ...s, getDeliveryStats: () => Promise.resolve(truncated) }));
+    expect(await screen.findByText('В очереди: 1 · Истекло за 12 ч: 2 · Ошибок: 1')).toBeTruthy();
+    expect(screen.getByText(/Не меньше показанного/)).toBeTruthy();
+  });
+
+  it('counters in each channel row; a channel the counters do not know (added after the read) shows none', async () => {
+    const { source } = await open();
+    const real = await source.getDeliveryStats(new AbortController().signal);
+    const withoutPush = new Map(real.byChannel);
+    for (const c of await source.listChannels(new AbortController().signal)) if (c.name === 'Push') withoutPush.delete(c.id);
+    cleanup();
+    await open(ADMIN, (s) => ({ ...s, getDeliveryStats: () => Promise.resolve({ ...real, byChannel: withoutPush }) }));
+    const list = await screen.findByRole('list', { name: 'Каналы' });
+    const rowOf = (name: string): HTMLElement => within(list).getByRole('button', { name: `Изменить канал ${name}` }).closest('li') as HTMLElement;
+    await waitFor(() => { expect(within(rowOf('Telegram alerts')).getByText('В очереди: 1 · Истекло за 24 ч: 0 · Ошибок: 0')).toBeTruthy(); });
+    expect(within(rowOf('Telegram critical')).getByText('В очереди: 0 · Истекло за 24 ч: 2 · Ошибок: 0')).toBeTruthy();
+    expect(within(rowOf('Webhook')).getByText('В очереди: 0 · Истекло за 24 ч: 0 · Ошибок: 1')).toBeTruthy();
+    expect(within(rowOf('Push')).queryByText(/В очереди/)).toBeNull();
+    // screen readers hear what the numbers are
+    expect(within(rowOf('Webhook')).getByText('Доставка за 24 ч:', { exact: false })).toBeTruthy();
+  });
+
+  it('counters that cannot be read: the channels still work, the card says so, no number is made up', async () => {
+    await open(ADMIN, (s) => ({ ...s, getDeliveryStats: () => Promise.reject(new ApiError({ code: 'forbidden', status: 403, message: 'no' })) }));
+    await screen.findByRole('list', { name: 'Каналы' });
+    expect(await screen.findByText('Счётчики доставки сейчас недоступны.')).toBeTruthy();
+    expect(screen.queryByText(/В очереди/)).toBeNull();
+  });
+
+  it('a viewer sees the counters too (reading is `view`), but no test button', async () => {
+    await open(VIEWER);
+    expect(await screen.findByText('В очереди: 1 · Истекло за 24 ч: 2 · Ошибок: 1')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Отправить тестовый алерт во все включённые каналы' })).toBeNull();
   });
 
   it('English', async () => {

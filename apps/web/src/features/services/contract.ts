@@ -1,12 +1,25 @@
 // The only file of this feature that imports @dozor/contracts (services, checks, common). Everything else imports from here.
-import { CHECK_KINDS, Page, SERVICE_TYPES, list, toClient } from '@dozor/contracts/common';
+import { CHECK_KINDS, MAX_PAGE_LIMIT, Page, SERVICE_TYPES, isKnown, list, toClient } from '@dozor/contracts/common';
 import { Check, TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
-import { BaseUrl, CreateServiceRequest, Service, UpdateServiceRequest } from '@dozor/contracts/services';
+import { BaseUrl, CreateServiceRequest, HistoryItem, MAX_HISTORY_DAYS, Service, ServiceHistory, UpdateServiceRequest } from '@dozor/contracts/services';
 
 const CLIENT_SERVICE = toClient(Service);
 const CLIENT_SERVICE_PAGE = toClient(Page(Service));
 const CLIENT_CHECKS = toClient(list(Check, 1000));
 const CLIENT_PROBE = toClient(TestCheckResponse);
+const CLIENT_HISTORY = toClient(ServiceHistory);
+
+/** GET /services/{id}/history (S3/K6, T-342) as the tolerant client schema reads it; null when the answer does not match. */
+export function parseHistoryAnswer(raw: unknown) {
+  const parsed = CLIENT_HISTORY.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+export type HistoryAnswer = NonNullable<ReturnType<typeof parseHistoryAnswer>>;
+/** A timeline item of a kind this client knows (incident, deploy, maintenance, check change); a newer server may send others. */
+export const isKnownHistoryItem = isKnown(HistoryItem);
+/** Day cells of the longest window and items of one page: the bounds of the contract, which the open client schema does not repeat. */
+export const HISTORY_MAX_DAYS: number = MAX_HISTORY_DAYS;
+export const HISTORY_MAX_PAGE_ITEMS: number = MAX_PAGE_LIMIT;
 
 /** A service as the tolerant client schema reads it (typed by the contract). An unknown enum value stays a string. */
 export type ServiceRecord = NonNullable<ReturnType<typeof parseService>>;

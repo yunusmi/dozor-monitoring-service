@@ -1,53 +1,68 @@
-import { INCIDENT_STATUSES, SERVICE_STATES, type ServiceState } from '@dozor/contracts/common';
+import { SERVICE_STATES, toClient, type INCIDENT_STATUSES, type ServiceState } from '@dozor/contracts/common';
+import { MAX_OVERVIEW_AGENTS, MAX_OVERVIEW_INCIDENTS, MAX_OVERVIEW_REGIONS, MAX_OVERVIEW_SERVICES, OVERVIEW_DAYS, Overview } from '@dozor/contracts/services';
 import type { useApi } from '../../app/public';
 
 /**
- * A1 / W1 / W2 (overview). There is NO overview endpoint in `packages/contracts` yet (services carry no state, no uptime and no
- * p95), so this file is the one place that states what the screen needs. ASSUMPTIONS, one place to change:
- *  - `GET /overview?env=<id>` answers one snapshot: {as_of, services[], incidents[], kpis}. The query key resource `overview` already
- *    exists in `app/api/invalidation.ts` (events check.result, service.state, incident.*, agent.status invalidate it).
- *  - `incidents` holds the OPEN incidents (status triggered | acknowledged) of the environment, as many as the server cares to send.
- *  - `services[].days` are the last 90 days, oldest first; a missing day is `none`. `state` is a contract `ServiceState`.
- *  - `where` and `check_kinds` are text of the server (a place, "HTTP", "Postgres"): shown as they are, not translated.
- *  - `kpis.mtta_seconds`, `uptime_30d_pct`, `slo_target_pct` are null when there is nothing to compute.
+ * A1 / W1 / W2 (overview) on `GET /overview` (contract `overviewGet` of @dozor/contracts/services, T-342). The answer kept the field
+ * names of its first version (`uptime`, `open_incidents`, `kpis.uptime`) and added the blocks A1 needed (check kinds, regions, agents,
+ * 90 day states, ack info and cause of an incident, KPIs checks_total, mtta, ssl_expiring, slo_target). Rules of this client:
+ *  - The answer is read with the open client schema of the contract (a newer enum value stays a string, extra fields are ignored). An
+ *    answer that does not match it, or an incident time that is not a time, is an error: the screen shows it with a retry rather than
+ *    a half-read overview that could hide a failing service.
+ *  - An unknown service state is "no data", an unknown day state is `none`; an incident of an unknown status is still open (shown),
+ *    a resolved one is not. Numbers out of their range are "no data" (percent) or 0 (counts); lists are capped like the contract.
  *  - Live updates: there is no WebSocket gateway yet, so the HTTP source POLLS (`pollMs`, default 30 s, paused in a hidden tab).
  *    The screen only knows `subscribe()`: a WebSocket source replaces the poller by calling `onChange` on events.
- *  - The envelope parser is hand-written (states and statuses come from `@dozor/contracts/common`); it moves to a zod schema
- *    when T-032 adds the overview contract. Lists and strings are capped like the contract (MAX_* below).
- *  - Unknown values of a newer server are read tolerantly (an unknown state = no data, an unknown day = none); a row without
- *    id or name is dropped, a body that is not an object is an invalid answer.
  */
 export type { ServiceState };
-/** An open incident is any status but resolved. */
-export type OpenIncidentStatus = Exclude<(typeof INCIDENT_STATUSES)[number], 'resolved'>;
 export type DayState = 'up' | 'degraded' | 'down' | 'none';
+
+export interface OverviewAgent {
+  readonly id: string;
+  /** null: the member may not see agent names (Q-57). */
+  readonly name: string | null;
+}
 
 export interface OverviewService {
   readonly id: string;
   readonly name: string;
-  readonly where: string | null;
-  readonly checkKinds: readonly string[];
   readonly state: ServiceState;
+  /** Check kinds of the contract (`http`, `postgres`, ...); a kind of a newer server stays as it came. */
+  readonly checkKinds: readonly string[];
+  /** Cloud locations the checks run from, sorted. */
+  readonly regions: readonly string[];
+  readonly agents: readonly OverviewAgent[];
+  /** The last 90 UTC days, oldest first; the last one is today. */
   readonly days: readonly DayState[];
   readonly p95Ms: number | null;
-  /** Percent, 0..100; null = no data. */
+  /** Percent over 30 days, 0..100; null = no data. */
   readonly uptimePct: number | null;
+}
+
+export interface OverviewCause {
+  readonly incidentId: string;
+  readonly serviceId: string;
+  readonly name: string;
 }
 
 export interface OverviewIncident {
   readonly id: string;
   readonly number: number;
   readonly title: string;
+  readonly serviceId: string | null;
   readonly startedAt: string;
-  readonly status: OpenIncidentStatus;
+  /** Any status but resolved; an unknown one of a newer server stays a string. */
+  readonly status: string;
+  readonly ackedAt: string | null;
   readonly ackedByName: string | null;
-  /** Name of the probable root cause (a service), when the server found one. */
-  readonly cause: string | null;
+  /** The incident it was grouped into: the probable root cause (A1 banner), when the server found one and the member may see it. */
+  readonly cause: OverviewCause | null;
 }
 
 export interface OverviewKpis {
   readonly servicesTotal: number;
   readonly servicesOk: number;
+  readonly openIncidents: number;
   readonly checksTotal: number;
   readonly mttaSeconds: number | null;
   readonly sslExpiring: number;
@@ -57,6 +72,8 @@ export interface OverviewKpis {
 
 export interface OverviewSnapshot {
   readonly asOf: string;
+  /** True when the company has more services in view than the answer holds (the first ones by name). */
+  readonly truncated: boolean;
   readonly services: readonly OverviewService[];
   readonly incidents: readonly OverviewIncident[];
   readonly kpis: OverviewKpis;
@@ -68,65 +85,71 @@ export interface OverviewSource {
   subscribe(onChange: () => void): () => void;
 }
 
+export const DAYS = OVERVIEW_DAYS;
+const CLIENT_OVERVIEW = toClient(Overview);
 const DAY_STATES: readonly string[] = ['up', 'degraded', 'down', 'none'];
-export const DAYS = 90;
-export const MAX_SERVICES = 1000;
-export const MAX_INCIDENTS = 200;
-export const MAX_KINDS = 20;
-const MAX_TEXT = 300;
-const MAX_KIND = 40;
+const STATES: readonly string[] = SERVICE_STATES;
+const isState = (v: string): v is ServiceState => STATES.includes(v);
+const isDay = (v: string): v is DayState => DAY_STATES.includes(v);
+const RESOLVED: (typeof INCIDENT_STATUSES)[number] = 'resolved';
+/** Check kinds of one service: the contract has 11; a newer server may add a few. */
+const MAX_KINDS = 20;
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const str = (v: unknown, max = MAX_TEXT): string | null => (typeof v === 'string' && v !== '' && v.length <= max ? v : null);
-const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
-const count = (v: unknown): number => Math.floor(num(v) ?? 0);
+const percent = (v: number | null): number | null => (v !== null && Number.isFinite(v) && v >= 0 ? Math.min(v, 100) : null);
+const nonNegative = (v: number | null): number | null => (v !== null && Number.isFinite(v) && v >= 0 ? v : null);
+const count = (v: number): number => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
 
-function parseService(raw: unknown): OverviewService | null {
-  if (!isRecord(raw)) return null;
-  const id = str(raw.id);
-  const name = str(raw.name);
-  if (id === null || name === null) return null;
-  const state = (SERVICE_STATES as readonly unknown[]).includes(raw.state) ? (raw.state as ServiceState) : 'no_data';
-  const days = (Array.isArray(raw.days) ? (raw.days as unknown[]).slice(-DAYS) : []).map((d): DayState => (typeof d === 'string' && DAY_STATES.includes(d) ? (d as DayState) : 'none'));
-  const kinds = (Array.isArray(raw.check_kinds) ? (raw.check_kinds as unknown[]).slice(0, MAX_KINDS) : []).flatMap((k) => { const s = str(k, MAX_KIND); return s === null ? [] : [s]; });
-  const uptime = num(raw.uptime_pct);
-  return { id, name, where: str(raw.where), checkKinds: kinds, state, days, p95Ms: num(raw.p95_ms), uptimePct: uptime === null ? null : Math.min(uptime, 100) };
-}
-
-function parseIncident(raw: unknown): OverviewIncident | null {
-  if (!isRecord(raw)) return null;
-  const id = str(raw.id);
-  const title = str(raw.title);
-  const startedAt = str(raw.started_at);
-  const number = num(raw.number);
-  if (id === null || title === null || startedAt === null || number === null || Number.isNaN(new Date(startedAt).getTime())) return null;
-  // only open incidents belong here; anything else of a newer server is not shown as one
-  const status = INCIDENT_STATUSES.find((x): x is OpenIncidentStatus => x === raw.status && x !== 'resolved');
-  if (status === undefined) return null;
-  return { id, number: Math.floor(number), title, startedAt, status, ackedByName: str(raw.acked_by_name), cause: str(raw.cause) };
+function time(v: string, what: string): string {
+  if (Number.isNaN(Date.parse(v))) throw new TypeError(`overview: ${what} is not a time`);
+  return v;
 }
 
 export function parseOverview(raw: unknown): OverviewSnapshot {
-  if (!isRecord(raw)) throw new TypeError('overview: the answer is not an object');
-  const rows = Array.isArray(raw.services) ? (raw.services as unknown[]).slice(0, MAX_SERVICES) : [];
-  const services = rows.flatMap((r) => { const s = parseService(r); return s === null ? [] : [s]; });
-  const open = Array.isArray(raw.incidents) ? (raw.incidents as unknown[]).slice(0, MAX_INCIDENTS) : [];
-  const incidents = open.flatMap((r) => { const i = parseIncident(r); return i === null ? [] : [i]; });
-  const k = isRecord(raw.kpis) ? raw.kpis : {};
-  const total = count(k.services_total) || services.length;
-  const uptime = num(k.uptime_30d_pct);
+  const parsed = CLIENT_OVERVIEW.safeParse(raw);
+  if (!parsed.success) throw new TypeError('overview: the answer does not match the contract');
+  const o = parsed.data;
+  const services = o.services.slice(0, MAX_OVERVIEW_SERVICES).map((s): OverviewService => ({
+    id: s.id,
+    name: s.name,
+    state: isState(s.state) ? s.state : 'no_data',
+    checkKinds: s.check_kinds.slice(0, MAX_KINDS),
+    regions: s.regions.slice(0, MAX_OVERVIEW_REGIONS),
+    agents: s.agents.slice(0, MAX_OVERVIEW_AGENTS).map((a) => ({ id: a.id, name: a.name === '' ? null : a.name })),
+    days: s.days.slice(-OVERVIEW_DAYS).map((d): DayState => (isDay(d) ? d : 'none')),
+    p95Ms: nonNegative(s.p95_ms),
+    uptimePct: percent(s.uptime),
+  }));
+  const incidents = o.open_incidents
+    .slice(0, MAX_OVERVIEW_INCIDENTS)
+    .filter((i) => i.status !== RESOLVED)
+    .map((i): OverviewIncident => ({
+      id: i.id,
+      number: i.number,
+      title: i.title,
+      serviceId: i.service_id,
+      startedAt: time(i.opened_at, 'an incident start'),
+      status: i.status,
+      ackedAt: i.acked_at === null ? null : time(i.acked_at, 'an acknowledgement'),
+      ackedByName: i.acked_by_name === null || i.acked_by_name === '' ? null : i.acked_by_name,
+      cause: i.cause === null ? null : { incidentId: i.cause.incident_id, serviceId: i.cause.service_id, name: i.cause.name },
+    }));
+  const k = o.kpis;
+  const total = count(k.services_total);
   return {
-    asOf: str(raw.as_of) ?? new Date().toISOString(),
+    asOf: time(o.as_of, 'the snapshot'),
+    truncated: o.truncated,
     services,
     incidents,
     kpis: {
       servicesTotal: total,
       servicesOk: Math.min(count(k.services_ok), total),
+      // the server counts every open incident; the list may be capped
+      openIncidents: Math.max(count(k.open_incidents), incidents.length),
       checksTotal: count(k.checks_total),
-      mttaSeconds: num(k.mtta_seconds),
+      mttaSeconds: nonNegative(k.mtta),
       sslExpiring: count(k.ssl_expiring),
-      uptime30dPct: uptime === null ? null : Math.min(uptime, 100),
-      sloTargetPct: num(k.slo_target_pct),
+      uptime30dPct: percent(k.uptime),
+      sloTargetPct: percent(k.slo_target),
     },
   };
 }
@@ -137,7 +160,7 @@ export interface HttpOverviewOptions {
   readonly pollMs?: number;
 }
 
-/** The API of the overview; it polls until the WebSocket gateway exists (see the assumptions above). */
+/** The API of the overview; it polls until the WebSocket gateway exists (see the rules above). */
 export function createHttpOverviewSource(api: ReturnType<typeof useApi>, options: HttpOverviewOptions = {}): OverviewSource {
   const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
   return {

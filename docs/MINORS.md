@@ -107,3 +107,15 @@ Each item: task it came from, where, what. Strike through when done.
 - `oncall/policies.controller.ts:96-99` validates policy channels before lockCompany, so a create racing a channel DELETE can store a target that no longer exists; the worker cancels such deliveries (channel_gone). Fix: lock the company before validating.
 - `apps/api/src/modules/alerting/README.md` route table and Channels section do not list delivery-stats, DELETE and test-all yet.
 - `packages/openapi/src/terraform/index.ts`: dozor_channel still says "no delete yet"; map channels.delete.
+
+## T-343 round 2
+- History is not refreshed by local edits: `useServices.ts:92` useRefreshServices, `DeploysPage.tsx:131` stale() and `checks/CheckFormPage.tsx:346` do not touch the new `service-history` resource, so a deploy or check change appears only after the 60 s staleTime. Add HISTORY_RESOURCE to those refreshes.
+- `services.test.tsx:320` copies the matchesKey predicate instead of calling matchesKey/InvalidationBatcher.
+- `HistoryTab.tsx:116` no test for the profile time zone part of "сегодня".
+- X8: agents that never connected get no banner; the uptime KPI turns accent below the SLO target; 90 days shown as 45 bars per the mockup (implementer's calls).
+
+## T-340 (person-addressed deliveries) round 1
+- `notifier/oncall/plan.ts:117-121`: a notice whose step quiet hours push beyond MAX_WAIT_MS (60 min) is dropped and logged as notifier.step_beyond_max_wait, as for incidents; a night swap request to someone with quiet hours is never delivered (owner question with noticeRule).
+- `notifier/oncall/planner.ts:87`: staleness and swap state are checked only when the parent is planned; a delayed step can be sent after the swap was decided (bounded by MAX_WAIT_MS).
+- Webhook and company push channels get no notice (`notifier.channel_unsupported.<type>`); telegram has a notice branch but is not in NOTICE_SENDERS because telegram is not wired yet.
+- channels.integration.ts:240-246 bounded test: the 3 newest rows are now status_email, so the sum<=3 check can never fail; insert one fresh delivery row and assert sum >= 1 (T-345 round 2).

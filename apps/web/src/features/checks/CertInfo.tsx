@@ -78,6 +78,8 @@ export interface CertPanelProps {
   readonly target: string;
   /** The environments the check runs in now. */
   readonly envs: readonly CertEnv[];
+  /** Where the check runs from now (`fra`, `agent:<id>`): only these locations speak. */
+  readonly runFrom: readonly string[];
   readonly thresholds: Thresholds | null;
   /** The clock (tests inject it). */
   readonly nowMs: number;
@@ -91,7 +93,7 @@ export interface CertPanelProps {
 const retryRead = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
 
 /** K4 on the page of a saved SSL check: one card per environment with what the API serves about its certificate. */
-export function CertPanel({ source, checkId, target, envs, thresholds, nowMs, cert = null }: CertPanelProps) {
+export function CertPanel({ source, checkId, target, envs, runFrom, thresholds, nowMs, cert = null }: CertPanelProps) {
   const t = messages.useT();
   return (
     <section className="chk-cert" aria-labelledby="chk-cert-title">
@@ -102,7 +104,7 @@ export function CertPanel({ source, checkId, target, envs, thresholds, nowMs, ce
         <ul className="chk-cert-list" aria-label={t('certListLabel')}>
           {envs.map((env) => (
             <li key={env.id}>
-              <CertCard source={source} checkId={checkId} target={target} env={env} thresholds={thresholds} nowMs={nowMs} cert={cert} />
+              <CertCard source={source} checkId={checkId} target={target} env={env} runFrom={runFrom} thresholds={thresholds} nowMs={nowMs} cert={cert} />
             </li>
           ))}
         </ul>
@@ -112,13 +114,13 @@ export function CertPanel({ source, checkId, target, envs, thresholds, nowMs, ce
   );
 }
 
-function CertCard({ source, checkId, target, env, thresholds, nowMs, cert = null }: Omit<CertPanelProps, 'envs'> & { readonly env: CertEnv }) {
+function CertCard({ source, checkId, target, env, runFrom, thresholds, nowMs, cert = null }: Omit<CertPanelProps, 'envs'> & { readonly env: CertEnv }) {
   const t = messages.useT();
   const f = useFormat();
   const { company } = useSession();
   const query = useQuery({
-    queryKey: queryKey({ orgId: company?.id ?? '', envId: env.id }, 'checks', 'latest', checkId),
-    queryFn: ({ signal }) => source.latest(checkId, env.id, signal),
+    queryKey: queryKey({ orgId: company?.id ?? '', envId: env.id }, 'checks', 'latest', checkId, runFrom.join('+')),
+    queryFn: ({ signal }) => source.latest(checkId, env.id, signal, runFrom),
     retry: retryRead,
   });
   const view = query.data === undefined ? null : certView(cert, thresholds, query.data, nowMs);

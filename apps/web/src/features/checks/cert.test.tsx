@@ -1,6 +1,5 @@
 // T-348: K4 certificate fields on SSL check rows (G1), on the page of a saved SSL check (K1) and in its test run.
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { focusManager } from '@tanstack/react-query';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
@@ -53,6 +52,9 @@ describe('K4 as data', () => {
     expect(readResult(result('fail', 'DEPTH_ZERO_SELF_SIGNED_CERT'))).toEqual({ level: 'failed', problem: 'self_signed', detail: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
     expect(readResult(result('fail', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE'))).toEqual({ level: 'failed', problem: 'untrusted', detail: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' });
     expect(readResult(result('fail', 'UNKNOWN'))).toEqual({ level: 'failed', problem: 'untrusted', detail: 'UNKNOWN' });
+    // the rest of Node's X509 table: its catch-all and the memory code
+    expect(readResult(result('fail', 'UNSPECIFIED'))).toEqual({ level: 'failed', problem: 'untrusted', detail: 'UNSPECIFIED' });
+    expect(readResult(result('fail', 'OUT_OF_MEM'))).toEqual({ level: 'failed', problem: 'untrusted', detail: 'OUT_OF_MEM' });
   });
 
   it('a failure that is not about the certificate keeps its text as data and names no certificate problem', () => {
@@ -61,7 +63,8 @@ describe('K4 as data', () => {
     expect(readResult(result('fail', 'ERR_NO_CERTIFICATE'))).toEqual({ level: 'failed', problem: null, detail: 'ERR_NO_CERTIFICATE' });
     expect(readResult(result('fail', null))).toEqual({ level: 'failed', problem: null, detail: null });
     // an unknown key of a newer checker and a key inside a longer text are texts, not verdicts
-    expect(readResult(result('fail', 'checks.ssl.ocsp_revoked'))).toEqual({ level: 'failed', problem: null, detail: 'checks.ssl.ocsp_revoked' });
+    expect(readResult(result('fail', 'checks.ssl.ocsp_revoked'))).toEqual({ level: 'failed', problem: null, detail: null });
+    expect(readResult(result('fail', 'checks.net.config_invalid'))).toEqual({ level: 'failed', problem: null, detail: null });
     expect(readResult(result('fail', 'checks.ssl.warning (daysLeft=9)'))).toMatchObject({ level: 'failed', problem: null });
   });
 
@@ -75,21 +78,26 @@ describe('K4 as data', () => {
   it('the decisive result: per location the newest that says something, then the worst; no_data never hides an older verdict', () => {
     const warnOld = result('fail', 'checks.ssl.warning', 'fra', '2026-12-04T05:00:00.000Z');
     const silent = result('no_data', 'agent offline', 'fra', '2026-12-04T11:00:00.000Z');
-    expect(decisiveResult([silent, warnOld])).toBe(warnOld);
+    const BOTH = ['fra', 'hel'];
+    expect(decisiveResult([silent, warnOld], BOTH)).toBe(warnOld);
     // a newer ok of the same location replaces its older warning
     const okNew = result('ok', null, 'fra', '2026-12-04T11:00:00.000Z');
-    expect(decisiveResult([okNew, warnOld])).toBe(okNew);
+    expect(decisiveResult([okNew, warnOld], BOTH)).toBe(okNew);
     // another location still warns: the worst of the locations is shown
     const helWarn = result('fail', 'checks.ssl.warning', 'hel', '2026-12-04T10:00:00.000Z');
-    expect(decisiveResult([okNew, helWarn, warnOld])).toBe(helWarn);
+    expect(decisiveResult([okNew, helWarn, warnOld], BOTH)).toBe(helWarn);
     const helExpired = result('fail', 'checks.ssl.expired', 'hel', '2026-12-04T10:00:00.000Z');
     const fraRefused = result('fail', 'ECONNREFUSED', 'fra', '2026-12-04T11:00:00.000Z');
-    expect(decisiveResult([fraRefused, helExpired])).toBe(helExpired);
+    expect(decisiveResult([fraRefused, helExpired], BOTH)).toBe(helExpired);
     // equals: the newer one
     const helOk = result('ok', null, 'hel', '2026-12-04T10:00:00.000Z');
-    expect(decisiveResult([okNew, helOk])).toBe(okNew);
-    expect(decisiveResult([silent])).toBeNull();
-    expect(decisiveResult([])).toBeNull();
+    expect(decisiveResult([okNew, helOk], BOTH)).toBe(okNew);
+    expect(decisiveResult([silent], BOTH)).toBeNull();
+    expect(decisiveResult([], BOTH)).toBeNull();
+    // a location the check no longer runs from (hel removed) cannot paint it: only fra counts
+    expect(decisiveResult([okNew, helExpired], ['fra'])).toBe(okNew);
+    expect(decisiveResult([helExpired], ['fra'])).toBeNull();
+    expect(decisiveResult([okNew], [])).toBeNull();
   });
 
   it('a reading decides by core with strict "less than": at the warning boundary it is ok, below it a warning, below critical critical', () => {
@@ -171,7 +179,7 @@ describe('the recent results from the API', () => {
     const page = { step: null, next_cursor: null, points: [{ ...raw, outcome: 'no_data', error: 'agent offline', time: '2026-12-04T12:00:00.000Z' }, raw] };
     const api = { request: (o: { path: string; query?: unknown; parse: (raw: unknown) => unknown }) => { seen.push({ path: o.path, query: o.query }); return Promise.resolve(o.parse(page)); } };
     const source = createHttpLatestResultSource(api as never, () => NOW.getTime());
-    await expect(source.latest('a/b', 'env-1', new AbortController().signal)).resolves.toEqual({ time: raw.time, location: 'fra', outcome: 'fail', error: 'checks.ssl.warning' });
+    await expect(source.latest('a/b', 'env-1', new AbortController().signal, ['fra'])).resolves.toEqual({ time: raw.time, location: 'fra', outcome: 'fail', error: 'checks.ssl.warning' });
     expect(seen).toEqual([{ path: '/checks/a%2Fb/results', query: { env: 'env-1', limit: RECENT_POINTS, from: new Date(NOW.getTime() - LATEST_WINDOW_MS).toISOString() } }]);
   });
 });
@@ -193,7 +201,7 @@ describe('loadSslReadings', () => {
       },
     };
     const ids = Array.from({ length: CONCURRENCY * 2 + 1 }, (_, i) => `c${String(i)}`);
-    const readings = await loadSslReadings(source, ids, 'env', new AbortController().signal);
+    const readings = await loadSslReadings(source, ids.map((id) => ({ id, runFrom: ['fra'] })), 'env', new AbortController().signal);
     expect(peak).toBe(CONCURRENCY);
     expect(readings.failed).toBe(1);
     expect(readings.byId.has('c3')).toBe(false);
@@ -204,12 +212,13 @@ describe('loadSslReadings', () => {
   it('reads at most the limit and says so; an abort of the caller is not swallowed', async () => {
     const asked: string[] = [];
     const source: LatestResultSource = { latest: (id) => { asked.push(id); return Promise.resolve(null); } };
-    const readings = await loadSslReadings(source, ['a', 'b', 'c'], 'env', new AbortController().signal, 2);
+    const refs = (ids: readonly string[]) => ids.map((id) => ({ id, runFrom: ['fra'] }));
+    const readings = await loadSslReadings(source, refs(['a', 'b', 'c']), 'env', new AbortController().signal, 2);
     expect(asked).toEqual(['a', 'b']);
     expect(readings).toMatchObject({ truncated: true, failed: 0 });
     const outer = new AbortController();
     const hanging: LatestResultSource = { latest: (_id, _env, signal) => new Promise((_r, reject) => { signal.addEventListener('abort', () => { reject(new DOMException('aborted', 'AbortError')); }); }) };
-    const done = loadSslReadings(hanging, ['a'], 'env', outer.signal);
+    const done = loadSslReadings(hanging, refs(['a']), 'env', outer.signal);
     outer.abort();
     await expect(done).rejects.toThrow();
   });
@@ -221,9 +230,10 @@ describe('K4 on the rows of G1', () => {
   const authSsl = sample[AUTH]![1]!;
   const sslWithoutCert: ListedCheck = { ...authSsl, cert: null };
 
+  let shown: Awaited<ReturnType<typeof renderProbe>> | null = null;
   async function mount(options: FakeListOptions = {}, role: RoleOptions = OWNER) {
     const fake = createFakeAllChecksSource({ checks: { ...sample, [AUTH]: [sample[AUTH]![0]!, sslWithoutCert] }, ...options });
-    await renderProbe(<AllChecksView source={fake} now={NOW} />, role);
+    shown = await renderProbe(<AllChecksView source={fake} now={NOW} />, role);
     await screen.findByRole('table');
     return fake;
   }
@@ -250,11 +260,15 @@ describe('K4 on the rows of G1', () => {
     const row = rowOf('auth.padelapp.club:443');
     expect(row.className).toBe('chk-row-bad');
     expect(within(row).getByRole('img', { name: 'Сбой' })).toBeTruthy();
-    expect(fake.calls.latest).toEqual([{ checkId: sslWithoutCert.id, envId: '00000000-0000-4000-8000-0000000000b1' }]);
-    // the readings are kept for SSL_READINGS_STALE_MS: a return to the tab asks nothing again (the API limits its callers)
-    act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
-    await new Promise((r) => { setTimeout(r, 50); });
-    expect(fake.calls.latest).toHaveLength(1);
+    // only the locations the check runs from now count (its run_from)
+    expect(fake.calls.latest).toEqual([{ checkId: sslWithoutCert.id, envId: '00000000-0000-4000-8000-0000000000b1', locations: ['fra'] }]);
+    // the readings stay fresh for 5 minutes and a return to the tab asks nothing again (the API limits its callers): read as wired,
+    // since the app default (30 s) would pass a plain focus test as well
+    const readings = shown?.app.queryClient.getQueryCache().getAll().find((q) => q.queryKey.includes('ssl-latest') && q.observers.length > 0);
+    const options = readings?.observers[0]?.options;
+    const stale = options?.staleTime;
+    expect(typeof stale === 'function' && readings !== undefined ? stale(readings) : stale).toBe(300_000);
+    expect(options?.refetchOnWindowFocus).toBe(false);
     expect(SSL_READINGS_STALE_MS).toBe(300_000);
   });
 
@@ -376,7 +390,7 @@ describe('K4 on the page of a saved SSL check', () => {
 describe('CertPanel with a certificate reading (when the API serves one)', () => {
   it('shows the days as a tag, the bar and the issuer with the expiry, per the mockup', async () => {
     const source: LatestResultSource = { latest: () => Promise.resolve(result('ok')) };
-    await renderProbe(<CertPanel source={source} checkId="c1" target="auth.padelapp.club" envs={[{ id: 'e1', name: 'production' }]} thresholds={T14_3} nowMs={NOW.getTime()} cert={{ issuer: "Let's Encrypt R11", expiresAt: at(9) }} />, OWNER);
+    await renderProbe(<CertPanel source={source} checkId="c1" target="auth.padelapp.club" runFrom={['fra']} envs={[{ id: 'e1', name: 'production' }]} thresholds={T14_3} nowMs={NOW.getTime()} cert={{ issuer: "Let's Encrypt R11", expiresAt: at(9) }} />, OWNER);
     expect(await screen.findByText('9 дней')).toBeTruthy();
     expect(screen.getByRole('progressbar', { name: '9 дней' }).getAttribute('aria-valuenow')).toBe('10');
     expect(screen.getByText(/^Let's Encrypt R11 · до 13 дек\.? 2026/).className).toContain('chk-cert-warn');
@@ -385,7 +399,7 @@ describe('CertPanel with a certificate reading (when the API serves one)', () =>
 
   it('an environment-less check says there is no data', async () => {
     const source: LatestResultSource = { latest: () => Promise.resolve(null) };
-    await renderProbe(<CertPanel source={source} checkId="c1" target="a" envs={[]} thresholds={null} nowMs={NOW.getTime()} />, OWNER);
+    await renderProbe(<CertPanel source={source} checkId="c1" target="a" runFrom={['fra']} envs={[]} thresholds={null} nowMs={NOW.getTime()} />, OWNER);
     expect(await screen.findByText('Проверка сейчас не работает ни в одном окружении: данных о сертификате нет.')).toBeTruthy();
   });
 });

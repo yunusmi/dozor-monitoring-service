@@ -87,10 +87,11 @@ export function AllChecksView({ source, now }: { source: AllChecksSource; now?: 
     retry: retryRead,
   });
   // K4: the newest result of each SSL check without a certificate reading, read after the list (the list is shown at once)
-  const sslIds = useMemo(() => (query.data?.items ?? []).filter((i) => i.check.kind === 'ssl' && i.check.cert === null).map((i) => i.check.id), [query.data]);
+  const sslChecks = useMemo(() => (query.data?.items ?? []).filter((i) => i.check.kind === 'ssl' && i.check.cert === null).map((i) => ({ id: i.check.id, runFrom: i.check.runFrom })), [query.data]);
+  const sslIds = sslChecks.map((c) => `${c.id}@${c.runFrom.join('+')}`);
   const readings = useQuery({
     queryKey: queryKey({ orgId, envId }, 'checks', 'all', 'ssl-latest', sslIds.join(',')),
-    queryFn: ({ signal }) => loadSslReadings(source, sslIds, envId ?? '', signal),
+    queryFn: ({ signal }) => loadSslReadings(source, sslChecks, envId ?? '', signal),
     enabled: envId !== null && sslIds.length > 0,
     retry: retryRead,
     // up to MAX_SSL_READINGS requests per load: kept for a while and not repeated on focus, well under the caller limit of the API

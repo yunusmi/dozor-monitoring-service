@@ -33,7 +33,8 @@ export interface ListedCheck extends StoredCheck {
 
 /** K4: the decisive recent result of one check in one environment (cert.ts `decisiveResult`; null: none says anything). Shared by G1 and the check form. */
 export interface LatestResultSource {
-  latest(checkId: string, envId: string, signal: AbortSignal): Promise<LatestResult | null>;
+  /** `locations`: the check's run_from now; a result of a location it no longer runs from says nothing. */
+  latest(checkId: string, envId: string, signal: AbortSignal, locations: readonly string[]): Promise<LatestResult | null>;
 }
 
 export interface AllChecksSource extends LatestResultSource {
@@ -99,6 +100,12 @@ export async function loadAllChecks(source: AllChecksSource, envId: string, sign
   return { items, truncated: services.length > read.length };
 }
 
+/** An SSL check of G1 whose results are read: its id and where it runs from now. */
+export interface SslCheckRef {
+  readonly id: string;
+  readonly runFrom: readonly string[];
+}
+
 /** At most this many SSL checks get their newest result read for G1; the screen says when there are more. */
 export const MAX_SSL_READINGS = 100;
 
@@ -115,19 +122,19 @@ export interface SslReadings {
  * The newest result of each SSL check of G1, CONCURRENCY at a time. One failed read is that check's "no data" and counted, not a
  * failure of the list (the list itself is already on screen); an abort of the caller stops it all.
  */
-export async function loadSslReadings(source: LatestResultSource, checkIds: readonly string[], envId: string, signal: AbortSignal, max = MAX_SSL_READINGS): Promise<SslReadings> {
-  const read = checkIds.slice(0, max);
+export async function loadSslReadings(source: LatestResultSource, checks: readonly SslCheckRef[], envId: string, signal: AbortSignal, max = MAX_SSL_READINGS): Promise<SslReadings> {
+  const read = checks.slice(0, max);
   const byId = new Map<string, LatestResult | null>();
   let failed = 0;
   let next = 0;
   const worker = async (): Promise<void> => {
     while (next < read.length) {
       signal.throwIfAborted();
-      const id = read[next];
+      const check = read[next];
       next += 1;
-      if (id === undefined) return;
+      if (check === undefined) return;
       try {
-        byId.set(id, await source.latest(id, envId, signal));
+        byId.set(check.id, await source.latest(check.id, envId, signal, check.runFrom));
       } catch (error) {
         if (signal.aborted) throw error;
         failed += 1;
@@ -135,7 +142,7 @@ export async function loadSslReadings(source: LatestResultSource, checkIds: read
     }
   };
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, read.length) }, () => worker()));
-  return { byId, failed, truncated: checkIds.length > read.length };
+  return { byId, failed, truncated: checks.length > read.length };
 }
 
 /**
@@ -153,12 +160,12 @@ export const RECENT_POINTS = 50;
 /** `GET /checks/{id}/results?env=&limit=&from=`: raw points, newest first (contract `checks.results`), reduced to the decisive one. */
 export function createHttpLatestResultSource(api: ReturnType<typeof useApi>, now: () => number = Date.now): LatestResultSource {
   return {
-    latest: (checkId, envId, signal) =>
+    latest: (checkId, envId, signal, locations) =>
       api.request({
         path: `/checks/${encodeURIComponent(checkId)}/results`,
         query: { env: envId, limit: RECENT_POINTS, from: new Date(now() - LATEST_WINDOW_MS).toISOString() },
         signal,
-        parse: (raw) => decisiveResult(parseRawResults(raw)),
+        parse: (raw) => decisiveResult(parseRawResults(raw), locations),
       }),
   };
 }

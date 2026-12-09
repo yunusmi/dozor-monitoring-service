@@ -62,6 +62,8 @@ export function thresholdsOf(config: Readonly<Record<string, unknown>>): Thresho
 }
 
 const KEY_PREFIX = 'checks.ssl.';
+/** A message key of the checkers (`checks.ssl.ocsp`, `checks.net.config_invalid`), not a text a person reads. */
+const MESSAGE_KEY = /^checks\.[a-z_.]+$/;
 /** A certificate out of its dates is critical whatever the thresholds (it fails in any case, ALWAYS_FAILS of the checker). */
 const CRITICAL_PROBLEMS: ReadonlySet<CertProblem> = new Set<CertProblem>(['expired', 'not_yet_valid']);
 const PROBLEMS: ReadonlySet<string> = new Set<string>(CERT_PROBLEMS);
@@ -70,8 +72,10 @@ const isProblemKey = (kind: string): kind is CertProblem => PROBLEMS.has(kind);
 /** OpenSSL codes of a self-signed certificate (SELF_SIGNED of the checker). */
 const SELF_SIGNED_CODES: ReadonlySet<string> = new Set(['DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN']);
 /**
- * OpenSSL verification codes the checker reports as `untrusted` (Node's `authorizationError`), and its own `UNKNOWN` for one it cannot
- * read. Network codes (`ECONNREFUSED`, `ERR_...`) are not among them: those are not about the certificate.
+ * OpenSSL verification codes the checker reports as `untrusted`: every code Node's `authorizationError` can carry (its X509 error
+ * table, `UNSPECIFIED` for the rest) and the checker's own `UNKNOWN` for one it cannot read (ssl.ts `authorizationCode`). The checker
+ * passes any upper-case code through, but a failure before the handshake is an upper-case code too (`ECONNREFUSED`, `ERR_...`), so the
+ * shape alone cannot tell them apart: the list is explicit, and a code missing from it reads as a failure, never as healthy.
  */
 const UNTRUSTED_CODES: ReadonlySet<string> = new Set([
   'UNKNOWN', 'UNABLE_TO_GET_ISSUER_CERT', 'UNABLE_TO_GET_CRL', 'UNABLE_TO_DECRYPT_CERT_SIGNATURE', 'UNABLE_TO_DECRYPT_CRL_SIGNATURE',
@@ -79,6 +83,7 @@ const UNTRUSTED_CODES: ReadonlySet<string> = new Set([
   'CRL_NOT_YET_VALID', 'CRL_HAS_EXPIRED', 'ERROR_IN_CERT_NOT_BEFORE_FIELD', 'ERROR_IN_CERT_NOT_AFTER_FIELD', 'ERROR_IN_CRL_LAST_UPDATE_FIELD',
   'ERROR_IN_CRL_NEXT_UPDATE_FIELD', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'CERT_CHAIN_TOO_LONG',
   'CERT_REVOKED', 'INVALID_CA', 'PATH_LENGTH_EXCEEDED', 'INVALID_PURPOSE', 'CERT_UNTRUSTED', 'CERT_REJECTED', 'HOSTNAME_MISMATCH',
+  'OUT_OF_MEM', 'UNSPECIFIED',
 ]);
 
 /** How one result stands. `no_data` (the probe produced nothing) says nothing about the certificate: null. */
@@ -93,6 +98,8 @@ export function readResult(result: LatestResult): ResultReading | null {
     if (kind === 'no_data') return { level: 'failed', problem: 'dates_unreadable', detail: null };
     if (isProblemKey(kind)) return { level: CRITICAL_PROBLEMS.has(kind) ? 'critical' : 'failed', problem: kind, detail: null };
   }
+  // a key this client has no words for (a newer checker, `checks.net.*`): a failure without a detail, never the raw key
+  if (MESSAGE_KEY.test(text)) return { level: 'failed', problem: null, detail: null };
   if (SELF_SIGNED_CODES.has(text)) return { level: 'failed', problem: 'self_signed', detail: text };
   if (UNTRUSTED_CODES.has(text)) return { level: 'failed', problem: 'untrusted', detail: text };
   // anything else is a failure before or beside the certificate: its text is shown as data, never as a certificate verdict
@@ -103,13 +110,15 @@ const RANK: Readonly<Record<ResultReading['level'], number>> = { ok: 0, warning:
 
 /**
  * The decisive result among recent ones (newest first): per location the newest result that says something (`no_data` says nothing,
- * so an agent that went offline does not hide what it last saw), then the worst of the locations (the newer one of equals). null
- * when none of them says anything.
+ * so an agent that went offline does not hide what it last saw), then the worst of the locations (the newer one of equals). Only the
+ * check's current `locations` (its run_from) count. null when none of them says anything.
  */
-export function decisiveResult(points: readonly LatestResult[]): LatestResult | null {
+export function decisiveResult(points: readonly LatestResult[], locations: readonly string[]): LatestResult | null {
+  const current = new Set(locations);
   const perLocation = new Map<string, { point: LatestResult; reading: ResultReading }>();
   for (const point of points) {
-    if (perLocation.has(point.location)) continue;
+    // a location the check no longer runs from (a removed region or agent) says nothing about it now
+    if (!current.has(point.location) || perLocation.has(point.location)) continue;
     const reading = readResult(point);
     if (reading !== null) perLocation.set(point.location, { point, reading });
   }

@@ -474,6 +474,7 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
           checkId={check.id}
           target={sslTarget(check.config)}
           envs={check.envIds === null ? envs : envs.filter((e) => check.envIds?.includes(e.id) === true)}
+          runFrom={check.runFrom}
           thresholds={thresholdsOf(check.config)}
           nowMs={nowMs}
         />

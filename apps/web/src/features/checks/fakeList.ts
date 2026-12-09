@@ -15,7 +15,7 @@ export interface FakeListOptions {
 }
 
 export interface FakeAllChecks extends AllChecksSource {
-  readonly calls: { services: string[]; checks: { serviceId: string; envId: string }[]; latest: { checkId: string; envId: string }[] };
+  readonly calls: { services: string[]; checks: { serviceId: string; envId: string }[]; latest: { checkId: string; envId: string; locations: readonly string[] }[] };
 }
 
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -72,8 +72,8 @@ export function createFakeAllChecksSource(options: FakeListOptions = {}): FakeAl
   const checks = options.checks ?? sampleListedChecks();
   return {
     calls,
-    latest(checkId, envId) {
-      calls.latest.push({ checkId, envId });
+    latest(checkId, envId, _signal, locations) {
+      calls.latest.push({ checkId, envId, locations });
       const failure = options.fail?.('latest', checkId) ?? null;
       return failure === null ? Promise.resolve(options.latest?.(checkId, envId) ?? null) : Promise.reject(failure);
     },

@@ -162,7 +162,7 @@ describe('WORKER_NOTIFIER', () => {
 
   it('on with both senders off: the relay and the fan-out run, no sender, no SMTP and no key needed', () => {
     const config = loadConfig({ ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' });
-    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null } });
+    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null }, statusLinks: null });
   });
 });
 
@@ -335,7 +335,7 @@ describe('the root .env.example', () => {
     expect(values).toMatchObject({ WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' });
     // the key of the file is a placeholder: a real one stands in for it
     const config = loadConfig({ ...base, ...values, ENCRYPTION_KEY: KEY });
-    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null } });
+    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null }, statusLinks: null });
   });
 });
 
@@ -362,5 +362,31 @@ describe('push (T-304, PROVISIONAL Q-17/Q-24)', () => {
       expect(message).toContain(name);
       expect(message).not.toContain(secret);
     }
+  });
+});
+
+describe('status page mail (T-271)', () => {
+  const keyA = randomBytes(32).toString('base64');
+  const keyB = randomBytes(40).toString('base64');
+
+  it('both set with email on: the keys and the origin; neither: off; email off: never read', () => {
+    const on = loadConfig({ ...emailOnly, STATUS_LINK_KEYS: `${keyA}, ${keyB}`, STATUS_PUBLIC_URL: 'https://status.example.com/x/' });
+    expect(on.notifier?.statusLinks?.publicUrl).toBe('https://status.example.com');
+    expect(on.notifier?.statusLinks?.keys.map((key) => key.length)).toEqual([32, 40]);
+    expect(loadConfig(emailOnly).notifier?.statusLinks).toBeNull();
+    expect(loadConfig({ ...webhookOnly, STATUS_LINK_KEYS: 'short', STATUS_PUBLIC_URL: 'ftp://x' }).notifier?.statusLinks).toBeNull();
+  });
+
+  it('one without the other, a short key, a plain http host: start errors that never show the value', () => {
+    expect(failure({ ...emailOnly, STATUS_LINK_KEYS: keyA })).toMatch(/^STATUS_PUBLIC_URL: not set/);
+    expect(failure({ ...emailOnly, STATUS_PUBLIC_URL: 'https://status.example.com' })).toMatch(/^STATUS_LINK_KEYS: not set/);
+    const short = randomBytes(16).toString('base64');
+    const shortError = failure({ ...emailOnly, STATUS_LINK_KEYS: short, STATUS_PUBLIC_URL: 'https://status.example.com' });
+    expect(shortError).toMatch(/^STATUS_LINK_KEYS: /);
+    expect(shortError).not.toContain(short);
+    const plain = failure({ ...emailOnly, STATUS_LINK_KEYS: keyA, STATUS_PUBLIC_URL: 'http://status.secret-host.example' });
+    expect(plain).toMatch(/^STATUS_PUBLIC_URL: /);
+    expect(plain).not.toContain('secret-host');
+    expect(loadConfig({ ...emailOnly, STATUS_LINK_KEYS: keyA, STATUS_PUBLIC_URL: 'http://127.0.0.1:4321' }).notifier?.statusLinks?.publicUrl).toBe('http://127.0.0.1:4321');
   });
 });

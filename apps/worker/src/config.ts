@@ -31,6 +31,12 @@
 //   NOTIFIER_WEBHOOK_DENY_CIDRS networks never reached, comma separated, added to the deny list of the cloud checks (CLOUD_POLICY);
 //                               the addresses are public ones only in any case (the SSRF policy of the checks)
 //
+// Status page mail (T-271, notifier/status). With NOTIFIER_EMAIL=on, never required: on when both are set, off when neither is, one
+// without the other is a start error. Off: the mails to subscribers wait for an instance that has them (they expire after 60 min).
+// The values are the API's (the API verifies the unsubscribe links the worker signs). Never in an error or a log.
+//   STATUS_LINK_KEYS     PROVISIONAL Q-24  comma separated base64 keys of at least 32 bytes (at most 4), the first one signs
+//   STATUS_PUBLIC_URL    PROVISIONAL Q-24  origin of the public status pages (apps/status): https, http only on loopback
+//
 // Push (T-304, wired from T-054; read by pushConfigFromEnv, notifier/push/config.ts). With WORKER_NOTIFIER=on, never required: a provider
 // is on when all of its variables are set, off when none is, anything in between is a start error. No provider at all: push deliveries
 // are cancelled at once (push_off, worker.ts). All instances of one deployment share these (INTERIM). Never in an error or a log.
@@ -45,6 +51,7 @@ import { type MailerConfig, MailerError, secret, type TlsMode, validateConfig } 
 import { CLOUD_POLICY } from './checks/rules.ts';
 import { type PushConfig, PushConfigError, pushConfigFromEnv } from './notifier/push/index.ts';
 import { EMAIL_BODY_LIMIT, MAIL_TOTAL_TIMEOUT_MS } from './notifier/core/params.ts';
+import { LinkKeyError, publicOrigin, readLinkKeys, type StatusLinks } from './notifier/status/links.ts';
 import { type CloudLocation, isCloudLocation } from './schedule/slots.ts';
 
 export class ConfigError extends Error {
@@ -84,6 +91,12 @@ export interface NotifierConfig {
   readonly webhook: WebhookConfig | null;
   /** Both providers null: this deployment has no push (worker.ts cancels push deliveries at once). PROVISIONAL Q-17/Q-24. */
   readonly push: PushConfig;
+  /**
+   * The links of the status page mails (STATUS_LINK_KEYS, STATUS_PUBLIC_URL; PROVISIONAL Q-24). null: this instance sends no status
+   * page mail (also whenever NOTIFIER_EMAIL=off); those rows wait for an instance that does. loadConfig always sets it; absent is
+   * null (configurations built before T-271).
+   */
+  readonly statusLinks?: StatusLinks | null;
 }
 
 /**
@@ -313,6 +326,27 @@ function webhook(env: Readonly<Record<string, string | undefined>>, keyring: Key
   return { schemes: schemes(env['NOTIFIER_WEBHOOK_SCHEMES']), policy, keyring };
 }
 
+/** Both or neither (see the header). Read only with NOTIFIER_EMAIL=on: the status page mail is a mail. */
+function statusLinks(env: Readonly<Record<string, string | undefined>>): StatusLinks | null {
+  const rawKeys = env['STATUS_LINK_KEYS'] ?? '';
+  const rawUrl = env['STATUS_PUBLIC_URL'] ?? '';
+  if (rawKeys.trim() === '' && rawUrl.trim() === '') return null;
+  if (rawKeys.trim() === '') throw new ConfigError('STATUS_LINK_KEYS: not set (set together with STATUS_PUBLIC_URL, or neither)');
+  if (rawUrl.trim() === '') throw new ConfigError('STATUS_PUBLIC_URL: not set (set together with STATUS_LINK_KEYS, or neither)');
+  let keys: Buffer[] | null;
+  try {
+    keys = readLinkKeys(rawKeys);
+  } catch (error) {
+    // LinkKeyError names the variable and the rule, never a value.
+    if (error instanceof LinkKeyError) throw new ConfigError(error.message);
+    throw new ConfigError('STATUS_LINK_KEYS: invalid');
+  }
+  if (keys === null) throw new ConfigError('STATUS_LINK_KEYS: invalid');
+  const publicUrl = publicOrigin(rawUrl);
+  if (publicUrl === null) throw new ConfigError('STATUS_PUBLIC_URL: must be an https URL (http only on a loopback host)');
+  return { keys, publicUrl };
+}
+
 /** PushConfigError names the variable and never the value: its message is kept as it is. */
 function push(env: Readonly<Record<string, string | undefined>>): PushConfig {
   try {
@@ -350,6 +384,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
       // readKeyring refused a missing key above when the webhook sender is on
       webhook: webhookOn && keyring !== null ? webhook(env, keyring) : null,
       push: push(env),
+      statusLinks: emailOn ? statusLinks(env) : null,
     },
   };
 }

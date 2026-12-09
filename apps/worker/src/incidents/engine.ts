@@ -30,6 +30,7 @@ import { uuidv7 } from '@dozor/database/client';
 import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
 import { openingRefusal } from './access.ts';
+import { roundInvalidPayload } from '../notifier/core/payload.ts';
 import { notificationsOf, recoveryOf } from './notifications.ts';
 import { ADMINS_POLICY_ID, chooseBinding, gapAfterStepZero, NO_GAP, type OpeningPolicy, openingPolicy } from './policy.ts';
 import { type EngineParams, INTERIM_ENGINE_PARAMS } from './params.ts';
@@ -289,12 +290,21 @@ export class IncidentEngine {
     switch (decision.status) {
       case 'invalid': {
         // The check is not monitored until the input is fixed (core round.ts); a person must hear of it. Logged at error level (paging
-        // the admins needs a message kind of the notifier, see the README). The round is closed with the verdict judgeRound gave it (the
+        // the admins is the outbox row below, T-220). The round is closed with the verdict judgeRound gave it (the
         // problem was elsewhere, e.g. a broken own incident row), or as blind when it could not be judged, so later rounds go on and
         // the sweep does not find it again. A round in the future never moves the cursor (it would skip the real rounds before it).
         this.#logger.error('incident.round_invalid', new Error('round input is invalid'), { ...where, field: decision.field });
         if (!inFuture(target.at, now)) await store.moveCursor(check.id, envId, cursor.lastRoundAt, target.at);
-        await store.storeVerdict(check.id, envId, target.at, judged?.status === 'judged' ? judged.verdict : 'blind');
+        // The page of the admins (T-220) goes once per run: when the previous decided round of the check was not invalid. It is written
+        // after the verdict, in the same transaction (a conflict rolls it back; a duplicate round is stale and never gets here).
+        // Nobody can act in an archived environment or on a check outside its service: no page and no mark (as openings), so the first
+        // invalid round after a restore pages.
+        const reachable = openingRefusal(context.place) === null;
+        const turned = await store.storeInvalidVerdict(check.id, envId, target.at, judged?.status === 'judged' ? judged.verdict : 'blind', reachable);
+        if (turned && reachable) {
+          await store.notifyRoundInvalid(roundInvalidPayload({ checkId: check.id, envId, roundAt: target.at, field: fieldOf(decision.field) }));
+          report.messages += 1;
+        }
         return 'invalid';
       }
       case 'stale':
@@ -474,6 +484,14 @@ export class IncidentEngine {
  * (core does not export it): v > at + MAX_CLOCK_SKEW_MS. */
 function inFuture(v: number | null, at: number): boolean {
   return v !== null && v > at + MAX_CLOCK_SKEW_MS;
+}
+
+/** The field core named, as the page schema takes it (1..200 UTF-16 units like zod .max; a path, never a value). */
+export function fieldOf(field: string): string {
+  const cut = (field === '' ? 'round' : field).slice(0, 200);
+  const last = cut.charCodeAt(cut.length - 1);
+  // a cut in the middle of a surrogate pair leaves half a character that jsonb refuses
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
 /** A cursor in the future is not trusted (core round.ts). */

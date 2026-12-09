@@ -10,7 +10,8 @@ notification rules, alert rules and the daily digest. Contracts: `@dozor/contrac
 | `POST /channels/{id}/test` | integrations.manage (admin) | channels.controller.ts, channel-test.ts |
 | `GET/PUT /routes` | view / integrations.manage (admin, Q-54) | documents.controller.ts |
 | `GET/PUT /templates/{event}/{channel}` | view / integrations.manage (admin, Q-54) | documents.controller.ts |
-| `GET/PUT /me/notification-rules` | view (viewer) | documents.controller.ts |
+| `GET/PUT /me/notification-rules` | org.leave (viewer, reach `self`, INTERIM: T-311) | documents.controller.ts |
+| `GET/PUT /integrations` | view / integrations.manage (admin) | contract only, **no server** (T-311: needs a table and an owner answer) |
 | `GET/PUT /alert-rules` | view / rules.manage (engineer, environments) | rules.controller.ts, **not registered** |
 | `GET/PUT /digest` | view / org.settings (admin, Q-54) | rules.controller.ts, **not registered** |
 
@@ -25,7 +26,17 @@ Every write locks the company row FOR NO KEY UPDATE first (store.ts), is audited
 | setWebhook of a company Telegram bot on create, config change and test | live when TELEGRAM_WEBHOOK_SECRET and an https PUBLIC_URL are set |
 | alert rules, digest | written and HTTP-tested, NOT registered: tables, registration and integration tests are **T-310** |
 | secrets usage.ts `webhookUses` counting channels | **T-310** (snippet at the end) |
-| `/integrations`, `/me/shift`, personal rules of env-limited members, test of telegram/email/push channels, default template text | **T-311** |
+| personal rules of env-limited members | live (T-311): the routes name the `self` action of core, see below |
+| `/me/shift` | live in the oncall module (T-311) |
+| `/integrations` | contract only (T-311): no table to keep the switches (a migration) and no integration exists yet (owner question) |
+| test of a shared-bot telegram channel | refused without sending (INTERIM Q-114, T-311) |
+| test of a company-bot telegram, email and push channel | not sent yet: `{ok: false}` (T-311 report: how to send them) |
+| default template text | not served: GET still answers `body: ""` (T-311 report: the defaults must move to core first) |
+
+Personal rules (T-311): `user_rules` rows are the caller's own and name nothing of the company, so a member limited to some environments
+keeps them too. The contract names `org.leave`, the one action of reach `self` in core (any valid scope passes, nothing of the company is
+shown or changed); a dedicated core action for personal settings should replace it (follow-up). The handler reads and writes only
+`user_id` = the caller, as before.
 
 ## Channels
 
@@ -53,7 +64,9 @@ nothing is written (the contract: not audited, not idempotent).
 - webhook: one POST through the HTTP checker of `@dozor/checkers` (public addresses only, https on port 443, no redirects), headers
   `X-Dozor-Event: test`, `X-Dozor-Delivery: dozor-test-<uuid>`, `X-Dozor-Signature` over an EMPTY body (the checker sends no body).
   A webhook the worker may reach (other port, http allowed by NOTIFIER_WEBHOOK_SCHEMES) can fail the test.
-- telegram, email, push: `{ok: false, error: "a test of this channel type is not available yet"}` (T-311). A company bot gets its
+- telegram of the shared Dozor bot (no `bot_token`): `{ok: false, error: TEST_ERRORS.sharedBot}`, nothing is sent (INTERIM Q-114: no
+  proof that the chat belongs to the company; a test must never reach a target the caller could not rightly save).
+- telegram of a company bot, email, push: `{ok: false, error: "a test of this channel type is not available yet"}` (T-311 open). A company bot gets its
   webhook registered first. The senders live in the worker; a test there needs an outbox source of its own.
 
 ### Telegram company bots (telegram.ts)

@@ -251,23 +251,30 @@ export function effectiveColumns(check: CheckColumns, rules: AlertRules, mode: C
 /**
  * INTERIM (T-339 review I1, owner question next to Q-20): a company-wide min_locations above the locations a check can count would make
  * that check never confirm a failure (core quorum, underProvisioned 'block'): one setting of the company would silence it.
- *  - `clamp`: a quorum that came from the RULES is lowered to the locations the check counts (at least 1);
+ *  - `clamp`: when the RULES raise the quorum above the check's own min_locations column, it is lowered to max(locations counted, the
+ *    check's column), never below the column: whatever the column alone did (Q-20 interim 'block', a one-location check at the default
+ *    2 stays blocked and logs incident.quorum_misconfigured) is kept, the rules only never make it worse;
  *  - `block`: as set (core blocks and the engine logs incident.quorum_misconfigured).
- * A min_locations the check itself carries is never clamped (that is Q-20 as it was before the rules).
+ * A check without cloud locations (agent only, heartbeat) has no quorum (core: any agent confirms): nothing is clamped.
  */
 export type QuorumAboveLocations = 'clamp' | 'block';
 export const QUORUM_ABOVE_LOCATIONS_MODES: readonly QuorumAboveLocations[] = ['clamp', 'block'];
 
-/** The quorum after the clamp; `clamped` when it was lowered. `locations`: what the check counts (engine.ts countedLocations). */
+/**
+ * The quorum after the clamp; `clamped` when it was lowered. `checkMinLocations`: the check's own column; `locations`: what the check
+ * counts (engine.ts countedLocations), null when it has no quorum.
+ */
 export function clampQuorum(
   columns: EffectiveColumns,
-  locations: number,
+  checkMinLocations: number,
+  locations: number | null,
   mode: QuorumAboveLocations,
 ): { readonly minLocations: number; readonly clamped: boolean } {
-  if (mode !== 'clamp' || !columns.quorumFromRules || !Number.isSafeInteger(locations) || locations < 1 || columns.minLocations <= locations) {
-    return { minLocations: columns.minLocations, clamped: false };
-  }
-  return { minLocations: locations, clamped: true };
+  const kept = { minLocations: columns.minLocations, clamped: false };
+  if (mode !== 'clamp' || !columns.quorumFromRules || locations === null || !Number.isSafeInteger(locations) || locations < 1) return kept;
+  if (!Number.isSafeInteger(checkMinLocations) || checkMinLocations < 1 || columns.minLocations <= checkMinLocations) return kept;
+  const floor = Math.max(locations, checkMinLocations);
+  return columns.minLocations <= floor ? kept : { minLocations: floor, clamped: true };
 }
 
 const MINUTE_MS = 60_000;

@@ -33,7 +33,8 @@ audit entry on the check or its service. The deletion time itself is not stored;
 
 ## Alert rules (T-339)
 
-`companyLifecycle` reads, in the step's tenant transaction, the company defaults and every environment with its override
+`companyLifecycle` reads once per company and tick (in the tenant transaction of the first step that needs it; the orphans and the
+age steps share it, a change applies from the next tick) the company defaults and every environment with its override
 (`LIFECYCLE_RULES_SQL`) and resolves them like the incident engine (interim -> defaults -> override, incidents/alert-rules.ts); the
 interim orphan days are the janitor's answered 7 days. An unusable stored document leaves its environment (or, for the defaults, every
 environment) on the interim values and is logged as `janitor.alert_rules_unusable` with part and field only. The statements take

@@ -285,11 +285,23 @@ describe('quorum above the locations of a check (review I1, params.rules.quorumA
     expect(QUORUM_ABOVE_LOCATIONS_MODES).toEqual(['clamp', 'block']);
   });
 
-  it('clamp: a rules quorum above the locations is lowered to them; exactly at them or below is kept', () => {
+  it('clamp: a rules quorum raised above the check\'s column is lowered to max(locations, column); at or below it is kept', () => {
     expect(applyAlertRules(httpCheck, INTERIM_ENGINE_PARAMS, rules(3))).toMatchObject({ check: { minLocations: 2 }, clamped: true });
     expect(applyAlertRules(httpCheck, INTERIM_ENGINE_PARAMS, rules(2))).toMatchObject({ check: { minLocations: 2 }, clamped: false });
     expect(applyAlertRules(httpCheck, INTERIM_ENGINE_PARAMS, rules(1))).toMatchObject({ check: { minLocations: 1 }, clamped: false });
-    expect(applyAlertRules({ ...httpCheck, runFrom: ['fra', 'hel', 'msk'] }, INTERIM_ENGINE_PARAMS, rules(10))).toMatchObject({ check: { minLocations: 3 }, clamped: true });
+    const three = { ...httpCheck, runFrom: ['fra', 'hel', 'msk'] };
+    expect(applyAlertRules(three, INTERIM_ENGINE_PARAMS, rules(10))).toMatchObject({ check: { minLocations: 3 }, clamped: true });
+    expect(applyAlertRules(three, INTERIM_ENGINE_PARAMS, rules(3))).toMatchObject({ check: { minLocations: 3 }, clamped: false });
+  });
+
+  it('review round 2: a one-location check at the default column (2) stays at 2 whatever the rules say: Q-20 block is kept', () => {
+    const one = { ...httpCheck, runFrom: ['fra'] };
+    // rules at or below the column: nothing raised, nothing clamped (the column's 2 under check_when_changed comes from the rules: 2)
+    expect(applyAlertRules(one, INTERIM_ENGINE_PARAMS, rules(2))).toMatchObject({ check: { minLocations: 2 }, clamped: false });
+    // rules above the column: lowered to max(1 location, column 2) = 2, never to 1
+    expect(applyAlertRules(one, INTERIM_ENGINE_PARAMS, rules(5))).toMatchObject({ check: { minLocations: 2 }, clamped: true });
+    // rules below the column follow the rules (the company lowered it on purpose)
+    expect(applyAlertRules(one, INTERIM_ENGINE_PARAMS, rules(1))).toMatchObject({ check: { minLocations: 1 }, clamped: false });
   });
 
   it('block: as set', () => {
@@ -303,20 +315,25 @@ describe('quorum above the locations of a check (review I1, params.rules.quorumA
     expect(applyAlertRules(own, rulesMode, rules(5))).toMatchObject({ check: { minLocations: 3 }, clamped: false });
   });
 
-  it('the locations counted: clouds alone next to agents (Q-41 interim), agents alone, a heartbeat has one, none clamps nothing', () => {
+  it('the locations counted: clouds alone next to agents (Q-41 interim); no cloud (agents only, heartbeat): no quorum, nothing clamped', () => {
     expect(countedLocations({ kind: 'http', runFrom: ['fra', AGENT] }, INTERIM_ENGINE_PARAMS)).toBe(1);
     expect(countedLocations({ kind: 'http', runFrom: ['fra', AGENT] }, { quorum: { ...INTERIM_ENGINE_PARAMS.quorum, agentWithClouds: 'counts_as_location' } })).toBe(2);
-    expect(countedLocations({ kind: 'postgres', runFrom: [AGENT] }, INTERIM_ENGINE_PARAMS)).toBe(1);
-    expect(countedLocations({ kind: 'heartbeat', runFrom: [] }, INTERIM_ENGINE_PARAMS)).toBe(1);
-    const heartbeat = { kind: 'heartbeat', runFrom: [], flapN: 2, flapM: 3, minLocations: 2 };
-    expect(applyAlertRules(heartbeat, INTERIM_ENGINE_PARAMS, rules(2))).toMatchObject({ check: { minLocations: 1 }, clamped: true });
-    expect(applyAlertRules({ ...httpCheck, runFrom: [] }, INTERIM_ENGINE_PARAMS, rules(3))).toMatchObject({ check: { minLocations: 3 }, clamped: false });
+    expect(countedLocations({ kind: 'postgres', runFrom: [AGENT] }, INTERIM_ENGINE_PARAMS)).toBeNull();
+    expect(countedLocations({ kind: 'heartbeat', runFrom: [] }, INTERIM_ENGINE_PARAMS)).toBeNull();
+    expect(countedLocations({ kind: 'http', runFrom: [] }, INTERIM_ENGINE_PARAMS)).toBeNull();
+    const heartbeat = { kind: 'heartbeat', runFrom: [], flapN: 2, flapM: 3, minLocations: 1 };
+    expect(applyAlertRules(heartbeat, INTERIM_ENGINE_PARAMS, rules(5))).toMatchObject({ check: { minLocations: 1 }, clamped: false });
+    const agentOnly = { ...httpCheck, kind: 'postgres', runFrom: [AGENT] };
+    expect(applyAlertRules(agentOnly, INTERIM_ENGINE_PARAMS, rules(5))).toMatchObject({ check: { minLocations: 5 }, clamped: false });
   });
 
-  it('clampQuorum refuses nothing odd: a location count that is not a positive integer clamps nothing', () => {
+  it('clampQuorum: odd numbers clamp nothing', () => {
     const columns = { flapN: 2, flapM: 3, minLocations: 3, quorumFromRules: true };
-    for (const locations of [0, -1, 1.5, Number.NaN]) expect(clampQuorum(columns, locations, 'clamp')).toEqual({ minLocations: 3, clamped: false });
-    expect(clampQuorum(columns, 2, 'bogus' as QuorumAboveLocations)).toEqual({ minLocations: 3, clamped: false });
+    for (const locations of [0, -1, 1.5, Number.NaN, null]) expect(clampQuorum(columns, 2, locations, 'clamp')).toEqual({ minLocations: 3, clamped: false });
+    for (const column of [0, 1.5, Number.NaN]) expect(clampQuorum(columns, column, 1, 'clamp')).toEqual({ minLocations: 3, clamped: false });
+    expect(clampQuorum(columns, 2, 1, 'bogus' as QuorumAboveLocations)).toEqual({ minLocations: 3, clamped: false });
+    expect(clampQuorum({ ...columns, quorumFromRules: false }, 2, 1, 'clamp')).toEqual({ minLocations: 3, clamped: false });
+    expect(clampQuorum(columns, 2, 1, 'clamp')).toEqual({ minLocations: 2, clamped: true });
   });
 });
 

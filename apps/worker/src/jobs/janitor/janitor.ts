@@ -271,17 +271,21 @@ export class Janitor {
   ): Promise<void> {
     const { roundsCutoff, runsCutoff, tokensCutoff } = cutoffs;
     c.companies += 1;
+    // The lifecycle rules of the company, read once per company and tick (in the first step that needs them, its transaction) and kept
+    // for the orphans and the age steps: a change of the rules applies from the next tick.
+    let lifecycle: CompanyLifecycle | null = null;
+    const lifecycleOf = async (query: Query): Promise<CompanyLifecycle> => (lifecycle ??= await this.#lifecycle(query, orgId, p));
     await this.#repeat(
       c,
       orgId,
       'orphans',
       async (query) => {
         const at = ClockRow.parse((await query(CLOCK_SQL))[0]).now_at.getTime();
-        const lifecycle = await this.#lifecycle(query, orgId, p);
+        const rules = await lifecycleOf(query);
         return closeOrphans(query, orgId, {
           at,
-          orphanDays: lifecycle.fallback.orphanDays,
-          envDays: new Map([...lifecycle.byEnv].map(([env, l]) => [env, l.orphanDays])),
+          orphanDays: rules.fallback.orphanDays,
+          envDays: new Map([...rules.byEnv].map(([env, l]) => [env, l.orphanDays])),
           ackOnResolve: p.ackOnResolve,
           limit: this.#rows,
           newId: this.#newId,
@@ -301,11 +305,11 @@ export class Janitor {
       'max_open',
       async (query) => {
         const at = ClockRow.parse((await query(CLOCK_SQL))[0]).now_at.getTime();
-        const lifecycle = await this.#lifecycle(query, orgId, p);
+        const rules = await lifecycleOf(query);
         return closeOverAge(query, orgId, {
           at,
-          maxOpenDays: lifecycle.fallback.maxOpenDays,
-          envMaxOpenDays: new Map([...lifecycle.byEnv].map(([env, l]) => [env, l.maxOpenDays])),
+          maxOpenDays: rules.fallback.maxOpenDays,
+          envMaxOpenDays: new Map([...rules.byEnv].map(([env, l]) => [env, l.maxOpenDays])),
           ackOnResolve: p.ackOnResolve,
           limit: this.#rows,
           newId: this.#newId,

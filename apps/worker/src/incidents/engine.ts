@@ -36,7 +36,7 @@ import { ADMINS_POLICY_ID, chooseBinding, gapAfterStepZero, NO_GAP, type Opening
 import { type EngineParams, INTERIM_ENGINE_PARAMS } from './params.ts';
 import { type AlertRules, type CheckColumns, clampQuorum, cooldownsMs, effectiveColumns, RULE_BOUNDS } from './alert-rules.ts';
 import { RulesCache, type RulesCacheOptions, type RulesLookup } from './rules-cache.ts';
-import { agentOf, expectedLocations, HEARTBEAT_EXPECTED, heartbeatRound, roundDeadline, trimHistory } from './rounds.ts';
+import { agentOf, expectedLocations, heartbeatRound, roundDeadline, trimHistory } from './rounds.ts';
 import {
   type CheckRow,
   type Cursor,
@@ -214,12 +214,20 @@ export class IncidentEngine {
   async #settle(store: IncidentStore, stored: CheckRow, envId: string, now: number, cursor?: Cursor): Promise<EngineReport> {
     const report = emptyReport();
     // The undecided rounds, the history of the first one and the alert rules of the environment in ONE statement (T-222, T-339): a
-    // later round reads its own history (the first changed them). The flap pair of the rules is known only after the statement, so the
-    // history is read up to the most any rules can ask for (3 x the largest flap, or the check's own) and cut after.
+    // later round reads its own history (the first changed them). The flap pair of the rules is known only after the statement: the
+    // history is read as far as the cached rules ask (the usual case: they did not change), or as far as any rules can ask (3 x the
+    // largest flap, or the check's own) without a cached entry, and cut after. Rules changed to a longer window than was read, with a
+    // full read: the history is read again with the right limit (one statement more, only right after such a change).
     const ticket = this.#rules.begin(store.orgId, envId);
-    const load = await store.settleLoad(stored.id, envId, this.#settleLimit, this.#historyReadOf(stored), ticket.known);
+    const read = ticket.entry === undefined ? this.#historyReadOf(stored) : this.#historyLimitOf(applyAlertRules(stored, this.#params, ticket.entry.rules).check);
+    const load = await store.settleLoad(stored.id, envId, this.#settleLimit, read, ticket.known);
     const { check, params, version } = this.#withRules(store, stored, envId, this.#rules.finish(ticket, load.rules));
-    const history = load.history.slice(-this.#historyLimitOf(check));
+    const limit = this.#historyLimitOf(check);
+    const firstAt = load.undecided[0]?.at;
+    const history =
+      limit > read && load.history.length >= read && firstAt !== undefined
+        ? await store.history(check.id, envId, firstAt, limit)
+        : load.history.slice(-limit);
     let first = true;
     for (const round of load.undecided) {
       const preload = first ? { history, ...(cursor === undefined ? {} : { cursor }) } : {};
@@ -555,7 +563,7 @@ export function applyAlertRules<C extends CheckColumns & Pick<CheckRow, 'kind' |
   rules: AlertRules,
 ): { check: C; params: EngineParams; clamped: boolean } {
   const { quorumFromRules, ...columns } = effectiveColumns(check, rules, params.rules.checkColumns);
-  const quorum = clampQuorum({ ...columns, quorumFromRules }, countedLocations(check, params), params.rules.quorumAboveLocations);
+  const quorum = clampQuorum({ ...columns, quorumFromRules }, check.minLocations, countedLocations(check, params), params.rules.quorumAboveLocations);
   return {
     check: { ...check, ...columns, minLocations: quorum.minLocations },
     params: { ...params, repeat: { ...params.repeat, cooldownMs: cooldownsMs(rules, params.rules.zeroCooldownMs) } },
@@ -565,13 +573,14 @@ export function applyAlertRules<C extends CheckColumns & Pick<CheckRow, 'kind' |
 
 /**
  * The locations a check's quorum is counted over, from its configuration (core quorum.ts `selected`, as selectedLocations reads a
- * round): a heartbeat has one; cloud locations alone when there are any (agents confirm alone, Q-41), unless agents count as locations.
+ * round): cloud locations alone when there are agents too (agents confirm alone, Q-41), unless agents count as locations. null: no
+ * quorum (no cloud location: an agent-only check or a heartbeat, core confirms with any one agent whatever min_locations says).
  */
-export function countedLocations(check: Pick<CheckRow, 'kind' | 'runFrom'>, params: Pick<EngineParams, 'quorum'>): number {
-  if (check.kind === 'heartbeat') return HEARTBEAT_EXPECTED.length;
+export function countedLocations(check: Pick<CheckRow, 'kind' | 'runFrom'>, params: Pick<EngineParams, 'quorum'>): number | null {
+  if (check.kind === 'heartbeat') return null;
   const agents = check.runFrom.filter((location) => agentOf(location) !== null).length;
   const clouds = check.runFrom.length - agents;
-  if (clouds === 0) return agents;
+  if (clouds === 0) return null;
   return params.quorum.agentWithClouds === 'counts_as_location' ? clouds + agents : clouds;
 }
 

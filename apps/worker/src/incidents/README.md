@@ -52,17 +52,21 @@ of the company with `alert_rule_overrides.rules` of the environment on top, fiel
 INTERIM value (`INTERIM_ALERT_RULES`, the same as the API's `INTERIM_RULES`: 2 of 3, two locations, 15 / 5 min, 7 days, no age limit,
 the DATA_MODEL thresholds). The thresholds of the defaults replace the interim list; the override's metrics go on top.
 
-- **In effect:** flap_n / flap_m (the window; the statement reads the history up to 3 x the largest flap any rules can ask for, or the
-  check's own, and the engine cuts it to the effective window), min_locations (the quorum), cooldown_warning_min /
+- **In effect:** flap_n / flap_m (the window; the statement reads the history sized by the rules the cache already holds, or the
+  check's own columns on a cold cache; when the fresh rules ask for a longer window, one more bounded history read follows; the engine
+  cuts it to the effective window), min_locations (the quorum), cooldown_warning_min /
   cooldown_critical_min (the repeats). A cooldown of 0 min ("no cooldown") is `params.rules.zeroCooldownMs` (1 ms: a repeat may go
   with every failing round), because core needs a positive cooldown.
 - **The check's own columns** (`checks.flap_n/flap_m/min_locations`, DATA_MODEL defaults 2 / 3 / 2) against the rules is an OPEN question
   (`params.rules.checkColumns`): `rules`, `check`, or INTERIM `check_when_changed` (a column changed from its default wins; the flap
   pair is one unit, so it always comes from one validated source; min_locations on its own, so a one-location check keeps its 1).
 - **Quorum above the locations** (INTERIM, owner question next to Q-20, `params.rules.quorumAboveLocations`): `clamp` lowers a
-  min_locations that came from the RULES to the locations the check counts (`countedLocations`: one for a heartbeat, clouds alone
-  next to agents under Q-41), so one company-wide setting never silences a check; logged once per check, environment and rules version
-  as `incident.quorum_clamped`. `block` keeps it as set. A min_locations the check carries itself is never clamped.
+  min_locations that came from the RULES and is above the check's own column to max(the cloud locations the check counts, the
+  column) (`countedLocations`: clouds alone next to agents under Q-41), so one company-wide setting never silences a check that its
+  own column would let open; it never goes below the column, so a one-location check at the default 2 stays
+  `incident.quorum_misconfigured` as without rules. A check without cloud locations (agent only, heartbeat) has no quorum: nothing is
+  clamped. Logged once per check, environment and rules version as `incident.quorum_clamped`. `block` keeps it as set. A
+  min_locations the check carries itself is never clamped.
   `incident.quorum_misconfigured` is also given once per check, environment and rules version (a change of the rules re-arms it).
 - **Open questions stay parameters:** the rules change nothing of `round`, `quorum` (other than min_locations), `flapWindow`, `lift`,
   `suppressWhen` (Q-04, Q-16, Q-27, Q-29, Q-31, Q-41, Q-55).

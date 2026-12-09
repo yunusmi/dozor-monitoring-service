@@ -178,6 +178,27 @@ describe('alert rules in the incident engine', () => {
     expect(lines.some((l) => l.includes('incident.quorum_misconfigured'))).toBe(false);
   });
 
+  it('the clamp never lowers the quorum below the check\'s own column: a one-location check at the default 2 stays misconfigured (review round 2)', async () => {
+    const c = await createCompany(app, 1, ['fra']);
+    await q(c, 'INSERT INTO check_due (org_id, check_id, due_at) VALUES ($1, $2, $3)', [c.orgId, c.checkIds[0], new Date(Date.now() + 3_600_000)]);
+    const lines: string[] = [];
+    const w = writer(createLogger((_level, line) => lines.push(line)));
+    for (const n of [0, 1, 2]) await round(w, c, n, { fra: fail });
+    expect(await opened(c)).toBe(0);
+    expect(lines.filter((l) => l.includes('incident.quorum_misconfigured'))).toHaveLength(1);
+    expect(lines.some((l) => l.includes('incident.quorum_clamped'))).toBe(false);
+  });
+
+  it('a long company window (flap 10 of 10) over the check columns 2/3: the history read grows with it and the incident opens on the 10th failing round (review round 2)', async () => {
+    const c = await company();
+    await setDefaults(c, { flap_n: 10, flap_m: 10 });
+    const w = writer();
+    for (let n = 0; n < 9; n += 1) await round(w, c, n, { fra: fail, hel: fail });
+    expect(await opened(c)).toBe(0);
+    await round(w, c, 9, { fra: fail, hel: fail });
+    expect(await opened(c)).toBe(1);
+  });
+
   it('the settle statement does not send again a document whose version is known (review M4)', async () => {
     const c = await company();
     await setDefaults(c, { flap_m: 5 });

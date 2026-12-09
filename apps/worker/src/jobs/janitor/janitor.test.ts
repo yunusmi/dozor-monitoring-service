@@ -91,8 +91,8 @@ describe('Janitor', () => {
     expect(report).toMatchObject({ companies: 1, environments: 1, failed: 0 });
     // the clock once per tick for the cutoffs, and in the orphans and the age steps for their closing time
     expect(callsOf(f.calls, CLOCK_SQL).map((c) => c.scope)).toEqual(['system', ORG1, ORG1]);
-    // the lifecycle rules of the company in each of those two steps; nothing stored: the janitor's 7 days, no age limit (no age statement)
-    expect(callsOf(f.calls, LIFECYCLE_RULES_SQL).map((c) => c.values)).toEqual([[ORG1, 1001], [ORG1, 1001]]);
+    // the lifecycle rules of the company once per tick, for both steps; nothing stored: the janitor's 7 days, no age limit (no age statement)
+    expect(callsOf(f.calls, LIFECYCLE_RULES_SQL).map((c) => c.values)).toEqual([[ORG1, 1001]]);
     expect(callsOf(f.calls, OVER_AGE_SQL)).toHaveLength(0);
     expect(callsOf(f.calls, COMPANIES_SQL)[0]?.values).toEqual([null, 100]);
     expect(callsOf(f.calls, ORPHANS_SQL)[0]).toEqual({ scope: ORG1, sql: ORPHANS_SQL, values: [ORG1, new Date(NOW - 7 * DAY_MS), 500, [], []] });
@@ -185,8 +185,8 @@ describe('Janitor', () => {
     }
 
     it('a spent budget ends the tick after the company in hand; the next tick goes on after it, over page boundaries', async () => {
-      // each company takes 9 statements of 10 ms (orphans: clock, rules, candidates; age: clock, rules; four prunes): 90 ms; a budget of
-      // 200 ms visits 3 companies (the third starts at 180 ms)
+      // each company takes 8 statements of 10 ms (orphans: clock, rules, candidates; age: clock; four prunes): 80 ms; a budget of
+      // 200 ms visits 3 companies (the third starts at 160 ms)
       const w = world(2, 10);
       const j = janitor(w.f.db, { companiesPerTick: 2, budgetMs: 200, clock: w.clock });
       expect((await j.tick()).companies).toBe(3);

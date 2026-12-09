@@ -24,7 +24,7 @@ the run queues of the slot's vhost: a slot belongs to one run at a time.
 ## Variables
 
 `DATABASE_URL` (dozor_app), `DATABASE_SYSTEM_URL` (dozor_system), `AMQP_URL`, `REDIS_URL`, `WORKER_LOCATIONS` (`fra,hel,msk`, empty = no
-runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_KEY`, `JANITOR_HEARTBEAT_RUNS_DAYS` (1..3650, INTERIM Q-120 30) and `JANITOR_COMPANIES_PER_TICK` (1..10000, 100; see "On-call swaps and the janitor"). A remote broker or Redis needs TLS (`amqps:`,
+runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_KEY`, `JANITOR_HEARTBEAT_RUNS_DAYS` (1..3650, INTERIM Q-120 30) and `JANITOR_COMPANIES_PER_TICK` (1..10000, 100, a page; see "On-call swaps and the janitor"). A remote broker or Redis needs TLS (`amqps:`,
 `rediss:`). Template: [.env.example](.env.example).
 
 - `ENCRYPTION_KEY`: the keyring of the API (same value, `<id>:active:<base64 of 32 bytes>[,<id>:decrypt:...]`). The check runner
@@ -144,12 +144,13 @@ with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new varia
 - **Janitor** (`src/jobs/janitor`, T-058, wired by T-260): starts and stops with the scheduler (`WORKER_SCHEDULER=on`). It is safe on every
   such worker at once: every statement locks its rows (`SKIP LOCKED`; `heartbeat_runs` waits for one bounded statement), so several
   janitors split the work and never do a thing twice. Settings: `JANITOR_HEARTBEAT_RUNS_DAYS` (INTERIM Q-120, default 30 days, said in
-  `worker.started`) and `JANITOR_COMPANIES_PER_TICK` (default 100; tick 60 s). Every statement has a scope timeout of 8 s
-  (`JANITOR_SCOPE_TIMEOUT_MS`), so a stop waits at most 24 s (the statement in flight and the two list statements after it).
-  **Throughput (known gap, T-058 review m2):** a company is visited once per pass, and a pass over N companies takes N / 100 ticks of
-  60 s; one visit deletes at most 10 x 500 decided rounds. A company with many check environments can produce more rounds per pass than
-  that. Raise `JANITOR_COMPANIES_PER_TICK` with the number of companies; a time budget per tick (and a stop guard before the archived
-  environments list) needs a change in `src/jobs/janitor/janitor.ts`, not done here.
+  `worker.started`) and `JANITOR_COMPANIES_PER_TICK` (a page of the company list, default 100; tick 60 s).
+  **Throughput (T-058 review m2, T-260):** a tick visits companies page by page after a cursor until its time budget (30 s) is spent, so
+  a pass over many companies takes more ticks, not a fixed 100 companies per tick; the first company of a tick is always visited. In a
+  company, `rounds` goes on past the 10 steps of 500 rows while it comes back full and the budget lasts (at most 1000 steps), so a company
+  with many check environments cannot grow `check_rounds` without bound. **Stop:** after the statement in flight no step, company list or
+  archived environments list starts, and the cursor stays at the last company visited; every statement has a scope timeout of 20 s
+  (`JANITOR_SCOPE_TIMEOUT_MS`), inside the 25 s of the producers.
 
 ## Agent results: rollout, dead letters, failover (T-215, T-318)
 

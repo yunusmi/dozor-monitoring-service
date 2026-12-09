@@ -83,10 +83,11 @@ export interface WorkerDeps {
 }
 
 /**
- * The scope timeout of every janitor statement. A stop waits for the statement in flight and, at worst, the two list statements of
- * dozor_system the janitor still runs after it (jobs/janitor janitor.ts): 3 x 8 s = 24 s, inside the 25 s of the producers (main.ts).
+ * The scope timeout of every janitor statement (the notifier's SCOPE_TIMEOUT_MS). A stop waits for the statement in flight only: the
+ * janitor starts no step, no list of companies and no list of archived environments after it (jobs/janitor janitor.ts), so 20 s, inside
+ * the 25 s of the producers (main.ts).
  */
-export const JANITOR_SCOPE_TIMEOUT_MS = 8_000;
+export const JANITOR_SCOPE_TIMEOUT_MS = 20_000;
 
 export interface RunningWorker {
   readonly scheduler: Scheduler | null;

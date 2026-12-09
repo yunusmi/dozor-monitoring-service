@@ -11,8 +11,7 @@ import { startWorker } from './worker.ts';
 //   producers  25 s  max of: the outbox relay's pass (database scope, notifier SCOPE_TIMEOUT_MS 20 s, then the publisher confirms, 5 s);
 //                    the scheduler's claim (scope 10 s + confirms 5 s); the sweeps and the escalation timer (shorter);
 //                    the swap expiry sweep (T-260: the company in flight, one scope of 20 s; the pass ends after it);
-//                    the janitor (T-260: the statement in flight and at worst its two list statements, 3 x JANITOR_SCOPE_TIMEOUT_MS
-//                    8 s = 24 s, worker.ts)
+//                    the janitor (T-260: the statement in flight only, JANITOR_SCOPE_TIMEOUT_MS 20 s, worker.ts)
 //   consumers  12 s  the grace of runs and deliveries (STOP_GRACE_MS), both consumers at once; after it they are aborted
 //   closing    18 s  in order: runner.close() 6 s (threads terminated, its database ended, its Redis QUIT 1 s), the mailer 5 s (its close
 //                    timeout; its sends are aborted by then), the broker 2 s, the databases and Redis 5 s (the worker's Redis QUIT 1 s)

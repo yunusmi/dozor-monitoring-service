@@ -110,7 +110,9 @@ describe('Janitor', () => {
       if (call.sql === PRUNE_ACK_TOKENS_SQL) return (acks += 1) === 1 ? full : [{ deleted: 1 }];
       return base([ORG1])(call);
     });
-    const report = await janitor(f.db, { rowsPerStatement: 2, stepsPerTask: 3 }).tick();
+    // a clock past the budget: rounds stop at stepsPerTask like the other tasks
+    let now = 0;
+    const report = await janitor(f.db, { rowsPerStatement: 2, stepsPerTask: 3, budgetMs: 10, clock: () => (now += 100) }).tick();
     expect(callsOf(f.calls, PRUNE_ROUNDS_SQL)).toHaveLength(3);
     expect(callsOf(f.calls, PRUNE_ACK_TOKENS_SQL)).toHaveLength(2);
     expect(callsOf(f.calls, PRUNE_INVITES_SQL)).toHaveLength(1);
@@ -150,10 +152,101 @@ describe('Janitor', () => {
       return base([])(call);
     });
     const j = janitor(f.db, { companiesPerTick: 2 });
-    await j.tick();
-    await j.tick();
+    // a full page is followed by the next one within the budget; the short one ends the pass and the next tick starts again
+    expect((await j.tick()).companies).toBe(3);
+    expect(callsOf(f.calls, COMPANIES_SQL).map((c) => c.values[0])).toEqual([null, ORG2]);
     await j.tick();
     expect(callsOf(f.calls, COMPANIES_SQL).map((c) => c.values[0])).toEqual([null, ORG2, null]);
+  });
+
+  describe('time budget (T-260, T-058 review m2)', () => {
+    const ORGS = Array.from({ length: 7 }, (_, i) => `01900000-0000-7000-8000-0000000000b${i}`);
+    /** Companies ORGS after the cursor, `page` at a time; every company step advances the clock by `stepMs`. */
+    function world(page: number, stepMs: number, rounds: (orgId: string) => Row[] = () => []) {
+      let now = 0;
+      const f = fake((call) => {
+        if (call.scope !== 'system') now += stepMs;
+        if (call.sql === COMPANIES_SQL) {
+          const cursor = call.values[0];
+          const after = typeof cursor === 'string' ? cursor : '';
+          return ORGS.filter((id) => id > after).slice(0, page).map((id) => ({ id }));
+        }
+        if (call.sql === PRUNE_ROUNDS_SQL) return rounds(call.scope);
+        return base([])(call);
+      });
+      const visited = (): string[] => [...new Set(f.calls.filter((c) => c.sql === PRUNE_INVITES_SQL).map((c) => c.scope))];
+      return { f, clock: () => now, visited };
+    }
+
+    it('a spent budget ends the tick after the company in hand; the next tick goes on after it, over page boundaries', async () => {
+      // each company takes 6 statements of 10 ms (the orphans step reads the clock too): 60 ms; a budget of 150 ms visits 3 companies
+      const w = world(2, 10);
+      const j = janitor(w.f.db, { companiesPerTick: 2, budgetMs: 150, clock: w.clock });
+      expect((await j.tick()).companies).toBe(3);
+      expect(w.visited()).toEqual(ORGS.slice(0, 3));
+      expect((await j.tick()).companies).toBe(3);
+      expect(w.visited()).toEqual(ORGS.slice(0, 6));
+      // the last company, then a short page: the pass ends, the next tick starts again at the beginning
+      expect((await j.tick()).companies).toBe(1);
+      expect(w.visited()).toEqual(ORGS);
+      const before = callsOf(w.f.calls, COMPANIES_SQL).length;
+      await j.tick();
+      expect(callsOf(w.f.calls, COMPANIES_SQL)[before]?.values[0]).toBeNull();
+    });
+
+    it('a budget smaller than one company still visits one company per tick', async () => {
+      const w = world(100, 1_000);
+      const j = janitor(w.f.db, { budgetMs: 1, clock: w.clock });
+      for (let i = 0; i < 3; i += 1) expect((await j.tick()).companies).toBe(1);
+      expect(w.visited()).toEqual(ORGS.slice(0, 3));
+    });
+
+    it('rounds go on past stepsPerTask while they come back full and the budget lasts, then stop', async () => {
+      const full = [{ deleted: 1 }, { deleted: 1 }];
+      const w = world(100, 1, (orgId) => (orgId === ORGS[0] ? full : []));
+      const report = await janitor(w.f.db, { rowsPerStatement: 2, stepsPerTask: 3, budgetMs: 40, clock: w.clock }).tick();
+      const steps = callsOf(w.f.calls, PRUNE_ROUNDS_SQL).filter((c) => c.scope === ORGS[0]).length;
+      // the orphans step and every rounds step take 1 ms each: about 40 steps fit, far more than 3
+      expect(steps).toBeGreaterThan(30);
+      expect(steps).toBeLessThan(45);
+      expect(report.rounds).toBe(2 * steps);
+      // the other tasks of the company still run once each (their own stepsPerTask), and the tick ends with this company
+      expect(callsOf(w.f.calls, PRUNE_HEARTBEAT_RUNS_SQL).map((c) => c.scope)).toEqual([ORGS[0]]);
+      expect(report.companies).toBe(1);
+    });
+
+    it('a frozen clock never lets rounds run unbounded: at most 1000 steps per company', async () => {
+      const w = world(1, 0, () => [{ deleted: 1 }]);
+      await janitor(w.f.db, { rowsPerStatement: 1, budgetMs: 1, clock: () => 0, companiesPerTick: 1 }).tick();
+      const perCompany = new Map<string, number>();
+      for (const call of callsOf(w.f.calls, PRUNE_ROUNDS_SQL)) perCompany.set(call.scope, (perCompany.get(call.scope) ?? 0) + 1);
+      expect([...perCompany.values()]).toEqual(ORGS.map(() => 1_000));
+    });
+
+    it('a stop keeps the cursor at the last company visited and lists no archived environments', async () => {
+      const held: { j: Janitor | null; stopping: Promise<void> | null } = { j: null, stopping: null };
+      const w = world(100, 0);
+      const db: JanitorDatabases = {
+        system: (fn) => w.f.db.system(fn),
+        tenant: async (orgId, fn) => {
+          if (orgId === ORGS[1] && held.stopping === null) held.stopping = held.j?.stop() ?? null;
+          return w.f.db.tenant(orgId, fn);
+        },
+      };
+      const j = janitor(db, { tickMs: 1_000_000 });
+      held.j = j;
+      const first = await j.tick();
+      expect(held.stopping).not.toBeNull();
+      await held.stopping;
+      // the step in flight finished; the rest of ORGS[1] and every later company wait
+      expect(first.companies).toBe(2);
+      expect(callsOf(w.f.calls, ARCHIVED_ENVS_SQL)).toHaveLength(0);
+      j.start();
+      await new Promise((resolve) => setImmediate(resolve));
+      await j.stop();
+      // the restarted janitor lists after ORGS[1], the last company visited, not after the page
+      expect(callsOf(w.f.calls, COMPANIES_SQL).map((c) => c.values[0])).toEqual([null, ORGS[1]]);
+    });
   });
 
   it('carries a cursor over the archived environments by (company, id)', async () => {

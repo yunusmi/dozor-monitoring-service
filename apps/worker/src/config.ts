@@ -16,8 +16,8 @@
 // Both are read and checked whenever they are set, also with WORKER_SCHEDULER=off (a typo never waits for the next deploy).
 //   JANITOR_HEARTBEAT_RUNS_DAYS   INTERIM Q-120 (open)  days heartbeat_runs are kept, 1..3650, default 30 (as the raw check results,
 //                                 Q-62); the newest signal of each event per check and open starts are kept whatever the window
-//   JANITOR_COMPANIES_PER_TICK    companies one janitor tick (60 s) reads, 1..10000, default 100: a pass over N companies takes
-//                                 N / this ticks (README, "Janitor"; a time budget per tick needs a change in jobs/janitor)
+//   JANITOR_COMPANIES_PER_TICK    companies one list statement of the janitor reads (a page), 1..10000, default 100. How many a
+//                                 tick (60 s) visits is bounded by its time budget (30 s, jobs/janitor), not by this
 //
 // The notifier (T-052, wired by T-221): the outbox relay and the delivery consumer with the senders of this instance.
 //   WORKER_NOTIFIER      'on' or 'off', required (no default): this process runs the relay and the delivery consumer; at least one

@@ -30,16 +30,16 @@ succeed on an emptied environment; the extra day keeps every purge far from any 
 The "last sign" of an orphan is the newest of: incident start, last failing round, round cursor of the check in the environment, newest
 audit entry on the check or its service. The deletion time itself is not stored; an `orphaned_at` would make it exact.
 
-## Wiring (not here: owns are `jobs/**`)
+## Wiring and throughput (T-260)
 
-```ts
-const janitor = new Janitor({
-  db: janitorDatabases(app, system, 30_000),
-  logger,
-  params: { ...ANSWERED_JANITOR_PARAMS, heartbeatRunsRetentionMs: /* open */ },
-});
-janitor.start(); // ... await janitor.stop() on shutdown
-```
+`src/worker.ts` starts it with the scheduler (`WORKER_SCHEDULER=on`), with the heartbeat window from `JANITOR_HEARTBEAT_RUNS_DAYS`
+(INTERIM Q-120, 30 days) and a scope timeout of 20 s per statement, and awaits `stop()` with the other producers.
+
+- A tick visits companies after a cursor, page by page (`companiesPerTick`), until its time budget (`budgetMs`, default 30 s) is spent;
+  the first company of a tick is always visited, and a short page ends the pass (the next tick starts at the beginning).
+- `rounds` goes on past `stepsPerTask` while it comes back full and the budget lasts (at most 1000 steps per company and tick).
+- A stop ends the tick after the statement in flight: no further step, page of companies or list of archived environments starts, and
+  the cursor stays at the last company visited.
 
 ## Not done (needs grants, a migration or a decision)
 

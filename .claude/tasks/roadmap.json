@@ -11576,14 +11576,16 @@
         "apps/web/src/app/features/registry.real.test.ts",
         "apps/web/src/features/deploys/feature.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "X4 keeps /maintenance",
         "the states pages get their own paths",
         "a test loads the real feature set (not fixtures) and fails on any path clash",
         "/offline and /server-error render"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT with minors; web full suite 67 files 1721 tests green; tsc 0; eslint 0; real-registry test fails on main (clash) and passes on the branch"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

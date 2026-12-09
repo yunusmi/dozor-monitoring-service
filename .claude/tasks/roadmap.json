@@ -12236,7 +12236,7 @@
         "apps/agent/src/results/map.test.ts",
         "apps/web/src/features/services/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "alt_names stored bounded (MAX_CERT_SAN) by worker and agent",
         "the API serves san with no API change",
@@ -12247,8 +12247,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:35:03.175Z"
     }
   ]
 }

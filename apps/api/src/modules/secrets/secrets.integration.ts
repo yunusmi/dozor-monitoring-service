@@ -14,7 +14,9 @@ import { createApi } from '../../app/bootstrap.ts';
 import type { TenantScope } from '@dozor/database/client';
 import type { ApiDatabase, ApiModels, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
+import { shownValueEnvIds } from './access.ts';
 import { apiModule as secrets } from './module.ts';
+import { caExpiries } from './store.ts';
 
 const USER_HEADER = 'x-test-user';
 
@@ -539,6 +541,136 @@ describe('secret_values.not_after (T-169)', () => {
       await held.done;
     }
     expect((await storedRows(a, id)).get(null)?.notAfter).toBeNull();
+  });
+});
+
+/**
+ * The tenant scope with `hook` run once, right after the first read of secret_values: the first read of caExpiries, before the lazy
+ * fill re-reads the rows. What the hook commits there is what another request did in between.
+ */
+function afterFirstRead(scope: TenantScope<ApiModels>, hook: () => Promise<void>): TenantScope<ApiModels> {
+  let fired = false;
+  const SecretValue = new Proxy(scope.models.SecretValue, {
+    get(target, prop, receiver) {
+      const original: unknown = Reflect.get(target, prop, receiver);
+      if (prop !== 'findAll' || typeof original !== 'function') return original;
+      return async (...args: unknown[]): Promise<unknown> => {
+        const rows: unknown = await Reflect.apply(original, target, args);
+        if (!fired) {
+          fired = true;
+          await hook();
+        }
+        return rows;
+      };
+    },
+  });
+  return { ...scope, models: { ...scope.models, SecretValue } };
+}
+
+describe('lazy fill of not_after (T-182)', () => {
+  const SOON = new Date(Date.UTC(2027, 4, 1));
+  const LATER = new Date(Date.UTC(2030, 4, 1));
+  const soonPem = authority.issue({ name: 'fill-soon', notAfter: SOON }).certPem;
+  const laterPem = authority.issue({ name: 'fill-later', notAfter: LATER }).certPem;
+  /** Log lines of the direct calls of caExpiries below (the API has its own logger). */
+  const lines: string[] = [];
+  const logger = createLogger((_level, line) => {
+    lines.push(line);
+  });
+
+  const legacyCa = async (name: string, values: { env_id: string | null; value: string }[]): Promise<string> => {
+    const id = Secret.parse((await create({ name, type: 'ca_cert', values })).body).id;
+    await forgetExpiry(a, id);
+    return id;
+  };
+  const writeDate = (id: string, notAfter: Date): Promise<unknown> =>
+    db.tenant(a.orgId, ({ models, transaction }) => models.SecretValue.update({ notAfter }, { where: { secretId: id, envId: null }, transaction }));
+
+  it('a date written by another request since the first read is answered as stored, not read again (locked re-read)', async () => {
+    // The bundle says SOON; the other request wrote LATER. LATER in the answer: the row was neither decrypted nor written over.
+    const id = await legacyCa('fill-raced', [{ env_id: null, value: soonPem }]);
+    const before = lines.length;
+    const answer = await db.tenant(a.orgId, (scope) =>
+      caExpiries(
+        afterFirstRead(scope, async () => {
+          await writeDate(id, LATER);
+        }),
+        keyring,
+        logger,
+        [{ id, envIds: [null] }],
+      ),
+    );
+    expect(answer.get(id)).toEqual(LATER);
+    expect((await storedRows(a, id)).get(null)?.notAfter).toEqual(LATER);
+    expect(lines.slice(before)).toEqual([]);
+  });
+
+  it('the same on the unlocked re-read: the row is held by a writer, the date it already committed is answered', async () => {
+    const id = await legacyCa('fill-raced-held', [{ env_id: null, value: soonPem }]);
+    const box: { held?: { release: () => void; done: Promise<void> } } = {};
+    try {
+      const answer = await db.tenant(a.orgId, (scope) =>
+        caExpiries(
+          afterFirstRead(scope, async () => {
+            await writeDate(id, LATER);
+            box.held = await holding(a.orgId, ({ models, transaction }) => models.SecretValue.findAll({ where: { secretId: id }, transaction, lock: transaction.LOCK.NO_KEY_UPDATE }));
+          }),
+          keyring,
+          logger,
+          [{ id, envIds: [null] }],
+        ),
+      );
+      expect(answer.get(id)).toEqual(LATER);
+      expect(box.held).toBeDefined();
+    } finally {
+      box.held?.release();
+      await box.held?.done;
+    }
+    expect((await storedRows(a, id)).get(null)?.notAfter).toEqual(LATER);
+  });
+
+  it('a secret retyped since the first read is not read as a CA: no date and no false not_a_ca_bundle line', async () => {
+    const id = await legacyCa('fill-retyped', [{ env_id: null, value: soonPem }]);
+    const before = lines.length;
+    const answer = await db.tenant(a.orgId, (scope) =>
+      caExpiries(
+        afterFirstRead(scope, async () => {
+          // A PATCH that commits between the first read and the fill: the value is a password now.
+          expect((await patch(id, { type: 'password', values: [{ env_id: null, value: 'plain-password' }] })).status).toBe(200);
+        }),
+        keyring,
+        logger,
+        [{ id, envIds: [null] }],
+      ),
+    );
+    expect(answer.get(id)).toBeNull();
+    expect(lines.slice(before)).toEqual([]);
+    expect((await storedRows(a, id)).get(null)?.notAfter).toBeNull();
+  });
+
+  it('a reader limited to some environments fills only the rows it sees', async () => {
+    // Default and dev expire SOON, the limited environment LATER: LATER in the answer means the hidden rows were not counted.
+    const id = await legacyCa('fill-limited', [
+      { env_id: null, value: soonPem },
+      { env_id: a.envId, value: laterPem },
+      { env_id: devEnv, value: soonPem },
+    ]);
+    const envIds = shownValueEnvIds([a.envId], [null, a.envId, devEnv]);
+    expect(envIds).toEqual([a.envId]);
+    const answer = await db.tenant(a.orgId, (scope) => caExpiries(scope, keyring, logger, [{ id, envIds }]));
+    expect(answer.get(id)).toEqual(LATER);
+    const rows = await storedRows(a, id);
+    expect(rows.get(a.envId)?.notAfter).toEqual(LATER);
+    expect(rows.get(null)?.notAfter).toBeNull();
+    expect(rows.get(devEnv)?.notAfter).toBeNull();
+  });
+
+  it('many legacy rows are filled in one pass, each with its own date', async () => {
+    const ids = [await legacyCa('fill-many-1', [{ env_id: null, value: soonPem }, { env_id: devEnv, value: laterPem }]), await legacyCa('fill-many-2', [{ env_id: null, value: laterPem }])];
+    const answer = await db.tenant(a.orgId, (scope) => caExpiries(scope, keyring, logger, ids.map((id) => ({ id, envIds: [null, devEnv] }))));
+    expect(ids.map((id) => answer.get(id))).toEqual([SOON, LATER]);
+    const [first, second] = await Promise.all(ids.map((id) => storedRows(a, id)));
+    expect([first?.get(null)?.notAfter, first?.get(devEnv)?.notAfter, second?.get(null)?.notAfter]).toEqual([SOON, LATER, LATER]);
   });
 });
 

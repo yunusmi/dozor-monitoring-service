@@ -44,7 +44,7 @@ date and writes it back in the same transaction:
   `not_after` another request wrote since the first read is answered as stored, not read again.
 - Batch (T-182): the dates are written with one `UPDATE secret_values ... FROM (VALUES ...)` per 1000 rows (`writeExpiries`), not one
   statement per row; it sets only `not_after` and only where it is still NULL.
-- Visibility: only the rows of the environments the reader is shown (`shownValueEnvIds`) are read and filled; a limited reader leaves
+- Visibility: only the rows of the environments the reader is shown (`shownValueEnvIds`) are decrypted and filled; a limited reader leaves
   the other rows NULL for a reader who sees them.
 - `updated_at`: the touch trigger fires only for `UPDATE OF value_enc` since `0003-03`, so the write-back does not look like a
   rotation in `updated_at` of the answer. It is not audited (no change of the secret).
@@ -58,6 +58,8 @@ date and writes it back in the same transaction:
   expiry (the lazy fill only covers NULL). Replace all instances in one rollout; do not run old and new side by side.
 - Rollback: roll the API code back first, then run `down` of `0003-03`. The new code selects and writes `not_after`; after `down`
   dropped the column every list and write of a secret would fail. The old code ignores the column, so it runs on both schemas.
+- Code rolled back without `down`: if old code ran on `0003-03` and rotated or retyped values, their `not_after` may be stale. Before
+  deploying the new code again, set `not_after` to NULL (or run `down` and `up`) so the lazy fill reads the dates again.
 
 Tests: `pnpm --filter @dozor/api exec vitest run src/modules/secrets` (unit) and the module part of
 `pnpm --filter @dozor/api exec vitest run --config test/vitest.integration.config.ts` (two slots in `DOZOR_IT_DATABASES`).

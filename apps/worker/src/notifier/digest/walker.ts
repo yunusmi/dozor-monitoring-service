@@ -1,9 +1,11 @@
 // The walk over the companies of every scheduled-send job (digest, shift reminder, SLO burn), the same as the maintenance sweep of the
 // status pages (notifier/status/sweep.ts): dozor_system cannot read the tenant tables these jobs need (digest_settings, schedules, slos),
-// so the walk lists company ids as dozor_system (orgs.id) and visits each company in its own scope as dozor_app, one transaction each.
+// so the walk lists company ids as dozor_system (orgs.id) and visits each company in scopes of its own as dozor_app.
 //   - at most `orgsPerTick` companies per tick, the next tick goes on after the last company reached (the cursor);
 //   - a tick starts no new company after `budgetMs` (the cursor stays there), so a slow batch never overlaps the next tick;
-//   - stop() halts the pass after the current company, so a stop waits for at most one company transaction;
+//   - a tick that left work behind (a full batch before the end of the list, or the budget spent) is followed by the next tick at once,
+//     so the throughput is not bound to `orgsPerTick` per `tickMs`; a tick that reached the end of the list waits `tickMs`;
+//   - stop() halts the pass after the current company, so a stop waits for at most one company;
 //   - a company that fails is logged and skipped (the others go on); the list of companies failing fails the tick.
 import { performance } from 'node:perf_hooks';
 import type { Logger } from '../../logger.ts';
@@ -20,12 +22,17 @@ export interface WalkOptions {
   readonly budgetMs?: number;
   /** The monotonic clock of the budget (tests); performance.now by default. Never used for a decision about a send. */
   readonly elapsed?: () => number;
+  /** The first tick starts after this company id (exclusive; tests scope a walk to their own companies). The nil uuid by default. */
+  readonly startAfter?: string;
 }
 
 /** What a visit of one company did; summed over a tick. */
 export type Counts = Readonly<Record<string, number>>;
 
-export type Visit = (query: Query, orgId: string) => Promise<Counts>;
+/** One transaction in the scope of the company (dozor_app, the scope timeout of the notifier). A visit may open several. */
+export type InScope = <T>(fn: (query: Query) => Promise<T>) => Promise<T>;
+
+export type Visit = (orgId: string, inScope: InScope) => Promise<Counts>;
 
 export interface WalkReport {
   readonly orgs: number;
@@ -34,6 +41,8 @@ export interface WalkReport {
   readonly counts: Counts;
   /** False when the budget or a stop ended the tick before the batch did. */
   readonly complete: boolean;
+  /** True when companies are left for the next tick of this pass (a full batch, or a batch the budget or a stop cut short). */
+  readonly more: boolean;
 }
 
 const FIRST = '00000000-0000-0000-0000-000000000000';
@@ -46,7 +55,7 @@ export class CompanyWalk {
   readonly #name: string;
   readonly #o: WalkOptions;
   readonly #visit: Visit;
-  #cursor = FIRST;
+  #cursor: string;
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<unknown> | null = null;
   #stopped = true;
@@ -59,9 +68,11 @@ export class CompanyWalk {
     if (![options.tickMs ?? WALK_TICK_MS, options.orgsPerTick ?? WALK_ORGS, options.budgetMs ?? WALK_BUDGET_MS].every(positive)) {
       throw new RangeError('the walk needs positive whole numbers');
     }
+    if (options.startAfter !== undefined && !isId(options.startAfter)) throw new RangeError('startAfter must be a company id');
     this.#name = name;
     this.#o = options;
     this.#visit = visit;
+    this.#cursor = options.startAfter ?? FIRST;
   }
 
   start(): void {
@@ -78,7 +89,7 @@ export class CompanyWalk {
     await this.#running;
   }
 
-  /** One pass over the next companies. */
+  /** One tick over the next companies. */
   async tick(): Promise<WalkReport> {
     const { logger } = this.#o;
     const batch = this.#o.orgsPerTick ?? WALK_ORGS;
@@ -91,7 +102,8 @@ export class CompanyWalk {
     const orgs = rows.map((row) => row['id']).filter(isId);
     if (orgs.length !== rows.length) throw new Error('a company id cannot be read');
     // Fewer than a batch: the end of the list, the next pass starts again at the beginning.
-    const end = rows.length < batch ? FIRST : (orgs.at(-1) ?? FIRST);
+    const full = rows.length === batch;
+    const end = full ? (orgs.at(-1) ?? FIRST) : FIRST;
     const counts: Record<string, number> = {};
     let failed = 0;
     let visited = 0;
@@ -104,7 +116,8 @@ export class CompanyWalk {
       }
       visited += 1;
       try {
-        const done = await this.#o.app.tenant(orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => this.#visit(query, orgId));
+        const inScope: InScope = (fn) => this.#o.app.tenant(orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => fn(query));
+        const done = await this.#visit(orgId, inScope);
         for (const [key, n] of Object.entries(done)) counts[key] = (counts[key] ?? 0) + n;
       } catch (error) {
         failed += 1;
@@ -113,18 +126,23 @@ export class CompanyWalk {
     }
     // An unfinished batch goes on after the last company reached; a finished one after the batch.
     this.#cursor = complete ? end : (orgs[visited - 1] ?? this.#cursor);
-    return { orgs: visited, failed, counts, complete };
+    return { orgs: visited, failed, counts, complete, more: !complete || full };
   }
 
   #schedule(delayMs: number): void {
     if (this.#stopped) return;
     this.#timer = setTimeout(() => {
       this.#timer = null;
+      let next = this.#o.tickMs ?? WALK_TICK_MS;
       this.#running = this.tick()
+        .then((report) => {
+          // Work left in this pass: the next tick at once (the timer still yields to everything else that is queued).
+          if (report.more) next = 0;
+        })
         .catch((error: unknown) => this.#o.logger.error(`${this.#name}.tick_failed`, error))
         .finally(() => {
           this.#running = null;
-          this.#schedule(this.#o.tickMs ?? WALK_TICK_MS);
+          this.#schedule(next);
         });
     }, delayMs);
   }

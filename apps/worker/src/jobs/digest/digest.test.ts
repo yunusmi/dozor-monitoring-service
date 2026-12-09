@@ -1,13 +1,15 @@
-// The digest of one company against a fake database (T-328): off, malformed, not due, late, sent before, sent with its content; and the
-// pure pieces of the content (sections by service type, SSL attention and order).
+// The digest of one company against a fake database (T-328): off, malformed (logged once per version), not due, late, sent before, sent
+// with its content, the SLO part failing on its own; and the pure pieces of the content (sections by service type, SSL attention and order).
 import type { Row } from '@dozor/database/client';
 import { describe, expect, it } from 'vitest';
+import type { Query } from '../../notifier/core/rows.ts';
 import { fakeQuery, memoryLogger } from '../../notifier/core/fakes.test-support.ts';
+import { OnceLog } from '../../notifier/digest/once-log.ts';
 import { SEND_ONCE_SQL } from '../../notifier/digest/once.ts';
 import { INTERIM_BURN_POLICY, INTERIM_DIGEST_POLICY } from '../../notifier/digest/params.ts';
 import { readScheduledMessage } from '../../notifier/digest/payload.ts';
 import { compareSsl, daysLeftOf, sectionTally, SSL_SQL, sslAttention } from './content.ts';
-import { DigestJob, digestCompany } from './digest.ts';
+import { DigestJob, digestCompany as visit } from './digest.ts';
 
 const ORG = '01890000-0000-7000-8000-000000000001';
 const ENV = '01890000-0000-7000-8000-000000000002';
@@ -63,7 +65,11 @@ function db(o: Db) {
   );
 }
 
-const deps = () => ({ policy: INTERIM_DIGEST_POLICY, minEvents: INTERIM_BURN_POLICY.minEvents, logger: memoryLogger() });
+const deps = (logger = memoryLogger()) => ({ policy: INTERIM_DIGEST_POLICY, minEvents: INTERIM_BURN_POLICY.minEvents, logger, once: new OnceLog(logger) });
+
+/** One company at `nowMs`: every scope of the visit runs on `query`. */
+const digestCompany = (query: Query, orgId: string, nowMs: number, d: ReturnType<typeof deps>) =>
+  visit(orgId, (fn) => fn(query), { ...d, clock: () => Promise.resolve(nowMs) });
 
 describe('digestCompany', () => {
   it('no settings and switched off: nothing is read beyond the settings', async () => {
@@ -74,12 +80,18 @@ describe('digestCompany', () => {
     }
   });
 
-  it('malformed settings fail closed and are reported by field name only', async () => {
+  it('malformed settings fail closed and are reported by field name only, once per settings version', async () => {
     const d = deps();
-    const { query, statements } = db({ settings: settingsRow({ timezone: 'Nowhere/Land' }) });
+    const { query, statements } = db({ settings: settingsRow({ timezone: 'Nowhere/Land', updated_at: new Date(1) }) });
     expect(await digestCompany(query, ORG, SLOT, d)).toEqual({ invalid: 1 });
     expect(statements).toHaveLength(1);
     expect(d.logger.lines).toEqual([{ level: 'warn', event: 'digest.settings_invalid', fields: { orgId: ORG, field: 'timezone' } }]);
+    // every pass of the day: still closed, logged no more; changed and still malformed: logged again
+    expect(await digestCompany(query, ORG, SLOT + 60_000, d)).toEqual({ invalid: 1 });
+    expect(d.logger.lines).toHaveLength(1);
+    const changed = db({ settings: settingsRow({ send_time: '25:00', updated_at: new Date(2) }) });
+    expect(await digestCompany(changed.query, ORG, SLOT, d)).toEqual({ invalid: 1 });
+    expect(d.logger.lines.map((l) => l.fields['field'])).toEqual(['timezone', 'send_time']);
   });
 
   it('a minute before the slot and too late: nothing is written', async () => {
@@ -103,7 +115,7 @@ describe('digestCompany', () => {
     const message = readScheduledMessage('notify', JSON.parse(String(send?.values[3])));
     expect(message?.kind).toBe('digest');
     if (message?.kind !== 'digest') throw new Error('not a digest');
-    expect(message.payload).toMatchObject({ date: '2026-12-09', slotAt: SLOT, timezone: 'Europe/Moscow', moreEnvs: 1, sloWarnings: [] });
+    expect(message.payload).toMatchObject({ date: '2026-12-09', slotAt: SLOT, timezone: 'Europe/Moscow', moreEnvs: 1, sloWarnings: [], sloSkipped: 0, sloUnavailable: false });
     expect(message.payload.envs).toEqual([
       {
         envId: ENV,
@@ -136,6 +148,23 @@ describe('digestCompany', () => {
     const send = statements.find((s) => s.sql === SEND_ONCE_SQL);
     const payload = JSON.parse(String(send?.values[3])) as { envs: Record<string, unknown>[] };
     expect(Object.keys(payload.envs[0] ?? {})).toEqual(['envId', 'name', 'alerts']);
+  });
+
+  it('the SLO part fails on its own: the digest goes out without it and says so; the failure is logged', async () => {
+    const d = deps();
+    const { query: base, statements } = db({ settings: settingsRow() });
+    // a statement timeout in the counts of the SLOs aborts that transaction only
+    const query: Query = (sql, values) => (sql.includes('FROM slos') ? Promise.reject(new Error('canceling statement due to statement timeout')) : base(sql, values));
+    let scopes = 0;
+    const counts = await visit(ORG, (fn) => {
+      scopes += 1;
+      return fn(query);
+    }, { ...d, clock: () => Promise.resolve(SLOT) });
+    expect(counts).toEqual({ sent: 1, slo_failed: 1 });
+    expect(scopes).toBe(3);
+    const send = statements.find((s) => s.sql === SEND_ONCE_SQL);
+    expect(JSON.parse(String(send?.values[3]))).toMatchObject({ sloWarnings: [], moreSloWarnings: 0, sloSkipped: 0, sloUnavailable: true });
+    expect(d.logger.lines).toEqual([{ level: 'error', event: 'digest.slo_part_failed', fields: { orgId: ORG } }]);
   });
 
   it('another worker wrote it in between: counted as before', async () => {

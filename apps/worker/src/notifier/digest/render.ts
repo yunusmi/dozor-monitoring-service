@@ -74,6 +74,8 @@ interface DigestWords {
   readonly sloHead: string;
   readonly sloLine: (name: string, rate: string, factor: string, window: string) => string;
   readonly moreSlo: (n: number) => string;
+  readonly sloSkipped: (n: number) => string;
+  readonly sloUnavailable: string;
   readonly unnamed: string;
 }
 
@@ -102,6 +104,8 @@ const DIGEST_WORDS: Readonly<Record<TextLocale, DigestWords>> = {
     sloHead: 'SLO — бюджет ошибок сгорает быстрее нормы:',
     sloLine: (name, rate, factor, window) => `- «${name}»: ×${rate} за ${window} (порог ×${factor})`,
     moreSlo: (n) => `- и ещё ${String(n)}`,
+    sloSkipped: (n) => `SLO не проверены: ${String(n)}`,
+    sloUnavailable: 'SLO: данные недоступны, предупреждения о бюджете ошибок не проверены.',
     unnamed: 'без названия',
   },
   en: {
@@ -126,6 +130,8 @@ const DIGEST_WORDS: Readonly<Record<TextLocale, DigestWords>> = {
     sloHead: 'SLO — the error budget burns faster than allowed:',
     sloLine: (name, rate, factor, window) => `- "${name}": ×${rate} over ${window} (threshold ×${factor})`,
     moreSlo: (n) => `- and ${String(n)} more`,
+    sloSkipped: (n) => `SLOs not checked: ${String(n)}`,
+    sloUnavailable: 'SLO: data unavailable, error budget warnings were not checked.',
     unnamed: 'untitled',
   },
 };
@@ -169,6 +175,8 @@ export function digestTexts(d: DigestNotify, locale?: unknown): Texts {
     if (d.moreSloWarnings > 0) lines.push(w.moreSlo(d.moreSloWarnings));
     blocks.push(lines);
   }
+  if (d.sloUnavailable) blocks.push([w.sloUnavailable]);
+  else if (d.sloSkipped > 0) blocks.push([w.sloSkipped(d.sloSkipped)]);
   return { subject, text: blocks.map((b) => b.join('\n')).join('\n\n') };
 }
 
@@ -202,6 +210,8 @@ export interface SloBurnFacts {
   readonly burn: SloBurn;
   /** slos.name at send time; null when unknown. */
   readonly sloName: string | null;
+  /** The zone the instant is shown in: the recipient's users.timezone for a person, the company zone (orgs.timezone) for a channel. */
+  readonly timeZone: string;
   readonly locale?: unknown;
 }
 
@@ -218,7 +228,7 @@ export function sloBurnTexts(f: SloBurnFacts): Texts {
     MAX_SUBJECT_LENGTH,
   );
   const lines = ru
-    ? [subject, `Порог: ×${decimal(b.factor, lang)} за ${window}`, `Неудачных событий: ${String(b.bad)} из ${String(b.total)}`, `На ${formatInstant(b.at, 'UTC')}`]
-    : [subject, `Threshold: ×${decimal(b.factor, lang)} over ${window}`, `Bad events: ${String(b.bad)} of ${String(b.total)}`, `As of ${formatInstant(b.at, 'UTC')}`];
+    ? [subject, `Порог: ×${decimal(b.factor, lang)} за ${window}`, `Неудачных событий: ${String(b.bad)} из ${String(b.total)}`, `На ${formatInstant(b.at, f.timeZone)}`]
+    : [subject, `Threshold: ×${decimal(b.factor, lang)} over ${window}`, `Bad events: ${String(b.bad)} of ${String(b.total)}`, `As of ${formatInstant(b.at, f.timeZone)}`];
   return { subject, text: lines.join('\n') };
 }

@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { fakeQuery, fakeSystem, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
 import type { TenantRunner } from '../core/rows.ts';
+import { OnceLog, versionOf } from './once-log.ts';
 import { burnKey, digestKey, MAX_KEY_LENGTH, reminderKey, SEND_ONCE_SQL, sendOnce } from './once.ts';
 import { CRITICAL_BURN_RULES, INTERIM_BURN_POLICY, WARNING_BURN_RULES } from './params.ts';
 import { type DigestNotify, digestPayload, readScheduledMessage, shiftReminderPayload, sloBurnPayload } from './payload.ts';
@@ -34,6 +35,8 @@ const digestInput = (): Omit<DigestNotify, 'v' | 'source' | 'audience'> => ({
   moreEnvs: 0,
   sloWarnings: [{ sloId: SLO, name: 'API availability', ruleId: 'x1-3d', windowMs: 72 * HOUR, factor: 1, rate: 1.42 }],
   moreSloWarnings: 0,
+  sloSkipped: 0,
+  sloUnavailable: false,
 });
 
 const x14 = CRITICAL_BURN_RULES.find((r) => r.id === 'x14-1h');
@@ -92,6 +95,10 @@ describe('payloads', () => {
       { ...base, envs: [{ ...env, extra: 1 }] },
       { ...base, sloWarnings: [{ sloId: SLO, name: 'x', ruleId: 'x14-1h', windowMs: HOUR, factor: 14, rate: 20 }] },
       { ...base, moreEnvs: -1 },
+      { ...base, sloSkipped: -1 },
+      // unavailable SLO data and warnings at once: a contradiction
+      { ...base, sloUnavailable: true },
+      { ...base, sloWarnings: [], sloUnavailable: true, sloSkipped: 2 },
       { ...base, to: 'ops@example.test' },
     ];
     for (const input of bad) expect(() => digestPayload(input as Parameters<typeof digestPayload>[0])).toThrow();
@@ -159,6 +166,16 @@ describe('texts', () => {
     expect(digestTexts(digestPayload({ ...base, envs: [], sections: [], sloWarnings: [] })).text).toBe('Окружений нет.');
   });
 
+  it('the digest says when the SLOs were not all checked or could not be read', () => {
+    const base = { ...digestInput(), envs: [], sections: [] };
+    const skipped = digestPayload({ ...base, sloSkipped: 4 });
+    expect(digestTexts(skipped).text.split('\n').at(-1)).toBe('SLO не проверены: 4');
+    expect(digestTexts(skipped, 'en').text.split('\n').at(-1)).toBe('SLOs not checked: 4');
+    const none = digestPayload({ ...base, sloWarnings: [], sloUnavailable: true });
+    expect(digestTexts(none).text).toBe('Окружений нет.\n\nSLO: данные недоступны, предупреждения о бюджете ошибок не проверены.');
+    expect(digestTexts(none, 'en').text).toContain('SLO: data unavailable, error budget warnings were not checked.');
+  });
+
   it('the shift reminder in the recipient language and zone', () => {
     const reminder = shiftReminderPayload({ userId: USER, scheduleId: SCHEDULE, layer: 'secondary', shiftStart: SLOT, remindAt: SLOT - 24 * HOUR });
     const ru = shiftReminderTexts({ reminder, scheduleName: 'Backend', timeZone: 'Europe/Moscow', locale: null });
@@ -173,12 +190,15 @@ describe('texts', () => {
 
   it('the burn alert', () => {
     const burn = sloBurnPayload(burnInput());
-    const ru = sloBurnTexts({ burn, sloName: 'API', locale: undefined });
+    const ru = sloBurnTexts({ burn, sloName: 'API', timeZone: 'Europe/Moscow', locale: undefined });
     expect(ru.subject).toBe('Critical: SLO «API» — бюджет ошибок сгорает ×15,3 за 1 ч');
     expect(ru.text).toContain('Порог: ×14 за 1 ч');
     expect(ru.text).toContain('Неудачных событий: 30 из 400');
-    const en = sloBurnTexts({ burn: sloBurnPayload({ ...burnInput(), ruleId: 'x6-6h', windowMs: 6 * HOUR, factor: 6, rate: 250.4 }), sloName: 'API', locale: 'en' });
+    // the instant in the zone of the recipient (or of the company for a channel)
+    expect(ru.text).toContain('2026-12-09 09:12 (Europe/Moscow, UTC+03:00)');
+    const en = sloBurnTexts({ burn: sloBurnPayload({ ...burnInput(), ruleId: 'x6-6h', windowMs: 6 * HOUR, factor: 6, rate: 250.4 }), sloName: 'API', timeZone: 'Asia/Tokyo', locale: 'en' });
     expect(en.subject).toBe('Critical: SLO "API" — error budget burning ×250 over 6 h');
+    expect(en.text).toContain('2026-12-09 15:12 (Asia/Tokyo, UTC+09:00)');
   });
 });
 
@@ -235,20 +255,64 @@ describe('CompanyWalk', () => {
     const logger = memoryLogger();
     const visited: string[] = [];
     const tenant = fakeTenant(fakeQuery(() => SLOT).query);
-    const walk = new CompanyWalk('digest', { system: runner, app: tenant, logger, orgsPerTick: 2 }, (_q, orgId) => {
-      visited.push(orgId);
-      if (orgId === ids[1]) return Promise.reject(new Error('boom'));
-      return Promise.resolve({ sent: 1 });
-    });
-    expect(await walk.tick()).toEqual({ orgs: 2, failed: 1, counts: { sent: 1 }, complete: true });
-    expect(await walk.tick()).toEqual({ orgs: 2, failed: 0, counts: { sent: 2 }, complete: true });
-    expect(await walk.tick()).toEqual({ orgs: 1, failed: 0, counts: { sent: 1 }, complete: true });
+    const walk = new CompanyWalk('digest', { system: runner, app: tenant, logger, orgsPerTick: 2 }, (orgId, inScope) =>
+      inScope(() => {
+        visited.push(orgId);
+        if (orgId === ids[1]) return Promise.reject(new Error('boom'));
+        return Promise.resolve({ sent: 1 });
+      }),
+    );
+    // a full batch leaves more for this pass; the short one at the end of the list does not
+    expect(await walk.tick()).toEqual({ orgs: 2, failed: 1, counts: { sent: 1 }, complete: true, more: true });
+    expect(await walk.tick()).toEqual({ orgs: 2, failed: 0, counts: { sent: 2 }, complete: true, more: true });
+    expect(await walk.tick()).toEqual({ orgs: 1, failed: 0, counts: { sent: 1 }, complete: true, more: false });
     // the end of the list: the next tick starts at the beginning
     await walk.tick();
     expect(visited).toEqual([...ids, ids[0], ids[1]]);
     expect(statements.map((s) => s.values[0])).toEqual(['00000000-0000-0000-0000-000000000000', ids[1], ids[3], '00000000-0000-0000-0000-000000000000']);
     expect(logger.events()).toEqual(['digest.visit_failed', 'digest.visit_failed']);
     expect(logger.lines[0]?.fields).toEqual({ orgId: ids[1] });
+    // every visit ran in the scope of its own company
+    expect(tenant.orgs).toEqual(visited);
+  });
+
+  it('a visit may open several scopes of its company', async () => {
+    const { runner } = system();
+    const tenant = fakeTenant(fakeQuery(() => SLOT).query);
+    const walk = new CompanyWalk('digest', { system: runner, app: tenant, logger: memoryLogger(), orgsPerTick: 1 }, async (_orgId, inScope) => {
+      await inScope(() => Promise.resolve(1));
+      return inScope(() => Promise.resolve({ sent: 1 }));
+    });
+    await walk.tick();
+    expect(tenant.orgs).toEqual([ids[0], ids[0]]);
+  });
+
+  it('starts after startAfter; refuses one that is not an id', async () => {
+    const { runner, statements } = system();
+    const app = fakeTenant(fakeQuery(() => SLOT).query);
+    const walk = new CompanyWalk('digest', { system: runner, app, logger: memoryLogger(), startAfter: ids[2] ?? 'x' }, () => Promise.resolve({}));
+    expect(await walk.tick()).toMatchObject({ orgs: 2, more: false });
+    expect(statements[0]?.values[0]).toBe(ids[2]);
+    expect(() => new CompanyWalk('digest', { system: runner, app, logger: memoryLogger(), startAfter: 'x' }, () => Promise.resolve({}))).toThrow(RangeError);
+  });
+
+  it('a tick that left work behind is followed by the next one at once; the end of the list waits tickMs', async () => {
+    const { runner } = system();
+    const app = fakeTenant(fakeQuery(() => SLOT).query);
+    const ticks: number[] = [];
+    const started = Date.now();
+    // one company per tick and a tick of an hour: the five companies are still visited at once, then the walk waits
+    const walk = new CompanyWalk('digest', { system: runner, app, logger: memoryLogger(), orgsPerTick: 1, tickMs: 3_600_000 }, () => {
+      ticks.push(Date.now() - started);
+      return Promise.resolve({});
+    });
+    walk.start();
+    for (let i = 0; i < 50 && ticks.length < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await walk.stop();
+    // ids 0..4 at once; the sixth tick (ids 0 again) is an hour away
+    expect(ticks).toHaveLength(5);
+    expect(ticks.every((ms) => ms < 1_000)).toBe(true);
   });
 
   it('stops starting companies when the budget is spent and goes on there next tick', async () => {
@@ -258,15 +322,15 @@ describe('CompanyWalk', () => {
     const walk = new CompanyWalk(
       'reminders',
       { system: runner, app: fakeTenant(fakeQuery(() => SLOT).query), logger: memoryLogger(), orgsPerTick: 5, budgetMs: 100, elapsed: () => clock },
-      (_q, orgId) => {
+      (orgId) => {
         visited.push(orgId);
         clock += 60;
         return Promise.resolve({});
       },
     );
-    expect(await walk.tick()).toMatchObject({ orgs: 2, complete: false });
-    expect(await walk.tick()).toMatchObject({ orgs: 2, complete: false });
-    expect(await walk.tick()).toMatchObject({ orgs: 1, complete: true });
+    expect(await walk.tick()).toMatchObject({ orgs: 2, complete: false, more: true });
+    expect(await walk.tick()).toMatchObject({ orgs: 2, complete: false, more: true });
+    expect(await walk.tick()).toMatchObject({ orgs: 1, complete: true, more: false });
     expect(visited).toEqual(ids);
   });
 
@@ -279,10 +343,12 @@ describe('CompanyWalk', () => {
     });
     let walk: CompanyWalk | null = null;
     const app: TenantRunner = { tenant: (orgId, _o, fn) => fn({ query: fakeQuery(() => SLOT).query }).then((r) => (orgId === ids[0] ? held.then(() => r) : r)) };
-    walk = new CompanyWalk('slo_burn', { system: runner, app, logger: memoryLogger(), tickMs: 10 }, (_q, orgId) => {
-      visited.push(orgId);
-      return Promise.resolve({});
-    });
+    walk = new CompanyWalk('slo_burn', { system: runner, app, logger: memoryLogger(), tickMs: 10 }, (orgId, inScope) =>
+      inScope(() => {
+        visited.push(orgId);
+        return Promise.resolve({});
+      }),
+    );
     walk.start();
     await new Promise((resolve) => setTimeout(resolve, 20));
     const stopping = walk.stop();
@@ -299,5 +365,34 @@ describe('CompanyWalk', () => {
     for (const over of [{ tickMs: 0 }, { orgsPerTick: 1.5 }, { budgetMs: Number.NaN }]) {
       expect(() => new CompanyWalk('digest', { system: runner, app, logger: memoryLogger(), ...over }, visit)).toThrow(RangeError);
     }
+  });
+});
+
+describe('OnceLog', () => {
+  it('logs a permanent problem once per object and version; a new version is logged again', () => {
+    const logger = memoryLogger();
+    const once = new OnceLog(logger);
+    expect(once.warn('reminders.schedule_problems', 'org:s1', 1000, { scheduleId: 's1' })).toBe(true);
+    expect(once.warn('reminders.schedule_problems', 'org:s1', 1000, { scheduleId: 's1' })).toBe(false);
+    expect(once.warn('reminders.schedule_problems', 'org:s1', 2000, { scheduleId: 's1' })).toBe(true);
+    expect(once.warn('reminders.schedule_problems', 'org:s2', 1000, { scheduleId: 's2' })).toBe(true);
+    expect(once.warn('slo_burn.slo_unreadable', 'org:s1', 1000, {})).toBe(true);
+    expect(once.warn('slo_burn.slo_unreadable', 'org:s1', null, {})).toBe(true);
+    expect(once.warn('slo_burn.slo_unreadable', 'org:s1', null, {})).toBe(false);
+    expect(logger.lines.map((l) => l.level)).toEqual(['warn', 'warn', 'warn', 'warn', 'warn']);
+  });
+
+  it('is bounded: the oldest is forgotten first and logged again at its next pass', () => {
+    const logger = memoryLogger();
+    const once = new OnceLog(logger, 2);
+    once.warn('e', 'a', null, {});
+    once.warn('e', 'b', null, {});
+    once.warn('e', 'c', null, {});
+    expect(once.warn('e', 'b', null, {})).toBe(false);
+    expect(once.warn('e', 'a', null, {})).toBe(true);
+    expect(() => new OnceLog(logger, 0)).toThrow(RangeError);
+    expect(versionOf(new Date(5))).toBe(5);
+    expect(versionOf('2026-12-09')).toBeNull();
+    expect(versionOf(new Date(Number.NaN))).toBeNull();
   });
 });

@@ -6,10 +6,13 @@
 //   - a shift made later than that (an override, an accepted swap) is reminded at the next pass (core reminderForNewShift: at once);
 //   - a shift that has begun is never reminded; a shift whose start moved is a new shift and is reminded again.
 // The outbox cannot hold a message for a day (its wait is at most 60 min), so the reminder is written when it is due, never ahead.
+// Bounds: REMINDER_MAX_SCHEDULES schedules per pass (a company with more goes on after the last one at its next pass, a cursor per
+// company in the job), REMINDER_MAX_PER_PASS reminders WRITTEN per pass (the ones sent before are left out first, in one statement, so a
+// large company progresses every pass and never walks the same first ones again).
 import { type LayerKind, MAX_OVERRIDES, OnCallError, REMINDER_LEAD_MS, remindersDue, type Reminder, type Schedule } from '@dozor/core/oncall';
 import { toCoreSchedule } from '../../escalation/schedules.ts';
-import type { Logger } from '../../logger.ts';
 import { databaseNow, type Query } from '../../notifier/core/rows.ts';
+import { OnceLog, versionOf } from '../../notifier/digest/once-log.ts';
 import { reminderKey, sendOnce } from '../../notifier/digest/once.ts';
 import { REMINDER_MAX_PER_PASS, REMINDER_MAX_SCHEDULES } from '../../notifier/digest/params.ts';
 import { shiftReminderPayload } from '../../notifier/digest/payload.ts';
@@ -20,6 +23,7 @@ type Row = Readonly<Record<string, unknown>>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isId = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 const LAYERS: readonly LayerKind[] = ['primary', 'secondary'];
+const NIL = '00000000-0000-0000-0000-000000000000';
 
 export interface DueReminder extends Reminder {
   readonly scheduleId: string;
@@ -40,19 +44,29 @@ export function dueReminders(s: Schedule, nowMs: number): DueReminder[] {
   );
 }
 
-interface LoadedSchedules {
-  readonly schedules: Schedule[];
-  readonly unreadable: number;
+interface LoadedSchedule {
+  readonly schedule: Schedule;
+  readonly version: number | null;
 }
 
-/** The schedules of the company as core reads them for the next 24 h (members who left are on vacation over the whole span). */
-async function loadSchedules(query: Query, orgId: string, nowMs: number, logger: Logger): Promise<LoadedSchedules> {
+interface LoadedSchedules {
+  readonly schedules: LoadedSchedule[];
+  readonly unreadable: number;
+  /** The id of the last schedule read when the page was full (more may follow), else null. */
+  readonly next: string | null;
+}
+
+/** A page of the schedules of the company as core reads them for the next 24 h (members who left are on vacation over the whole span). */
+async function loadSchedules(query: Query, orgId: string, nowMs: number, once: OnceLog, after: string): Promise<LoadedSchedules> {
   const heads = await query(
-    `SELECT id::text AS id, timezone, handoff_dow, handoff_time::text AS handoff_time, anchor_date::text AS anchor_date, same_person_both_layers
-       FROM schedules WHERE org_id = $1 ORDER BY id LIMIT $2`,
-    [orgId, REMINDER_MAX_SCHEDULES],
+    `SELECT id::text AS id, timezone, handoff_dow, handoff_time::text AS handoff_time, anchor_date::text AS anchor_date, same_person_both_layers,
+            updated_at
+       FROM schedules WHERE org_id = $1 AND id > $2 ORDER BY id LIMIT $3`,
+    [orgId, after, REMINDER_MAX_SCHEDULES],
   );
-  if (heads.length === 0) return { schedules: [], unreadable: 0 };
+  const last = heads.at(-1)?.['id'];
+  const next = heads.length === REMINDER_MAX_SCHEDULES && isId(last) ? last : null;
+  if (heads.length === 0) return { schedules: [], unreadable: 0, next };
   const ids = heads.map((h) => h['id']).filter(isId);
   const layers = await query(
     `SELECT schedule_id::text AS schedule_id, kind, rotation_days, members::text[] AS members, offset_days, restrictions FROM schedule_layers
@@ -75,7 +89,7 @@ async function loadSchedules(query: Query, orgId: string, nowMs: number, logger:
   const of = (rows: readonly Row[], id: string): Row[] => rows.filter((r) => r['schedule_id'] === id);
   // core covers a member who left with a vacation of [at - 1 day, at + 1 day]: centred on the middle of the span looked at.
   const at = nowMs + REMINDER_LEAD_MS / 2;
-  const schedules: Schedule[] = [];
+  const schedules: LoadedSchedule[] = [];
   let unreadable = 0;
   for (const head of heads) {
     const id = head['id'];
@@ -83,40 +97,58 @@ async function loadSchedules(query: Query, orgId: string, nowMs: number, logger:
       unreadable += 1;
       continue;
     }
+    const version = versionOf(head['updated_at']);
     const converted = toCoreSchedule({ schedule: head, layers: of(layers, id), overrides: of(overrides, id) }, members, at);
-    if (converted.problems.length > 0) logger.warn('reminders.schedule_problems', { orgId, scheduleId: id, problems: converted.problems });
+    // A permanent problem of the stored schedule: once per schedule and version, not on every pass.
+    if (converted.problems.length > 0) once.warn('reminders.schedule_problems', `${orgId}:${id}`, version, { orgId, scheduleId: id, problems: converted.problems });
     if (converted.schedule === null) unreadable += 1;
-    else schedules.push(converted.schedule);
+    else schedules.push({ schedule: converted.schedule, version });
   }
-  return { schedules, unreadable };
+  return { schedules, unreadable, next };
 }
 
-/** One company: the reminders that are due and were not written. Counts: schedules, unreadable, due, sent. */
-export async function remindCompany(query: Query, orgId: string, nowMs: number, logger: Logger): Promise<Counts> {
+/** The keys among `keys` that were sent before (one statement). */
+async function sentKeys(query: Query, orgId: string, keys: readonly string[]): Promise<Set<string>> {
+  if (keys.length === 0) return new Set();
+  const rows = await query("SELECT key FROM scheduled_sends WHERE org_id = $1 AND kind = 'shift_reminder' AND key = ANY ($2::text[])", [orgId, [...keys]]);
+  return new Set(rows.map((r) => r['key']).filter((k): k is string => typeof k === 'string'));
+}
+
+export interface ReminderPass {
+  /** schedules, unreadable, due, before (sent at an earlier pass), sent, deferred (due, not sent before, left for the next pass). */
+  readonly counts: Counts;
+  /** Where the next pass of this company starts (after this schedule id); null: at the beginning. */
+  readonly next: string | null;
+}
+
+/** One pass over (a page of) the schedules of a company: the reminders that are due and were not written. */
+export async function remindCompany(query: Query, orgId: string, nowMs: number, once: OnceLog, after: string = NIL): Promise<ReminderPass> {
   if (!Number.isSafeInteger(nowMs)) throw new RangeError('the clock gave no instant');
-  const { schedules, unreadable } = await loadSchedules(query, orgId, nowMs, logger);
+  const { schedules, unreadable, next } = await loadSchedules(query, orgId, nowMs, once, after);
   let broken = unreadable;
-  let due = 0;
-  let sent = 0;
-  for (const s of schedules) {
-    let reminders: DueReminder[];
+  const due: DueReminder[] = [];
+  for (const { schedule, version } of schedules) {
     try {
-      reminders = dueReminders(s, nowMs);
+      due.push(...dueReminders(schedule, nowMs));
     } catch (error) {
       if (!(error instanceof OnCallError)) throw error;
       broken += 1;
-      logger.warn('reminders.schedule_unusable', { orgId, scheduleId: s.id, code: error.code });
-      continue;
-    }
-    for (const r of reminders) {
-      // The rest of a very large company goes in the next pass: every reminder is once only.
-      if (due >= REMINDER_MAX_PER_PASS) return { schedules: schedules.length, unreadable: broken, due, sent, deferred: 1 };
-      due += 1;
-      const payload = shiftReminderPayload({ userId: r.userId, scheduleId: r.scheduleId, layer: r.layer, shiftStart: r.shiftStart, remindAt: r.remindAt });
-      if ((await sendOnce(query, orgId, 'shift_reminder', reminderKey(r.scheduleId, r.layer, r.userId, r.shiftStart), payload)) !== null) sent += 1;
+      once.warn('reminders.schedule_unusable', `${orgId}:${schedule.id}`, version, { orgId, scheduleId: schedule.id, code: error.code });
     }
   }
-  return { schedules: schedules.length, unreadable: broken, due, sent };
+  const keyed = due.map((r) => ({ r, key: reminderKey(r.scheduleId, r.layer, r.userId, r.shiftStart) }));
+  const before = await sentKeys(query, orgId, keyed.map((k) => k.key));
+  const owed = keyed.filter((k) => !before.has(k.key));
+  let sent = 0;
+  // Only reminders not sent before count toward the cap: every pass gets further, the rest goes in the next one.
+  for (const { r, key } of owed.slice(0, REMINDER_MAX_PER_PASS)) {
+    const payload = shiftReminderPayload({ userId: r.userId, scheduleId: r.scheduleId, layer: r.layer, shiftStart: r.shiftStart, remindAt: r.remindAt });
+    if ((await sendOnce(query, orgId, 'shift_reminder', key, payload)) !== null) sent += 1;
+  }
+  const deferred = Math.max(0, owed.length - REMINDER_MAX_PER_PASS);
+  // A page with deferred reminders is read again at the next pass (from the same place), so they are reached before the cursor moves on.
+  const counts = { schedules: schedules.length, unreadable: broken, due: due.length, before: before.size, sent, deferred, ...(next === null ? {} : { continued: 1 }) };
+  return { counts, next: deferred > 0 ? (after === NIL ? null : after) : next };
 }
 
 export interface ShiftReminderJobOptions extends WalkOptions {
@@ -127,10 +159,18 @@ export interface ShiftReminderJobOptions extends WalkOptions {
 /** The shift reminders of every company: start() after the database is up, stop() before it closes (see notifier/digest/README.md). */
 export class ShiftReminderJob {
   readonly #walk: CompanyWalk;
+  /** Companies with more schedules than one pass reads: where their next pass starts. Only such companies have an entry. */
+  readonly #cursors = new Map<string, string>();
 
   constructor(options: ShiftReminderJobOptions) {
     const clock = options.clock ?? databaseNow;
-    this.#walk = new CompanyWalk('reminders', options, async (query, orgId) => remindCompany(query, orgId, await clock(query), options.logger));
+    const once = new OnceLog(options.logger);
+    this.#walk = new CompanyWalk('reminders', options, async (orgId, inScope) => {
+      const pass = await inScope(async (query) => remindCompany(query, orgId, await clock(query), once, this.#cursors.get(orgId)));
+      if (pass.next === null) this.#cursors.delete(orgId);
+      else this.#cursors.set(orgId, pass.next);
+      return pass.counts;
+    });
   }
 
   start(): void {

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type App, appDatabase, type Company, createCompany, type System, systemDatabase } from '../../integration/support.ts';
 import { memoryLogger } from '../../notifier/core/fakes.test-support.ts';
 import type { Query } from '../../notifier/core/rows.ts';
+import { OnceLog } from '../../notifier/digest/once-log.ts';
 import { INTERIM_BURN_POLICY, INTERIM_DIGEST_POLICY } from '../../notifier/digest/params.ts';
 import { readScheduledMessage, type ScheduledMessage } from '../../notifier/digest/payload.ts';
 import { remindCompany } from '../reminders/reminders.ts';
@@ -30,7 +31,17 @@ afterAll(async () => {
   await system.close();
 });
 
-const deps = () => ({ policy: INTERIM_DIGEST_POLICY, minEvents: INTERIM_BURN_POLICY.minEvents, logger: memoryLogger() });
+const deps = (logger = memoryLogger()) => ({ policy: INTERIM_DIGEST_POLICY, minEvents: INTERIM_BURN_POLICY.minEvents, logger, once: new OnceLog(logger) });
+
+/** The digest of one company at `nowMs`, every scope of it a transaction of its own as dozor_app. */
+const digestAt = (orgId: string, nowMs: number, d: ReturnType<typeof deps>) =>
+  digestCompany(orgId, (fn) => app.tenant(orgId, ({ query }) => fn(query)), { ...d, clock: () => Promise.resolve(nowMs) });
+
+/** The id just before `id` (a walk that starts after it reaches this company first, whatever other tests create meanwhile). */
+function justBefore(id: string): string {
+  const hex = (BigInt(`0x${id.replaceAll('-', '')}`) - 1n).toString(16).padStart(32, '0');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 interface Sent {
   readonly kind: string;
@@ -114,7 +125,7 @@ describe('digest', () => {
         ],
       );
     });
-    const done = await twice(c.orgId, (query) => digestCompany(query, c.orgId, SLOT, deps()));
+    const done = await Promise.all([digestAt(c.orgId, SLOT, deps()), digestAt(c.orgId, SLOT, deps())]);
     expect(done.map((d) => Object.keys(d)[0]).sort()).toEqual(['before', 'sent']);
     const { keys, outbox } = await sends(c.orgId);
     expect(keys).toEqual(['digest|2026-12-09']);
@@ -122,7 +133,7 @@ describe('digest', () => {
     const message = outbox[0]?.message;
     if (message?.kind !== 'digest') throw new Error('the digest row cannot be read');
     expect(outbox[0]?.kind).toBe('notify');
-    expect(message.payload).toMatchObject({ audience: 'digest_route', date: '2026-12-09', slotAt: SLOT, timezone: 'Europe/Moscow', moreEnvs: 0, sloWarnings: [] });
+    expect(message.payload).toMatchObject({ audience: 'digest_route', date: '2026-12-09', slotAt: SLOT, timezone: 'Europe/Moscow', moreEnvs: 0, sloWarnings: [], sloSkipped: 0, sloUnavailable: false });
     // Both environments were made by one statement (same created_at): the order between them is by id, so the test sorts by name.
     expect([...message.payload.envs].sort((x, y) => (x.name < y.name ? -1 : 1))).toEqual([
       {
@@ -146,28 +157,30 @@ describe('digest', () => {
       },
     ]);
     // the next pass of the day, and a time change to later the same day: the same local date, nothing more
-    expect(await app.tenant(c.orgId, ({ query }) => digestCompany(query, c.orgId, SLOT + 10 * MIN, deps()))).toEqual({ before: 1 });
+    expect(await digestAt(c.orgId, SLOT + 10 * MIN, deps())).toEqual({ before: 1 });
     await app.tenant(c.orgId, ({ query }) => query("UPDATE digest_settings SET send_time = '18:00' WHERE org_id = $1", [c.orgId]));
-    expect(await app.tenant(c.orgId, ({ query }) => digestCompany(query, c.orgId, SLOT + 9 * HOUR, deps()))).toEqual({ before: 1 });
+    expect(await digestAt(c.orgId, SLOT + 9 * HOUR, deps())).toEqual({ before: 1 });
     expect((await sends(c.orgId)).outbox).toHaveLength(1);
     // the next day is a new digest
-    expect(await app.tenant(c.orgId, ({ query }) => digestCompany(query, c.orgId, SLOT + 33 * HOUR, deps()))).toEqual({ sent: 1 });
+    expect(await digestAt(c.orgId, SLOT + 33 * HOUR, deps())).toEqual({ sent: 1 });
     expect((await sends(c.orgId)).keys).toEqual(['digest|2026-12-09', 'digest|2026-12-10']);
   });
 
   it('a minute before the slot, switched off, never saved or malformed: nothing is written', async () => {
     const early = await createCompany(app, 0);
     await digestSettings(early);
-    expect(await app.tenant(early.orgId, ({ query }) => digestCompany(query, early.orgId, SLOT - MIN, deps()))).toEqual({ late: 1 });
+    expect(await digestAt(early.orgId, SLOT - MIN, deps())).toEqual({ late: 1 });
     const off = await createCompany(app, 0);
     await digestSettings(off, { enabled: false });
     const never = await createCompany(app, 0);
     const broken = await createCompany(app, 0);
     await digestSettings(broken, { timezone: 'Mars/Olympus' });
     const d = deps();
-    expect(await app.tenant(off.orgId, ({ query }) => digestCompany(query, off.orgId, SLOT, d))).toEqual({ off: 1 });
-    expect(await app.tenant(never.orgId, ({ query }) => digestCompany(query, never.orgId, SLOT, d))).toEqual({ off: 1 });
-    expect(await app.tenant(broken.orgId, ({ query }) => digestCompany(query, broken.orgId, SLOT, d))).toEqual({ invalid: 1 });
+    expect(await digestAt(off.orgId, SLOT, d)).toEqual({ off: 1 });
+    expect(await digestAt(never.orgId, SLOT, d)).toEqual({ off: 1 });
+    expect(await digestAt(broken.orgId, SLOT, d)).toEqual({ invalid: 1 });
+    // the next pass: still nothing, and not logged again (the same version of the settings)
+    expect(await digestAt(broken.orgId, SLOT + MIN, d)).toEqual({ invalid: 1 });
     expect(d.logger.lines).toEqual([{ level: 'warn', event: 'digest.settings_invalid', fields: { orgId: broken.orgId, field: 'timezone' } }]);
     for (const c of [early, off, never, broken]) expect(await sends(c.orgId)).toEqual({ keys: [], outbox: [] });
   });
@@ -175,10 +188,24 @@ describe('digest', () => {
   it('the job walks the companies as dozor_system and writes in their scope, once across two jobs', async () => {
     const c = await createCompany(app, 0);
     await digestSettings(c, { sections: ['alerts'] });
-    const options = { system, app, logger: memoryLogger(), policy: INTERIM_DIGEST_POLICY, burnPolicy: INTERIM_BURN_POLICY, orgsPerTick: 1_000, clock: () => Promise.resolve(SLOT) };
+    // scoped to this company: the walk starts just before it and visits one company per tick
+    const options = {
+      system,
+      app,
+      logger: memoryLogger(),
+      policy: INTERIM_DIGEST_POLICY,
+      burnPolicy: INTERIM_BURN_POLICY,
+      orgsPerTick: 1,
+      startAfter: justBefore(c.orgId),
+      clock: () => Promise.resolve(SLOT),
+    };
     const reports = await Promise.all([new DigestJob(options).tick(), new DigestJob(options).tick()]);
-    for (const r of reports) expect(r.failed).toBe(0);
-    expect(reports.reduce((n, r) => n + (r.counts['sent'] ?? 0), 0)).toBeGreaterThanOrEqual(1);
+    expect(reports.map((r) => [r.orgs, r.failed, r.complete, r.more])).toEqual([
+      [1, 0, true, true],
+      [1, 0, true, true],
+    ]);
+    // one job wrote it, the other found it written (before its decision or at its insert)
+    expect(reports.map((r) => r.counts).sort((x, y) => Object.keys(x).join().localeCompare(Object.keys(y).join()))).toEqual([{ before: 1 }, { sent: 1 }]);
     const { keys, outbox } = await sends(c.orgId);
     expect(keys).toEqual(['digest|2026-12-09']);
     expect(outbox.map((o) => o.key)).toEqual(['digest']);
@@ -205,9 +232,10 @@ describe('shift reminder', () => {
     });
     // b's week starts 2026-12-09 09:00 Moscow
     const start = SLOT;
-    const done = await twice(c.orgId, (query) => remindCompany(query, c.orgId, start - 23 * HOUR, memoryLogger()));
-    expect(done.map((d) => d['sent']).sort()).toEqual([0, 1]);
-    expect(await app.tenant(c.orgId, ({ query }) => remindCompany(query, c.orgId, start - 2 * HOUR, memoryLogger()))).toMatchObject({ due: 1, sent: 0 });
+    const once = new OnceLog(memoryLogger());
+    const done = await twice(c.orgId, (query) => remindCompany(query, c.orgId, start - 23 * HOUR, once));
+    expect(done.map((d) => d.counts['sent']).sort()).toEqual([0, 1]);
+    expect((await app.tenant(c.orgId, ({ query }) => remindCompany(query, c.orgId, start - 2 * HOUR, once))).counts).toMatchObject({ due: 1, before: 1, sent: 0 });
     const { keys, outbox } = await sends(c.orgId);
     expect(keys).toEqual([`shift_reminder|${scheduleId}:primary:${b}:${String(start)}`]);
     expect(outbox.map((o) => o.message)).toEqual([
@@ -243,9 +271,10 @@ describe('SLO burn', () => {
       );
       return at.getTime();
     });
-    const done = await twice(c.orgId, (query) => burnCompany(query, c.orgId, INTERIM_BURN_POLICY, now, memoryLogger()));
-    expect(done.map((d) => d['firing'])).toEqual([2, 2]);
-    expect(done.map((d) => d['sent']).sort()).toEqual([0, 2]);
+    const burnDeps = { policy: INTERIM_BURN_POLICY, once: new OnceLog(memoryLogger()) };
+    const done = await twice(c.orgId, (query) => burnCompany(query, c.orgId, now, burnDeps));
+    expect(done.map((d) => d.counts['firing'])).toEqual([2, 2]);
+    expect(done.map((d) => d.counts['sent']).sort()).toEqual([0, 2]);
     const { keys, outbox } = await sends(c.orgId);
     expect(keys).toHaveLength(2);
     const messages = outbox.map((o) => o.message);
@@ -255,16 +284,17 @@ describe('SLO burn', () => {
     ]);
     // x1 over 3 days fires too, but only the two critical rules are sent; the warning is read by the digest
     expect(keys.every((k) => k.startsWith(`slo_burn|${sloId}:x14-1h:`) || k.startsWith(`slo_burn|${sloId}:x6-6h:`))).toBe(true);
-    const digest = await app.tenant(c.orgId, async ({ query }) => {
-      await query("INSERT INTO digest_settings (org_id, enabled, send_time, timezone, sections, enabled_at) VALUES ($1, true, '00:00', 'UTC', '{}', $2)", [
+    await app.tenant(c.orgId, ({ query }) =>
+      query("INSERT INTO digest_settings (org_id, enabled, send_time, timezone, sections, enabled_at) VALUES ($1, true, '00:00', 'UTC', '{}', $2)", [
         c.orgId,
         new Date(now - 2 * 24 * HOUR),
-      ]);
-      return digestCompany(query, c.orgId, now, { ...deps(), policy: { ...INTERIM_DIGEST_POLICY, maxLateMs: 24 * HOUR } });
-    });
+      ]),
+    );
+    const digest = await digestAt(c.orgId, now, { ...deps(), policy: { ...INTERIM_DIGEST_POLICY, maxLateMs: 24 * HOUR } });
     expect(digest).toEqual({ sent: 1 });
     const written = (await sends(c.orgId)).outbox.find((o) => o.message?.kind === 'digest')?.message;
     if (written?.kind !== 'digest') throw new Error('no digest');
     expect(written.payload.sloWarnings).toEqual([{ sloId, name: 'API', ruleId: 'x1-3d', windowMs: 72 * HOUR, factor: 1, rate: 100 }]);
+    expect(written.payload).toMatchObject({ sloSkipped: 0, sloUnavailable: false });
   });
 });

@@ -6,13 +6,12 @@
 //   - ssl: the newest result (any location, no_data left out) of every SSL check in every environment it runs in, within
 //     DIGEST_SSL_LOOKBACK_MS; it needs attention at its days threshold (warning, critical), when it failed otherwise, or without a result;
 //   - alerts: the incidents of the environment that started in the 24 h before the slot (core digestWindow); open = not resolved now;
-//   - the warnings of the SLO burn rules (BUSINESS_LOGIC 8, x1 over 3 days), whatever the sections: the spec puts them into the digest.
+//   - the warnings of the SLO burn rules (BUSINESS_LOGIC 8, x1 over 3 days) are read by digest.ts in a transaction of their own.
 import { type DigestSection, digestWindow } from '@dozor/core/notify';
 import type { Query } from '../../notifier/core/rows.ts';
 import {
   DIGEST_MAX_ENVS,
   DIGEST_MAX_NAMES,
-  DIGEST_MAX_SLO_WARNINGS,
   DIGEST_MAX_SSL_PAIRS,
   DIGEST_SSL_LOOKBACK_MS,
   type DigestPolicy,
@@ -20,7 +19,6 @@ import {
   type ServiceType,
 } from '../../notifier/digest/params.ts';
 import type { AlertsSection, DigestNotify, EnvDigest, SslAttention, SslEntry, SslSection, Tally } from '../../notifier/digest/payload.ts';
-import { sloWarnings } from '../slo-burn/burn.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -53,11 +51,9 @@ export interface DigestInput {
   readonly slotAtMs: number;
   readonly nowMs: number;
   readonly policy: DigestPolicy;
-  /** The minimum sample of a burn rule (BurnPolicy.minEvents). */
-  readonly minEvents: number;
 }
 
-export type DigestContent = Pick<DigestNotify, 'envs' | 'moreEnvs' | 'sloWarnings' | 'moreSloWarnings'>;
+export type DigestContent = Pick<DigestNotify, 'envs' | 'moreEnvs'>;
 
 interface Env {
   readonly id: string;
@@ -272,6 +268,5 @@ export async function gatherDigest(query: Query, input: DigestInput): Promise<Di
     ...(want('ssl') ? { ssl: ssl.get(env.id) ?? { total: 0, attention: 0, entries: [] } } : {}),
     ...(want('alerts') ? { alerts: alerts.get(env.id) ?? { total: 0, critical: 0, open: 0 } } : {}),
   }));
-  const slo = await sloWarnings(query, orgId, input.minEvents, input.nowMs, DIGEST_MAX_SLO_WARNINGS);
-  return { envs: digestEnvs, moreEnvs: more, sloWarnings: slo.warnings, moreSloWarnings: slo.more };
+  return { envs: digestEnvs, moreEnvs: more };
 }

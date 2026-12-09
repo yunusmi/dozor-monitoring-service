@@ -96,6 +96,10 @@ export const DigestNotifySchema = z
     moreEnvs: count,
     sloWarnings: z.array(SloWarningSchema).max(DIGEST_MAX_SLO_WARNINGS),
     moreSloWarnings: count,
+    /** SLOs of the company that were not evaluated (past the bound of one pass, unreadable, or refused by core). */
+    sloSkipped: count,
+    /** The SLO part could not be read at all (a database error): the digest goes out without it and says so. */
+    sloUnavailable: z.boolean(),
   })
   .refine(
     (d) =>
@@ -107,6 +111,9 @@ export const DigestNotifySchema = z
   )
   .refine((d) => d.envs.every((e) => DIGEST_SECTIONS.every((s) => (e[s] !== undefined) === d.sections.includes(s))), {
     message: 'an environment does not have exactly the sections',
+  })
+  .refine((d) => !d.sloUnavailable || (d.sloWarnings.length === 0 && d.moreSloWarnings === 0 && d.sloSkipped === 0), {
+    message: 'SLO numbers in a digest without the SLO part',
   });
 export type DigestNotify = z.infer<typeof DigestNotifySchema>;
 
@@ -121,7 +128,8 @@ export const ShiftReminderSchema = z
     scheduleId: uuid,
     layer: z.enum(['primary', 'secondary']),
     shiftStart: instant,
-    /** When the reminder was due (24 h before the start, or when the shift was made if that was later). */
+    /** Exactly 24 h before the start (core remindersDue). It is in the past when the shift was made later than that or the pass came late:
+     *  the reminder is written at the first pass after it, never before. */
     remindAt: instant,
   })
   .refine((r) => r.remindAt < r.shiftStart, { message: 'a reminder after the start' });

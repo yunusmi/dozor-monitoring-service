@@ -310,13 +310,15 @@ export function AgentsView({ source }: { source: AgentsSource }) {
   const [removing, setRemoving] = useState<AgentRow | null>(null);
   const [notice, setNotice] = useState('');
   const list = agents.data ?? [];
+  // X7 brings its own «Подключить агента»: the header does not offer a second one next to it (as G3 does with channels)
+  const emptyShown = agents.isSuccess && list.length === 0;
 
   return (
     <div className="agents-page">
       <header className="agents-head">
         <h1 className="agents-h1">{t('title')}</h1>
         {visible && agents.data !== undefined && <span className="agents-count dz-text-muted">{t('count', { count: list.length })}</span>}
-        {canManage && (
+        {canManage && !emptyShown && (
           <Button className="agents-head-action" variant="primary" icon={<Plus size={16} aria-hidden="true" />} onClick={() => { setCreating(true); }}>{t('newAgent')}</Button>
         )}
       </header>

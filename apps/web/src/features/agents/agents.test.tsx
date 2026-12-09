@@ -236,6 +236,8 @@ describe('T3 agents', () => {
     const empty = (await screen.findByRole('heading', { level: 2, name: 'Агентов нет' })).closest('section');
     if (empty === null) throw new Error('no empty state');
     expect(empty.textContent).toContain('Чтобы проверять внутренние Postgres, Redis и RabbitMQ, запустите агента в своей сети.');
+    // one step only: the header does not repeat it
+    expect(screen.getAllByRole('button', { name: 'Подключить агента' })).toHaveLength(1);
     click(within(empty).getByRole('button', { name: 'Подключить агента' }));
     expect(await screen.findByRole('dialog')).toBeTruthy();
   });

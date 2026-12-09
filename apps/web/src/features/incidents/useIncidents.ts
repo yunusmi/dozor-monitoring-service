@@ -62,13 +62,14 @@ export function useIncidentList(source: IncidentsSource, filters: ListFilters) {
   return { result, items, partial };
 }
 
+/** How far a `resolved_at` may be ahead of the screen's `now` (it ticks every 30 s) before it counts as a broken clock. */
+export const RESOLVED_SKEW_MS = 5 * 60_000;
+
 /**
  * The incident resolved most recently among `items` (the latest valid `resolved_at`, not the latest start: the list is sorted by start).
  * A record without a parsable `resolved_at`, or with one more than `RESOLVED_SKEW_MS` ahead of `now` (a broken clock), is not a candidate:
- * the screen's `now` ticks every 30 s, so an incident resolved a moment ago may be slightly "ahead". null: none.
+ * an incident resolved a moment ago may be slightly "ahead" of the 30 s tick. null: none.
  */
-export const RESOLVED_SKEW_MS = 5 * 60_000;
-
 export function latestResolved(items: readonly IncidentRecord[], now: number): IncidentRecord | null {
   let best: IncidentRecord | null = null;
   let bestAt = -Infinity;

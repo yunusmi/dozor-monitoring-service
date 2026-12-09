@@ -223,3 +223,4 @@ Each item: task it came from, where, what. Strike through when done.
 - `onboarding/ServicesStep.tsx:253` one role=status per saved row (2N announcements).
 - `onboarding.test.tsx:708` title says "Открыть Dozor" and "Позже" leave the wizard but only the first is clicked.
 - T-229 r1: the ['abort','write'] order check is weak (the written state check is what catches it); README step 3 should say a handler that ignores the signal loses its write (notifier.result_lost); expiredAtTake's maxAttempts parameter has no effect.
+- T-354 r1: notifier/core/topology.ts must stay a leaf (no imports from amqp/; comment); notifier-wiring.integration.ts:198 the elapsed check repeats the waitFor timeout; relay publish without mandatory: a queue deleted while running still costs one lease (optional mandatory + return as failure, as the API handoff does).

@@ -12322,14 +12322,16 @@
         "apps/worker/src/notifier/core/topology.ts",
         "apps/worker/src/integration/notifier-wiring.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the notifier topology is declared before connected becomes true (topology hook in Broker#connectOnce or assertTopology)",
         "the realtime relay checked for the same race",
         "regression test: delete the queue in the slot, start the worker, delivery well under 60 s",
         "notifier-wiring passes on a fresh slot"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus); orchestrator after merging main on a fresh vhost t354c: notifier-wiring + notifier integration 28/28 (8 files) first run; worker amqp+notifier unit 444/444; agent: lint/typecheck clean, unit 1129; check-diff OK 5 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

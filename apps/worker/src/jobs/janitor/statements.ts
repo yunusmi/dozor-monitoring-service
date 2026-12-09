@@ -14,12 +14,13 @@
 import { INCIDENT_COLUMNS } from '../../incidents/rows.ts';
 
 /**
- * The cutoff of the environment of incident `i`: from the arrays `envs` / `cutoffs` (unnest, same order) when it is listed there (its
- * value may be NULL: no limit), else `fallback`.
+ * The cutoff of the environment of incident `i`: from the arrays `envs` / `cutoffs` (same order, same length) when it is listed there
+ * (its value may be NULL: no limit), else `fallback`. array_position, not unnest with a column list: the SQL guard of the database
+ * client refuses `x(...)` as an unknown function.
  */
 const envCutoff = (fallback: string, envs: string, cutoffs: string): string =>
   `(CASE WHEN i.env_id = ANY (${envs}::uuid[])
-          THEN (SELECT x.cutoff FROM unnest(${envs}::uuid[], ${cutoffs}::timestamptz[]) AS x(env, cutoff) WHERE x.env = i.env_id)
+          THEN (${cutoffs}::timestamptz[])[array_position(${envs}::uuid[], i.env_id)]
           ELSE ${fallback}::timestamptz END)`;
 
 /** The clock of the database, cut to the precision of the columns (timestamptz(3)). */

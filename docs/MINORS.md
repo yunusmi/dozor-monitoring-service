@@ -193,3 +193,8 @@ Each item: task it came from, where, what. Strike through when done.
 - `orgs/accept.controller.ts` lock order users -> credentials -> reset/email-code rows vs reset (reset row -> credentials -> users) and verify-email (code -> users): a simultaneous takeover and reset by the mailbox owner can end in 40P01 -> 409 try again (benign; note in the header comment).
 - No mail to the mailbox after a takeover (reset sends password_changed); a forwarded invite letter silently replaces an unconfirmed sign-up (recoverable by reset). Product call.
 - T-213 r1: the refusal from DELETE /domains and restore carries field body.interval_s and names no blocking check (additive follow-up: blocking check id in details); no integration test for limit_reached on PUT envs or for copy not re-judging an already-unconfirmed host; the shared createSslChecks refactor (MAX_CHECKS_PER_SERVICE out of checks.controller.ts) not done.
+
+## T-277 round 2
+- Scheduler-on worker integration tests (`integration/worker.integration.ts`, `notifier-wiring.integration.ts`, ...) would start the real re-verification sweep if they ran past its 60 s first tick: real DNS/HTTP looks at leftover verified rows and releases of page claims other tests set without domain rows. Pass `domainProofProbe` (always unreachable) and a long `domainReverifyTickMs` from the integration env helper.
+- `worker domains/decide.ts` COVERAGE copies the API's DOMAIN_RULES.coverage placeholder; since the sweep releases uncovered page claims, a drift would flip claims every pass (cross-reference comment in api `domains/name.ts`).
+- `apps/worker/README.md` says looks time out after 5 s; a file look can take about 2 x 5 s (HTTP plus the host-gone DNS look).

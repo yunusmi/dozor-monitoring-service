@@ -335,7 +335,7 @@ describe('rotation: drag and drop with a keyboard alternative', () => {
   });
 });
 
-describe('HTTP mode: the server decides who is on call (vacations are unknown to the client)', () => {
+describe('HTTP mode: the server decides who is on call (the client does not see every override)', () => {
   const grid = () => makeGrid('Europe/Moscow', weekStart(NOW, 'Europe/Moscow'));
   const IGOR = 'u-igor';
 
@@ -364,7 +364,7 @@ describe('HTTP mode: the server decides who is on call (vacations are unknown to
     await screen.findByText('Сейчас дежурит Игорь Савин.');
     fireEvent.click(screen.getByRole('button', { name: 'Подмена' }));
     const dialog = await screen.findByRole('dialog', { name: 'Подмена' });
-    expect(within(dialog).getByText(/Отпуска и список подмен на этом экране неизвестны/)).toBeTruthy();
+    expect(within(dialog).getByText(/Этот экран видит не все подмены/)).toBeTruthy();
     expect(within(dialog).queryByText(/Заменит/)).toBeNull();
   });
 });

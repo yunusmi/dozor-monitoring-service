@@ -6,19 +6,27 @@ import type { useApi } from '../../app/public';
 
 /**
  * API of R1 = `packages/contracts/src/oncall` (GET /schedules, GET /schedules/{id}/timeline, POST /schedules/{id}/overrides) and
- * `orgs` (GET /orgs/{org}/members); paths are relative to the api base.
- * ASSUMPTIONS and CONTRACT GAPS, one place to change:
- *  - The screen computes the rows itself with @dozor/core/oncall (rotation, overrides, vacations), which needs the overrides and
- *    vacations of the window. The contract has no list of them (gap: `GET /schedules/{id}/vacations` and a list of overrides).
- *    The HTTP source therefore returns `server`: the resolved segments of the timeline endpoint (overrides, vacations and the
- *    same-person rule already applied by the server; a vacation cover has `source: "layer"`). The screen draws the Result row,
- *    the Reserve row and "who is on call now" FROM THOSE, never from its own recomputation. Its own computation (core) serves
- *    the planned "Primary" row, the fake source, and the checks of the override dialog / new order, which in HTTP mode cannot see
- *    vacations or the full list of overrides (`complete: false`; the dialog says so and the server decides on save).
- *    The overrides of an HTTP window are rebuilt from override segments of the primary layer (newer wins already - Q-44).
- *  - Reordering the members of a layer has no endpoint (gap). Assumed: `PATCH /schedules/{id}/layers/{kind}` {members: uuid[]}
- *    answering the Schedule.
- *  - Removing an override has no endpoint (gap): the screen does not offer it.
+ * `orgs` (GET /orgs/{org}/members); paths are relative to the api base. Three more endpoints are SERVED by the API through its local
+ * descriptors (apps/api/src/modules/oncall/descriptors.ts, TODO-contracts there) and read here as the controller answers them
+ * (schedules.controller.ts):
+ *  - `PATCH /schedules/{id}/layers/{kind}` {members: uuid[] (1..100, a person may repeat)} -> 200 Schedule. schedules.manage, engineer
+ *    and above without an environment limit. Refusals: 400 `validation_failed` (`field` `body.members[i]`: a person who is not a member
+ *    of the company and was not in the layer before), 409 `invalid_state` (`field` `body.members`: Q-40, one person on both layers
+ *    within the next 120 days), 404 `not_found` (the schedule, or `field` `params.kind`: the layer), 403. The body carries no version:
+ *    the server does not detect a concurrent change of the same order, the last save wins (a GAP, see `reorderFailureKey`).
+ *  - `GET /schedules/{id}/vacations?from=&to=` -> [{user_id, starts_at, ends_at, reason}] (at most 200). There is no vacation calendar
+ *    yet: the only reason is `left_company` (a member listed in a layer who left; away for the whole asked range, as the worker reads it).
+ *  - `GET /schedules/{id}/overrides` exists too; R1 does not read it yet (the Result row comes from the timeline, see below).
+ * ASSUMPTIONS and GAPS, one place to change:
+ *  - The screen computes the planned rows itself with @dozor/core/oncall (rotation, overrides, vacations). The HTTP window returns
+ *    `server`: the resolved segments of the timeline endpoint (overrides, vacations and the same-person rule already applied by the
+ *    server; a vacation cover has `source: "layer"`). The screen draws the Result row, the Reserve row and "who is on call now" FROM
+ *    THOSE, never from its own recomputation. Its own computation (core) serves the planned "Primary" row, the fake source, and the
+ *    checks of the override dialog / new order; those get the vacations of `GET .../vacations`, but the overrides of an HTTP window
+ *    are rebuilt from override segments of the primary layer (newer wins already - Q-44), so `complete` stays false and the server
+ *    decides on save.
+ *  - A vacation reason this client does not know (a newer server) is shown as `other`; the row still counts as a vacation.
+ *  - Removing an override has no endpoint in API.md or the API (a GAP, coverage R1): not offered here, and the mockup has no such action.
  *  - A restriction of a layer is a free-form record in the contract; only {type:"critical_only", from, to} is understood.
  *  - Schedule rules: Q-40 says one person is never primary and reserve at the same time; the screen applies that rule.
  */
@@ -61,6 +69,18 @@ export interface VacationRow {
   readonly endsAt: number;
 }
 
+/** Reasons of `GET .../vacations` this client knows; anything else from a newer server reads as `other`. */
+export const VACATION_REASONS = ['left_company'] as const;
+export type VacationReason = (typeof VACATION_REASONS)[number] | 'other';
+
+/** A vacation as `GET /schedules/{id}/vacations` lists it. */
+export interface VacationItem extends VacationRow {
+  readonly reason: VacationReason;
+}
+
+/** The API answers at most 2 x 100 rows (`list(VacationItem, 2 * LIMITS.layerMembers)`); a longer answer is not read. */
+export const MAX_VACATIONS = 200;
+
 export interface PersonRow {
   readonly id: string;
   readonly name: string;
@@ -96,8 +116,13 @@ export interface OnCallSource {
   window(scheduleId: string, from: number, to: number, signal: AbortSignal): Promise<WindowData>;
   /** The Idempotency-Key belongs to the user action (kept across retries of it). */
   createOverride(scheduleId: string, input: OverrideInput, idempotencyKey: string): Promise<OverrideRow>;
-  /** Replaces the order of the members of one layer. A PATCH that sets a state: repeating it is harmless, so it needs no key. */
-  reorderMembers(scheduleId: string, kind: LayerKind, members: readonly string[]): Promise<void>;
+  /**
+   * Replaces the order of the members of one layer and answers the schedule as stored. A PATCH that sets a state: repeating it is
+   * harmless, so it needs no key.
+   */
+  reorderMembers(scheduleId: string, kind: LayerKind, members: readonly string[]): Promise<ScheduleRow>;
+  /** Vacations of the members of the schedule that touch [from, to), in time order. */
+  vacations(scheduleId: string, from: number, to: number, signal: AbortSignal): Promise<readonly VacationItem[]>;
 }
 
 const CLIENT_SCHEDULE = toClient(ScheduleContract);
@@ -164,6 +189,44 @@ export function parseWindow(raw: unknown): WindowData {
   return { overrides, vacations: [], complete: false, server: { primary: seg(primary), reserve: secondary === undefined ? null : seg(secondary) } };
 }
 
+/** The answer of the PATCH of a layer: a schedule this client cannot read is an unreadable answer (the change may be stored). */
+export function parseReorderAnswer(raw: unknown): ScheduleRow {
+  const row = parseSchedule(raw);
+  if (row === null) throw new TypeError('schedule: unreadable answer');
+  return row;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** An ISO instant of the answer to epoch ms; null when it is not a bounded string or not a date. */
+function instantOf(v: unknown): number | null {
+  if (typeof v !== 'string' || v.length > 40) return null;
+  const ms = Date.parse(v);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * `GET .../vacations`. Every row must be readable (a person, a range whose end is after its start, a reason): one that is not makes the
+ * whole answer unreadable, so the screen never shows a shortened list as if it were complete. Sorted by start, then person.
+ */
+export function parseVacations(raw: unknown): VacationItem[] {
+  if (!Array.isArray(raw)) throw new TypeError('vacations: the answer is not a list');
+  if (raw.length > MAX_VACATIONS) throw new TypeError('vacations: the answer is longer than the contract allows');
+  const rows: VacationItem[] = [];
+  for (const item of raw as unknown[]) {
+    if (!isRecord(item)) throw new TypeError('vacations: a row is not an object');
+    const userId = item['user_id'];
+    const startsAt = instantOf(item['starts_at']);
+    const endsAt = instantOf(item['ends_at']);
+    const reason = item['reason'];
+    if (typeof userId !== 'string' || userId === '' || userId.length > 64) throw new TypeError('vacations: a row has no person');
+    if (startsAt === null || endsAt === null || endsAt <= startsAt) throw new TypeError('vacations: a row has no usable range');
+    if (typeof reason !== 'string') throw new TypeError('vacations: a row has no reason');
+    const known = VACATION_REASONS.find((r) => r === reason);
+    rows.push({ userId, startsAt, endsAt, reason: known ?? 'other' });
+  }
+  return rows.sort((a, b) => a.startsAt - b.startsAt || (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0));
+}
+
 function parseOverride(raw: unknown): OverrideRow {
   const parsed = CLIENT_OVERRIDE.safeParse(raw);
   if (!parsed.success) throw new TypeError('override: unreadable answer');
@@ -181,6 +244,9 @@ export function createHttpOnCallSource(api: ReturnType<typeof useApi>, orgId: st
     window: (scheduleId, from, to, signal) => api.request({ path: `/schedules/${id(scheduleId)}/timeline`, query: { from: iso(from), to: iso(to) }, signal, parse: parseWindow }),
     createOverride: (scheduleId, input, idempotencyKey) =>
       api.request({ method: 'POST', path: `/schedules/${id(scheduleId)}/overrides`, idempotencyKey, body: { user_id: input.userId, starts_at: iso(input.startsAt), ends_at: iso(input.endsAt) }, parse: parseOverride }),
-    reorderMembers: (scheduleId, kind, members) => api.request({ method: 'PATCH', path: `/schedules/${id(scheduleId)}/layers/${kind}`, body: { members }, parse: () => undefined }),
+    reorderMembers: (scheduleId, kind, members) =>
+      api.request({ method: 'PATCH', path: `/schedules/${id(scheduleId)}/layers/${id(kind)}`, body: { members: [...members] }, parse: parseReorderAnswer }),
+    vacations: (scheduleId, from, to, signal) =>
+      api.request({ path: `/schedules/${id(scheduleId)}/vacations`, query: { from: iso(from), to: iso(to) }, signal, parse: parseVacations }),
   };
 }

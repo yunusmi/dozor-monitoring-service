@@ -29,6 +29,8 @@ export interface StoredPage {
 }
 
 export interface ComponentWrite {
+  /** The id of a component of this page the entry keeps (ComponentInput.id, lower case), or undefined: matched by name. */
+  readonly id?: string;
   readonly name: string;
   readonly serviceIds: readonly string[];
 }
@@ -142,13 +144,32 @@ export async function assertServicesExist(tenant: Tenant, components: readonly C
 }
 
 /**
- * The ids the new list keeps: a component whose name is unchanged keeps its id (subscriptions name components by id), each old id
- * at most once, first come first served; any other gets a new id. Pure, for tests.
+ * The ids the entries name (ComponentInput.id) must be components of this page, each at most once: 422 on
+ * `body.components.<n>.id` otherwise (a new page has no components, so any id is refused there). Before anything is written.
+ */
+export function assertComponentIds(old: readonly Pick<StoredComponent, 'id'>[], next: readonly ComponentWrite[]): void {
+  const own = new Set(old.map((component) => component.id));
+  const named = new Set<string>();
+  for (const [index, component] of next.entries()) {
+    if (component.id === undefined) continue;
+    const field = `body.components.${String(index)}.id`;
+    if (!own.has(component.id)) throw new ApiError('validation_failed', 'no such component on this page', { field });
+    if (named.has(component.id)) throw new ApiError('validation_failed', 'the same component is listed twice', { field });
+    named.add(component.id);
+  }
+}
+
+/**
+ * The ids the new list keeps (subscriptions name components by id): an entry that names its id keeps it (assertComponentIds);
+ * otherwise a component whose name is unchanged keeps its id, each old id at most once, first come first served, never one another
+ * entry named; any other gets a new id. Pure, for tests.
  */
 export function keepIds(old: readonly Pick<StoredComponent, 'id' | 'name'>[], next: readonly ComponentWrite[], newId: () => string): string[] {
+  assertComponentIds(old, next);
+  const named = new Set(next.flatMap((component) => (component.id === undefined ? [] : [component.id])));
   const free = new Map<string, string[]>();
-  for (const component of old) free.set(component.name, [...(free.get(component.name) ?? []), component.id]);
-  return next.map((component) => free.get(component.name)?.shift() ?? newId());
+  for (const component of old) if (!named.has(component.id)) free.set(component.name, [...(free.get(component.name) ?? []), component.id]);
+  return next.map((component) => component.id ?? free.get(component.name)?.shift() ?? newId());
 }
 
 /** Replaces the components of a page (the order of the list is the display order). */

@@ -19,7 +19,7 @@ import type { DomainVerifier, VerifyOutcome, VerifyRequest } from '../domains/ve
 import type { AnySubscriptionMail, ManageSubscriptionMail, SubscriptionMail, SubscriptionMailer } from '../public/mail.ts';
 import { readLink } from '../public/links.ts';
 import { publicModule } from '../public/module.ts';
-import { StatusPageAnswer } from './descriptors.ts';
+import { StatusPageView } from '@dozor/contracts/status-pages';
 import { statusModule } from './module.ts';
 import { publishStatusUpdate, statusUpdatePayload } from './updates.ts';
 import { readStatusMessage } from '../../../../worker/src/notifier/status/payload.ts';
@@ -150,7 +150,7 @@ describe('status pages (editor)', () => {
     expect((await call('/api/v1/status-pages', { method: 'POST', user: engineer, body: { name: 'X', slug: 'eng-page', custom_domain: 'status.example.org', components: [] } })).body.error?.code).toBe('forbidden');
     const created = await call('/api/v1/status-pages', { method: 'POST', body: { name: 'Acme', slug, options: { subscriptions: true }, components: [{ name: 'API', service_ids: [serviceId] }] } });
     expect(created.status, created.text).toBe(201);
-    expect(StatusPageAnswer.safeParse(created.body).success).toBe(true);
+    expect(StatusPageView.safeParse(created.body).success).toBe(true);
     pageId = String(created.body['id']);
     const components = created.body['components'] as { id: string; name: string }[];
     componentId = components[0]?.id ?? '';

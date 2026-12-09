@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { StatusPageAnswer } from './descriptors.ts';
+import { StatusPageView } from '@dozor/contracts/status-pages';
 import { challengeOf, readCustomDomain } from './domain.ts';
 import { pageView } from './status.controller.ts';
-import { keepIds } from './store.ts';
+import { ApiError } from '../../app/index.ts';
+import { assertComponentIds, keepIds } from './store.ts';
 
 describe('status pages', () => {
   it('keepIds: an unchanged name keeps its id (also after a reorder), each old id once, renamed ones get new ids', () => {
@@ -11,6 +12,35 @@ describe('status pages', () => {
     const old = [{ id: 'a', name: 'API' }, { id: 'b', name: 'Web' }, { id: 'c', name: 'API' }];
     expect(keepIds(old, [{ name: 'Web', serviceIds: [] }, { name: 'API', serviceIds: [] }, { name: 'API', serviceIds: [] }, { name: 'API', serviceIds: [] }, { name: 'Docs', serviceIds: [] }], next)).toEqual(['b', 'a', 'c', 'new-1', 'new-2']);
     expect(keepIds([], [], next)).toEqual([]);
+  });
+
+  it('keepIds (T-269, ComponentInput.id): a named id is kept through a rename; it is never given to another entry by name', () => {
+    let n = 0;
+    const next = () => `new-${String((n += 1))}`;
+    const old = [{ id: 'a', name: 'API' }, { id: 'b', name: 'Web' }];
+    // `a` renamed to Gateway; a new entry called API must not take `a` by its old name
+    expect(keepIds(old, [{ id: 'a', name: 'Gateway', serviceIds: [] }, { name: 'API', serviceIds: [] }, { name: 'Web', serviceIds: [] }], next)).toEqual(['a', 'new-1', 'b']);
+    // swapped names, ids named: each keeps its own
+    expect(keepIds(old, [{ id: 'b', name: 'API', serviceIds: [] }, { id: 'a', name: 'Web', serviceIds: [] }], next)).toEqual(['b', 'a']);
+  });
+
+  it('assertComponentIds: an id of another page or named twice is 422 on its entry; a new page takes no id', () => {
+    const old = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+    expect(() => assertComponentIds(old, [{ id: 'a', name: 'A', serviceIds: [] }, { name: 'B', serviceIds: [] }])).not.toThrow();
+    const refusal = (fn: () => void): unknown => {
+      try {
+        fn();
+      } catch (error) {
+        return error;
+      }
+      return null;
+    };
+    const foreign = refusal(() => assertComponentIds(old, [{ name: 'A', serviceIds: [] }, { id: 'zzz', name: 'Z', serviceIds: [] }]));
+    expect(foreign).toBeInstanceOf(ApiError);
+    expect(foreign).toMatchObject({ code: 'validation_failed', field: 'body.components.1.id' });
+    expect(refusal(() => assertComponentIds(old, [{ id: 'a', name: 'A', serviceIds: [] }, { id: 'a', name: 'A2', serviceIds: [] }]))).toMatchObject({ field: 'body.components.1.id' });
+    expect(refusal(() => assertComponentIds([], [{ id: 'a', name: 'A', serviceIds: [] }]))).toMatchObject({ field: 'body.components.0.id' });
+    expect(() => keepIds(old, [{ id: 'zzz', name: 'Z', serviceIds: [] }], () => 'x')).toThrow(ApiError);
   });
 
   it('custom domain: normalised; internal, special-use and IP names refused; null clears', () => {
@@ -35,7 +65,7 @@ describe('status pages', () => {
       components: [{ id: '018f0000-0000-7000-8000-000000000002', name: 'API', position: 0, serviceIds: [] }],
     };
     const view = pageView(page, new Map([[row.domain, row]]));
-    expect(StatusPageAnswer.safeParse(view).success).toBe(true);
+    expect(StatusPageView.safeParse(view).success).toBe(true);
     expect(view.domain_challenge?.name).toBe('_dozor-verification.status.example.com');
     expect(pageView({ ...page, customDomain: null }, new Map()).domain_challenge).toBeNull();
     // a domain whose row is missing (deleted in the domains screen) shows no challenge until verify-domain makes one

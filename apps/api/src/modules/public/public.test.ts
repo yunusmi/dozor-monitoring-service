@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { PublicComponent, PublicIncident, PublicStatus } from '@dozor/contracts/public';
+import { PublicComponent, PublicId, PublicIncident, PublicStatus, publicFeed, publicSubscriptionConfirm, publicSubscriptionUnsubscribe } from '@dozor/contracts/public';
+import { PreviewFeed } from '@dozor/contracts/status-pages';
 import { describe, expect, it } from 'vitest';
 import { publicSet } from './descriptors.ts';
 import { EventEmitter } from 'node:events';
-import { InFlightLimiter, RateLimiter } from '../../app/rate-limit.ts';
-import { createLogger } from '../../app/logger.ts';
+import { RateLimiter } from '../../app/rate-limit.ts';
 import { edgeMiddleware, publicRest } from './edge.ts';
 import { buildComponents, buildIncidents, buildPreview, buildStatus, componentState, dayState, FEED_PARAMS, type FeedPage, type FeedRows, publicId, uptimeOf, worst } from './feed.ts';
 import { readLink, readLinkKeys, signLink } from './links.ts';
@@ -115,6 +115,7 @@ describe('feed', () => {
     expect(a).not.toBe(publicId(SUB, 'incident', INC));
     expect(a).not.toBe(publicId(PAGE, 'maintenance', INC));
     expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(PublicId.safeParse(a).success).toBe(true);
   });
 
   it('preview: unknown days stay unknown, response time only when the page shows it', () => {
@@ -125,6 +126,9 @@ describe('feed', () => {
     expect(comps['018f0000-0000-7000-8000-0000000000b1']?.days[0]).toBe('unknown');
     const hidden = buildPreview(page, rows, NOW, FEED_PARAMS, false)['components'] as Record<string, { response_ms: number | null }>;
     expect(hidden['018f0000-0000-7000-8000-0000000000b1']?.response_ms).toBeNull();
+    // the answer is the contract's (T-269: statusPages.preview moved to @dozor/contracts/status-pages)
+    expect(PreviewFeed.safeParse(shown).success).toBe(true);
+    expect(PreviewFeed.safeParse(buildPreview(page, empty, NOW, FEED_PARAMS, false)).success).toBe(true);
   });
 });
 
@@ -194,6 +198,17 @@ describe('edge and descriptors', () => {
     expect(b.status.path).toBe('/api/public/v1/{page}/status');
     expect(b.status.id).toBe('public.status.api');
     expect(b.confirm.path).toBe('/api/public/v1/{page}/subscriptions/confirm');
+  });
+
+  it('T-269: the feed, confirm and unsubscribe are the contract descriptors under both prefixes', () => {
+    const a = publicSet('/public/v1');
+    const b = publicSet('/api/public/v1');
+    expect(a.feed).toBe(publicFeed);
+    expect(a.confirm).toBe(publicSubscriptionConfirm);
+    expect(a.unsubscribe).toBe(publicSubscriptionUnsubscribe);
+    expect(b.feed).toMatchObject({ id: 'public.feed.api', path: '/api/public/v1/{page}/feed.rss' });
+    expect(b.feed.responses[0]?.contentType).toBe('application/rss+xml');
+    expect(b.unsubscribe.id).toBe('public.subscription.unsubscribe.api');
   });
 
   it('publicRest: only paths under a prefix, query ignored, bounded', () => {
@@ -362,22 +377,12 @@ describe('review round 1: edge limits', () => {
   }
   const request = (method: string, url: string) => Object.assign(new EventEmitter(), { method, url, headers: {}, socket: { remoteAddress: '203.0.113.7' } });
 
-  function edge(database: unknown, address = new RateLimiter({ limit: 2, windowMs: 60_000 }), inFlight = new InFlightLimiter(2)) {
-    return edgeMiddleware({
-      prefixes: ['/public/v1'],
-      addressLimiter: address,
-      inFlight,
-      snapshots: new SnapshotCache(FEED_PARAMS),
-      params: FEED_PARAMS,
-      database: database as never,
-      now: () => NOW,
-      logger: createLogger(() => undefined),
-      publicUrl: null,
-    });
+  function edge(address = new RateLimiter({ limit: 2, windowMs: 60_000 })) {
+    return edgeMiddleware({ prefixes: ['/public/v1'], addressLimiter: address, now: () => NOW });
   }
 
   it('POSTs above the address window are refused with 429 before the handler; GETs are not counted', () => {
-    const mw = edge({});
+    const mw = edge();
     let passed = 0;
     for (let i = 0; i < 4; i += 1) mw(request('GET', '/public/v1/acme/status') as never, response() as never, () => (passed += 1));
     for (let i = 0; i < 3; i += 1) {
@@ -391,34 +396,20 @@ describe('review round 1: edge limits', () => {
     expect(passed).toBe(6);
   });
 
-  it('RSS reads above the in-flight cap of one address are refused; the slots come back when the reads end', async () => {
-    let finish: () => void = () => undefined;
-    const held = new Promise<void>((resolve) => (finish = resolve));
-    let lookups = 0;
-    const database = {
-      lookup: async () => {
-        lookups += 1;
-        await held;
-        throw new Error('stop');
-      },
-    };
-    const mw = edge(database);
-    const answers = ['aaa', 'bbb', 'ccc'].map((slug) => {
-      const res = response();
-      mw(request('GET', `/public/v1/${slug}/feed.rss`) as never, res as never, () => undefined);
-      return res;
-    });
-    expect(answers[2]?.statusCode).toBe(429);
-    expect(lookups).toBe(2);
-    finish();
-    await Promise.all(answers.slice(0, 2).map((r) => r.ended));
-    const after = response();
-    mw(request('GET', '/public/v1/ddd/feed.rss') as never, after as never, () => undefined);
-    expect(after.statusCode).not.toBe(429);
+  it('the RSS feed is not answered at the edge (T-269: a route of the controller); it gets the cache and CORS headers and passes', () => {
+    const mw = edge();
+    const res = response();
+    let passed = 0;
+    mw(request('GET', '/public/v1/acme/feed.rss') as never, res as never, () => (passed += 1));
+    mw(request('HEAD', '/public/v1/acme/feed.rss') as never, response() as never, () => (passed += 1));
+    expect(passed).toBe(2);
+    expect(res.headers['cache-control']).toBe('public, max-age=30');
+    expect(res.headers['access-control-allow-origin']).toBe('*');
+    expect(res.headers['content-type']).toBeUndefined();
   });
 
   it('a preflight is answered with 204 and the CORS headers; other paths pass untouched', () => {
-    const mw = edge({});
+    const mw = edge();
     const res = response();
     mw(request('OPTIONS', '/public/v1/acme/subscribe') as never, res as never, () => undefined);
     expect(res.statusCode).toBe(204);
@@ -453,59 +444,5 @@ describe('review round 2', () => {
     await cache.get(reader, 'acme', NOW);
     expect(reads).toBe(2);
     expect(cache.size).toBe(1);
-  });
-
-  it('RSS: a failure while answering is a 500, logged, and no unhandled rejection', async () => {
-    const unhandled: unknown[] = [];
-    const onUnhandled = (reason: unknown): void => {
-      unhandled.push(reason);
-    };
-    process.on('unhandledRejection', onUnhandled);
-    const logged: string[] = [];
-    try {
-      let status = 0;
-      let done: () => void = () => undefined;
-      const ended = new Promise<void>((resolve) => (done = resolve));
-      const headers: Record<string, string> = {};
-      const res = {
-        get statusCode() {
-          return status;
-        },
-        set statusCode(value: number) {
-          status = value;
-        },
-        headersSent: false,
-        setHeader(name: string, value: string) {
-          // the content type of the feed cannot be set: a failure inside the success path
-          if (name === 'content-type' && value.startsWith('application/rss+xml')) throw new Error('socket gone');
-          headers[name] = value;
-        },
-        getHeader: (name: string) => headers[name],
-        end: () => done(),
-      };
-      const snapshots = new SnapshotCache(FEED_PARAMS);
-      const mw = edgeMiddleware({
-        prefixes: ['/public/v1'],
-        addressLimiter: new RateLimiter({ limit: 10, windowMs: 60_000 }),
-        inFlight: new InFlightLimiter(2),
-        snapshots,
-        params: FEED_PARAMS,
-        database: {
-          lookup: <T,>(_k: string, _s: string, fn: (scope: never) => Promise<T>) => fn({ query: () => Promise.resolve([{ org_id: SUB, id: PAGE }]) } as never),
-          tenant: <T,>(_o: string, fn: (scope: never) => Promise<T>) => fn({ orgId: SUB, query: (sql: string) => Promise.resolve(sql.includes('FROM status_pages') ? [{ id: PAGE, name: 'Acme', slug: 'acme', options: {} }] : []) } as never),
-        } as never,
-        now: () => NOW,
-        logger: { ...createLogger(() => undefined), error: (event: string) => void logged.push(event) },
-        publicUrl: null,
-      });
-      mw(Object.assign(new EventEmitter(), { method: 'GET', url: '/public/v1/acme/feed.rss?secret=1', headers: {}, socket: { remoteAddress: '203.0.113.9' } }) as never, res as never, () => undefined);
-      await ended;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(status).toBe(500);
-      expect(logged).toContain('public.rss_failed');
-      expect(unhandled).toEqual([]);
-    } finally {
-      process.off('unhandledRejection', onUnhandled);
-    }
   });
 });

@@ -188,3 +188,31 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-282 round 1
 - `auth/security.integration.ts` 12-racer test asserts wall time under 10 s (may flake on slow runners).
 - `auth/README.md:46-49` does not say the reuse rule is enforced in one transaction.
+
+## T-254 round 1
+- `orgs/accept.controller.ts` lock order users -> credentials -> reset/email-code rows vs reset (reset row -> credentials -> users) and verify-email (code -> users): a simultaneous takeover and reset by the mailbox owner can end in 40P01 -> 409 try again (benign; note in the header comment).
+- No mail to the mailbox after a takeover (reset sends password_changed); a forwarded invite letter silently replaces an unconfirmed sign-up (recoverable by reset). Product call.
+- T-213 r1: the refusal from DELETE /domains and restore carries field body.interval_s and names no blocking check (additive follow-up: blocking check id in details); no integration test for limit_reached on PUT envs or for copy not re-judging an already-unconfirmed host; the shared createSslChecks refactor (MAX_CHECKS_PER_SERVICE out of checks.controller.ts) not done.
+
+## T-277 round 2
+- Scheduler-on worker integration tests (`integration/worker.integration.ts`, `notifier-wiring.integration.ts`, ...) would start the real re-verification sweep if they ran past its 60 s first tick: real DNS/HTTP looks at leftover verified rows and releases of page claims other tests set without domain rows. Pass `domainProofProbe` (always unreachable) and a long `domainReverifyTickMs` from the integration env helper.
+- `worker domains/decide.ts` COVERAGE copies the API's DOMAIN_RULES.coverage placeholder; since the sweep releases uncovered page claims, a drift would flip claims every pass (cross-reference comment in api `domains/name.ts`).
+- `apps/worker/README.md` says looks time out after 5 s; a file look can take about 2 x 5 s (HTTP plus the host-gone DNS look).
+
+## T-352 round 1
+- A certificate with more than 50 names, or with dropped names, stores a shorter list; "и ещё N" (`features/checks/CertInfo.tsx:59`) counts only stored names, and an all-dropped list is `[]` (reads as "no names").
+- Stale comments after T-352: `apps/api/src/modules/checks/cert.ts:6-7` and `packages/contracts/src/checks/index.ts:153-154` say the worker does not store SAN; `apps/web/src/features/checks/cert.ts:14-15`, `allSource.ts:16` likewise.
+- `MAX_SAN_NAME = 256` repeated in worker, agent and api cert.ts (could come from contracts like MAX_CERT_SAN).
+- `features/services/SslTab.tsx:64` with no environment selected every row says "нет данных о сертификате" (fails closed, wording only); one request per SSL row in parallel (G1 caps at 6).
+
+## T-269 round 1
+- `contracts/status-pages/index.ts:83-84` preview incident/update ids are described as opaque PublicId but typed Uuid.
+- A malformed slug on GET /public/v1/{page}/feed.rss now answers 400 validation_failed (ContractPipe) instead of the edge's 404, like the other public reads.
+- The edge test pinning RSS to an in-flight cap (429 above it) was removed; no test pins an anonymous public route to the foundation InFlightGate.
+- Stale comments: `apps/status/src/lib/subscribe.ts:12` and `api.ts` (LinkTokenBody/RSS as TODO-contracts), `apps/web/src/features/status/source.ts` (local domain_challenge and preview types) can switch to the contract schemas.
+
+## T-346 round 1
+- `packages/database/migrations/0003-94-outbox-pending-narrow.cjs:11` says "this down first" for rollback, but 0003-95 sorts after it: a one-step db:rollback undoes 0003-95; name the migration (--name) or undo 0003-95 first. (Editing the comment changes the recorded hash.)
+- `migrations.integration.ts:534-541` reads the worker source at collection time through the package's node_modules junction; a missing junction fails the whole file, not one block (call it lazily).
+- Plan tests run with enable_seqscan off on an empty table: they prove the index can be used, not that it is chosen at production row counts.
+- `apps/worker/src/notifier/realtime/README.md:76-80,146` and `0003-92-outbox-realtime.cjs:14` still describe the narrowing as a follow-up.

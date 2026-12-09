@@ -4,6 +4,9 @@
 // look in the short transaction that writes it (step 3 of app/probe-steps.ts).
 import { Controller, Inject } from '@nestjs/common';
 import { ApiError, callerOf, Ctx, detached, FoundationError, PROBE_SLOTS, type ProbeCaps, type ProbeEnd, type ProbeSlots, type RequestContext, Route, type SettleStep } from '../../app/index.ts';
+import { COUNT_SCAN_LIMIT } from '../checks/unverified.ts';
+import { enforceReach } from '../services/reach.ts';
+import { companyEnvIds } from '../services/store.ts';
 import { newChallenge, TXT_PREFIX } from './challenge.ts';
 import { domainsCreate, domainsDelete, domainsList, domainsVerify, MAX_DOMAINS } from './descriptors.ts';
 import { PROBE_GATE, type ProbeGate } from './gate.ts';
@@ -12,6 +15,7 @@ import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from './policy
 import { loadDomain, loadDomains, serialiseCompany, shareCompany, type StoredDomain, type Tenant } from './store.ts';
 import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from './verifier.ts';
 import { domainAudit, domainView } from './view.ts';
+import { loadVerifiedDomains } from './limits.ts';
 
 const notFound = (): ApiError => new ApiError('not_found', 'no such domain');
 
@@ -62,6 +66,7 @@ export class DomainsController {
     @Inject(PROBE_GATE) private readonly gate: ProbeGate,
     @Inject(PROBE_SLOTS) private readonly slots: ProbeSlots,
     @Inject(VERIFY_CAPS_OF) private readonly caps: ProbeCaps,
+    @Inject(COUNT_SCAN_LIMIT) private readonly scanLimit: number,
   ) {}
 
   @Route(domainsList)
@@ -128,14 +133,24 @@ export class DomainsController {
     });
   }
 
+  /**
+   * Forgets a domain. A confirmed one covered hosts that its checks may reach: after the row is gone the cloud checks that now reach a
+   * host no confirmed domain covers are judged by the limits of unconfirmed domains as a saved check is (services/reach.ts, Q-06); a
+   * refusal (`domain_not_verified`, `limit_reached`, the errors of the checks module) keeps the domain. The company row is taken
+   * NO KEY UPDATE first, as a save of a check takes it, so that no save can pass the count meanwhile; then the domain row.
+   */
   @Route(domainsDelete)
   async remove(@Ctx() ctx: RequestContext<typeof domainsDelete>): Promise<undefined> {
     const tenant = tenantOf(ctx);
-    await shareCompany(tenant);
+    await serialiseCompany(tenant);
     const stored = await loadDomain(tenant, ctx.params.id, 'delete');
     if (stored === null) throw notFound();
     const { models, transaction } = tenant;
+    const verifiedBefore = stored.verifiedAt === null ? null : await loadVerifiedDomains(tenant);
     await models.DomainVerification.destroy({ where: { id: stored.id }, transaction });
+    if (verifiedBefore !== null) {
+      await enforceReach(tenant, { candidates: 'company', hostsBefore: null, verifiedBefore, companyEnvIds: await companyEnvIds(tenant), scan: this.scanLimit });
+    }
     await ctx.audit.record({ objectType: 'domain', objectId: stored.id, before: domainAudit(stored) });
     return undefined;
   }

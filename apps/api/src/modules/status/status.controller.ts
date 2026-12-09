@@ -4,7 +4,15 @@
 // (the outcome of a domain look-up in the short transaction that writes it).
 import { Controller, Inject } from '@nestjs/common';
 import { DbError } from '@dozor/database/client';
-import { StatusPageServerOptions, statusPagesVerifyDomain } from '@dozor/contracts/status-pages';
+import {
+  StatusPageServerOptions,
+  type StatusPageView,
+  statusPagesCreate,
+  statusPagesList,
+  statusPagesPreview,
+  statusPagesUpdate,
+  statusPagesVerifyDomain,
+} from '@dozor/contracts/status-pages';
 import type { z } from 'zod';
 import {
   ApiError,
@@ -33,9 +41,9 @@ import { domainAudit } from '../domains/view.ts';
 import { companyEnvIds } from '../services/store.ts';
 import { PUBLIC_FEED, type PublicFeed } from '../public/feed.ts';
 import { evictSnapshots } from '../public/pages.ts';
-import { type StatusPageAnswer, statusPagesCreateAnswer, statusPagesListAnswer, statusPagesPreview, statusPagesUpdateAnswer } from './descriptors.ts';
 import { challengeOf, coveredByConfirmed, domainsByName, ensureDomainRow, readCustomDomain } from './domain.ts';
 import {
+  assertComponentIds,
   assertServicesExist,
   type ComponentWrite,
   insertPage,
@@ -56,7 +64,7 @@ import {
 /** The action of the audit entry of step 3 of a look (step 1 records the endpoint id: the stamp). */
 const OUTCOME_ACTION = 'statusPages.verifyDomain.outcome';
 
-type PageAnswer = z.input<typeof StatusPageAnswer>;
+type PageAnswer = z.input<typeof StatusPageView>;
 
 export function pageView(page: StoredPage, domains: ReadonlyMap<string, StoredDomain>): PageAnswer {
   const row = page.customDomain === null ? undefined : domains.get(page.customDomain);
@@ -110,8 +118,12 @@ export function readOptions(options: unknown): Record<string, unknown> {
   return { ...(options as Record<string, unknown>) };
 }
 
-const componentsOf = (input: readonly { name: string; service_ids: readonly string[] }[]): ComponentWrite[] =>
-  input.map((component) => ({ name: component.name, serviceIds: [...new Set(component.service_ids)] }));
+const componentsOf = (input: readonly { id?: string | undefined; name: string; service_ids: readonly string[] }[]): ComponentWrite[] =>
+  input.map((component) => ({
+    ...(component.id === undefined ? {} : { id: component.id.toLowerCase() }),
+    name: component.name,
+    serviceIds: [...new Set(component.service_ids)],
+  }));
 
 @Controller()
 export class StatusPagesController {
@@ -123,8 +135,8 @@ export class StatusPagesController {
     @Inject(VERIFY_CAPS_OF) private readonly caps: ProbeCaps,
   ) {}
 
-  @Route(statusPagesListAnswer)
-  async list(@Ctx() ctx: RequestContext<typeof statusPagesListAnswer>): Promise<unknown> {
+  @Route(statusPagesList)
+  async list(@Ctx() ctx: RequestContext<typeof statusPagesList>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     await askViewScope(ctx, tenant);
     const limit = ctx.query.limit;
@@ -133,12 +145,14 @@ export class StatusPagesController {
     return toPage(rows, limit, (row) => ({ at: row.createdAt, id: row.id }), (row) => pageView(row, domains));
   }
 
-  @Route(statusPagesCreateAnswer)
-  async create(@Ctx() ctx: RequestContext<typeof statusPagesCreateAnswer>): Promise<unknown> {
+  @Route(statusPagesCreate)
+  async create(@Ctx() ctx: RequestContext<typeof statusPagesCreate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const customDomain = readCustomDomain(ctx.body.custom_domain ?? null);
     const options = readOptions(ctx.body.options ?? {});
     const components = componentsOf(ctx.body.components);
+    // A new page has no components: an entry that names an id is refused (400) before anything is written.
+    assertComponentIds([], components);
     await shareCompany(tenant);
     await assertServicesExist(tenant, components);
     const domain = customDomain === null ? null : await this.claimDomain(ctx, tenant, customDomain);
@@ -150,8 +164,8 @@ export class StatusPagesController {
     return pageView(created, await domainsByName(tenant));
   }
 
-  @Route(statusPagesUpdateAnswer)
-  async update(@Ctx() ctx: RequestContext<typeof statusPagesUpdateAnswer>): Promise<unknown> {
+  @Route(statusPagesUpdate)
+  async update(@Ctx() ctx: RequestContext<typeof statusPagesUpdate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const body = ctx.body;
     const customDomain = body.custom_domain === undefined ? undefined : readCustomDomain(body.custom_domain);
@@ -160,7 +174,10 @@ export class StatusPagesController {
     await shareCompany(tenant);
     const before = await loadPage(tenant, ctx.params.id, 'change');
     if (before === null) throw pageNotFound();
-    if (components !== undefined) await assertServicesExist(tenant, components);
+    if (components !== undefined) {
+      assertComponentIds(before.components, components);
+      await assertServicesExist(tenant, components);
+    }
     const patch: { -readonly [K in keyof PageWrite]?: PageWrite[K] } = {};
     if (body.name !== undefined) patch.name = body.name;
     if (body.slug !== undefined) patch.slug = body.slug;

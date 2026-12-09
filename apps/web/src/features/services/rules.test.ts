@@ -150,7 +150,7 @@ describe('the HTTP source and its parsers', () => {
     expect(() => parseServiceRows([])).toThrow(TypeError);
   });
 
-  it('checks: http and ssl are read from the config; extensions that are not whole are ignored', () => {
+  it('checks: http and ssl are read from the config, run_from as served; extensions that are not whole are ignored, a row-level cert is not read', () => {
     const base = { service_id: uid(1), severity: 'critical', created_at: '2026-11-01T10:00:00.000Z', updated_at: '2026-11-01T10:00:00.000Z', interval_s: 30, timeout_ms: 5000, run_from: ['fra'], env_ids: null, flap_n: 2, flap_m: 3, min_locations: 2 };
     const rows = parseCheckRows([
       { ...base, id: uid(10), kind: 'http', config: { method: 'GET', path: '/h', expect: { status: [200, 204], json_path: '$.ok', equals: true } }, stats: { p95_ms: 12.4, recent: ['up', 'down'] } },
@@ -159,7 +159,10 @@ describe('the HTTP source and its parsers', () => {
     expect(rows[0]?.http).toEqual({ method: 'GET', path: '/h', status: '200, 204', jsonPath: '$.ok', equals: 'true', maxMs: null });
     expect(rows[0]?.stats).toEqual({ p95Ms: 12.4, recent: ['up', 'down'] });
     expect(rows[1]?.ssl).toEqual({ host: 'a.example', port: 443, warnDays: 14, critDays: 3 });
-    expect(rows[1]?.cert).toBeNull();
+    // K4 reads the certificate from the results (T-352): a `cert` on the row is nothing this client reads
+    expect(rows[1]).not.toHaveProperty('cert');
+    expect(rows[0]?.runFrom).toEqual(['fra']);
+    expect(rows[1]?.runFrom).toEqual(['fra']);
     expect(rows[1]?.stats).toBeNull();
     expect(() => parseCheckRows([{ id: 'x' }])).toThrow(TypeError);
   });

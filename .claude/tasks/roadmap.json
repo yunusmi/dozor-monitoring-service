@@ -7782,7 +7782,7 @@
         "apps/api/src/modules/services/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a services change that moves checks onto unconfirmed hosts is refused (or the checks are paused, per Q-06) with the same errors as checks",
         "deleting a confirmed domain re-judges",
@@ -7790,7 +7790,9 @@
         "integration tests",
         "SSL checks created by services (T-200 ssl-auto.ts) are judged by the same unverified-domain limits and company lock; preferably the checks module exports one createSslChecks(...) used by both and MAX_CHECKS_PER_SERVICE moves out of checks.controller.ts (T-200 review m5)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus; I1 recorded as owner question + T-353); api lint/typecheck/unit green (agent 1082); orchestrator: api integration services/domains/checks 106/106 on fresh dozor_t213x,y; check-diff OK 12 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -8764,7 +8766,7 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "O3 shows the http status and time",
         "discovery card fed by the API when an endpoint exists (backend task first)",
@@ -8774,8 +8776,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:53:18.763Z"
     },
     {
       "id": "T-245",
@@ -9007,14 +9009,18 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-218"
+        "T-218",
+        "T-346"
       ],
       "owns": [
-        "packages/database/migrations/0003-6*",
+        "packages/database/migrations/0003-96-*",
         "packages/database/src/models/**",
-        "apps/api/src/modules/agents/**"
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "apps/api/src/modules/agents/**",
+        "packages/contracts/src/agents/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration with catalog and RLS",
         "bounded (1000 per agent)",
@@ -9025,8 +9031,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:31:59.034Z"
     },
     {
       "id": "T-253",
@@ -9075,13 +9081,15 @@
         "apps/api/src/modules/orgs/accept.integration.ts",
         "apps/api/src/modules/orgs/orgs.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "consistent with T-030 verify-email precedence",
         "test",
         "no enumeration"
       ],
-      "evidence": [],
+      "evidence": [
+        "security review round 1 APPROVED (opus) + confirm of eb16eb9b APPROVED; api lint/typecheck/unit green (agent 1086); orchestrator: orgs + auth integration 77/77 on fresh dozor_t254x,y; check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -9569,18 +9577,20 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/public/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "all additive",
         "reviewed endpoint-table rows",
         "contracts and api tests green"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus); orchestrator after merging main: status+public integration 26/26 on fresh dozor_t269x,y; contracts 325, api unit 1099, openapi 55; agent: status and web typecheck clean; check-diff OK 19 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T22:53:19.079Z"
     },
     {
       "id": "T-270",
@@ -9815,16 +9825,18 @@
         "apps/worker/README.md",
         "apps/worker/src/worker.stop.test.ts"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "CONFIGURED",
       "acceptance": [
         "a verified domain whose proof disappeared for a grace period is released",
         "the new owner can verify",
         "integration test"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 APPROVED (opus); worker lint/typecheck clean, unit 1116/1116 (orchestrator); integration on fresh t277x/y: domains + janitor + worker.integration pass; notifier-wiring end-to-end fails identically on main and older commits (fresh-vhost startup race, diagnosed, T-354), not caused by T-277; check-diff OK 14 files"
+      ],
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 file rows of a lost host never released (every non-response is unreachable); I2 page claims with no confirmed row (API revoke/delete) never released",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-09T22:16:07.130Z"
     },
@@ -12053,14 +12065,16 @@
         "packages/database/src/client/integration/migrations.integration.ts",
         "packages/database/src/models/ops/storage-p23.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a migration rebuilds outbox_pending_idx WHERE status = 'pending' AND kind <> 'realtime' concurrently-safe in a quiet window",
         "the notify POLL_SQL plan uses it",
         "down restores the old index",
         "catalog and migration tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus); database lint/typecheck/unit 545; full DB integration on dozor_t346x,y: 11/12 files incl. migrations (0003-94 block 6/6, round trips) and storage-p23; extension.integration 10/10 with DOZOR_IT_NESTED_TIMEOUT_MS=7200000; gate GREEN in WT; check-diff OK 4 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -12140,10 +12154,11 @@
       "model": "sonnet",
       "deps": [
         "T-342",
-        "T-177"
+        "T-177",
+        "T-252"
       ],
       "owns": [
-        "packages/database/migrations/0003-96-*",
+        "packages/database/migrations/0003-97-*",
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/models/ops/recorded.ts",
         "packages/database/src/client/integration/migrations.integration.ts"
@@ -12248,19 +12263,49 @@
         "apps/agent/src/results/map.test.ts",
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "alt_names stored bounded (MAX_CERT_SAN) by worker and agent",
         "the API serves san with no API change",
         "services SSL tab reads result points",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus) + confirm of 7a78dcd7 APPROVED; agent: worker/agent/web lint+typecheck clean, full web 2169/2169; orchestrator after merging main: worker checks 65/65, agent 115/115, web services+checks 308/308; check-diff OK 14 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-09T22:35:03.175Z"
+    },
+    {
+      "id": "T-353",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Checks on a domain whose confirmation was revoked (found during the T-213 review): a proof-gone look (and the T-277 sweep) revokes a confirmed domain but its fast cloud checks keep running, and the revoked domain is then deleted without judgement; waits for the owner's answer under Q-06 (pause, keep running, or keep the confirmation)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-213",
+        "T-277"
+      ],
+      "owns": [
+        "apps/api/src/modules/domains/**",
+        "apps/worker/src/domains/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "owner decision recorded under Q-06",
+        "the chosen behaviour implemented for both the API look and the worker sweep",
+        "integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

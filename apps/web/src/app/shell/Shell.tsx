@@ -18,7 +18,7 @@ import { useServices, useSessionState } from '../services';
 import { DesktopAlerts } from './DesktopAlerts';
 import { shellMessages } from './shell-messages';
 import { ShellSlotContext, useLayout, type Layout } from './layout';
-import { NavItem, useLinkClick, useNavModel } from './nav';
+import { NavItem, ProfileLink, useLinkClick, useNavModel } from './nav';
 import { OnCall, PreferenceButtons } from './OnCall';
 import { Palette } from './Palette';
 import { ProfileMenu, Switcher } from './ScopeMenu';
@@ -101,6 +101,7 @@ function WideSidebar() {
       <NavGroup layout="wide" />
       <div className="app-side-bottom">
         {!model.settingsMode && <OnCall />}
+        {!model.settingsMode && <ProfileLink />}
         <PreferenceButtons />
       </div>
     </Sidebar>
@@ -280,6 +281,7 @@ export function Shell() {
               </nav>
               <div className="app-side-bottom">
                 <OnCall />
+                <ProfileLink touch onNavigate={() => { setDrawer(false); }} />
                 <PreferenceButtons />
               </div>
             </Drawer>

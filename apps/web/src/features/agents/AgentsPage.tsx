@@ -327,8 +327,10 @@ export function AgentsView({ source }: { source: AgentsSource }) {
         <>
           <QueryState query={agents} texts={listQueryTexts(t)}>
             {list.length === 0 ? (
+              // X7: what the list is for and the one next step (only for who may take it; the others read viewerNote below)
               <EmptyState
                 icon={<Cpu size={30} />}
+                titleLevel={2}
                 title={t('emptyTitle')}
                 description={t('emptyText')}
                 {...(canManage ? { action: <Button variant="secondary" onClick={() => { setCreating(true); }}>{t('newAgent')}</Button> } : {})}

@@ -7,10 +7,13 @@ import { Cube } from '@phosphor-icons/react/dist/ssr/Cube';
 import { Moon } from '@phosphor-icons/react/dist/ssr/Moon';
 import { Sun } from '@phosphor-icons/react/dist/ssr/Sun';
 import { Translate } from '@phosphor-icons/react/dist/ssr/Translate';
+import { UserCircle } from '@phosphor-icons/react/dist/ssr/UserCircle';
+import { useNavigate } from '@tanstack/react-router';
 import { useI18n } from '../i18n/context';
 import { appMessages } from '../i18n/app-messages';
 import { useServices, useSession } from '../services';
 import { useTheme } from '../theme/ThemeProvider';
+import { useProfileTarget } from './nav';
 
 /** Items to switch the environment of the current company and then the company itself; the current one carries a check mark. */
 function useScopeItems(): MenuItem[] {
@@ -84,18 +87,25 @@ export function usePreferenceItems(): MenuItem[] {
   ];
 }
 
-/** Avatar menu of the compact layouts: switch scope, theme and language. */
+/** Avatar menu of the compact layouts: the profile (X1), switch scope, theme and language. */
 export function ProfileMenu() {
   const t = appMessages.useT();
   const state = useSession();
   const scope = useScopeItems();
   const prefs = usePreferenceItems();
+  const navigate = useNavigate();
+  const target = useProfileTarget();
   const name = state.snapshot.user.name ?? state.snapshot.user.email;
+  const profile: MenuItem[] = target === null ? [] : [{
+    id: 'profile',
+    label: <span className="app-menu-label"><span className="app-mark-spacer" aria-hidden="true" /><UserCircle size={15} aria-hidden="true" />{t('profile')}</span>,
+    onSelect: () => { void navigate({ to: target }); },
+  }];
   return (
     <Menu
       label={`${t('profile')}: ${name}`}
       align="end"
-      items={[...scope, ...prefs]}
+      items={[...profile, ...scope, ...prefs]}
       triggerClassName="app-avatar-button"
       trigger={<Avatar name={name} size="sm" decorative />}
     />

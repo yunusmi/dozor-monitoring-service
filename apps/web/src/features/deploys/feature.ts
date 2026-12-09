@@ -1,8 +1,8 @@
 import { defineFeature } from '../../app/public';
 import { messages } from './messages';
 
-// K5 (deploys) and K3 (metrics) are sections of a service, not entries of the sidebar: the routes sit under /services/$serviceId and the
-// tabs of the service screen (features/services, not owned by T-081) are to link here. The pages link to each other and back.
+// K5 (deploys) and K3 (metrics) are sections of a service, not entries of the sidebar: the routes sit under /services/$serviceId. Since
+// T-343 the deploys are also a tab of the service screen S3 (`DeploysList`); this page stays for the section links of K3 and old links.
 export default defineFeature({
   id: 'deploys',
   i18n: [messages],

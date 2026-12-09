@@ -1,7 +1,7 @@
 import { isHostName, isIpLiteral, parseBaseUrl } from '@dozor/core/config';
 import { hasRole } from '../../app/public';
 import { baseUrlIsValid } from './contract';
-import type { ServiceRow, ServiceSummary } from './source';
+import type { HistoryDay, HistoryItem, HistoryPage, ServiceRow, ServiceSummary } from './source';
 
 // ---- groups (S2) ----
 
@@ -183,34 +183,67 @@ export function splitDuration(seconds: number): { hours: number; minutes: number
   return { hours: Math.floor(total / 60), minutes: total % 60 };
 }
 
-export interface HeatCell {
-  /** null: padding (before the first day, to align the weeks). */
-  readonly date: string | null;
-  readonly state: 'up' | 'degraded' | 'down' | 'none';
+/** Whole seconds between two instants (ISO); null when either is not a time or the end is before the start. */
+export function secondsBetween(from: string, to: string): number | null {
+  const a = Date.parse(from);
+  const b = Date.parse(to);
+  return Number.isNaN(a) || Number.isNaN(b) || b < a ? null : Math.floor((b - a) / 1000);
 }
 
-const DAY_MS = 86_400_000;
-const HEAT_DAYS = 90;
+/** Percent cut (never rounded up) to 2 decimals: 99.996 is 99.99, a missed minute never reads as 100. */
+export const cutPct = (value: number): number => (value >= 100 ? 100 : Math.floor(value * 100) / 100);
+
+/** What the history tab keeps of the pages it read: the window (same on every page) and the items, newest first. */
+export interface HistoryBatch {
+  readonly uptime: number | null;
+  readonly days: readonly HistoryDay[];
+  readonly items: readonly HistoryItem[];
+  /** The cursor to go on from; null: the window is read to its end. */
+  readonly next: string | null;
+}
+
+/** One request per call of `collectHistory`: a page of the server for a cursor (null: the first one). */
+export type HistoryLoader = (cursor: string | null, signal: AbortSignal) => Promise<HistoryPage>;
 
 /**
- * The cells of the heat map: weeks are columns, rows are Monday to Sunday (UTC, like `uptime_daily`, Q-62). A date the server did not send
- * between the first and the last day is a "none" cell; before the first day the column is padded so every row is one weekday.
+ * Items the tab shows per "show more", and the most requests one batch may make. The server may answer a page shorter than asked (even
+ * empty) while `next_cursor` is set (check changes the caller may not see are filtered after the read), so a batch follows the cursor
+ * until it has `want` items, the window ends, or `maxRequests` is reached; then the rest waits for the next press.
  */
-export function heatCells(days: readonly { readonly date: string; readonly state: HeatCell['state'] }[]): HeatCell[] {
-  const stamps = days.map((d) => Date.parse(`${d.date}T00:00:00Z`)).filter((t) => Number.isFinite(t));
-  if (stamps.length === 0) return [];
-  const byDate = new Map(days.map((d) => [d.date, d.state]));
-  const end = Math.max(...stamps);
-  // only the 90 calendar days up to the last date: a stray old date never stretches the span
-  const start = Math.max(Math.min(...stamps), end - (HEAT_DAYS - 1) * DAY_MS);
-  const cells: HeatCell[] = [];
-  const lead = (new Date(start).getUTCDay() + 6) % 7;
-  for (let i = 0; i < lead; i += 1) cells.push({ date: null, state: 'none' });
-  for (let t = start; t <= end; t += DAY_MS) {
-    const date = new Date(t).toISOString().slice(0, 10);
-    cells.push({ date, state: byDate.get(date) ?? 'none' });
+export const HISTORY_BATCH = { want: 20, maxRequests: 5 } as const;
+
+/** Reads one batch of the history from `cursor`. A cursor the server repeats is an error: following it would loop. */
+export async function collectHistory(load: HistoryLoader, cursor: string | null, signal: AbortSignal, limits: { readonly want: number; readonly maxRequests: number } = HISTORY_BATCH): Promise<HistoryBatch> {
+  const items: HistoryItem[] = [];
+  const seen = new Set<string>(cursor === null ? [] : [cursor]);
+  let first: HistoryPage | null = null;
+  let next = cursor;
+  for (let request = 0; request < Math.max(1, limits.maxRequests); request += 1) {
+    const page = await load(next, signal);
+    first ??= page;
+    items.push(...page.items);
+    next = page.next;
+    if (next === null || items.length >= limits.want) break;
+    if (seen.has(next)) throw new TypeError('history: the cursor repeats');
+    seen.add(next);
   }
-  return cells;
+  if (first === null) throw new TypeError('history: nothing was read');
+  return { uptime: first.uptime, days: first.days, items, next };
+}
+
+/** The items of every batch in order, each once (a page read again after a refresh may repeat an item at its edge). */
+export function mergeHistory(batches: readonly HistoryBatch[]): HistoryItem[] {
+  const seen = new Set<string>();
+  const out: HistoryItem[] = [];
+  for (const b of batches) {
+    for (const item of b.items) {
+      const key = `${item.kind}:${item.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+  }
+  return out;
 }
 
 /**

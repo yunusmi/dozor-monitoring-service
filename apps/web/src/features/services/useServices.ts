@@ -1,7 +1,8 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 import { ApiError, isAbort, isApiError, queryKey, useSession } from '../../app/public';
-import type { CheckRow, HistoryRecord, ServiceRow, ServicesSource } from './source';
+import { collectHistory, type HistoryBatch } from './logic';
+import type { CheckRow, ServiceRow, ServicesSource } from './source';
 
 /** A refusal (4xx) is final; only a flaky network or a 5xx is worth one more try. An abort is not a failure. */
 export const retryOnce = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
@@ -57,11 +58,16 @@ export function useCheckList(source: ServicesSource, id: string, envId: string |
   });
 }
 
+const FIRST_PAGE: string | null = null;
+
+/** K6: the history in batches (see `collectHistory`); "show more" is `fetchNextPage`, the window and the day cells come with the first batch. */
 export function useHistory(source: ServicesSource, id: string, envId: string | null, enabled: boolean) {
   const scope = useServicesScope(envId);
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: queryKey(scope, 'services', 'history', id),
-    queryFn: ({ signal }): Promise<HistoryRecord> => source.history(id, envId, signal),
+    queryFn: ({ signal, pageParam }): Promise<HistoryBatch> => collectHistory((cursor, s) => source.history(id, envId, cursor, s), pageParam, signal),
+    initialPageParam: FIRST_PAGE,
+    getNextPageParam: (last: HistoryBatch): string | undefined => last.next ?? undefined,
     enabled,
     retry: retryOnce,
   });

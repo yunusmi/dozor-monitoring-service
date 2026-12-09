@@ -9573,7 +9573,7 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/public/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "all additive",
         "reviewed endpoint-table rows",

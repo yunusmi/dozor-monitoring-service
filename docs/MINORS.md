@@ -198,3 +198,9 @@ Each item: task it came from, where, what. Strike through when done.
 - Scheduler-on worker integration tests (`integration/worker.integration.ts`, `notifier-wiring.integration.ts`, ...) would start the real re-verification sweep if they ran past its 60 s first tick: real DNS/HTTP looks at leftover verified rows and releases of page claims other tests set without domain rows. Pass `domainProofProbe` (always unreachable) and a long `domainReverifyTickMs` from the integration env helper.
 - `worker domains/decide.ts` COVERAGE copies the API's DOMAIN_RULES.coverage placeholder; since the sweep releases uncovered page claims, a drift would flip claims every pass (cross-reference comment in api `domains/name.ts`).
 - `apps/worker/README.md` says looks time out after 5 s; a file look can take about 2 x 5 s (HTTP plus the host-gone DNS look).
+
+## T-352 round 1
+- A certificate with more than 50 names, or with dropped names, stores a shorter list; "и ещё N" (`features/checks/CertInfo.tsx:59`) counts only stored names, and an all-dropped list is `[]` (reads as "no names").
+- Stale comments after T-352: `apps/api/src/modules/checks/cert.ts:6-7` and `packages/contracts/src/checks/index.ts:153-154` say the worker does not store SAN; `apps/web/src/features/checks/cert.ts:14-15`, `allSource.ts:16` likewise.
+- `MAX_SAN_NAME = 256` repeated in worker, agent and api cert.ts (could come from contracts like MAX_CERT_SAN).
+- `features/services/SslTab.tsx:64` with no environment selected every row says "нет данных о сертификате" (fails closed, wording only); one request per SSL row in parallel (G1 caps at 6).

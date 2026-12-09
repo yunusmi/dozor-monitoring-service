@@ -25,8 +25,8 @@ const AGENT = '01890000-0000-7000-8000-0000000000ab';
 
 describe('realtime relay at the broker', () => {
   it('a committed event reaches an API-style queue as {kind:event, event} with routing key event.<org_id>; a rolled back one does not', async () => {
-    // earlier pending realtime rows of the slot would be published first: expire them
-    await system.system(async ({ query }) => query("UPDATE outbox SET status = 'expired' WHERE status = 'pending' AND kind = 'realtime'"));
+    // earlier pending realtime rows of the slot would be published first: remove them (dozor_system may delete realtime rows)
+    await system.system(async ({ query }) => query("DELETE FROM outbox WHERE status = 'pending' AND kind = 'realtime'"));
     const c = await createCompany(app, 0);
     const at = new Date(Date.UTC(2026, 11, 9, 12, 0, 0)).toISOString();
     const committed = { type: 'agent.status', org_id: c.orgId, env_id: null, at, data: { agent_id: AGENT, status: 'offline' } } as const;
@@ -64,10 +64,10 @@ describe('realtime relay at the broker', () => {
         expect(message?.fields.routingKey).toBe(`event.${c.orgId}`);
         expect(message?.fields.exchange).toBe(REALTIME_EXCHANGE);
         expect(JSON.parse(String(message?.content))).toEqual({ kind: 'event', event: committed });
-        // the row is sent: a second tick publishes nothing more
+        // the published row is deleted (it never piles up): a second tick publishes nothing more
         expect((await relay.tick()).published).toBe(0);
         const rows = await app.tenant(c.orgId, async ({ query }) => query("SELECT status FROM outbox WHERE org_id = $1 AND kind = 'realtime'", [c.orgId]));
-        expect(rows.map((row) => row['status'])).toEqual(['sent']);
+        expect(rows).toEqual([]);
       });
     } finally {
       await b.close();

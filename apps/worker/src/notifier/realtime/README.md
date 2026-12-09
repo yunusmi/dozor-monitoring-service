@@ -64,28 +64,30 @@ incident's environment, `data: {incident_id, number, status, severity}` as store
 Runs beside the notify relay in every worker instance that runs the relay (`OutboxRelay` creates and starts it; `realtime: false`
 turns it off). Its own timer (500 ms), its own claim and its own transactions:
 
-- The notify poll (core/rows.ts `POLL_SQL`) skips `kind = 'realtime'`; the realtime claim takes only that kind. A burst of check
-  results never fills or delays the batch of pages, and pages never delay the panel.
-- One round = one dozor_system transaction: up to 500 pending realtime rows locked `FOR NO KEY UPDATE SKIP LOCKED` (several relays
-  share the work) and set in the same statement to `expired` (older than 60 s by the database clock) or `sent`; each sent payload is
-  read again with the rules above (refused: written `failed`, counted, never published); the batch is published to `dozor.realtime`,
-  routing key `event.<org_id>`, body `{"kind":"event","event":...}`, not persistent, `expiration` 60 s, with publisher confirms,
-  **before** the commit. A failed publish rolls back the round: the rows stay pending (at least once; a copy is possible when the
-  commit fails after the confirms, events are invalidation hints).
+- The notify poll (core/rows.ts `POLL_SQL`) says `kind <> 'realtime'` literally, so it uses `outbox_pending_idx` (T-310: partial,
+  `WHERE status = 'pending' AND kind <> 'realtime'`); the realtime claim uses `outbox_realtime_pending_idx (created_at, id)`. A burst
+  of check results never fills or delays the batch of pages, and pages never delay the panel.
+- One round = one dozor_system transaction: up to 500 pending realtime rows, oldest first, locked `FOR UPDATE SKIP LOCKED` (several
+  relays share the work) and **deleted** in the same statement (T-310 grants dozor_system DELETE on the outbox; the trigger
+  `outbox_delete_realtime_only` refuses any other kind). A row older than 60 s by the database clock comes back marked expired and is
+  not sent; every other payload is read again with the rules above (refused: counted, not published). The batch is published to
+  `dozor.realtime`, routing key `event.<org_id>`, body `{"kind":"event","event":...}`, not persistent, `expiration` 60 s, with
+  publisher confirms, **before** the commit. A failed publish rolls back the round: the rows are pending again (at least once; a copy
+  is possible when the commit fails after the confirms, events are invalidation hints).
 - A full round is followed at once by the next one, at most 10 per tick: 5 000 rows per tick (10 000 per second) per instance.
-- While the broker is down nothing is sent; rows older than 60 s are still written `expired`, so the backlog stays bounded.
+- While the broker is down nothing is sent; rows older than 60 s are still deleted (counted as expired), so the backlog stays bounded
+  (rate x 60 s, at most 30 000 rows at 500/s).
 - Logs: `realtime.publish_failed {reason}`, `realtime.expired {count}`, `realtime.invalid {count}`, `realtime.relay_failed`. Never a
   payload.
 
 ### Volume (10 000 checks at 60 s)
 
 One `check.result` row per stored result: 10 000 / 60 s = 167 rows/s per location of a check; with the usual 1 to 3 locations
-**167 to 500 rows/s**, about 0.3 KB each (≈ 150 KB/s of outbox, ≈ 13 to 43 million rows a day). `service.state` adds a row only on
-an incident change (a few per minute). Every row is inserted once (one more statement in the result's transaction) and updated once
-by the relay. At 500 rows/s the relay runs one round of ≈ 250 rows per 500 ms tick per instance, far below its 10 000/s.
-
-**Retention is required before production**: sent and expired realtime rows stay in the outbox (no retention exists yet, see
-0003-21-outbox-children DEPLOY NOTE). See the report of T-287 for the request.
+**167 to 500 rows/s**, about 0.3 KB each (≈ 150 KB/s written to the outbox). `service.state` adds a row only on an incident change
+(a few per minute). Every row is inserted once (one more statement in the result's transaction) and deleted once by the relay, so the
+table holds only what is pending: under a second of rows (a few hundred) in normal operation, at most 60 s of them while the broker is
+away. At 500 rows/s the relay runs one round of ≈ 250 rows per 500 ms tick per instance, far below its 10 000/s. The deletes leave dead
+tuples for autovacuum at the same rate as the inserts.
 
 ## Broker permissions
 

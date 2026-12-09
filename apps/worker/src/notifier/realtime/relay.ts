@@ -6,16 +6,16 @@
 // backlog of pages never delays the panel.
 //
 // One round, in one dozor_system transaction, by the clock of the database:
-//  1. up to `batch` pending realtime rows are locked FOR NO KEY UPDATE SKIP LOCKED (two relays never take the same row) and written in
-//     the same statement: `expired` when older than `maxAgeMs` (a stale hint is worth nothing: the panel refetches on every reconnect),
-//     else `sent`;
-//  2. each `sent` payload is read again (the column is data: realtime/event.ts, the rules of the API relay); one that fails is written
-//     `failed` and counted, never published;
+//  1. up to `batch` pending realtime rows are locked FOR UPDATE SKIP LOCKED (two relays never take the same row) and DELETED in the
+//     same statement (T-310: dozor_system may delete realtime rows only, trigger outbox_delete_realtime_only), so they never pile up;
+//     a row older than `maxAgeMs` comes back marked expired (a stale hint is worth nothing: the panel refetches on every reconnect);
+//  2. each fresh payload is read again (the column is data: realtime/event.ts, the rules of the API relay); one that fails is counted,
+//     never published (it is gone with the rest);
 //  3. the rest is published as one batch with publisher confirms, BEFORE the commit. A publish that fails throws, the transaction rolls
-//     back and the rows stay pending for the next round: at least once, and a copy is possible when the commit fails after the confirms
-//     (events are invalidation hints, the API README "Order and loss").
+//     back and the rows are pending again for the next round: at least once, and a copy is possible when the commit fails after the
+//     confirms (events are invalidation hints, the API README "Order and loss").
 // A full batch is followed at once by the next round, at most `roundsPerTick` rounds per tick. While the broker is down nothing is sent;
-// rows older than `maxAgeMs` are still written `expired`, so the pending set stays bounded (rate x maxAgeMs).
+// rows older than `maxAgeMs` are still deleted (counted as expired), so the pending set stays bounded (rate x maxAgeMs).
 import { type Broker, type OutgoingMessage, reason } from '../../amqp/broker.ts';
 import { REALTIME_EXCHANGE } from '../../amqp/topology.ts';
 import type { Logger } from '../../logger.ts';
@@ -28,31 +28,27 @@ export const REALTIME_TICK_MS = 500;
 export const REALTIME_BATCH = 500;
 /** Rounds one tick runs at most while every round is full: REALTIME_BATCH x this per tick and instance. */
 export const REALTIME_ROUNDS_PER_TICK = 10;
-/** A realtime row older than this is written `expired` instead of being sent (and the broker drops a message older than this). */
+/** A realtime row older than this is deleted unsent (and the broker drops a message older than this). */
 export const REALTIME_MAX_AGE_MS = 60_000;
 /** Time limit of one round's transaction; the publish inside it is bounded by the broker's confirm timeout (5 s). */
 export const REALTIME_SCOPE_TIMEOUT_MS = 15_000;
 
 /**
- * $1 batch, $2 max age in ms, $3 whether to send (false: only rows past the max age are taken, and written expired). The order is the
- * expression of the partial index outbox_pending_idx (realtime rows have neither next_retry_at nor due_at: it is their created_at).
+ * $1 batch, $2 max age in ms, $3 whether to send (false: only rows past the max age are taken). The predicate and the order are those of
+ * the partial index outbox_realtime_pending_idx (created_at, id) WHERE status = 'pending' AND kind = 'realtime' (T-310). The taken rows
+ * are deleted; `expired` says which were past the max age.
  */
 export const REALTIME_CLAIM_SQL = `WITH picked AS (
     SELECT org_id, id FROM outbox
      WHERE status = 'pending' AND kind = 'realtime'
        AND ($3::boolean OR created_at < now() - make_interval(secs => $2::double precision / 1000))
-     ORDER BY coalesce(next_retry_at, due_at, created_at), id
+     ORDER BY created_at, id
      LIMIT $1
-     FOR NO KEY UPDATE SKIP LOCKED)
-  UPDATE outbox AS o
-     SET status = CASE WHEN o.created_at < now() - make_interval(secs => $2::double precision / 1000) THEN 'expired' ELSE 'sent' END
-    FROM picked
+     FOR UPDATE SKIP LOCKED)
+  DELETE FROM outbox AS o
+   USING picked
    WHERE o.org_id = picked.org_id AND o.id = picked.id
-  RETURNING o.org_id, o.id, o.status, o.payload`;
-
-/** Rows whose payload the relay refuses: $1 org ids, $2 row ids (pairwise). */
-export const REALTIME_FAIL_SQL = `UPDATE outbox SET status = 'failed'
-  WHERE (org_id, id) IN (SELECT * FROM unnest($1::uuid[], $2::bigint[])) AND kind = 'realtime'`;
+  RETURNING o.org_id, o.id, o.payload, o.created_at < now() - make_interval(secs => $2::double precision / 1000) AS expired`;
 
 export interface RealtimeRelayOptions {
   readonly system: SystemRunner;
@@ -68,9 +64,9 @@ export interface RealtimeReport {
   readonly rounds: number;
   readonly published: number;
   readonly expired: number;
-  /** Payloads refused by the checks of the API relay, written `failed`. */
+  /** Payloads refused by the checks of the API relay: deleted, never published. */
   readonly invalid: number;
-  /** A publish failed: its rows were rolled back to pending. */
+  /** A publish failed: the round rolled back, its rows are pending again. */
   readonly publishFailed: boolean;
 }
 
@@ -143,7 +139,7 @@ export class RealtimeRelay {
       if (round.claimed < batch || this.#stopping) break;
     }
     if (report.expired > 0) this.#o.logger.warn('realtime.expired', { count: report.expired, maxAgeMs: this.#o.maxAgeMs ?? REALTIME_MAX_AGE_MS });
-    if (report.invalid > 0) this.#o.logger.error('realtime.invalid', new Error('realtime outbox rows refused by the relay'), { count: report.invalid });
+    if (report.invalid > 0) this.#o.logger.error('realtime.invalid', new Error('realtime outbox rows refused by the relay and deleted'), { count: report.invalid });
     return report;
   }
 
@@ -156,19 +152,20 @@ export class RealtimeRelay {
         const rows = await query(REALTIME_CLAIM_SQL, [batch, maxAgeMs, send]);
         // RETURNING has no order: oldest first, so that the events of one company leave in the order they were written.
         const ordered = rows
-          .map((row) => ({ orgId: String(row['org_id']), id: String(row['id']), status: String(row['status']), payload: row['payload'] }))
+          .map((row) => ({ orgId: String(row['org_id']), id: String(row['id']), expired: row['expired'], payload: row['payload'] }))
           .sort((a, b) => compareIds(a.id, b.id));
         const messages: OutgoingMessage[] = [];
-        const refused: { orgId: string; id: string }[] = [];
         let expired = 0;
+        let invalid = 0;
         for (const row of ordered) {
-          if (row.status === 'expired') {
+          if (row.expired === true) {
             expired += 1;
             continue;
           }
-          const read = readRealtimePayload(row.orgId, row.payload);
-          if (!read.ok || row.status !== 'sent' || !ROW_ID.test(row.id)) {
-            refused.push(row);
+          // Anything but a clear "fresh" is not published (fail closed); the row is deleted with the others.
+          const read = row.expired === false ? readRealtimePayload(row.orgId, row.payload) : null;
+          if (read === null || !read.ok) {
+            invalid += 1;
             continue;
           }
           messages.push({
@@ -179,8 +176,6 @@ export class RealtimeRelay {
             options: { persistent: false, contentType: 'application/json', expiration: String(maxAgeMs) },
           });
         }
-        const valid = refused.filter((row) => ROW_ID.test(row.id));
-        if (valid.length > 0) await query(REALTIME_FAIL_SQL, [valid.map((row) => row.orgId), valid.map((row) => row.id)]);
         if (messages.length > 0) {
           try {
             await this.#o.broker.publish(messages);
@@ -188,7 +183,7 @@ export class RealtimeRelay {
             throw new PublishFailed('the broker did not take the realtime batch', { cause: error });
           }
         }
-        return { claimed: rows.length, published: messages.length, expired, invalid: refused.length };
+        return { claimed: rows.length, published: messages.length, expired, invalid };
       },
       { timeoutMs: REALTIME_SCOPE_TIMEOUT_MS },
     );
@@ -208,7 +203,7 @@ export class RealtimeRelay {
   }
 }
 
-/** bigint ids as decimal strings, compared by value (a malformed one sorts last; it is refused anyway). */
+/** bigint ids as decimal strings, compared by value (a malformed one sorts last). */
 function compareIds(a: string, b: string): number {
   const okA = ROW_ID.test(a);
   const okB = ROW_ID.test(b);

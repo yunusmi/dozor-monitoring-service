@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OutgoingMessage } from '../../amqp/broker.ts';
 import { fakeQuery, memoryLogger } from '../core/fakes.test-support.ts';
 import type { Query, SystemRunner } from '../core/rows.ts';
-import { REALTIME_BATCH, REALTIME_CLAIM_SQL, REALTIME_FAIL_SQL, REALTIME_MAX_AGE_MS, RealtimeRelay } from './relay.ts';
+import { REALTIME_BATCH, REALTIME_CLAIM_SQL, REALTIME_MAX_AGE_MS, RealtimeRelay } from './relay.ts';
 
 const ORG = '01890000-0000-7000-8000-000000000001';
 const ORG2 = '01890000-0000-7000-8000-000000000002';
@@ -11,7 +11,7 @@ const AGENT = '01890000-0000-7000-8000-0000000000ab';
 const AT = '2026-12-09T12:00:00.000Z';
 
 const event = (org = ORG) => ({ type: 'agent.status', org_id: org, env_id: null, at: AT, data: { agent_id: AGENT, status: 'offline' } });
-const row = (id: string, over: Record<string, unknown> = {}): Row => ({ org_id: ORG, id, status: 'sent', payload: { v: 1, event: event() }, ...over });
+const row = (id: string, over: Record<string, unknown> = {}): Row => ({ org_id: ORG, id, expired: false, payload: { v: 1, event: event() }, ...over });
 
 /** A system database that records whether each transaction committed or rolled back. */
 function recordingSystem(query: Query): SystemRunner & { committed: number; rolledBack: number } {
@@ -52,11 +52,13 @@ function setup(batches: Row[][], options: { connected?: boolean; publish?: (m: r
 }
 
 describe('REALTIME_CLAIM_SQL', () => {
-  it('takes only pending realtime rows, skips rows another relay holds, and decides expired or sent by the database clock', () => {
-    expect(REALTIME_CLAIM_SQL).toContain("status = 'pending' AND kind = 'realtime'");
-    expect(REALTIME_CLAIM_SQL).toContain('FOR NO KEY UPDATE SKIP LOCKED');
-    expect(REALTIME_CLAIM_SQL).toContain("THEN 'expired' ELSE 'sent' END");
-    expect(REALTIME_CLAIM_SQL).toContain('now() - make_interval');
+  it('takes only pending realtime rows in the order of their index, skips rows another relay holds, deletes them and tells expired by the database clock', () => {
+    expect(REALTIME_CLAIM_SQL).toContain("WHERE status = 'pending' AND kind = 'realtime'");
+    expect(REALTIME_CLAIM_SQL).toContain('ORDER BY created_at, id');
+    expect(REALTIME_CLAIM_SQL).toContain('FOR UPDATE SKIP LOCKED');
+    expect(REALTIME_CLAIM_SQL).toContain('DELETE FROM outbox');
+    expect(REALTIME_CLAIM_SQL).not.toMatch(/UPDATE outbox|SET status/);
+    expect(REALTIME_CLAIM_SQL).toContain('created_at < now() - make_interval(secs => $2::double precision / 1000) AS expired');
     expect(REALTIME_CLAIM_SQL).not.toContain('$4');
   });
 });
@@ -87,22 +89,27 @@ describe('RealtimeRelay.tick', () => {
   });
 
   it('expired rows are counted and never published', async () => {
-    const t = setup([[row('1', { status: 'expired' }), row('2')]]);
+    const t = setup([[row('1', { expired: true }), row('2')]]);
     const report = await t.relay.tick();
     expect(report).toMatchObject({ published: 1, expired: 1 });
     expect(t.published[0]).toHaveLength(1);
     expect(t.logger.lines.find((l) => l.event === 'realtime.expired')?.fields).toEqual({ count: 1, maxAgeMs: REALTIME_MAX_AGE_MS });
   });
 
-  it('a payload the API relay would refuse is written failed, never published, and counted (no content logged)', async () => {
-    const t = setup([[row('1', { payload: { v: 1, event: { ...event(), extra: 'secret' } } }), row('2', { payload: { v: 1, event: event(ORG2) } }), row('3')]]);
-    const report = await t.relay.tick();
-    expect(report).toMatchObject({ published: 1, invalid: 2 });
-    const fail = t.statements.find((s) => s.sql === REALTIME_FAIL_SQL);
-    expect(fail?.values).toEqual([
-      [ORG, ORG],
-      ['1', '2'],
+  it('a payload the API relay would refuse, or a row without a clear expired flag, is deleted unpublished and counted (no content logged)', async () => {
+    const t = setup([
+      [
+        row('1', { payload: { v: 1, event: { ...event(), extra: 'secret' } } }),
+        row('2', { payload: { v: 1, event: event(ORG2) } }),
+        row('4', { expired: null }),
+        row('3'),
+      ],
     ]);
+    const report = await t.relay.tick();
+    expect(report).toMatchObject({ published: 1, invalid: 3 });
+    // the claim alone: the refused rows went with it, nothing else is written
+    expect(t.statements).toHaveLength(1);
+    expect(t.published[0]?.map((m) => m.routingKey)).toEqual([`event.${ORG}`]);
     expect(JSON.stringify(t.logger.lines)).not.toContain('secret');
     expect(t.logger.events()).toContain('realtime.invalid');
   });
@@ -118,7 +125,7 @@ describe('RealtimeRelay.tick', () => {
   });
 
   it('while the broker is down nothing is sent: only rows past the max age are taken (and written expired)', async () => {
-    const t = setup([[row('1', { status: 'expired' })]], { connected: false });
+    const t = setup([[row('1', { expired: true })]], { connected: false });
     const report = await t.relay.tick();
     expect(t.claims()[0]?.values).toEqual([REALTIME_BATCH, REALTIME_MAX_AGE_MS, false]);
     expect(report).toMatchObject({ published: 0, expired: 1 });

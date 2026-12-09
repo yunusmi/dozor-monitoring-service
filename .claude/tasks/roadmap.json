@@ -7782,7 +7782,7 @@
         "apps/api/src/modules/services/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a services change that moves checks onto unconfirmed hosts is refused (or the checks are paused, per Q-06) with the same errors as checks",
         "deleting a confirmed domain re-judges",
@@ -7790,7 +7790,9 @@
         "integration tests",
         "SSL checks created by services (T-200 ssl-auto.ts) are judged by the same unverified-domain limits and company lock; preferably the checks module exports one createSslChecks(...) used by both and MAX_CHECKS_PER_SERVICE moves out of checks.controller.ts (T-200 review m5)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus; I1 recorded as owner question + T-353); api lint/typecheck/unit green (agent 1082); orchestrator: api integration services/domains/checks 106/106 on fresh dozor_t213x,y; check-diff OK 12 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

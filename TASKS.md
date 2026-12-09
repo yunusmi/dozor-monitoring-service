@@ -172,9 +172,8 @@
 | T-257 | Catalog dump covers enum labels, sequences, function attributes, comments, domains and Timescale policies (found during the T-223 review): dumpCatalog in packages/database misses them, so a migration… | backend | T-223 | ⬜ TODO |  |  |
 | T-258 | Invite mail limits follow-ups (found during T-158 review): cooldown keyed by company+address so one company cannot block or reveal another's invites, plus a cross-company per-address cap; do not burn… | backend | T-158, T-250 | ⚙️ CONFIGURED | merged; api unit 831, tsc only the known copy.ts(131), eslint 0, orgs integration 52, check-diff OK 6 files |  |
 | T-259 | Web team screen: show the invite 429 rate_limited answer with Retry-After (found during T-158 review) | frontend | T-158 | ⚙️ CONFIGURED | merge e4fc230; web vitest features/team+auth 233/233, web tsc 0 (fixes main red at auth/fake.ts(207)), eslint 0, check-diff OK 6 files |  |
-| T-260 | Notifier oncall_swap source (found during T-060): the worker notifier reads outbox rows {v:1, source:'oncall_swap', event:'oncall.swap.requested'\|'oncall.swap.accepted', userId, requestId, scheduleI… | backend | T-060, T-245 | ⬜ TODO |  |  |
+| T-260 | On-call swap notices, swap expiry and janitor wiring (coverage map package 3; T-262 and T-327 folded in): the notifier delivers oncall_swap outbox rows, a worker sweep expires pending swap requests w… | backend | T-060, T-245, T-058 | 🟡 IN_PROGRESS |  |  |
 | T-261 | On-call contracts gaps (found during T-060): move the TODO descriptors of apps/api/src/modules/oncall/descriptors.ts into packages/contracts (timeline warnings, overrides list, vacations, layers.upda… | backend | T-060, T-158 | ⬜ TODO |  |  |
-| T-262 | Swap request expiry sweeper (found during T-060): pending swap requests whose shift has started are marked expired by a worker sweep and the core expiry notification goes out | backend | T-060, T-260 | ⬜ TODO |  |  |
 | T-263 | Vacation calendar for on-call (found during T-060; blocked by Q-106): vacations as dated entries per member that the timeline, resolver and simulate skip | backend | T-060 | ⬜ TODO |  |  |
 | T-264 | Notifier text per recipient language (found during T-245): render.ts has one Russian-only HEAD/TAIL table and MessageFacts carries no locale; pick ru/en per recipient from users.locale (company defau… | backend | T-245 | ⚙️ CONFIGURED |  |  |
 | T-265 | Core function for releasing an absorbed incident (found during T-233): export from packages/core/src/incidents the rule the API rebuilt in apps/api/src/modules/incidents/release.ts (decideRelease), a… | backend | T-233 | ⬜ TODO |  |  |
@@ -239,7 +238,6 @@
 | T-324 | Terraform provider in Go (split from T-094; blocked by Q-119): resources from the OpenAPI x-dozor-terraform map, managed_by enforced by the API, GET /api/v1/openapi.json served | backend | T-094 | ⬜ TODO |  |  |
 | T-325 | OpenAPI minors (found during T-094 review): schema-fidelity test covers parameters and all responses, z.record body not dropped as empty, recursive-schema guard, regression test that subtrees differi… | backend | T-094 | ⬜ TODO |  |  |
 | T-326 | Notifier locale minors (found during T-264 review): Telegram buttons in the contact's language, English escalation_invalid wording, locale read folded into the push membership query and after cancelO… | backend | T-264 | ⬜ TODO |  |  |
-| T-327 | Wire the T-058 janitor into the worker (found during T-058): one instance runs Janitor with janitorDatabases, heartbeatRunsRetentionMs from Q-120 (interim 30 days), start and stop on shutdown | backend | T-058 | ⬜ TODO |  |  |
 | T-328 | Digest and shift reminders (split from T-058): digest at the company time and zone, shift reminder 24 h ahead, once per day/shift across two workers | backend | T-058, T-310 | ⬜ TODO |  |  |
 | T-329 | Retention grants (split from T-058): DELETE and narrow SELECT for dozor_system on sessions, refresh_tokens, password_reset_tokens, pairing_codes, email_codes; DELETE on deploys for dozor_app; audit s… | backend | T-058, T-220 | ⬜ TODO |  |  |
 | T-330 | Janitor minors (found during T-058 review): heartbeat prune not quadratic for start-only jobs, purged archived environments not revisited every pass, a page of corrupt incidents does not block later … | backend | T-058 | ⬜ TODO |  |  |
@@ -381,7 +379,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production images, compose, backups, runbook (deploy is run by the owner) | implementer | T-120, T-121 | ⬜ TODO |  |  |
 
-Closed: 8 — `tasks.mjs render --scope all`
+Closed: 10 — `tasks.mjs render --scope all`
 
 ## Open questions
 

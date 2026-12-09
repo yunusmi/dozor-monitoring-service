@@ -9200,31 +9200,47 @@
       "id": "T-260",
       "phase": 1,
       "priority": "P2",
-      "title": "Notifier oncall_swap source (found during T-060): the worker notifier reads outbox rows {v:1, source:'oncall_swap', event:'oncall.swap.requested'|'oncall.swap.accepted', userId, requestId, scheduleId, fromUserId, toUserId, startsAt, endsAt} and delivers them to that person instead of failing them as unreadable",
+      "title": "On-call swap notices, swap expiry and janitor wiring (coverage map package 3; T-262 and T-327 folded in): the notifier delivers oncall_swap outbox rows, a worker sweep expires pending swap requests whose shift has started, the T-058 janitor runs in the worker",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-060",
-        "T-245"
+        "T-245",
+        "T-058"
       ],
       "owns": [
         "apps/worker/src/notifier/core/payload.ts",
         "apps/worker/src/notifier/core/payload.test.ts",
-        "apps/worker/src/notifier/oncall/**"
+        "apps/worker/src/notifier/oncall/**",
+        "apps/worker/src/oncall/**",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/worker.stop.test.ts",
+        "apps/worker/src/main.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/README.md",
+        "apps/worker/.env.example"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "requested swap tells the recipient, accepted swap tells both people",
         "localized ru/en text",
         "unknown source still fails closed",
-        "unit + notifier integration test"
+        "unit + notifier integration test",
+        "(T-262) a pending request past its start becomes expired exactly once",
+        "(T-262) the expiry notification is sent",
+        "(T-262) integration test",
+        "(T-327) the janitor runs on exactly one worker (or is safe on all, documented)",
+        "(T-327) stop() awaited on shutdown within the stop budget",
+        "(T-327) heartbeat window is an explicit setting with the Q-120 interim value",
+        "(T-327) from the T-058 review m2: the janitor throughput is sized for many companies (a time budget per tick instead of a fixed 100 companies), so a company with many check environments cannot grow check_rounds without bound"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-09T11:55:05.152Z",
       "notes": "Starts after T-271 merges (T-271 owns payload.ts for the status_email route)."
     },
     {
@@ -9273,14 +9289,14 @@
       "owns": [
         "apps/worker/src/oncall/**"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "a pending request past its start becomes expired exactly once",
         "the expiry notification is sent",
         "integration test"
       ],
       "evidence": [],
-      "review": null,
+      "review": "folded into T-260 (2026-12-09, owner: fewer larger tasks)",
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
@@ -11305,7 +11321,7 @@
         "apps/worker/src/config.ts",
         "apps/worker/src/config.test.ts"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "the janitor runs on exactly one worker (or is safe on all, documented)",
         "stop() awaited on shutdown within the stop budget",
@@ -11313,7 +11329,7 @@
         "from the T-058 review m2: the janitor throughput is sized for many companies (a time budget per tick instead of a fixed 100 companies), so a company with many check environments cannot grow check_rounds without bound"
       ],
       "evidence": [],
-      "review": null,
+      "review": "folded into T-260 (2026-12-09, owner: fewer larger tasks)",
       "blockers": [],
       "retries": 0,
       "claimedBy": null,

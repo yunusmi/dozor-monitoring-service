@@ -11606,13 +11606,22 @@
       ],
       "owns": [
         "apps/worker/src/notifier/core/audience.ts",
-        "apps/worker/src/notifier/core/audience.test.ts"
+        "apps/worker/src/notifier/core/audience.test.ts",
+        "apps/worker/src/notifier/core/load.ts",
+        "apps/worker/src/notifier/core/load.test.ts",
+        "apps/worker/src/notifier/core/fanout.ts",
+        "apps/worker/src/notifier/core/fanout.test.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts",
+        "apps/worker/src/notifier/oncall/planner.ts",
+        "apps/worker/src/notifier/oncall/planner.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
         "one definition of on shift across notifier, escalation and /me/shift",
         "a test with a departed member and a cover person",
-        "data correctness: nobody covering misses only_on_shift pages"
+        "data correctness: nobody covering misses only_on_shift pages",
+        "found during T-335: loadSchedules (notifier/core/load.ts) turns layer members who left into vacations exactly like escalation (reuse escalation/schedules.ts toCoreSchedule), so schedule targets resolve to the cover and incident pages reach them (fanout resolveTargets) as well as only_on_shift and person notices",
+        "a step whose direct users all left falls back as escalation does (resolver.ts admin fallback) or the gap is reported with a test pinning current behaviour"
       ],
       "evidence": [],
       "review": null,

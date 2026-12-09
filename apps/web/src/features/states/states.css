@@ -5,3 +5,6 @@
 /* the big 404 of the mockup: quiet, neutral, not accent */
 .states-404 .dz-empty-icon { color: var(--color-neutral-600); }
 .states-code { font-size: 48px; font-weight: 500; line-height: 1; }
+/* X8 banners on the overview: a column with the gap of the mockup */
+.states-notices { display: flex; flex-direction: column; gap: 16px; }
+.states-more { margin: 0; font-size: 12px; }

@@ -28,27 +28,40 @@ interface Fake {
   /** Companies whose transaction fails. */
   failing: Set<string>;
   calls: Call[];
+  /** Companies whose transaction holds until the signal of its scope aborts, then fails as a cancelled statement does. */
+  held: Set<string>;
+  /** The signal of every scope, system first, then each company. */
+  signals: (AbortSignal | undefined)[];
   errors: { event: string; fields: unknown }[];
   infos: { event: string; fields: unknown }[];
 }
 
 function fake(): Fake {
-  return { companies: [], pending: () => true, changed: () => 0, gone: new Set(), failing: new Set(), calls: [], errors: [], infos: [] };
+  return { companies: [], pending: () => true, changed: () => 0, gone: new Set(), failing: new Set(), calls: [], held: new Set(), signals: [], errors: [], infos: [] };
 }
 
 function janitor(f: Fake, options: { companiesPerRun?: number; rowsPerStatement?: number; graceMs?: number } = {}): ScopeJanitor {
   const system = {
-    system: (fn: (scope: unknown) => Promise<unknown>) =>
-      fn({
+    system: (fn: (scope: unknown) => Promise<unknown>, options?: { signal?: AbortSignal }) => {
+      f.signals.push(options?.signal);
+      return fn({
         query: (sql: string, values: readonly unknown[]) => {
           f.calls.push({ where: 'system', sql, values });
           const [, after, limit] = values as [number, string | null, number];
           return Promise.resolve(f.companies.filter((id) => after === null || id > after).slice(0, limit).map((id) => ({ org_id: id })));
         },
-      }),
+      });
+    },
   } as unknown as SystemDatabase<unknown>;
   const app = {
-    tenant: (orgId: string, _options: unknown, fn: (scope: unknown) => Promise<unknown>) => {
+    tenant: async (orgId: string, options: { signal?: AbortSignal } | undefined, fn: (scope: unknown) => Promise<unknown>) => {
+      f.signals.push(options?.signal);
+      const signal = options?.signal;
+      if (f.held.has(orgId) && signal !== undefined) {
+        f.calls.push({ where: orgId, sql: 'held', values: [] });
+        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+        throw new Error('database: cancelled');
+      }
       const query = (sql: string, values: readonly unknown[]) => {
         f.calls.push({ where: orgId, sql, values });
         if (f.failing.has(orgId)) return Promise.reject(new Error('database down'));
@@ -197,5 +210,42 @@ describe('walking the companies', () => {
     expect(await janitor(f).run()).toEqual({ companies: 0, failed: 0, wrapped: true, memberships: 0, apiTokens: 0, invites: 0 });
     expect(f.calls.every((c) => c.where === 'system')).toBe(true);
     expect(f.infos).toEqual([]);
+  });
+});
+
+describe('the stop of the worker (T-238)', () => {
+  it('an abort ends the company in flight and starts no further one; it is no failure and the cursor stays before that company', async () => {
+    const f = fake();
+    f.companies = [org(1), org(2), org(3)];
+    f.held.add(org(2));
+    const j = janitor(f, { companiesPerRun: 10 });
+    const abort = new AbortController();
+    const running = j.run(abort.signal);
+    // The second company is in flight (a latch, not a guess of time): the stop arrives now.
+    while (!f.calls.some((c) => c.where === org(2))) await new Promise((resolve) => setTimeout(resolve, 1));
+    abort.abort();
+    const report = await running;
+    expect(report).toEqual({ companies: 1, failed: 0, wrapped: false, memberships: 0, apiTokens: 0, invites: 0 });
+    expect(f.calls.some((c) => c.where === org(3))).toBe(false);
+    expect(f.errors).toEqual([]);
+    expect(j.cursor).toBe(org(1));
+    // Every scope got the signal, the list of companies too.
+    expect(f.signals).toEqual([abort.signal, abort.signal, abort.signal]);
+  });
+
+  it('an abort before the run starts reads nothing', async () => {
+    const f = fake();
+    f.companies = [org(1)];
+    const abort = new AbortController();
+    abort.abort();
+    expect(await janitor(f).run(abort.signal)).toEqual({ companies: 0, failed: 0, wrapped: false, memberships: 0, apiTokens: 0, invites: 0 });
+    expect(f.calls).toEqual([]);
+  });
+
+  it('without a signal a run goes on as before', async () => {
+    const f = fake();
+    f.companies = [org(1), org(2)];
+    expect((await janitor(f).run()).companies).toBe(2);
+    expect(f.signals).toEqual([undefined, undefined, undefined]);
   });
 });

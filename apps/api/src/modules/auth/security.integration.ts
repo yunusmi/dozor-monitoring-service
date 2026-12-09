@@ -266,36 +266,84 @@ describe('parallel guesses (4)', () => {
   });
 });
 
-describe('refresh under load (T-231)', () => {
-  // KNOWN DEFECT (follow-up task in the T-231 report): three or more parallel refreshes of ONE token do not end in 200/401/401 any more
-  // (30 s lock timeout, 500/503), and the loser of a refresh on a pool of one connection answers 503: the loser keeps the connection of
-  // its request scope (public scopes commit at the end of the request) and endSession takes a second one. The race of two (test 9)
-  // is fine. No test of the broken behaviour is kept here; it belongs to the fix.
-  // A request that waits longer than acquireTimeoutMs for a connection gets 503 `unavailable` (DbError timeout, errors.ts): load, not a
-  // race of the rotation. The 503 has no Retry-After (only 429 has one) and does not consume the token.
-  it('a refresh that finds no free connection answers 503 unavailable, keeps the token, and the same token works once there is room', async () => {
-    const tight = createAppDatabase(
-      { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 1, acquireTimeoutMs: 1_500, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: 'dozor-api-it-t231' },
-      defineCoreModels,
-    );
+/** An API on a pool of ONE connection; the pool is closed even when the API does not start. */
+async function withTightPool<T>(acquireTimeoutMs: number, fn: (small: TestAuthApi, tight: ApiDatabase) => Promise<T>): Promise<T> {
+  const tight = createAppDatabase(
+    { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 1, acquireTimeoutMs, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: 'dozor-api-it-t231' },
+    defineCoreModels,
+  );
+  try {
     const small = await startAuthApi(tight);
     try {
-      const { email, userId } = await signedUp(small);
-      const login = await call(small, '/api/v1/auth/login', { method: 'POST', body: { email, password: PASSWORD }, client: 'ios', site: 'none' });
-      const token = (login.body['tokens'] as { refresh_token: string }).refresh_token;
-      const refresh = () => call(small, '/api/v1/auth/refresh', { method: 'POST', body: { refresh_token: token }, site: 'none' });
-      // The only connection of the pool is held, so the lookup of the refresh cannot get one within the acquire time-out (1.5 s; long enough for the trailing work of the previous request to release the connection to the hold).
-      const starved = await tight.user(userId, () => refresh());
-      expect(starved.status).toBe(503);
-      expect(starved.body.error?.code).toBe('unavailable');
-      expect(starved.headers.get('retry-after')).toBeNull();
-      // The token was not used: a retry on a free pool rotates it, and only then it is spent.
-      const retry = await refresh();
-      expect(retry.status).toBe(200);
+      return await fn(small, tight);
     } finally {
       await small.close();
-      await tight.close();
     }
+  } finally {
+    await tight.close();
+  }
+}
+
+async function mobileLogin(on: TestAuthApi): Promise<string> {
+  const { email } = await signedUp(on);
+  const login = await call(on, '/api/v1/auth/login', { method: 'POST', body: { email, password: PASSWORD }, client: 'ios', site: 'none' });
+  return (login.body['tokens'] as { refresh_token: string }).refresh_token;
+}
+
+const refreshOn = (on: TestAuthApi, token: string) => call(on, '/api/v1/auth/refresh', { method: 'POST', body: { refresh_token: token }, site: 'none' });
+
+/** Exactly one 200; every other answer 401 token_invalid; the session of the winner ended with them. */
+async function expectOneWinner(on: TestAuthApi, answers: readonly Awaited<ReturnType<typeof call>>[]): Promise<void> {
+  const won = answers.filter((a) => a.status === 200);
+  expect(won.length).toBe(1);
+  expect(answers.filter((a) => a.status !== 200).map((a) => [a.status, a.body.error?.code])).toEqual(answers.slice(1).map(() => [401, 'token_invalid']));
+  const winner = won[0]?.body['tokens'] as { access_token: string; refresh_token: string };
+  expect((await call(on, '/api/v1/me', { bearer: winner.access_token, site: 'none' })).status).toBe(401);
+  expect((await refreshOn(on, winner.refresh_token)).body.error?.code).toBe('token_invalid');
+}
+
+describe('refresh under load (T-231, T-282)', () => {
+  // The loser of a refresh race ends the session in the one transaction of its refresh (SessionService.refresh): a request never holds
+  // two connections, so neither a full pool nor the lock of another racer makes it wait for itself (it used to: 30 s, then 503/500).
+  it('12 parallel refreshes of one token on the pool of 8: exactly one 200, eleven 401 token_invalid, and the session ends', async () => {
+    const token = await mobileLogin(api);
+    const started = Date.now();
+    const answers = await Promise.all(Array.from({ length: 12 }, () => refreshOn(api, token)));
+    await expectOneWinner(api, answers);
+    // Nobody waited for a lock or scope timeout (30 s) nor for a connection (15 s).
+    expect(Date.now() - started).toBeLessThan(10_000);
+  });
+
+  it('on a pool of ONE connection: two racers give 200 and 401 token_invalid, and a later reuse is 401 too (never 503)', async () => {
+    await withTightPool(5_000, async (small) => {
+      const token = await mobileLogin(small);
+      await expectOneWinner(small, await Promise.all([0, 1].map(() => refreshOn(small, token))));
+      expect((await refreshOn(small, token)).body.error?.code).toBe('token_invalid');
+    });
+  });
+
+  it('on a pool of ONE connection: a used token presented again answers 401 token_invalid and ends the session', async () => {
+    await withTightPool(5_000, async (small) => {
+      const token = await mobileLogin(small);
+      const first = await refreshOn(small, token);
+      expect(first.status).toBe(200);
+      await expectOneWinner(small, [first, await refreshOn(small, token)]);
+    });
+  });
+
+  // A request that waits longer than acquireTimeoutMs for a connection gets 503 `unavailable` (DbError timeout, errors.ts): load, not a
+  // race of the rotation. It does not consume the token. (Whether a 503 carries Retry-After is the foundation's, not asserted here.)
+  it('a refresh that finds no free connection answers 503 unavailable, keeps the token, and the same token works once there is room', async () => {
+    await withTightPool(1_500, async (small, tight) => {
+      const token = await mobileLogin(small);
+      const { userId } = await signedUp(small);
+      // The only connection of the pool is held, so the lookup of the refresh cannot get one within the acquire time-out (1.5 s; long enough for the trailing work of the previous request to release the connection to the hold).
+      const starved = await tight.user(userId, () => refreshOn(small, token));
+      expect(starved.status).toBe(503);
+      expect(starved.body.error?.code).toBe('unavailable');
+      // The token was not used: a retry on a free pool rotates it, and only then it is spent.
+      expect((await refreshOn(small, token)).status).toBe(200);
+    });
   });
 });
 

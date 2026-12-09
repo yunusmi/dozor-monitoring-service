@@ -179,3 +179,12 @@ Each item: task it came from, where, what. Strike through when done.
 - `domains/sweep.ts:275` the probe error is logged whole while the probe header promises no error text (names and codes only, harmless).
 - `domains/decide.ts:43` the streak start (worker clock) is compared with verified_at (API clock); a worker clock ahead can keep an old streak across a re-confirmation.
 - The proof constants and probe are copied from api domains/{challenge,verifier}.ts; a change on one side must follow on the other.
+- `apps/api/src/modules/agents/store.ts` AgentStore does not pass a logger to markOffline, so `incident.open_refused` (T-238 m8) is not logged in production yet (one-line change outside T-238's owns).
+
+## T-238 round 2
+- `agents/agents.integration.ts:~469-476` and `worker agents/sweep.integration.ts:344`: the lock-wait watcher counts any waiting `dozor-api-it` session, so another waiting session can end the loop early (flaky, low probability); narrow it by query text.
+- `worker.ts` ScopeJanitorTimer catch and `janitor/scopes.ts:198`: once aborted, a genuine failure at the same moment is swallowed too (retried next run).
+
+## T-282 round 1
+- `auth/security.integration.ts` 12-racer test asserts wall time under 10 s (may flake on slow runners).
+- `auth/README.md:46-49` does not say the reuse rule is enforced in one transaction.

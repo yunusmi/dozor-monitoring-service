@@ -11555,7 +11555,8 @@
       "deps": [],
       "owns": [
         "apps/web/src/features/states/**",
-        "apps/web/src/app/features/registry.real.test.ts"
+        "apps/web/src/app/features/registry.real.test.ts",
+        "apps/web/src/features/deploys/feature.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

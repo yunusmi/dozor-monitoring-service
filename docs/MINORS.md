@@ -10,3 +10,6 @@ Each item: task it came from, where, what. Strike through when done.
 - m5 `packages/contracts/src/alerting/index.ts:78,83`: IntegrationId closed enum and items cap in response mode reject a future fifth integration; settle with Q-122.
 - m6 `packages/contracts/src/oncall/oncall.test.ts:30-41`: the integrations contract test belongs in an alerting contracts test.
 - m7 `packages/contracts/src/alerting/index.ts:79-80`: AlertHistoryDays up to 3650 is not tied to retention; settle with Q-122.
+
+## T-336 (web route clash)
+- `apps/web/src/features/search/actions.ts:36`: the "silence" action goes to `/maintenance/new`, which X4 does not register (only `/maintenance`); the search test checks only the pathname. Other action targets there are assumed paths too (Q-46); fix with the menu task.

@@ -139,7 +139,7 @@ export const SAMPLE_PAGES: readonly PageRow[] = [
     slug: 'padelapp',
     customDomain: 'status.padelapp.club',
     domainVerifiedAt: '2026-11-20T10:00:00Z',
-    options: { auto_status: true, critical_template: true, subscriptions: true, show_response_time: false },
+    options: { auto_status: true, critical_template: true, critical_message: 'Мы расследуем сбой и скоро сообщим подробности.', subscriptions: true, show_response_time: false },
     components: [
       { id: 'cmp-app', name: 'Приложение и вход', serviceIds: ['svc-auth', 'svc-sso', 'svc-oauth'] },
       { id: 'cmp-api', name: 'API', serviceIds: ['svc-gateway'] },

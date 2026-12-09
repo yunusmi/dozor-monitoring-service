@@ -1,8 +1,9 @@
 // Publishing an update on a status page (T-271): the `status_updates` row and the `status_email` outbox row that mails it to the
 // confirmed subscribers of the page, in the SAME transaction (backend rules: notifications go through the outbox with the change).
 // The worker fans the row out to one mail per subscriber (apps/worker/src/notifier/status). The caller audits and evicts the snapshot.
-// No route of this module publishes yet: POST /incidents/{id}/status-page (contract incidentsStatusPage, T-268, incidents module) is
-// the writer and must publish through this function, so that no update goes out without its mail.
+// The writer is POST /incidents/{id}/status-page (contract incidentsStatusPage, T-268, incidents/status-page.ts): it publishes through
+// this function, so that no update goes out without its mail. The automatic update of a Critical incident (T-268) is written by the
+// worker (apps/worker/src/notifier/status/auto.ts) with the same two rows.
 import type { StatusUpdateState } from '@dozor/contracts/common';
 import { uuidv7 } from '@dozor/database/client';
 import { FoundationError } from '../../app/index.ts';

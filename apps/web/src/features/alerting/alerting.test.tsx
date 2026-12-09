@@ -221,7 +221,7 @@ describe('G3 notifications', () => {
 
   it('test alert: the result is said in words; a viewer has no test button', async () => {
     const { source } = await open('notifications');
-    vi.spyOn(source, 'testChannel').mockResolvedValue({ ok: false });
+    vi.spyOn(source, 'testChannel').mockResolvedValue({ ok: false, error: null });
     fireEvent.click(await screen.findByRole('button', { name: 'Отправить тестовый алерт в канал Email' }));
     await screen.findByText('Тестовый алерт не доставлен: Email.');
     cleanup();

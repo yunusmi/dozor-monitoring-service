@@ -35,8 +35,8 @@ export interface RulesDocument {
 
 /**
  * INTERIM defaults of a company that never saved its rules: BUSINESS_LOGIC 4 (flapping 2 of 3, two locations, cooldowns 15 / 5 min,
- * orphans closed after 7 days) and DATA_MODEL checks.config (node disk 80/95, memory 85/95, cpu 90/98; ssl 14/3 days). Nothing reads
- * them but this API yet: the incident engine has its own interim parameters (apps/worker/src/incidents/params.ts, README.md here).
+ * orphans closed after 7 days) and DATA_MODEL checks.config (node disk 80/95, memory 85/95, cpu 90/98; ssl 14/3 days). The incident
+ * engine falls back to the same values field by field (apps/worker/src/incidents/alert-rules.ts INTERIM_ALERT_RULES; both tests pin them).
  */
 export const INTERIM_RULES: RulesDocument = Object.freeze({
   defaults: Object.freeze({
@@ -150,6 +150,22 @@ export function checkRules(next: RulesDocument, stored: RulesDocument, liveEnvId
     const effective = effectiveRules(next.defaults, override.rules);
     if (effective.flap_n > effective.flap_m) throw new ApiError('validation_failed', 'flap_n must not exceed flap_m in this environment', { field: `${at}.rules.flap_n` });
   });
+}
+
+/**
+ * The request with every override's env_id in lower case, as the database writes a uuid (the contract takes either case; requestedRoutes
+ * of documents.ts does the same with channel ids): `0190…AB` and `0190…ab` are one environment. Two overrides of one environment that
+ * differ only by case are refused like the contract refuses an exact repeat.
+ */
+export function normaliseRules(doc: RulesDocument): RulesDocument {
+  const seen = new Set<string>();
+  const overrides = doc.overrides.map((o, index) => {
+    const envId = o.env_id.toLowerCase();
+    if (seen.has(envId)) throw new ApiError('validation_failed', 'one override per environment', { field: `body.overrides.${String(index)}.env_id` });
+    seen.add(envId);
+    return { env_id: envId, rules: o.rules };
+  });
+  return { defaults: doc.defaults, overrides };
 }
 
 /** A stored document, or the interim defaults when it cannot be read as one (the answer then stays inside the contract). */

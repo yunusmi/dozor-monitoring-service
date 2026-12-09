@@ -1,11 +1,14 @@
 // The work of the janitor in the scope of ONE company (dozor_app, RLS): each function is one bounded step in the caller's transaction.
 // The caller (janitor.ts) computes every cutoff from the clock of the database and repeats a step while it comes back full.
 import type { Row } from '@dozor/database/client';
-import { type AckOnResolve, decideOrphanClosures, type OrphanCandidate } from '@dozor/core/incidents';
+import { type AckOnResolve, type Closure, decideOrphanClosures, type OrphanCandidate } from '@dozor/core/incidents';
 import { changeStatement, eventsStatement, ms, toIncident } from '../../incidents/rows.ts';
+import { type AlertRules, INTERIM_ALERT_RULES, type ParsedPart, parseRulesPart, resolveRules, type RulesProblem } from '../../incidents/alert-rules.ts';
 import {
+  LIFECYCLE_RULES_SQL,
   LOCK_ARCHIVED_ENV_SQL,
   ORPHANS_SQL,
+  OVER_AGE_SQL,
   PRUNE_ACK_TOKENS_SQL,
   PRUNE_HEARTBEAT_RUNS_SQL,
   PRUNE_INVITES_SQL,
@@ -78,7 +81,10 @@ export interface OrphanStep {
 export interface OrphanInput {
   /** The time of the closing, from the clock of the database in this transaction. */
   readonly at: number;
+  /** The days of an environment not in `envDays` (the company's rules, else the janitor's parameter). */
   readonly orphanDays: number;
+  /** T-339: orphan_close_days of the alert rules per environment (companyLifecycle). */
+  readonly envDays?: ReadonlyMap<string, number>;
   readonly ackOnResolve: AckOnResolve;
   readonly limit: number;
   readonly newId: () => string;
@@ -93,21 +99,141 @@ export interface OrphanInput {
 export async function closeOrphans(query: Query, orgId: string, input: OrphanInput): Promise<OrphanStep> {
   const { at, orphanDays } = input;
   if (!Number.isFinite(at)) throw new RangeError('janitor clock is not a time');
-  if (!Number.isSafeInteger(orphanDays) || orphanDays < 1) throw new RangeError('janitor orphanDays out of range');
-  const rows = await query(ORPHANS_SQL, [orgId, new Date(at - orphanDays * DAY_MS), checkLimit(input.limit)]);
-  const candidates: OrphanCandidate[] = rows.map((row) => ({
+  const envDays = input.envDays ?? new Map<string, number>();
+  for (const days of [orphanDays, ...envDays.values()]) {
+    if (!Number.isSafeInteger(days) || days < 1) throw new RangeError('janitor orphanDays out of range');
+  }
+  const envs = [...envDays.keys()];
+  const rows = await query(ORPHANS_SQL, [
+    orgId,
+    new Date(at - orphanDays * DAY_MS),
+    checkLimit(input.limit),
+    envs,
+    envs.map((env) => new Date(at - (envDays.get(env) ?? orphanDays) * DAY_MS)),
+  ]);
+  const candidates = rows.map((row) => ({
     incident: toIncident(row),
     orphanedSince: ms(row['orphaned_since']),
     lastRoundAt: ms(row['last_round_at']),
   }));
-  const decision = decideOrphanClosures({ at, orphanDays, candidates, ackOnResolve: input.ackOnResolve });
-  if (decision.status === 'invalid') throw new RangeError(`orphan closing refused by core: ${decision.field}`);
-  const closed = [...decision.closed].sort((a, b) => (a.incidentId < b.incidentId ? -1 : a.incidentId > b.incidentId ? 1 : 0));
+  return await closeByCore(query, orgId, input, candidates, (envId) => envDays.get(envId) ?? orphanDays);
+}
+
+/**
+ * The candidates closed by core decideOrphanClosures, one call per number of days (core takes one): status resolved, a `resolved` event
+ * with reason `orphaned`, every timer cancelled, no outbox row. Each change is the one conditional UPDATE of the engine; the rows are
+ * locked by the read, so a change that matches nothing is a defect and rolls the step back.
+ */
+async function closeByCore(
+  query: Query,
+  orgId: string,
+  input: Pick<OrphanInput, 'at' | 'ackOnResolve' | 'newId'>,
+  candidates: readonly OrphanCandidate[],
+  daysOf: (envId: string) => number,
+): Promise<OrphanStep> {
+  const groups = new Map<number, OrphanCandidate[]>();
+  for (const candidate of candidates) {
+    const days = daysOf(candidate.incident.envId);
+    groups.set(days, [...(groups.get(days) ?? []), candidate]);
+  }
+  const closed: Closure[] = [];
+  const corruptIds: string[] = [];
+  for (const [days, group] of groups) {
+    const decision = decideOrphanClosures({ at: input.at, orphanDays: days, candidates: group, ackOnResolve: input.ackOnResolve });
+    if (decision.status === 'invalid') throw new RangeError(`orphan closing refused by core: ${decision.field}`);
+    closed.push(...decision.closed);
+    corruptIds.push(...decision.corruptIncidentIds);
+  }
+  closed.sort((a, b) => (a.incidentId < b.incidentId ? -1 : a.incidentId > b.incidentId ? 1 : 0));
   for (const change of closed) {
     const update = changeStatement(orgId, change);
-    if ((await query(update.sql, update.values)).length === 0) throw new Error('an orphaned incident changed under its lock');
+    if ((await query(update.sql, update.values)).length === 0) throw new Error('an incident changed under its lock');
     const events = eventsStatement(orgId, change.incidentId, change.events, input.newId);
     if (events !== null) await query(events.sql, events.values);
   }
-  return { closed: closed.length, corruptIds: decision.corruptIncidentIds, read: rows.length };
+  return { closed: closed.length, corruptIds, read: candidates.length };
+}
+
+export interface OverAgeInput {
+  /** The time of the closing, from the clock of the database in this transaction. */
+  readonly at: number;
+  /** max_open_days of an environment not in `envMaxOpenDays` (the company's rules); null: no limit. */
+  readonly maxOpenDays: number | null;
+  /** max_open_days per environment (companyLifecycle); null: no limit there. */
+  readonly envMaxOpenDays: ReadonlyMap<string, number | null>;
+  readonly ackOnResolve: AckOnResolve;
+  readonly limit: number;
+  readonly newId: () => string;
+}
+
+/**
+ * T-339: closes the open incidents of company `orgId` (any kind) that have been open at least max_open_days of their environment
+ * (contract: "an incident open longer than this is closed by the janitor; null = never"). The closing is the orphan closing of core
+ * (decideOrphanClosures with the start of the incident as the moment): the same `resolved` event (reason `orphaned`: core has no reason
+ * of its own for the age), timers off, no recovery message, no audit row, like every closing of the janitor.
+ */
+export async function closeOverAge(query: Query, orgId: string, input: OverAgeInput): Promise<OrphanStep> {
+  const { at, maxOpenDays, envMaxOpenDays } = input;
+  if (!Number.isFinite(at)) throw new RangeError('janitor clock is not a time');
+  for (const days of [maxOpenDays, ...envMaxOpenDays.values()]) {
+    if (days !== null && (!Number.isSafeInteger(days) || days < 1)) throw new RangeError('janitor maxOpenDays out of range');
+  }
+  const cutoff = (days: number | null): Date | null => (days === null ? null : new Date(at - days * DAY_MS));
+  const envs = [...envMaxOpenDays.keys()];
+  if (maxOpenDays === null && envs.every((env) => envMaxOpenDays.get(env) === null)) return { closed: 0, corruptIds: [], read: 0 };
+  const rows = await query(OVER_AGE_SQL, [orgId, cutoff(maxOpenDays), envs, envs.map((env) => cutoff(envMaxOpenDays.get(env) ?? null)), checkLimit(input.limit)]);
+  const daysOf = (envId: string): number | null => (envMaxOpenDays.has(envId) ? (envMaxOpenDays.get(envId) ?? null) : maxOpenDays);
+  const candidates = rows.map((row) => {
+    const incident = toIncident(row);
+    return { incident, orphanedSince: incident.startedAt, lastRoundAt: ms(row['last_round_at']) };
+  });
+  // A row only comes back with a limit (the statement), so daysOf is a number for every candidate; a null would be a defect.
+  return await closeByCore(query, orgId, input, candidates, (envId) => {
+    const days = daysOf(envId);
+    if (days === null) throw new Error('an incident without an age limit was read for closing');
+    return days;
+  });
+}
+
+/** The lifecycle of an environment: orphan_close_days and max_open_days of its effective alert rules. */
+export interface Lifecycle {
+  readonly orphanDays: number;
+  readonly maxOpenDays: number | null;
+}
+
+export interface CompanyLifecycle {
+  /** An environment not listed in `byEnv`: the company defaults over the interim values. */
+  readonly fallback: Lifecycle;
+  readonly byEnv: ReadonlyMap<string, Lifecycle>;
+  /** Unusable stored documents (the environment then has the interim lifecycle): part and field only, never content. */
+  readonly problems: readonly (RulesProblem & { readonly envId: string | null })[];
+}
+
+/** Environments of a company read at most (the contract allows 100); one more row for the defaults. */
+export const MAX_LIFECYCLE_ENVS = 1_000;
+
+/**
+ * The lifecycle per environment of company `orgId` (T-339): interim -> company defaults -> override of the environment, the same
+ * resolution as the incident engine (incidents/alert-rules.ts resolveRules); an unusable document fails closed to the interim values
+ * for its environment. `interimOrphanDays` is the janitor's answered value (BUSINESS_LOGIC 4, 7 days).
+ */
+export async function companyLifecycle(query: Query, orgId: string, interimOrphanDays: number): Promise<CompanyLifecycle> {
+  const interim: AlertRules = { ...INTERIM_ALERT_RULES, orphanCloseDays: interimOrphanDays };
+  const rows = await query(LIFECYCLE_RULES_SQL, [orgId, MAX_LIFECYCLE_ENVS + 1]);
+  const head = rows.find((row) => row['part'] === 'd');
+  const defaults: ParsedPart | null = head === undefined ? null : parseRulesPart(head['doc'] ?? undefined);
+  const problems: (RulesProblem & { readonly envId: string | null })[] = [];
+  const of = (rules: AlertRules): Lifecycle => ({ orphanDays: rules.orphanCloseDays, maxOpenDays: rules.maxOpenDays });
+  const base = resolveRules(defaults, null, interim);
+  if (base.problem !== null) problems.push({ ...base.problem, envId: null });
+  const byEnv = new Map<string, Lifecycle>();
+  for (const row of rows) {
+    if (row['part'] !== 'e' || typeof row['env_id'] !== 'string') continue;
+    const envId = row['env_id'];
+    const override = row['doc'] === null || row['doc'] === undefined ? null : parseRulesPart(row['doc']);
+    const resolved = resolveRules(defaults, override, interim);
+    if (resolved.problem !== null && resolved.problem.part !== 'defaults') problems.push({ ...resolved.problem, envId });
+    byEnv.set(envId, of(resolved.rules));
+  }
+  return { fallback: of(base.rules), byEnv, problems };
 }

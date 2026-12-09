@@ -11777,7 +11777,7 @@
       "owns": [
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "G3 per the mockup (designs: Dozor - настройки, G3) on the real API with a fake source",
         "add-channel dialog per type with validation and secret references (never values)",
@@ -11790,7 +11790,9 @@
         "tests",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (minors in docs/MINORS.md); after merging main: web lint+typecheck clean, web vitest 71 files 1848 tests passed; gate green in the worktree"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

@@ -3,7 +3,7 @@
 // this is not caught here: sequence options (start, increment, owner column), comments, storage and statistics settings of tables and
 // columns, extended statistics, casts, operators, aggregates, collations, domains' details, publications, row data. Extending the dump is T-257.
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import pg from 'pg';
@@ -517,6 +517,117 @@ describe('backfills under FORCE ROW LEVEL SECURITY', () => {
     for (const table of ['"x"', 'orgs; DROP TABLE users', 'Orgs']) {
       await expect(named({ up: [(q) => frame.withoutForce(q, [table], () => Promise.resolve())], down: [] }).up(queryInterface())).rejects.toThrow(/invalid table name/);
     }
+  });
+});
+
+describe('0003-94: outbox_pending_idx holds only what the notify poll of T-287 reads', () => {
+  const FILE = '0003-94-outbox-pending-narrow.cjs';
+  const KEY = 'CREATE INDEX outbox_pending_idx ON public.outbox USING btree (COALESCE(next_retry_at, due_at, created_at))';
+  const NARROW = `${KEY} WHERE ((status = 'pending'::text) AND (kind <> 'realtime'::text))`;
+  // The index of 0002-04, exactly.
+  const WIDE = `${KEY} WHERE (status = 'pending'::text)`;
+  const KIND = " AND kind <> 'realtime'";
+  /**
+   * The poll of the worker as it is in its source: a change of its predicate makes this red instead of testing a copy. The repository is
+   * found through node_modules of the package: in the copy of extension.integration.ts (which has no apps/) that is a junction to the real one.
+   */
+  function notifyPoll(): string {
+    const repository = path.resolve(realpathSync(path.join(PACKAGE, 'node_modules')), '..', '..', '..');
+    const source = readFileSync(path.join(repository, 'apps', 'worker', 'src', 'notifier', 'core', 'rows.ts'), 'utf8');
+    const sql = /export const POLL_SQL = `([^`]+)`;/.exec(source)?.[1];
+    if (sql === undefined) throw new Error('POLL_SQL not found in apps/worker/src/notifier/core/rows.ts');
+    return sql.replace(/\$\{ROW_COLUMNS\}/, 'id');
+  }
+  const POLL = notifyPoll();
+  /** The poll of before T-287: the same statement without the kind. */
+  const OLD_POLL = POLL.replace(KIND, '');
+  const USES = /\b(?:using|Bitmap Index Scan on) outbox_pending_idx\b/;
+  const migration = () => frame.migration(FILE, stepsOf(FILE));
+  /** Every index of the outbox whose name starts like the pending index or its temporary names. */
+  const pendingIndexes = (): Promise<{ name: string; def: string }[]> =>
+    withClient('dozor_owner', async (owner) =>
+      (
+        await owner.query<{ name: string; def: string }>(
+          `SELECT c.relname AS name, pg_get_indexdef(i.indexrelid) AS def FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+            WHERE i.indrelid = 'public.outbox'::regclass AND c.relname LIKE 'outbox\\_pending%' ORDER BY 1`,
+        )
+      ).rows,
+    );
+  /** The plan of a poll as the relay (dozor_system) runs it, without sequential scans: an index is chosen whenever one can serve it. */
+  const plan = (sql: string): Promise<string> =>
+    withClient('dozor_system', async (relay) => {
+      await relay.query('BEGIN');
+      try {
+        await relay.query('SET LOCAL enable_seqscan = off');
+        const now = new Date();
+        const { rows } = await relay.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, [now, now, 100]);
+        return rows.map((row) => row['QUERY PLAN']).join('\n');
+      } finally {
+        await relay.query('ROLLBACK');
+      }
+    });
+  /** Runs `work` with 0003-94 taken back, and applies it again whatever happens. */
+  async function whileDown(work: () => Promise<void>): Promise<void> {
+    const qi = queryInterface();
+    await migration().down(qi);
+    try {
+      await work();
+    } finally {
+      await migration().up(qi);
+    }
+  }
+
+  it('the poll of the worker says the predicate literally, the old one does not', () => {
+    expect(POLL).toMatch(/\bWHERE status = 'pending' AND kind <> 'realtime'\s+AND \(/);
+    expect(POLL).not.toContain('${');
+    expect(OLD_POLL).not.toContain('realtime');
+    expect(OLD_POLL).not.toBe(POLL);
+  });
+
+  it('after up the index is narrowed under its own name; no temporary index is left', async () => {
+    expect(await pendingIndexes()).toEqual([{ name: 'outbox_pending_idx', def: NARROW }]);
+  });
+
+  it('the notify poll uses it; the poll of before T-287 cannot (deploy order: the worker first)', async () => {
+    expect(await plan(POLL)).toMatch(USES);
+    expect(await plan(OLD_POLL)).not.toMatch(/outbox_pending_idx/);
+  });
+
+  it('down restores the index of 0002-04 exactly, both polls use it, and up narrows it again', async () => {
+    await whileDown(async () => {
+      expect(await pendingIndexes()).toEqual([{ name: 'outbox_pending_idx', def: WIDE }]);
+      expect(await plan(POLL)).toMatch(USES);
+      expect(await plan(OLD_POLL)).toMatch(USES);
+    });
+    expect(await pendingIndexes()).toEqual([{ name: 'outbox_pending_idx', def: NARROW }]);
+    expect(await applied()).toContain(FILE);
+  });
+
+  it('a leftover index under the temporary name of up fails it and changes nothing', async () => {
+    await whileDown(async () => {
+      const leftover = `CREATE INDEX outbox_pending_narrow_idx ON public.outbox (created_at)`;
+      await withClient('dozor_owner', (owner) => owner.query(leftover));
+      try {
+        const before = await dump();
+        await expect(migration().up(queryInterface())).rejects.toThrow(/42P07/);
+        expect(await dump()).toEqual(before);
+      } finally {
+        await withClient('dozor_owner', (owner) => owner.query('DROP INDEX IF EXISTS public.outbox_pending_narrow_idx'));
+      }
+    });
+    expect(await pendingIndexes()).toEqual([{ name: 'outbox_pending_idx', def: NARROW }]);
+  });
+
+  it('a leftover index under the temporary name of down fails it and changes nothing', async () => {
+    await withClient('dozor_owner', (owner) => owner.query(`CREATE INDEX outbox_pending_wide_idx ON public.outbox (created_at)`));
+    try {
+      const before = await dump();
+      await expect(migration().down(queryInterface())).rejects.toThrow(/42P07/);
+      expect(await dump()).toEqual(before);
+    } finally {
+      await withClient('dozor_owner', (owner) => owner.query('DROP INDEX IF EXISTS public.outbox_pending_wide_idx'));
+    }
+    expect(await pendingIndexes()).toEqual([{ name: 'outbox_pending_idx', def: NARROW }]);
   });
 });
 

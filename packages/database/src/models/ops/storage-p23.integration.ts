@@ -323,7 +323,9 @@ describe('outbox kind realtime', () => {
     expect(await tryIn(c.orgId, `DELETE FROM outbox WHERE kind = 'realtime'`)).toBe('42501');
   });
 
-  it('the realtime claim has an index of its own; the notify poll of before T-287 keeps its index unchanged (deploy order)', async () => {
+  // 0003-94 (T-346) narrowed outbox_pending_idx to the notify poll of T-287; the round trip and the poll of before T-287 are tested in
+  // src/client/integration/migrations.integration.ts.
+  it('the realtime claim has an index of its own; the notify poll (kind <> realtime) uses the narrowed outbox_pending_idx', async () => {
     await withClient('dozor_system', async (relay) => {
       await relay.query('BEGIN');
       try {
@@ -334,9 +336,9 @@ describe('outbox kind realtime', () => {
           'outbox_realtime_pending_idx',
         );
         expect(
-          await plan(`SELECT id FROM outbox WHERE status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= now())
+          await plan(`SELECT id FROM outbox WHERE status = 'pending' AND kind <> 'realtime' AND (next_retry_at IS NULL OR next_retry_at <= now())
                       ORDER BY coalesce(next_retry_at, due_at, created_at), id LIMIT 100 FOR NO KEY UPDATE SKIP LOCKED`),
-        ).toContain('outbox_pending_idx');
+        ).toMatch(/\b(?:using|Bitmap Index Scan on) outbox_pending_idx\b/);
       } finally {
         await relay.query('ROLLBACK');
       }
@@ -346,7 +348,7 @@ describe('outbox kind realtime', () => {
         owner.query<{ def: string }>(`SELECT pg_get_indexdef('public.outbox_pending_idx'::regclass) AS def`),
       )
     ).rows;
-    expect(index?.def).toMatch(/ WHERE \(status = 'pending'::text\)$/);
+    expect(index?.def).toMatch(/ WHERE \(\(status = 'pending'::text\) AND \(kind <> 'realtime'::text\)\)$/);
   });
 
   it('the relay reads realtime rows of all companies, the app only those of its own', async () => {

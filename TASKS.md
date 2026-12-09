@@ -205,7 +205,7 @@
 | T-293 | Worker stop order follow-ups (found during the T-221 review): close() tells all producers to stop at once (settled together) so the 45 s STOP_HARD_LIMIT_MS budget holds, or the main.ts comment states… | backend | T-221 | ⚙️ CONFIGURED | merged; worker unit 443, tsc 0, eslint 0, integration worker+notifier-wiring 13, check-diff OK 4 files |  |
 | T-294 | Status page custom-domain routing (found during T-091): a public lookup from a verified custom domain to its page slug (for example GET /public/v1/domains/{host} -> {page}, only domain_verified_at se… | backend | T-090, T-091 | ⚙️ CONFIGURED |  |  |
 | T-295 | Public status answer carries the page name and display options (found during T-091): the /status answer of the public API gains the page name (later logo and options); apps/status shows it instead of… | backend | T-090, T-091 | ⬜ TODO |  |  |
-| T-296 | Maintenance and deploys readers skip archived environments (found during the T-177 review): apps/api/src/modules/maintenance/module.ts:28 and deploys/module.ts:51,127 treat an archived environment as… | backend | T-177 | ⬜ TODO |  |  |
+| T-296 | Maintenance and deploys readers skip archived environments (found during the T-177 review): apps/api/src/modules/maintenance/module.ts:28 and deploys/module.ts:51,127 treat an archived environment as… | backend | T-177 | 🟡 IN_PROGRESS |  |  |
 | T-297 | Web demo: a saved postmortem sets has_postmortem (found during T-288): postmortem useSource passes the incidents demo singleton to the postmortem fake; the postmortem sample incident (INC-143) exists… | frontend | T-288 | ⬜ TODO |  |  |
 | T-298 | Worker stop bounds (found during the T-293 review): the scheduler tick checks its stopped flag between claim batches (a backlog pass can exceed 25 s), redis.quit() in the worker closer gets a timeout… | backend | T-293 | ⚙️ CONFIGURED |  |  |
 | T-299 | API incident writers stamp the decision instant (found during the T-212 review): apps/api/src/modules/incidents/escalate.ts and open.ts (its own notificationsOf) write at (database time of the decisi… | backend | T-212 | ⬜ TODO |  |  |
@@ -259,6 +259,7 @@
 | T-348 | Web K4 certificate fields on check rows and S1 environment rename/archive/restore per the mockups (coverage map package 4) | frontend | T-337 | ⚙️ CONFIGURED | web full run 78 files / 2016 tests pass, lint and typecheck green (web348.log exit 0) |  |
 | T-349 | Indexes for the service history reads (found during the T-342 review): audit_log check deletions by service, incidents (org_id, root_service_id, started_at DESC, id DESC), maintenance_windows service… | backend | T-342, T-177 | ⬜ TODO |  |  |
 | T-350 | API for K4 and S1 (found during T-348): certificate fields (issuer, valid_to, days_left, SAN, TLS version) on SSL check rows or results from the stored result details, and the environment summary (se… | backend | T-348, T-345 | ⬜ TODO |  |  |
+| T-351 | Web R1 on-call per the handoff (coverage map package 4): reorder layer members through PATCH /schedules/{id}/layers/{kind}, list vacations from GET /schedules/{id}/vacations, delete an override (no D… | frontend | T-062 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

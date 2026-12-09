@@ -10415,7 +10415,7 @@
         "apps/worker/src/janitor/scopes.ts",
         "packages/core/src/environments/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "archived environments grant nothing in maintenance and deploys",
         "one RESTORE_MS in core",
@@ -10426,8 +10426,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-09T17:13:12.835Z"
     },
     {
       "id": "T-297",
@@ -12123,6 +12123,35 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-351",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web R1 on-call per the handoff (coverage map package 4): reorder layer members through PATCH /schedules/{id}/layers/{kind}, list vacations from GET /schedules/{id}/vacations, delete an override (no DELETE endpoint in API.md: reported as a gap, not faked)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-062"
+      ],
+      "owns": [
+        "apps/web/src/features/oncall/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "reorder layer members per the mockup with the API's errors",
+        "vacations listed per the mockup",
+        "override deletion: the missing API reported, UI not faked",
+        "ru/en",
+        "tests",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-09T17:13:13.524Z"
     }
   ]
 }

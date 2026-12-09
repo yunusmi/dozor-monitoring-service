@@ -70,3 +70,4 @@ Each item: task it came from, where, what. Strike through when done.
 - The preview answer cannot say which services the server used; a focus refetch before the list refetch can show new states under the old signature briefly (needs the API to return component service ids).
 - The preview invalidation before the re-render refetches the key about to go inactive (one wasted request per publish or rebase).
 - The fake preview always returns SAMPLE_PREVIEW, so the final assertion of the moved-services tests proves the redraw, not the state.
+- T-347: the leave-guard focus test ("Stay is focused") failed once in the full web run under load and passes alone (74/74); same class as the onboarding focus flake.

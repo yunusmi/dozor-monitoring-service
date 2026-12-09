@@ -1,8 +1,11 @@
-// Database tests of the storage of packages 2 and 3 (T-310, migrations 0003-60 to 0003-63): alert rules and their overrides, the digest
+// Database tests of the storage of packages 2 and 3 (T-310, migrations 0003-90 to 0003-93): alert rules and their overrides, the digest
 // settings, snoozes, once-only sends and the outbox kind `realtime`. Isolation, grants against the declared matrix, models and the catalog
 // are covered by the general tests through area.ts; here: the constraints, the upserts the API and the worker run, what the app may not
 // change, cascades, and two workers racing for one send.
-import type pg from 'pg';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import pg from 'pg';
+import { Sequelize } from 'sequelize';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   type App,
@@ -12,6 +15,9 @@ import {
   connect,
   createAccount,
   createCompany,
+  MAIN,
+  PACKAGE,
+  params,
   stateOf,
   withClient,
 } from '../../client/integration/support.ts';
@@ -104,16 +110,26 @@ describe('digest settings', () => {
     ON CONFLICT (org_id) DO UPDATE SET enabled = EXCLUDED.enabled, send_time = EXCLUDED.send_time, timezone = EXCLUDED.timezone,
       sections = EXCLUDED.sections, enabled_at = EXCLUDED.enabled_at`;
   const write = (c: Company, change: Partial<{ enabled: boolean; time: string; timezone: string; sections: unknown; enabledAt: Date | null }>) =>
-    tryIn(c.orgId, upsert, [c.orgId, change.enabled ?? true, change.time ?? '09:00', change.timezone ?? 'UTC', change.sections ?? [], change.enabledAt ?? null]);
+    tryIn(c.orgId, upsert, [c.orgId, change.enabled ?? true, change.time ?? '09:00', change.timezone ?? 'UTC', change.sections ?? [], change.enabledAt === undefined ? (change.enabled === false ? null : new Date()) : change.enabledAt]);
 
   it('the upsert of the API replaces the row of the company', async () => {
     const c = await createCompany(db);
     const at = new Date(Date.UTC(2026, 11, 9, 8, 0, 0, 123));
-    await commit(c.orgId, upsert, [c.orgId, false, '23:59', 'Asia/Tokyo', ['a'], at]);
+    await commit(c.orgId, upsert, [c.orgId, true, '23:59', 'Asia/Tokyo', ['a'], at]);
     expect(await commit(c.orgId, 'SELECT enabled, send_time, timezone, sections, enabled_at FROM digest_settings')).toEqual([
-      { enabled: false, send_time: '23:59', timezone: 'Asia/Tokyo', sections: ['a'], enabled_at: at },
+      { enabled: true, send_time: '23:59', timezone: 'Asia/Tokyo', sections: ['a'], enabled_at: at },
     ]);
+    await commit(c.orgId, upsert, [c.orgId, false, '23:59', 'Asia/Tokyo', ['a'], null]);
+    expect(await commit(c.orgId, 'SELECT enabled, enabled_at FROM digest_settings')).toEqual([{ enabled: false, enabled_at: null }]);
     expect(await tryIn(c.orgId, 'DELETE FROM digest_settings')).toBe('42501');
+  });
+
+  it('enabled_at is set exactly while the digest is on', async () => {
+    const c = await createCompany(db);
+    expect(await write(c, { enabled: true, enabledAt: null })).toBe('23514');
+    expect(await write(c, { enabled: false, enabledAt: new Date() })).toBe('23514');
+    expect(await write(c, { enabled: false, enabledAt: null })).toBeNull();
+    expect(await write(c, { enabled: true, enabledAt: new Date() })).toBeNull();
   });
 
   it('the time is HH:MM of a day, exactly', async () => {
@@ -307,7 +323,7 @@ describe('outbox kind realtime', () => {
     expect(await tryIn(c.orgId, `DELETE FROM outbox WHERE kind = 'realtime'`)).toBe('42501');
   });
 
-  it('the realtime claim and the notify poll each have an index without the rows of the other', async () => {
+  it('the realtime claim has an index of its own; the notify poll of before T-287 keeps its index unchanged (deploy order)', async () => {
     await withClient('dozor_system', async (relay) => {
       await relay.query('BEGIN');
       try {
@@ -318,7 +334,7 @@ describe('outbox kind realtime', () => {
           'outbox_realtime_pending_idx',
         );
         expect(
-          await plan(`SELECT id FROM outbox WHERE status = 'pending' AND kind <> 'realtime' AND (next_retry_at IS NULL OR next_retry_at <= now())
+          await plan(`SELECT id FROM outbox WHERE status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= now())
                       ORDER BY coalesce(next_retry_at, due_at, created_at), id LIMIT 100 FOR NO KEY UPDATE SKIP LOCKED`),
         ).toContain('outbox_pending_idx');
       } finally {
@@ -330,7 +346,7 @@ describe('outbox kind realtime', () => {
         owner.query<{ def: string }>(`SELECT pg_get_indexdef('public.outbox_pending_idx'::regclass) AS def`),
       )
     ).rows;
-    expect(index?.def).toMatch(/WHERE \(\(status = 'pending'::text\) AND \(kind <> 'realtime'::text\)\)$/);
+    expect(index?.def).toMatch(/ WHERE \(status = 'pending'::text\)$/);
   });
 
   it('the relay reads realtime rows of all companies, the app only those of its own', async () => {
@@ -342,3 +358,61 @@ describe('outbox kind realtime', () => {
     expect(await commit(c.orgId, `SELECT DISTINCT org_id FROM outbox WHERE kind = 'realtime'`)).toEqual([{ org_id: c.orgId }]);
   });
 });
+
+describe('the owner and the migration are not limited by the trigger', () => {
+  it('deleting a company takes its notify and realtime outbox rows along (the cascade runs as the owner)', async () => {
+    const c = await createCompany(db);
+    await withClient('dozor_owner', async (owner) => {
+      await owner.query('BEGIN');
+      try {
+        // FORCE also filters the owner, who has no policy: lifted inside this transaction only, which is rolled back.
+        await owner.query('ALTER TABLE public.orgs NO FORCE ROW LEVEL SECURITY; ALTER TABLE public.outbox NO FORCE ROW LEVEL SECURITY');
+        const kinds = async (): Promise<string[]> =>
+          (await owner.query<{ kind: string }>('SELECT DISTINCT kind FROM public.outbox WHERE org_id = $1 ORDER BY kind', [c.orgId])).rows.map((r) => r.kind);
+        expect(await kinds()).toEqual(['notify', 'realtime']);
+        expect((await owner.query('DELETE FROM public.orgs WHERE id = $1', [c.orgId])).rowCount).toBe(1);
+        expect(await kinds()).toEqual([]);
+      } finally {
+        await owner.query('ROLLBACK');
+      }
+    });
+  });
+
+  it('undoing 0003-92 with realtime rows deletes them, keeps every other row, and up again restores the kind', async () => {
+    interface Frame {
+      migration: (file: string, list: unknown) => { up: (qi: unknown) => Promise<void>; down: (qi: unknown) => Promise<void> };
+    }
+    const load = createRequire(import.meta.url);
+    const frame = load(path.join(PACKAGE, 'config', 'migration.cjs')) as Frame;
+    const file = '0003-92-outbox-realtime.cjs';
+    const { steps } = load(path.join(PACKAGE, 'migrations', file)) as { steps: unknown };
+    const migration = frame.migration(file, steps);
+    const { host, port, user, password, database } = params('dozor_owner', MAIN);
+    const sequelize = new Sequelize({ dialect: 'postgres', dialectModule: pg, host, port, username: user, password, database, logging: false });
+    const c = await createCompany(db);
+    const count = async (kind: string): Promise<number> =>
+      withClient('dozor_system', async (relay) => (await relay.query<{ n: number }>('SELECT count(*)::int AS n FROM public.outbox WHERE org_id = $1 AND kind = $2', [c.orgId, kind])).rows[0]?.n ?? -1);
+    const relayMayDelete = (): Promise<{ d: boolean } | undefined> =>
+      withClient('dozor_owner', async (owner) => (await owner.query<{ d: boolean }>(`SELECT has_table_privilege('dozor_system', 'public.outbox', 'DELETE') AS d`)).rows[0]);
+    expect(await count('realtime')).toBe(1);
+    expect(await count('notify')).toBe(1);
+    let down = false;
+    try {
+      await migration.down(sequelize.getQueryInterface());
+      down = true;
+      expect(await count('realtime')).toBe(0);
+      expect(await count('notify')).toBe(1);
+      expect(await relayMayDelete()).toEqual({ d: false });
+      expect(await insertRealtime(c)).toBe('23514');
+    } finally {
+      if (down) await migration.up(sequelize.getQueryInterface());
+      await sequelize.close();
+    }
+    expect(await relayMayDelete()).toEqual({ d: true });
+    expect(await insertRealtime(c)).toBeNull();
+  });
+});
+
+function insertRealtime(c: Company): Promise<string | null> {
+  return tryIn(c.orgId, 'INSERT INTO outbox (org_id, kind, payload) VALUES ($1, $2, $3)', [c.orgId, 'realtime', json({ v: 1, event: { type: 'x' } })]);
+}

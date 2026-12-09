@@ -12034,7 +12034,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/environments/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "K4: SSL checks show issuer, expiry and days left per the mockup from existing API data",
         "S1: rename, archive and restore an environment with confirmation and the API's errors",
@@ -12046,7 +12046,7 @@
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 raw checks.ssl.* worker keys (expired, host_mismatch...) shown as failure text; minors unused cert prop, G1 SSL reads staleTime and focus refetch vs rate limit, newest no_data hides the level, restore wording",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T14:55:19.003Z"
     },

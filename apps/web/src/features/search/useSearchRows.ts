@@ -34,14 +34,15 @@ export function useDebounced<T>(value: T, ms: number): T {
 /**
  * The data of X6 for one typed text, shared by the page and the palette: the debounced request, the rows in the order they are shown
  * (grouped), and whether the rows answer exactly the text in the field (`settled`). A row of an unsettled list must not be opened.
+ * `everyEnvironment`: the environment filter is reset (X7 "Сбросить фильтры"): every environment the member may see, as when none is chosen.
  */
-export function useSearchRows(source: SearchSource, query: string, debounceMs: number) {
+export function useSearchRows(source: SearchSource, query: string, debounceMs: number, everyEnvironment = false) {
   const t = messages.useT();
   const navigate = useNavigate();
   const { company, environment } = useSession();
   const text = query.trim();
   const term = useDebounced(text, debounceMs);
-  const envId = environment?.id ?? null;
+  const envId = everyEnvironment ? null : (environment?.id ?? null);
 
   const result = useQuery({
     queryKey: queryKey({ orgId: company?.id ?? '', envId }, 'search', term),

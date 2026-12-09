@@ -34,6 +34,30 @@ interface Saved {
   readonly checked: boolean;
 }
 
+/** The http answer of a saved service (its first real http probe): shown in the row, it never undoes the save. */
+type HttpAnswer =
+  | { readonly state: 'checking' }
+  | { readonly state: 'done'; readonly ok: boolean; readonly status: number | null; readonly latencyMs: number | null }
+  | { readonly state: 'unknown' };
+
+const msOf = (latencyMs: number): number => Math.round(latencyMs);
+
+function httpText(t: OnboardingT, a: HttpAnswer): string {
+  if (a.state === 'checking') return t('httpChecking');
+  if (a.state === 'unknown') return t('httpUnknown');
+  if (a.status === null) return t('httpNoAnswer');
+  return a.latencyMs === null ? t('httpStatus', { status: a.status }) : t('httpStatusTime', { status: a.status, ms: msOf(a.latencyMs) });
+}
+
+/** Runs `job` over `items` with at most `width` at once. */
+async function pool<T>(items: readonly T[], width: number, job: (item: T) => Promise<void>): Promise<void> {
+  const queue = [...items];
+  const worker = async (): Promise<void> => {
+    for (let item = queue.shift(); item !== undefined; item = queue.shift()) await job(item);
+  };
+  await Promise.all(Array.from({ length: Math.min(width, queue.length) }, worker));
+}
+
 /** O3: the quick list of http addresses. Next is blocked until one address answers; an address that does not answer is not saved. */
 export function ServicesStep({
   source,
@@ -55,6 +79,7 @@ export function ServicesStep({
   const [rows, setRows] = useState<readonly ServiceRow[]>(() => [fresh()]);
   const [results, setResults] = useState<ReadonlyMap<number, RowResult>>(new Map());
   const [saved, setSaved] = useState<ReadonlyMap<number, Saved>>(new Map());
+  const [http, setHttp] = useState<ReadonlyMap<number, HttpAnswer>>(new Map());
   const [rowErrors, setRowErrors] = useState<ReadonlyMap<number, string>>(new Map());
   // rows whose createService ended unknown: the service may exist, so the row stays as it was until a retry with the same key settles it
   const [unsure, setUnsure] = useState<ReadonlySet<number>>(new Set());
@@ -98,12 +123,25 @@ export function ServicesStep({
 
   const checkAll = async (): Promise<void> => {
     setTouched(true);
-    const todo = rows.filter((r) => saved.get(r.id) === undefined && rowProblem(r, rows) === null);
-    const queue = [...todo];
-    const worker = async (): Promise<void> => {
-      for (let row = queue.shift(); row !== undefined; row = queue.shift()) await probeRow(row);
-    };
-    await Promise.all(Array.from({ length: Math.min(PROBES_AT_ONCE, todo.length) }, worker));
+    await pool(rows.filter((r) => saved.get(r.id) === undefined && rowProblem(r, rows) === null), PROBES_AT_ONCE, probeRow);
+  };
+
+  // the http probe of a saved service: the server joins the path to the service's own address (T-201 needs service_id for http)
+  const probeHttp = async ({ rowId, entry }: { rowId: number; entry: Saved }): Promise<void> => {
+    if (productionId === null) return;
+    setHttp((cur) => new Map(cur).set(rowId, { state: 'checking' }));
+    let answer: HttpAnswer;
+    try {
+      const a = await source.probe(
+        { kind: 'http', config: { method: 'GET', path: entry.path, expect: { status: '2xx' } }, env_id: productionId, run_from: 'fra', service_id: entry.serviceId },
+        aborter.current.signal,
+      );
+      answer = { state: 'done', ok: a.ok, status: a.status, latencyMs: a.latencyMs };
+    } catch (e) {
+      if (isAbort(e)) return;
+      answer = { state: 'unknown' };
+    }
+    setHttp((cur) => new Map(cur).set(rowId, answer));
   };
 
   const update = (id: number, patch: Partial<Pick<ServiceRow, 'name' | 'url'>>): void => {
@@ -142,6 +180,7 @@ export function ServicesStep({
     setSaving(true);
     setError(null);
     const errors = new Map<number, string>();
+    const checkedNow: { rowId: number; entry: Saved }[] = [];
     let failed = false;
     for (const row of ready) {
       const address = parseAddress(row.url);
@@ -169,6 +208,7 @@ export function ServicesStep({
         );
         const done: Saved = { ...entry, checked: true };
         setSaved((cur) => new Map(cur).set(row.id, done));
+        checkedNow.push({ rowId: row.id, entry: done });
       } catch (e) {
         failed = true;
         const outcome = outcomeOf(e);
@@ -184,11 +224,9 @@ export function ServicesStep({
     }
     setRowErrors(errors);
     setSaving(false);
-    if (failed) {
-      setError((cur) => cur ?? t('saveFailed'));
-      return;
-    }
-    onDone();
+    if (failed) setError((cur) => cur ?? t('saveFailed'));
+    // the step stays: the rows now show the http status and time of each saved service, and "Next" goes on
+    await pool(checkedNow, PROBES_AT_ONCE, probeHttp);
   };
 
   // saveAll retries every row that waits, not one: the label says so
@@ -206,7 +244,16 @@ export function ServicesStep({
 
   const verdictCell = (row: ServiceRow): ReactNode => {
     const entry = saved.get(row.id);
-    if (entry?.checked === true) return <span className="ob-res"><CheckCircle size={16} aria-hidden="true" />{t('savedRow')}</span>;
+    if (entry?.checked === true) {
+      const answer = http.get(row.id);
+      const bad = answer !== undefined && (answer.state === 'unknown' || (answer.state === 'done' && !answer.ok));
+      return (
+        <span className={bad ? 'ob-res ob-res-bad' : 'ob-res'}>
+          {answer?.state === 'checking' ? <CircleNotch size={16} aria-hidden="true" className="ob-spin" /> : bad ? <Warning size={16} aria-hidden="true" /> : <CheckCircle size={16} aria-hidden="true" />}
+          <span role="status">{answer === undefined ? t('savedRow') : t('savedHttp', { answer: httpText(t, answer) })}</span>
+        </span>
+      );
+    }
     if (entry !== undefined) {
       // the service exists but its check does not: the row is frozen and only the check is retried
       return saving ? (
@@ -298,6 +345,7 @@ export function ServicesStep({
         <Button variant="ghost" type="button" disabled={rows.length >= MAX_SERVICES_AT_ONCE || saving} onClick={addRow}>{t('addRow')}</Button>
         <span className="dz-text-muted">{rows.length >= MAX_SERVICES_AT_ONCE ? t('tooManyRows', { max: MAX_SERVICES_AT_ONCE }) : t('pasteHint')}</span>
       </div>
+      {[...http.values()].some((a) => a.state === 'done' && !a.ok) && <p className="ob-note dz-text-muted">{t('httpBadNote')}</p>}
       {error !== null && <Banner tone="problem" announce="assertive" title={error} />}
       {skipAsked && unfinished && <Banner tone="problem" announce="assertive" title={t('skipUnfinished')} />}
       <div className="ob-actions">
@@ -316,7 +364,7 @@ export function ServicesStep({
           {...(ready.length === 0 && doneCount === 0 ? { 'aria-describedby': 'ob-need-one' } : {})}
           onClick={() => { if (ready.length === 0) onDone(); else void saveAll(); }}
         >
-          {t('addServices', { count: ready.length + doneCount })}
+          {ready.length === 0 && doneCount > 0 ? t('next') : t('addServices', { count: ready.length + doneCount })}
         </Button>
       </div>
       {ready.length === 0 && doneCount === 0 && <p id="ob-need-one" className="ob-note dz-text-muted">{t('needOne')}</p>}

@@ -1,0 +1,115 @@
+import { Banner } from '@dozor/ui/banner';
+import { Button } from '@dozor/ui/button';
+import { Tag } from '@dozor/ui/tag';
+import { PaperPlaneTilt } from '@phosphor-icons/react/dist/ssr/PaperPlaneTilt';
+import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { isAbort, queryKey, useCompanyScope } from '../../app/public';
+import { ChannelDialog } from '../alerting/ChannelDialog';
+import { isForbidden, readSaveProblem, useRights } from '../alerting/problems';
+import type { AlertingSource, ChannelView } from '../alerting/source';
+import { messages } from './messages';
+import { useFocusOnMount } from './focus';
+
+/** The longest reason of a failed test shown (the server's own sentence, shown as data). */
+const REASON_MAX = 300;
+
+const readRetry = (n: number, e: unknown): boolean => !isAbort(e) && !isForbidden(e) && n < 1;
+
+/**
+ * Step 4: where alerts go. The company channels (`GET /channels`), a new one through the dialog of the notification settings (G3,
+ * `POST /channels`, admin per Q-54 provisional) and a test alert per channel (`POST /channels/{id}/test`). Which events go to which
+ * channel (`PUT /routes`) stays in the settings: the wizard does not route. The whole step may be skipped.
+ */
+export function NotifyStep({ channels: source, onFinish }: { channels: AlertingSource; onFinish: () => void }) {
+  const t = messages.useT();
+  const heading = useFocusOnMount<HTMLHeadingElement>();
+  const scope = useCompanyScope();
+  const { canEdit } = useRights('admin');
+  const [adding, setAdding] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [reason, setReason] = useState('');
+  const list = useQuery({ queryKey: queryKey(scope, 'channels'), queryFn: ({ signal }) => source.listChannels(signal), retry: readRetry });
+
+  const test = useMutation({
+    mutationFn: (c: ChannelView) => source.testChannel(c.id).then((r) => ({ r, c })),
+    onSuccess: ({ r, c }) => {
+      setNotice(r.ok ? t('notifyTestOk', { name: c.name }) : t('notifyTestFailed', { name: c.name }));
+      setReason(!r.ok && r.error !== null ? t('notifyTestReason', { reason: r.error.slice(0, REASON_MAX) }) : '');
+    },
+    onError: (e, c) => {
+      setReason('');
+      setNotice(readSaveProblem(e).kind === 'forbidden' ? t('notifyTestForbidden', { name: c.name }) : t('notifyTestUnknown', { name: c.name }));
+    },
+  });
+
+  const channels = list.data ?? [];
+  let body;
+  if (list.isPending) body = <p className="ob-note dz-text-muted" role="status" aria-busy="true">{t('notifyLoading')}</p>;
+  else if (list.isError) {
+    body = <Banner tone="problem" announce="assertive" title={t('notifyLoadFailed')} action={<Button variant="secondary" onClick={() => { void list.refetch(); }}>{t('notifyRetry')}</Button>} />;
+  } else if (channels.length === 0) body = <p className="ob-note ob-bad">{t('notifyEmpty')}</p>;
+  else {
+    body = (
+      <ul className="ob-channels" aria-label={t('notifyKicker')}>
+        {channels.map((c) => (
+          <li key={c.id} className="ob-channel">
+            <span className="ob-channel-text">
+              <span>{c.name}</span>
+              {c.detail !== '' && <span className="ob-note dz-text-muted ob-mono">{c.detail}</span>}
+            </span>
+            <Tag variant="neutral">{c.enabled ? t('notifyOn') : t('notifyOff')}</Tag>
+            {canEdit && (
+              <Button
+                variant="ghost"
+                icon={<PaperPlaneTilt size={16} />}
+                disabled={!c.enabled}
+                loading={test.isPending && test.variables?.id === c.id}
+                aria-label={t('notifyTestLabel', { name: c.name })}
+                onClick={() => { setNotice(''); setReason(''); test.mutate(c); }}
+              >
+                {t('notifyTest')}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  return (
+    <section className="ob-step ob-notify">
+      <header className="ob-head">
+        <h1 className="ob-h1" tabIndex={-1} ref={heading}>{t('notifyTitle')}</h1>
+        <p className="ob-lead dz-text-muted">{t('notifyText')}</p>
+      </header>
+      <div className="ob-card">
+        <span className="ob-kicker">{t('notifyKicker')}</span>
+        {body}
+        <div role="status" className="ob-note">
+          {notice}
+          {reason === '' ? null : <span className="dz-text-muted"> {reason}</span>}
+        </div>
+        {canEdit ? (
+          <div><Button variant="secondary" type="button" icon={<Plus size={16} />} onClick={() => { setNotice(''); setReason(''); setAdding(true); }}>{t('notifyAdd')}</Button></div>
+        ) : (
+          <p className="ob-note dz-text-muted">{t('notifyReadOnly')}</p>
+        )}
+        <p className="ob-note dz-text-muted">{t('notifyRoutes')}</p>
+      </div>
+      <div className="ob-actions">
+        <Button type="button" variant="ghost" className="ob-end" onClick={onFinish}>{t('later')}</Button>
+        <Button type="button" variant="primary" onClick={onFinish}>{t('finish')}</Button>
+      </div>
+      {canEdit && adding && (
+        <ChannelDialog
+          source={source}
+          mode={{ kind: 'create' }}
+          onClose={() => { setAdding(false); }}
+          onSaved={(c) => { setAdding(false); setNotice(t('notifyAdded', { name: c.name })); }}
+        />
+      )}
+    </section>
+  );
+}

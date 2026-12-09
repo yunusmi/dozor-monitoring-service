@@ -4,9 +4,12 @@ import { Eye } from '@phosphor-icons/react/dist/ssr/Eye';
 import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useSession, useSessionActions } from '../../app/public';
+import type { AlertingSource } from '../alerting/source';
+import { useAlertingSource } from '../alerting/useSource';
 import { AgentStep } from './AgentStep';
 import { CompanyStep } from './CompanyStep';
 import { messages } from './messages';
+import { NotifyStep } from './NotifyStep';
 import { PRODUCTION_KEY } from './contract';
 import { STEPS_TOTAL } from './rules';
 import { ServicesStep } from './ServicesStep';
@@ -14,7 +17,7 @@ import type { OnboardingSource } from './source';
 import { useOnboardingSource } from './useSource';
 import './onboarding.css';
 
-type Step = 1 | 2 | 3;
+type Step = 1 | 2 | 3 | 4;
 
 function Progress({ step }: { step: Step }) {
   const t = messages.useT();
@@ -29,8 +32,11 @@ function Progress({ step }: { step: Step }) {
   );
 }
 
-/** The wizard O2-O4. It works on a fresh account (no company yet) and on one that already has a company (starts at the services). */
-export function OnboardingView({ source, pollMs, maxWaitMs }: { source: OnboardingSource; pollMs?: number; maxWaitMs?: number }) {
+/**
+ * The wizard: company (O2), services (O3), agent (O4), notifications (step 4 of 4). It works on a fresh account (no company yet) and on
+ * one that already has a company (starts at the services). `channels` is the channels API of the notification settings (alerting).
+ */
+export function OnboardingView({ source, channels, pollMs, maxWaitMs }: { source: OnboardingSource; channels: AlertingSource; pollMs?: number; maxWaitMs?: number }) {
   const t = messages.useT();
   const { company } = useSession();
   const actions = useSessionActions();
@@ -50,8 +56,10 @@ export function OnboardingView({ source, pollMs, maxWaitMs }: { source: Onboardi
     );
   } else if (step === 2) {
     body = <ServicesStep source={source} productionId={production?.id ?? null} onDone={() => { setStep(3); }} onSkip={() => { setStep(3); }} />;
+  } else if (step === 3) {
+    body = <AgentStep source={source} envs={environments} onNext={() => { setStep(4); }} {...(pollMs === undefined ? {} : { pollMs })} {...(maxWaitMs === undefined ? {} : { maxWaitMs })} />;
   } else {
-    body = <AgentStep source={source} envs={environments} onFinish={finish} {...(pollMs === undefined ? {} : { pollMs })} {...(maxWaitMs === undefined ? {} : { maxWaitMs })} />;
+    body = <NotifyStep channels={channels} onFinish={finish} />;
   }
 
   return (
@@ -65,6 +73,7 @@ export function OnboardingView({ source, pollMs, maxWaitMs }: { source: Onboardi
 export default function OnboardingPage() {
   const t = messages.useT();
   const source = useOnboardingSource();
-  if (source === null) return <p role="status" aria-busy="true" className="ob-page dz-text-muted">{t('sourceLoading')}</p>;
-  return <OnboardingView source={source} />;
+  const channels = useAlertingSource();
+  if (source === null || channels === null) return <p role="status" aria-busy="true" className="ob-page dz-text-muted">{t('sourceLoading')}</p>;
+  return <OnboardingView source={source} channels={channels} />;
 }

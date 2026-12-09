@@ -2,6 +2,8 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NetworkError } from '../../app/api/errors';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
+import { createFakeAlertingSource, FAKE_CHANNELS } from '../alerting/fake';
+import type { AlertingSource } from '../alerting/source';
 import { createFakeOnboardingSource, type FakeOnboarding, type FakeOnboardingOptions } from './fake';
 import { apiError, mountWizard, WITH_COMPANY, WITHOUT_COMPANY } from './harness.test-utils';
 
@@ -26,6 +28,12 @@ async function services(options: FakeOnboardingOptions = {}): Promise<FakeOnboar
   await mountWizard(source, WITH_COMPANY);
   await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
   return source;
+}
+
+/** After a save the step stays and shows the http answers; "Дальше" goes on to the agent. */
+async function nextAfterSave(): Promise<void> {
+  click(await screen.findByRole('button', { name: 'Дальше' }));
+  await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
 }
 
 function fillRow(n: number, name: string, url: string): void {
@@ -177,11 +185,63 @@ describe('O3 first services', () => {
     await screen.findByText('отвечает · 40 мс');
     expect(screen.getByText(/1 из 2 отвечают/)).toBeTruthy();
     click(button('Добавить 1 сервис'));
-    await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
+    await nextAfterSave();
     expect(source.bodies).toHaveLength(2);
     expect(source.bodies[0]).toEqual({ name: 'auth', type: 'http', envs: [{ env_id: anyString, base_url: 'https://auth.padelapp.club', enabled: true }] });
     expect(source.bodies[1]).toEqual({ kind: 'http', config: { method: 'GET', path: '/api', expect: { status: '2xx' } }, run_from: ['fra', 'hel'] });
     expect(source.calls.filter((c) => c.startsWith('createService'))).toEqual(['createService auth']);
+  });
+
+  it('after the save each row shows the http status and time of a real http probe of ITS service; before it, only tcp is asked', async () => {
+    const fake = createFakeOnboardingSource();
+    const probes: unknown[] = [];
+    await mountWizard({ ...fake, probe: (body, signal) => { probes.push(body); return fake.probe(body, signal); } }, WITH_COMPANY);
+    await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    await screen.findByText('отвечает · 40 мс');
+    // before the service exists the API runs no http test (T-201: service_id is required for http)
+    expect(probes).toEqual([{ kind: 'tcp', config: { host: 'auth.padelapp.club', port: 443 }, env_id: anyString, run_from: 'fra' }]);
+    click(button('Добавить 1 сервис'));
+    expect(await screen.findByText('добавлен · 200 · 90 мс')).toBeTruthy();
+    const serviceId = '00000000-0000-4000-8000-000000001001';
+    expect(probes[1]).toEqual({ kind: 'http', config: { method: 'GET', path: '/api', expect: { status: '2xx' } }, env_id: (probes[0] as { env_id: string }).env_id, run_from: 'fra', service_id: serviceId });
+    // the probe comes after the service and its check exist
+    expect(fake.calls.slice(-3)).toEqual(['createService auth', `createCheck ${serviceId} /api`, `probeHttp ${serviceId} /api`]);
+    expect(screen.queryByText(/ответил не 2xx/)).toBeNull();
+    await nextAfterSave();
+  });
+
+  it('a non-2xx answer is shown with its status and a note; the saved service and check stay', async () => {
+    const source = await services({ http: { '/api': { status: 503, latencyMs: 80.4 } } });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    await screen.findByText('отвечает · 40 мс');
+    click(button('Добавить 1 сервис'));
+    expect(await screen.findByText('добавлен · 503 · 80 мс')).toBeTruthy();
+    expect(screen.getByText(/Адрес ответил не 2xx/)).toBeTruthy();
+    expect(source.calls.filter((c) => c.startsWith('createCheck'))).toHaveLength(1);
+    expect(source.calls.filter((c) => c.startsWith('probeHttp'))).toHaveLength(1);
+    await nextAfterSave();
+  });
+
+  it('no http answer, an answer without time and a failed probe are said as such, never as 200', async () => {
+    await services({
+      http: { '/a': { status: null, latencyMs: null }, '/b': { status: 204, latencyMs: null } },
+      fail: (call) => (call.startsWith('probeHttp') && call.endsWith(' /c') ? new NetworkError(new Error('down')) : null),
+    });
+    fillRow(1, 'a', 'https://a.padelapp.club/a');
+    click(button('+ строка'));
+    fillRow(2, 'b', 'https://b.padelapp.club/b');
+    click(button('+ строка'));
+    fillRow(3, 'c', 'https://c.padelapp.club/c');
+    click(button('Проверить все'));
+    await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(3); });
+    click(button('Добавить 3 сервиса'));
+    expect(await screen.findByText('добавлен · нет ответа по HTTP')).toBeTruthy();
+    expect(await screen.findByText('добавлен · 204')).toBeTruthy();
+    expect(await screen.findByText('добавлен · HTTP-ответ проверить не удалось')).toBeTruthy();
+    expect(screen.queryByText(/200/)).toBeNull();
   });
 
   it('a failed save keeps what was saved and retries only the rest', async () => {
@@ -196,11 +256,13 @@ describe('O3 first services', () => {
     expect(await screen.findByText('сервис с таким названием уже есть')).toBeTruthy();
     expect(screen.getByText(/Часть сервисов не сохранилась/)).toBeTruthy();
     click(button('Добавить 2 сервиса'));
-    await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
+    await nextAfterSave();
     expect(source.calls.filter((c) => c === 'createService a')).toHaveLength(1);
     expect(source.calls.filter((c) => c === 'createService b')).toHaveLength(2);
     // the first row was saved completely: its service AND its check exist once
     expect(source.calls.filter((c) => c.startsWith('createCheck') && c.endsWith(' /'))).toHaveLength(2);
+    // each saved service got its http probe once: the retry does not probe the row saved before again
+    expect(source.calls.filter((c) => c.startsWith('probeHttp'))).toHaveLength(2);
   });
 
   it('pasting a list fills one row per line with names from the hosts', async () => {
@@ -229,11 +291,64 @@ describe('O4 agent', () => {
     return source;
   }
 
-  it('can be skipped: the way out is open without an agent', async () => {
+  it('can be skipped: the way out is open without an agent, both buttons lead to step 4', async () => {
     const source = await agentStep();
-    expect((button('Открыть Dozor') as HTMLButtonElement).disabled).toBe(false);
+    expect((button('Дальше: уведомления') as HTMLButtonElement).disabled).toBe(false);
     expect((button('Позже') as HTMLButtonElement).disabled).toBe(false);
     expect(source.calls).toEqual([]);
+    click(button('Позже'));
+    await screen.findByRole('heading', { level: 1, name: 'Куда присылать алерты' });
+    expect(screen.getByText('Шаг 4 из 4')).toBeTruthy();
+    expect(source.calls).toEqual([]);
+  });
+
+  it('"Дальше: уведомления" opens step 4 of 4', async () => {
+    await agentStep();
+    expect(screen.getByText('Шаг 3 из 4')).toBeTruthy();
+    click(button('Дальше: уведомления'));
+    await screen.findByRole('heading', { level: 1, name: 'Куда присылать алерты' });
+    expect(screen.getByText('Шаг 4 из 4')).toBeTruthy();
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('4');
+  });
+
+  it('discovery: without an endpoint the card is a placeholder and nothing is asked', async () => {
+    const source = await agentStep();
+    type(screen.getByLabelText(/Имя агента/), 'a1');
+    click(button('Получить команду'));
+    source.connect();
+    await screen.findByText('Агент a1 подключился');
+    const card = screen.getByText('Найдено в сети агента').parentElement as HTMLElement;
+    expect(within(card).getByText(/Автообнаружение пока недоступно/)).toBeTruthy();
+    expect(source.calls.some((c) => c.startsWith('discovered'))).toBe(false);
+  });
+
+  it('discovery: a source with the endpoint feeds the card once the agent is online', async () => {
+    const source = createFakeOnboardingSource({ discovered: [{ kind: 'postgres', host: '10.0.4.12', port: 5432 }, { kind: 'redis', host: '10.0.4.20', port: 6379 }] });
+    await agentStep(source);
+    const card = screen.getByText('Найдено в сети агента').parentElement as HTMLElement;
+    expect(within(card).getByText('Список появится, когда агент подключится.')).toBeTruthy();
+    type(screen.getByLabelText(/Имя агента/), 'a1');
+    click(button('Получить команду'));
+    await screen.findByText('Ждём, когда агент a1 подключится…');
+    expect(source.calls.some((c) => c.startsWith('discovered'))).toBe(false);
+    source.connect();
+    expect(await within(card).findByText('postgres · 10.0.4.12:5432')).toBeTruthy();
+    expect(within(card).getByText('redis · 10.0.4.20:6379')).toBeTruthy();
+    expect(within(card).queryByText(/Автообнаружение пока недоступно/)).toBeNull();
+    expect(source.calls.filter((c) => c.startsWith('discovered'))).toEqual(['discovered 00000000-0000-4000-8000-0000000000a1']);
+  });
+
+  it('discovery: a failed read is said, the retry asks again; an empty answer is said', async () => {
+    let n = 0;
+    const source = createFakeOnboardingSource({ discovered: [], fail: (call) => (call.startsWith('discovered') && (n += 1) === 1 ? new NetworkError(new Error('down')) : null) });
+    await agentStep(source);
+    type(screen.getByLabelText(/Имя агента/), 'a1');
+    click(button('Получить команду'));
+    source.connect();
+    expect(await screen.findByText('Не удалось получить список найденного.')).toBeTruthy();
+    click(button('Повторить'));
+    expect(await screen.findByText('Агент пока ничего не нашёл.')).toBeTruthy();
+    expect(source.calls.filter((c) => c.startsWith('discovered'))).toHaveLength(2);
   });
 
   it('needs a name and an environment before it creates an agent', async () => {
@@ -318,7 +433,7 @@ describe('anti-duplicate paths', () => {
     expect(screen.getByLabelText<HTMLInputElement>('Название сервиса, строка 1').disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Убрать строку 1' }).disabled).toBe(true);
     click(button('Повторить для всех ожидающих'));
-    await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
+    await nextAfterSave();
     expect(source.calls.filter((c) => c.startsWith('createService'))).toEqual(['createService auth']);
     const checks = source.calls.filter((c) => c.startsWith('createCheck'));
     expect(checks).toHaveLength(2);
@@ -334,7 +449,7 @@ describe('anti-duplicate paths', () => {
     click(addBtn());
     await screen.findByText(/Часть сервисов не сохранилась/);
     click(addBtn());
-    await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
+    await nextAfterSave();
     expect(source.keys[0]).toBe(source.keys[1]);
     expect(source.calls.filter((c) => c.startsWith('createService'))).toHaveLength(2);
   });
@@ -478,7 +593,7 @@ describe('follow-ups', () => {
     expect(screen.getByLabelText<HTMLInputElement>('Название сервиса, строка 1').disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Убрать строку 1' }).disabled).toBe(true);
     click(button('Повторить для всех ожидающих'));
-    await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
+    await nextAfterSave();
     expect(source.keys[0]).toBe(source.keys[1]);
     expect(source.calls.filter((c) => c.startsWith('createService'))).toEqual(['createService auth', 'createService auth']);
   });
@@ -509,5 +624,105 @@ describe('follow-ups', () => {
     expect(region).not.toBeNull();
     expect(within(region as HTMLElement).queryByRole('button')).toBeNull();
     expect(button('Повторить для всех ожидающих')).toBeTruthy();
+  });
+});
+
+// ---- T-244: step 4 of 4, notifications ----
+
+describe('step 4 notifications', () => {
+  async function notifyStep(channels: AlertingSource, snapshot = WITH_COMPANY) {
+    const app = await mountWizard(createFakeOnboardingSource(), snapshot, undefined, undefined, channels);
+    await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
+    click(button('Пропустить'));
+    await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
+    click(button('Дальше: уведомления'));
+    await screen.findByRole('heading', { level: 1, name: 'Куда присылать алерты' });
+    return app;
+  }
+
+  async function noChannels(): Promise<AlertingSource> {
+    const channels = createFakeAlertingSource();
+    for (const c of FAKE_CHANNELS) await channels.deleteChannel?.(c.id);
+    return channels;
+  }
+
+  it('lists the company channels from the API and sends a test; a failed delivery says the server reason as data', async () => {
+    const channels = createFakeAlertingSource();
+    const test = vi.spyOn(channels, 'testChannel');
+    await notifyStep(channels);
+    const list = await screen.findByRole('list', { name: 'Каналы компании' });
+    expect(within(list).getByText('Telegram alerts')).toBeTruthy();
+    expect(within(list).getByText('Webhook')).toBeTruthy();
+    // a webhook shows its host only, never the URL with its token
+    expect(screen.queryByText(/token=FAKE/)).toBeNull();
+    click(button('Отправить тестовый алерт в канал Telegram alerts'));
+    expect(await screen.findByText('Тестовый алерт отправлен: Telegram alerts.')).toBeTruthy();
+    click(button('Отправить тестовый алерт в канал Telegram critical'));
+    expect(await screen.findByText('Тестовый алерт не доставлен: Telegram critical.')).toBeTruthy();
+    expect(screen.getByText(/Причина: a test through the shared Dozor bot/)).toBeTruthy();
+    expect(test.mock.calls.map((c) => c[0])).toEqual([FAKE_CHANNELS[0]?.id, FAKE_CHANNELS[1]?.id]);
+    // a disabled channel cannot be tested
+    expect((button('Отправить тестовый алерт в канал Webhook') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('no channels: says nobody learns of an outage; a channel added through the dialog appears in the list', async () => {
+    const channels = await noChannels();
+    const create = vi.spyOn(channels, 'createChannel');
+    await notifyStep(channels);
+    expect(await screen.findByText('Каналов пока нет: о сбое никто не узнает.')).toBeTruthy();
+    click(button('Добавить канал'));
+    const dialog = await screen.findByRole('dialog', { name: 'Новый канал' });
+    type(within(dialog).getByLabelText(/Название/), 'Дежурный чат');
+    type(within(dialog).getByLabelText(/ID чата/), '-100500');
+    click(within(dialog).getByRole('button', { name: 'Добавить' }));
+    expect(await screen.findByText('Канал «Дежурный чат» добавлен.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const list = await screen.findByRole('list', { name: 'Каналы компании' });
+    expect(within(list).getByText('Дежурный чат')).toBeTruthy();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0]?.[0]).toEqual({ type: 'telegram', name: 'Дежурный чат', enabled: true, config: { chat_id: '-100500' } });
+  });
+
+  it('a failed read is said with a retry that asks again', async () => {
+    const channels = createFakeAlertingSource();
+    const real = channels.listChannels.bind(channels);
+    let n = 0;
+    const list = vi.spyOn(channels, 'listChannels').mockImplementation((signal) => ((n += 1) === 1 ? Promise.reject(apiError(403, 'forbidden')) : real(signal)));
+    await notifyStep(channels);
+    expect(await screen.findByText('Не удалось загрузить каналы.')).toBeTruthy();
+    click(button('Повторить'));
+    expect(await screen.findByRole('list', { name: 'Каналы компании' })).toBeTruthy();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('a member below admin sees the channels but cannot add or test; the step says who can', async () => {
+    const company = WITH_COMPANY.companies[0];
+    if (company === undefined) throw new Error('fixture');
+    await notifyStep(createFakeAlertingSource(), { ...WITH_COMPANY, companies: [{ ...company, role: 'engineer' }] });
+    await screen.findByRole('list', { name: 'Каналы компании' });
+    expect(screen.getByText('Каналы подключает администратор компании.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Добавить канал' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Отправить тестовый алерт/ })).toBeNull();
+  });
+
+  it('a refused test says so; "Открыть Dozor" and "Позже" leave the wizard', async () => {
+    const channels = createFakeAlertingSource();
+    vi.spyOn(channels, 'testChannel').mockRejectedValue(apiError(403, 'forbidden'));
+    const app = await notifyStep(channels);
+    await screen.findByRole('list', { name: 'Каналы компании' });
+    click(button('Отправить тестовый алерт в канал Telegram alerts'));
+    expect(await screen.findByText('Нет права отправить тест в канал Telegram alerts.')).toBeTruthy();
+    click(button('Открыть Dozor'));
+    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/'); });
+  });
+
+  it('a test with an unknown outcome never says "sent"', async () => {
+    const channels = createFakeAlertingSource();
+    vi.spyOn(channels, 'testChannel').mockRejectedValue(new NetworkError(new Error('down'), true));
+    await notifyStep(channels);
+    await screen.findByRole('list', { name: 'Каналы компании' });
+    click(button('Отправить тестовый алерт в канал Telegram alerts'));
+    expect(await screen.findByText('Не удалось узнать, ушёл ли тест в канал Telegram alerts.')).toBeTruthy();
+    expect(screen.queryByText(/Тестовый алерт отправлен/)).toBeNull();
   });
 });

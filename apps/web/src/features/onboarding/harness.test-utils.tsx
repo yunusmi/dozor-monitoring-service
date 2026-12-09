@@ -4,14 +4,18 @@ import { defineFeature, defineMessages, ApiError } from '../../app/public';
 import { FAKE_SNAPSHOT } from '../../app/session/fake';
 import type { SessionSnapshot } from '../../app/session/types';
 import { renderApp, type TestApp } from '../../app/test/helpers';
+import { createFakeAlertingSource } from '../alerting/fake';
+import type { AlertingSource } from '../alerting/source';
 import { OnboardingView } from './OnboardingPage';
 import type { OnboardingSource } from './source';
 
 const probeMessages = defineMessages('ob-probe', { ru: { title: 'Проба' }, en: { title: 'Probe' } });
-const holder: { source: OnboardingSource | null; maxWaitMs: number | undefined } = { source: null, maxWaitMs: undefined };
+const holder: { source: OnboardingSource | null; channels: AlertingSource; maxWaitMs: number | undefined } = { source: null, channels: createFakeAlertingSource(), maxWaitMs: undefined };
 
 const loaders: ModuleLoaders = {
   '/src/features/onboarding/feature.ts': () => import('./feature'),
+  // step 4 shows the channel dialog of the notification settings: its messages come with its feature
+  '/src/features/alerting/feature.ts': () => import('../alerting/feature'),
   '/src/features/ob-probe/feature.ts': () =>
     Promise.resolve({
       default: defineFeature({
@@ -24,7 +28,7 @@ const loaders: ModuleLoaders = {
             access: { kind: 'signed-in' },
             layout: 'bare',
             title: probeMessages.ref('title'),
-            component: () => Promise.resolve({ default: () => (holder.source === null ? null : <OnboardingView source={holder.source} pollMs={20} {...(holder.maxWaitMs === undefined ? {} : { maxWaitMs: holder.maxWaitMs })} />) }),
+            component: () => Promise.resolve({ default: () => (holder.source === null ? null : <OnboardingView source={holder.source} channels={holder.channels} pollMs={20} {...(holder.maxWaitMs === undefined ? {} : { maxWaitMs: holder.maxWaitMs })} />) }),
           },
         ],
       }),
@@ -38,9 +42,19 @@ export const WITHOUT_COMPANY: SessionSnapshot = { user: FAKE_SNAPSHOT.user, comp
 
 export const apiError = (status: number, code: 'conflict' | 'forbidden' | 'internal' | 'idempotency_conflict'): ApiError => new ApiError({ code, status, message: code });
 
-/** Mounts the wizard. `afterCreate`: the session the next load answers once the company has been created. */
-export async function mountWizard(source: OnboardingSource, snapshot: SessionSnapshot, afterCreate: SessionSnapshot | { error: Error } = WITH_COMPANY, maxWaitMs?: number): Promise<TestApp> {
+/**
+ * Mounts the wizard. `afterCreate`: the session the next load answers once the company has been created. `channels`: the channels API
+ * of step 4 (default: the alerting fake with its channels).
+ */
+export async function mountWizard(
+  source: OnboardingSource,
+  snapshot: SessionSnapshot,
+  afterCreate: SessionSnapshot | { error: Error } = WITH_COMPANY,
+  maxWaitMs?: number,
+  channels: AlertingSource = createFakeAlertingSource(),
+): Promise<TestApp> {
   holder.maxWaitMs = maxWaitMs;
+  holder.channels = channels;
   let app: TestApp | null = null;
   holder.source = {
     ...source,

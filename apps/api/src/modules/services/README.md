@@ -129,8 +129,28 @@ widened.
   same `enforceLimits` (a refusal is a skip of that service in the import's report).
 - **Limits of unconfirmed domains (Q-06).** `PUT envs` takes `serialiseCompany` (NO KEY UPDATE on the company; then the environments, then
   the service: the order of `checks.create`), because the count of the company's checks must not be passed by two requests at once.
-  Two things are judged with `enforceLimits` of the checks module: (1) every SSL check before it is created (as `addSslChecks` there),
-  (2) every HTTP check that runs in the environment, when its address is new, changed or switched on: the address is the host such a check
-  reaches, so the change moves it to a new host. An unchanged address is not judged again. **Decision:** a refusal (`domain_not_verified`,
-  `limit_reached`, the code of the checks module) fails the address change and rolls the whole transaction back, as `checks.create`.
+  Every SSL check is judged with `enforceLimits` of the checks module before it is created (as `addSslChecks` there); the HTTP checks
+  the new address moves are judged by `reach.ts` (next section). **Decision:** a refusal (`domain_not_verified`, `limit_reached`, the
+  code of the checks module) fails the address change and rolls the whole transaction back, as `checks.create`.
   `COUNT_SCAN_LIMIT` is provided by this module with the default of the checks module.
+
+## Limits of unconfirmed domains after other changes (T-213, `reach.ts`)
+
+A change that is not a save of a check can still move a cloud check onto a host no confirmed domain covers. `enforceReach` judges the
+moved checks as the checks module judges a saved one: the same hosts (`hostsOf`), the same exemptions (`subjectToLimits`: heartbeats,
+agent-only checks while `AGENT_CHECKS_EXEMPT`), the same count of the other unconfirmed checks of the company (scan `COUNT_SCAN_LIMIT`,
+fail closed above it), the same errors (`checkUnverifiedDomainLimits` of domains/limits.ts, field `body.interval_s`).
+
+- **Moved** = after the change the check reaches an unconfirmed host it did not reach unconfirmed before (a new host, or one whose
+  confirmed domain was deleted). A check that stays on unconfirmed hosts it already had is not judged again (it was judged when it got
+  them; a legacy check is not refused for an unrelated change).
+- **Where:** `PUT /services/{id}/envs/{env}` (an address new, changed or switched on), `POST /environments/{id}/copy` (a rewritten,
+  switched-on address in the new environment for checks that follow the service or name the source with `copy.checks`), `POST
+  /environments/{id}/restore` (the checks run in it again), and `DELETE /domains/{id}` of a confirmed domain (every check of the
+  company is a candidate; above the scan the deletion is refused, fail closed).
+- **Q-06 is open:** refused, never paused (there is no paused state of a check; T-199 refuses for checks). The whole change rolls back.
+- **Lock order:** every caller takes the company row NO KEY UPDATE first (`serialiseCompany`), as a save of a check does, then its own
+  rows; the count is read after the change was written, in its transaction. The dry run of a copy writes nothing and is not judged.
+- **Not covered:** a confirmed domain revoked by a look whose proof is gone (`VERIFY_POLICY`, domains/policy.ts) is a fact, not a
+  request that can be refused; its checks keep running unjudged until they are saved again. Copy and restore create no SSL checks
+  (T-200 covers `PUT envs` only).

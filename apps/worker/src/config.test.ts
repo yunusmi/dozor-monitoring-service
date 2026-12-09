@@ -5,7 +5,7 @@ import { inspect } from 'node:util';
 import { createNetworkPolicy, NetworkPolicy, parseIp } from '@dozor/checkers/cloud';
 import { describe, expect, it } from 'vitest';
 import { CLOUD_POLICY } from './checks/rules.ts';
-import { ConfigError, HEARTBEAT_RUNS_DAYS_INTERIM_Q120, loadConfig } from './config.ts';
+import { ConfigError, DOMAIN_REVERIFY_GRACE_HOURS, DOMAIN_REVERIFY_INTERVAL_HOURS, HEARTBEAT_RUNS_DAYS_INTERIM_Q120, loadConfig } from './config.ts';
 
 const base = {
   DATABASE_URL: 'postgresql://dozor_app:secret-app@127.0.0.1:54329/dozor',
@@ -416,5 +416,33 @@ describe('janitor (T-260)', () => {
       expect(failure({ ...base, WORKER_SCHEDULER: 'off', JANITOR_HEARTBEAT_RUNS_DAYS: value })).toBe('JANITOR_HEARTBEAT_RUNS_DAYS: must be 1..3650');
     }
     for (const value of ['0', '10001', 'all']) expect(failure({ ...base, JANITOR_COMPANIES_PER_TICK: value })).toBe('JANITOR_COMPANIES_PER_TICK: must be 1..10000');
+  });
+});
+
+describe('domain re-verification (T-277)', () => {
+  const HOUR = 3_600_000;
+
+  it('runs with the scheduler; the interim 6 hours and 72 hours and the deny list of the cloud checks unless set', () => {
+    expect(loadConfig(base).domainReverify).toEqual({ intervalMs: 6 * HOUR, graceMs: 72 * HOUR, denyCidrs: [...CLOUD_POLICY.denyCidrs] });
+    expect([DOMAIN_REVERIFY_INTERVAL_HOURS, DOMAIN_REVERIFY_GRACE_HOURS]).toEqual([6, 72]);
+    expect(loadConfig({ ...base, WORKER_SCHEDULER: 'off' }).domainReverify).toBeNull();
+  });
+
+  it('reads the settings, bounds included; the deny list is added to the cloud one', () => {
+    const config = loadConfig({ ...base, DOMAIN_REVERIFY_INTERVAL_HOURS: '24', DOMAIN_REVERIFY_GRACE_HOURS: '168', DOMAIN_REVERIFY_DENY_CIDRS: '203.0.113.0/24, 2001:db8::/32' });
+    expect(config.domainReverify).toEqual({ intervalMs: 24 * HOUR, graceMs: 168 * HOUR, denyCidrs: [...CLOUD_POLICY.denyCidrs, '203.0.113.0/24', '2001:db8::/32'] });
+    expect(loadConfig({ ...base, DOMAIN_REVERIFY_INTERVAL_HOURS: '1', DOMAIN_REVERIFY_GRACE_HOURS: '0' }).domainReverify).toMatchObject({ intervalMs: HOUR, graceMs: 0 });
+    expect(loadConfig({ ...base, DOMAIN_REVERIFY_INTERVAL_HOURS: '720', DOMAIN_REVERIFY_GRACE_HOURS: '2160' }).domainReverify).toMatchObject({ intervalMs: 720 * HOUR, graceMs: 2160 * HOUR });
+  });
+
+  it('refuses a malformed or out of range value, also with the scheduler off', () => {
+    for (const value of ['0', '721', '-1', '1.5', '6h', ' 6', 'NaN', '1e2']) {
+      expect(failure({ ...base, DOMAIN_REVERIFY_INTERVAL_HOURS: value })).toBe('DOMAIN_REVERIFY_INTERVAL_HOURS: must be 1..720');
+      expect(failure({ ...base, WORKER_SCHEDULER: 'off', DOMAIN_REVERIFY_INTERVAL_HOURS: value })).toBe('DOMAIN_REVERIFY_INTERVAL_HOURS: must be 1..720');
+    }
+    for (const value of ['2161', '-1', '72h', 'x']) expect(failure({ ...base, DOMAIN_REVERIFY_GRACE_HOURS: value })).toBe('DOMAIN_REVERIFY_GRACE_HOURS: must be 0..2160');
+    for (const value of ['10.0.0.1', 'dozor.example', '203.0.113.0/33', '203.0.113.0/24,']) {
+      expect(failure({ ...base, WORKER_SCHEDULER: 'off', DOMAIN_REVERIFY_DENY_CIDRS: value })).toMatch(/^DOMAIN_REVERIFY_DENY_CIDRS: /);
+    }
   });
 });

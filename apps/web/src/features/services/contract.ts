@@ -65,6 +65,8 @@ export interface CheckRecord {
   readonly intervalS: number | null;
   /** null: the check runs in every environment of the service. */
   readonly envIds: readonly string[] | null;
+  /** Where it runs from now (`fra`, `agent:<id>`); only these locations speak for K4. Empty when the row does not say (no reading). */
+  readonly runFrom: readonly string[];
   readonly http: HttpView | null;
   readonly ssl: SslView | null;
 }
@@ -134,6 +136,7 @@ export function parseChecks(raw: unknown): CheckRecord[] {
       severity: text(row['severity']) ?? 'critical',
       intervalS: whole(row['interval_s']),
       envIds,
+      runFrom: Array.isArray(row['run_from']) && row['run_from'].every((x): x is string => typeof x === 'string') ? row['run_from'] : [],
       http: kind === 'http' ? readHttp(config) : null,
       ssl: kind === 'ssl' ? readSsl(config) : null,
     };

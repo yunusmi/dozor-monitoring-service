@@ -9,16 +9,23 @@ export const PageParams = z.strictObject({ page: Slug });
 export const PUBLIC_STATES = ['operational', 'degraded', 'partial_outage', 'major_outage', 'maintenance'] as const;
 export const PublicState = z.enum(PUBLIC_STATES);
 
+/**
+ * The id of a published object (an incident or a maintenance of the page; T-269). It is opaque: derived from the page and the internal
+ * id so it cannot be turned back into it, stable for the page, a UUID in form. It is never the id of an incident, check, service or
+ * company of the API, and the same object has another public id on another page.
+ */
+export const PublicId = Uuid.describe('Opaque public id: stable for this page, a UUID in form, never an internal id of the company.');
+
 export const PublicUpdate = z.object({ state: StatusUpdateState, message: text(4000), at: Timestamp });
 export const PublicIncident = z.object({
-  id: Uuid,
+  id: PublicId,
   title: text(300),
   state: StatusUpdateState,
   started_at: Timestamp,
   resolved_at: Timestamp.nullable(),
   updates: list(PublicUpdate, 200),
 });
-export const PublicMaintenance = z.object({ id: Uuid, title: text(200), starts_at: Timestamp, ends_at: Timestamp, message: text(4000) });
+export const PublicMaintenance = z.object({ id: PublicId, title: text(200), starts_at: Timestamp, ends_at: Timestamp, message: text(4000) });
 export const PublicStatus = z.object({
   state: PublicState,
   incidents: list(PublicIncident, 100),
@@ -51,6 +58,14 @@ export const SubscribeRequest = z.discriminatedUnion('type', [
 ]);
 export const SubscribeAccepted = z.object({ accepted: z.literal(true) });
 
+/** The token of a link of a subscription mail (`v1.<payload>.<mac>`, signed, not stored); the page of apps/status POSTs it. */
+export const LinkTokenBody = z.strictObject({ token: text(300, 1) });
+export const SubscriptionConfirmed = z.object({ confirmed: z.literal(true) });
+export const SubscriptionStopped = z.object({ unsubscribed: z.literal(true) });
+
+/** The longest RSS document the feed may answer (the pipeline checks only that it is text). */
+export const MAX_FEED_LENGTH = 10_000_000;
+
 /** Overall state, open incidents, maintenance */
 export const publicStatus = defineEndpoint({ ...NONE, id: 'public.status', method: 'GET', path: '/public/v1/{page}/status', auth: PUBLIC, params: PageParams, response: PublicStatus, summary: 'Overall state, open incidents, maintenance' });
 
@@ -66,4 +81,13 @@ export const publicBadge = defineEndpoint({ ...NONE, id: 'public.badge', method:
 /** Subscribe to updates (double opt-in) */
 export const publicSubscribe = defineEndpoint({ ...NONE, id: 'public.subscribe', audited: false, method: 'POST', path: '/public/v1/{page}/subscribe', auth: PUBLIC, params: PageParams, body: SubscribeRequest, response: SubscribeAccepted, status: 202, summary: 'Subscribe to updates (double opt-in)' });
 
-export const endpoints = [publicStatus, publicComponents, publicIncidents, publicBadge, publicSubscribe] as const;
+/** RSS 2.0 of the published updates */
+export const publicFeed = defineEndpoint({ ...NONE, id: 'public.feed', method: 'GET', path: '/public/v1/{page}/feed.rss', auth: PUBLIC, params: PageParams, response: text(MAX_FEED_LENGTH), contentType: 'application/rss+xml', summary: 'RSS 2.0 of the published updates' });
+
+/** Confirm an email subscription (the link of the confirmation mail; it expires) */
+export const publicSubscriptionConfirm = defineEndpoint({ ...NONE, id: 'public.subscription.confirm', audited: false, idempotent: false, method: 'POST', path: '/public/v1/{page}/subscriptions/confirm', auth: PUBLIC, params: PageParams, body: LinkTokenBody, response: SubscriptionConfirmed, status: 200, summary: 'Confirm an email subscription (the link of the confirmation mail)' });
+
+/** Stop an email subscription (the link of every mail; works any number of times) */
+export const publicSubscriptionUnsubscribe = defineEndpoint({ ...NONE, id: 'public.subscription.unsubscribe', audited: false, idempotent: false, method: 'POST', path: '/public/v1/{page}/subscriptions/unsubscribe', auth: PUBLIC, params: PageParams, body: LinkTokenBody, response: SubscriptionStopped, status: 200, summary: 'Stop an email subscription (the link of every mail)' });
+
+export const endpoints = [publicStatus, publicComponents, publicIncidents, publicBadge, publicSubscribe, publicFeed, publicSubscriptionConfirm, publicSubscriptionUnsubscribe] as const;

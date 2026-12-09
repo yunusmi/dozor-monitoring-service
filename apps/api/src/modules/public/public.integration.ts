@@ -148,13 +148,17 @@ describe('page of a custom domain', () => {
     expect((await get(`/public/v1/${slugB}/status`)).status).toBe(200);
   });
 
-  it('a page named `domains` keeps its badge (the page routes are bound first)', async () => {
+  it('a page named `domains` keeps its badge and its RSS feed (the page routes are bound first)', async () => {
     // The global setup migrates this slot afresh, so the slug is free.
     await addPage(a, 'domains', null, null);
     for (const prefix of ['/public/v1', '/api/public/v1']) {
       const badge = await get(`${prefix}/domains/badge.svg`);
       expect(badge.status, badge.text).toBe(200);
       expect(badge.headers.get('content-type')).toContain('image/svg+xml');
+      // T-269: the feed is a route of the controller now, bound before the domain look-up
+      const feed = await get(`${prefix}/domains/feed.rss`);
+      expect(feed.status, feed.text).toBe(200);
+      expect(feed.headers.get('content-type')).toBe('application/rss+xml; charset=utf-8');
     }
   });
 });

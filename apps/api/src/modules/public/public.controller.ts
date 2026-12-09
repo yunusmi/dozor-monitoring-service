@@ -1,4 +1,4 @@
-// The public status API: state, components, incidents, badge, subscriptions (double opt-in by mail, confirm, unsubscribe). No token,
+// The public status API: state, components, incidents, badge, RSS feed, subscriptions (double opt-in by mail, confirm, unsubscribe). No token,
 // no cookie; one controller per prefix of PUBLIC_API_PREFIXES (Q-68). Reads come from the 30 s snapshot (pages.ts). Writes run in the
 // one request-owned tenant scope (`ctx.scopes.tenant`), after the page was found by its slug.
 import { createHash } from 'node:crypto';
@@ -14,7 +14,7 @@ import { buildComponents, buildIncidents, buildStatus, PUBLIC_FEED, type PublicF
 import { readLink, signLink } from './links.ts';
 import type { AnySubscriptionMail, SubscriptionMailer } from './mail.ts';
 import { type PageReader, pageNotFound, type SnapshotCache } from './pages.ts';
-import { renderBadge } from './render.ts';
+import { renderBadge, renderRss } from './render.ts';
 import { dateOrNull, object, type Row, str } from './rows.ts';
 import { CONFIRM_TTL_SECONDS, type PublicSettings } from './settings.ts';
 
@@ -88,6 +88,15 @@ export function publicController(set: PublicSet): Type<unknown> {
     async badge(@Ctx() ctx: RequestContext<PublicSet['badge']>): Promise<unknown> {
       const snap = await this.snapshots.get(readerOf(ctx), ctx.params.page, ctx.now);
       return renderBadge(snap.page.name, buildStatus(snap.page, snap.rows, snap.at, this.feed.params).state);
+    }
+
+    /** RSS 2.0 of the published updates (T-269: a descriptor of the contract, `application/rss+xml`; before, an edge middleware). */
+    @Route(set.feed)
+    async rss(@Ctx() ctx: RequestContext<PublicSet['feed']>): Promise<unknown> {
+      const snap = await this.snapshots.get(readerOf(ctx), ctx.params.page, ctx.now);
+      const origin = this.settings.publicUrl;
+      const link = origin === null ? null : `${origin}/${snap.page.slug}`;
+      return renderRss({ title: snap.page.name, link, incidents: buildIncidents(snap.page, snap.rows, this.feed.params) }, ctx.now);
     }
 
     @Route(set.subscribe)
@@ -195,8 +204,8 @@ export function publicController(set: PublicSet): Type<unknown> {
       return { unsubscribed: true };
     }
 
-    // Declared last on purpose: Express tries routes in the order they are bound, so `/domains/badge.svg` stays the badge of a page
-    // named `domains` (descriptors.ts). A name the rules refuse is the same 404 as an unknown or unverified one.
+    // Declared last on purpose: Express tries routes in the order they are bound, so `/domains/badge.svg` and `/domains/feed.rss`
+    // stay the badge and the feed of a page named `domains` (descriptors.ts). A name the rules refuse is the same 404 as an unknown or unverified one.
     @Route(set.domain)
     async domain(@Ctx() ctx: RequestContext<PublicSet['domain']>): Promise<unknown> {
       const host = normaliseHost(ctx.params.host);

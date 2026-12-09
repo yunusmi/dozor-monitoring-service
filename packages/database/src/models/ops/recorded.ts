@@ -216,5 +216,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0003-90-alert-rules-digest.cjs": "5e24ded3fd94be9cf78a1469b69bcf32687e43102c8be73782ba17472526de38",
   "0003-91-incident-snoozes.cjs": "e22e345315a0ec28e461beb50dbfb32e550e08faffe5e881ea647b9c4383d0b9",
   "0003-92-outbox-realtime.cjs": "676c8dacb442348a0c8deea5a25d1c3130a0b2ddc531225ec21fc2501fa95458",
-  "0003-93-scheduled-sends.cjs": "9dac60cad9532f981e69626956dc9e3386d8c2c86ae763c49823865236455ae0"
+  "0003-93-scheduled-sends.cjs": "9dac60cad9532f981e69626956dc9e3386d8c2c86ae763c49823865236455ae0",
+  "0003-94-outbox-pending-narrow.cjs": "07396fd28908f162701693fe598902084de8e1257576ac766f6727863bb4b593"
 };

@@ -11,6 +11,7 @@
 import type { HttpCheckResult, DnsCheckResult, Phases, SslCheckResult, TcpCheckResult } from '@dozor/checkers/cloud';
 import type { CodeSubject, CodeSubjects, Params } from '@dozor/checkers/data-shared';
 import { type CheckRun, type FailureCode, NOT_ABOUT_TARGET } from '@dozor/checkers/node';
+import { MAX_CERT_SAN } from '@dozor/contracts/checks';
 import type { RunResult } from '../runner/runner.ts';
 import type { DialReason } from './network.ts';
 import type { CloudKind } from './task.ts';
@@ -90,6 +91,39 @@ const MAX_KEYS = 100;
 const MAX_STRING = 2000;
 const MAX_NODES = 2000;
 const MAX_ERROR = 1000;
+
+/** Longest subject alternative name kept (the checker cuts names at 256 too; the API's `san` items are at most 256). */
+const MAX_SAN_NAME = 256;
+/** Items of a list of names looked at, at most: a malformed list never costs more than this. */
+const MAX_SAN_SCAN = MAX_CERT_SAN * 4;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/** A name a person can read as it is: 1-256 characters, not blank, no control character, no lone surrogate. */
+function readableName(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length < 1 || value.length > MAX_SAN_NAME || value.trim() === '') return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  return !LONE_SURROGATE.test(value);
+}
+
+/**
+ * K4 (T-352): the subject alternative names of the server's certificate as stored (`details.chain[0].alt_names`, read by the API
+ * as `san`): at most MAX_CERT_SAN names, each as the checker read it. A name that is not readable as it is (too long, blank, control
+ * characters) is dropped, never cut or repaired, so a stored name is always a real one; the API refuses the whole reading for one
+ * such name. Not a list: null (the key is left out, the API says "not stored"); an empty list stays empty (no names).
+ */
+export function sanList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const names: string[] = [];
+  const items = value as readonly unknown[];
+  for (let i = 0; i < items.length && i < MAX_SAN_SCAN && names.length < MAX_CERT_SAN; i++) {
+    const item = items[i];
+    if (readableName(item)) names.push(item);
+  }
+  return names;
+}
 
 /** No NUL and no lone surrogate, at most `max` characters. */
 export function cleanText(value: string, max: number): string {
@@ -232,13 +266,18 @@ function cloudReading(raw: Extract<RawRun, { family: 'cloud' }>): Reading | null
           host_matches: result.hostMatches,
           trusted: result.trusted,
           tls_version: result.tlsVersion,
-          chain: result.chain.map((c) => ({
-            subject: c.subject,
-            issuer: c.issuer,
-            valid_to: c.validToMs === null ? null : new Date(c.validToMs).toISOString(),
-            days_left: c.daysLeft,
-            self_signed: c.selfSigned,
-          })),
+          chain: result.chain.map((c, i) => {
+            const san = i === 0 ? sanList(c.altNames) : null;
+            return {
+              subject: c.subject,
+              issuer: c.issuer,
+              valid_to: c.validToMs === null ? null : new Date(c.validToMs).toISOString(),
+              days_left: c.daysLeft,
+              self_signed: c.selfSigned,
+              // the server's own certificate only: the names of the issuers say nothing about the host
+              ...(san === null ? {} : { alt_names: san }),
+            };
+          }),
         },
       };
     case 'answer':

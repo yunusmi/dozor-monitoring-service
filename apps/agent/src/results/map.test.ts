@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { CheckResult } from '@dozor/contracts/agent-protocol';
+import { CertificateReading, MAX_CERT_SAN } from '@dozor/contracts/checks';
+import type { SslCertificate } from '@dozor/checkers/cloud';
 import { POSTGRES_CODE_SUBJECTS } from '@dozor/checkers/postgres';
 import { REDIS_CODE_SUBJECTS } from '@dozor/checkers/redis';
 import { RABBIT_CODE_SUBJECTS } from '@dozor/checkers/rabbitmq';
 import type { CodeSubjects } from '@dozor/checkers/data-shared';
 import type { RawRun } from '../checks/runners.ts';
 import { encodeAgentMessage } from '../protocol/messages.ts';
-import { boundedJson, toResultMessage, withoutDetails } from './map.ts';
+import { boundedJson, sanList, toResultMessage, withoutDetails } from './map.ts';
 
 const CHECK = '11111111-1111-4111-8111-111111111111';
 const ENV = '22222222-2222-4222-8222-222222222222';
@@ -169,5 +171,111 @@ describe('mapping of checker results (one owner)', () => {
   it('reports results lost by a full buffer', () => {
     const mapped = toResultMessage({ checkId: CHECK, envId: ENV, raw: { family: 'agent', kind: 'tcp', code: 'internal_error', params: {} }, dial: null, startedAtMs: AT, droppedTotal: 7 });
     expect((mapped?.message.payload as Record<string, unknown>).agent).toEqual({ dropped_results: 7 });
+  });
+
+  describe('K4: the names of the server certificate (chain[0].alt_names, the API serves them as san)', () => {
+    const VALID_TO = Date.parse('2027-01-09T12:00:00.000Z');
+    const cert = (altNames: unknown, over: Partial<SslCertificate> = {}): SslCertificate => ({
+      subject: 'CN=example.com',
+      issuer: "CN=R11, O=Let's Encrypt",
+      altNames: altNames as readonly string[],
+      validFromMs: VALID_TO - 90 * 86_400_000,
+      validToMs: VALID_TO,
+      daysLeft: 30,
+      level: 'ok',
+      fingerprint256: 'AA:BB',
+      selfSigned: false,
+      ...over,
+    });
+    const chainOf = (chain: readonly SslCertificate[]) => {
+      const payload = payloadOf({
+        family: 'cloud',
+        kind: 'ssl',
+        result: {
+          kind: 'certificate',
+          ok: true,
+          error: null,
+          level: 'ok',
+          daysLeft: 30,
+          hostMatches: true,
+          trusted: true,
+          tlsVersion: 'TLSv1.3',
+          issues: [],
+          chain,
+          latencyMs: 12,
+          phases,
+        },
+      }) as { details: { chain: Record<string, unknown>[] } };
+      return payload.details.chain;
+    };
+    const leafNames = (altNames: unknown) => chainOf([cert(altNames)])[0]?.['alt_names'];
+    const SanOfContract = CertificateReading.shape.san;
+
+    it('stores the names of the server certificate as read, in order, a list the contract accepts as san', () => {
+      const names = ['example.com', '*.example.com', '203.0.113.7', 'email:ops@example.com'];
+      const stored = leafNames(names);
+      expect(stored).toEqual(names);
+      expect(SanOfContract.safeParse(stored).success).toBe(true);
+      expect(chainOf([cert(names)])[0]).toMatchObject({ subject: 'CN=example.com', valid_to: new Date(VALID_TO).toISOString(), days_left: 30, self_signed: false });
+    });
+
+    it('only the server certificate carries them: an issuer of the chain has no alt_names key', () => {
+      const chain = chainOf([cert(['a.example']), cert(['ca.example'], { subject: 'CN=R11' })]);
+      expect(chain[0]?.['alt_names']).toEqual(['a.example']);
+      expect(chain[1]).not.toHaveProperty('alt_names');
+    });
+
+    it('a certificate without names stores an empty list; a list that is not one leaves the key out (san not stored)', () => {
+      expect(leafNames([])).toEqual([]);
+      expect(chainOf([cert(undefined)])[0]).not.toHaveProperty('alt_names');
+      expect(chainOf([cert('a.example')])[0]).not.toHaveProperty('alt_names');
+      expect(chainOf([cert(null)])[0]).not.toHaveProperty('alt_names');
+      expect(chainOf([cert({ 0: 'a.example', length: 1 })])[0]).not.toHaveProperty('alt_names');
+    });
+
+    it('drops a name that cannot be read as it is, never cuts or repairs it, and keeps the others', () => {
+      const exact = 'n'.repeat(256);
+      const stored = leafNames([
+        'ok.example',
+        7,
+        null,
+        { name: 'x' },
+        '',
+        '   ',
+        'a'.repeat(257),
+        exact,
+        'tab\there.example',
+        'nul\u0000.example',
+        'del\u007f.example',
+        'line\nbreak.example',
+        'lone\uD800.example',
+        'pair😀.example',
+        'last.example',
+      ]);
+      expect(stored).toEqual(['ok.example', exact, 'pair😀.example', 'last.example']);
+      expect(SanOfContract.safeParse(stored).success).toBe(true);
+    });
+
+    it(`keeps at most MAX_CERT_SAN (${String(MAX_CERT_SAN)}) names, the first ones, within the agent's message contract`, () => {
+      const many = Array.from({ length: 100 }, (_, i) => `n${String(i)}.example`);
+      const stored = leafNames(many) as string[];
+      expect(stored).toHaveLength(MAX_CERT_SAN);
+      expect(stored).toEqual(many.slice(0, MAX_CERT_SAN));
+      expect(leafNames(many.slice(0, MAX_CERT_SAN))).toEqual(many.slice(0, MAX_CERT_SAN));
+      expect(SanOfContract.safeParse(stored).success).toBe(true);
+    });
+
+    it('a dropped name does not count toward the bound; a long run of malformed items costs a bounded scan', () => {
+      const names = ['', ...Array.from({ length: 60 }, (_, i) => `n${String(i)}.example`)];
+      expect(leafNames(names)).toEqual(names.slice(1, MAX_CERT_SAN + 1));
+      const junk = [...Array.from({ length: 10_000 }, () => 7), 'late.example'];
+      expect(leafNames(junk)).toEqual([]);
+    });
+
+    it('sanList on its own: not a list is null', () => {
+      expect(sanList(undefined)).toBeNull();
+      expect(sanList('a.example')).toBeNull();
+      expect(sanList(['a.example'])).toEqual(['a.example']);
+    });
   });
 });

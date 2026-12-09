@@ -18,21 +18,21 @@ import { EscalationCard } from './Escalation';
 import { Events } from './Events';
 import { useIncidentWords } from './labels';
 import { messages } from './messages';
-import { usePeople } from './people';
+import { sameId, usePeople } from './people';
 import { incidentLabel, looksLikeId, str } from './present';
 import { allowedActions } from './rules';
 import type { IncidentsSource } from './source';
 import { SummaryCard } from './Summary';
 import { cleanForDisplay } from './text';
 import { useIncidentActions, type ActionKind } from './useActions';
-import { useIncidentGraph, useLastResults } from './useContextData';
+import { DENIED, useIncidentGraph, useLastResults } from './useContextData';
 import { useIncidentDetail, useMoreEvents, type ServerProblem } from './useIncidents';
 import { useIncidentsSource } from './useSource';
 import './incidents.css';
 
 /** Stands in for the incident while it loads: no service and no check, so the graph and the results are not asked for. */
-const NO_INCIDENT: Pick<IncidentRecord, 'env_id' | 'root_service_id' | 'root_check_id' | 'status' | 'resolved_at'> = {
-  env_id: '', root_service_id: null, root_check_id: null, status: 'resolved', resolved_at: null,
+const NO_INCIDENT: Pick<IncidentRecord, 'env_id' | 'root_service_id' | 'root_check_id' | 'status' | 'started_at' | 'resolved_at'> = {
+  env_id: '', root_service_id: null, root_check_id: null, status: 'resolved', started_at: '', resolved_at: null,
 };
 
 type Dialogs = { kind: 'escalate' | 'resolve' | 'note' } | { kind: 'status'; message: string } | null;
@@ -53,7 +53,7 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
   // the hooks run before the incident is there: a placeholder record keeps them off until it is (no service, no check)
   const graph = useIncidentGraph(source, detail ?? NO_INCIDENT);
   const results = useLastResults(source, detail ?? NO_INCIDENT);
-  const graphData = graph.data;
+  const graphData = graph.data === DENIED ? undefined : graph.data;
   const serviceName = useMemo(() => {
     const names = new Map((graphData?.nodes ?? []).map((n) => [n.id.toLowerCase(), cleanForDisplay(n.name, 120)] as const));
     return (id: string): string | null => names.get(id.toLowerCase()) ?? null;
@@ -89,7 +89,7 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
   const label = incidentLabel(detail.number);
   const status = words.status(detail);
   const lasted = words.lasted(detail, now);
-  const mine = detail.acked_by !== null && detail.acked_by === userId;
+  const mine = sameId(detail.acked_by, userId);
   const lastStatusPage = [...more.events].reverse().find((e) => e.type === 'status_page');
   const checks = new Set(detail.alerts.map((a) => a.check_id)).size;
   const times = detail.alerts.reduce((sum, a) => sum + a.count, 0);

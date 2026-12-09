@@ -29,9 +29,11 @@ import {
  *      Q-101 (open owner question): what "assignee" means. The API's interim matches it, lower-cased, against `acked_by` (who acknowledged);
  *      the web sends the lower-cased id the same way and the fake filters the same way. Change both with the answer to Q-101.
  *   3. NAMES. `acked_by` and `actor_id` are ids; the contract has no member names in an incident. They are looked up in the members
- *      list (item 15): "you" for the signed-in user, the name (or the e-mail when the member has no name) for a member, "a former
- *      member" for an id the loaded list does not hold (the person left or was removed), and "a member" while the list is loading or
- *      when it failed (then nobody can be called former). The chain of levels (who was notified) comes only from event `data` (item 5).
+ *      list (item 15): "you" for the signed-in user, the name (or the e-mail when the member has no name) for a member. An id the
+ *      loaded list does not hold is NOT called a former member: an `actor_id` of an act by an API token is the token id (api
+ *      incidents/access.ts), and the list stops at 1000 members, so the timeline says "a member or an API token" and the owner column
+ *      "a member". While the list is loading, failed or is not for this member (403, a limited member) the words are "a member" too.
+ *      The chain of levels (who was notified) comes only from event `data` (item 5).
  *   4. `ai_summary` is the AI task's document (Q-13, Q-22). ASSUMED object, every field optional, unknown fields ignored:
  *        { happening: string, cause: string, actions: string[], sources: string[], updated_at: ISO time }
  *      Anything else is read as "no summary" (never a crash, never raw JSON on screen). null means "none yet or the company turned AI off":
@@ -65,14 +67,22 @@ import {
  *      read too) is the root-cause incident and its `root_service_id` is the root cause. The chain is drawn from the grouped services to
  *      the root through the edges that count (manual, or traffic once confirmed: Q-39; core `transitiveDependents`/`dependentPath`); a grouped service with no such path
  *      any more is listed apart, never joined by an invented arrow. Without grouped services the root is shown alone, NOT called
- *      "root cause". The "503"/"degraded" words of the mockup are the graph node `state`.
+ *      "root cause". The grouped services are read from the events LOADED so far (the incident page and the pages "show more" added):
+ *      a grouped event on a page not loaded yet is not in the chain, and the root is called "root cause" only once one is loaded.
  *      GAP: the incident has no `grouped_into` (core has it): on the own incident of a dependent service the chain cannot point to the
  *      root it was absorbed into. Asked of the backend: `grouped_into: Uuid | null` on Incident.
- *  14. LAST ERROR. `GET /checks/{root_check_id}/results?env={env_id}&limit=100[&to={resolved_at}]`: raw points, newest first, in the
- *      default window of the server (a day up to `to`, or up to now while open). The newest point with `outcome: fail` is the last
- *      error: its text (or `HTTP {status}`), time, location, status code and latency. `no_data` is not a failure. None in the window:
- *      a placeholder. GAP: "3/3 attempts" and the timeout of the mockup have no field (no round or attempt count per point).
- *  15. MEMBERS. `GET /orgs/{org}/members` (any member) for names (item 3). Read once per company and kept 5 minutes.
+ *      GAP: the "503"/"degraded" words of the mockup would be the graph node `state`; the contract has an optional `state`, but the API
+ *      serves only {id, name, type} (api services/graph.controller.ts), so in production no state is shown. The card shows one when sent.
+ *      GAP: the contract does not describe the data of a `grouped` event; `{checkId, serviceId}` is what core writes today.
+ *      ACCESS: the graph is company-wide `view`; a member limited to some environments gets 403 env_scope_denied, so it is not asked
+ *      for them, and any 403 is a final placeholder (no retry, no polling).
+ *  14. LAST ERROR. `GET /checks/{root_check_id}/results?env={env_id}&limit=100&from=..[&to={resolved_at}]`: raw points, newest first.
+ *      The window starts at the incident's start, at most 30 days back (the longest raw window of the server), and ends at the resolution
+ *      (fixed: read once) or now (re-read while open). The newest point with `outcome: fail` is the last error: its text (or
+ *      `HTTP {status}`), time, location, status code and latency. `no_data` is not a failure. None in the window: a placeholder.
+ *      GAP: "3/3 attempts" and the timeout of the mockup have no field (no round or attempt count per point, no timeout in a result).
+ *  15. MEMBERS. `GET /orgs/{org}/members` for names (item 3). Company-wide `view`: not asked for a limited member (403
+ *      env_scope_denied), a 403 is kept as final. Read once per company and kept 5 minutes; at most 1000 members are served.
  */
 export const INCIDENTS_PATH = '/incidents';
 /** How often an open list and an open incident are re-read when no event arrives. */
@@ -111,6 +121,8 @@ export interface DetailRequest {
 export interface ResultsRequest {
   readonly checkId: string;
   readonly envId: string;
+  /** ISO time the window starts at (the incident's start, at most 30 days before the end); null: the server's default window. */
+  readonly from: string | null;
   /** ISO time the window ends at (the resolution of a resolved incident); null: now. */
   readonly to: string | null;
   readonly signal: AbortSignal;
@@ -188,7 +200,7 @@ export function createHttpIncidentsSource(api: ReturnType<typeof useApi>): Incid
     graph: (envId, signal) => api.request({ path: '/services/graph', query: { env: envId }, signal, parse: parseServiceGraph }),
     results: (r) => api.request({
       path: `/checks/${encodeURIComponent(r.checkId)}/results`,
-      query: { env: r.envId, limit: RESULTS_LIMIT, ...(r.to === null ? {} : { to: r.to }) },
+      query: { env: r.envId, limit: RESULTS_LIMIT, ...(r.from === null ? {} : { from: r.from }), ...(r.to === null ? {} : { to: r.to }) },
       signal: r.signal,
       parse: parseResultPoints,
     }),

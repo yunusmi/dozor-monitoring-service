@@ -15,15 +15,9 @@ import { buildChain, groupedServiceIds, lastFailure, stateTone, type ChainNode }
 import type { IncidentEventRecord, IncidentRecord, ResultPoint, ServiceGraphData } from './contract';
 import { messages } from './messages';
 import { cleanForDisplay } from './text';
+import { DENIED, type Denied, type Loaded } from './useContextData';
 
 type Key = Parameters<ReturnType<typeof messages.useT>>[0];
-
-/** The part of a query result the cards read: data, a failure, and a way to ask again. */
-export interface Loaded<T> {
-  readonly data: T | undefined;
-  readonly isError: boolean;
-  readonly refetch: () => unknown;
-}
 
 /** The same icons as the service list (by type); an unknown type gets the globe. */
 function typeIcon(type: string | undefined): ReactNode {
@@ -79,7 +73,8 @@ function Node({ item, root, rootCause }: { item: ChainNode; root: boolean; rootC
 export interface ChainCardProps {
   readonly incident: Pick<IncidentRecord, 'root_service_id'>;
   readonly events: readonly IncidentEventRecord[];
-  readonly graph: Loaded<ServiceGraphData>;
+  /** DENIED: not for this member (a limited member is not asked; a 403 is final): a placeholder without a retry. */
+  readonly graph: Loaded<ServiceGraphData | Denied>;
 }
 
 /** A2 "Цепочка зависимостей" (source.ts, item 13): dependents on top, the root cause at the bottom, an arrow reads "depends on". */
@@ -89,6 +84,7 @@ export function ChainCard({ incident, events, graph }: ChainCardProps) {
   const rootId = incident.root_service_id;
   let body: ReactNode;
   if (rootId === null) body = <Placeholder text={t('chainNoService')} />;
+  else if (graph.data === DENIED) body = <Placeholder text={t('chainDenied')} />;
   else if (graph.data === undefined && graph.isError) body = <Placeholder text={t('chainFailed')} onRetry={() => { void graph.refetch(); }} />;
   else if (graph.data === undefined) body = <Placeholder text={t('chainLoading')} busy />;
   else {
@@ -128,7 +124,8 @@ export function ChainCard({ incident, events, graph }: ChainCardProps) {
 
 export interface LastErrorCardProps {
   readonly incident: Pick<IncidentRecord, 'root_check_id'>;
-  readonly results: Loaded<readonly ResultPoint[]>;
+  /** DENIED: the server refused (403): a placeholder without a retry. */
+  readonly results: Loaded<readonly ResultPoint[] | Denied>;
 }
 
 /** A2 "Последняя ошибка" (source.ts, item 14): the newest failed result of the incident's check. */
@@ -138,6 +135,7 @@ export function LastErrorCard({ incident, results }: LastErrorCardProps) {
   const labelId = useId();
   let body: ReactNode;
   if (incident.root_check_id === null) body = <Placeholder text={t('lastNoCheck')} />;
+  else if (results.data === DENIED) body = <Placeholder text={t('lastDenied')} />;
   else if (results.data === undefined && results.isError) body = <Placeholder text={t('lastFailed')} onRetry={() => { void results.refetch(); }} />;
   else if (results.data === undefined) body = <Placeholder text={t('lastLoading')} busy />;
   else {

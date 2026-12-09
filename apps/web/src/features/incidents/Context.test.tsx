@@ -1,11 +1,12 @@
 import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
-import { ChainCard, LastErrorCard, type Loaded } from './Context';
+import { ChainCard, LastErrorCard } from './Context';
 import type { IncidentEventRecord, ResultPoint, ServiceGraphData } from './contract';
 import { SERVICE, sampleGraph, uuid } from './fake';
 import { manualClock, mount, T0, type Who } from './harness.test-utils';
 import { messages } from './messages';
+import { DENIED, type Denied, type Loaded } from './useContextData';
 
 const RU: Who = { role: 'viewer', locale: 'ru' };
 const EN: Who = { role: 'viewer', locale: 'en' };
@@ -22,19 +23,20 @@ const groupedEvent = (serviceId: string): IncidentEventRecord => ({ id: uuid(600
 const point = (msAgo: number, outcome: 'ok' | 'fail' | 'no_data', extra: Partial<ResultPoint> = {}): ResultPoint =>
   ({ time: new Date(T0 - msAgo).toISOString(), env_id: uuid(900), location: 'fra', ok: outcome === 'ok', outcome, status: 503, latency_ms: 182, error: 'HTTP 503: fcm: quota exceeded', ...extra });
 
-async function chain(graph: Loaded<ServiceGraphData>, events: IncidentEventRecord[] = [], root: string | null = SERVICE.gateway, who: Who = RU) {
+async function chain(graph: Loaded<ServiceGraphData | Denied>, events: IncidentEventRecord[] = [], root: string | null = SERVICE.gateway, who: Who = RU) {
   await mount(<ChainCard incident={{ root_service_id: root }} events={events} graph={graph} />, who, manualClock());
   return screen.findByRole('region', { name: who.locale === 'en' ? 'Dependency chain' : 'Цепочка зависимостей' });
 }
 
-async function lastError(results: Loaded<readonly ResultPoint[]>, check: string | null = uuid(801), who: Who = RU) {
+async function lastError(results: Loaded<readonly ResultPoint[] | Denied>, check: string | null = uuid(801), who: Who = RU) {
   await mount(<LastErrorCard incident={{ root_check_id: check }} results={results} />, who, manualClock());
   return screen.findByRole('region', { name: who.locale === 'en' ? 'Last error' : 'Последняя ошибка' });
 }
 
 describe('A2 chain card', () => {
   it('draws the dependents on top and the root cause at the bottom when alerts were grouped', async () => {
-    const card = await chain(loaded(sampleGraph()), [groupedEvent(SERVICE.push), groupedEvent(SERVICE.web)]);
+    // the one case with the optional node state (the API does not serve it today: source.ts item 13)
+    const card = await chain(loaded(sampleGraph(true)), [groupedEvent(SERVICE.push), groupedEvent(SERVICE.web)]);
     const items = within(within(card).getByRole('list', { name: 'Цепочка от зависимых сервисов к первопричине' })).getAllByRole('listitem');
     expect(items.map((li) => li.querySelector('.inc-node-name')?.textContent)).toEqual(['checkout-web', 'push-worker', 'gateway']);
     // the root glows and says so; a failing dependent is accented with its state; the arrows read "depends on"
@@ -48,7 +50,7 @@ describe('A2 chain card', () => {
     expect(within(card).getByText('Алерты 2 зависимых сервисов добавлены к этому инциденту')).toBeTruthy();
   });
   it('without grouped alerts the service is shown alone, not called the root cause; healthy stays grey', async () => {
-    const graph = sampleGraph();
+    const graph = sampleGraph(true);
     const healthy: ServiceGraphData = { ...graph, nodes: graph.nodes.map((n) => (n.id === SERVICE.gateway ? { ...n, state: 'ok' } : n)) };
     const card = await chain(loaded(healthy));
     expect(within(card).getByText('gateway')).toBeTruthy();
@@ -61,7 +63,7 @@ describe('A2 chain card', () => {
     const card = await chain(loaded(sampleGraph()), [groupedEvent(SERVICE.mailer), groupedEvent(uuid(7999))]);
     const apart = within(card).getByRole('list', { name: 'Тоже сгруппированы, но связи с первопричиной в графе сейчас нет' });
     expect(within(apart).getByText('mailer')).toBeTruthy();
-    expect(within(apart).getByText('Сервис недоступен')).toBeTruthy();
+    expect(within(apart).getByText('Неизвестный сервис (удалён или скрыт)')).toBeTruthy();
     expect(within(apart).queryByText('первопричина')).toBeNull();
     const main = within(card).getByRole('list', { name: 'Цепочка от зависимых сервисов к первопричине' });
     expect(within(main).getAllByRole('listitem')).toHaveLength(1);
@@ -77,6 +79,23 @@ describe('A2 chain card', () => {
     expect(within(card).getByText('и ещё 3 сервиса')).toBeTruthy();
     expect(within(card).getAllByRole('listitem')).toHaveLength(21);
     expect(within(card).getByText('Алерты 23 зависимых сервисов добавлены к этому инциденту')).toBeTruthy();
+  });
+  it('as the API serves it (no node state): no state words, the dependents stay grey, the root still marked', async () => {
+    const card = await chain(loaded(sampleGraph()), [groupedEvent(SERVICE.push), groupedEvent(SERVICE.web)]);
+    const items = within(within(card).getByRole('list', { name: 'Цепочка от зависимых сервисов к первопричине' })).getAllByRole('listitem');
+    expect(items.map((li) => li.querySelector('.inc-node')?.className)).toEqual(['inc-node inc-node-quiet', 'inc-node inc-node-quiet', 'inc-node inc-node-root']);
+    for (const word of ['сбой', 'деградация', 'в норме', 'нет данных']) expect(within(card).queryByText(word)).toBeNull();
+    expect(within(card).getByText('первопричина')).toBeTruthy();
+  });
+  it('not for this member (a limited member, or a 403): a placeholder, no retry', async () => {
+    const card = await chain(loaded<ServiceGraphData | Denied>(DENIED));
+    expect(within(card).getByText('Цепочка недоступна при ограниченном доступе.')).toBeTruthy();
+    expect(within(card).queryByRole('button')).toBeNull();
+    expect(within(card).queryByRole('status')).toBeNull();
+    cleanup();
+    expect(takeUnexpectedErrors()).toEqual([]);
+    const en = await chain(loaded<ServiceGraphData | Denied>(DENIED), [], SERVICE.gateway, EN);
+    expect(within(en).getByText('The chain is not available with limited access.')).toBeTruthy();
   });
   it('no service: a placeholder, no retry', async () => {
     const card = await chain(loaded<ServiceGraphData>(undefined), [], null);
@@ -102,7 +121,7 @@ describe('A2 chain card', () => {
     expect(within(card).getByText('Граф не обновился, показан последний полученный.')).toBeTruthy();
   });
   it('in English', async () => {
-    const card = await chain(loaded(sampleGraph()), [groupedEvent(SERVICE.push)], SERVICE.gateway, EN);
+    const card = await chain(loaded(sampleGraph(true)), [groupedEvent(SERVICE.push)], SERVICE.gateway, EN);
     expect(within(card).getByText('root cause')).toBeTruthy();
     expect(within(card).getByText('down')).toBeTruthy();
     expect(within(card).getByText('Alerts of 1 dependent service were added to this incident')).toBeTruthy();
@@ -136,6 +155,11 @@ describe('A2 last error card', () => {
   it('no results at all: the same placeholder', async () => {
     const card = await lastError(loaded([]));
     expect(within(card).getByText('Среди последних результатов проверки ошибок нет.')).toBeTruthy();
+  });
+  it('a 403: a placeholder, no retry', async () => {
+    const card = await lastError(loaded<readonly ResultPoint[] | Denied>(DENIED));
+    expect(within(card).getByText('Результаты проверки недоступны при вашем доступе.')).toBeTruthy();
+    expect(within(card).queryByRole('button')).toBeNull();
   });
   it('no check: a placeholder', async () => {
     const card = await lastError(loaded<readonly ResultPoint[]>(undefined), null);
@@ -172,7 +196,7 @@ describe('A2 last error card', () => {
 describe('A2 messages', () => {
   it('every Russian key has an English twin and none is empty', () => {
     expect(Object.keys(messages.en).sort()).toEqual(Object.keys(messages.ru).sort());
-    const keys = ['chainTitle', 'chainRootCause', 'chainApart', 'chainHidden', 'chainGrouped', 'lastTitle', 'lastNone', 'lastFailed', 'personYou', 'personFormer', 'ownerFormer', 'evAckedBy', 'evNoteBy', 'leadOwner'] as const;
+    const keys = ['chainTitle', 'chainRootCause', 'chainApart', 'chainHidden', 'chainGrouped', 'lastTitle', 'lastNone', 'lastFailed', 'personYou', 'personUnlisted', 'chainDenied', 'lastDenied', 'chainUnknownService', 'evAckedBy', 'evNoteBy', 'leadOwner'] as const;
     for (const key of keys) {
       for (const bundle of [messages.ru, messages.en]) {
         const value: unknown = bundle[key];

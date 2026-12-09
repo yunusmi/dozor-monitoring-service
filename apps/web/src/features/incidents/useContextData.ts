@@ -1,43 +1,112 @@
 import { useQuery } from '@tanstack/react-query';
-import { queryKey } from '../../app/public';
-import type { IncidentRecord } from './contract';
+import { isApiError, queryKey, useSession } from '../../app/public';
+import { useClock } from './clock';
+import type { IncidentRecord, ResultPoint, ServiceGraphData } from './contract';
 import { POLL_MS, type IncidentsSource } from './source';
 import { retryOnce, useIncidentScope } from './useIncidents';
 
-// The data around an incident on A2 (source.ts, items 13 and 14). Each has its own key under the resource a live event of that kind
-// refreshes (`services`, `checks`), and is re-read while the incident is open (the same fallback as the incident itself).
+// The data around an incident on A2 (source.ts, items 13-15).
+//  - Each query has its OWN resource name (not `services`/`checks`): `check.result` arrives many times a second and would re-read the
+//    graph and 100 results each time. The graph is kept a few minutes; the results of an open incident are re-read on the incident's own
+//    fallback period; the window of a resolved incident is fixed, so its results are read once.
+//  - A 403 is an answer, not a failure: it is kept as DENIED (no retry, no polling, no re-read on the next mount).
+//  - A member limited to some environments gets 403 env_scope_denied from the company-wide graph and members: those are not asked at all.
 
-const open = (incident: Pick<IncidentRecord, 'status'>): boolean => incident.status !== 'resolved';
+/** The part of a query result the cards read: data, a failure, and a way to ask again. */
+export interface Loaded<T> {
+  readonly data: T | undefined;
+  readonly isError: boolean;
+  readonly refetch: () => unknown;
+}
 
-/** The dependency graph of the incident's environment; off when the incident has no service. */
-export function useIncidentGraph(source: IncidentsSource, incident: Pick<IncidentRecord, 'env_id' | 'root_service_id' | 'status'>) {
+/** The server refused (403): the data is not for this member. Final; shown as a placeholder without a retry. */
+export const DENIED = 'denied';
+export type Denied = typeof DENIED;
+
+export const isForbidden = (error: unknown): boolean => isApiError(error) && error.status === 403;
+
+/** Reads, keeping a 403 as DENIED; any other failure is thrown on. */
+export async function orDenied<T>(read: () => Promise<T>): Promise<T | Denied> {
+  try {
+    return await read();
+  } catch (error) {
+    if (isForbidden(error)) return DENIED;
+    throw error;
+  }
+}
+
+/** The signed-in member sees only some environments (the session says so); no company means nothing is asked anyway. */
+export function useLimitedScope(): boolean {
+  const { company } = useSession();
+  return company !== null && company.unrestrictedScope !== true;
+}
+
+const noop = (): undefined => undefined;
+/** What a card gets for data a limited member is never asked for. */
+const deniedHere: Loaded<Denied> = { data: DENIED, isError: false, refetch: noop };
+
+/** How long the graph of an environment is kept: it changes when somebody edits the dependencies, rarely during an incident. */
+export const GRAPH_STALE_MS = 5 * 60_000;
+
+/** The dependency graph of the incident's environment; off when the incident has no service, and for a limited member (DENIED). */
+export function useIncidentGraph(source: IncidentsSource, incident: Pick<IncidentRecord, 'env_id' | 'root_service_id'>): Loaded<ServiceGraphData | Denied> {
   const scope = useIncidentScope();
-  return useQuery({
-    queryKey: queryKey(scope, 'services', 'incident-graph', incident.env_id),
-    queryFn: ({ signal }) => source.graph(incident.env_id, signal),
-    enabled: incident.root_service_id !== null,
-    refetchInterval: open(incident) ? POLL_MS : false,
+  const limited = useLimitedScope();
+  const query = useQuery({
+    queryKey: queryKey(scope, 'incident-graph', incident.env_id),
+    queryFn: ({ signal }) => orDenied(() => source.graph(incident.env_id, signal)),
+    enabled: incident.root_service_id !== null && !limited,
+    staleTime: GRAPH_STALE_MS,
     retry: retryOnce,
   });
+  if (limited) return deniedHere;
+  return { data: query.data, isError: query.isError, refetch: query.refetch };
 }
 
-/** The time a resolved incident's window ends at; a time that does not parse is not sent (the window then ends now). */
-export function windowEnd(resolvedAt: string | null): string | null {
-  if (resolvedAt === null) return null;
-  const at = Date.parse(resolvedAt);
-  return Number.isNaN(at) ? null : new Date(at).toISOString();
+/** The longest window of raw results the server keeps and serves in one request. */
+export const RESULTS_SPAN_MS = 30 * 86_400_000;
+
+export interface ResultsWindow {
+  /** null: not sent (the server's default window ending at `to`). */
+  readonly from: string | null;
+  /** null: not sent (now). */
+  readonly to: string | null;
 }
 
-/** The newest raw results of the failing check in the incident's environment; off when the incident has no check. */
-export function useLastResults(source: IncidentsSource, incident: Pick<IncidentRecord, 'env_id' | 'root_check_id' | 'status' | 'resolved_at'>) {
+/**
+ * The window of the last error: from the start of the incident (at most 30 days back) up to its resolution, or up to `now` while open.
+ * A time that does not parse is not sent. `from` is never at or after the end (the server refuses that window).
+ */
+export function resultsWindow(startedAt: string, resolvedAt: string | null, now: number): ResultsWindow {
+  const resolved = resolvedAt === null ? Number.NaN : Date.parse(resolvedAt);
+  const to = Number.isNaN(resolved) ? null : new Date(resolved).toISOString();
+  const end = Number.isNaN(resolved) ? now : resolved;
+  const started = Date.parse(startedAt);
+  const from = Number.isNaN(started) ? end - RESULTS_SPAN_MS : Math.max(started, end - RESULTS_SPAN_MS);
+  return { from: Number.isFinite(from) && from < end ? new Date(from).toISOString() : null, to };
+}
+
+/** The newest raw results of the failing check in the incident's window; off when the incident has no check. */
+export function useLastResults(
+  source: IncidentsSource,
+  incident: Pick<IncidentRecord, 'env_id' | 'root_check_id' | 'status' | 'started_at' | 'resolved_at'>,
+): Loaded<readonly ResultPoint[] | Denied> {
   const scope = useIncidentScope();
+  const clock = useClock();
   const checkId = incident.root_check_id;
-  const to = windowEnd(incident.resolved_at);
-  return useQuery({
-    queryKey: queryKey(scope, 'checks', 'incident-last-error', checkId ?? 'none', incident.env_id, to ?? 'now'),
-    queryFn: ({ signal }) => source.results({ checkId: checkId ?? '', envId: incident.env_id, to, signal }),
+  const open = incident.status !== 'resolved';
+  // the end is part of the key; while open it is "now", taken when the request is made
+  const fixedEnd = open ? null : resultsWindow(incident.started_at, incident.resolved_at, clock.now()).to;
+  const query = useQuery({
+    queryKey: queryKey(scope, 'incident-last-error', checkId ?? 'none', incident.env_id, incident.started_at, fixedEnd ?? 'now'),
+    queryFn: ({ signal }) => {
+      const window = resultsWindow(incident.started_at, open ? null : incident.resolved_at, clock.now());
+      return orDenied(() => source.results({ checkId: checkId ?? '', envId: incident.env_id, from: window.from, to: window.to, signal }));
+    },
     enabled: checkId !== null,
-    refetchInterval: open(incident) ? POLL_MS : false,
+    staleTime: open ? POLL_MS : Number.POSITIVE_INFINITY,
+    refetchInterval: (q) => (open && q.state.data !== DENIED ? POLL_MS : false),
     retry: retryOnce,
   });
+  return { data: query.data, isError: query.isError, refetch: query.refetch };
 }

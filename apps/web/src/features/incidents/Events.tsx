@@ -2,7 +2,7 @@ import { Timeline, TimelineRow } from '@dozor/ui/timeline-row';
 import { useFormat } from '../../app/public';
 import type { IncidentEventRecord } from './contract';
 import { messages } from './messages';
-import type { Person } from './people';
+import { sameId, useInlinePerson, type Person } from './people';
 import { noteText, num, str, strList } from './present';
 import { clockText } from './text';
 
@@ -43,9 +43,9 @@ export function Events({ events, number, userId, who, serviceName }: EventsProps
   };
   const seconds = (ms: number | null): string | null => (ms === null ? null : clockText(Math.round(ms / 1000)));
 
-  const personOfId = (id: string): Person => (who !== undefined ? who(id) : id === userId ? { kind: 'me' } : { kind: 'unknown' });
+  const personOfId = (id: string): Person => (who !== undefined ? who(id) : sameId(id, userId) ? { kind: 'me' } : { kind: 'unknown' });
   /** The name in the middle of a line; null when nothing is known (the line then stays as it was). */
-  const inline = (p: Person): string | null => (p.kind === 'me' ? t('personYou') : p.kind === 'named' ? p.name : p.kind === 'former' ? t('personFormer') : null);
+  const inline = useInlinePerson();
 
   const row = (e: IncidentEventRecord): { title: string; detail: string | undefined; tone: Tone } => {
     const d: unknown = e.data;

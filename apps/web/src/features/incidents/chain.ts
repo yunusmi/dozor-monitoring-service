@@ -74,6 +74,10 @@ export function buildChain(rootId: string, graph: ServiceGraphData, grouped: rea
       if (step !== root && depth !== undefined) inChain.set(step, depth);
     }
   }
+  // Layering: a service sits at its SHORTEST distance to the root over the counting edges (core's breadth-first depth), and the path
+  // through it is the one core keeps (`through`), so each step of a drawn path goes exactly one level down. An arrow between two levels
+  // reads "a service above depends on a service below", not "on every one below"; a service that also reaches the root by a longer way
+  // is drawn once, at its shortest depth. Siblings at one level are sorted by name, then id, so the picture is stable.
   const byDepth = new Map<number, ChainNode[]>();
   for (const [id, depth] of inChain) {
     const level = byDepth.get(depth) ?? [];

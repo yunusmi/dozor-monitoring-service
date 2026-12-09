@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useFormat } from '../../app/public';
 import type { IncidentRecord } from './contract';
 import { messages } from './messages';
+import { sameId } from './people';
 import { cleanForDisplay, durationParts } from './text';
 
 export type TagKind = 'accent' | 'outline' | 'neutral';
@@ -23,7 +24,7 @@ export function useIncidentWords(userId: string) {
       status(i: Pick<IncidentRecord, 'status' | 'acked_by'>): { text: string; kind: TagKind } {
         switch (i.status) {
           case 'triggered': return { text: t('stTriggered'), kind: 'accent' };
-          case 'acknowledged': return { text: i.acked_by === userId ? t('stAckedByMe') : t('stAcknowledged'), kind: 'accent' };
+          case 'acknowledged': return { text: sameId(i.acked_by, userId) ? t('stAckedByMe') : t('stAcknowledged'), kind: 'accent' };
           case 'resolved': return { text: t('stResolved'), kind: 'neutral' };
           default: return { text: cleanForDisplay(i.status, 40), kind: 'neutral' };
         }

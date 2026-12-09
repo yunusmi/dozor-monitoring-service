@@ -60,12 +60,19 @@ export const SERVICE = {
   mailer: uuid(705),
   auth: uuid(706),
 } as const;
-/** Members of the sample: the session user (ACTOR), a named colleague, one with an e-mail only; FORMER is in no list. */
+/** Members of the sample: the session user (ACTOR), a named colleague, one with an e-mail only. */
 export const MEMBER = { igor: uuid(77), oleg: uuid(78) } as const;
-export const FORMER = uuid(79);
+/** An id in no members list: a member beyond the list (it stops at 1000) or one removed; never called "former". */
+export const UNLISTED = uuid(79);
+/** An API token: events of its acts carry the token id as actor_id (api incidents/access.ts), which is in no members list. */
+export const API_TOKEN = uuid(80);
 
-export function sampleGraph(): ServiceGraphData {
-  const node = (id: string, name: string, type: string, state: string | undefined) => ({ id, name, type, state });
+/**
+ * The dependency graph of the sample. Like the API (services/graph.controller.ts) the nodes have NO `state` by default;
+ * `withStates` adds the optional contract field, for the one case that shows it.
+ */
+export function sampleGraph(withStates = false): ServiceGraphData {
+  const node = (id: string, name: string, type: string, state: string) => ({ id, name, type, state: withStates ? state : undefined });
   return {
     nodes: [
       node(SERVICE.gateway, 'gateway', 'http', 'critical'),
@@ -160,8 +167,9 @@ export function sampleIncidents(now: number): IncidentDetailRecord[] {
       started_at: at(30 * 60 * MINUTE), acked_at: null, acked_by: null, resolved_at: at(30 * 60 * MINUTE - 2 * MINUTE), escalated: false, escalate_at: null,
       events: [
         event(21, 30 * 60 * MINUTE, 'opened', {}),
-        // a member who has left the company since: the timeline says "former member"
-        event(23, 30 * 60 * MINUTE - MINUTE, 'note', { text: 'Перезапустил mailer' }, FORMER),
+        // an API token and an id beyond the members list: neither can be named, the timeline says "a member or an API token"
+        event(23, 30 * 60 * MINUTE - MINUTE, 'note', { text: 'Перезапустил mailer' }, API_TOKEN),
+        event(24, 30 * 60 * MINUTE - 90_000, 'note', { text: 'Очередь разобрана' }, UNLISTED),
         event(22, 30 * 60 * MINUTE - 2 * MINUTE, 'resolved', { reason: 'auto', mttr_ms: 120_000 }),
       ],
       events_next_cursor: null,
@@ -264,10 +272,12 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
       calls.results.push(request);
       gate('results', request.checkId);
       await pause(0, request.signal);
-      // as the server: the environment asked for, a day up to `to` (or now), newest first, at most RESULTS_LIMIT
+      // as the server: the environment asked for, `from` (or a day before the end) up to `to` (or now), newest first, at most RESULTS_LIMIT
       const end = request.to === null ? clock() : Date.parse(request.to);
+      const start = request.from === null ? end - 86_400_000 : Date.parse(request.from);
+      if (!(start < end)) throw new ApiError({ code: 'validation_failed', status: 400, message: 'from must be before to' });
       return (resultsBy[request.checkId] ?? [])
-        .filter((p) => p.env_id === request.envId && Date.parse(p.time) <= end && Date.parse(p.time) > end - 86_400_000)
+        .filter((p) => p.env_id === request.envId && Date.parse(p.time) <= end && Date.parse(p.time) >= start)
         .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
         .slice(0, RESULTS_LIMIT);
     },

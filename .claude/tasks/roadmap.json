@@ -9501,7 +9501,7 @@
         "apps/worker/src/escalation/**",
         "apps/web/src/features/status/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "contract incidentsStatusPage served",
         "status_updates row and incident event in one transaction",
@@ -9514,7 +9514,9 @@
         "automatic status-page update on a critical incident (BUSINESS_LOGIC 7): page option with a message template, off by default, the on-call person can edit the update afterwards; written once per incident and page; web P1 editor gets the toggle and template",
         "ru/en texts; integration tests; contracts additive"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED, minors 1,2,4,6 fixed in 5c798ef3 (others in docs/MINORS.md); api 993 and worker 731 and web 1722 unit, contracts 307; api integration incidents/status/push 62 + 38 after fixes on dozor_t268c,dozor_t268b; worker integration escalation and notifier 29 on t268c; gate green"
+      ],
       "review": "built in parallel with T-310 against its fixed schema; the orchestrator merges feat/T-310 into the branch for integration tests and merges T-310 first",
       "blockers": [],
       "retries": 0,

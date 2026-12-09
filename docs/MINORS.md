@@ -39,3 +39,11 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-287 / T-339
 - T-339: no two-worker test for the janitor over-age close (closeOverAge); same SKIP LOCKED pattern as orphans, which has one.
 - T-287: hot path: the check.result realtime INSERT could fold into the storeResultOnce statement.
+
+## T-341 (web G3 notifications)
+- The "Ответ сервера" line of a failed test stays after a later add or edit notice; clear it with the notice (NotificationsPage.tsx).
+- A server field mark stays after a later non-validation failure; reset it on submit (ChannelDialog.tsx).
+- idempotency_in_progress should read "Возможно, уже сохранено"; after idempotency_conflict hint to check the list before retrying (a duplicate channel is possible).
+- Escape or Back discards a filled dialog without asking; the leave guard ignores the dialog draft.
+- The URL field asked again in edit mode has no aria-required.
+- No suite-level tests for Escape, edit focus and focus return of ChannelDialog.

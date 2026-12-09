@@ -12252,14 +12252,16 @@
         "apps/agent/src/results/map.test.ts",
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "alt_names stored bounded (MAX_CERT_SAN) by worker and agent",
         "the API serves san with no API change",
         "services SSL tab reads result points",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus) + confirm of 7a78dcd7 APPROVED; agent: worker/agent/web lint+typecheck clean, full web 2169/2169; orchestrator after merging main: worker checks 65/65, agent 115/115, web services+checks 308/308; check-diff OK 14 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

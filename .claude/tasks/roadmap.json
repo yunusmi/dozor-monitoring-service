@@ -6812,7 +6812,7 @@
         "apps/api/src/modules/secrets/README.md",
         "apps/api/src/modules/secrets/secrets.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "packages/database/README.md lists secret_values.not_after in the grant matrix and the column table and says updated_at moves only on value_enc",
         "the secrets README has a deploy note: no mixed old/new API instances after 0003-03, roll the code back before running down",
@@ -6824,8 +6824,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:36:55.321Z"
     },
     {
       "id": "T-183",
@@ -8304,17 +8304,19 @@
         "apps/worker/src/notifier/core/consumer.test.ts",
         "apps/worker/src/notifier/core/README.md"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "each item done and tested",
         "the deadline test runs in under 2 s"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus); worker lint/typecheck clean, unit 1133 (agent); orchestrator after merging main: worker notifier unit 416/416; check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:36:55.515Z"
     },
     {
       "id": "T-230",
@@ -12320,7 +12322,7 @@
         "apps/worker/src/notifier/core/topology.ts",
         "apps/worker/src/integration/notifier-wiring.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the notifier topology is declared before connected becomes true (topology hook in Broker#connectOnce or assertTopology)",
         "the realtime relay checked for the same race",

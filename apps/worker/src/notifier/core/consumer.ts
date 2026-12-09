@@ -4,6 +4,7 @@
 //     -> the row is taken for TAKE_LEASE_MS (one conditional UPDATE); otherwise the message is a second copy or stale: dropped.
 //     Of two consumers with the same message exactly one takes the row: this is what keeps two instances from sending twice.
 //     A taken row past its expiry is written expired and not handled (the relay checked it, but the message may have waited).
+//     This check is stricter than decideSend of the relay, on purpose: see expiredAtTake.
 //  3. the handler of the message runs (fan-out, email, webhook) and says what happened; its signal aborts TAKE_MARGIN_MS before
 //     the take lapses. A delivery or notice of a channel this instance has no sender for waits NO_SENDER_WAIT_MS for another instance
 //     (written like a claim: no attempt counted, the expiry bounds the wait), so instances with different senders lose nothing.
@@ -124,6 +125,22 @@ export function expiryAnchor(createdAtMs: number, dueAtMs: number | null): numbe
   return dueAtMs === null || dueAtMs <= createdAtMs ? createdAtMs : createdAtMs + Math.min(dueAtMs - createdAtMs, MAX_WAIT_MS);
 }
 
+/**
+ * Whether a taken row is past its expiry: core isExpired from expiryAnchor, nothing else (exactly the expiry age is still alive).
+ * The relay decides with core decideSend, which adds `restartCost` (one retry delay) to the anchor of a row whose wait was restarted
+ * after the clock of the database went back. The take does not, and does not run decideSend:
+ *  - the claim has overwritten next_retry_at, the only trace of the restart, so the take cannot tell such a row from any other;
+ *  - on the claimed row decideSend gives no restartCost when attempts > 0 (the claim is a consistent wait), so the result is the same,
+ *    but it answers `wait` (the claim ends in the future), which means nothing here; when attempts = 0 and the claim ends more than
+ *    the skew before the due time (only after a clock jump) it would add the whole first wait, up to MAX_WAIT_MS, and could let an
+ *    expired message out.
+ * So a row the relay kept alive only by restartCost, and claimed in that extra time, is expired here and never sent: after a clock
+ * step back a message may be dropped up to one retry delay early, never sent late. Attempts are bounded by applyAttempt.
+ */
+export function expiredAtTake(createdAtMs: number, dueAtMs: number | null, nowMs: number, maxAttempts: number): boolean {
+  return isExpired(expiryAnchor(createdAtMs, dueAtMs), nowMs, policyOf(maxAttempts));
+}
+
 /** The core outcome of a delivery outcome; cancelled is written apart (expired, no attempt counted). */
 export function attemptOutcome(outcome: Exclude<DeliveryOutcome, { kind: 'cancelled' }>): AttemptOutcome {
   switch (outcome.kind) {
@@ -237,7 +254,7 @@ export class DeliveryConsumer {
           await failUnreadable(query, claim, typeof attempts === 'number' ? attempts : 0, held);
           return { status: 'unreadable' };
         }
-        if (isExpired(expiryAnchor(createdAt.getTime(), dueAt === null ? null : dueAt.getTime()), now, policyOf(maxAttempts))) {
+        if (expiredAtTake(createdAt.getTime(), dueAt === null ? null : dueAt.getTime(), now, maxAttempts)) {
           const state = { status: 'expired', attempts, nextRetryAtMs: null, lastAttemptAtMs: held.lastAttemptAtMs, retryDelayMs: null } as const;
           const written = await writeState(query, claim, state, held);
           this.#o.logger.warn('notifier.expired', { orgId: claim.orgId, outboxId: claim.id, kind, attempts, written });

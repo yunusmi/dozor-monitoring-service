@@ -86,9 +86,16 @@ export interface ProbeAnswer {
   readonly latencyMs: number | null;
 }
 
+// The client schemas keep no bounds (a newer server may widen them), so what the screen prints is checked here: never NaN, a fraction
+// or a negative number shown as a status or a time.
+const isHttpStatus = (v: number | null): boolean => v === null || (Number.isInteger(v) && v >= 100 && v <= 599);
+const isTime = (v: number | null): boolean => v === null || (Number.isFinite(v) && v >= 0);
+
 export function parseProbe(raw: unknown): ProbeAnswer | null {
   const parsed = CLIENT_PROBE.safeParse(raw);
-  return parsed.success ? { ok: parsed.data.ok, status: parsed.data.status, latencyMs: parsed.data.latency_ms } : null;
+  if (!parsed.success) return null;
+  const { ok, status, latency_ms: latencyMs } = parsed.data;
+  return isHttpStatus(status) && isTime(latencyMs) ? { ok, status, latencyMs } : null;
 }
 
 /** One host:port the agent found in its network (the agent protocol's `discover.result` item). */
@@ -101,6 +108,7 @@ export interface DiscoveredEntry {
 const CLIENT_DISCOVERED = toClient(DiscoveredItem);
 /** At most this many found items are shown (the agent protocol caps one report at 1000). */
 export const MAX_DISCOVERED = 1000;
+const MAX_HOST = 253;
 
 /** A list of found items; one row that does not match the contract makes the whole answer unreadable. */
 export function parseDiscovered(raw: unknown): readonly DiscoveredEntry[] | null {
@@ -109,7 +117,9 @@ export function parseDiscovered(raw: unknown): readonly DiscoveredEntry[] | null
   for (const row of raw as unknown[]) {
     const parsed = CLIENT_DISCOVERED.safeParse(row);
     if (!parsed.success) return null;
-    out.push({ kind: parsed.data.kind, host: parsed.data.host, port: parsed.data.port });
+    const { kind, host, port } = parsed.data;
+    if (host === '' || host.length > MAX_HOST || !Number.isInteger(port) || port < 1 || port > 65_535) return null;
+    out.push({ kind, host, port });
   }
   return out;
 }

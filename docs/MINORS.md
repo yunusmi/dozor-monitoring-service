@@ -30,3 +30,8 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-337 (web checks list and edit)
 - Environment order in the edit diff signature depends on the saved order; sort before comparing.
 - An empty secret prefix renders as an empty masked value; show the "set" placeholder instead.
+
+## T-268 (incident status-page actions, snooze, automatic update)
+- A persistent failure of the automatic status-page update retries the parent fan-out until its attempt limit, so the parent ends failed or expired although the people were paged; catch and log after bounded tries (apps/worker/src/notifier/core/fanout.ts).
+- The concurrent automatic-update test does not force the two transactions to overlap; hold the first open after its page select with a barrier (apps/worker/src/notifier/status/auto.integration.ts).
+- The automatic `status_page` event (actor null, auto true) is not sent over realtime and the incident timeline does not mark it as automatic.

@@ -154,9 +154,8 @@ describe('AgentOfflineSweep', () => {
       [...c.checkIds].sort().map((checkId) => ({ check_id: checkId, env_id: c.envId, location: agentLocation(agentId), round_at: null, error: 'agent_offline' })),
     );
     // T-287: exactly one agent.status offline event for the panel, the API's shape, at the judgement time as stored in the incidents
-    const started = await app.tenant(c.orgId, async ({ query }) =>
-      (await query('SELECT DISTINCT started_at FROM incidents WHERE org_id = $1', [c.orgId])).map((row) => (row['started_at'] as Date).toISOString()),
-    );
+    const startedAt = await app.tenant(c.orgId, async ({ query }) => query('SELECT started_at FROM incidents WHERE org_id = $1', [c.orgId]));
+    const started = [...new Set(startedAt.map((row) => (row['started_at'] instanceof Date ? row['started_at'].toISOString() : 'not a time')))];
     expect(started).toHaveLength(1);
     expect(await realtimeOf(c)).toEqual([offlinePayload(c, agentId, started[0] ?? '')]);
 

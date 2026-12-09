@@ -172,3 +172,4 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-344 round 2
 - `features/oncall/OnCallPage.tsx:258` the policies link uses raw `dz-btn dz-btn-ghost` classes instead of Button (same as `NotificationsPage.tsx:505`); the current "Расписания" tab is a plain span with no tab roles.
 - The first T-344 r1 entry (search text names an environment and a status filter) no longer applies: search stopped using the shared text.
+- `features/states/ListEmpty.tsx:17` the `search` empty-state kind and its `emptySearch*` texts and states.test row are unused since T-344 (outside its owns): drop them. A `parent` field in the feature contract would replace the shell's SECTION_OF table.

@@ -179,7 +179,7 @@ export const recorded: Recorded = {
     "maintenance_windows.maintenance_windows_refs": "CREATE TRIGGER maintenance_windows_refs BEFORE INSERT OR UPDATE OF org_id, service_ids ON public.maintenance_windows FOR EACH ROW EXECUTE FUNCTION check_service_ids()",
     "message_templates.message_templates_touch": "CREATE TRIGGER message_templates_touch BEFORE UPDATE ON public.message_templates FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "notification_channels.notification_channels_touch": "CREATE TRIGGER notification_channels_touch BEFORE UPDATE ON public.notification_channels FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
-    "outbox.outbox_delete_realtime_only": "CREATE TRIGGER outbox_delete_realtime_only BEFORE DELETE ON public.outbox FOR EACH ROW EXECUTE FUNCTION outbox_delete_realtime_only()",
+    "outbox.outbox_delete_realtime_only": "CREATE TRIGGER outbox_delete_realtime_only BEFORE DELETE ON public.outbox FOR EACH ROW WHEN ((old.kind <> 'realtime'::text)) EXECUTE FUNCTION outbox_delete_realtime_only()",
     "postmortems.postmortems_touch": "CREATE TRIGGER postmortems_touch BEFORE UPDATE ON public.postmortems FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "schedule_layers.schedule_layers_refs": "CREATE TRIGGER schedule_layers_refs BEFORE INSERT OR UPDATE OF org_id, members ON public.schedule_layers FOR EACH ROW EXECUTE FUNCTION check_layer_members()",
     "schedules.schedules_touch": "CREATE TRIGGER schedules_touch BEFORE UPDATE ON public.schedules FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
@@ -211,10 +211,10 @@ export const migrations: Readonly<Record<string, string>> = {
   "0002-06-environments.cjs": "3f5d8f0973f8c0f87a511052ff45df49c14692c2b4727a9bd7b525ffddf08d76",
   "0003-02-deploy-note-unique.cjs": "506f5108f4294ecb2e76960965b971ee8db2844b1755229f7aae5d54644cd3e1",
   "0003-21-outbox-children.cjs": "81fc9aa43fcdc22f400f68abc574c08f2274b084605d1bf3332c0df74bcf63e3",
-  "0003-60-alert-rules-digest.cjs": "59f3fb6d0fbbe090afdc36ab095480a86a54acda06e8579cf7f1cb381bd64fdd",
-  "0003-61-incident-snoozes.cjs": "e22e345315a0ec28e461beb50dbfb32e550e08faffe5e881ea647b9c4383d0b9",
-  "0003-62-outbox-realtime.cjs": "5d9ceb8815810a4e2a7bf4506d152841169bfde1ad5acab11a5480916e972c22",
-  "0003-63-scheduled-sends.cjs": "9dac60cad9532f981e69626956dc9e3386d8c2c86ae763c49823865236455ae0",
   "0003-70-incidents-resolved-idx.cjs": "8c395606419eb68ddec362dd5b0419f65281984d5b4dc05bf1fd415591d193bc",
-  "0003-80-check-rounds-invalid.cjs": "22038f8ca743c77360c45085af3b20140e196b04422e7de5ad5257f42396190f"
+  "0003-80-check-rounds-invalid.cjs": "22038f8ca743c77360c45085af3b20140e196b04422e7de5ad5257f42396190f",
+  "0003-90-alert-rules-digest.cjs": "5e24ded3fd94be9cf78a1469b69bcf32687e43102c8be73782ba17472526de38",
+  "0003-91-incident-snoozes.cjs": "e22e345315a0ec28e461beb50dbfb32e550e08faffe5e881ea647b9c4383d0b9",
+  "0003-92-outbox-realtime.cjs": "676c8dacb442348a0c8deea5a25d1c3130a0b2ddc531225ec21fc2501fa95458",
+  "0003-93-scheduled-sends.cjs": "9dac60cad9532f981e69626956dc9e3386d8c2c86ae763c49823865236455ae0"
 };

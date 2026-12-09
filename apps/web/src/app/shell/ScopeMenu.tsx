@@ -14,6 +14,7 @@ import { appMessages } from '../i18n/app-messages';
 import { useServices, useSession } from '../services';
 import { useTheme } from '../theme/ThemeProvider';
 import { useProfileTarget } from './nav';
+import { shellMessages } from './shell-messages';
 
 /** Items to switch the environment of the current company and then the company itself; the current one carries a check mark. */
 function useScopeItems(): MenuItem[] {
@@ -93,12 +94,13 @@ export function ProfileMenu() {
   const state = useSession();
   const scope = useScopeItems();
   const prefs = usePreferenceItems();
+  const tShell = shellMessages.useT();
   const navigate = useNavigate();
   const target = useProfileTarget();
   const name = state.snapshot.user.name ?? state.snapshot.user.email;
   const profile: MenuItem[] = target === null ? [] : [{
     id: 'profile',
-    label: <span className="app-menu-label"><span className="app-mark-spacer" aria-hidden="true" /><UserCircle size={15} aria-hidden="true" />{t('profile')}</span>,
+    label: <span className="app-menu-label"><span className="app-mark-spacer" aria-hidden="true" /><UserCircle size={15} aria-hidden="true" />{tShell('myProfile')}</span>,
     onSelect: () => { void navigate({ to: target }); },
   }];
   return (

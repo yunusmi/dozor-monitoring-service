@@ -9,5 +9,5 @@ export default defineFeature({
     { id: 'profile.page', path: '/profile', access: { kind: 'signed-in' }, title: messages.ref('title'), component: () => import('./ProfilePage') },
   ],
   // Not a menu entry: X1 is "Мой профиль" at the bottom of the sidebar and in the avatar menu (the shell links it). Kept in the Ctrl+K palette.
-  commands: [{ id: 'profile.open', label: messages.ref('navLabel'), action: { kind: 'navigate', to: '/profile' } }],
+  commands: [{ id: 'profile.open', label: messages.ref('title'), action: { kind: 'navigate', to: '/profile' } }],
 });

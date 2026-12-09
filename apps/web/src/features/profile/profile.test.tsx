@@ -40,6 +40,22 @@ describe('X1 profile', () => {
     expect(screen.getByLabelText<HTMLSelectElement>('Язык').value).toBe('ru');
   });
 
+  it('links the sign-in pages (A3-A6 have no menu entry): two-factor authentication and sessions', async () => {
+    await mount();
+    const nav = await screen.findByRole('navigation', { name: 'Вход в аккаунт' });
+    expect(within(nav).getByRole('link', { name: 'Двухфакторная защита' }).getAttribute('href')).toBe('/settings/security');
+    expect(within(nav).getByRole('link', { name: 'Сессии и устройства' }).getAttribute('href')).toBe('/settings/sessions');
+    // the old text pointed to a «Сеансы» entry of a menu that no longer has it
+    expect(screen.queryByText(/«Сеансы» в настройках безопасности/)).toBeNull();
+  });
+
+  it('the sign-in links in English', async () => {
+    await mount({}, createFakeDesktopApi(), { ...OWNER, locale: 'en' });
+    const nav = await screen.findByRole('navigation', { name: 'Signing in' });
+    expect(within(nav).getByRole('link', { name: 'Two-factor authentication' })).toBeTruthy();
+    expect(within(nav).getByRole('link', { name: 'Sessions and devices' })).toBeTruthy();
+  });
+
   it('English when the person speaks English', async () => {
     await mount({}, createFakeDesktopApi(), { ...OWNER, locale: 'en' });
     expect(await screen.findByRole('heading', { level: 1, name: 'My profile' })).toBeTruthy();
@@ -150,6 +166,8 @@ describe('the route', () => {
     expect(feature.routes?.map((r) => [r.path, r.access.kind])).toEqual([['/profile', 'signed-in']]);
     expect(feature.navigation).toBeUndefined();
     expect(feature.commands?.map((c) => c.action)).toEqual([{ kind: 'navigate', to: '/profile' }]);
+    // one name for the profile everywhere: the page title «Мой профиль», as the shell link says
+    expect(feature.commands?.map((c) => c.label)).toEqual([{ ns: 'profile', key: 'title' }]);
   });
 });
 

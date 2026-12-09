@@ -283,7 +283,7 @@ describe('"Мой профиль" (X1 has no menu entry)', () => {
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
     await act(async () => { await app.router.navigate({ to: '/incidents' }); });
     fireEvent.click(screen.getByRole('button', { name: /^Профиль: / }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Профиль' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Мой профиль' }));
     await screen.findByRole('heading', { name: 'profile-page' });
   });
 
@@ -296,7 +296,7 @@ describe('"Мой профиль" (X1 has no menu entry)', () => {
     await renderApp({ width: 834, path: '/incidents', fake: { snapshot: snapshotWithRole('viewer') } });
     fireEvent.click(await screen.findByRole('button', { name: /^Профиль: / }));
     await screen.findAllByRole('menuitem');
-    expect(screen.queryByRole('menuitem', { name: 'Профиль' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Мой профиль' })).toBeNull();
   });
 });
 

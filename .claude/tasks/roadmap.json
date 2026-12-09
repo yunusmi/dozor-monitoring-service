@@ -11741,7 +11741,8 @@
       "deps": [
         "T-260",
         "T-268",
-        "T-328"
+        "T-328",
+        "T-287"
       ],
       "owns": [
         "apps/worker/src/notifier/core/payload.ts",
@@ -11754,7 +11755,11 @@
         "apps/worker/src/notifier/email/**",
         "apps/worker/src/notifier/telegram/**",
         "apps/worker/src/notifier/push/sender.ts",
-        "apps/worker/src/notifier/push/sender.test.ts"
+        "apps/worker/src/notifier/push/sender.test.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/notifier/digest/index.ts",
+        "apps/worker/src/notifier/digest/README.md"
       ],
       "status": "TODO",
       "acceptance": [
@@ -11765,7 +11770,9 @@
         "notifier integration test",
         "the expiry rows of the T-260 sweep are delivered",
         "from the T-260 review m3 (owner question): no notice for a request whose shift started more than 60 minutes ago or already ended (the row still expires), so a deploy after downtime sends no burst of stale notices (BUSINESS_LOGIC 6)",
-        "from the T-260 review m7: until delivery, oncall_swap rows fail as notifier.message_unreadable at error level"
+        "from the T-260 review m7: until delivery, oncall_swap rows fail as notifier.message_unreadable at error level",
+        "digest, shift_reminder and slo_burn rows (T-328 payloads) are delivered: digest to the digest route channels, reminder to the person by person channels and personal rules, burn to the critical route (interim BurnPolicy.audience); texts from notifier/digest/render.ts by recipient locale and company zone",
+        "the T-328 jobs (DigestJob, reminders, burn) are started in worker.ts per the notifier/digest/README wiring snippet behind a config switch and stopped on shutdown; worker integration test that a due digest is written and delivered once"
       ],
       "evidence": [],
       "review": null,

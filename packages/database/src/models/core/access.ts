@@ -123,7 +123,7 @@ export const access: AreaAccess = {
     invites: tenant(
       siud(
         ['org_id', 'id', 'email', 'role', 'scope_kind', 'env_scope', 'invited_by', 'token_hash', 'expires_at', 'accepted_at'],
-        // env_scope (migration 0003-04, T-177): only the janitor of the worker writes it, to strip environments archived > 30 days ago.
+        // env_scope (migration 0003-95, T-177): only the janitor of the worker writes it, to strip environments archived > 30 days ago.
         ['token_hash', 'expires_at', 'accepted_at', 'env_scope'],
       ),
       {},
@@ -132,7 +132,7 @@ export const access: AreaAccess = {
     api_tokens: tenant(
       siud(
         ['org_id', 'id', 'name', 'token_hash', 'mask', 'scopes', 'scope_kind', 'env_scope', 'created_by', 'expires_at', 'last_used_at'],
-        // env_scope (migration 0003-04, T-177): as for invites, the janitor only.
+        // env_scope (migration 0003-95, T-177): as for invites, the janitor only.
         ['name', 'last_used_at', 'env_scope'],
       ),
       {},

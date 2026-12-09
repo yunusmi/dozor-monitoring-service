@@ -1,6 +1,7 @@
-// The scope janitor (Q-65, T-177): 30 days after an environment was archived (when it can no longer be restored) its id is removed from
-// the env scopes of memberships, api_tokens and invites. Until then the id stays (a restore brings everything back as it was) and grants
-// nothing: every reader skips archived environments. The 30 days are counted on the database clock (now() inside the statements).
+// The scope janitor (Q-65, T-177): more than 30 days after an environment was archived (when it can no longer be restored) its id is
+// removed from the env scopes of memberships, api_tokens and invites. Until then the id stays (a restore brings everything back as it
+// was) and grants nothing: every reader skips archived environments. The wait is 31 days by default, as for the purge of the janitor of
+// T-058 (STRIP_AFTER_MS below), counted on the database clock (now() inside the statements).
 //
 // dozor_system finds the companies with such environments (environments: org_id, id, archived_at), dozor_app does the work in the scope of
 // each company, one transaction per company:
@@ -16,14 +17,22 @@
 // The condition is evaluated in the statement itself against the environments as they are at that moment, so the strip is idempotent: a
 // second run, or a second worker that waited for the company row, finds nothing to change. A list that named only archived environments
 // becomes empty, which grants nothing; it never becomes "every environment" (scope_kind stays 'list'). The database lets the scope of an
-// invite or a token only narrow (migration 0003-04).
+// invite or a token only narrow (migration 0003-95).
 // Wiring into worker.ts (a timer on the scheduler instance) is T-238.
 import type { AppDatabase, Scope, SystemDatabase } from '@dozor/database/client';
 import { z } from 'zod';
+import { ARCHIVED_ENV_PURGE_AFTER_MS } from '../jobs/janitor/params.ts';
 import type { Logger } from '../logger.ts';
 
 /** How long an archived environment can be restored (apps/api/src/modules/services/archive.ts RESTORE_MS, inclusive). */
 export const RESTORE_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * The default wait before the strip: the purge delay of the janitor (jobs/janitor/params.ts, 31 days, DECISIONS 2026-12-09). The API
+ * restore judges the window by the app clock taken BEFORE it waits for the company row, which the strip holds: at exactly 30 days a
+ * restore could wait for a strip and then succeed with its ids already gone from the scopes. The extra day keeps the two apart.
+ */
+export const STRIP_AFTER_MS = ARCHIVED_ENV_PURGE_AFTER_MS;
 
 /**
  * INTERIM (no source value fits a job of the worker; audit_log.source is one of web, ios, android, api): the audit rows of the janitor
@@ -36,7 +45,7 @@ export interface ScopeJanitorOptions {
   readonly system: SystemDatabase<unknown>;
   readonly app: AppDatabase<unknown>;
   readonly logger: Logger;
-  /** After how long an archived environment leaves the scopes; never shorter than the restore window. Default RESTORE_MS. */
+  /** After how long an archived environment leaves the scopes; never shorter than the restore window. Default STRIP_AFTER_MS. */
   readonly graceMs?: number;
   /** Companies handled by one run. Default 50. */
   readonly companiesPerRun?: number;
@@ -137,7 +146,7 @@ export class ScopeJanitor {
 
   constructor(options: ScopeJanitorOptions) {
     this.#o = options;
-    const graceMs = positive('graceMs', options.graceMs ?? RESTORE_MS);
+    const graceMs = positive('graceMs', options.graceMs ?? STRIP_AFTER_MS);
     // Stripping before the restore window ends would take ids from a scope that a restore is still promised to bring back.
     if (graceMs < RESTORE_MS) throw new RangeError('scope janitor: graceMs is shorter than the restore window');
     this.#graceS = graceMs / 1000;

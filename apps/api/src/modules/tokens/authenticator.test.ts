@@ -67,7 +67,7 @@ const models = {
       const condition = where(options)['archivedAt'] as Record<symbol, unknown> | undefined;
       const symbols = condition === undefined ? [] : Object.getOwnPropertySymbols(condition);
       if (symbols.length !== 1 || condition?.[symbols[0]!] !== null || symbols[0]!.description !== 'ne') throw new Error('unexpected environment query');
-      return Promise.resolve(archived.map((id) => ({ id })));
+      return Promise.resolve(archived.map((id) => ({ id, archivedAt: new Date(0) })));
     },
   },
 };

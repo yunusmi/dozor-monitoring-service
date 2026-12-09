@@ -14,6 +14,7 @@ import { type StoredSecret, secretAudit, secretView } from './view.ts';
 
 /** The list of the contract holds at most this many secrets, so a company has at most this many. */
 export const MAX_SECRETS = 1000;
+const WEBHOOK_IN_USE = 'webhook channels sign with this secret; change them first';
 
 type Tenant = NonNullable<RequestContext['tenant']>;
 interface ValueWrite {
@@ -155,6 +156,10 @@ export class SecretsController {
       const used = ((await checkUses(tenant, stored.name)).get(stored.name) ?? []).length > 0;
       if (used && renamed) throw new ApiError('conflict', 'checks use this secret by its name; change them first', { field: 'body.name' });
       if (used && retyped) throw new ApiError('conflict', 'checks use this secret with its type; change them first', { field: 'body.type' });
+      // Webhook channels name it too and accept only a password or token secret (alerting channels.ts, T-310).
+      if ((await webhookUses(tenant, stored.name)) > 0) {
+        throw new ApiError('conflict', WEBHOOK_IN_USE, { field: renamed ? 'body.name' : 'body.type' });
+      }
     }
     if (renamed && (await secretNameTaken(tenant, name, stored.id))) throw new ApiError('conflict', 'a secret with this name exists', { field: 'body.name' });
 
@@ -197,7 +202,10 @@ export class SecretsController {
     const [stored] = await loadSecrets(tenant, ctx.params.id, 'delete');
     if (stored === undefined || !seesSecret(reader.envScope, envsOf(stored))) throw new ApiError('not_found', 'no such secret');
     if (!mayChangeWhole(reader.envScope, envsOf(stored))) throw scopeDenied();
-    // Allowed while checks use it (the screen of T-042 warns); those checks then fail with a missing secret.
+    // Allowed while checks use it (the screen of T-042 warns); those checks then fail with a missing secret. Refused while a webhook
+    // channel signs with it: the worker never sends unsigned, so the channel would go silent (T-177, found during T-339). The secret row
+    // is locked above and a channel save locks it FOR SHARE, so a channel saved concurrently is either counted here or finds no secret.
+    if ((await webhookUses(tenant, stored.name)) > 0) throw new ApiError('conflict', WEBHOOK_IN_USE);
     await models.Secret.destroy({ where: { id: stored.id }, transaction });
     await ctx.audit.record({ objectType: 'secret', objectId: stored.id, before: secretAudit(stored) });
     return undefined;

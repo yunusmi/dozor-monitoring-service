@@ -49,7 +49,7 @@ export async function loadMember(scope: ModelScope, userId: string, lock: RowLoc
 
 /**
  * A stored scope without the environments that were deleted or archived since (Q-65, T-177: an archived one grants nothing, and the
- * env-refs trigger of 0003-04 refuses it as a new element). `null` stays null and a list stays a list, also an empty one: it can only
+ * env-refs trigger of 0003-95 refuses it as a new element). `null` stays null and a list stays a list, also an empty one: it can only
  * become narrower. Whether an invite that lost an environment is still accepted is the decision of the caller (Q-62).
  */
 export async function intersectEnvScope(scope: ModelScope, envScope: EnvScope, lock: RowLock): Promise<EnvScope> {

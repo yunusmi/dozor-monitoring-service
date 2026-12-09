@@ -123,7 +123,7 @@ describe('stored scope: NULL never means everything', () => {
       table === 'memberships'
         ? tried(`UPDATE memberships SET role = 'admin', ${set}`)
         : asContext(app, {}, async () => {
-            // scope_kind of invites and tokens cannot be changed at all; env_scope only by the janitor (0003-04, T-177), never to NULL.
+            // scope_kind of invites and tokens cannot be changed at all; env_scope only by the janitor (0003-95, T-177), never to NULL.
             await app.query(`SELECT set_config('app.org_id', $1, true)`, [a.orgId]);
             return (await stateOf(() => app.query(`UPDATE ${table} SET ${set}`))) ?? 'ok';
           });
@@ -647,7 +647,7 @@ describe('what a deletion does', () => {
     });
   });
 
-  it('an archived environment (0003-04, T-177): read away from an invite, so accepting it stores no archived id; never added anew', async () => {
+  it('an archived environment (0003-95, T-177): read away from an invite, so accepting it stores no archived id; never added anew', async () => {
     const stored = await db.tenant(a.orgId, async ({ models, transaction }) => {
       const scope = toEnvScope((await models.Invite.findOne({ transaction })) ?? { scopeKind: null, envScope: null });
       await models.Environment.update({ archivedAt: new Date() }, { where: { id: a.otherEnvId }, transaction });

@@ -7,12 +7,13 @@ import { Secret } from '@dozor/contracts/secrets';
 import { describe, expect, it } from 'vitest';
 import { brokenCaSecrets } from '../../../../../packages/checkers/src/data-shared/testing/broken-ca.ts';
 import { createAuthority, testPki } from '../../../../../packages/checkers/src/data-shared/testing/pki.ts';
-import { buildDiff } from '../../app/index.ts';
+import { buildDiff, FoundationError } from '../../app/index.ts';
 import { checkRoutes, routesOfModule } from '../../app/route.ts';
 import { ARCHIVED_VALUE_PLACES, liveScope, mayChangeWhole, mayWriteValues, seesSecret, shownSecret, shownValueEnvIds, visibleCheckIds } from './access.ts';
 import { earliestExpiry, readCaBundle } from './ca.ts';
 import { unusableInHeader } from './header-rule.ts';
 import { apiModule } from './module.ts';
+import { channelCount } from './usage.ts';
 import { checkValue, NO_USAGE, valueError } from './values.ts';
 import { lastChange, orderEnvIds, secretAudit, secretView, type StoredSecret } from './view.ts';
 
@@ -90,6 +91,14 @@ describe('values', () => {
     expect(checkValue('token', 'short', usage)).toEqual({ ok: false, problem: 'webhook_unusable' });
     expect(checkValue('token', 'x'.repeat(16), usage).ok).toBe(true);
     expect(checkValue('token', 'x'.repeat(257), usage)).toEqual({ ok: false, problem: 'webhook_unusable' });
+  });
+
+  it('the webhook count fails closed: anything but a whole number of channels throws instead of reading as none (T-177)', () => {
+    expect(channelCount(0)).toBe(0);
+    expect(channelCount(3)).toBe(3);
+    for (const bad of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => channelCount(bad)).toThrow(FoundationError);
+    }
   });
 
   it('an error names the field and the rule (the message is fixed per rule)', () => {

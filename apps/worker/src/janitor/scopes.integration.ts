@@ -1,4 +1,4 @@
-// The scope janitor and migration 0003-04 against the slot database (DOZOR_IT_SLOT, e.g. t177): the strip after 30 days (database clock)
+// The scope janitor and migration 0003-95 against the slot database (DOZOR_IT_SLOT, e.g. t177): the strip after 31 days (database clock)
 // with its audit rows, the window edge, idempotency, the row limit, two companies, the lock order against a request (no 40P01), the
 // env-refs trigger that refuses an archived environment, and the scope of invites and tokens that only narrows.
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -9,18 +9,18 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type App, appDatabase, DATABASE, type System, systemDatabase } from '../integration/support.ts';
 import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
-import { AUDIT_ACTION, RESTORE_MS, ScopeJanitor } from './scopes.ts';
+import { AUDIT_ACTION, ScopeJanitor, STRIP_AFTER_MS } from './scopes.ts';
 
 let app: App;
 let system: System;
-const GRACE_S = RESTORE_MS / 1000;
+const GRACE_S = STRIP_AFTER_MS / 1000;
 
 interface World {
   readonly orgId: string;
   readonly live: string;
-  /** Archived 30 days and a minute ago (database clock): stripped. */
+  /** Archived 31 days and a minute ago (database clock): stripped. */
   readonly old: string;
-  /** Archived a minute less than 30 days ago: still restorable, stays. */
+  /** Archived a minute less than 31 days ago (past the restore window, inside the extra day): stays. */
   readonly edge: string;
   readonly users: { readonly wide: string; readonly onlyOld: string; readonly all: string };
   readonly tokens: { readonly listed: string; readonly all: string };
@@ -171,7 +171,7 @@ afterAll(async () => {
   await system.close();
 });
 
-describe('migration 0003-04', () => {
+describe('migration 0003-95', () => {
   it('the env-refs trigger: an archived environment cannot be added to any scope or agent; an id already there stays; restored it can', async () => {
     const w = await world();
     const add = (sql: string, values: unknown[]): Promise<string> => state(() => app.tenant(w.orgId, ({ query }) => query(sql, values)));
@@ -207,7 +207,7 @@ describe('migration 0003-04', () => {
 });
 
 describe('the scope janitor', () => {
-  it('strips ids archived more than 30 days ago (database clock), keeps those still restorable, audits each row, and is idempotent', async () => {
+  it('strips ids archived more than 31 days ago (database clock), keeps those inside the grace, audits each row, and is idempotent', async () => {
     const w = await world();
     const other = await world();
     const before = await scopes(w);
@@ -238,7 +238,7 @@ describe('the scope janitor', () => {
     expect(await scopes(w)).toEqual(after);
     expect(await audits(w)).toHaveLength(4);
 
-    // Once the edge environment passes the window (a second over 30 days) it leaves the scopes too.
+    // Once the edge environment passes the window (a second over 31 days) it leaves the scopes too.
     await archive(w.orgId, w.edge, GRACE_S + 1);
     await janitor().run();
     const later = await scopes(w);

@@ -2,11 +2,12 @@
 // scopes.integration.ts.
 import type { AppDatabase, SystemDatabase } from '@dozor/database/client';
 import { describe, expect, it } from 'vitest';
+import { ARCHIVED_ENV_PURGE_AFTER_MS } from '../jobs/janitor/params.ts';
 import type { Logger } from '../logger.ts';
-import { AUDIT_ACTION, AUDIT_SOURCE, COMPANIES_SQL, LOCK_COMPANY_SQL, PENDING_SQL, RESTORE_MS, ScopeJanitor, stripSql, TABLES } from './scopes.ts';
+import { AUDIT_ACTION, AUDIT_SOURCE, COMPANIES_SQL, LOCK_COMPANY_SQL, PENDING_SQL, RESTORE_MS, ScopeJanitor, STRIP_AFTER_MS, stripSql, TABLES } from './scopes.ts';
 
 const org = (n: number): string => `0190a5b0-0000-7000-8000-${String(n).padStart(12, '0')}`;
-const GRACE_S = RESTORE_MS / 1000;
+const GRACE_S = STRIP_AFTER_MS / 1000;
 
 interface Call {
   /** 'system', or the company of the tenant scope. */
@@ -85,7 +86,15 @@ describe('options and the clock', () => {
     expect(() => janitor(f, { graceMs: RESTORE_MS })).not.toThrow();
   });
 
-  it('the cutoff is now() of the database minus the grace, strictly before: archived exactly 30 days ago is still restorable and stays', () => {
+  it('waits 31 days by default, the purge delay of the T-058 janitor: a restore that started inside 30 days never races the strip', async () => {
+    expect(STRIP_AFTER_MS).toBe(ARCHIVED_ENV_PURGE_AFTER_MS);
+    expect(STRIP_AFTER_MS).toBe(31 * 24 * 60 * 60 * 1000);
+    const f = fake();
+    await janitor(f).run();
+    expect(f.calls[0]?.values[0]).toBe(31 * 24 * 60 * 60);
+  });
+
+  it('the cutoff is now() of the database minus the grace, strictly before: archived exactly the grace ago stays', () => {
     expect(COMPANIES_SQL).toContain('archived_at < now() - make_interval(secs => $1)');
     expect(PENDING_SQL).toContain('e.archived_at < now() - make_interval(secs => $2)');
     for (const table of TABLES) expect(stripSql(table)).toContain('e.archived_at < now() - make_interval(secs => $2)');

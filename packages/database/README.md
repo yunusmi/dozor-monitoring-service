@@ -107,7 +107,7 @@ migrations, both without a grant for anybody.
 
 `src/models/core/access.ts` is the declared matrix, the catalog test compares it with pg_catalog in both directions. S and D are for the whole
 table. I and U are for named columns: never `created_at`, `updated_at`, `at`; U also never ids, `org_id`, `kind`, `type`, region, slug, the
-`scope_kind` of an invite or a token. Their `env_scope` has U since 0003-04 (T-177) for the scope janitor of the worker, and the trigger
+`scope_kind` of an invite or a token. Their `env_scope` has U since 0003-95 (T-177) for the scope janitor of the worker, and the trigger
 `check_env_refs` lets an UPDATE only narrow it (`NEW <@ OLD`, else check_violation `<table>_env_scope_narrow`).
 
 | Table | dozor_app | dozor_system |
@@ -118,7 +118,7 @@ table. I and U are for named columns: never `created_at`, `updated_at`, `at`; U 
 | orgs | S I U | S (id) |
 | org_settings | S I U, not `sign_in_only` | S (org_id, retention) |
 | environments | S I U D (U also archived_at, 0002-06) | S (org_id, id, archived_at) |
-| memberships, invites, api_tokens, domain_verifications, secrets, secret_values, service_deps, idempotency_keys | S I U D (invites, api_tokens: U env_scope narrow-only, 0003-04) | |
+| memberships, invites, api_tokens, domain_verifications, secrets, secret_values, service_deps, idempotency_keys | S I U D (invites, api_tokens: U env_scope narrow-only, 0003-95) | |
 | services | S I U D | S (org_id, id, type) |
 | service_envs | S I U D | S |
 | checks | S I U D | S (schedule columns; no config, no heartbeat token) |
@@ -157,8 +157,8 @@ nullable as in DATA_MODEL (NULL = the environments of the service): read it from
 
 **After a deletion.** An array has no foreign key: triggers check every element that is NEW against the rows of the same company (`env_ids` of a
 check against the environments of its service), under row locks like a foreign key. An element that was there before stays: it grants
-nothing and runs nothing, and it does not block other edits. A NEW element must also not be archived (0003-04). The scope of an invite and
-of a token can only be narrowed, by the janitor (it strips environments archived more than 30 days ago; the database refuses any UPDATE that
+nothing and runs nothing, and it does not block other edits. A NEW element must also not be archived (0003-95). The scope of an invite and
+of a token can only be narrowed, by the janitor (it strips environments archived more than 31 days ago; the database refuses any UPDATE that
 is not `NEW <@ OLD`), so whoever uses it reads it through `intersectEnvScope`, which drops deleted and archived environments and only ever
 narrows. A check cannot be left without any environment or
 location by the database; what the API does then, and with an invite that lost an environment, is open (Q-62).
@@ -327,9 +327,9 @@ janitor (T-058) finds the environments archived more than 30 days ago by `enviro
 deletes their results, aggregates, per-environment secret values, deploys and maintenance windows; the audit stays. The DELETE rights it needs
 for that (and the way to delete rows of the hypertable and of the aggregates of one environment) come with T-058, when its role is chosen.
 
-Migration `0003-04` (T-177): `check_env_refs` refuses an archived environment as a NEW element of a scope or of `agents.env_ids`
+Migration `0003-95` (T-177): `check_env_refs` refuses an archived environment as a NEW element of a scope or of `agents.env_ids`
 (foreign_key_violation `<table>_env_refs`), and `dozor_app` gets UPDATE (env_scope) on invites and api_tokens, narrow-only (see Grants), for
-the scope janitor of the worker (`apps/worker/src/janitor/scopes.ts`): 30 days after the archive, on the database clock, it removes the id
+the scope janitor of the worker (`apps/worker/src/janitor/scopes.ts`): 31 days after the archive (as the purge of T-058: a restore inside 30 days never races it), on the database clock, it removes the id
 from the scopes of memberships, api_tokens and invites, one statement per table and company, rows held by a request skipped (SKIP LOCKED) and
 taken on the next pass, an audit row per changed row.
 

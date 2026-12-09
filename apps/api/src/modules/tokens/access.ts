@@ -63,11 +63,12 @@ export async function readTokenAccess(scope: Scope, tokenId: string, lock: RowLo
 
 /**
  * The archived environments of the company (Q-65, T-177). Read without a lock: an archive that commits after this read is ordered after
- * the request, as for every other reader. Lower case, as ids are compared everywhere.
+ * the request, as for every other reader. Lower case, as ids are compared everywhere. Only a row with an archive date counts: a row
+ * read without the column (a stand-in of another module's tests, as in alerting settings-store) is live, never "archived".
  */
 export async function archivedEnvIds(scope: Scope): Promise<ReadonlySet<string>> {
-  const rows = await scope.models.Environment.findAll({ attributes: ['id'], where: { archivedAt: { [Op.ne]: null } }, transaction: scope.transaction });
-  return new Set(rows.map((row) => row.id.toLowerCase()));
+  const rows = await scope.models.Environment.findAll({ attributes: ['id', 'archivedAt'], where: { archivedAt: { [Op.ne]: null } }, transaction: scope.transaction });
+  return new Set(rows.filter((row) => row.archivedAt instanceof Date).map((row) => row.id.toLowerCase()));
 }
 
 /**

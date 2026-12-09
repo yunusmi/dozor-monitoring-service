@@ -3,13 +3,14 @@ import { randomBytes } from 'node:crypto';
 import { MailerError } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import type { TakenStatusRow } from '../core/consumer.ts';
-import { fakeQuery, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
+import { fakeQuery, fakeSystem, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
 import { CHILDREN_SQL } from './children.ts';
 import { StatusFanout } from './fanout.ts';
 import { publicOrigin, readLinkKeys, unsubscribeToken, unsubscribeUrl } from './links.ts';
 import { StatusMailSender } from './mail.ts';
 import { maintenanceGroup, readStatusMessage, type StatusDelivery, type StatusMessage, type StatusSubject } from './payload.ts';
 import { formatInstant, maintenanceTexts, updateTexts } from './render.ts';
+import { MaintenanceSweep } from './sweep.ts';
 
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
 const ORG = '01890000-0000-7000-8000-000000000001';
@@ -218,5 +219,42 @@ describe('the fan-out of an update', () => {
 
   it('only the parent is fanned out', async () => {
     expect(await fanoutFor({}).fanout.handle(taken({ kind: 'status_delivery', payload: delivery() }))).toEqual({ kind: 'failed', reason: 'not_a_fanout' });
+  });
+});
+
+describe('MaintenanceSweep stop (T-271 review I-1)', () => {
+  const ORGS = ['10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000003'];
+
+  function sweepWith(onOrg: (orgId: string) => void): { sweep: MaintenanceSweep; visited: string[] } {
+    const list = fakeQuery(() => Date.UTC(2026, 11, 9), (sql) => (sql.startsWith('SELECT id FROM orgs') ? ORGS.map((id) => ({ id })) : undefined));
+    const inner = fakeQuery(() => Date.UTC(2026, 11, 9));
+    const visited: string[] = [];
+    const app = {
+      tenant: <T>(orgId: string, _options: { readonly timeoutMs?: number }, fn: (scope: { readonly query: typeof inner.query }) => Promise<T>): Promise<T> => {
+        visited.push(orgId);
+        onOrg(orgId);
+        return fn({ query: inner.query });
+      },
+    };
+    const sweep = new MaintenanceSweep({ system: fakeSystem(list.query), app, logger: memoryLogger() });
+    return { sweep, visited };
+  }
+
+  it('a tick called directly walks every company of the batch', async () => {
+    const { sweep, visited } = sweepWith(() => undefined);
+    expect((await sweep.tick()).orgs).toBe(3);
+    expect(visited).toEqual(ORGS);
+  });
+
+  it('stop() during a pass ends it after the current company', async () => {
+    const stops: Promise<void>[] = [];
+    const { sweep, visited } = sweepWith((orgId) => {
+      if (orgId === ORGS[0]) stops.push(sweep.stop());
+    });
+    const report = await sweep.tick();
+    await Promise.all(stops);
+    expect(stops).toHaveLength(1);
+    expect(visited).toEqual([ORGS[0]]);
+    expect(report.orgs).toBe(1);
   });
 });

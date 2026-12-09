@@ -87,6 +87,9 @@ export class MaintenanceSweep {
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<unknown> | null = null;
   #stopped = true;
+  // Set by stop() only (a tick called directly before start() still runs): the pass ends after the current company, so a stop waits
+  // for at most one company transaction, not for the whole batch (main.ts stop budget).
+  #halted = false;
 
   constructor(options: MaintenanceSweepOptions) {
     const batch = options.orgsPerTick ?? SWEEP_ORGS;
@@ -100,11 +103,13 @@ export class MaintenanceSweep {
 
   start(): void {
     this.#stopped = false;
+    this.#halted = false;
     this.#schedule(0);
   }
 
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#halted = true;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
     await this.#running;
@@ -125,7 +130,14 @@ export class MaintenanceSweep {
     let windows = 0;
     let written = 0;
     let failed = 0;
+    let visited = 0;
     for (const orgId of orgs) {
+      if (this.#halted) {
+        // The next pass of a restarted sweep goes on after the last company this one reached.
+        this.#cursor = orgs[visited - 1] ?? this.#cursor;
+        break;
+      }
+      visited += 1;
       try {
         const done = await this.#o.app.tenant(orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => announceDue(query, orgId, params, limit));
         windows += done.windows;
@@ -135,8 +147,8 @@ export class MaintenanceSweep {
         logger.error('status.sweep_failed', error, { orgId });
       }
     }
-    if (written > 0) logger.info('status.maintenance_announced', { orgs: orgs.length, windows, written });
-    return { orgs: orgs.length, windows, written, failed };
+    if (written > 0) logger.info('status.maintenance_announced', { orgs: visited, windows, written });
+    return { orgs: visited, windows, written, failed };
   }
 
   #schedule(delayMs: number): void {

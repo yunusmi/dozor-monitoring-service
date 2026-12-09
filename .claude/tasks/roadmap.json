@@ -11968,7 +11968,7 @@
         "apps/web/src/features/oncall/messages.ts",
         "apps/web/src/features/oncall/oncall.test.tsx"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "menu sections, order and entries match the handoff",
         "X7 empty states per the mockup",
@@ -11977,9 +11977,9 @@
         "web lint, typecheck, test green"
       ],
       "evidence": [],
-      "review": "round 2 (opus): CHANGES_REQUESTED - I1..I4 fixed; three search tests from main deleted with the X7 block (loading, error retry, English labels): restore them",
+      "review": "round 2 confirm (opus): APPROVED - the three search tests restored (40dc69d3); minors in MINORS",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T20:49:30.446Z"
     },

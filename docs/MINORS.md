@@ -147,3 +147,8 @@ Each item: task it came from, where, what. Strike through when done.
 - `features/services/source.ts:64-71,154,188` still reads a row-level `cert {issuer, expires_at}` that no endpoint serves; K4 now comes from result points.
 - Issuer shown as the stored DN ("CN=R11, O=Let's Encrypt, C=US"), not the mockup's "Let's Encrypt R11".
 - SAN always null: the worker (checks/result.ts) and the agent (results/map.ts) do not store alt_names.
+
+## T-335 (notifier departed members) round 1
+- `notifier/core/load.ts:188-189` schedule problems are collected over all company schedules, so one broken unrelated schedule adds notifier.schedule_problems to every fan-out, with no schedule id; log once per schedule with its id (escalation does).
+- `load.ts:176` notifier overrides query has no MAX_OVERRIDES cap/order (escalation and /me/shift cap); schedules query unbounded (pre-existing).
+- First notifier.integration.ts departed test uses the real clock with a weekly handoff (negligible flake).

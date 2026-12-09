@@ -11616,7 +11616,7 @@
         "apps/worker/src/notifier/oncall/planner.test.ts",
         "apps/worker/src/notifier/core/fanout.decision.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "one definition of on shift across notifier, escalation and /me/shift",
         "a test with a departed member and a cover person",
@@ -11624,8 +11624,10 @@
         "found during T-335: loadSchedules (notifier/core/load.ts) turns layer members who left into vacations exactly like escalation (reuse escalation/schedules.ts toCoreSchedule), so schedule targets resolve to the cover and incident pages reach them (fanout resolveTargets) as well as only_on_shift and person notices",
         "a step whose direct users all left falls back as escalation does (resolver.ts admin fallback) or the gap is reported with a test pinning current behaviour"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "check-diff 8 files in owns, worker typecheck/lint, worker unit 86 files/1056, worker integration notifier+escalation+round-invalid 39/39 on fresh slot t335x"
+      ],
+      "review": "round 1 APPROVED (opus reviewer, 47b62426)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

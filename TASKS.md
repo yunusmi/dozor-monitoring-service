@@ -261,6 +261,7 @@
 | T-350 | API for K4 and S1 (found during T-348): certificate fields (issuer, valid_to, days_left, SAN, TLS version) on SSL check rows or results from the stored result details, and the environment summary (se… | backend | T-348, T-345 | ⚙️ CONFIGURED | after main merge: check-diff 29 files in owns, contracts 314, api typecheck/lint, api unit 72 files/1071, api integration checks+services+overview 74/74 on dozor_t350a,b, web lint/typecheck, web full… |  |
 | T-351 | Web R1 on-call per the handoff (coverage map package 4): reorder layer members through PATCH /schedules/{id}/layers/{kind}, list vacations from GET /schedules/{id}/vacations, delete an override (no D… | frontend | T-062 | ⚙️ CONFIGURED | after main merge: check-diff 9 files in owns, web lint/typecheck/test 81 files/2117 pass; gate GREEN (implementer, round 1) |  |
 | T-352 | K4 SAN and the services SSL tab (found during T-350): the worker (checks/result.ts) and the agent (results/map.ts) store chain[0].alt_names, so the API serves san; features/services reads the certifi… | backend | T-350, T-344 | 🟡 IN_PROGRESS |  |  |
+| T-353 | Checks on a domain whose confirmation was revoked (found during the T-213 review): a proof-gone look (and the T-277 sweep) revokes a confirmed domain but its fast cloud checks keep running, and the r… | backend | T-213, T-277 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

@@ -12261,6 +12261,34 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-09T22:35:03.175Z"
+    },
+    {
+      "id": "T-353",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Checks on a domain whose confirmation was revoked (found during the T-213 review): a proof-gone look (and the T-277 sweep) revokes a confirmed domain but its fast cloud checks keep running, and the revoked domain is then deleted without judgement; waits for the owner's answer under Q-06 (pause, keep running, or keep the confirmation)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-213",
+        "T-277"
+      ],
+      "owns": [
+        "apps/api/src/modules/domains/**",
+        "apps/worker/src/domains/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "owner decision recorded under Q-06",
+        "the chosen behaviour implemented for both the API look and the worker sweep",
+        "integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

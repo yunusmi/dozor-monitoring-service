@@ -3,6 +3,10 @@ import type { Recorded } from '../../client/area.ts';
 
 export const recorded: Recorded = {
   "policies": {
+    "agent_discoveries.tenant": {
+      "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
+      "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
+    },
     "ack_tokens.lookup_hash": {
       "using": "(token_hash = ( SELECT decode(NULLIF(current_setting('app.lookup_hash'::text, true), ''::text), 'hex'::text) AS decode))",
       "check": null
@@ -161,6 +165,7 @@ export const recorded: Recorded = {
     }
   },
   "functions": {
+    "public.check_agent_discoveries_bound()": "88be63348f210e901d3d6234f1d96c1ca9d245fff5a9a573758ac1434ee9fb42",
     "public.check_layer_members()": "b925203d1ce6a99dbfb683c4808541ce4d940d1ea6ca2ee14bf9cc10b5eaf24b",
     "public.check_round_verdict_once()": "b13504a13087dc20b280a1c772abd41462e12dfdd10b09759e690178b09fade7",
     "public.check_service_ids()": "69c090ec3863483d8b7492b61ce69ab598867fe2816328e499b7e132b8026212",
@@ -169,6 +174,7 @@ export const recorded: Recorded = {
     "public.reset_domain_verification()": "f08de7f756c2c21a4894bbae505e2656b8ad6847b01fb34aef2ba44b26a98cdf"
   },
   "triggers": {
+    "agent_discoveries.agent_discoveries_bound": "CREATE TRIGGER agent_discoveries_bound AFTER INSERT ON public.agent_discoveries REFERENCING NEW TABLE AS added FOR EACH STATEMENT EXECUTE FUNCTION check_agent_discoveries_bound()",
     "alert_rule_overrides.alert_rule_overrides_touch": "CREATE TRIGGER alert_rule_overrides_touch BEFORE UPDATE ON public.alert_rule_overrides FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "alert_rules.alert_rules_touch": "CREATE TRIGGER alert_rules_touch BEFORE UPDATE ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "check_results.ts_cagg_invalidation_trigger": "CREATE TRIGGER ts_cagg_invalidation_trigger AFTER INSERT OR DELETE OR UPDATE ON public.check_results FOR EACH ROW EXECUTE FUNCTION _timescaledb_functions.continuous_agg_invalidation_trigger(N)",
@@ -217,5 +223,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0003-91-incident-snoozes.cjs": "e22e345315a0ec28e461beb50dbfb32e550e08faffe5e881ea647b9c4383d0b9",
   "0003-92-outbox-realtime.cjs": "676c8dacb442348a0c8deea5a25d1c3130a0b2ddc531225ec21fc2501fa95458",
   "0003-93-scheduled-sends.cjs": "9dac60cad9532f981e69626956dc9e3386d8c2c86ae763c49823865236455ae0",
-  "0003-94-outbox-pending-narrow.cjs": "07396fd28908f162701693fe598902084de8e1257576ac766f6727863bb4b593"
+  "0003-94-outbox-pending-narrow.cjs": "07396fd28908f162701693fe598902084de8e1257576ac766f6727863bb4b593",
+  "0003-96-agent-discoveries.cjs": "a9ee1c93b4f63ec4991b7e50f3b79b1256681d8f5c60ac12d85651f1c9819db5"
 };

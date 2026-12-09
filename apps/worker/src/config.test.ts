@@ -5,7 +5,7 @@ import { inspect } from 'node:util';
 import { createNetworkPolicy, NetworkPolicy, parseIp } from '@dozor/checkers/cloud';
 import { describe, expect, it } from 'vitest';
 import { CLOUD_POLICY } from './checks/rules.ts';
-import { ConfigError, loadConfig } from './config.ts';
+import { ConfigError, HEARTBEAT_RUNS_DAYS_INTERIM_Q120, loadConfig } from './config.ts';
 
 const base = {
   DATABASE_URL: 'postgresql://dozor_app:secret-app@127.0.0.1:54329/dozor',
@@ -388,5 +388,33 @@ describe('status page mail (T-271)', () => {
     expect(plain).toMatch(/^STATUS_PUBLIC_URL: /);
     expect(plain).not.toContain('secret-host');
     expect(loadConfig({ ...emailOnly, STATUS_LINK_KEYS: keyA, STATUS_PUBLIC_URL: 'http://127.0.0.1:4321' }).notifier?.statusLinks?.publicUrl).toBe('http://127.0.0.1:4321');
+  });
+});
+
+describe('janitor (T-260)', () => {
+  const DAY = 86_400_000;
+
+  it('runs with the scheduler; the heartbeat window is the Q-120 interim 30 days and the companies per tick 100 unless set', () => {
+    expect(loadConfig(base).janitor).toEqual({ heartbeatRunsRetentionMs: 30 * DAY, companiesPerTick: 100 });
+    expect(HEARTBEAT_RUNS_DAYS_INTERIM_Q120).toBe(30);
+    expect(loadConfig({ ...base, WORKER_SCHEDULER: 'off' }).janitor).toBeNull();
+  });
+
+  it('reads both settings, bounds included', () => {
+    const config = loadConfig({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: '7', JANITOR_COMPANIES_PER_TICK: '2500' });
+    expect(config.janitor).toEqual({ heartbeatRunsRetentionMs: 7 * DAY, companiesPerTick: 2500 });
+    expect(loadConfig({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: '1', JANITOR_COMPANIES_PER_TICK: '1' }).janitor).toEqual({ heartbeatRunsRetentionMs: DAY, companiesPerTick: 1 });
+    expect(loadConfig({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: '3650', JANITOR_COMPANIES_PER_TICK: '10000' }).janitor).toEqual({
+      heartbeatRunsRetentionMs: 3650 * DAY,
+      companiesPerTick: 10_000,
+    });
+  });
+
+  it('refuses a malformed or out of range value, also with the scheduler off (a typo never waits for the next deploy)', () => {
+    for (const value of ['0', '3651', '-1', '1.5', '30d', ' 30', 'NaN', '1e3', '0x10']) {
+      expect(failure({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: value })).toBe('JANITOR_HEARTBEAT_RUNS_DAYS: must be 1..3650');
+      expect(failure({ ...base, WORKER_SCHEDULER: 'off', JANITOR_HEARTBEAT_RUNS_DAYS: value })).toBe('JANITOR_HEARTBEAT_RUNS_DAYS: must be 1..3650');
+    }
+    for (const value of ['0', '10001', 'all']) expect(failure({ ...base, JANITOR_COMPANIES_PER_TICK: value })).toBe('JANITOR_COMPANIES_PER_TICK: must be 1..10000');
   });
 });

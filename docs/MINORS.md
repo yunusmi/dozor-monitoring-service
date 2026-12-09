@@ -26,3 +26,12 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-260 (found while running worker integration)
 - `apps/worker/src/jobs/janitor/janitor.integration.ts` leaves triggered incidents with escalate_at due and a step with `targets: []` in the slot; a later `worker.integration.ts` run on the same slot logs escalation.invalid and fails "escalation timer wiring" (passes on a fresh slot). Test isolation, with T-278.
 - T-260 review m4 `apps/worker/src/main.ts:13-14`: the 20 s janitor/expiry scope excludes up to 5 s of pool acquire; worst case equals the producers' 25 s. m9 test gaps: stop mid page loop in expiry; loose step count in janitor.test. m10: comment that the cursor after a stop counts the company in flight as visited.
+
+## T-337 (web checks list and edit)
+- Environment order in the edit diff signature depends on the saved order; sort before comparing.
+- An empty secret prefix renders as an empty masked value; show the "set" placeholder instead.
+
+## T-268 (incident status-page actions, snooze, automatic update)
+- A persistent failure of the automatic status-page update retries the parent fan-out until its attempt limit, so the parent ends failed or expired although the people were paged; catch and log after bounded tries (apps/worker/src/notifier/core/fanout.ts).
+- The concurrent automatic-update test does not force the two transactions to overlap; hold the first open after its page select with a barrier (apps/worker/src/notifier/status/auto.integration.ts).
+- The automatic `status_page` event (actor null, auto true) is not sent over realtime and the incident timeline does not mark it as automatic.

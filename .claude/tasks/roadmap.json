@@ -6652,7 +6652,8 @@
         "a reversible migration 0003-04 grants UPDATE(env_scope) on invites and api_tokens to the role the janitor uses and fixes the env-refs trigger to ignore archived environments; catalog recorded; up/down/up on slot t177 (database-migration skill)",
         "a janitor module in apps/worker/src/janitor removes archived ids from env scopes 30 days after the archive (one statement per table, idempotent, bounded batch); wiring into worker.ts goes to T-238",
         "tests per reader",
-        "split: pipeline companyEnvIdsOf, app/access.ts, orgs/data.ts companyEnvIds, checks/deploys access, the worker scheduler and engine, and the janitor wiring are T-238"
+        "split: pipeline companyEnvIdsOf, app/access.ts, orgs/data.ts companyEnvIds, checks/deploys access, the worker scheduler and engine, and the janitor wiring are T-238",
+        "found during T-339: apps/api/src/modules/secrets/usage.ts webhookUses counts the webhook channels that sign with a secret (webhookChannelsSigningWith, alerting README section T-310), so replacing or deleting such a secret is checked"
       ],
       "evidence": [],
       "review": null,
@@ -9234,7 +9235,7 @@
         "apps/worker/src/notifier/push/sender.ts",
         "apps/worker/src/notifier/push/sender.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "(moved to T-340) requested swap tells the recipient, accepted swap tells both people",
         "(moved to T-340) localized ru/en text",
@@ -9248,7 +9249,9 @@
         "(T-327) heartbeat window is an explicit setting with the Q-120 interim value",
         "(T-327) from the T-058 review m2: the janitor throughput is sized for many companies (a time budget per tick instead of a fixed 100 companies), so a company with many check environments cannot grow check_rounds without bound"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT with minors (m1 m2 m5 m6 fixed); worker unit 758, tsc 0, lint 0; oncall+janitor+notifier integration 25/25 on t260; worker.integration 6/6 on fresh t260c; check-diff ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -9498,7 +9501,7 @@
         "apps/worker/src/escalation/**",
         "apps/web/src/features/status/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "contract incidentsStatusPage served",
         "status_updates row and incident event in one transaction",
@@ -10091,7 +10094,10 @@
         "infra/dev/dev.compose.yml",
         "infra/dev/db.sh",
         "infra/dev/rabbitmq/**",
-        "apps/api/src/modules/agents/session.ts"
+        "apps/api/src/modules/agents/session.ts",
+        "apps/api/src/modules/agents/incidents.ts",
+        "apps/api/src/modules/agents/session.test.ts",
+        "apps/api/src/modules/agents/agents.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -10827,7 +10833,7 @@
         "T-256"
       ],
       "owns": [
-        "packages/database/migrations/0003-6*",
+        "packages/database/migrations/0003-9*",
         "packages/database/src/models/ops/**",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
@@ -10840,9 +10846,9 @@
         "database unit and integration (constraints, rls, models) green"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): ACCEPT with minors on condition - I-1 0003-62 rebuilt the notify index so old code seq-scans (make it order-independent), I-2 numbers before applied 0003-70/80 (renumber 9x), I-3 rollback order note, trigger WHEN, quiet-window note, digest enabled/enabled_at check, owner-cascade and down-with-realtime tests",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T12:03:53.013Z"
     },
@@ -11363,32 +11369,33 @@
       "id": "T-328",
       "phase": 1,
       "priority": "P2",
-      "title": "Digest and shift reminders (split from T-058): digest at the company time and zone, shift reminder 24 h ahead, once per day/shift across two workers",
+      "title": "Digest, shift reminder and SLO burn alerts (coverage map package 3): producers that write once-only outbox rows (scheduled_sends from T-310) - the daily digest at the company time and zone, the shift reminder 24 h ahead, SLO burn alerts multi-window (x14 1h and x6 6h critical, x1 3d warning into the digest); delivery wiring goes with T-340",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
-        "T-058",
-        "T-310"
+        "T-058"
       ],
       "owns": [
         "apps/worker/src/jobs/digest/**",
-        "apps/worker/src/notifier/digest/**",
-        "packages/database/migrations/0003-9*"
+        "apps/worker/src/jobs/reminders/**",
+        "apps/worker/src/jobs/slo-burn/**",
+        "apps/worker/src/notifier/digest/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "digest settings from T-310 (GET/PUT /digest)",
-        "a notifier kind for digest and shift reminder",
-        "a dedup key (table or unique outbox key) so two workers send once",
-        "migration up/down/up",
-        "tests at the time boundary and across a DST change"
+        "digest settings from the T-310 table (GET/PUT /digest served by T-339): local time and zone, sections per BUSINESS_LOGIC 6 (services, infrastructure, resources, SSL, alerts in 24 h)",
+        "shift reminder 24 h before a shift, from core on-call logic, once per shift",
+        "SLO burn alerts per BUSINESS_LOGIC 8: x14 over 1 h -> critical, x6 over 6 h -> critical, x1 over 3 days -> warning into the digest; once per SLO, window and bucket",
+        "a scheduled_sends row and its outbox row in one transaction, so two workers send once",
+        "payload schemas and ru/en texts for digest, shift_reminder, slo_burn exported for T-340 delivery",
+        "tests at the time boundary and across a DST change; integration on a slot; recipients that the spec leaves open are parameters"
       ],
       "evidence": [],
-      "review": null,
+      "review": "built on feat/T-310 before it merges (schema fixed); worker.ts wiring after T-260 merges",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-09T13:15:35.704Z"
     },
     {
       "id": "T-329",
@@ -11630,7 +11637,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "G1 list per the mockup (columns, filters, status, empty state) from the real API with a fake source too",
         "a saved check opens in the K1 form prefilled and saves with the update endpoint, conflict and validation errors shown",
@@ -11638,7 +11645,9 @@
         "tests for list, edit, errors",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
+      "evidence": [
+        "web lint+typecheck clean; web vitest 69 files 1805 tests passed after round 1 fixes; review round 2 approved with minors in docs/MINORS.md"
+      ],
       "review": "round 1 (opus): CHANGES_REQUESTED - B1 edit saves a saved env list as null (widens to every environment); I2 env_scope_denied not shown as forbidden; I3 422 field names carry body. prefix; I4 unknown saved agent dropped on env toggle; I5 hidden fields (postgres ca without ssl) lost; I1 Q-51 limited members need a contract flag (owner question)",
       "blockers": [],
       "retries": 1,
@@ -11668,9 +11677,9 @@
         "any API field that does not exist is reported, not invented"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - 1 token actors shown as former member, 2 limited members get a 403 card with retry and polling, 3 graph node state never served (record GAP, fake without state); minors wording, refetch on every check.result, last-error window, owner case",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-09T11:13:21.627Z"
     },
@@ -11678,7 +11687,7 @@
       "id": "T-339",
       "phase": 1,
       "priority": "P2",
-      "title": "Alert rules in effect (coverage map package 2): GET/PUT /alert-rules and /digest served from the T-310 tables (RulesController registered), the incident engine reads the company defaults and the per-environment override instead of INTERIM_ENGINE_PARAMS, webhook secret usage counted (T-310 item)",
+      "title": "Alert rules in effect (coverage map package 2): GET/PUT /alert-rules and /digest served from the T-310 tables (RulesController registered), the incident engine reads the company defaults and the per-environment override instead of INTERIM_ENGINE_PARAMS",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
@@ -11687,7 +11696,8 @@
       "owns": [
         "apps/api/src/modules/alerting/**",
         "apps/worker/src/incidents/**",
-        "apps/worker/src/integration/alert-rules.integration.ts"
+        "apps/worker/src/integration/alert-rules.integration.ts",
+        "apps/worker/src/jobs/janitor/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -11700,9 +11710,9 @@
         "open questions Q-16 Q-27 Q-29 Q-31 Q-41 stay parameters"
       ],
       "evidence": [],
-      "review": "built in parallel with T-310 against its fixed schema; the orchestrator merges feat/T-310 into the branch for integration tests and merges T-310 first",
+      "review": "round 1 (opus): CHANGES_REQUESTED - B1 extra round trip per settle (fold rules into settleLoad), B2 lifecycle orphan_close_days/max_open_days not applied (janitor now in owns), I1 rules quorum above a check's locations blocks alerting (interim clamp, owner question), minors M1-M5",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T12:04:10.084Z"
     },
@@ -11710,12 +11720,13 @@
       "id": "T-340",
       "phase": 1,
       "priority": "P2",
-      "title": "Swap notice delivery (rest of T-260): readMessage reads oncall_swap, a router in notifier/core/index.ts sends it to a person-addressed planner in notifier/oncall, email/telegram/push sender branches use swapNoticeTexts; fanout.ts:60 refuses every non-incident non-round_invalid message as not_a_fanout",
+      "title": "Person-addressed deliveries: swap notices (rest of T-260), digest, shift reminder, SLO burn (T-328 payloads): readMessage reads oncall_swap, a router in notifier/core/index.ts sends it to a person-addressed planner in notifier/oncall, email/telegram/push sender branches use swapNoticeTexts; fanout.ts:60 refuses every non-incident non-round_invalid message as not_a_fanout",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
         "T-260",
-        "T-268"
+        "T-268",
+        "T-328"
       ],
       "owns": [
         "apps/worker/src/notifier/core/payload.ts",
@@ -11740,6 +11751,141 @@
         "the expiry rows of the T-260 sweep are delivered",
         "from the T-260 review m3 (owner question): no notice for a request whose shift started more than 60 minutes ago or already ended (the row still expires), so a deploy after downtime sends no burst of stale notices (BUSINESS_LOGIC 6)",
         "from the T-260 review m7: until delivery, oncall_swap rows fail as notifier.message_unreadable at error level"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-341",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web G3 notifications per the handoff (coverage map package 4): add and edit channels (telegram, email, webhook, push), routing matrix event type x channel, delivery reliability and counters as far as the API serves them, digest settings form on GET/PUT /digest",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-311"
+      ],
+      "owns": [
+        "apps/web/src/features/alerting/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "G3 per the mockup (designs: Dozor - настройки, G3) on the real API with a fake source",
+        "add-channel dialog per type with validation and secret references (never values)",
+        "channel test button",
+        "routing matrix saves through the routes API",
+        "digest form (time, zone, sections)",
+        "counters only where an endpoint exists, otherwise reported as an API gap",
+        "empty, loading, error, forbidden states",
+        "ru/en",
+        "tests",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-09T13:15:36.046Z"
+    },
+    {
+      "id": "T-342",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Service history and overview API (coverage map package 4, S3/K6 and A1): contracts and routes GET /services/{id}/history and GET /overview per API.md and the mockups",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-201"
+      ],
+      "owns": [
+        "packages/contracts/src/services/**",
+        "packages/contracts/src/overview/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/all-endpoints.ts",
+        "apps/api/src/modules/services/**",
+        "apps/api/src/modules/overview/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "contracts for GET /services/{id}/history (incidents, deploys, check changes per the S3/K6 mockup) and GET /overview (A1 blocks) with endpoint-table rows",
+        "routes served with tenant and environment scope (limited members see only their environments)",
+        "paging and time window per API.md",
+        "unit and integration tests",
+        "contracts additive"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-09T13:49:01.026Z"
+    },
+    {
+      "id": "T-343",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web S3/K6 service history tab and A1 overview on the real API with X8 Dozor degradation banners (coverage map package 4)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-342",
+        "T-337"
+      ],
+      "owns": [
+        "apps/web/src/features/services/**",
+        "apps/web/src/features/overview/**",
+        "apps/web/src/features/states/**",
+        "apps/web/src/features/deploys/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "S3/K6 history as a tab of the service screen (deploys a tab, not a link) per the mockup from GET /services/{id}/history with a fake source",
+        "A1 overview reads GET /overview",
+        "X8 banners wired to their signals per the mockup",
+        "ru/en",
+        "tests",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-344",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web menu per the spec and X7 empty states (coverage map package 4): Environments, Settings and All checks entries, extra items removed; empty states for incidents, agents, channels, search",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-337",
+        "T-338",
+        "T-341",
+        "T-343"
+      ],
+      "owns": [
+        "apps/web/src/app/shell/**",
+        "apps/web/src/features/*/feature.ts",
+        "apps/web/src/features/incidents/**",
+        "apps/web/src/features/agents/**",
+        "apps/web/src/features/alerting/**",
+        "apps/web/src/features/search/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "menu sections, order and entries match the handoff",
+        "X7 empty states per the mockup",
+        "ru/en",
+        "tests",
+        "web lint, typecheck, test green"
       ],
       "evidence": [],
       "review": null,

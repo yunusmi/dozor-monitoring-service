@@ -9234,7 +9234,7 @@
         "apps/worker/src/notifier/push/sender.ts",
         "apps/worker/src/notifier/push/sender.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "(moved to T-340) requested swap tells the recipient, accepted swap tells both people",
         "(moved to T-340) localized ru/en text",
@@ -9248,7 +9248,9 @@
         "(T-327) heartbeat window is an explicit setting with the Q-120 interim value",
         "(T-327) from the T-058 review m2: the janitor throughput is sized for many companies (a time budget per tick instead of a fixed 100 companies), so a company with many check environments cannot grow check_rounds without bound"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT with minors (m1 m2 m5 m6 fixed); worker unit 758, tsc 0, lint 0; oncall+janitor+notifier integration 25/25 on t260; worker.integration 6/6 on fresh t260c; check-diff ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

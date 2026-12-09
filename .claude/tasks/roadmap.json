@@ -11676,7 +11676,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "A2 shows the dependency chain with the root cause marked per the mockup from existing API data (incident, services graph, check results), the last error (status, message, time) of the failing check, and people by name from the members list",
         "missing data degrades to a clear placeholder, never a crash",
@@ -11686,7 +11686,7 @@
         "any API field that does not exist is reported, not invented"
       ],
       "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - 1 token actors shown as former member, 2 limited members get a 403 card with retry and polling, 3 graph node state never served (record GAP, fake without state); minors wording, refetch on every check.result, last-error window, owner case",
+      "review": "round 1 (opus): CHANGES_REQUESTED - 1 token actors shown as former member, 2 limited members get a 403 card with retry and polling, 3 graph node state never served (record GAP, fake without state); minors wording, refetch on every check.result, last-error window, owner case | round 2 (opus): CHANGES_REQUESTED - I1 open incident older than 30 days sends from = now - 30d without to, the server refuses the span (400 every 30 s); minors DENIED staleTime comment, chainDenied wording, graph not refreshed",
       "blockers": [],
       "retries": 1,
       "claimedBy": "frontend",

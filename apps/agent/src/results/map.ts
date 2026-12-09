@@ -78,6 +78,12 @@ const MAX_ERROR = 1000;
 const MAX_SAN_NAME = 256;
 /** Items of a list of names looked at, at most: a malformed list never costs more than this. */
 const MAX_SAN_SCAN = MAX_CERT_SAN * 4;
+/**
+ * Bytes the stored names take at most, as JSON text (quotes and escapes included). 50 names of 256 characters outside ASCII would be
+ * ~38 KB: with a long chain that passes the 40 000 bytes of a stored payload (worker results/writer.ts), and the whole payload (expiry,
+ * phases, assertions) would be dropped for the sake of the names. The budget keeps them a small part of it.
+ */
+export const MAX_SAN_BYTES = 4096;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /** A name a person can read as it is: 1-256 characters, not blank, no control character, no lone surrogate. */
@@ -92,7 +98,7 @@ function readableName(value: unknown): value is string {
 
 /**
  * K4 (T-352): the subject alternative names of the server's certificate as stored (`details.chain[0].alt_names`, read by the API
- * as `san`), the same rule as the worker's result.ts: at most MAX_CERT_SAN names, each as the checker read it. A name that is not
+ * as `san`), the same rule as the worker's result.ts: at most MAX_CERT_SAN names and MAX_SAN_BYTES bytes, each as the checker read it. A name that is not
  * readable as it is (too long, blank, control characters) is dropped, never cut or repaired; the API refuses the whole reading for
  * one such name. Not a list: null (the key is left out, the API says "not stored"); an empty list stays empty (no names).
  */
@@ -100,9 +106,16 @@ export function sanList(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
   const names: string[] = [];
   const items = value as readonly unknown[];
+  // exactly the JSON text of the stored list: its brackets, each name with its quotes and escapes, a comma between two names
+  let bytes = 2;
   for (let i = 0; i < items.length && i < MAX_SAN_SCAN && names.length < MAX_CERT_SAN; i++) {
     const item = items[i];
-    if (readableName(item)) names.push(item);
+    if (!readableName(item)) continue;
+    // the first names that fit: once the next one would pass the budget, the list ends (a later, shorter one is not picked instead)
+    const cost = Buffer.byteLength(JSON.stringify(item), 'utf8') + (names.length === 0 ? 0 : 1);
+    if (bytes + cost > MAX_SAN_BYTES) break;
+    bytes += cost;
+    names.push(item);
   }
   return names;
 }

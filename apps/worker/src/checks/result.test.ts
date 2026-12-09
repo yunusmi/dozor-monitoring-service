@@ -1,8 +1,8 @@
-import type { SslCertificate } from '@dozor/checkers/cloud';
+import { SSL_ISSUES, type SslCertificate, type SslIssue } from '@dozor/checkers/cloud';
 import type { CheckRun } from '@dozor/checkers/node';
 import { CertificateReading, MAX_CERT_SAN } from '@dozor/contracts/checks';
 import { describe, expect, it } from 'vitest';
-import { boundedJson, runnerResult, sanList, toRunResult } from './result.ts';
+import { boundedJson, MAX_SAN_BYTES, runnerResult, sanList, toRunResult } from './result.ts';
 
 const VALID_TO = Date.parse('2027-01-09T12:00:00.000Z');
 const subjects = { auth_failed: 'target', network_denied: 'policy', dial_failed: 'target' } as const;
@@ -65,7 +65,7 @@ describe('toRunResult', () => {
       selfSigned: false,
       ...over,
     });
-    const ssl = (chain: readonly SslCertificate[]) =>
+    const ssl = (chain: readonly SslCertificate[], issues: readonly SslIssue[] = []) =>
       toRunResult({
         family: 'cloud',
         kind: 'ssl',
@@ -78,7 +78,7 @@ describe('toRunResult', () => {
           hostMatches: true,
           trusted: true,
           tlsVersion: 'TLSv1.3',
-          issues: [],
+          issues,
           chain,
           latencyMs: 12,
           phases: { dns: 1, tcp: 2, tls: 3, ttfb: null },
@@ -150,6 +150,56 @@ describe('toRunResult', () => {
       expect(leafNames(names)).toEqual(names.slice(1, MAX_CERT_SAN + 1));
       const junk = [...Array.from({ length: 10_000 }, () => 7), 'late.example'];
       expect(leafNames(junk)).toEqual([]);
+    });
+
+    const jsonBytes = (names: unknown): number => Buffer.byteLength(JSON.stringify(names), 'utf8');
+
+    it(`the names take at most MAX_SAN_BYTES (${String(MAX_SAN_BYTES)}) bytes as JSON: the worst case of 50 x 256 characters outside ASCII`, () => {
+      // as many whole characters as fit in 256 UTF-16 units after a digit (an emoji is two units: never cut in half)
+      const longest = (i: number, char: string): string => `${String(i % 10)}${char.repeat(Math.floor(255 / char.length))}`;
+      for (const char of ['\u20ac', '\u4e2d', '"', '\\', '\uD83D\uDE00']) {
+        const worst = Array.from({ length: MAX_CERT_SAN }, (_, i) => longest(i, char));
+        const stored = leafNames(worst) as string[];
+        expect(jsonBytes(stored)).toBeLessThanOrEqual(MAX_SAN_BYTES);
+        expect(stored.length).toBeGreaterThan(0);
+        expect(stored.length).toBeLessThan(MAX_CERT_SAN);
+        // the first names that fit, whole and in order: the list ends at the first one that would pass the budget
+        expect(stored).toEqual(worst.slice(0, stored.length));
+        expect(SanOfContract.safeParse(stored).success).toBe(true);
+      }
+    });
+
+    it('the budget is the exact JSON size of the list: a list of exactly MAX_SAN_BYTES bytes is kept whole, one byte more is not', () => {
+      // 16 names of 254 ASCII characters: 16 x 256 (quotes) + 15 commas + 2 brackets = 4113; trim the last name to land on 4096 exactly
+      const names = Array.from({ length: 16 }, (_, i) => `${String(i % 10)}${'a'.repeat(253)}`);
+      const fit = [...names.slice(0, 15), names[15]?.slice(0, 254 - 17) ?? ''];
+      expect(jsonBytes(fit)).toBe(MAX_SAN_BYTES);
+      expect(leafNames(fit)).toEqual(fit);
+      const over = [...fit.slice(0, 15), `${fit[15] ?? ''}b`];
+      expect(jsonBytes(over)).toBe(MAX_SAN_BYTES + 1);
+      expect(leafNames(over)).toEqual(fit.slice(0, 15));
+    });
+
+    it('the budget ends the list: a shorter name after the one that did not fit is not taken instead', () => {
+      const big = '\u20ac'.repeat(256);
+      const stored = leafNames([...Array.from({ length: 10 }, () => big), 'short.example']) as string[];
+      expect(stored.every((n) => n === big)).toBe(true);
+      expect(stored).not.toContain('short.example');
+      expect(jsonBytes(stored)).toBeLessThanOrEqual(MAX_SAN_BYTES);
+    });
+
+    it('worst case of the whole payload: 10 certificates with the longest names, 50 names outside ASCII and every issue, under the 40 000 bytes of a stored payload', () => {
+      // pinned: MAX_PAYLOAD_BYTES of apps/worker/src/results/writer.ts (a larger payload is stored as null, expiry and all)
+      const STORED_PAYLOAD_LIMIT = 40_000;
+      const long = '\u20ac'.repeat(256);
+      const chain = Array.from({ length: 10 }, (_, i) => cert(i === 0 ? Array.from({ length: 100 }, () => long) : [long], { subject: long, issuer: long }));
+      const issues: SslIssue[] = Array.from({ length: 10 }, (_, i) => SSL_ISSUES.map((kind) => ({ kind, certificate: i, code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' }))).flat();
+      const payload = ssl(chain, issues)?.payload as { details: { chain: Record<string, unknown>[] } };
+      const bytes = Buffer.byteLength(JSON.stringify(payload), 'utf8');
+      expect(bytes).toBeLessThanOrEqual(STORED_PAYLOAD_LIMIT);
+      expect(payload.details.chain).toHaveLength(10);
+      expect(payload.details.chain[0]?.['valid_to']).toBe(new Date(VALID_TO).toISOString());
+      expect(jsonBytes(payload.details.chain[0]?.['alt_names'])).toBeLessThanOrEqual(MAX_SAN_BYTES);
     });
 
     it('sanList on its own: not a list is null', () => {

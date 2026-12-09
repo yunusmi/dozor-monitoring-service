@@ -183,7 +183,7 @@
 | T-268 | Incident status-page update POST /incidents/{id}/status-page (found during T-090): writes status_updates and an incident event so the T-057 button works and public incidents get updates | backend | T-090, T-233, T-271 | ⬜ TODO |  |  |
 | T-269 | Status pages and public API contracts (found during T-090): move the six local TODO-contracts (StatusPage.domain_challenge, preview, ComponentInput.id, confirm/unsubscribe, application/rss+xml, opaqu… | backend | T-090 | ⬜ TODO |  |  |
 | T-270 | Durable status subscriber link tokens (found during T-090): token-hash columns on subscribers (migration) or a crypto keyring label for the link MAC, replacing STATUS_LINK_KEYS whose rotation breaks … | backend | T-090 | ⬜ TODO |  |  |
-| T-271 | Status page subscriber delivery (found during T-090): the worker notifier delivers status updates and maintenance mails (24 h ahead) to confirmed subscribers via the status_email outbox kind; manage-… | backend | T-090, T-245 | 🔍 IN_REVIEW |  |  |
+| T-271 | Status page subscriber delivery (found during T-090): the worker notifier delivers status updates and maintenance mails (24 h ahead) to confirmed subscribers via the status_email outbox kind; manage-… | backend | T-090, T-245 | 🟡 IN_PROGRESS |  |  |
 | T-272 | Status verify-domain probe outside the request transaction (found during T-090): use the T-202 probe steps and share one probe gate with the domains module | backend | T-090, T-202 | ⬜ TODO |  |  |
 | T-273 | Web status editor reads domain_challenge from the page answer (found during T-090) | frontend | T-090, T-269 | ⬜ TODO |  |  |
 | T-274 | Status feed: days in the page time zone from check_results_1h and a cap on subscribers per page (found during T-090) | backend | T-090 | ⬜ TODO |  |  |
@@ -248,6 +248,7 @@
 | T-333 | Channel test sends (split from T-311): company Telegram bot sends a fixed text to the saved chat; email only to addresses equal to a current member's verified sign-in email, with a per-channel cooldo… | backend | T-311, T-271 | ⬜ TODO |  |  |
 | T-334 | Built-in notification templates shared by worker and API (split from T-311): default templates per event, channel and locale in packages/core/notify; the worker renders its built-in text from them; G… | backend | T-311 | ⬜ TODO |  |  |
 | T-335 | Alerting only_on_shift and /me/shift agree on members who left (found during T-311): the notifier's onShiftNow does not treat a departed member as on vacation like the timeline, escalation and /me/sh… | backend | T-311 | ⬜ TODO |  |  |
+| T-336 | Web route clash: /maintenance is registered by features/maintenance (X4) and features/states (public maintenance page), so the registry rejects the states feature and /offline and /server-error disap… | frontend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

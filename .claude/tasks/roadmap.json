@@ -9562,7 +9562,7 @@
         "apps/worker/src/config.ts",
         "apps/worker/src/config.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "confirmed subscribers get updates",
         "unconfirmed never",
@@ -9574,7 +9574,7 @@
       "evidence": [],
       "review": "2026-12-06 review stopped by the owner pause; the reviewer had found worker typecheck errors on the branch (main clean) - fix and rerun the review",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-05T11:22:57.487Z"
     },
@@ -11542,6 +11542,32 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-336",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web route clash: /maintenance is registered by features/maintenance (X4) and features/states (public maintenance page), so the registry rejects the states feature and /offline and /server-error disappear (found by the handoff coverage audit)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/states/**",
+        "apps/web/src/app/features/registry.real.test.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "X4 keeps /maintenance",
+        "the states pages get their own paths",
+        "a test loads the real feature set (not fixtures) and fails on any path clash",
+        "/offline and /server-error render"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-09T11:02:54.013Z"
     }
   ]
 }

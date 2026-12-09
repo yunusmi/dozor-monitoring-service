@@ -528,3 +528,101 @@ describe('notifier and the person-addressed messages (T-340)', () => {
     }
   });
 });
+
+// ---- T-335: a layer member who left the company is on vacation and the next member covers, as in the escalation and GET /me/shift ----
+
+describe('notifier and members who left (T-335)', () => {
+  beforeEach(reset);
+
+  /** A member with a verified email and an only-on-shift rule for warnings (the scope of the user who joins and writes his rules). */
+  async function onShiftMember(c: Company, role: string): Promise<string> {
+    const userId = uuidv7();
+    await app.tenant(c.orgId, { userId }, async ({ query }) => {
+      await query("INSERT INTO users (id, email, locale, timezone) VALUES ($1, $2, 'en', 'UTC')", [userId, `${userId}@example.invalid`]);
+      await query("INSERT INTO memberships (org_id, user_id, role, scope_kind, env_scope) VALUES ($1, $2, $3, 'all', '{}')", [c.orgId, userId, role]);
+      await query("INSERT INTO user_contacts (user_id, id, type, value, verified_at) VALUES ($1, $2, 'email', $3, now())", [userId, uuidv7(), `${role}-${userId}@example.test`]);
+      await query(
+        "INSERT INTO user_rules (org_id, user_id, severity, steps, quiet_hours, only_on_shift) VALUES ($1, $2, 'warning', $3::jsonb, NULL, true)",
+        [c.orgId, userId, JSON.stringify([{ channel: 'email', delay_s: 0 }])],
+      );
+    });
+    return userId;
+  }
+
+  async function warningIncident(c: Company, targets: readonly unknown[]): Promise<string> {
+    const id = uuidv7();
+    const snapshot = { policyId: 'p-it', version: 1, repeatTimes: 0, repeatPauseMin: 15, levels: [{ delayMin: 0, targets }] };
+    await app.tenant(c.orgId, async ({ query }) =>
+      query(
+        `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, status, title, started_at,
+           escalation_level, escalation_policy_snapshot, opened_round_at)
+         VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'check', $3, $4, $5, 'warning', 'triggered', 'gateway',
+           now(), 0, $6, now())`,
+        [c.orgId, id, c.envId, c.checkIds[0], c.serviceId, JSON.stringify(snapshot)],
+      ),
+    );
+    return id;
+  }
+
+  /** The step0 notify row of the incident, fanned out by the real fan-out (no broker): the people of its children and the problems. */
+  async function fanout(c: Company, incidentId: string): Promise<{ users: string[]; problems: unknown }> {
+    const payload = { v: 1, source: 'incident', incidentId, envId: c.envId, severity: 'warning', reason: 'opened', audience: 'step0' };
+    const [parent] = await app.tenant(c.orgId, async ({ query }) =>
+      query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb) RETURNING id, created_at", [c.orgId, JSON.stringify(payload)]),
+    );
+    const created = parent?.['created_at'];
+    if (!(created instanceof Date)) throw new Error('the parent row has a created_at');
+    const logger = memoryLogger();
+    const handler = new FanoutHandler({ app, logger, policy, senders: new Set(['email']), statusAuto: null });
+    const id = String(parent?.['id']);
+    const message = { kind: 'incident' as const, payload: { v: 1 as const, source: 'incident' as const, incidentId, envId: c.envId, severity: 'warning' as const, reason: 'opened', audience: 'step0' as const } };
+    expect(await handler.handle({ orgId: c.orgId, id, kind: 'notify', message, attempts: 0, maxAttempts: 5, createdAtMs: created.getTime(), dueAtMs: null, nowMs: Date.now() })).toEqual({ kind: 'sent' });
+    const children = await app.tenant(c.orgId, async ({ query }) => query("SELECT payload FROM outbox WHERE payload->>'source' = 'delivery' AND payload->>'parent' = $1", [id]));
+    return {
+      users: children.map((row) => String((row['payload'] as { target: { userId?: string } }).target.userId)).sort(),
+      problems: logger.lines.find((line) => line.event === 'notifier.fanout_problems')?.fields['problems'] ?? [],
+    };
+  }
+
+  it('the one on call leaves: the next member covers, is paged through the schedule and is on shift for the only-on-shift rule', async () => {
+    const c = await createCompany(app, 1);
+    const a = await onShiftMember(c, 'engineer');
+    const b = await onShiftMember(c, 'engineer');
+    const scheduleId = uuidv7();
+    await app.tenant(c.orgId, async ({ query }) => {
+      await query(
+        `INSERT INTO schedules (org_id, id, name, timezone, handoff_dow, handoff_time, anchor_date, same_person_both_layers)
+         VALUES ($1, $2, 'Backend', 'Europe/Berlin', 1, '10:00', '2026-11-30', false)`,
+        [c.orgId, scheduleId],
+      );
+      await query(
+        `INSERT INTO schedule_layers (org_id, id, schedule_id, kind, rotation_days, members, offset_days, restrictions)
+         VALUES ($1, $2, $3, 'primary', 7, $4, 0, '[]'::jsonb)`,
+        [c.orgId, uuidv7(), scheduleId, [a, b]],
+      );
+    });
+    const incidentId = await warningIncident(c, [{ type: 'schedule', scheduleId, layer: 'primary' }]);
+    // control: both are members, the rotation pages whoever has this week
+    const before = await fanout(c, incidentId);
+    expect(before.users).toHaveLength(1);
+    const onCall = before.users[0]!;
+    const cover = onCall === a ? b : a;
+    await app.tenant(c.orgId, async ({ query }) => query('DELETE FROM memberships WHERE org_id = $1 AND user_id = $2', [c.orgId, onCall]));
+    const after = await fanout(c, incidentId);
+    expect(after.users).toEqual([cover]);
+    expect(after.problems).not.toContain('notifier.person_not_on_shift');
+    expect(after.problems).not.toContain('notifier.person_unknown');
+  });
+
+  it('a step whose only direct user left pages the admins in their place, as the escalation resolver', async () => {
+    const c = await createCompany(app, 1);
+    const owner = await onShiftMember(c, 'owner');
+    const leaves = await onShiftMember(c, 'engineer');
+    // the owner's only-on-shift rule would mute the fallback (off shift): the owner pages with every verified contact instead
+    await app.tenant(c.orgId, async ({ query }) => query('DELETE FROM user_rules WHERE org_id = $1 AND user_id = $2', [c.orgId, owner]));
+    await app.tenant(c.orgId, async ({ query }) => query('DELETE FROM memberships WHERE org_id = $1 AND user_id = $2', [c.orgId, leaves]));
+    const { users, problems } = await fanout(c, await warningIncident(c, [{ type: 'user', userId: leaves }]));
+    expect(users).toEqual([owner]);
+    expect(problems).toContain('notifier.departed_targets');
+  });
+});

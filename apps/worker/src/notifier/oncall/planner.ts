@@ -132,16 +132,19 @@ export class PersonNoticePlanner implements MessageHandler {
     // a person who left the company (or a company without admins) is told nothing
     if (people.length === 0) return { cancel: nobody };
     const atMs = row.createdAtMs;
-    return planPersonNotices({
+    // on shift as the escalation and GET /me/shift read it (load.ts): a member who left is on vacation and the one covering is on shift
+    const { schedules, problems } = await loadSchedules(query, row.orgId, atMs);
+    const plan = planPersonNotices({
       parentId: row.id,
       about,
       people,
       severity,
       atMs,
-      onShift: onShiftNow(await loadSchedules(query, row.orgId, atMs), atMs),
+      onShift: onShiftNow(schedules, atMs),
       channels: this.#o.channels,
       policy: this.#o.policy,
     });
+    return problems.length === 0 ? plan : { ...plan, problems: [...plan.problems, ...problems] };
   }
 
   async #channels(query: Query, row: TakenRow, about: PersonMessage['payload'], event: 'digest' | 'critical'): Promise<Planned> {

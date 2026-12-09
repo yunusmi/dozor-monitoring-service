@@ -7364,13 +7364,15 @@
         "apps/api/src/modules/services/**",
         "apps/api/src/modules/imports/module.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a new https base_url on an environment creates one SSL check per host:port the service does not have, audited checks.sslAuto",
         "integration test",
         "also fixes main api typecheck (T-227): services/copy.ts passes the source value not_after to writeValue; integration test that an environment copy keeps a CA certificate value not_after"
       ],
-      "evidence": [],
+      "evidence": [
+        "review 2 rounds ACCEPT; api unit 981, tsc 0 (copy.ts fixed), lint 0; services+imports integration 39/39 (3 runs green by the implementer); check-diff ok"
+      ],
       "review": "round 1 (opus): CHANGES_REQUESTED - M1 stale agent: location in the HTTP template makes the SSL insert fail checks_agent_refs -> address PUT 409 (regression); m2 limit checked before authorization; m3 rollback test cannot fail, mislabelled tests; m4 no shareCompany before insert; m5 duplicated SSL creation vs checks module (-> T-213); m6 re-created deleted auto SSL check (-> Q-97). Authorization, transaction, bounds sound.",
       "blockers": [
         "review rounds done (accepted); new integration failure with T-084 imports on main: imports Q-06 test answers 503 after ServicesController gained the scan limit; orchestrator escalation 2026-12-05: one integration fix attempt by the implementer, then orchestrator decides"
@@ -8007,7 +8009,7 @@
         "packages/database/src/models/ops/ops.integration.ts",
         "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "an invalid round pages the environment admins once through the real notifier (integration test)",
         "no page for a round that is only blind",
@@ -8015,7 +8017,9 @@
         "migration check_rounds.invalid boolean NOT NULL DEFAULT false (UPDATE grant for dozor_app), up/down/up; the ops/recorded.ts checksum line is added by the orchestrator after T-221 merges",
         "merge order: after T-223 - with the old line-count step test, two levels around 0003-80 have equal dump lengths (expected 15 to be 16); worker unit/tsc/lint, round-invalid + incidents integration and database unit are green (2026-12-05)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT; migration test up/down/up 112/112 on t220h/t220i; database unit 539, worker unit 717, tsc 0, lint 0; round-invalid + incidents integration 17/17; check-diff ok"
+      ],
       "review": "reviewer af1d70d639ae2d12f round 1 CHANGES_REQUESTED: the integration test never runs the real notifier path (relay, DeliveryConsumer, FanoutHandler round_invalid, loadAdmins, EmailSender); no test that a blind-only round does not page; archived/missing environment still pages (orchestrator: skip like openings); fieldOf clamps code points vs zod UTF-16 length",
       "blockers": [],
       "retries": 1,
@@ -11576,14 +11580,16 @@
         "apps/web/src/app/features/registry.real.test.ts",
         "apps/web/src/features/deploys/feature.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "X4 keeps /maintenance",
         "the states pages get their own paths",
         "a test loads the real feature set (not fixtures) and fails on any path clash",
         "/offline and /server-error render"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT with minors; web full suite 67 files 1721 tests green; tsc 0; eslint 0; real-registry test fails on main (clash) and passes on the branch"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -11604,7 +11610,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "G1 list per the mockup (columns, filters, status, empty state) from the real API with a fake source too",
         "a saved check opens in the K1 form prefilled and saves with the update endpoint, conflict and validation errors shown",

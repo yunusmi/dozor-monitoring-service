@@ -186,5 +186,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0002-06-environments.cjs": "3f5d8f0973f8c0f87a511052ff45df49c14692c2b4727a9bd7b525ffddf08d76",
   "0003-02-deploy-note-unique.cjs": "506f5108f4294ecb2e76960965b971ee8db2844b1755229f7aae5d54644cd3e1",
   "0003-21-outbox-children.cjs": "81fc9aa43fcdc22f400f68abc574c08f2274b084605d1bf3332c0df74bcf63e3",
-  "0003-70-incidents-resolved-idx.cjs": "8c395606419eb68ddec362dd5b0419f65281984d5b4dc05bf1fd415591d193bc"
+  "0003-70-incidents-resolved-idx.cjs": "8c395606419eb68ddec362dd5b0419f65281984d5b4dc05bf1fd415591d193bc",
+  "0003-80-check-rounds-invalid.cjs": "22038f8ca743c77360c45085af3b20140e196b04422e7de5ad5257f42396190f"
 };

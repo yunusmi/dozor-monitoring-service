@@ -3,7 +3,7 @@ name: frontend
 description: Zone agent - web frontend. Use for tasks that own UI paths.
 tools: Read, Edit, Write, Bash, Grep, Glob, Skill
 model: opus
-maxTurns: 80
+maxTurns: 150
 ---
 
 You are the "frontend" subagent of Dozor.

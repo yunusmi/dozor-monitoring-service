@@ -111,8 +111,11 @@ widened.
 - **Limit.** Over 1000 checks of a service: `limit_reached` for a caller who may manage checks, the whole change rolls back.
 - **Stale locations (Q-62).** An HTTP check may still name an agent that was deleted. The copy leaves such locations out
   (`minLocations` is capped at what is left); a template with no location left is skipped, and the address change still succeeds.
-- **Order.** `shareCompany` first (as `checks.create`), then the environments; per planned check authorisation comes before the limit,
-  so a caller who may not manage checks never learns of it.
+- **Order.** `serialiseCompany` first (see the limits below), then the environments, then the service; per planned check authorisation
+  comes before the limit, so a caller who may not manage checks never learns of it.
+- **Imports** (`imports/engine.ts`) create services through `POST /services` with the address in the body and never call `PUT envs`, so
+  this trigger does not run for them: the SSL checks of an import are those `checks.create` adds to an HTTP check, judged there by the
+  same `enforceLimits` (a refusal is a skip of that service in the import's report).
 - **Limits of unconfirmed domains (Q-06).** `PUT envs` takes `serialiseCompany` (NO KEY UPDATE on the company; then the environments, then
   the service: the order of `checks.create`), because the count of the company's checks must not be passed by two requests at once.
   Two things are judged with `enforceLimits` of the checks module: (1) every SSL check before it is created (as `addSslChecks` there),

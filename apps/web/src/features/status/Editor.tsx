@@ -10,7 +10,7 @@ import { DotsSixVertical } from '@phosphor-icons/react/dist/ssr/DotsSixVertical'
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
 import { Wrench } from '@phosphor-icons/react/dist/ssr/Wrench';
-import { useNavigate } from '@tanstack/react-router';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { isApiError } from '../../app/public';
 import { ServicesDialog, type ServicesLoad } from './Dialogs';
@@ -64,7 +64,6 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
   onVerified: () => void;
 }) {
   const t = messages.useT();
-  const navigate = useNavigate();
   const [shown, setShown] = useState(false);
   // drag and drop of a component by its grip (the mouse); the arrow buttons do the same from the keyboard, touch and a screen reader
   const [dragKey, setDragKey] = useState<string | null>(null);
@@ -286,8 +285,9 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
       <p role="status" className="status-saved dz-text-muted">{saving ? t('saving') : dirty ? t('unsaved') : notice}</p>
       {blocked !== null && <p id="status-blocked" className="status-error">{t(blocked)}</p>}
       <div className="status-foot">
-        {/* mockup P1: maintenance windows are planned on their own screen (the leave guard asks first when the draft is dirty) */}
-        <Button variant="ghost" icon={<Wrench size={16} aria-hidden="true" />} onClick={() => { void navigate({ to: '/maintenance' }); }}>{t('maintenance')}</Button>
+        {/* mockup P1: maintenance windows are planned on their own screen. A real link (middle click, a new tab) in the look of a ghost
+            button; the router's leave guard asks first when the draft is dirty */}
+        <Link to="/maintenance" className="dz-btn dz-btn-ghost"><Wrench size={16} aria-hidden="true" />{t('maintenance')}</Link>
         {canEdit && (
           <div className="status-foot-main">
             {dirty && !saving && <Button variant="ghost" onClick={() => { setShown(false); setFailure(null); onDiscard(); }}>{t('discard')}</Button>}

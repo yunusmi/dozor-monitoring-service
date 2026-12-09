@@ -8,8 +8,8 @@ import { StatusView, canManageDomain, canManagePage } from './StatusPage';
 import { domainState } from './domain';
 import { conflictFields, draftFromPage, isValid, patchOf, rebaseDraft, validate } from './draft';
 import { saveFailureOf } from './Editor';
-import { liveStateOf } from './Preview';
-import { CNAME_TARGET, parsePage, parsePreview, readToggles, takenField, writeToggles, type PageRow } from './source';
+import { componentsSignature, liveStateOf } from './Preview';
+import { challengeIsFor, CNAME_TARGET, parsePage, parsePreview, readToggles, takenField, writeToggles, type PageRow } from './source';
 
 afterEach(() => {
   cleanup();
@@ -579,7 +579,7 @@ describe('T-347: P1 per the mockup, draft and published', () => {
   });
 
   it('liveStateOf: only the saved component with its saved services has a state', () => {
-    const feed = SAMPLE_PREVIEW;
+    const feed = { feed: SAMPLE_PREVIEW, base: componentsSignature(PAGE) };
     expect(liveStateOf({ key: 'cmp-api', name: 'x', serviceIds: ['svc-gateway'] }, PAGE, feed)?.state).toBe('major_outage');
     expect(liveStateOf({ key: 'cmp-api', name: 'x', serviceIds: [] }, PAGE, feed)).toBeNull();
     expect(liveStateOf({ key: 'cmp-api', name: 'x', serviceIds: ['svc-mailer'] }, PAGE, feed)).toBeNull();
@@ -588,8 +588,73 @@ describe('T-347: P1 per the mockup, draft and published', () => {
     expect(liveStateOf({ key: 'cmp-app', name: 'x', serviceIds: ['svc-oauth', 'svc-auth', 'svc-sso'] }, PAGE, feed)?.state).toBe('operational');
     // a repeated id of the saved list is not a second service: [a, a] and [b, a] are different sets
     const twice: PageRow = { ...PAGE, components: [{ id: 'cmp-api', name: 'API', serviceIds: ['svc-gateway', 'svc-gateway'] }] };
-    expect(liveStateOf({ key: 'cmp-api', name: 'x', serviceIds: ['svc-mailer', 'svc-gateway'] }, twice, feed)).toBeNull();
-    expect(liveStateOf({ key: 'cmp-api', name: 'x', serviceIds: ['svc-gateway'] }, twice, feed)?.state).toBe('major_outage');
+    const forTwice = { feed: SAMPLE_PREVIEW, base: componentsSignature(twice) };
+    expect(liveStateOf({ key: 'cmp-api', name: 'x', serviceIds: ['svc-mailer', 'svc-gateway'] }, twice, forTwice)).toBeNull();
+    expect(liveStateOf({ key: 'cmp-api', name: 'x', serviceIds: ['svc-gateway'] }, twice, forTwice)?.state).toBe('major_outage');
+  });
+
+  it('liveStateOf: a feed read for another saved page (other services, before a publish) gives no state at all', () => {
+    const moved: PageRow = { ...PAGE, components: PAGE.components.map((c) => (c.id === 'cmp-api' ? { ...c, serviceIds: ['svc-mailer'] } : c)) };
+    const old = { feed: SAMPLE_PREVIEW, base: componentsSignature(PAGE) };
+    expect(liveStateOf({ key: 'cmp-api', name: 'x', serviceIds: ['svc-mailer'] }, moved, old)).toBeNull();
+    // even a component that did not move: the answer is not of this page
+    expect(liveStateOf({ key: 'cmp-app', name: 'x', serviceIds: ['svc-auth', 'svc-sso', 'svc-oauth'] }, moved, old)).toBeNull();
+    // the signature ignores the order and repeats of services, not the ids
+    expect(componentsSignature({ components: [{ id: 'a', name: 'n', serviceIds: ['y', 'x', 'x'] }] })).toBe(componentsSignature({ components: [{ id: 'a', name: 'm', serviceIds: ['x', 'y'] }] }));
+    expect(componentsSignature({ components: [{ id: 'a', name: 'n', serviceIds: ['x'] }] })).not.toBe(componentsSignature({ components: [{ id: 'b', name: 'n', serviceIds: ['x'] }] }));
+  });
+
+  it('a publish that moves services: while the new preview is held, the old state is not shown; then the new answer is', async () => {
+    const held: (() => void)[] = [];
+    const release = () => { for (const r of held.splice(0)) r(); };
+    let holding = false;
+    const { source } = await open(SAMPLE_PAGES, OWNER, { hold: (a) => (a === 'preview' && holding ? new Promise<void>((r) => { held.push(r); }) : undefined) });
+    const frame = await screen.findByTestId('status-preview');
+    await within(frame).findByText('Недоступен');
+    click(screen.getByRole('button', { name: /Сервисы компонента API: gateway/ }));
+    const dialog = await screen.findByRole('dialog');
+    click(await within(dialog).findByRole('checkbox', { name: 'gateway' }));
+    click(await within(dialog).findByRole('checkbox', { name: 'mailer' }));
+    click(within(dialog).getByRole('button', { name: 'Готово' }));
+    holding = true;
+    click(screen.getByRole('button', { name: 'Опубликовать' }));
+    await screen.findByText('Статус-страница опубликована.');
+    await waitFor(() => { expect(source.calls.filter((c) => c === 'preview').length).toBeGreaterThanOrEqual(2); });
+    // the saved API now has mailer; the answer for gateway is not drawn for it, and no state at all until the new answer arrives
+    expect(within(frame).queryByText('Недоступен')).toBeNull();
+    expect(within(frame).queryByText('Деградация')).toBeNull();
+    expect(within(frame).queryByText(/состояние появится после публикации/)).toBeNull();
+    holding = false;
+    release();
+    await within(frame).findByText('Деградация');
+  });
+
+  it('services moved elsewhere and only the list is refetched: the preview is read again and the old state is not shown meanwhile', async () => {
+    const held: (() => void)[] = [];
+    const release = () => { for (const r of held.splice(0)) r(); };
+    let holding = false;
+    const { source, app } = await open(SAMPLE_PAGES, OWNER, { hold: (a) => (a === 'preview' && holding ? new Promise<void>((r) => { held.push(r); }) : undefined) });
+    const frame = await screen.findByTestId('status-preview');
+    await within(frame).findByText('Недоступен');
+    holding = true;
+    source.external(PAGE.id, (r) => ({ ...r, components: r.components.map((c) => (c.id === 'cmp-api' ? { ...c, serviceIds: ['svc-mailer'] } : c)) }));
+    await app.app.queryClient.invalidateQueries({ predicate: (q) => q.queryKey[3] === 'status-pages' && q.queryKey[4] === 'list' });
+    await screen.findByRole('button', { name: /Сервисы компонента API: mailer/ });
+    await waitFor(() => { expect(source.calls.filter((c) => c === 'preview').length).toBeGreaterThanOrEqual(2); });
+    expect(within(frame).queryByText('Недоступен')).toBeNull();
+    holding = false;
+    release();
+    await within(frame).findByText('Деградация');
+  });
+
+  it('a change elsewhere that keeps the services still reads the preview again (the rebase invalidates it)', async () => {
+    const { source, app } = await open();
+    const frame = await screen.findByTestId('status-preview');
+    await within(frame).findByText('Недоступен');
+    source.external(PAGE.id, (r) => ({ ...r, options: { ...r.options, show_response_time: true } }));
+    await app.app.queryClient.invalidateQueries({ predicate: (q) => q.queryKey[3] === 'status-pages' && q.queryKey[4] === 'list' });
+    await waitFor(() => { expect(source.calls.filter((c) => c === 'preview').length).toBeGreaterThanOrEqual(2); });
+    expect(within(frame).getByText('Недоступен')).toBeTruthy();
   });
 
   it('drags a component by its grip to another place; arrows stay for the keyboard', async () => {
@@ -622,12 +687,14 @@ describe('T-347: P1 per the mockup, draft and published', () => {
 
   it('"Плановые работы" opens the maintenance screen, for a viewer too; with a draft the leave guard asks first', async () => {
     const { app } = await open(SAMPLE_PAGES, { role: 'viewer' });
-    click(await screen.findByRole('button', { name: 'Плановые работы' }));
+    const link = await screen.findByRole('link', { name: 'Плановые работы' });
+    expect(link.getAttribute('href')).toBe('/maintenance');
+    click(link);
     await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/maintenance'); });
     cleanup();
     const second = await open();
     type(await nameInput(), 'Черновик');
-    click(screen.getByRole('button', { name: 'Плановые работы' }));
+    click(screen.getByRole('link', { name: 'Плановые работы' }));
     await screen.findByRole('alertdialog', { name: 'Выйти без публикации?' });
     expect(second.app.app.router.state.location.pathname).toBe('/probe');
   });
@@ -646,7 +713,7 @@ describe('T-347: P1 per the mockup, draft and published', () => {
   it('English: tag, maintenance, the TXT proof and the preview note', async () => {
     await open([pending], { role: 'owner', locale: 'en' });
     expect(await screen.findByText('published')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Maintenance' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Maintenance' })).toBeTruthy();
     expect(screen.getByText('Proof (TXT)')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Check the domain' })).toBeTruthy();
     click(screen.getByRole('button', { name: 'Component' }));
@@ -699,6 +766,28 @@ describe('T-273: domain_challenge of the page answer', () => {
 
   it('is read when it is a TXT record of the page domain', () => {
     expect(parsePage({ ...base, domain_challenge: record })?.domainChallenge).toEqual({ name: record.name, content: record.content });
+    // the case and a final dot do not matter, on either side
+    expect(parsePage({ ...base, domain_challenge: { ...record, name: '_DOZOR-VERIFICATION.Status.Example.com.' } })?.domainChallenge?.content).toBe(record.content);
+    expect(challengeIsFor('_dozor-verification.status.example.com', 'Status.Example.COM.')).toBe(true);
+    expect(challengeIsFor('_dozor-verification.status.example.com', 'example.com')).toBe(false);
+  });
+
+  it('a verify answer whose record names another domain is not shown', async () => {
+    const fake = createFakeStatusPages([{ ...pending, domainChallenge: null }]);
+    const source = { ...fake, verifyDomain: async (id: string, key: string) => ({ ...(await fake.verifyDomain(id, key)), challenge: { name: '_dozor-verification.evil.example.net', content: 'dozor-verification=x' } }) };
+    await mount(<StatusView source={source} />, OWNER);
+    click(await screen.findByRole('button', { name: 'Проверить домен' }));
+    await screen.findByText(/^Запись подтверждения TXT не найдена/);
+    expect(screen.queryByText(/evil/)).toBeNull();
+    expect(screen.getByText('Запись появится после первой проверки.')).toBeTruthy();
+  });
+
+  it('a verify answer in another case is the proof of the same domain', async () => {
+    const fake = createFakeStatusPages([{ ...pending, domainChallenge: null }]);
+    const source = { ...fake, verifyDomain: async (id: string, key: string) => ({ ...(await fake.verifyDomain(id, key)), challenge: { name: '_DOZOR-VERIFICATION.STATUS.PADELAPP.CLUB', content: 'dozor-verification=up' } }) };
+    await mount(<StatusView source={source} />, OWNER);
+    click(await screen.findByRole('button', { name: 'Проверить домен' }));
+    await screen.findByText(/dozor-verification=up/);
   });
 
   it('is null when missing, null, malformed, too long, of another type or of another domain; the page itself still reads', () => {
@@ -712,6 +801,9 @@ describe('T-273: domain_challenge of the page answer', () => {
     expect(read({ ...record, name: '_dozor-verification.evil.example.net' })?.domainChallenge).toBeNull();
     // a name that only ends with the same letters is another domain
     expect(read({ ...record, name: '_dozor-verification.xstatus.example.com' })?.domainChallenge).toBeNull();
+    // only the API's own name: another prefix under the same domain, or a deeper name, is not the proof
+    expect(read({ ...record, name: '_acme-challenge.status.example.com' })?.domainChallenge).toBeNull();
+    expect(read({ ...record, name: 'x._dozor-verification.status.example.com' })?.domainChallenge).toBeNull();
     expect(parsePage({ ...base, custom_domain: null, domain_challenge: record })?.domainChallenge).toBeNull();
     expect(read({ ...record, name: 'x' })?.name).toBe('N');
   });

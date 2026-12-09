@@ -103,7 +103,7 @@ export function CreateDialog({ source, onClose, onDone, onStale }: {
         if (maybe) onStale();
         if (!mounted.current) return;
         setBusy(false);
-        setFailed(takenField(error) === 'slug' ? 'failSlug' :isApiError(error) && error.code === 'forbidden' ? 'failForbidden' : maybe ? 'failMaybe' : 'fail');
+        setFailed(takenField(error) === 'slug' ? 'failSlug' : isApiError(error) && error.code === 'forbidden' ? 'failForbidden' : maybe ? 'failMaybe' : 'fail');
       },
     );
   };

@@ -9,7 +9,7 @@ import { isApiError, useActionKey } from '../../app/public';
 import type { DomainState } from './domain';
 import { normalizeDomain, type DraftErrorKey } from './draft';
 import { messages } from './messages';
-import { CNAME_TARGET, type DnsChallengeRow, type PageRow, type StatusPagesSource } from './source';
+import { challengeIsFor, CNAME_TARGET, type DnsChallengeRow, type PageRow, type StatusPagesSource } from './source';
 
 type Failure = 'verifyFail' | 'verifyMaybe' | 'verifyTaken' | 'verifyForbidden' | null;
 
@@ -49,11 +49,11 @@ export function DomainStatus({ source, page, value, state, canVerify, onVerified
   const action = useActionKey();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure>(null);
-  // the record of the last check, kept with the domain it was for: after the domain changes it is never shown for the new one
-  const [checked, setChecked] = useState<{ readonly domain: string; readonly record: DnsChallengeRow } | null>(null);
+  // the record of the last check; shown only while it names the page's current domain (after the domain changes it is never shown)
+  const [checked, setChecked] = useState<DnsChallengeRow | null>(null);
   const [note, setNote] = useState('');
   const edited = normalizeDomain(value) !== (page.customDomain ?? '');
-  const challenge = page.domainChallenge ?? (checked !== null && checked.domain === page.customDomain ? checked.record : null);
+  const challenge = page.domainChallenge ?? (checked !== null && page.customDomain !== null && challengeIsFor(checked.name, page.customDomain) ? checked : null);
 
   const verify = (): void => {
     if (busy || page.customDomain === null) return;
@@ -65,7 +65,8 @@ export function DomainStatus({ source, page, value, state, canVerify, onVerified
       (out) => {
         action.settle();
         setBusy(false);
-        setChecked(out.challenge === null ? null : { domain, record: out.challenge });
+        // the same name check as the page answer: a record of another domain is dropped
+        setChecked(out.challenge !== null && challengeIsFor(out.challenge.name, domain) ? out.challenge : null);
         onFailedChange(!out.verified);
         onVerified(out.verified);
         setNote(out.verified ? t('verifyOkNote') : t('verifyNoProofNote'));

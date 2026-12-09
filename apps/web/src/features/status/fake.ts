@@ -15,6 +15,8 @@ export interface FakeOptions {
   delayMs?: number;
   /** An error for the call of the named action ("list", "create", "update", "verify", "services", "preview"); null = work. */
   fail?: (action: string) => Error | null;
+  /** Holds the named action until the returned promise settles (a slow answer under the test's control); undefined: no hold. */
+  hold?: (action: string) => Promise<void> | undefined;
   /** An error AFTER the action was applied: the answer is lost, the change is saved. */
   failAfter?: (action: string) => Error | null;
   preview?: PreviewFeed;
@@ -32,6 +34,8 @@ export function createFakeStatusPages(initial: readonly PageRow[], options: Fake
   const enter = async (action: string): Promise<void> => {
     calls.push(action);
     if (options.delayMs !== undefined) await new Promise((r) => setTimeout(r, options.delayMs));
+    const held = options.hold?.(action);
+    if (held !== undefined) await held;
     const failure = options.fail?.(action) ?? null;
     if (failure !== null) throw failure;
   };

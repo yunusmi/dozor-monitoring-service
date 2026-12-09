@@ -194,9 +194,18 @@ function readChallenge(raw: unknown): DnsChallengeRow | null {
   const domain = raw['custom_domain'];
   const parsed = DnsChallenge.safeParse(raw['domain_challenge']);
   if (!parsed.success || typeof domain !== 'string') return null;
-  // the record is published under the domain itself; a name of another domain (a stale or mixed-up answer) is never shown
-  const name = parsed.data.name.toLowerCase().replace(/\.$/, '');
-  return name.endsWith(`.${domain}`) ? { name: parsed.data.name, content: parsed.data.content } : null;
+  return challengeIsFor(parsed.data.name, domain) ? { name: parsed.data.name, content: parsed.data.content } : null;
+}
+
+/** The name of the TXT proof the API writes for a domain (apps/api domains module: TXT_PREFIX `_dozor-verification`). */
+export const TXT_PREFIX = '_dozor-verification';
+const canonical = (name: string): string => name.trim().toLowerCase().replace(/\.$/, '');
+/**
+ * Is this TXT record the proof of exactly this domain? Only `_dozor-verification.<domain>`, compared without case and a final dot on both
+ * sides; a record of another domain (a stale or mixed-up answer) is never shown.
+ */
+export function challengeIsFor(name: string, domain: string): boolean {
+  return canonical(name) === `${TXT_PREFIX}.${canonical(domain)}`;
 }
 
 function parseOnePage(raw: unknown): PageRow {

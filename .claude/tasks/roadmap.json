@@ -9573,13 +9573,15 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/public/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "all additive",
         "reviewed endpoint-table rows",
         "contracts and api tests green"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus); orchestrator after merging main: status+public integration 26/26 on fresh dozor_t269x,y; contracts 325, api unit 1099, openapi 55; agent: status and web typecheck clean; check-diff OK 19 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

@@ -11382,7 +11382,7 @@
         "apps/worker/src/jobs/slo-burn/**",
         "apps/worker/src/notifier/digest/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "digest settings from the T-310 table (GET/PUT /digest served by T-339): local time and zone, sections per BUSINESS_LOGIC 6 (services, infrastructure, resources, SSL, alerts in 24 h)",
         "shift reminder 24 h before a shift, from core on-call logic, once per shift",

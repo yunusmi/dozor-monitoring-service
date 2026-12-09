@@ -10421,15 +10421,17 @@
         "apps/api/src/modules/deploys/deploys.integration.ts",
         "apps/api/src/modules/deploys/testing.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "archived environments grant nothing in maintenance and deploys",
         "one RESTORE_MS in core",
         "tests",
         "from the T-177 review: archive and restore write and compare archived_at on the database clock (now() in SQL), not ctx.now, so API/DB skew cannot strip scopes early"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "after main merge: check-diff 13 files in owns, core test, api typecheck/lint, api unit 70 files/1060, worker typecheck, janitor 11/11, api integration deploys+services 31/31 on dozor_t296,t296b incl. clock-skew tests; gate GREEN (implementer)"
+      ],
+      "review": "round 1 APPROVED (opus reviewer, 6f9e13ba)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -11778,7 +11780,7 @@
         "apps/worker/src/notifier/core/consumer.ts",
         "apps/worker/src/notifier/core/consumer.test.ts"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "requested swap tells the recipient, accepted tells both, declined/cancelled/expired per core addressee rule",
         "person channels and personal rules as incident deliveries",
@@ -11794,7 +11796,7 @@
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 core/payload <-> digest/payload import cycle unsafe when digest/payload loads first (NoticeAboutSchema union of undefined); minors counted retry without sender, quiet-hours drop, delayed steps not rechecked, burn audience not exhaustive",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-09T16:54:20.773Z"
     },
@@ -11959,7 +11961,7 @@
         "apps/api/src/modules/alerting/channels*.ts",
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "GET counters per channel over 24 h from the outbox and deliveries (bounded query, tenant scope)",
         "DELETE /channels/{id} admin only, audited, refuses or detaches a channel still used by routing or policies per DATA_MODEL",
@@ -11968,8 +11970,10 @@
         "web G3 shows counters, the delete button and the header test button",
         "unit and integration tests"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 delivery totals count status_email subscriber mails (no kind filter); minors test-all 4x concurrency comment, CTE materializes whole payloads, policy-create vs channel-delete race (worker cancels channel_gone), interim params to DECISIONS",
+      "evidence": [
+        "after main merge: contracts test, api typecheck/lint, api unit 70 files/1049, api integration channels+alerting 28/28 on dozor_t345a,b, web lint/typecheck/test 80 files/2082, check-diff 15 files in owns; gate GREEN (implementer)"
+      ],
+      "review": "round 2 APPROVED (opus reviewer, 496c8bb0); round 1 I1 status_email counted fixed",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -12121,7 +12125,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/environments/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "SSL check rows (or results) carry cert {issuer, valid_to, days_left, san, tls} from the newest stored result, scoped",
         "GET /environments carries summary counts in one bounded query",
@@ -12133,8 +12137,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-09T18:32:07.724Z"
     },
     {
       "id": "T-351",
@@ -12149,7 +12153,7 @@
       "owns": [
         "apps/web/src/features/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "reorder layer members per the mockup with the API's errors",
         "vacations listed per the mockup",
@@ -12159,7 +12163,7 @@
         "web lint, typecheck, test green"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 client Q-40 precheck blocks a valid save when the 120-day vacations read failed or is loading, no recovery; minors body.members prefix, overrides beyond window, a11y, viewer test",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

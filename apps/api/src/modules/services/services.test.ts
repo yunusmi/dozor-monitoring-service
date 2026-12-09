@@ -13,8 +13,9 @@ import { apiModule } from './module.ts';
 import type { StoredService } from './store.ts';
 import { serviceView } from './view.ts';
 import { percentileOf, stateOf } from './overview.ts';
-import { conditionalUpdate, RESTORE_MS } from './archive.ts';
-import { isRestorable } from './environments.controller.ts';
+import { RESTORE_MS as CORE_RESTORE_MS } from '@dozor/core/environments';
+import { conditionalUpdate, markArchived, RESTORE_MS, restorableIds, restoreArchived } from './archive.ts';
+import type { Tenant } from './store.ts';
 
 const PROD = '0190a5b0-0000-7000-8000-00000000000a';
 const DEV = '0190a5b0-0000-7000-8000-00000000000b';
@@ -152,11 +153,9 @@ describe('overview figures', () => {
     expect(percentileOf(new Array<number>(102).fill(0), 0.95, 40)).toBeNull();
   });
 
-  it('an archived environment is restorable exactly until archived_at + 30 days', () => {
-    const at = new Date('2026-01-01T00:00:00.000Z');
-    expect(isRestorable(at, new Date(at.getTime() + RESTORE_MS - 1))).toBe(true);
-    expect(isRestorable(at, new Date(at.getTime() + RESTORE_MS))).toBe(true);
-    expect(isRestorable(at, new Date(at.getTime() + RESTORE_MS + 1))).toBe(false);
+  it('the restore window is the one value of core (T-296)', () => {
+    expect(RESTORE_MS).toBe(CORE_RESTORE_MS);
+    expect(RESTORE_MS).toBe(30 * 24 * 3600 * 1000);
   });
 
   it('ok needs a result in the last 24 hours; 30 days alone say no_data', () => {
@@ -172,5 +171,54 @@ describe('the incident write of an archive', () => {
     const update = conditionalUpdate('i1', { status: 'resolved', resolvedAt: at, escalateAt: null, closedRoundAt: null }, { status: 'triggered' });
     expect(update.sql).toBe('UPDATE public.incidents SET status = $1, resolved_at = $2, escalate_at = $3, closed_round_at = $4 WHERE id = $5 AND status IS NOT DISTINCT FROM $6 RETURNING id');
     expect(update.values).toEqual(['resolved', new Date(at), null, null, 'i1', 'triggered']);
+  });
+});
+
+describe('archive and restore on the database clock (T-296)', () => {
+  const ORG = '0190a5b0-0000-7000-8000-0000000000aa';
+  const ENV = '0190a5b0-0000-7000-8000-0000000000e3';
+  const AT = new Date('2026-12-01T10:00:00.000Z');
+  /** A scope that records the statements and answers `rows` to each. */
+  function scope(rows: Record<string, unknown>[]): { tenant: Tenant; sent: { sql: string; values: unknown[] }[] } {
+    const sent: { sql: string; values: unknown[] }[] = [];
+    const query = (sql: string, values: unknown[] = []): Promise<Record<string, unknown>[]> => {
+      sent.push({ sql, values });
+      return Promise.resolve(rows);
+    };
+    return { tenant: { orgId: ORG, query } as unknown as Tenant, sent };
+  }
+  const WINDOW = 'archived_at IS NOT NULL AND archived_at >= now() - make_interval(secs => 2592000)';
+
+  it('markArchived writes now() of the database, never a time of the API, and answers the stored time', async () => {
+    const { tenant, sent } = scope([{ archived_at: AT }]);
+    expect(await markArchived(tenant, ENV)).toEqual(AT);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.sql).toContain('SET archived_at = now()');
+    expect(sent[0]?.sql).toContain('archived_at IS NULL');
+    expect(sent[0]?.values).toEqual([ORG, ENV]);
+    expect(sent[0]?.values.some((v) => v instanceof Date)).toBe(false);
+    expect(await markArchived(scope([{ archived_at: AT.toISOString() }]).tenant, ENV)).toEqual(AT);
+  });
+
+  it('markArchived fails closed: no row, two rows or a time that is not one is a defect, not a success', async () => {
+    await expect(markArchived(scope([]).tenant, ENV)).rejects.toThrow(/not archived/);
+    await expect(markArchived(scope([{ archived_at: AT }, { archived_at: AT }]).tenant, ENV)).rejects.toThrow(/not archived/);
+    for (const bad of [null, undefined, 'soon', 42]) {
+      await expect(markArchived(scope([{ archived_at: bad }]).tenant, ENV)).rejects.toThrow(/not archived/);
+    }
+  });
+
+  it('restorableIds and restoreArchived judge the window inclusively in SQL against now()', async () => {
+    const listed = scope([{ id: ENV.toUpperCase() }]);
+    expect([...(await restorableIds(listed.tenant))]).toEqual([ENV]);
+    expect(listed.sent[0]?.sql).toContain(WINDOW);
+    expect(listed.sent[0]?.values).toEqual([ORG]);
+    const restored = scope([{ id: ENV }]);
+    expect(await restoreArchived(restored.tenant, ENV)).toBe(true);
+    expect(restored.sent[0]?.sql).toContain('SET archived_at = NULL');
+    expect(restored.sent[0]?.sql).toContain(WINDOW);
+    expect(restored.sent[0]?.values).toEqual([ORG, ENV]);
+    // Out of the window (or not archived): no row changed, the caller refuses.
+    expect(await restoreArchived(scope([]).tenant, ENV)).toBe(false);
   });
 });

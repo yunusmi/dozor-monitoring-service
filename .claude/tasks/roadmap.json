@@ -10091,7 +10091,9 @@
         "infra/dev/dev.compose.yml",
         "infra/dev/db.sh",
         "infra/dev/rabbitmq/**",
-        "apps/api/src/modules/agents/session.ts"
+        "apps/api/src/modules/agents/session.ts",
+        "apps/api/src/modules/agents/incidents.ts",
+        "apps/api/src/modules/agents/session.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -10831,7 +10833,7 @@
         "packages/database/src/models/ops/**",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "migrations 0003-60.. reversible, up/down/up on a slot (database-migration skill); full migrations.integration green (orchestrator runs the long test)",
         "RLS (FORCE) and tenant policy on every new table, grants as narrow as the readers need (dozor_app; dozor_system only where a sweep lists companies)",

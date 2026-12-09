@@ -11636,7 +11636,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "G1 list per the mockup (columns, filters, status, empty state) from the real API with a fake source too",
         "a saved check opens in the K1 form prefilled and saves with the update endpoint, conflict and validation errors shown",
@@ -11644,7 +11644,9 @@
         "tests for list, edit, errors",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
+      "evidence": [
+        "web lint+typecheck clean; web vitest 69 files 1805 tests passed after round 1 fixes; review round 2 approved with minors in docs/MINORS.md"
+      ],
       "review": "round 1 (opus): CHANGES_REQUESTED - B1 edit saves a saved env list as null (widens to every environment); I2 env_scope_denied not shown as forbidden; I3 422 field names carry body. prefix; I4 unknown saved agent dropped on env toggle; I5 hidden fields (postgres ca without ssl) lost; I1 Q-51 limited members need a contract flag (owner question)",
       "blockers": [],
       "retries": 1,

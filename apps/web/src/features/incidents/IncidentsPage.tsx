@@ -15,6 +15,7 @@ import { useNow } from './clock';
 import { CreateDialog } from './Dialogs';
 import { useIncidentWords } from './labels';
 import { messages } from './messages';
+import { usePeople } from './people';
 import { incidentLabel } from './present';
 import { canWriteIncidents, isOpen } from './rules';
 import { OPEN_LIMIT, type IncidentsSource, type ListView } from './source';
@@ -38,6 +39,7 @@ export function IncidentsView({ source }: { source: IncidentsSource }) {
   const { company, environment, snapshot } = useSession();
   const userId = snapshot.user.id;
   const words = useIncidentWords(userId);
+  const people = usePeople(source, userId);
   const refresh = useRefreshIncidents();
   const [view, setView] = useState<ListView>('open');
   const [severity, setSeverity] = useState<SeverityFilter>('any');
@@ -108,7 +110,7 @@ export function IncidentsView({ source }: { source: IncidentsSource }) {
                     </span>
                   </Td>
                   <Td><Tag variant={status.kind}>{status.text}</Tag></Td>
-                  <Td className="inc-col-owner">{words.owner(i.acked_by)}</Td>
+                  <Td className="inc-col-owner">{people.owner(i.acked_by)}</Td>
                   <Td className="inc-col-start">{words.started(i.started_at)}</Td>
                   <Td className="inc-col-dur">{lasted ?? ''}</Td>
                 </tr>

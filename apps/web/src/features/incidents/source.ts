@@ -3,11 +3,17 @@ import {
   parseDetail,
   parseEvent,
   parseIncident,
+  parseMembers,
   parsePage,
+  parseResultPoints,
+  parseServiceGraph,
   type CreateBody,
   type IncidentDetailRecord,
   type IncidentEventRecord,
   type IncidentRecord,
+  type MemberRecord,
+  type ResultPoint,
+  type ServiceGraphData,
   type StatusPageState,
 } from './contract';
 
@@ -22,9 +28,12 @@ import {
  *      `assignee` is a member id (the contract has `assignee`); `from` is an ISO time (the contract has `from`).
  *      Q-101 (open owner question): what "assignee" means. The API's interim matches it, lower-cased, against `acked_by` (who acknowledged);
  *      the web sends the lower-cased id the same way and the fake filters the same way. Change both with the answer to Q-101.
- *   3. NAMES. `acked_by` and `actor_id` are ids; the contract has no member names in an incident. The screen says "you" for the signed-in
- *      user and "a member" for anybody else, and the chain of levels (who was notified) comes only from event `data` (item 5). A
- *      members source (team feature) can supply names later.
+ *   3. NAMES. `acked_by` and `actor_id` are ids; the contract has no member names in an incident. They are looked up in the members
+ *      list (item 15): "you" for the signed-in user, the name (or the e-mail when the member has no name) for a member. An id the
+ *      loaded list does not hold is NOT called a former member: an `actor_id` of an act by an API token is the token id (api
+ *      incidents/access.ts), and the list stops at 1000 members, so the timeline says "a member or an API token" and the owner column
+ *      "a member". While the list is loading, failed or is not for this member (403, a limited member) the words are "a member" too.
+ *      The chain of levels (who was notified) comes only from event `data` (item 5).
  *   4. `ai_summary` is the AI task's document (Q-13, Q-22). ASSUMED object, every field optional, unknown fields ignored:
  *        { happening: string, cause: string, actions: string[], sources: string[], updated_at: ISO time }
  *      Anything else is read as "no summary" (never a crash, never raw JSON on screen). null means "none yet or the company turned AI off":
@@ -52,6 +61,28 @@ import {
  *      (the `unchanged` mark goes to the audit entry only), so the client cannot tell it from a press that worked and shows no notice: the
  *      incident it gets back is shown at once, the same way. `has_postmortem` shows the postmortem link (any status, every role); there is
  *      no GET of the postmortem per view any more.
+ *  13. DEPENDENCY CHAIN (A2, "Цепочка зависимостей"). `GET /services/graph?env={incident.env_id}` -> {nodes, edges}; an edge `from -> to`
+ *      reads "`from` depends on `to`". BUSINESS_LOGIC 4.3: an alert of a service with a failed dependency is ADDED to the incident of the
+ *      root cause, so an incident that took in such alerts (events `grouped`, data `{checkId, serviceId}` as core writes them; snake_case
+ *      read too) is the root-cause incident and its `root_service_id` is the root cause. The chain is drawn from the grouped services to
+ *      the root through the edges that count (manual, or traffic once confirmed: Q-39; core `transitiveDependents`/`dependentPath`); a grouped service with no such path
+ *      any more is listed apart, never joined by an invented arrow. Without grouped services the root is shown alone, NOT called
+ *      "root cause". The grouped services are read from the events LOADED so far (the incident page and the pages "show more" added):
+ *      a grouped event on a page not loaded yet is not in the chain, and the root is called "root cause" only once one is loaded.
+ *      GAP: the incident has no `grouped_into` (core has it): on the own incident of a dependent service the chain cannot point to the
+ *      root it was absorbed into. Asked of the backend: `grouped_into: Uuid | null` on Incident.
+ *      GAP: the "503"/"degraded" words of the mockup would be the graph node `state`; the contract has an optional `state`, but the API
+ *      serves only {id, name, type} (api services/graph.controller.ts), so in production no state is shown. The card shows one when sent.
+ *      GAP: the contract does not describe the data of a `grouped` event; `{checkId, serviceId}` is what core writes today.
+ *      ACCESS: the graph is company-wide `view`; a member limited to some environments gets 403 env_scope_denied, so it is not asked
+ *      for them, and any 403 is a final placeholder (no retry, no polling).
+ *  14. LAST ERROR. `GET /checks/{root_check_id}/results?env={env_id}&limit=100&from=..[&to={resolved_at}]`: raw points, newest first.
+ *      The window starts at the incident's start, at most 30 days back (the longest raw window of the server), and ends at the resolution
+ *      (fixed: read once) or now (re-read while open). The newest point with `outcome: fail` is the last error: its text (or
+ *      `HTTP {status}`), time, location, status code and latency. `no_data` is not a failure. None in the window: a placeholder.
+ *      GAP: "3/3 attempts" and the timeout of the mockup have no field (no round or attempt count per point, no timeout in a result).
+ *  15. MEMBERS. `GET /orgs/{org}/members` for names (item 3). Company-wide `view`: not asked for a limited member (403
+ *      env_scope_denied), a 403 is kept as final. Read once per company and kept 5 minutes; at most 1000 members are served.
  */
 export const INCIDENTS_PATH = '/incidents';
 /** How often an open list and an open incident are re-read when no event arrives. */
@@ -86,8 +117,26 @@ export interface DetailRequest {
   readonly signal: AbortSignal;
 }
 
+/** The results asked for the last error (item 14). */
+export interface ResultsRequest {
+  readonly checkId: string;
+  readonly envId: string;
+  /** ISO time the window starts at (the incident's start, at most 30 days before the end); null: the server's default window. */
+  readonly from: string | null;
+  /** ISO time the window ends at (the resolution of a resolved incident); null: now. */
+  readonly to: string | null;
+  readonly signal: AbortSignal;
+}
+export const RESULTS_LIMIT = 100;
+
 export interface IncidentsSource {
   list(request: ListRequest): Promise<IncidentPage>;
+  /** The dependency graph of an environment (item 13). */
+  graph(envId: string, signal: AbortSignal): Promise<ServiceGraphData>;
+  /** Raw results of a check, newest first (item 14). */
+  results(request: ResultsRequest): Promise<readonly ResultPoint[]>;
+  /** The members of the company (items 3 and 15). */
+  members(orgId: string, signal: AbortSignal): Promise<readonly MemberRecord[]>;
   get(request: DetailRequest): Promise<IncidentDetailRecord>;
   ack(id: string, idempotencyKey: string): Promise<IncidentRecord>;
   /** `expectLevel` is the `escalation_level` the screen showed (item 12): another level by now answers 200 with the current incident and pages nothing. */
@@ -148,6 +197,14 @@ export function createHttpIncidentsSource(api: ReturnType<typeof useApi>): Incid
       return { items: page.items, nextCursor: page.next_cursor, partial: false };
     },
     get: (r) => api.request({ path: path(r.id), query: { events_limit: 200, ...(r.eventsCursor === null ? {} : { events_cursor: r.eventsCursor }) }, signal: r.signal, parse: detail }),
+    graph: (envId, signal) => api.request({ path: '/services/graph', query: { env: envId }, signal, parse: parseServiceGraph }),
+    results: (r) => api.request({
+      path: `/checks/${encodeURIComponent(r.checkId)}/results`,
+      query: { env: r.envId, limit: RESULTS_LIMIT, ...(r.from === null ? {} : { from: r.from }), ...(r.to === null ? {} : { to: r.to }) },
+      signal: r.signal,
+      parse: parseResultPoints,
+    }),
+    members: (orgId, signal) => api.request({ path: `/orgs/${encodeURIComponent(orgId)}/members`, signal, parse: parseMembers }),
     ack: (id, key) => post(id, '/ack', key, one, { source: 'web' }),
     escalate: (id, key, expectLevel) => post(id, '/escalate', key, one, expectLevel === undefined ? undefined : { expect_level: expectLevel }),
     resolve: (id, key) => post(id, '/resolve', key, one),

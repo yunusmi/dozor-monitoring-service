@@ -10811,7 +10811,11 @@
         "apps/worker/src/incidents/notifications.ts",
         "apps/worker/src/incidents/notifications.decision.test.ts",
         "apps/worker/src/schedule/scheduler.ts",
-        "apps/worker/src/schedule/scheduler.stop.test.ts"
+        "apps/worker/src/schedule/scheduler.stop.test.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/worker.push.test.ts",
+        "apps/worker/src/notifier/push/off.ts",
+        "apps/worker/src/notifier/push/off.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

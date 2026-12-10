@@ -10487,7 +10487,12 @@
         "apps/api/src/modules/public/**",
         "apps/status/src/lib/page-name.ts",
         "apps/status/src/components/PageHeader.astro",
-        "apps/status/src/lib/api.ts"
+        "apps/status/src/lib/api.ts",
+        "apps/status/src/pages/[slug]/**",
+        "apps/status/src/lib/page-name.test.ts",
+        "apps/status/src/lib/api.test.ts",
+        "apps/status/src/app.test.ts",
+        "apps/status/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12494,19 +12499,47 @@
       "owns": [
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "after a revoke or delete the page is no longer confirmed and the public domain look-up of the same process answers 404",
         "the new owner's page confirm is not refused by the old claim",
         "integration test",
         "lock order as T-277"
       ],
-      "evidence": [],
+      "evidence": [
+        "reviewer CHANGES_REQUESTED r1 (deadlock vs status editor, skipped in-flight confirmations), APPROVED r2; api unit 84 files/1228, domains/status/public/services integration 12 files/117 on dozor_t356a/b; check-diff OK 6 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T02:18:18.485Z"
+    },
+    {
+      "id": "T-357",
+      "phase": 1,
+      "priority": "P2",
+      "title": "The status module's own revoke releases the other pages under a revoked DNS row at once (found during the T-356 review, data correctness): status.controller.ts #settleLook, when a verify-domain look finds a DNS row gone, releases every page of the company that row covered and no other confirmed domain covers, with the T-356 lock order and audit shape, and evicts their names after commit",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-356"
+      ],
+      "owns": [
+        "apps/api/src/modules/status/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "pages under a DNS row revoked from the status editor are released in the same transaction and answer 404 in the same process",
+        "lock order as T-356",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T03:47:25.089Z"
     }
   ]
 }

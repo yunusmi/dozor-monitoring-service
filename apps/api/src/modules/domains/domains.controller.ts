@@ -5,17 +5,18 @@
 import { Controller, Inject } from '@nestjs/common';
 import { ApiError, callerOf, Ctx, detached, FoundationError, PROBE_SLOTS, type ProbeCaps, type ProbeEnd, type ProbeSlots, type RequestContext, Route, type SettleStep } from '../../app/index.ts';
 import { COUNT_SCAN_LIMIT } from '../checks/unverified.ts';
+import { evictDomains } from '../public/domains.ts';
 import { enforceReach } from '../services/reach.ts';
 import { companyEnvIds } from '../services/store.ts';
 import { newChallenge, TXT_PREFIX } from './challenge.ts';
+import { type Claim, confirmedOf, lockCoveredClaims, releaseClaims, uncoveredClaims } from './claims.ts';
 import { domainsCreate, domainsDelete, domainsList, domainsVerify, MAX_DOMAINS } from './descriptors.ts';
 import { PROBE_GATE, type ProbeGate } from './gate.ts';
 import { DOMAIN_RULES, MAX_DOMAIN_LENGTH, parseDomain } from './name.ts';
 import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from './policy.ts';
-import { loadDomain, loadDomains, serialiseCompany, shareCompany, type StoredDomain, type Tenant } from './store.ts';
+import { loadDomain, loadDomains, lockDomains, serialiseCompany, shareCompany, type StoredDomain, type Tenant } from './store.ts';
 import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from './verifier.ts';
 import { domainAudit, domainView } from './view.ts';
-import { loadVerifiedDomains } from './limits.ts';
 
 const notFound = (): ApiError => new ApiError('not_found', 'no such domain');
 
@@ -47,7 +48,23 @@ export async function settleLook(id: string, stamp: Date, end: ProbeEnd<VerifyOu
   const outcome: VerifyOutcome = end.kind === 'done' ? end.value : 'unreachable';
   const { tenant } = step;
   await shareCompany(tenant);
-  const row = await loadDomain(tenant, id, 'check');
+  // An outcome that would end a confirmation takes the lock order of T-277 (claims.ts): the pages the row covers, then every domain
+  // row of the company. Any other outcome changes no page and locks the row alone.
+  const mayRevoke = afterLook({ verifiedAt: stamp }, outcome, stamp, VERIFY_POLICY).verifiedAt === null;
+  let row: StoredDomain | null;
+  let claims: Claim[] = [];
+  let others: StoredDomain[] = [];
+  if (mayRevoke) {
+    // The name and the method of a row never change: the pages it covers are known before its lock.
+    const named = await loadDomain(tenant, id, 'none');
+    if (named === null) throw notFound();
+    claims = await lockCoveredClaims(tenant, named, DOMAIN_RULES);
+    const rows = await lockDomains(tenant);
+    row = rows.find((entry) => entry.id === id) ?? null;
+    others = rows.filter((entry) => entry.id !== id);
+  } else {
+    row = await loadDomain(tenant, id, 'check');
+  }
   if (row === null) throw notFound();
   if (row.lastCheckedAt === null || row.lastCheckedAt.getTime() !== stamp.getTime()) throw new ApiError('conflict', 'the domain was looked at again meanwhile, see its latest look');
   const next = afterLook(row, outcome, stamp, VERIFY_POLICY);
@@ -56,6 +73,11 @@ export async function settleLook(id: string, stamp: Date, end: ProbeEnd<VerifyOu
   if (count !== 1) throw new FoundationError('a locked domain row with the stamp of this look was not updated');
   const after = await reload(tenant, id);
   await step.audit.record({ action: OUTCOME_ACTION, objectType: 'domain', objectId: id, before: domainAudit(row), after: { ...domainAudit(after), outcome } });
+  if (row.verifiedAt !== null && after.verifiedAt === null) {
+    if (!mayRevoke) throw new FoundationError('a look revoked a domain without the locks of its pages');
+    const released = await releaseClaims(tenant, step.audit, uncoveredClaims(claims, row, confirmedOf(others), DOMAIN_RULES), { domainId: id, reason: 'proof_gone' });
+    if (released.length > 0) step.afterCommit(() => evictDomains(released));
+  }
   return { outcome, domain: domainView(after) };
 }
 
@@ -136,22 +158,38 @@ export class DomainsController {
   /**
    * Forgets a domain. A confirmed one covered hosts that its checks may reach: after the row is gone the cloud checks that now reach a
    * host no confirmed domain covers are judged by the limits of unconfirmed domains as a saved check is (services/reach.ts, Q-06); a
-   * refusal (`domain_not_verified`, `limit_reached`, the errors of the checks module) keeps the domain. The company row is taken
-   * NO KEY UPDATE first, as a save of a check takes it, so that no save can pass the count meanwhile; then the domain row.
+   * refusal (`domain_not_verified`, `limit_reached`, the errors of the checks module) keeps the domain. Locks (T-277, claims.ts): the
+   * company KEY SHARE, the pages the row covers, then the company NO KEY UPDATE (as a save of a check takes it, so that no save can
+   * pass the count meanwhile), every domain row of the company, and the deleted row FOR UPDATE. The company is serialised only after
+   * the pages: the status editor holds a page and then takes the company NO KEY UPDATE (status/domain.ts ensureDomainRow), so the
+   * other way round the two would deadlock.
    */
   @Route(domainsDelete)
   async remove(@Ctx() ctx: RequestContext<typeof domainsDelete>): Promise<undefined> {
     const tenant = tenantOf(ctx);
+    const { id } = ctx.params;
+    await shareCompany(tenant);
+    // The pages the row covers, also for a row not confirmed yet (a look may confirm it before its lock is granted).
+    const named = await loadDomain(tenant, id, 'none');
+    if (named === null) throw notFound();
+    const claims = await lockCoveredClaims(tenant, named, DOMAIN_RULES);
     await serialiseCompany(tenant);
-    const stored = await loadDomain(tenant, ctx.params.id, 'delete');
+    const others = (await lockDomains(tenant)).filter((entry) => entry.id !== id);
+    const stored = await loadDomain(tenant, id, 'delete');
     if (stored === null) throw notFound();
     const { models, transaction } = tenant;
-    const verifiedBefore = stored.verifiedAt === null ? null : await loadVerifiedDomains(tenant);
+    const remaining = confirmedOf(others);
+    const verifiedBefore = stored.verifiedAt === null ? null : [...remaining, { domain: stored.domain, method: stored.method }];
     await models.DomainVerification.destroy({ where: { id: stored.id }, transaction });
     if (verifiedBefore !== null) {
       await enforceReach(tenant, { candidates: 'company', hostsBefore: null, verifiedBefore, companyEnvIds: await companyEnvIds(tenant), scan: this.scanLimit });
     }
     await ctx.audit.record({ objectType: 'domain', objectId: stored.id, before: domainAudit(stored) });
+    if (stored.verifiedAt !== null) {
+      // After the judgement of the checks: a refusal there keeps the domain and every claim it covered (the whole request rolls back).
+      const released = await releaseClaims(tenant, ctx.audit, uncoveredClaims(claims, stored, remaining, DOMAIN_RULES), { domainId: stored.id, reason: 'domain_deleted' });
+      if (released.length > 0) ctx.afterCommit(() => evictDomains(released));
+    }
     return undefined;
   }
 }

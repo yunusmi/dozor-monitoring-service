@@ -7470,7 +7470,7 @@
       "owns": [
         "apps/api/src/modules/checks/probe.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a test run never uses the API host resolver (no internal names, no split horizon, no timing oracle)",
         "Dozor's own public and load-balancer addresses are refused",
@@ -7480,8 +7480,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T00:43:55.949Z"
     },
     {
       "id": "T-204",
@@ -8882,7 +8882,7 @@
       "owns": [
         "apps/api/src/app/modules.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "runs under 15 s alone or has a justified timeout",
         "no flake in a full api run under load"
@@ -8891,8 +8891,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T00:43:56.822Z"
     },
     {
       "id": "T-248",
@@ -9511,7 +9511,7 @@
         "apps/worker/src/results/writer.ts",
         "apps/worker/src/results/writer.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a unit test or module assert fails on a comma expression in INCIDENT_COLUMNS",
         "writer unit test pins engine_gave_up on this path"
@@ -9520,8 +9520,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T00:43:56.296Z"
     },
     {
       "id": "T-268",
@@ -9876,7 +9876,7 @@
         "apps/worker/src/notifier/core/notifier.integration.ts",
         "apps/worker/src/agents/sweep.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the full worker integration suite passes in one slot in any file order",
         "each file cleans up or scopes to its own company",
@@ -9887,8 +9887,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T00:43:56.643Z"
     },
     {
       "id": "T-279",
@@ -10067,7 +10067,7 @@
         "apps/api/src/modules/slo/test-support.ts",
         "apps/api/src/modules/slo/analytics.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a write on a truncated window answers 409 with a test",
         "partial overlap 409 test",
@@ -10078,8 +10078,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T00:43:56.120Z"
     },
     {
       "id": "T-285",
@@ -10520,7 +10520,7 @@
         "apps/web/src/features/incidents/fake.ts",
         "apps/web/src/features/incidents/incident.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "in demo mode saving a postmortem shows the postmortem link on the incident page",
         "test",
@@ -10530,8 +10530,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T00:43:56.995Z"
     },
     {
       "id": "T-298",
@@ -10813,7 +10813,7 @@
         "apps/worker/src/schedule/scheduler.ts",
         "apps/worker/src/schedule/scheduler.stop.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "step0 test fails if step0 is removed from the fromPayload check",
         "a dropped value is reported",
@@ -10826,8 +10826,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T00:43:56.472Z"
     },
     {
       "id": "T-307",

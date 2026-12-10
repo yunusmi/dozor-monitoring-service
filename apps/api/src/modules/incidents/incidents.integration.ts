@@ -344,7 +344,10 @@ describe('changing', () => {
     expect(esc.status, JSON.stringify(esc.body)).toBe(200);
     expect(esc.body).toMatchObject({ escalated: true });
     expect(await stateOf(id)).toMatchObject({ level: 1, escalated: true });
-    expect(await outbox(id)).toEqual([{ v: 1, source: 'incident', incidentId: id, envId: devEnv, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 1 }]);
+    // T-299: stamped with the decision instant (the step's last_step_at, the database clock) and the plan base.
+    const [stepped] = await q('SELECT last_step_at FROM incidents WHERE id = $1', [id]);
+    const at = stepped?.['last_step_at'] instanceof Date ? stepped['last_step_at'].getTime() : null;
+    expect(await outbox(id)).toEqual([{ v: 1, source: 'incident', incidentId: id, envId: devEnv, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 1, at, planBase: 0 }]);
     expect(await eventTypes(id)).toEqual(['escalated', 'notified']);
   });
 
@@ -564,7 +567,8 @@ describe('POST /incidents: a manual opening is an opening of the engine (T-233)'
     expect(events.map((e) => e['type'])).toEqual(['notified', 'opened']);
     expect(events.find((e) => e['type'] === 'opened')).toMatchObject({ actor_id: owner.userId, data: { manual: true, serviceId, severity: 'critical', maintenance: false } });
     expect(events.find((e) => e['type'] === 'notified')).toMatchObject({ actor_id: null, data: { reason: 'opened' } });
-    expect(await outbox(id)).toEqual([{ v: 1, source: 'incident', incidentId: id, envId: a.envId, severity: 'critical', reason: 'opened', audience: 'step0' }]);
+    // T-299: stamped with the decision instant (started_at, the database clock) and the plan base of the new incident.
+    expect(await outbox(id)).toEqual([{ v: 1, source: 'incident', incidentId: id, envId: a.envId, severity: 'critical', reason: 'opened', audience: 'step0', at: time(row['started_at']), planBase: 0 }]);
     const audit = await auditOf(id);
     expect(audit.map((r) => r.action)).toEqual(['incidents.create']);
     expect(JSON.stringify(audit.map((r) => r.diff))).not.toContain('Checkout down');
@@ -862,6 +866,7 @@ describe('resolving a root incident: its absorbed incidents are released, not re
     expect(time(freed['last_notified_at'])).toBe(at);
     // The wait after step 0 of its own copy (5 min).
     expect(time(freed['escalate_at'])).toBe(at + 5 * MIN);
+    // A release writes no stamp (T-299 leaves release.ts out): the fan-out reads the row's created_at and the stored plan base.
     expect(await outbox(never)).toEqual([{ v: 1, source: 'incident', incidentId: never, envId: a.envId, severity: 'critical', reason: 'first_notice', audience: 'step0' }]);
     expect(await rowOf(labelled)).toMatchObject({ grouped_into: root, maintenance: true });
     expect(await rowOf(closed)).toMatchObject({ grouped_into: root, status: 'resolved' });
@@ -915,5 +920,85 @@ describe('resolving a root incident: its absorbed incidents are released, not re
     expect(answer.status, JSON.stringify(answer.body)).toBe(200);
     expect(await rowOf(root)).toMatchObject({ status: 'resolved' });
     expect(await rowOf(child)).toMatchObject({ grouped_into: null, status: 'triggered' });
+  });
+});
+
+// ---- T-299 ------------------------------------------------------------------------------------------------------------------
+
+describe('the API writers stamp the decision instant on the database clock and the plan base (T-299, DECISIONS T-212)', () => {
+  /** The database clock, read in its own statement (the decision reads it the same way inside the request's transaction). */
+  const dbClock = async (): Promise<number> => {
+    const [row] = await q("SELECT date_trunc('milliseconds', statement_timestamp()) AS now_at");
+    const at = time(row?.['now_at']);
+    if (at === null) throw new Error('no database clock');
+    return at;
+  };
+  /** The notify rows of one incident with created_at: now() of the transaction that wrote them, i.e. its start on the database clock. */
+  const written = async (id: string) =>
+    (await q("SELECT payload, created_at FROM outbox WHERE kind = 'notify' AND payload ->> 'incidentId' = $1 ORDER BY id", [id])).map((r) => ({
+      payload: r['payload'] as Record<string, unknown>,
+      createdAt: time(r['created_at']),
+    }));
+  const plan = async (id: string) => {
+    const [row] = await q('SELECT last_step_at, escalate_at, escalation_level, escalation_plan_base FROM incidents WHERE id = $1', [id]);
+    return { lastStepAt: time(row?.['last_step_at']), escalateAt: time(row?.['escalate_at']), level: Number(row?.['escalation_level']), planBase: Number(row?.['escalation_plan_base']) };
+  };
+
+  it('escalate: at is the database time of the decision transaction (its last_step_at and timer); planBase follows a restart of the plan', async () => {
+    const id = await newIncident();
+    const seen: { index: unknown; planBase: unknown; at: number }[] = [];
+    for (const [i, expected] of [[1, 0], [2, 0], [3, 3]] as const) {
+      const before = await dbClock();
+      const esc = await call(`/incidents/${id}/escalate`, { method: 'POST' });
+      expect(esc.status, JSON.stringify(esc.body)).toBe(200);
+      const after = await dbClock();
+      const rows = await written(id);
+      expect(rows).toHaveLength(i);
+      const last = rows[i - 1];
+      const at = last?.payload['at'];
+      if (typeof at !== 'number') throw new Error(`no at in ${JSON.stringify(last?.payload)}`);
+      // Within the window of the request on the database clock, not before its transaction began (created_at), and the very instant
+      // the decision wrote into the row (last_step_at): one clock for the row, its timer and its message.
+      expect(before).toBeLessThanOrEqual(last?.createdAt ?? Number.POSITIVE_INFINITY);
+      expect(last?.createdAt ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(at);
+      expect(at).toBeLessThanOrEqual(after);
+      const state = await plan(id);
+      expect(state).toMatchObject({ lastStepAt: at, level: i, planBase: expected });
+      expect(last?.payload).toMatchObject({ audience: 'escalation', index: i, planBase: expected });
+      seen.push({ index: last?.payload['index'], planBase: last?.payload['planBase'], at });
+    }
+    // Index 3 is past the copy's last level: the plan restarts there and the message carries the new base, as the stored row does.
+    expect(seen.map((m) => [m.index, m.planBase])).toEqual([[1, 0], [2, 0], [3, 3]]);
+    expect(seen[0]?.at ?? 0).toBeLessThanOrEqual(seen[1]?.at ?? 0);
+  });
+
+  it('escalate: the first timer is armed from the same database instant as the stamp', async () => {
+    const id = await newIncident();
+    const esc = await call(`/incidents/${id}/escalate`, { method: 'POST' });
+    expect(esc.status, JSON.stringify(esc.body)).toBe(200);
+    const [message] = await written(id);
+    const at = message?.payload['at'];
+    expect(typeof at).toBe('number');
+    expect(await plan(id)).toMatchObject({ lastStepAt: at, escalateAt: Number(at) + 5 * MIN });
+  });
+
+  it('POST /incidents: at is the database time of the opening (started_at, last_step_at, the timer); planBase 0 on its step-0 message', async () => {
+    const before = await dbClock();
+    const made = await create({});
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const after = await dbClock();
+    const id = String(made.body['id']);
+    const row = await rowOf(id);
+    const rows = await written(id);
+    expect(rows.map((r) => r.payload)).toEqual([
+      { v: 1, source: 'incident', incidentId: id, envId: a.envId, severity: 'critical', reason: 'opened', audience: 'step0', at: time(row['started_at']), planBase: 0 },
+    ]);
+    const at = Number(rows[0]?.payload['at']);
+    expect(before).toBeLessThanOrEqual(rows[0]?.createdAt ?? Number.POSITIVE_INFINITY);
+    expect(rows[0]?.createdAt ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(at);
+    expect(at).toBeLessThanOrEqual(after);
+    expect([time(row['last_step_at']), time(row['last_notified_at']), time(row['last_alert_at'])]).toEqual([at, at, at]);
+    // The answer shows the instant the row holds.
+    expect(made.body['started_at']).toBe(new Date(at).toISOString());
   });
 });

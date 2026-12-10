@@ -2,7 +2,7 @@
 // transactions are open while the probe runs and what was committed when.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, FoundationError } from './errors.ts';
-import { type Detached, detached, type Finish, type FirstStep, type ProbeCaps, type ProbeEnd, probeInSteps, ProbeSlots, runDetached, type SettleStep } from './probe-steps.ts';
+import { type Detached, detached, type Finish, type FirstStep, type ProbeCaps, type ProbeEnd, probeInSteps, ProbeSlots, runDetached, type SettleStep, settleCommitted } from './probe-steps.ts';
 
 const CAPS: ProbeCaps = { name: 'test.probe', perProcess: 2, perCompany: 1, perCaller: 1, timeoutMs: 1_000 };
 
@@ -308,5 +308,59 @@ describe('ProbeSlots', () => {
   it('a slot needs a company and a caller', () => {
     expect(() => new ProbeSlots().acquire(CAPS, '', 'user:1')).toThrow(FoundationError);
     expect(() => new ProbeSlots().acquire(CAPS, 'org-a', '')).toThrow(FoundationError);
+  });
+});
+
+describe('settleCommitted (SettleStep.afterCommit, T-309)', () => {
+  it('the callbacks run in order after the COMMIT of the step-3 transaction, not before', async () => {
+    const db = new FakeDb();
+    const answer = await settleCommitted(
+      (commits) =>
+        db.tx('step3', (write) => {
+          commits.add(() => void db.log.push('first'));
+          commits.add(() => void db.log.push('second'));
+          write('outcome');
+          return Promise.resolve('answer');
+        }),
+      () => undefined,
+    );
+    expect(answer).toBe('answer');
+    expect(db.log).toEqual(['step3:begin', 'step3:write outcome', 'step3:commit', 'first', 'second']);
+  });
+
+  it('a rollback drops every callback and throws on; a callback added after the end is refused', async () => {
+    const db = new FakeDb();
+    let late: (() => void) | null = null;
+    const failed = settleCommitted(
+      (commits) =>
+        db.tx('step3', () => {
+          commits.add(() => void db.log.push('evicted'));
+          late = () => commits.add(() => void db.log.push('late'));
+          return Promise.reject(new ApiError('conflict', 'changed meanwhile'));
+        }),
+      () => undefined,
+    );
+    await expect(failed).rejects.toMatchObject({ code: 'conflict' });
+    expect(db.log).toEqual(['step3:begin', 'step3:rollback']);
+    expect(late).not.toBeNull();
+    expect(() => late?.()).toThrow(FoundationError);
+  });
+
+  it('a failing callback goes to onError, the others still run and the answer stays', async () => {
+    const errors: unknown[] = [];
+    const ran: string[] = [];
+    const answer = await settleCommitted(
+      (commits) => {
+        commits.add(() => {
+          throw new Error('cache down');
+        });
+        commits.add(() => void ran.push('next'));
+        return Promise.resolve('answer');
+      },
+      (error) => errors.push(error),
+    );
+    expect(answer).toBe('answer');
+    expect(ran).toEqual(['next']);
+    expect(errors).toEqual([new Error('cache down')]);
   });
 });

@@ -1,6 +1,7 @@
 // The push channel in the composition of startWorker (T-304), every collaborator but the push code replaced: no database, broker or Redis.
 // With credentials a push delivery reaches PushSender (the tenant scope of the fake database is entered); without any, the handler ends
 // the delivery at once (cancelled push_off), so the consumer never logs notifier.no_sender once a minute for 60 minutes.
+import type { DnsQuery, DnsTransport } from '@dozor/checkers/cloud';
 import { describe, expect, it, vi } from 'vitest';
 import type { WorkerConfig } from './config.ts';
 import type { TakenRow } from './notifier/core/consumer.ts';
@@ -14,6 +15,19 @@ const h = vi.hoisted(() => ({
   handlers: null as Record<string, { handle(row: TakenRow, signal: AbortSignal): Promise<unknown> }> | null,
   /** T-306: the broker start fails (after createPushChannel, which runs before it). */
   failStart: false,
+  /** T-355: the options the webhook sender was made with. */
+  webhookOptions: [] as unknown[],
+}));
+
+vi.mock('./notifier/webhook/webhook.ts', () => ({
+  WebhookSender: class {
+    constructor(options: unknown) {
+      h.webhookOptions.push(options);
+    }
+    handle(): Promise<never> {
+      return Promise.reject(new Error('not used here'));
+    }
+  },
 }));
 
 vi.mock('./amqp/broker.ts', () => ({
@@ -205,6 +219,39 @@ describe('startWorker: push (T-304)', () => {
   it('the push handler is there whatever the other senders are (email and webhook off)', async () => {
     const worker = await startWorker(configWith({}), { logger: memoryLogger(), runner: null });
     expect(Object.keys(h.handlers ?? {}).sort()).toEqual(['push']);
+    await worker.close(10);
+  });
+});
+
+describe('startWorker: webhook deliveries resolve through the public resolvers (T-355)', () => {
+  it('the webhook sender gets webhookDnsOf: a name without a server goes to CLOUD_PROBE_RESOLVERS over deps.webhookDns', async () => {
+    h.webhookOptions.length = 0;
+    h.failStart = false;
+    const asked: DnsQuery[] = [];
+    const webhookDns: DnsTransport = {
+      query: (query) => {
+        asked.push(query);
+        return Promise.resolve(['93.184.215.14']);
+      },
+    };
+    const config = {
+      ...configWith({}),
+      notifier: {
+        email: null,
+        webhook: { schemes: ['https:'], policy: { addresses: { kind: 'public_only' }, denyCidrs: [], ports: 'any' }, keyring: {} },
+        push: pushConfigFromEnv({}),
+      },
+      cloudProbe: { denyCidrs: [], resolvers: [{ address: '9.9.9.9', port: 53 }] },
+    } as unknown as WorkerConfig;
+    const worker = await startWorker(config, { logger: memoryLogger(), runner: null, webhookDns });
+    expect(h.webhookOptions).toHaveLength(1);
+    const options = h.webhookOptions[0] as { http: { dns: DnsTransport } };
+    await expect(
+      options.http.dns.query({ name: 'hooks.example.com', type: 'A', server: null, timeoutMs: 1_000, signal: new AbortController().signal }),
+    ).resolves.toEqual(['93.184.215.14']);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.server).not.toBeNull();
+    expect(asked[0]?.server).toEqual({ address: '9.9.9.9', port: 53 });
     await worker.close(10);
   });
 });

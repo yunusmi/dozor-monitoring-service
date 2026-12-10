@@ -53,7 +53,9 @@ shown or changed); a dedicated core action for personal settings should replace 
   the audit log never holds the URL. Other members of the config (chat id, addresses) are not masked (not asked; personal data, open).
 - A `bot_token` secret is refused on create and PATCH (`validation_failed`, field `body.config.bot_token.secret`) unless EVERY stored
   value has the BotFather form (`BOT_TOKEN` of telegram.ts): otherwise setWebhook would fail silently after the commit.
-- The test of a webhook uses the deny list of the checks module (`DENY_CIDRS`, checks/probe.ts), not a copy.
+- The test of a webhook uses the cloud probe settings of the checks module (`cloudProbeSettings`, checks/probe.ts, not a copy):
+  the host is resolved through `CLOUD_PROBE_RESOLVERS` (never the resolver of the API machine; egress UDP/TCP 53 to them) and
+  `CLOUD_PROBE_DENY_CIDRS` is refused; production does not start without that deny list (checks/README.md, T-355).
 
 ### Test (INTERIM)
 

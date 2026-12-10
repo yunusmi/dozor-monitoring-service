@@ -93,7 +93,7 @@ describe('action token of a push', () => {
     expect(used[0]?.['used_at']).toBeInstanceOf(Date);
     const audit = await q("SELECT actor_type, actor_id, source FROM audit_log WHERE object_id = $1 AND action = 'incidents.ack'", [id]);
     // INTERIM until T-152 adds the source `push`: the pipeline audits an action token with source `api`.
-    expect(audit).toEqual([{ actor_type: 'user', actor_id: engineer.userId, source: 'api' }]);
+    expect(audit).toEqual([{ actor_type: 'user', actor_id: engineer.userId, source: 'push' }]);
   });
 
   it('replayed: the second use is refused, nothing changes', async () => {

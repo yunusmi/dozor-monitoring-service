@@ -48,6 +48,7 @@ describe('sign-up and email code', () => {
     const verified = await post('/api/v1/auth/verify-email', { email, code: mail.code, password: PASSWORD });
     expect(verified.status).toBe(200);
     expect(verified.body['tokens']).toBeUndefined();
+    expect(verified.body['password_kept']).toBe(true);
     const set = verified.cookies.find((c) => c.startsWith('dozor_session='));
     expect(set).toMatch(/^dozor_session=dz_ses_[0-9A-Za-z]+; Path=\/; HttpOnly; SameSite=Lax$/);
     const again = await post('/api/v1/auth/verify-email', { email, code: mail.code });

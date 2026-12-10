@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { SessionResponse } from '../common/index.ts';
 import {
   ATTEMPTS_LEFT_HEADER,
   authLogout,
+  authMfa,
+  authVerifyEmail,
   authOauthCallback,
   authPairing,
   authPasswordForgot,
@@ -14,6 +17,7 @@ import {
   OAuthCallbackResponse,
   SignupRequest,
   VerifyEmailRequest,
+  VerifyEmailResponse,
 } from './index.ts';
 
 const USER = { id: '0190a5b0-0000-7000-8000-000000000001', email: 'a@b.co', name: null, locale: 'ru', timezone: 'Europe/Moscow', mfa_enabled: false, created_at: '2026-01-01T00:00:00Z' };
@@ -91,6 +95,16 @@ describe('auth requests', () => {
     expect(ok({ password: 'correct horse battery staple' })).toBe(true);
     expect(ok({ password: '' })).toBe(false);
     expect(ok({ remember: true })).toBe(false);
+  });
+  it('email confirmation answers the session and whether the stored password was kept (T-205), always as a boolean', () => {
+    expect(authVerifyEmail.response).toBe(VerifyEmailResponse);
+    expect(VerifyEmailResponse.safeParse({ user: USER, password_kept: true }).success).toBe(true);
+    expect(VerifyEmailResponse.safeParse({ user: USER, password_kept: false }).success).toBe(true);
+    expect(VerifyEmailResponse.safeParse({ user: USER }).success).toBe(false);
+    for (const bad of [null, 'true', 0, 1]) expect(VerifyEmailResponse.safeParse({ user: USER, password_kept: bad }).success).toBe(false);
+    // the other session answers do not carry it
+    expect(authMfa.response).toBe(SessionResponse);
+    expect(Object.keys(SessionResponse.shape)).not.toContain('password_kept');
   });
   it('second factor: a code or a backup code, not both and not neither', () => {
     const ticket = 'ticket-from-login';

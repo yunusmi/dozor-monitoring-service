@@ -186,7 +186,7 @@ export class AuthController {
       await ctx.audit.recordIn(scope, { action: 'auth.verifyEmail', objectType: 'user', objectId: userId, after: { email_verified: true, session_id: started.sessionId, password_kept: kept } });
       const contact = await models.User.findOne({ where: { id: userId }, attributes: ['email', 'locale'], transaction });
       const reset = resetToken === null || contact === null ? null : { to: contact.email, locale: contact.locale, token: resetToken };
-      return { kind: 'ok' as const, started, user: await sessionUser(scope, userId), reset };
+      return { kind: 'ok' as const, started, user: await sessionUser(scope, userId), reset, kept };
     });
     if (outcome.kind === 'wrong') {
       await this.attempts.emailCodeFailed(userId, outcome.codeId, now);
@@ -201,7 +201,9 @@ export class AuthController {
       const resetUrl = this.#link(`/reset-password#token=${encodeURIComponent(reset.token)}`);
       afterSuccess(response, () => this.mail.send({ kind: 'password_reset', to: reset.to, locale: reset.locale, resetUrl, token: reset.token }));
     }
-    return deliverSession(response, this.settings, outcome.started, outcome.user);
+    // T-205: the client is told, not left to guess, whether the password typed at sign-up still signs in. Only someone who proved
+    // the code gets here, and a password that did not match is gone either way, so this reveals nothing about the stored one.
+    return { ...deliverSession(response, this.settings, outcome.started, outcome.user), password_kept: outcome.kept };
   }
 
   // ---- login and the second factor ----

@@ -8,6 +8,7 @@ import {
   CLIENT_OAUTH_CALLBACK,
   CLIENT_SESSION,
   CLIENT_SESSIONS,
+  CLIENT_VERIFY_EMAIL,
   OAuthNext,
   type AcceptInvitePayload,
   type AuthProvider,
@@ -79,6 +80,16 @@ export type {
  *    The security screen then says so (securityCodesLost).
  */
 
+/**
+ * The answer of a proven email code (T-205). `passwordKept`: true = the password typed at sign-up still signs in; false = the server
+ * cleared it (none was sent, or it was not the stored one) and mailed a link to choose a new one; null = the answer did not say (a
+ * server before T-205): the page then cannot tell and says so.
+ */
+export interface VerifyEmailOutcome {
+  readonly user: AuthUser;
+  readonly passwordKept: boolean | null;
+}
+
 /** `next`: the path the server kept for an OAuth callback (not yet checked here: the page runs safeNextPath on it). */
 export type LoginOutcome =
   | { readonly kind: 'session'; readonly user: AuthUser; readonly next?: string }
@@ -101,7 +112,7 @@ export interface InvitePreview {
 export interface AuthSource {
   signup(payload: SignupPayload, idempotencyKey: string, signal?: AbortSignal): Promise<void>;
   resendVerification(email: string, idempotencyKey: string, signal?: AbortSignal): Promise<void>;
-  verifyEmail(payload: VerifyEmailPayload, idempotencyKey: string, signal?: AbortSignal): Promise<AuthUser>;
+  verifyEmail(payload: VerifyEmailPayload, idempotencyKey: string, signal?: AbortSignal): Promise<VerifyEmailOutcome>;
   login(payload: LoginPayload, idempotencyKey: string, signal?: AbortSignal): Promise<LoginOutcome>;
   submitMfa(payload: MfaPayload, idempotencyKey: string, signal?: AbortSignal): Promise<AuthUser>;
   oauthAuthorizeUrl(provider: AuthProvider, nextPath?: string | null): string;
@@ -142,6 +153,13 @@ function parseOAuthOutcome(raw: unknown): LoginOutcome {
 
 function parseSessionUser(raw: unknown): AuthUser {
   return CLIENT_SESSION.parse(raw).user;
+}
+
+/** The session is checked as every session answer; a missing or malformed `password_kept` is not a reason to fail (null, see above). */
+function parseVerifyEmail(raw: unknown): VerifyEmailOutcome {
+  const user = parseSessionUser(raw);
+  const outcome = CLIENT_VERIFY_EMAIL.safeParse(raw);
+  return { user, passwordKept: outcome.success ? outcome.data.password_kept : null };
 }
 
 function parseAccepted(raw: unknown): void {
@@ -212,7 +230,7 @@ export function createHttpAuthSource(api: ReturnType<typeof useApi>, apiBase = '
         idempotencyKey,
         signal,
         skipUnauthenticatedHandler: true,
-        parse: parseSessionUser,
+        parse: parseVerifyEmail,
       }),
     login: (payload, idempotencyKey, signal) =>
       api.request({

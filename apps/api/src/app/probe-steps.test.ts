@@ -316,11 +316,11 @@ describe('settleCommitted (SettleStep.afterCommit, T-309)', () => {
     const db = new FakeDb();
     const answer = await settleCommitted(
       (commits) =>
-        db.tx('step3', async (write) => {
+        db.tx('step3', (write) => {
           commits.add(() => void db.log.push('first'));
           commits.add(() => void db.log.push('second'));
           write('outcome');
-          return 'answer';
+          return Promise.resolve('answer');
         }),
       () => undefined,
     );
@@ -333,10 +333,10 @@ describe('settleCommitted (SettleStep.afterCommit, T-309)', () => {
     let late: (() => void) | null = null;
     const failed = settleCommitted(
       (commits) =>
-        db.tx('step3', async () => {
+        db.tx('step3', () => {
           commits.add(() => void db.log.push('evicted'));
           late = () => commits.add(() => void db.log.push('late'));
-          throw new ApiError('conflict', 'changed meanwhile');
+          return Promise.reject(new ApiError('conflict', 'changed meanwhile'));
         }),
       () => undefined,
     );
@@ -350,12 +350,12 @@ describe('settleCommitted (SettleStep.afterCommit, T-309)', () => {
     const errors: unknown[] = [];
     const ran: string[] = [];
     const answer = await settleCommitted(
-      async (commits) => {
+      (commits) => {
         commits.add(() => {
           throw new Error('cache down');
         });
         commits.add(() => void ran.push('next'));
-        return 'answer';
+        return Promise.resolve('answer');
       },
       (error) => errors.push(error),
     );

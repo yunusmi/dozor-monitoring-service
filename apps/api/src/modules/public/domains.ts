@@ -6,7 +6,8 @@
 // cached (a flood of made-up names would evict real ones); the foundation's address rate limit bounds it. The status editor drops the
 // old and new name of a page it changed, verified or unverified from every cache of its process after the COMMIT (`evictDomains`,
 // T-309), so the next look-up of that process reads again. Other API processes, and a release by the worker's re-verification sweep
-// (T-277, another process), are not told: there a changed or unverified domain keeps answering for up to PUBLIC_CACHE_SECONDS (30 s).
+// (T-277, another process), are not told: there a changed or unverified domain keeps answering for up to PUBLIC_CACHE_SECONDS (30 s);
+// the status server's read cache and a CDN in front keep their own copies (see status/README.md).
 import { PUBLIC_CACHE_SECONDS } from '@dozor/contracts/public';
 import type { Scope } from '@dozor/database/client';
 import type { ApiModels } from '../../app/index.ts';

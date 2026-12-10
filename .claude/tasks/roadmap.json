@@ -7536,7 +7536,7 @@
         "apps/api/src/modules/auth/**",
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "SessionResponse of verify-email carries password_kept (or equivalent) without revealing anything to a caller who did not prove the code",
         "the web shows the set-a-new-password notice from it",
@@ -7544,7 +7544,9 @@
         "tests",
         "a password that was sent but did not match (someone else registered the address first) is shown to the person, not passed over silently (T-164 review m2)"
       ],
-      "evidence": [],
+      "evidence": [
+        "reviewer APPROVED r1; contracts 18 files/329, api unit 82 files/1215, auth integration 2 files/41 on dozor_t205a/b, web auth 3 files/140, api+web tsc clean; check-diff OK 15 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

@@ -15,7 +15,10 @@ notification rules, alert rules and the daily digest. Contracts: `@dozor/contrac
 | `GET/PUT /alert-rules` | view / rules.manage (engineer, environments) | rules.controller.ts |
 | `GET/PUT /digest` | view / org.settings (admin, Q-54) | rules.controller.ts |
 
-Every write locks the company row FOR NO KEY UPDATE first (store.ts), is audited, and runs in the transaction of the request.
+Every write is audited and runs in the transaction of the request. Every write but `PATCH /channels/{id}` locks the company row FOR NO
+KEY UPDATE first (store.ts `lockCompany`); `PATCH /channels/{id}` locks only the channel row FOR NO KEY UPDATE (`findChannel(...,
+'no_key_update')`), and the secrets a sent config names FOR SHARE. `DELETE /channels/{id}` takes the company row, then the channel FOR
+UPDATE (it is deleted).
 
 ## What is live and what waits
 
@@ -49,8 +52,12 @@ shown or changed); a dedicated core action for personal settings should replace 
 - A webhook URL (Slack, Discord, Teams incoming webhooks) is a bearer credential. The answer keeps the contract shape, but `config.url`
   is whole only for a caller who has `integrations.manage` (`can` of core RBAC on the member; a token or any non-member never does).
   Everyone else (viewer, engineer) reads `scheme://host/…` (`maskedUrl`, channels.ts; user info, path, query and
-  fragment cut; anything that is not a URL shows `…`). Same rule in the list and in the answer of PATCH/POST (`channelAnswer(row, reveal)`);
-  the audit log never holds the URL. Other members of the config (chat id, addresses) are not masked (not asked; personal data, open).
+  fragment cut; only `http:` and `https:` show a host: any other scheme, a URL without a host, a host longer than a DNS name (253) or
+  anything that is not a URL shows `…`). Same rule in the list and in the answer of PATCH/POST (`channelAnswer(row, reveal)`);
+  the audit log never holds the URL. Only `config.url` is masked: other members of the config (chat id, addresses) are not (not asked;
+  personal data, open). The channel routes take a person only (USER auth), so an API token gets 401; `revealsUrls(null)` would mask
+  for it anyway. An Idempotency-Key replay of a create runs after the role check of the request (app/pipeline.ts): a caller who lost
+  `integrations.manage` since gets 403, never the stored answer with the whole URL (integration test).
 - A `bot_token` secret is refused on create and PATCH (`validation_failed`, field `body.config.bot_token.secret`) unless EVERY stored
   value has the BotFather form (`BOT_TOKEN` of telegram.ts): otherwise setWebhook would fail silently after the commit.
 - The test of a webhook uses the cloud probe settings of the checks module (`cloudProbeSettings`, checks/probe.ts, not a copy):
@@ -70,6 +77,9 @@ nothing is written (the contract: not audited, not idempotent).
   proof that the chat belongs to the company; a test must never reach a target the caller could not rightly save).
 - telegram of a company bot, email, push: `{ok: false, error: "a test of this channel type is not available yet"}` (T-311 open). A company bot gets its
   webhook registered first. The senders live in the worker; a test there needs an outbox source of its own.
+- a company bot whose registration fails answers why instead (`telegramRegisterError`, T-316): `TEST_ERRORS.botRefused` when Telegram
+  refused the token (4xx), `TEST_ERRORS.botUnreachable` when it did not answer, answered 5xx or not `ok: true`. The sentences are
+  English, like every `error` of this file; the web shows them as the reason (a Russian copy belongs to the web, not here).
 
 ### Telegram company bots (telegram.ts)
 

@@ -3,7 +3,7 @@
 // `org.export`), the usage any member without a limited scope (`view`). All of them are company-wide: a limited member is refused
 // by the pipeline before a handler runs.
 import { Controller, Inject } from '@nestjs/common';
-import { orgsAudit, orgsExport } from '@dozor/contracts/orgs';
+import { orgsAudit, orgsExport, orgsUsage } from '@dozor/contracts/orgs';
 import { MAX_PAGE_LIMIT } from '@dozor/contracts/common';
 import {
   ApiError,
@@ -16,22 +16,15 @@ import {
   type RequestContext,
   Route,
   toPage,
-  type WherePart,
 } from '../../app/index.ts';
 import { AUDIT_CSV_COLUMNS, auditCsvLine, BOM, csvLine } from './csv.ts';
 import { exportCompany } from './export.ts';
 import { HEAVY_READS, type HeavyReads } from './gate.ts';
 import { auditWhere } from './filters.ts';
-import { orgsUsage } from './usage.ts';
+import { usageOf } from './usage.ts';
 
 /** The CSV answer of the contract is at most this many characters (text(10_000_000)). */
 export const MAX_CSV_CHARS = 10_000_000;
-const OP_GT = Symbol.for('gt');
-
-/** Invites that can still be accepted: not accepted, not expired. */
-function pendingWhere(now: Date): WherePart {
-  return { acceptedAt: null, expiresAt: { [OP_GT]: now } };
-}
 
 const ATTRIBUTES = ['id', 'actorType', 'actorId', 'action', 'objectType', 'objectId', 'envId', 'diff', 'source', 'at'] as const;
 
@@ -114,22 +107,7 @@ export class AuditController {
 
   @Route(orgsUsage)
   async usage(@Ctx() ctx: RequestContext<typeof orgsUsage>): Promise<unknown> {
-    const { models, transaction } = tenantOf(ctx);
-    // One after another: the statements share the one transaction of the request.
-    const members = await models.Membership.count({ transaction });
-    const pendingInvites = await models.Invite.count({ where: pendingWhere(ctx.now), transaction });
-    const services = await models.Service.count({ transaction });
-    const checks = await models.Check.count({ transaction });
-    const environments = await models.Environment.count({ transaction });
-    return {
-      members,
-      pending_invites: pendingInvites,
-      services,
-      checks,
-      environments,
-      // There is no status page table yet (T-023 brings it): a company has none. Count them here when it lands.
-      status_pages: 0,
-    };
+    return usageOf(tenantOf(ctx), ctx.now);
   }
 
   @Route(orgsExport)

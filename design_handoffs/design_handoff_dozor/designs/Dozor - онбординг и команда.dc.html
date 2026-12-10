@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/styles.css">
+<link rel="stylesheet" href="dozor-theme.css">
+<script src="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/_ds_bundle.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css">
+<style>
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);}
+a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
+</style>
+</helmet>
+
+<section style="background:var(--color-bg); padding:64px 72px 140px; display:flex; flex-direction:column; gap:56px;">
+  <div style="display:flex; flex-direction:column; gap:10px; max-width:820px;">
+    <div style="font-size:12px; color:var(--color-neutral-400); letter-spacing:.08em; text-transform:uppercase;">Dozor · онбординг и команда</div>
+    <h1 style="margin:0; font-size:40px; font-weight:500; letter-spacing:-.015em;">От регистрации до первого алерта за 5 минут</h1>
+    <p style="margin:0; font-size:15px; line-height:1.6; color:var(--color-neutral-300); text-wrap:pretty;">Компании регистрируются сами и бесплатно, дальше всё по порядку: компания → окружение → сервис → агент. <a href="Dozor - карта экранов.dc.html">Все экраны</a></p>
+  </div>
+
+  <div style="display:flex; flex-wrap:wrap; gap:48px; align-items:flex-start;">
+
+    <!-- O1 -->
+    <div id="O1" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">O1 · Регистрация и вход</span>
+      <div data-screen-label="O1 Регистрация" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); background:var(--color-bg);">
+        <div style="padding:56px 72px; display:flex; flex-direction:column; gap:22px; justify-content:center;">
+          <div style="display:flex; align-items:center; gap:10px;"><div style="width:32px; height:32px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:17px;"></i></div><span style="font-size:18px; font-weight:500;">Dozor</span></div>
+          <div style="display:flex; flex-direction:column; gap:6px;"><span style="font-size:30px; font-weight:500; letter-spacing:-.01em;">Создать аккаунт</span><span style="font-size:14px; color:var(--color-neutral-400);">Бесплатно, без лимитов на проверки и участников</span></div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;"><button class="btn btn-secondary"><i class="ph ph-github-logo"></i>GitHub</button><button class="btn btn-secondary"><i class="ph ph-google-logo"></i>Google</button></div>
+          <div style="display:flex; align-items:center; gap:12px; font-size:12px; color:var(--color-neutral-500);"><span style="flex:1; height:1px; background:linear-gradient(to right,transparent,var(--color-divider));"></span>или почта<span style="flex:1; height:1px; background:linear-gradient(to left,transparent,var(--color-divider));"></span></div>
+          <div class="field"><label>Рабочая почта</label><input class="input" value="you@padelapp.club"></div>
+          <div class="field"><label>Пароль</label><input class="input" value="••••••••••••"></div>
+          <button class="btn btn-primary" style="height:42px;">Продолжить</button>
+          <span style="font-size:12px; color:var(--color-neutral-400);">Уже есть аккаунт? <a href="#O1">Войти</a> · Получили приглашение? <a href="Dozor - вход и доступ.dc.html#A5">Принять</a></span>
+        </div>
+        <div style="background:var(--color-surface); padding:56px 64px; display:flex; flex-direction:column; gap:20px; justify-content:center;">
+          <span class="card-kicker">Вход</span>
+          <span style="font-size:22px; font-weight:500;">С возвращением</span>
+          <div class="card" style="background:var(--color-bg); gap:14px;">
+            <div class="field"><label>Почта</label><input class="input" value="you@padelapp.club"></div>
+            <div class="field"><label>Пароль</label><input class="input" value="••••••••••••"></div>
+            <div style="display:flex; align-items:center; font-size:12px;"><span style="display:flex; gap:8px; align-items:center; color:var(--color-neutral-300);"><i class="ph-fill ph-check-square" style="color:var(--color-accent); font-size:16px;"></i>Запомнить на 30 дней</span><a href="Dozor - вход и доступ.dc.html#A2" style="margin-left:auto;">Забыли пароль?</a></div>
+            <button class="btn btn-primary">Войти</button>
+            <span style="font-size:12px; color:var(--color-neutral-400); line-height:1.5;">Если включена 2FA, следом попросим код из приложения.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- O2 -->
+    <div id="O2" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">O2 · Компания и окружения</span>
+      <div data-screen-label="O2 Компания" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; background:var(--color-bg); display:flex; flex-direction:column;">
+        <div style="padding:22px 40px; display:flex; align-items:center; gap:20px;">
+          <i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:20px;"></i>
+          <div style="display:flex; gap:6px; flex:1; max-width:520px;"><sc-for list="{{ progress1 }}" as="p" hint-placeholder-count="4"><span style="flex:1; height:3px; border-radius:2px; background:{{ p }};"></span></sc-for></div>
+          <span style="font-size:13px; color:var(--color-neutral-400);">Шаг 1 из 4</span>
+        </div>
+        <div style="flex:1; padding:32px 120px; display:flex; flex-direction:column; gap:24px; max-width:760px;">
+          <div style="display:flex; flex-direction:column; gap:6px;"><span style="font-size:30px; font-weight:500;">Расскажите о компании</span><span style="font-size:14px; color:var(--color-neutral-400);">Это пространство, в котором живут окружения, сервисы и команда</span></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) 220px; gap:12px;">
+            <div class="field"><label>Название компании</label><input class="input" value="PadelApp"></div>
+            <div class="field"><label>Адрес в Dozor</label><div style="display:flex; align-items:center; min-height:36px; border-radius:var(--radius-md); border:1px solid var(--color-divider); font-size:13px; overflow:hidden;"><span style="padding:0 8px; color:var(--color-neutral-400);">dozor.dev/</span>padelapp</div></div>
+          </div>
+          <div class="field"><label>Часовой пояс для дежурств и дайджеста</label><input class="input" value="Europe/Moscow (UTC+3)"></div>
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <span style="font-size:13px; color:var(--color-neutral-300);">Какие окружения создать</span>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;"><sc-for list="{{ envChoices }}" as="e" hint-placeholder-count="4"><span style="display:flex; align-items:center; gap:8px; padding:10px 14px; border-radius:var(--radius-md); border:1px solid {{ e.bd }}; font-size:13px;"><i class="ph {{ e.icon }}" style="color:{{ e.c }}; font-size:17px;"></i>{{ e.label }}</span></sc-for></div>
+            <span style="font-size:12px; color:var(--color-neutral-400);">Дежурства и ночные алерты по умолчанию включены только для production.</span>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <span style="font-size:13px; color:var(--color-neutral-300);">Сколько у вас сервисов</span>
+            <div class="seg"><label class="seg-opt"><input type="radio" name="sz">1–5</label><label class="seg-opt"><input type="radio" name="sz">6–30</label><label class="seg-opt"><input type="radio" name="sz" checked>30+</label></div>
+          </div>
+          <div style="margin-top:auto; display:flex;"><button class="btn btn-primary" style="margin-left:auto;">Дальше</button></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- O3 -->
+    <div id="O3" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">O3 · Первые сервисы — быстрое добавление списком</span>
+      <div data-screen-label="O3 Первые сервисы" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; background:var(--color-bg); display:flex; flex-direction:column;">
+        <div style="padding:22px 40px; display:flex; align-items:center; gap:20px;">
+          <i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:20px;"></i>
+          <div style="display:flex; gap:6px; flex:1; max-width:520px;"><sc-for list="{{ progress2 }}" as="p" hint-placeholder-count="4"><span style="flex:1; height:3px; border-radius:2px; background:{{ p }};"></span></sc-for></div>
+          <span style="font-size:13px; color:var(--color-neutral-400);">Шаг 2 из 4</span>
+        </div>
+        <div style="flex:1; padding:24px 120px 32px; display:flex; flex-direction:column; gap:20px;">
+          <div style="display:flex; flex-direction:column; gap:6px;"><span style="font-size:30px; font-weight:500;">Что будем проверять?</span><span style="font-size:14px; color:var(--color-neutral-400);">Добавьте healthcheck-адреса — по строке на сервис. Dozor сразу их проверит, а SSL-домены найдёт сам.</span></div>
+          <div style="display:grid; grid-template-columns:200px minmax(0,1fr) 150px 120px 20px; gap:10px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--color-neutral-400);"><span>Сервис</span><span>Healthcheck URL · production</span><span>Ответ</span><span>SSL</span><span></span></div>
+          <sc-for list="{{ quick }}" as="q" hint-placeholder-count="7">
+            <div style="display:grid; grid-template-columns:200px minmax(0,1fr) 150px 120px 20px; gap:10px; align-items:center;">
+              <input class="input" value="{{ q.name }}" style="min-height:34px; font-size:13px;">
+              <input class="input" value="{{ q.url }}" style="min-height:34px; font-size:12px; font-family:ui-monospace,Menlo,monospace; border-color:{{ q.bd }};">
+              <span style="font-size:12px; color:{{ q.c }}; display:flex; gap:6px; align-items:center;"><i class="ph {{ q.icon }}"></i>{{ q.res }}</span>
+              <span style="font-size:12px; color:var(--color-neutral-400);">{{ q.ssl }}</span>
+              <i class="ph ph-x" style="color:var(--color-neutral-500);"></i>
+            </div>
+          </sc-for>
+          <span style="font-size:13px; color:var(--color-accent-300);">+ строка · или вставьте список URL целиком</span>
+          <div style="margin-top:auto; display:flex; align-items:center; gap:10px;"><span style="font-size:13px; color:var(--color-neutral-400);">Базы, очереди и серверы подключим на следующем шаге через агента</span><button class="btn btn-ghost" style="margin-left:auto;">Пропустить</button><button class="btn btn-primary">Добавить 7 сервисов</button></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- O4 -->
+    <div id="O4" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">O4 · Установка агента во внутреннюю сеть</span>
+      <div data-screen-label="O4 Агент" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; background:var(--color-bg); display:flex; flex-direction:column;">
+        <div style="padding:22px 40px; display:flex; align-items:center; gap:20px;">
+          <i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:20px;"></i>
+          <div style="display:flex; gap:6px; flex:1; max-width:520px;"><sc-for list="{{ progress3 }}" as="p" hint-placeholder-count="4"><span style="flex:1; height:3px; border-radius:2px; background:{{ p }};"></span></sc-for></div>
+          <span style="font-size:13px; color:var(--color-neutral-400);">Шаг 3 из 4</span>
+        </div>
+        <div style="flex:1; padding:24px 120px 32px; display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:40px;">
+          <div style="display:flex; flex-direction:column; gap:18px;">
+            <div style="display:flex; flex-direction:column; gap:6px;"><span style="font-size:30px; font-weight:500;">Подключите агента</span><span style="font-size:14px; color:var(--color-neutral-400); line-height:1.5;">Агент проверяет Postgres, Redis, RabbitMQ, Kafka и серверы изнутри сети. Он сам подключается к Dozor, входящие порты открывать не нужно.</span></div>
+            <div class="seg"><label class="seg-opt"><input type="radio" name="inst" checked>Docker</label><label class="seg-opt"><input type="radio" name="inst">Kubernetes (Helm)</label><label class="seg-opt"><input type="radio" name="inst">Linux бинарник</label></div>
+            <div style="font-family:ui-monospace,Menlo,monospace; font-size:13px; line-height:1.8; background:var(--color-surface); padding:16px 18px; border-radius:var(--radius-md); color:var(--color-neutral-200); position:relative;">
+              <div>docker run -d --name dozor-agent --restart=always \</div>
+              <div>&nbsp;&nbsp;-e DOZOR_URL=https://dozor.dev \</div>
+              <div>&nbsp;&nbsp;-e DOZOR_TOKEN=dz_agent_7Hq2…f91 \</div>
+              <div>&nbsp;&nbsp;-e AGENT_NAME=acme-dc-1 \</div>
+              <div>&nbsp;&nbsp;dozor/agent:latest</div>
+              <i class="ph ph-copy" style="position:absolute; top:14px; right:14px; color:var(--color-neutral-400);"></i>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+              <div class="field"><label>Имя агента</label><input class="input" value="acme-dc-1"></div>
+              <div class="field"><label>Окружения</label><input class="input" value="production, staging"></div>
+            </div>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:14px;">
+            <div class="card" style="gap:14px; border:1px solid var(--color-accent-700);">
+              <span class="card-kicker">Ждём подключения</span>
+              <sc-for list="{{ agentSteps }}" as="s" hint-placeholder-count="4"><span style="display:flex; align-items:center; gap:10px; font-size:13px; color:{{ s.c }};"><i class="ph {{ s.icon }}" style="font-size:18px; color:{{ s.ic }};"></i>{{ s.label }}</span></sc-for>
+            </div>
+            <div class="card" style="gap:10px;">
+              <span class="card-kicker">Найдено в сети агента</span>
+              <span style="font-size:12px; color:var(--color-neutral-400);">Агент просканирует стандартные порты в указанной подсети — если разрешите</span>
+              <sc-for list="{{ discovered }}" as="d" hint-placeholder-count="3"><span style="display:flex; align-items:center; gap:10px; font-size:13px;"><i class="ph {{ d.icon }}" style="color:var(--color-neutral-400);"></i>{{ d.name }}<span style="margin-left:auto; font-size:11px; color:var(--color-accent-300);">добавить</span></span></sc-for>
+            </div>
+            <div style="margin-top:auto; display:flex; gap:8px;"><button class="btn btn-ghost">Позже</button><button class="btn btn-primary" style="margin-left:auto;">Дальше: уведомления</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- T1 -->
+    <div id="T1" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">T1 · Участники и роли</span>
+      <div data-screen-label="T1 Участники" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:232px minmax(0,1fr); background:var(--color-bg);">
+        <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:18px;"></i><span style="font-size:15px; font-weight:500;">Настройки</span></div>
+          <sc-for list="{{ navT1 }}" as="n" hint-placeholder-count="10"><div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:16px;"></i>{{ n.label }}</div></sc-for>
+        </aside>
+        <main style="padding:24px 32px; display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:28px; align-content:start;">
+          <div style="grid-column:1 / -1; display:flex; align-items:center;"><span style="font-size:22px; font-weight:500;">Участники</span><span style="font-size:13px; color:var(--color-neutral-400); margin-left:10px;">6 участников</span><button class="btn btn-primary" style="margin-left:auto;"><i class="ph ph-user-plus"></i>Пригласить</button></div>
+          <div style="display:flex; flex-direction:column;">
+            <sc-for list="{{ members }}" as="m" hint-placeholder-count="6">
+              <div style="display:grid; grid-template-columns:36px minmax(0,1fr) 140px 120px 20px; gap:12px; align-items:center; padding:10px 6px; background:linear-gradient(to right,transparent,var(--color-divider) 48px,var(--color-divider) calc(100% - 48px),transparent) no-repeat bottom / 100% 1px;">
+                <span style="width:32px; height:32px; border-radius:50%; background:var(--color-neutral-800); display:grid; place-items:center; font-size:11px;">{{ m.ini }}</span>
+                <span style="display:flex; flex-direction:column; gap:1px;"><span style="font-size:14px;">{{ m.name }}</span><span style="font-size:12px; color:var(--color-neutral-400);">{{ m.email }}</span></span>
+                <span class="tag {{ m.cls }}" style="justify-self:start;">{{ m.role }}</span>
+                <span style="font-size:12px; color:var(--color-neutral-400);">{{ m.teams }}</span>
+                <i class="ph ph-dots-three" style="color:var(--color-neutral-500);"></i>
+              </div>
+            </sc-for>
+          </div>
+          <div class="card" style="gap:12px;">
+            <span class="card-kicker">Роли</span>
+            <sc-for list="{{ roles }}" as="r" hint-placeholder-count="4"><div style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:13px;">{{ r.name }}</span><span style="font-size:12px; line-height:1.45; color:var(--color-neutral-400);">{{ r.desc }}</span></div></sc-for>
+            <span style="font-size:12px; color:var(--color-neutral-400); padding-top:4px;">Доступ можно ограничить окружениями: например, стажёр видит только development.</span>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <!-- T2 -->
+    <div id="T2" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">T2 · API-токены</span>
+      <div data-screen-label="T2 API-токены" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:232px minmax(0,1fr); background:var(--color-bg); position:relative;">
+        <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:18px;"></i><span style="font-size:15px; font-weight:500;">Настройки</span></div>
+          <sc-for list="{{ navT2 }}" as="n" hint-placeholder-count="10"><div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:16px;"></i>{{ n.label }}</div></sc-for>
+        </aside>
+        <main style="padding:24px 32px; display:flex; flex-direction:column; gap:16px;">
+          <div style="display:flex; align-items:center;"><span style="font-size:22px; font-weight:500;">API-токены</span><button class="btn btn-primary" style="margin-left:auto;"><i class="ph ph-plus"></i>Токен</button></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) 220px 140px 140px; gap:14px; padding:0 8px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--color-neutral-400);"><span>Токен</span><span>Права</span><span>Использован</span><span>Истекает</span></div>
+          <sc-for list="{{ tokens }}" as="t" hint-placeholder-count="5">
+            <div style="display:grid; grid-template-columns:minmax(0,1fr) 220px 140px 140px; gap:14px; align-items:center; padding:10px 8px; background:linear-gradient(to right,transparent,var(--color-divider) 48px,var(--color-divider) calc(100% - 48px),transparent) no-repeat bottom / 100% 1px;">
+              <span style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:13px;">{{ t.name }}</span><span style="font-size:11px; color:var(--color-neutral-400); font-family:ui-monospace,Menlo,monospace;">{{ t.mask }}</span></span>
+              <div style="display:flex; gap:4px; flex-wrap:wrap;"><sc-for list="{{ t.scopes }}" as="s" hint-placeholder-count="2"><span class="tag tag-neutral" style="font-size:10px;">{{ s }}</span></sc-for></div>
+              <span style="font-size:12px; color:var(--color-neutral-300);">{{ t.used }}</span>
+              <span style="font-size:12px; color:var(--color-neutral-400);">{{ t.exp }}</span>
+            </div>
+          </sc-for>
+        </main>
+        <div style="position:absolute; inset:0; background:color-mix(in srgb,var(--color-bg) 70%,transparent); display:grid; place-items:center;">
+          <div class="dialog" style="width:520px; gap:14px;">
+            <div class="dialog-title">Новый токен</div>
+            <div class="field"><label>Название</label><input class="input" value="GitHub Actions · деплой-аннотации"></div>
+            <div style="display:flex; flex-direction:column; gap:8px; font-size:13px;">
+              <span style="font-size:12px; color:var(--color-neutral-300);">Права</span>
+              <sc-for list="{{ scopes }}" as="s" hint-placeholder-count="5"><span style="display:flex; align-items:center; gap:10px;"><i class="ph {{ s.icon }}" style="font-size:18px; color:{{ s.c }};"></i><span style="font-family:ui-monospace,Menlo,monospace; font-size:12px; width:150px;">{{ s.key }}</span><span style="color:var(--color-neutral-400); font-size:12px;">{{ s.desc }}</span></span></sc-for>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+              <div class="field"><label>Окружения</label><input class="input" value="production, staging"></div>
+              <div class="field"><label>Срок действия</label><input class="input" value="1 год"></div>
+            </div>
+            <div class="dialog-actions" style="display:flex; justify-content:flex-end; gap:8px;"><button class="btn btn-ghost">Отмена</button><button class="btn btn-primary">Создать токен</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- T3 -->
+    <div id="T3" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">T3 · Агенты</span>
+      <div data-screen-label="T3 Агенты" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:232px minmax(0,1fr); background:var(--color-bg);">
+        <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 14px;"><div style="width:28px; height:28px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:15px;"></i></div><span style="font-size:16px; font-weight:500;">Dozor</span></div>
+          <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 10px; border-radius:var(--radius-md); background:var(--color-neutral-800); font-size:13px; margin-bottom:12px;"><span style="display:flex; flex-direction:column; gap:1px;"><span>PadelApp</span><span style="font-size:11px; color:var(--color-neutral-400);">все окружения</span></span><i class="ph ph-caret-up-down" style="color:var(--color-neutral-400);"></i></div>
+          <sc-for list="{{ navAgents }}" as="n" hint-placeholder-count="8"><div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:17px;"></i>{{ n.label }}</div></sc-for>
+        </aside>
+        <main style="padding:24px 32px; display:flex; flex-direction:column; gap:18px;">
+          <div style="display:flex; align-items:center;"><span style="font-size:22px; font-weight:500;">Агенты</span><button class="btn btn-primary" style="margin-left:auto;"><i class="ph ph-plus"></i>Подключить агента</button></div>
+          <div style="display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px;">
+            <sc-for list="{{ agents }}" as="a" hint-placeholder-count="3">
+              <div class="card" style="gap:12px; border:1px solid {{ a.bd }};">
+                <div style="display:flex; align-items:center; gap:10px;"><span style="width:8px; height:8px; border-radius:50%; background:{{ a.dot }}; box-shadow:{{ a.glow }};"></span><span style="font-size:15px; font-weight:500;">{{ a.name }}</span><span class="tag tag-neutral" style="margin-left:auto; font-size:10px;">{{ a.ver }}</span></div>
+                <span style="font-size:12px; color:var(--color-neutral-400);">{{ a.where }}</span>
+                <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
+                  <span style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:11px; color:var(--color-neutral-400);">Проверок</span><span style="font-size:16px;">{{ a.checks }}</span></span>
+                  <span style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:11px; color:var(--color-neutral-400);">Пинг</span><span style="font-size:16px;">{{ a.ping }}</span></span>
+                  <span style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:11px; color:var(--color-neutral-400);">На связи</span><span style="font-size:16px;">{{ a.seen }}</span></span>
+                </div>
+                <span style="font-size:12px; color:{{ a.noteC }};">{{ a.note }}</span>
+              </div>
+            </sc-for>
+          </div>
+          <div style="display:flex; gap:12px; align-items:flex-start; padding:14px 16px; border-radius:var(--radius-md); border:1px solid var(--color-neutral-700); max-width:820px;"><i class="ph ph-shield-check" style="font-size:18px; color:var(--color-accent); margin-top:1px;"></i><span style="font-size:13px; line-height:1.5; color:var(--color-neutral-300);">Если агент пропал, это отдельный инцидент «агент недоступен», а не 12 ложных алертов по базам за ним. Проверки агента на это время помечаются как «нет данных».</span></div>
+        </main>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;dark&quot;,&quot;light&quot;],&quot;default&quot;:&quot;dark&quot;,&quot;tsType&quot;:&quot;'dark'|'light'&quot;}}">
+class Component extends DCLogic {
+  applyTheme() { const p = this.props.theme; if (p) localStorage.setItem('dozor-theme', p); document.documentElement.setAttribute('data-theme', p || localStorage.getItem('dozor-theme') || 'dark'); }
+  componentDidMount() { this.applyTheme(); }
+  componentDidUpdate() { this.applyTheme(); }
+  renderVals() {
+    const app = [['ph-squares-four', 'Обзор'], ['ph-cube', 'Сервисы'], ['ph-siren', 'Инциденты'], ['ph-calendar-dots', 'Дежурства'], ['ph-broadcast', 'Статус-страницы'], ['ph-stack', 'Окружения'], ['ph-cpu', 'Агенты'], ['ph-gear-six', 'Настройки']];
+    const settings = [['ph-pulse', 'Все проверки'], ['ph-sliders-horizontal', 'Правила алертов'], ['ph-bell-ringing', 'Уведомления'], ['ph-users', 'Участники и роли'], ['ph-key', 'API-токены'], ['ph-lock-key', 'Секреты'], ['ph-plugs', 'Окружения и интеграции'], ['ph-buildings', 'Компания'], ['ph-scroll', 'Журнал действий']];
+    const mk = (items, a) => items.map(([icon, label], i) => ({ icon, label, bg: i === a ? 'var(--color-neutral-800)' : 'transparent', color: i === a ? 'var(--color-text)' : 'var(--color-neutral-300)' }));
+    const prog = (n) => [0, 1, 2, 3].map((i) => i < n ? 'var(--color-accent)' : 'var(--color-neutral-800)');
+    const ok = { icon: 'ph-check', c: 'var(--color-neutral-300)', bd: 'var(--color-divider)' };
+    return {
+      navT1: mk(settings, 3), navT2: mk(settings, 4), navAgents: mk(app, 6),
+      progress1: prog(1), progress2: prog(2), progress3: prog(3),
+      envChoices: [
+        { label: 'production', icon: 'ph-check-square', c: 'var(--color-accent)', bd: 'var(--color-accent)' },
+        { label: 'staging', icon: 'ph-check-square', c: 'var(--color-accent)', bd: 'var(--color-accent)' },
+        { label: 'development', icon: 'ph-check-square', c: 'var(--color-accent)', bd: 'var(--color-accent)' },
+        { label: 'своё…', icon: 'ph-plus', c: 'var(--color-neutral-400)', bd: 'var(--color-neutral-700)' },
+      ],
+      quick: [
+        { name: 'auth', url: 'https://auth.padelapp.club/api', res: '200 · 92 мс', ssl: '62 дня', ...ok },
+        { name: 'sso', url: 'https://sso.padelapp.club/api', res: '200 · 74 мс', ssl: '62 дня', ...ok },
+        { name: 'gateway', url: 'https://gateway.padelapp.club/api', res: '200 · 88 мс', ssl: '75 дней', ...ok },
+        { name: 'oauth', url: 'https://oauth.padelapp.club/api', res: '200 · 101 мс', ssl: '62 дня', ...ok },
+        { name: 'group-chats', url: 'https://external.padelapp.club/gc-api', res: '200 · 130 мс', ssl: '40 дней', ...ok },
+        { name: 'mailer', url: 'https://external.padelapp.club/mailer-api', res: 'timeout 5 с', ssl: '40 дней', icon: 'ph-warning', c: 'var(--color-accent-200)', bd: 'var(--color-accent-700)' },
+        { name: 'openai', url: 'https://openai.padelapp.club/api/health', res: '200 · 210 мс', ssl: '9 дней', ...ok },
+      ],
+      agentSteps: [
+        { label: 'Токен создан', icon: 'ph-check-circle', ic: 'var(--color-accent)', c: 'var(--color-text)' },
+        { label: 'Агент acme-dc-1 подключился', icon: 'ph-check-circle', ic: 'var(--color-accent)', c: 'var(--color-text)' },
+        { label: 'Проверяем доступ к сети…', icon: 'ph-circle-notch', ic: 'var(--color-accent-300)', c: 'var(--color-neutral-300)' },
+        { label: 'Первая проверка', icon: 'ph-circle', ic: 'var(--color-neutral-600)', c: 'var(--color-neutral-500)' },
+      ],
+      discovered: [
+        { icon: 'ph-database', name: 'PostgreSQL · 10.0.4.12:5432' },
+        { icon: 'ph-lightning', name: 'Redis · 10.0.4.20:6379' },
+        { icon: 'ph-tray', name: 'RabbitMQ · 10.0.4.31:15672' },
+      ],
+      members: [
+        { ini: 'ВЫ', name: 'Вы', email: 'you@padelapp.club', role: 'Владелец', cls: 'tag-accent', teams: 'Backend' },
+        { ini: 'АК', name: 'Аня Ковалёва', email: 'anya@padelapp.club', role: 'Админ', cls: 'tag-accent', teams: 'Backend' },
+        { ini: 'ИС', name: 'Игорь Савин', email: 'igor@padelapp.club', role: 'Инженер', cls: 'tag-neutral', teams: 'Backend, Platform' },
+        { ini: 'МЛ', name: 'Марк Лебедев', email: 'mark@padelapp.club', role: 'Инженер', cls: 'tag-neutral', teams: 'ML' },
+        { ini: 'ОП', name: 'Оля Петрова', email: 'olya@padelapp.club', role: 'Наблюдатель', cls: 'tag-neutral', teams: 'Поддержка' },
+        { ini: '—', name: 'dima@padelapp.club', email: 'приглашение отправлено 2 дня назад', role: 'Инженер', cls: 'tag-outline', teams: '—' },
+      ],
+      roles: [
+        { name: 'Владелец', desc: 'удаление компании, передача владения, всё остальное' },
+        { name: 'Админ', desc: 'участники, секреты, интеграции, правила' },
+        { name: 'Инженер', desc: 'сервисы и проверки, ведение инцидентов, дежурства' },
+        { name: 'Наблюдатель', desc: 'только просмотр, подходит для поддержки' },
+      ],
+      tokens: [
+        { name: 'GitLab CI · деплои', mask: 'dz_ci_••••••••7f2a', scopes: ['deploys:write'], used: '2 ч назад', exp: '12.09.2027' },
+        { name: 'Terraform', mask: 'dz_tf_••••••••a01c', scopes: ['services:write', 'checks:write'], used: 'вчера', exp: 'бессрочно' },
+        { name: 'Grafana datasource', mask: 'dz_rd_••••••••3d9e', scopes: ['metrics:read'], used: '1 мин назад', exp: '01.03.2027' },
+        { name: 'Скрипт поддержки', mask: 'dz_rd_••••••••b112', scopes: ['incidents:read'], used: '30 дней назад', exp: 'через 5 дней' },
+      ],
+      scopes: [
+        { key: 'deploys:write', desc: 'отмечать релизы', icon: 'ph-check-square', c: 'var(--color-accent)' },
+        { key: 'incidents:read', desc: 'читать инциденты', icon: 'ph-square', c: 'var(--color-neutral-500)' },
+        { key: 'incidents:write', desc: 'создавать и закрывать', icon: 'ph-square', c: 'var(--color-neutral-500)' },
+        { key: 'services:write', desc: 'сервисы и проверки (IaC)', icon: 'ph-square', c: 'var(--color-neutral-500)' },
+        { key: 'heartbeat:write', desc: 'пинги cron-задач', icon: 'ph-check-square', c: 'var(--color-accent)' },
+      ],
+      agents: [
+        { name: 'acme-dc-1', ver: 'v0.9.2', where: 'Docker · Yandex Cloud · production, staging', checks: 9, ping: '18 мс', seen: 'сейчас', dot: 'var(--color-neutral-500)', glow: 'none', bd: 'transparent', note: 'Postgres, Redis, RabbitMQ, 2 сервера', noteC: 'var(--color-neutral-400)' },
+        { name: 'acme-dc-2', ver: 'v0.9.2', where: 'Helm · k8s prod · production', checks: 8, ping: '22 мс', seen: 'сейчас', dot: 'var(--color-neutral-500)', glow: 'none', bd: 'transparent', note: 'Kafka, 7 deployment-ов', noteC: 'var(--color-neutral-400)' },
+        { name: 'dev-box', ver: 'v0.8.0', where: 'Linux · development', checks: 6, ping: '—', seen: '14 мин', dot: 'var(--color-accent)', glow: '0 0 8px var(--color-accent)', bd: 'var(--color-accent-700)', note: 'Нет связи · устаревшая версия, обновите', noteC: 'var(--color-accent-200)' },
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>

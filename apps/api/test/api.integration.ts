@@ -1,6 +1,8 @@
 // The foundation against the real database of a slot: tenant transaction, roles, audit, Idempotency-Key, paging, e-mail lookup, start.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ErrorResponse } from '@dozor/contracts/common';
 import type { INestApplication } from '@nestjs/common';
 import { uuidv7 } from '@dozor/database/client';
@@ -345,6 +347,42 @@ describe('start', () => {
       expect(lines.join('\n')).not.toContain('dev-only-app');
     } finally {
       await running.close();
+    }
+  });
+
+  it('defines the ops models too: deploys and maintenance answer 200, not 500 (T-152)', async () => {
+    // A modules directory of its own (OS temp): the real deploys, maintenance and ws modules and the header authenticator of the tests.
+    const dir = mkdtempSync(join(tmpdir(), 'dozor-t152-modules-'));
+    const source = (path: string): string => pathToFileURL(join(fileURLToPath(new URL('.', import.meta.url)), ...path.split('/'))).href;
+    const modules: Record<string, string> = {
+      deploys: `export { apiModule } from '${source('../src/modules/deploys/module.ts')}';\n`,
+      maintenance: `export { apiModule } from '${source('../src/modules/maintenance/module.ts')}';\n`,
+      ws: `export { apiModule } from '${source('../src/modules/ws/module.ts')}';\n`,
+      it: `export { itModule as apiModule } from '${source('support.ts')}';\n`,
+    };
+    for (const [name, text] of Object.entries(modules)) {
+      mkdirSync(join(dir, name));
+      writeFileSync(join(dir, name, 'module.ts'), text);
+    }
+    const serviceId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Service.create({ orgId, name: 'shop', type: 'http' }, { transaction })).id);
+    const running = await startFromEnvironment(
+      { DATABASE_URL: url('dozor_app'), ENCRYPTION_KEY: KEY, PORT: '38253', HOST: '127.0.0.1' },
+      { modulesDir: dir, logger: createLogger(() => undefined) },
+    );
+    try {
+      const get = async (path: string): Promise<Answer> => {
+        const response = await fetch(`http://127.0.0.1:38253${path}`, { headers: { 'x-test-user': owner.userId, [ORG_HEADER]: a.orgId } });
+        return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+      };
+      const deploys = await get(`/api/v1/services/${serviceId}/deploys`);
+      expect(deploys.status, JSON.stringify(deploys.body)).toBe(200);
+      expect(deploys.body).toMatchObject({ items: [] });
+      const maintenance = await get('/api/v1/maintenance');
+      expect(maintenance.status, JSON.stringify(maintenance.body)).toBe(200);
+      expect(maintenance.body).toMatchObject({ items: [] });
+    } finally {
+      await running.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

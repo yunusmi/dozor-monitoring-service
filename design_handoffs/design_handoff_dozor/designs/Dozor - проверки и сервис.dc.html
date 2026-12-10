@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/styles.css">
+<link rel="stylesheet" href="dozor-theme.css">
+<script src="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/_ds_bundle.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css">
+<style>
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);}
+a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
+</style>
+</helmet>
+
+<section style="background:var(--color-bg); padding:64px 72px 140px; display:flex; flex-direction:column; gap:56px;">
+  <div style="display:flex; flex-direction:column; gap:10px; max-width:820px;">
+    <div style="font-size:12px; color:var(--color-neutral-400); letter-spacing:.08em; text-transform:uppercase;">Dozor · проверки и страница сервиса</div>
+    <h1 style="margin:0; font-size:40px; font-weight:500; letter-spacing:-.015em;">Все типы проверок, граф зависимостей и вкладки сервиса</h1>
+    <p style="margin:0; font-size:15px; line-height:1.6; color:var(--color-neutral-300); text-wrap:pretty;">Формы используют общий каркас: подключение → что считать сбоем → откуда и как часто. HTTP, Postgres и heartbeat уже показаны в <a href="Dozor - сервисы и окружения.dc.html#S4">S4</a>, <a href="Dozor - настройки.dc.html#G1">G1</a> и <a href="Dozor - аккаунт и прочее.dc.html#X5">X5</a>. <a href="Dozor - карта экранов.dc.html">Все экраны</a></p>
+  </div>
+
+  <!-- K1 ФОРМЫ -->
+  <div id="K1" data-screen-label="K1 Формы проверок" style="display:flex; flex-direction:column; gap:14px;">
+    <span style="font-size:13px; color:var(--color-neutral-400);">K1 · Формы проверок: Redis, RabbitMQ, Kafka, Kubernetes, DNS, TCP</span>
+    <div style="display:grid; grid-template-columns:repeat(3,420px); gap:24px;">
+      <sc-for list="{{ forms }}" as="f" hint-placeholder-count="6">
+        <div style="border-radius:var(--radius-lg); background:var(--color-surface); box-shadow:var(--shadow-md); padding:22px; display:flex; flex-direction:column; gap:14px;">
+          <div style="display:flex; align-items:center; gap:10px;"><i class="ph {{ f.icon }}" style="font-size:22px; color:var(--color-accent);"></i><span style="font-size:16px; font-weight:500;">{{ f.title }}</span><span class="tag tag-neutral" style="margin-left:auto; font-size:10px;">{{ f.from }}</span></div>
+          <span class="card-kicker">Подключение</span>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <sc-for list="{{ f.conn }}" as="c" hint-placeholder-count="4"><div class="field" style="grid-column:{{ c.span }};"><label>{{ c.label }}</label><input class="input" value="{{ c.value }}" style="min-height:34px; font-size:13px;"></div></sc-for>
+          </div>
+          <span class="card-kicker">Сбой, если</span>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <sc-for list="{{ f.rules }}" as="r" hint-placeholder-count="3"><div style="display:grid; grid-template-columns:minmax(0,1fr) 92px; gap:8px; align-items:center; font-size:13px;"><span>{{ r.what }}</span><input class="input" value="{{ r.val }}" style="min-height:32px; font-size:12px;"></div></sc-for>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:var(--radius-md); border:1px solid var(--color-accent-700); font-size:12px;"><i class="ph ph-check-circle" style="color:var(--color-accent); font-size:17px;"></i><span style="flex:1;">{{ f.test }}</span></div>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+
+  <!-- K2 ГРАФ -->
+  <div id="K2" style="display:flex; flex-direction:column; gap:10px;">
+    <span style="font-size:13px; color:var(--color-neutral-400);">K2 · Граф зависимостей</span>
+    <div data-screen-label="K2 Граф зависимостей" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:minmax(0,1fr) 320px; background:var(--color-bg);">
+      <div style="position:relative; background-image:radial-gradient(var(--color-neutral-800) 1px, transparent 1px); background-size:24px 24px;">
+        <div style="position:absolute; top:20px; left:24px; display:flex; align-items:center; gap:10px;"><span style="font-size:22px; font-weight:500;">Зависимости</span><span class="tag tag-neutral">production</span></div>
+        <div style="position:absolute; top:20px; right:20px; display:flex; gap:6px;"><button class="btn btn-ghost btn-icon"><i class="ph ph-minus"></i></button><button class="btn btn-ghost btn-icon"><i class="ph ph-plus"></i></button><button class="btn btn-secondary"><i class="ph ph-magic-wand"></i>Найти по трафику</button></div>
+        <svg viewBox="0 0 960 780" style="position:absolute; inset:0; width:100%; height:100%;" preserveAspectRatio="none">
+          <sc-for list="{{ edges }}" as="e" hint-placeholder-count="12"><path d="{{ e.d }}" fill="none" stroke="{{ e.c }}" stroke-width="{{ e.w }}" stroke-dasharray="{{ e.dash }}"></path></sc-for>
+        </svg>
+        <sc-for list="{{ nodes }}" as="n" hint-placeholder-count="12">
+          <div style="position:absolute; left:{{ n.x }}; top:{{ n.y }}; transform:translate(-50%,-50%); display:flex; align-items:center; gap:8px; padding:8px 12px; border-radius:var(--radius-md); background:var(--color-surface); border:1px solid {{ n.bd }}; box-shadow:{{ n.glow }}; font-size:13px; white-space:nowrap;"><i class="ph {{ n.icon }}" style="color:{{ n.ic }};"></i>{{ n.name }}</div>
+        </sc-for>
+        <div style="position:absolute; bottom:20px; left:24px; display:flex; gap:16px; font-size:11px; color:var(--color-neutral-400);"><span style="display:flex; gap:6px; align-items:center;"><span style="width:16px; height:2px; background:var(--color-neutral-600);"></span>задана вручную</span><span style="display:flex; gap:6px; align-items:center;"><span style="width:16px; height:0; border-top:2px dashed var(--color-neutral-600);"></span>найдена по трафику агента</span><span style="display:flex; gap:6px; align-items:center;"><span style="width:16px; height:2px; background:var(--color-accent);"></span>путь сбоя</span></div>
+      </div>
+      <div style="background:var(--color-surface); padding:24px; display:flex; flex-direction:column; gap:14px;">
+        <span class="card-kicker">Выбрано</span>
+        <span style="font-size:18px; font-weight:500; display:flex; gap:8px; align-items:center;"><i class="ph ph-database" style="color:var(--color-accent);"></i>postgresql</span>
+        <span style="font-size:13px; color:var(--color-neutral-300); line-height:1.5;">Если упадёт, затронет 5 сервисов и 2 компонента статус-страницы. Алерты от них свернутся в один инцидент.</span>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <span style="font-size:12px; color:var(--color-neutral-400);">Зависят от него</span>
+          <sc-for list="{{ dependents }}" as="d" hint-placeholder-count="5"><span style="display:flex; align-items:center; gap:10px; font-size:13px;"><i class="ph ph-arrow-bend-down-right" style="color:var(--color-neutral-500);"></i>{{ d.name }}<span style="margin-left:auto; font-size:11px; color:var(--color-neutral-400);">{{ d.how }}</span></span></sc-for>
+        </div>
+        <div style="margin-top:auto; display:flex; gap:8px;"><button class="btn btn-ghost"><i class="ph ph-link"></i>Связь</button><button class="btn btn-secondary" style="margin-left:auto;">Открыть сервис</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- K3–K6 ВКЛАДКИ СЕРВИСА -->
+  <div style="display:flex; flex-wrap:wrap; gap:48px;">
+    <div id="K3" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">K3 · Сервис → Метрики приложения (p95, 5xx)</span>
+      <div data-screen-label="K3 Метрики" style="width:1280px; height:760px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; background:var(--color-bg); padding:24px 32px; box-sizing:border-box; display:flex; flex-direction:column; gap:18px;">
+        <div style="display:flex; align-items:center; gap:10px;"><span style="width:10px; height:10px; border-radius:50%; background:var(--color-neutral-500);"></span><span style="font-size:24px; font-weight:500;">gateway</span><div class="seg" style="margin-left:auto;"><label class="seg-opt"><input type="radio" name="mr">1 ч</label><label class="seg-opt"><input type="radio" name="mr" checked>24 ч</label><label class="seg-opt"><input type="radio" name="mr">7 дн</label></div></div>
+        <div style="display:flex; gap:22px; font-size:13px; background:linear-gradient(to right,var(--color-divider),var(--color-divider) calc(100% - 48px),transparent) no-repeat bottom / 100% 1px;"><sc-for list="{{ tabsMetrics }}" as="t" hint-placeholder-count="6"><span style="padding:8px 0; color:{{ t.c }}; box-shadow:{{ t.line }};">{{ t.label }}</span></sc-for></div>
+        <div style="display:flex; align-items:center; gap:10px; font-size:12px; color:var(--color-neutral-400);"><i class="ph ph-chart-line-up"></i>Источник: Prometheus · http_request_duration_seconds, http_requests_total · <span style="color:var(--color-accent-300);">изменить</span></div>
+        <div style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px;">
+          <sc-for list="{{ metricKpis }}" as="k" hint-placeholder-count="4"><div class="card" style="gap:4px;"><span style="font-size:12px; color:var(--color-neutral-400);">{{ k.l }}</span><span style="font-size:24px; font-weight:500;">{{ k.v }}</span><span style="font-size:11px; color:{{ k.c }};">{{ k.s }}</span></div></sc-for>
+        </div>
+        <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px; flex:1; min-height:0;">
+          <div class="card" style="gap:10px;">
+            <div style="display:flex; align-items:center;"><span class="card-kicker">Задержка p50 / p95 / p99</span><span style="margin-left:auto; font-size:11px; color:var(--color-neutral-400);">деплой v1.4.2 ↓</span></div>
+            <div style="flex:1; position:relative; display:flex; align-items:flex-end; gap:3px;">
+              <sc-for list="{{ latBars }}" as="b" hint-placeholder-count="48"><div style="flex:1; display:flex; flex-direction:column; justify-content:flex-end; gap:1px; height:100%;"><span style="height:{{ b.p99 }}; background:var(--color-neutral-800); border-radius:1px;"></span><span style="height:{{ b.p95 }}; background:{{ b.c95 }}; border-radius:1px;"></span><span style="height:{{ b.p50 }}; background:var(--color-neutral-500); border-radius:1px;"></span></div></sc-for>
+              <span style="position:absolute; top:0; bottom:0; left:75%; width:1px; background:var(--color-accent-300);"></span>
+            </div>
+          </div>
+          <div class="card" style="gap:10px;">
+            <span class="card-kicker">Медленные и ошибочные маршруты</span>
+            <div style="display:grid; grid-template-columns:minmax(0,1fr) 70px 70px 70px; gap:10px; font-size:11px; color:var(--color-neutral-400); text-transform:uppercase; letter-spacing:.06em;"><span>Маршрут</span><span>RPS</span><span>p95</span><span>5xx</span></div>
+            <sc-for list="{{ routes }}" as="r" hint-placeholder-count="6"><div style="display:grid; grid-template-columns:minmax(0,1fr) 70px 70px 70px; gap:10px; font-size:13px; align-items:center;"><span style="font-family:ui-monospace,Menlo,monospace; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{{ r.route }}</span><span style="color:var(--color-neutral-300);">{{ r.rps }}</span><span style="color:{{ r.c95 }};">{{ r.p95 }}</span><span style="color:{{ r.c5 }};">{{ r.e5 }}</span></div></sc-for>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="K4" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">K4 · Сервис → SSL</span>
+      <div data-screen-label="K4 SSL" style="width:620px; height:560px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); background:var(--color-bg); padding:24px 28px; box-sizing:border-box; display:flex; flex-direction:column; gap:14px;">
+        <span style="font-size:18px; font-weight:500;">SSL-сертификаты · gateway</span>
+        <sc-for list="{{ certs }}" as="c" hint-placeholder-count="3">
+          <div class="card" style="gap:8px; border:1px solid {{ c.bd }};">
+            <div style="display:flex; align-items:center; gap:10px;"><i class="ph ph-lock" style="color:{{ c.ic }};"></i><span style="font-size:14px;">{{ c.domain }}</span><span style="margin-left:auto; font-size:13px; color:{{ c.dc }};">{{ c.days }}</span></div>
+            <div style="height:4px; border-radius:2px; background:var(--color-neutral-800); position:relative;"><span style="position:absolute; left:0; top:0; bottom:0; width:{{ c.w }}; border-radius:2px; background:{{ c.bar }};"></span></div>
+            <span style="font-size:12px; color:var(--color-neutral-400);">{{ c.meta }}</span>
+          </div>
+        </sc-for>
+        <span style="font-size:12px; color:var(--color-neutral-400); line-height:1.5;">Пороги: предупреждение за 14 дней, критично за 3 · проверка раз в 6 ч и сразу после деплоя</span>
+      </div>
+    </div>
+
+    <div id="K5" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">K5 · Сервис → Деплои</span>
+      <div data-screen-label="K5 Деплои" style="width:620px; height:560px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); background:var(--color-bg); padding:24px 28px; box-sizing:border-box; display:flex; flex-direction:column; gap:12px;">
+        <span style="font-size:18px; font-weight:500;">Деплои · gateway</span>
+        <sc-for list="{{ deploys }}" as="d" hint-placeholder-count="6">
+          <div style="display:grid; grid-template-columns:70px minmax(0,1fr) auto; gap:12px; align-items:center; padding:10px 0; background:linear-gradient(to right,var(--color-divider),var(--color-divider) calc(100% - 48px),transparent) no-repeat bottom / 100% 1px;">
+            <span class="tag tag-neutral" style="justify-content:center;">{{ d.v }}</span>
+            <span style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:13px;">{{ d.msg }}</span><span style="font-size:11px; color:var(--color-neutral-400);">{{ d.meta }}</span></span>
+            <span style="font-size:12px; color:{{ d.c }};">{{ d.after }}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+
+    <div id="K6" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">K6 · Сервис → История</span>
+      <div data-screen-label="K6 История" style="width:620px; height:560px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); background:var(--color-bg); padding:24px 28px; box-sizing:border-box; display:flex; flex-direction:column; gap:14px;">
+        <div style="display:flex; align-items:center;"><span style="font-size:18px; font-weight:500;">История · gateway</span><span style="margin-left:auto; font-size:13px; color:var(--color-neutral-300);">99,93% за 90 дней</span></div>
+        <div style="display:grid; grid-template-columns:repeat(13,1fr); gap:4px;"><sc-for list="{{ heat }}" as="h" hint-placeholder-count="91"><span style="aspect-ratio:1; border-radius:3px; background:{{ h }};"></span></sc-for></div>
+        <div style="display:flex; gap:12px; font-size:11px; color:var(--color-neutral-400);"><span style="display:flex; gap:6px; align-items:center;"><span style="width:10px; height:10px; border-radius:2px; background:var(--color-neutral-700);"></span>без сбоев</span><span style="display:flex; gap:6px; align-items:center;"><span style="width:10px; height:10px; border-radius:2px; background:var(--color-accent-700);"></span>деградация</span><span style="display:flex; gap:6px; align-items:center;"><span style="width:10px; height:10px; border-radius:2px; background:var(--color-accent);"></span>простой</span></div>
+        <sc-for list="{{ svcHist }}" as="h" hint-placeholder-count="4"><div style="display:flex; gap:12px; font-size:13px;"><span style="color:var(--color-neutral-400); width:64px;">{{ h.d }}</span><span style="flex:1;">{{ h.t }}</span><span style="color:var(--color-neutral-400);">{{ h.dur }}</span></div></sc-for>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;dark&quot;,&quot;light&quot;],&quot;default&quot;:&quot;dark&quot;,&quot;tsType&quot;:&quot;'dark'|'light'&quot;}}">
+class Component extends DCLogic {
+  applyTheme() { const p = this.props.theme; if (p) localStorage.setItem('dozor-theme', p); document.documentElement.setAttribute('data-theme', p || localStorage.getItem('dozor-theme') || 'dark'); }
+  componentDidMount() { this.applyTheme(); }
+  componentDidUpdate() { this.applyTheme(); }
+  renderVals() {
+    const c = (label, value, span) => ({ label, value, span: span ? '1 / -1' : 'auto' });
+    const r = (what, val) => ({ what, val });
+    const N = 'var(--color-neutral-700)', A = 'var(--color-accent)';
+    const node = (name, icon, x, y, st) => ({ name, icon, x, y, bd: st === 'bad' ? A : st === 'warn' ? 'var(--color-accent-600)' : N, glow: st === 'bad' ? '0 0 16px color-mix(in srgb,var(--color-accent) 35%,transparent)' : 'none', ic: st ? 'var(--color-accent)' : 'var(--color-neutral-400)' });
+    const P = { web: [480, 90], gw: [480, 230], auth: [250, 360], sso: [130, 500], oauth: [330, 500], ext: [720, 360], gc: [640, 500], mail: [820, 500], push: [560, 360], pg: [300, 660], redis: [500, 660], rmq: [720, 660] };
+    const pct = ([x, y]) => [(x / 960 * 100).toFixed(1) + '%', (y / 780 * 100).toFixed(1) + '%'];
+    const n = (k, name, icon, st) => { const [x, y] = pct(P[k]); return node(name, icon, x, y, st); };
+    const edge = (a, b, bad, dash) => { const [x1, y1] = P[a], [x2, y2] = P[b]; const my = (y1 + y2) / 2; return { d: `M${x1} ${y1} C${x1} ${my} ${x2} ${my} ${x2} ${y2}`, c: bad ? A : 'var(--color-neutral-600)', w: bad ? 2 : 1.2, dash: dash ? '5 5' : '0' }; };
+    const tabs = (arr, a) => arr.map((label, i) => ({ label, c: i === a ? 'var(--color-text)' : 'var(--color-neutral-400)', line: i === a ? 'inset 0 -2px 0 var(--color-accent)' : 'none' }));
+    const heatSeed = [44, 61, 62, 77, 89, 90];
+    return {
+      forms: [
+        { icon: 'ph-lightning', title: 'Redis', from: 'агент', conn: [c('Хост', 'redis.internal'), c('Порт', '6379'), c('Пароль', '{secret: redis-password}', true), c('TLS и CA', 'вкл · yc-root-ca', true)], rules: [r('PING не ответил за', '5000 мс'), r('Hit rate ниже', '80 %'), r('Память выше', '90 %')], test: 'PONG · 2 мс · hit rate 94,7% · 12 клиентов' },
+        { icon: 'ph-tray', title: 'RabbitMQ', from: 'агент', conn: [c('Management URL', 'http://rabbit.internal:15672', true), c('Логин и пароль', '{secret: rabbitmq-admin}', true), c('Vhost', '/'), c('Очереди', 'все')], rules: [r('Узел не здоров', '—'), r('messages_ready больше', '1000'), r('Нет consumers дольше', '2 мин')], test: 'Узел здоров · 14 очередей · notifications: 0' },
+        { icon: 'ph-stack', title: 'Kafka', from: 'агент', conn: [c('Брокеры', 'kafka-1:9092, kafka-2:9092', true), c('SASL', 'SCRAM-SHA-512'), c('Учётка', '{secret: kafka-mon}'), c('Группы', 'events-*', true)], rules: [r('Брокеров доступно меньше', '2'), r('Lag группы больше', '5000'), r('Нет лидера у партиций', '—')], test: '3 брокера · events-consumer lag 120' },
+        { icon: 'ph-cube', title: 'Kubernetes', from: 'агент (Helm)', conn: [c('Кластер', 'k8s-prod (in-cluster)', true), c('Namespace', 'prod'), c('Селектор', 'app.kubernetes.io/part-of=padel')], rules: [r('Готовых реплик меньше', '100 %'), r('Рестартов за 10 мин больше', '3'), r('Под в CrashLoopBackOff', 'сразу')], test: '7 deployment-ов · 21/21 подов готовы' },
+        { icon: 'ph-at', title: 'DNS', from: '3 региона', conn: [c('Имя', 'gateway.padelapp.club', true), c('Тип записи', 'A'), c('Резолвер', '1.1.1.1')], rules: [r('Не резолвится', '—'), r('Ответ не равен', '84.201.0.0/16'), r('Время ответа больше', '300 мс')], test: 'A 84.201.147.22 · 18 мс · совпадает' },
+        { icon: 'ph-plug', title: 'TCP / ping', from: 'облако или агент', conn: [c('Хост', 'smtp.padelapp.club'), c('Порт', '587'), c('Режим', 'TCP connect'), c('Ожидаемый баннер', '220', false)], rules: [r('Не подключился за', '5000 мс'), r('Потери ICMP больше', '20 %'), r('Баннер не совпал', '—')], test: 'Подключено · 24 мс · 220 smtp ready' },
+      ],
+      nodes: [
+        n('web', 'checkout-web', 'ph-browser'), n('gw', 'gateway', 'ph-globe', 'warn'), n('auth', 'auth', 'ph-globe', 'warn'), n('sso', 'sso', 'ph-globe'), n('oauth', 'oauth', 'ph-globe'),
+        n('ext', 'external', 'ph-globe', 'warn'), n('gc', 'group-chats', 'ph-globe'), n('mail', 'mailer', 'ph-globe'), n('push', 'push-notifications', 'ph-globe'),
+        n('pg', 'postgresql', 'ph-database', 'bad'), n('redis', 'redis', 'ph-lightning'), n('rmq', 'rabbitmq', 'ph-tray'),
+      ],
+      edges: [edge('web', 'gw', true), edge('gw', 'auth', true), edge('gw', 'push'), edge('gw', 'ext', true), edge('auth', 'sso'), edge('auth', 'oauth'), edge('auth', 'pg', true), edge('ext', 'gc'), edge('ext', 'mail'), edge('ext', 'pg', true, true), edge('push', 'rmq'), edge('auth', 'redis', false, true), edge('gc', 'redis', false, true)],
+      dependents: [{ name: 'auth', how: 'вручную' }, { name: 'external', how: 'по трафику' }, { name: 'gateway', how: 'через auth' }, { name: 'group-chats', how: 'через external' }, { name: 'checkout-web', how: 'через gateway' }],
+      tabsMetrics: tabs(['Эндпоинты', 'Метрики', 'Зависимости', 'SSL', 'Деплои', 'История'], 1),
+      metricKpis: [{ l: 'Запросов/с', v: '412', s: '+8% к вчера', c: 'var(--color-neutral-400)' }, { l: 'p95', v: '180 мс', s: 'порог 2 с', c: 'var(--color-neutral-400)' }, { l: 'Ошибки 5xx', v: '0,4%', s: 'после деплоя было 2,1%', c: 'var(--color-accent-300)' }, { l: 'SQL p95', v: '24 мс', s: 'db_query_duration_seconds', c: 'var(--color-neutral-400)' }],
+      latBars: Array.from({ length: 48 }, (_, i) => { const spike = i >= 36 && i <= 38; return { p50: (10 + (i * 7) % 6) + '%', p95: (spike ? 45 : 18 + (i * 11) % 10) + '%', p99: (spike ? 30 : 12 + (i * 5) % 8) + '%', c95: spike ? 'var(--color-accent)' : 'var(--color-neutral-600)' }; }),
+      routes: [
+        { route: 'POST /push-api/send', rps: '38', p95: '1,4 с', e5: '1,8%', c95: 'var(--color-accent-200)', c5: 'var(--color-accent-200)' },
+        { route: 'GET /api/v1/bookings', rps: '96', p95: '310 мс', e5: '0,1%', c95: 'var(--color-neutral-300)', c5: 'var(--color-neutral-300)' },
+        { route: 'POST /api/v1/payments', rps: '12', p95: '640 мс', e5: '0,3%', c95: 'var(--color-neutral-300)', c5: 'var(--color-neutral-300)' },
+        { route: 'GET /notifications-api/list', rps: '71', p95: '140 мс', e5: '0%', c95: 'var(--color-neutral-300)', c5: 'var(--color-neutral-300)' },
+        { route: 'GET /api/v1/courts', rps: '120', p95: '88 мс', e5: '0%', c95: 'var(--color-neutral-300)', c5: 'var(--color-neutral-300)' },
+        { route: 'POST /api/v1/auth/refresh', rps: '54', p95: '72 мс', e5: '0%', c95: 'var(--color-neutral-300)', c5: 'var(--color-neutral-300)' },
+      ],
+      certs: [
+        { domain: 'gateway.padelapp.club', days: '75 дней', w: '83%', meta: "Let's Encrypt R11 · до 14.02.2027 · SAN: gateway, *.gateway", bd: 'transparent', ic: 'var(--color-neutral-400)', dc: 'var(--color-neutral-300)', bar: 'var(--color-neutral-500)' },
+        { domain: 'auth.padelapp.club', days: '9 дней', w: '10%', meta: 'Let’s Encrypt R11 · до 10.12.2026 · certbot не обновил', bd: 'var(--color-accent-700)', ic: 'var(--color-accent)', dc: 'var(--color-accent-200)', bar: 'var(--color-accent)' },
+        { domain: 'push.padelapp.club', days: '210 дней', w: '100%', meta: 'GlobalSign · до 29.06.2027 · TLS 1.3', bd: 'transparent', ic: 'var(--color-neutral-400)', dc: 'var(--color-neutral-300)', bar: 'var(--color-neutral-500)' },
+      ],
+      deploys: [
+        { v: '1.4.2', msg: 'push: батчинг отправки в FCM', meta: '2 ч назад · GitLab CI · Аня К.', after: '5xx 2,1% → 0,4%', c: 'var(--color-accent-300)' },
+        { v: '1.4.1', msg: 'fix: таймаут notifications-api', meta: 'вчера · GitLab CI', after: 'без изменений', c: 'var(--color-neutral-400)' },
+        { v: '1.4.0', msg: 'новый роутинг /api/v1', meta: '27 нояб · GitLab CI', after: 'инцидент INC-144 через 4 мин', c: 'var(--color-accent-200)' },
+        { v: '1.3.9', msg: 'обновление зависимостей', meta: '24 нояб · вручную', after: 'без изменений', c: 'var(--color-neutral-400)' },
+        { v: '1.3.8', msg: 'rate-limit для /push-api', meta: '20 нояб · GitLab CI', after: 'p95 −30%', c: 'var(--color-accent-300)' },
+      ],
+      heat: Array.from({ length: 91 }, (_, i) => heatSeed.includes(i) ? (i % 2 ? 'var(--color-accent)' : 'var(--color-accent-700)') : 'var(--color-neutral-700)'),
+      svcHist: [{ d: 'сегодня', t: 'INC-147 · /push-api/health → 503', dur: '14 мин' }, { d: '27 нояб', t: 'INC-144 · рост 5xx после 1.4.0', dur: '48 мин' }, { d: '12 нояб', t: 'Плановые работы · API-шлюз', dur: '20 мин' }, { d: '3 нояб', t: 'Деградация · p95 > 2 с', dur: '11 мин' }],
+    };
+  }
+}
+</script>
+</body>
+</html>

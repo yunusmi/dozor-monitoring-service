@@ -12,12 +12,11 @@ import { createNetworkPolicy, type DnsQuery, nodeDialer, systemClock } from '@do
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { defineEndpoint, NONE, userOrToken } from '@dozor/contracts/common';
 import { createAppDatabase, parseDatabaseUrl } from '@dozor/database/client';
-import { defineCoreModels } from '@dozor/database/models/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { url } from '../../../test/slots.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
-import { createApi } from '../../app/bootstrap.ts';
+import { createApi, defineApiModels } from '../../app/bootstrap.ts';
 import { type ApiDatabase, type AuthRequest, type Authenticator, Ctx, detached, type Principal, type RequestContext, Route } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { ProbeSlots } from '../../app/probe-steps.ts';
@@ -218,7 +217,7 @@ beforeAll(async () => {
   fixtures = appDatabase();
   small = createAppDatabase(
     { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 2, acquireTimeoutMs: 10_000, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: 'dozor-api-it-t202' },
-    defineCoreModels,
+    defineApiModels,
   );
   owner = await createPerson(fixtures);
   a = await createCompany(fixtures, owner);

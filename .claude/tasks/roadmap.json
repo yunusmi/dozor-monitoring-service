@@ -9058,7 +9058,9 @@
         "packages/database/src/client/integration/migrations.integration.ts",
         "apps/worker/src/worker.ts",
         "apps/worker/src/config.ts",
-        "apps/worker/src/config.test.ts"
+        "apps/worker/src/config.test.ts",
+        "apps/api/src/modules/auth/core.ts",
+        "apps/worker/src/integration/notifier-wiring.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

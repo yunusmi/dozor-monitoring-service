@@ -1,5 +1,5 @@
 // The way of every request after the guard, in this order:
-//   1. body read with its limits, then params, query and body validated by the contract (ContractPipe);
+//   1. body read with its limits (a route without a body: a few bytes, body-policy.ts), then params, query and body validated by the contract (ContractPipe);
 //   2. the company of the request: `{org}` of the path, the company of the token, agent or path secret, or the X-Dozor-Org header;
 //   3. ONE transaction with app.org_id (db.tenant), or app.user_id for `minRole: 'user'` (db.user), or a tenant scope of a fresh
 //      company id with app.user_id (`newOrg` routes), or none for public routes (they get request-owned scopes, public-scopes.ts);
@@ -31,7 +31,7 @@ import { summaryOf } from './error-filter.ts';
 import { ApiError, FoundationError } from './errors.ts';
 import { IdempotentCall, type IdempotencyOwner, notRepeatable, readIdempotencyKey, requestHash, type StoredAnswer } from './idempotency.ts';
 import { ContractPipe, parseQuery, type RawInput, type ValidInput } from './input.ts';
-import { DEFAULT_BODY_LIMITS, readJsonBody } from './json-body.ts';
+import { readJsonBody, readNoBody } from './json-body.ts';
 import type { Logger } from './logger.ts';
 import { Detached, type Finish, type FirstStep, type Hold, probeInSteps, type ProbeSlots } from './probe-steps.ts';
 import { PublicScopes } from './public-scopes.ts';
@@ -246,7 +246,8 @@ export class RequestPipeline implements NestInterceptor {
     const raw: RawInput = {
       params: authRequestOf(request).params,
       query: parseQuery(request.url),
-      body: await readJsonBody(request, DEFAULT_BODY_LIMITS),
+      // A route without a body reads a few bytes at most (T-211); the others JSON up to 1 MiB.
+      body: route.body.kind === 'none' ? await readNoBody(request, route.body) : await readJsonBody(request, route.body.limits),
     };
     const input = new ContractPipe(route.endpoint).transform(raw);
     const key = route.endpoint.idempotent ? readIdempotencyKey(request.headers['idempotency-key']) : undefined;

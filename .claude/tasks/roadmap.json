@@ -8884,13 +8884,14 @@
       "owns": [
         "apps/api/src/app/modules.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "runs under 15 s alone or has a justified timeout",
         "no flake in a full api run under load"
       ],
       "evidence": [
-        "modules.test 1.4-1.9 s alone (was 2-7 s); api unit 1129 ok; lint/typecheck ok; check-diff ok"
+        "modules.test 1.4-1.9 s alone (was 2-7 s); api unit 1129 ok; lint/typecheck ok; check-diff ok",
+        "reviewer APPROVED r1; orchestrator run after merging main: api typecheck ok, src/app 150 ok, modules.test 1.4 s"
       ],
       "review": null,
       "blockers": [],
@@ -10828,7 +10829,7 @@
         "apps/worker/src/notifier/push/off.ts",
         "apps/worker/src/notifier/push/off.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "step0 test fails if step0 is removed from the fromPayload check",
         "a dropped value is reported",
@@ -10838,7 +10839,8 @@
         "from the T-304 review: push_off cancellations are visible - a counter metric or a periodic warn, not only an info line per delivery"
       ],
       "evidence": [
-        "4 commits; check-diff 9 files ok; orchestrator runs worker unit"
+        "4 commits; check-diff 9 files ok; orchestrator runs worker unit",
+        "reviewer APPROVED r1; orchestrator run after merging main: worker typecheck + eslint ok, worker unit 91 files 1157 ok"
       ],
       "review": null,
       "blockers": [],

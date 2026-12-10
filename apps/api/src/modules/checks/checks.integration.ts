@@ -14,6 +14,7 @@ import { createLogger } from '../../app/logger.ts';
 import { ProbeSlots } from '../../app/probe-steps.ts';
 import { apiModule as secrets } from '../secrets/module.ts';
 import { apiModule as services } from '../services/module.ts';
+import { percentileOf } from '../services/overview.ts';
 import { apiModule as tokens } from '../tokens/module.ts';
 import { apiModule as ws } from '../ws/module.ts';
 import { TEST_RUN_RETRY_S, TestRuns } from './gate.ts';
@@ -21,6 +22,7 @@ import { checksModule } from './module.ts';
 import { cloudPolicy, TEST_PROBE_CAPS } from './probe.ts';
 
 const USER_HEADER = 'x-test-user';
+const HOUR = 3_600_000;
 
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
@@ -742,6 +744,51 @@ describe('GET /checks/{id}/results (environment filtering)', () => {
       expect(answer.body.points.length, step).toBeGreaterThan(0);
       for (const p of answer.body.points) expect(p, step).toMatchObject({ total: 0, failed: 0, avg_latency_ms: null, p95_latency_ms: null });
     }
+  });
+
+  it('T-323: a mixed bucket (19 timeouts over two environments + 1 answer at 5000 ms in one hour) has a p95 of the answer, not of the timeouts', async () => {
+    const mixed = await newCheck();
+    const hour = new Date();
+    hour.setUTCMinutes(0, 0, 0);
+    const start = hour.getTime() - 2 * HOUR;
+    const at = (envId: string, second: number, outcome: NewResult['outcome'], latency: number | null): NewResult => ({ ...row(mixed, envId, 0, outcome, latency), time: new Date(start + second * 1000) });
+    await write([
+      ...Array.from({ length: 10 }, (_, i) => at(a.envId, i, 'fail', null)),
+      ...Array.from({ length: 9 }, (_, i) => at(devEnv, 100 + i, 'fail', null)),
+      at(a.envId, 200, 'ok', 5000),
+    ]);
+    // Timescale keeps the 19 timeouts at 0 ms in [0, 100) ms: read as stored, the p95 of the hour would be ~100 ms.
+    const stored = await db.tenant(a.orgId, ({ query }) => query('SELECT env_id, latency_count, latency_histogram FROM check_results_1h_of_org WHERE check_id = $1', [mixed]));
+    const raw: number[] = [];
+    for (const r of stored) {
+      const histogram: unknown = r['latency_histogram'];
+      if (Array.isArray(histogram)) histogram.forEach((c: unknown, i) => (raw[i] = (raw[i] ?? 0) + Number(c)));
+    }
+    expect(raw[1]).toBe(19);
+    expect(percentileOf(raw, 0.95, 5000)).toBeLessThanOrEqual(100);
+    expect(stored.map((r) => Number(r['latency_count'])).sort((x, y) => x - y)).toEqual([0, 1]);
+    for (const step of ['1h', '1d']) {
+      const answer = await results(mixed, `?step=${step}`);
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+      expect(answer.body.points, step).toHaveLength(1);
+      expect(answer.body.points[0], step).toMatchObject({ total: 20, failed: 19, avg_latency_ms: 5000, p95_latency_ms: 5000 });
+      // one environment of timeouts only: nothing answered there, no p95; the other one has the answer alone
+      expect((await results(mixed, `?step=${step}&env=${devEnv}`)).body.points[0], step).toMatchObject({ total: 9, p95_latency_ms: null });
+      expect((await results(mixed, `?step=${step}&env=${a.envId}`)).body.points[0], step).toMatchObject({ total: 11, p95_latency_ms: 5000 });
+    }
+  });
+
+  it('T-323: mostly timeouts with a few slow answers: the p95 is of the answers (800 ms), never ~95 ms', async () => {
+    const slow = await newCheck();
+    const hour = new Date();
+    hour.setUTCMinutes(0, 0, 0);
+    const start = hour.getTime() - 3 * HOUR;
+    const at = (second: number, outcome: NewResult['outcome'], latency: number | null): NewResult => ({ ...row(slow, a.envId, 0, outcome, latency), time: new Date(start + second * 1000) });
+    await write([...Array.from({ length: 40 }, (_, i) => at(i, 'fail', null)), at(50, 'ok', 780), at(51, 'ok', 790), at(52, 'no_data', null)]);
+    const point = (await results(slow, '?step=1h')).body.points[0];
+    expect(point).toMatchObject({ total: 42, failed: 40, avg_latency_ms: 785 });
+    expect(point?.p95_latency_ms).toBeGreaterThanOrEqual(780);
+    expect(point?.p95_latency_ms).toBeLessThanOrEqual(790);
   });
 
   it('results sharing an instant (a judged row, a no_data row of the same location, other locations and environments) are each served once across page boundaries', async () => {

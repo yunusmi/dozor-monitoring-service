@@ -1,7 +1,7 @@
 // The figures of the overview (A1) from check results and incidents (T-023). The API has no models for them (ApiModels are the
 // core models), so they are read with raw statements of the scope: the `*_of_org` views of the results and `incidents`, under the RLS
 // of the company. Everything is filtered by the environments shown (in scope and asked), counts included (Q-51). The route and the
-// rest of the read model are the module `overview` (T-342); `percentileOf` is also used by the results of the checks module.
+// rest of the read model are the module `overview` (T-342); `percentileOf` and `addLatencies` are also used by the results of the checks module.
 import type { Tenant } from './store.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -30,9 +30,10 @@ export async function serviceFigures(tenant: Tenant, serviceIds: readonly string
     [new Date(now.getTime() - UPTIME_DAYS * DAY_MS), [...envIds], [...serviceIds]],
   );
   // p95 from the hourly aggregate (`histogram(latency_ms, 0, 10000, 100)`: one bucket below 0, 100 buckets of 100 ms, one at 10 s
-  // and above), never from the raw rows: the overview is the home page.
+  // and above), never from the raw rows: the overview is the home page. Each row brings its own latency_count: the rows without a
+  // latency are taken out of its histogram (addLatencies), as the results of a check do (T-323).
   const hours = await tenant.query(
-    `SELECT c.service_id, h.total, h.no_data, h.latency_max, h.latency_histogram
+    `SELECT c.service_id, h.total, h.no_data, h.latency_max, h.latency_count, h.latency_histogram
        FROM public.check_results_1h_of_org h JOIN public.checks c ON c.org_id = h.org_id AND c.id = h.check_id
       WHERE h.bucket >= $1 AND h.env_id = ANY ($2::uuid[]) AND c.service_id = ANY ($3::uuid[])`,
     [new Date(now.getTime() - DAY_MS), [...envIds], [...serviceIds]],
@@ -45,8 +46,7 @@ export async function serviceFigures(tenant: Tenant, serviceIds: readonly string
     entry.results += num(row['total']) - num(row['no_data']);
     const peak = row['latency_max'];
     if (peak !== null && peak !== undefined && Number.isFinite(Number(peak))) entry.max = Math.max(entry.max ?? 0, Number(peak));
-    const buckets = row['latency_histogram'];
-    if (Array.isArray(buckets)) buckets.forEach((count, i) => (entry.histogram[i] = (entry.histogram[i] ?? 0) + num(count)));
+    addLatencies(entry.histogram, row['latency_histogram'], row['latency_count']);
     recent.set(id, entry);
   }
   const ids = new Set([...uptime.map((row) => String(row['service_id'])), ...recent.keys()]);
@@ -65,6 +65,31 @@ export async function serviceFigures(tenant: Tenant, serviceIds: readonly string
 
 const BUCKET_MS = 100;
 const TOP_MS = 10_000;
+
+/**
+ * Adds the latency histogram of ONE aggregate row to `into`, without the results that had no latency. Timescale's histogram() takes a
+ * NULL latency (a timeout, a no_data row) as 0 ms and counts it in [0, 100) ms (index 1; index 0 is below 0): an hour of timeouts
+ * would show a p95 of ~95 ms. `latencyCount` is count(latency_ms) of the same row (NULLs not counted), so the excess of the histogram
+ * over it is those results; it is taken out of index 1, then 0. The count must come from the same row as the histogram, never from
+ * another statement: the newest bucket of a real-time aggregate grows between two reads, and a count read apart would leave timeouts in
+ * (or take real answers out). A row that is malformed or whose excess does not fit the lowest buckets adds nothing: no p95 rather than
+ * a wrong one.
+ */
+export function addLatencies(into: number[], histogram: unknown, latencyCount: unknown): void {
+  if (!Array.isArray(histogram)) return;
+  const counts = histogram.map((c: unknown) => (c === null || c === undefined ? 0 : Number(c)));
+  if (counts.some((c) => !Number.isFinite(c) || c < 0)) return;
+  const answered = latencyCount === null || latencyCount === undefined ? 0 : Number(latencyCount);
+  if (!Number.isFinite(answered) || answered <= 0) return;
+  let excess = Math.max(0, counts.reduce((n, c) => n + c, 0) - answered);
+  for (const index of [1, 0]) {
+    const taken = Math.min(excess, counts[index] ?? 0);
+    counts[index] = (counts[index] ?? 0) - taken;
+    excess -= taken;
+  }
+  if (excess > 0) return;
+  counts.forEach((c, i) => (into[i] = (into[i] ?? 0) + c));
+}
 
 /**
  * A percentile of a Timescale histogram (index 0: below 0, 1..100: [100 (i-1), 100 i) ms, 101: 10 s and above), interpolated

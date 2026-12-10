@@ -12536,13 +12536,15 @@
       "owns": [
         "apps/api/src/modules/status/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "pages under a DNS row revoked from the status editor are released in the same transaction and answer 404 in the same process",
         "lock order as T-356",
         "integration test"
       ],
-      "evidence": [],
+      "evidence": [
+        "reviewer APPROVED r1 + follow-up b7f37cda APPROVED; api unit 84/1234, status/domains/public integration 9 files/89 on dozor_t357a/b; check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

@@ -231,7 +231,7 @@
 | T-320 | Agent results minors (found during T-318 review): first-connect waiters of a session that already failed are not published; runbook precondition on the main queue length | backend | T-318 | ⬜ TODO |  |  |
 | T-321 | Web imports minors (found during T-085 review) | frontend | T-085 | ⬜ TODO |  |  |
 | T-322 | Services SSL/limits test minors (found during T-200 review) | backend | T-200 | ⬜ TODO |  |  |
-| T-323 | p95 ignores null latencies everywhere: services overview reader + results correction tests (found during T-201 review, data correctness) | backend | T-201, T-200 | 🔍 IN_REVIEW |  |  |
+| T-323 | p95 ignores null latencies everywhere: services overview reader + results correction tests (found during T-201 review, data correctness) | backend | T-201, T-200 | ⚙️ CONFIGURED | reviewer APPROVED (migration 0003-98 compared line by line with 0002-01); database ops integration 40, migrations 0003-98+recorded 26 on dozor_t323c/d (implementer: full migrations 136 incl. up-down-… |  |
 | T-324 | Terraform provider in Go (split from T-094; blocked by Q-119): resources from the OpenAPI x-dozor-terraform map, managed_by enforced by the API, GET /api/v1/openapi.json served | backend | T-094 | ⬜ TODO |  |  |
 | T-325 | OpenAPI minors (found during T-094 review): schema-fidelity test covers parameters and all responses, z.record body not dropped as empty, recursive-schema guard, regression test that subtrees differi… | backend | T-094 | ⬜ TODO |  |  |
 | T-326 | Notifier locale minors (found during T-264 review): Telegram buttons in the contact's language, English escalation_invalid wording, locale read folded into the push membership query and after cancelO… | backend | T-264 | ⬜ TODO |  |  |

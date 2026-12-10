@@ -9,6 +9,14 @@ Postgres is the source of truth and RabbitMQ only carries claims. Delivery is **
 
 > This file lives in `core/`, because `apps/worker/src/notifier/` itself is outside the owns of T-052.
 
+**Built-in texts (T-334).** The words, subject and plain text of the built-in messages (sent when a company has no template for the
+event and channel, or one that cannot be rendered) live in `@dozor/core/notify` (`builtin.ts`); `core/render.ts` only binds them to the
+facts of a message. The API builds the default template of the N5 editor from the same words (core `defaultTemplate`), so the editor of
+a company that never saved a template starts from the built-in text, in the language of the caller. A saved default renders like the
+built-in text with two known differences: the start comes from the `datetime` filter in the zone of the company instead of an ISO
+instant in UTC, and a blank title stays blank instead of the fallback title. The swap notices (T-260) and the digest texts (T-328) are
+built-in only and stay in the worker.
+
 ## 1. Inserting into the outbox (engine and API contract)
 
 Producers write a row with role `dozor_app`, in the same transaction as the change that causes it. That role may write only the columns below:

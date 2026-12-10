@@ -5,6 +5,7 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
+import { defaultTemplate } from '@dozor/core/notify';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
@@ -281,9 +282,30 @@ describe('routes', () => {
 });
 
 describe('templates', () => {
-  it('GET of a template never saved: empty body, updated_at null', async () => {
-    const read = await call('/api/v1/templates/critical/telegram', viewer);
-    expect(read.body).toEqual({ event: 'critical', channel: 'telegram', body: '', updated_at: null });
+  let english: Person;
+  beforeAll(async () => {
+    english = await createPerson(db);
+    await addMember(db, a, english, 'viewer');
+    await db.user(english.userId, ({ models, transaction }) => models.User.update({ locale: 'en' }, { where: { id: english.userId }, transaction }));
+  });
+
+  it('GET of a template never saved: the built-in default in the language of the caller (users.locale), updated_at null (T-334)', async () => {
+    const ru = await call('/api/v1/templates/critical/telegram', viewer);
+    expect(ru.status).toBe(200);
+    expect(ru.body).toEqual({ event: 'critical', channel: 'telegram', body: defaultTemplate('critical', 'telegram', 'ru'), updated_at: null });
+    expect(ru.body['body']).toMatch(/^<b>Критический инцидент/);
+    const en = await call('/api/v1/templates/critical/telegram', english);
+    expect(en.body).toEqual({ event: 'critical', channel: 'telegram', body: defaultTemplate('critical', 'telegram', 'en'), updated_at: null });
+    expect(en.body['body']).toMatch(/^<b>Critical incident/);
+    const push = await call('/api/v1/templates/recovery/push', english);
+    expect(push.body).toEqual({ event: 'recovery', channel: 'push', body: defaultTemplate('recovery', 'push', 'en'), updated_at: null });
+  });
+
+  it('GET of a webhook or digest template never saved: an empty body (no default exists), updated_at null', async () => {
+    for (const who of [viewer, english]) {
+      expect((await call('/api/v1/templates/warning/webhook', who)).body).toEqual({ event: 'warning', channel: 'webhook', body: '', updated_at: null });
+      expect((await call('/api/v1/templates/digest/email', who)).body).toEqual({ event: 'digest', channel: 'email', body: '', updated_at: null });
+    }
   });
 
   it('saved through normaliseTemplate: CRLF and CR become LF; stored as answered', async () => {
@@ -303,6 +325,17 @@ describe('templates', () => {
     expect(errorOf(unknown)).toMatchObject({ code: 'validation_failed', field: 'body.body' });
     const webhook = await call('/api/v1/templates/warning/webhook', owner, { method: 'PUT', body: { body: 'x {{env.name}}' } });
     expect(errorOf(webhook)).toMatchObject({ code: 'validation_failed', field: 'params.channel' });
+  });
+
+  it('a saved template is answered unchanged with its updated_at, to every caller; another company still sees the default', async () => {
+    const put = await call('/api/v1/templates/warning/email', owner, { method: 'PUT', body: { body: '<p>{{check.title}}</p>' } });
+    expect(put.status).toBe(200);
+    const expected = { event: 'warning', channel: 'email', body: '<p>{{check.title}}</p>', updated_at: put.body['updated_at'] };
+    expect(typeof expected.updated_at).toBe('string');
+    expect((await call('/api/v1/templates/warning/email', viewer)).body).toEqual(expected);
+    expect((await call('/api/v1/templates/warning/email', english)).body).toEqual(expected);
+    const other = await call('/api/v1/templates/warning/email', bOwner, { org: b.orgId });
+    expect(other.body).toEqual({ event: 'warning', channel: 'email', body: defaultTemplate('warning', 'email', 'ru'), updated_at: null });
   });
 });
 

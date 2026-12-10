@@ -10619,14 +10619,16 @@
         "apps/api/src/modules/incidents/escalate.test.ts",
         "apps/api/src/modules/incidents/open.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "stamps use the database clock",
         "only step0 and escalation-with-index audiences carry planBase",
         "tests",
         "the reader-first deploy rule of the T-212 DECISIONS row is respected"
       ],
-      "evidence": [],
+      "evidence": [
+        "reviewer APPROVED r1; api unit 81 files/1199, incidents/push/agents integration 5 files/82 on dozor_t299a/b; check-diff OK 6 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

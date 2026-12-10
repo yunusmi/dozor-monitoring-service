@@ -41,6 +41,9 @@ describe('subscribe form', () => {
     expect(subscribeFailure(failure(429, 'rate_limited'))).toEqual({ key: 'subscribe.error.rateLimited', status: 429 });
     expect(subscribeFailure(failure(503, 'unavailable'))).toEqual({ key: 'subscribe.error.unavailable', status: 503 });
     expect(subscribeFailure(failure(422, 'unsupported'))).toEqual({ key: 'subscribe.error.unsupported', status: 422 });
+    // T-274: the subscriber cap of a page
+    expect(subscribeFailure(failure(409, 'limit_reached'))).toEqual({ key: 'subscribe.error.full', status: 409 });
+    expect(subscribeFailure(failure(409, 'conflict'))).toEqual({ key: 'subscribe.error.generic', status: 502 });
     expect(subscribeFailure(failure(404, 'not_found'))).toBe('not_found');
     expect(subscribeFailure(failure(0, null))).toEqual({ key: 'subscribe.error.generic', status: 502 });
   });

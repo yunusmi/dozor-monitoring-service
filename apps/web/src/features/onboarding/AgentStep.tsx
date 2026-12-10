@@ -10,7 +10,7 @@ import { CircleNotch } from '@phosphor-icons/react/dist/ssr/CircleNotch';
 import { Copy } from '@phosphor-icons/react/dist/ssr/Copy';
 import { useEffect, useState } from 'react';
 import { isAbort, useActionKey } from '../../app/public';
-import type { CreatedAgentInfo } from './contract';
+import type { CreatedAgentInfo, DiscoveredEntry } from './contract';
 import { messages } from './messages';
 import { useFocusOnMount } from './focus';
 import { keyMayRenew, outcomeOf } from './outcome';
@@ -90,8 +90,66 @@ function useConnected(source: OnboardingSource, agent: CreatedAgentInfo | null, 
   return { connected, pollFailed, gaveUp, again: () => { setRound((n) => n + 1); } };
 }
 
+type Found =
+  | { readonly state: 'loading' }
+  | { readonly state: 'done'; readonly items: readonly DiscoveredEntry[] }
+  | { readonly state: 'failed' };
+
+/**
+ * "Found in the agent network". Fed by the API only when the source has `discovered` (no REST endpoint yet: T-252); without it the card
+ * says discovery is not available. With it: asked once the agent is online, a failure is said with a retry.
+ */
+function DiscoveredCard({ source, agentId }: { source: OnboardingSource; agentId: string | null }) {
+  const t = messages.useT();
+  const load = source.discovered;
+  const [found, setFound] = useState<Found>({ state: 'loading' });
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    if (load === undefined || agentId === null) return undefined;
+    const controller = new AbortController();
+    setFound({ state: 'loading' });
+    const read = async (): Promise<void> => {
+      try {
+        const items = await load(agentId, controller.signal);
+        if (!controller.signal.aborted) setFound({ state: 'done', items });
+      } catch (e) {
+        if (!controller.signal.aborted && !isAbort(e)) setFound({ state: 'failed' });
+      }
+    };
+    void read();
+    return () => { controller.abort(); };
+  }, [load, agentId, round]);
+
+  let body;
+  if (load === undefined) body = <span className="ob-note dz-text-muted">{t('discoveredUnavailable')}</span>;
+  else if (agentId === null) body = <span className="ob-note dz-text-muted">{t('discoveredWaiting')}</span>;
+  else if (found.state === 'loading') body = <span className="ob-note dz-text-muted" role="status">{t('discoveredLoading')}</span>;
+  else if (found.state === 'failed') {
+    body = (
+      <div className="ob-col">
+        <span className="ob-note ob-bad" role="status">{t('discoveredFailed')}</span>
+        <div><Button type="button" variant="secondary" onClick={() => { setRound((n) => n + 1); }}>{t('discoveredRetry')}</Button></div>
+      </div>
+    );
+  } else if (found.items.length === 0) body = <span className="ob-note dz-text-muted" role="status">{t('discoveredEmpty')}</span>;
+  else {
+    body = (
+      <ul className="ob-found" aria-label={t('discoveredKicker')}>
+        {found.items.map((d, i) => <li key={`${String(i)}|${d.kind}|${d.host}|${String(d.port)}`} className="ob-mono">{t('discoveredItem', { kind: d.kind, host: d.host, port: String(d.port) })}</li>)}
+      </ul>
+    );
+  }
+  return (
+    <div className="ob-card">
+      <span className="ob-kicker">{t('discoveredKicker')}</span>
+      {load === undefined && <span className="ob-note dz-text-muted">{t('discoveredText')}</span>}
+      {body}
+    </div>
+  );
+}
+
 /** O4: register an agent, show the install command (the token once), wait for the connection. The whole step may be skipped. */
-export function AgentStep({ source, envs, onFinish, pollMs = POLL_MS, maxWaitMs = MAX_WAIT_MS }: { source: OnboardingSource; envs: readonly Env[]; onFinish: () => void; pollMs?: number; maxWaitMs?: number }) {
+export function AgentStep({ source, envs, onNext, pollMs = POLL_MS, maxWaitMs = MAX_WAIT_MS }: { source: OnboardingSource; envs: readonly Env[]; onNext: () => void; pollMs?: number; maxWaitMs?: number }) {
   const t = messages.useT();
   const action = useActionKey();
   const [install, setInstall] = useState<Install>('docker');
@@ -213,14 +271,10 @@ export function AgentStep({ source, envs, onFinish, pollMs = POLL_MS, maxWaitMs 
             </div>
           )}
         </div>
-        <div className="ob-card">
-          <span className="ob-kicker">{t('discoveredKicker')}</span>
-          <span className="ob-note dz-text-muted">{t('discoveredText')}</span>
-          <span className="ob-note dz-text-muted">{t('discoveredUnavailable')}</span>
-        </div>
+        <DiscoveredCard source={source} agentId={connected && agent !== null ? agent.id : null} />
         <div className="ob-actions ob-actions-bottom">
-          <Button type="button" variant="ghost" onClick={onFinish}>{t('later')}</Button>
-          <Button type="button" variant="primary" className="ob-end" onClick={onFinish}>{t('finish')}</Button>
+          <Button type="button" variant="ghost" onClick={onNext}>{t('later')}</Button>
+          <Button type="button" variant="primary" className="ob-end" onClick={onNext}>{t('toNotifications')}</Button>
         </div>
       </div>
     </section>

@@ -105,8 +105,12 @@ export class Scheduler {
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<unknown> | null = null;
   #stopped = true;
-  /** Set by stop(): a tick in progress ends after its current step. Not `#stopped`, which is also true before start() (tick() is callable directly). */
-  #stopRequested = false;
+  /**
+   * Counts the calls of stop(): a tick that sees it change since it began ends after its current step. A count, not a flag, so a stop
+   * reaches only the ticks in progress at that moment: a stop() before any start() (or after the loop ended) never leaves a later direct
+   * tick() claiming nothing, and a loop of an earlier start() never reschedules itself after a stop-then-start.
+   */
+  #stops = 0;
 
   constructor(options: SchedulerOptions) {
     this.#db = options.db;
@@ -125,10 +129,10 @@ export class Scheduler {
   start(): void {
     if (!this.#stopped) return;
     this.#stopped = false;
-    this.#stopRequested = false;
+    const run = this.#stops;
     const loop = (): void => {
-      if (this.#stopped) return;
-      this.#running = this.tick()
+      if (this.#stopped || this.#stops !== run) return;
+      const running: Promise<unknown> = this.tick()
         .then(
           () => {
             if (this.#brokerDown) this.#logger.info('scheduler.broker_back', {});
@@ -143,9 +147,11 @@ export class Scheduler {
           },
         )
         .finally(() => {
-          this.#running = null;
-          if (!this.#stopped) this.#timer = setTimeout(loop, this.#tickMs);
+          // A tick of an earlier start() that ends after a stop-then-start neither clears the new loop's tick nor schedules a second loop.
+          if (this.#running === running) this.#running = null;
+          if (!this.#stopped && this.#stops === run) this.#timer = setTimeout(loop, this.#tickMs);
         });
+      this.#running = running;
     };
     loop();
   }
@@ -153,7 +159,7 @@ export class Scheduler {
   /** Stops ticking and waits for the tick in progress (its transaction commits or rolls back). */
   async stop(): Promise<void> {
     this.#stopped = true;
-    this.#stopRequested = true;
+    this.#stops += 1;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
     await this.#running;
@@ -161,9 +167,11 @@ export class Scheduler {
 
   /** One round: add missing due rows (every seedEveryMs), then claim and publish batches until nothing is due or the limit of batches is reached. */
   async tick(): Promise<TickReport> {
+    const stops = this.#stops;
+    const stopRequested = (): boolean => this.#stops !== stops;
     let seeded = 0;
     const now = this.#now();
-    if (!this.#stopRequested && now - this.#lastSeedAt >= this.#seedEveryMs) {
+    if (now -this.#lastSeedAt >= this.#seedEveryMs) {
       seeded = await this.seed();
       this.#lastSeedAt = now;
     }
@@ -171,7 +179,7 @@ export class Scheduler {
     let published = 0;
     for (let batch = 0; batch < this.#maxBatches; batch += 1) {
       // A stop during a backlog pass ends it after the batch in progress (its transaction has committed), not after all of them.
-      if (this.#stopRequested) break;
+      if (stopRequested()) break;
       const result = await this.claimBatch();
       claimed += result.claimed;
       published += result.published;

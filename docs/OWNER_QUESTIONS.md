@@ -1,0 +1,98 @@
+# Owner questions with recommendations (collected 2026-12-09/10)
+
+Interim choices are already built and recorded in docs/DECISIONS.md; each item says what was built and what is recommended. Answer here or in chat.
+
+- T-271: an update tied to an incident whose root service is not on the page - send to component subscribers or only whole-page ones? count grouped dependent services too? re-enabling subscriptions resumes mail without re-confirmation - ok?
+- T-337: edit that changes only severity/interval saves without a new test run; edit ticking every environment keeps a list (interim) or becomes "all"; extra G1 chips Сеть/Другие; Q-51 limited members need a can_change flag in the services contract.
+- T-338: API gaps grouped_into, attempts per result point, check timeout in results, grouped event data shape in the contract.
+- T-336: /down-for-maintenance as the path of the Dozor maintenance page.
+- T-339: check columns flap_n/flap_m/min_locations vs company alert rules - which wins? interim check_when_changed (a column changed from its default wins). Cooldown 0 = repeat every failing round (interim). Rules-wide min_locations above a check's location count blocks that check (next to Q-20). Q-25 thresholds still unread by result evaluation.
+- T-260: swap expiry writes no audit row (worker has no audit_log.source value, Q-62 item 5); notify about requests whose shift started long ago? (interim in T-340: no notice after 60 min); Q-120 heartbeat window 30 days.
+- T-337 round 2: a check whose config has keys this client does not know cannot have its config edited in the web (foreignConfig block) until the API offers a partial config patch.
+- T-339 review: a company min_locations above a check's location count - clamp to the check's locations (interim) or block/warn? A limited member may PUT /alert-rules but cannot GET it (pre-existing T-061 design) - the right is unusable; allow GET of own environments or drop the PUT right?
+
+## T-339 alert rules
+- Company quorum (rules min_locations) above the number of locations a check runs from: interim `clamp` (lowered to the check's locations, only when the rules raise it above the check's own min_locations; Q-20 `block` kept for the check's own value). Alternative `block` (no alerts until fixed). Next to Q-20.
+- `rules.checkColumns` interim `check_when_changed`: a check's own columns win only when they differ from the column defaults.
+- Cooldown 0 = a repeat may go every failing round (`zeroCooldownMs = 1`).
+- max_open_days closes with event reason `orphaned` (core has no age reason) and a still-failing check opens a new incident and pages again.
+
+## T-341 notifications
+- Delivery backoff: README and mockup say 30→480 s, the engine stops after 5 attempts (30/60/120/240 s), so 480 s is never used. Change the text or add a sixth attempt?
+
+## T-328 digest, reminders, SLO burn
+- SLO burn buckets on the epoch grid: a burn alert at 10:59 can repeat at 11:00 (new 1 h bucket). Alternative: once per burn episode (until the rate drops below the threshold).
+- After an override ends, the person who resumes gets a "your shift starts" reminder (core run semantics). Keep or only for shifts that start after a gap?
+- SLO burn recipients: interim the critical alert route (`critical_route`); alternative: company admins. An SLO has no environment or escalation policy.
+- Digest missed for more than 60 min (worker downtime) is skipped that day (maxLateMs interim 60 min).
+- Digest sections by check type (interim): services = http, cron; infrastructure = postgres, redis, rabbitmq, kafka, k8s; resources = server.
+
+## T-347 status editor
+- The API has no draft/publish for status pages: saving publishes at once and a new page is public on creation. The mockup suggests a draft. Add a server-side draft, or keep "save = publish" with the local unsaved-changes tag?
+
+## T-343 (X8 banners)
+- INTERIM_NOTICE_PARAMS: secret expiry banner shows secrets expiring within 30 days (API ssl_expiring uses 14); at most 3 agents listed. Recommendation: 14 days to match SSL, 3 agents per mockup.
+
+## T-177 (archived environments)
+- Janitor audit rows use AUDIT_SOURCE = 'api' (no 'system' source exists). Recommendation: add a 'system' source later; 'api' is acceptable for now.
+- Secret values bound to an archived environment are hidden (ARCHIVED_VALUE_PLACES = 'hidden'). Recommendation: keep hidden.
+- Telegram bot_token secret references are not counted as uses (only webhook signing secrets). Recommendation: count them in a follow-up.
+
+## T-296 (maintenance and archived environments)
+- A member with access to every environment still sees maintenance windows naming a service that lives only in an archived environment (windows are company-wide, services are not archived). Recommendation: keep showing them; they expire on their own.
+
+## T-345 (channels)
+- Deleting a channel that an escalation policy step targets: interim refuse with 409 naming the policies (alternative: detach, which rewrites on-call policies). Recommendation: keep refuse.
+- "Test every channel" skips disabled channels; cap 20 channels per call, 4 at once, 50 s. Recommendation: keep.
+- Delivery counters: 24 h window, read bounded to the newest 20 000 outbox rows (marked "truncated" above that). Recommendation: keep; add an index later if large companies need exact numbers.
+
+## T-340 (swap notices, reminders, burn alerts)
+- Swap notice not sent when the shift started more than 60 minutes ago or already ended (T-260 m3). Recommendation: keep 60 min.
+- Which personal rule applies to swap notices and shift reminders: interim 'warning' (quiet hours apply; a step pushed beyond 60 min is dropped). Recommendation: treat swap requests as 'warning' but deliver after quiet hours instead of dropping.
+- A person's "only on my shift" rule does not block their own swap notice or reminder. Recommendation: keep.
+- The scheduled sends (digest, reminders, burn) are off by default (WORKER_SCHEDULED_SENDS); recommendation: on in production once deployed.
+
+## T-351 (R1 on-call web)
+- No way to delete an on-call override: API.md has no DELETE /schedules/{id}/overrides/{id} and the mockup shows none. Recommendation: add the endpoint (admin/engineer, audited) and a delete action.
+- Reordering a rotation has no version check (last save wins). Recommendation: add an expected version to PATCH layers and answer 409 conflict; the web already handles it.
+- No vacation calendar: the only "vacation" today is a member who left the company. Recommendation: leave until the owner wants a calendar.
+
+## Found during T-335 (data correctness, being fixed tonight)
+- The notifier did not treat an on-call member who left the company as on vacation: a schedule target resolved to the departed person and the cover was never paged. Fix in progress (T-335), no decision needed; reported for awareness.
+- (T-177) Deleting, renaming or retyping a secret that a webhook channel signs with is refused with 409, while a secret used by a check may still be deleted. Recommendation: keep refusing for webhook signing secrets.
+
+## T-344 (menu)
+- The handoff does not say where «Настройки» leads: it opens the first settings page the member may open (today «Все проверки»). Recommendation: keep.
+- Screens the spec menu does not list (dependency graph, analytics, SLO, maintenance, escalation policies, imports, templates, security, sessions) are reachable through ⌘K and a few in-page links. Recommendation: confirm this is the intended navigation.
+
+## T-238 (archived environments, rest)
+- A member PATCH may keep an archived environment the member already has, even as the only one left (a restore brings it back). Recommendation: allow (it grants nothing while archived).
+- A member scoped only to archived environments: viewing routes answer 403; environment actions answer each handler's own 404. Recommendation: keep.
+- The scope janitor runs every 60 s over at most 10 companies (about 10 h for a full pass over 6000 companies). Recommendation: keep; strips are not time-critical.
+
+## T-213 (unverified-domain limits on services changes and domain removal)
+- **Revoked domain (Q-06):** when a confirmed domain's proof disappears (manual "check" on the domains screen, and soon automatically by the T-277 re-verification sweep), its confirmation is revoked, but the fast cloud checks on that host keep running; a revoked domain can then be deleted without any judgement. Options: (a) pause those checks (needs a paused state = schema change), (b) keep them running (today), (c) keep the confirmation on proof loss (onProofGone: 'keep'). Recommendation: (a) pause, in a follow-up task T-353 once you decide.
+- **Restore can now be refused** (domain_not_verified / limit_reached) if the restored environment's checks would breach the unverified-domain limits; Q-65 said "comes back as it was". Recommendation: keep the refusal (the limits are the anti-abuse rule), the error tells what to fix.
+- Interim: PUT envs re-judges only checks that newly reach an unconfirmed host (T-200 re-judged all); DELETE of a confirmed domain is refused above 20 000 checks in the company (fail closed).
+
+## T-277 (periodic re-verification of confirmed domains)
+- Interim timing: re-probe every 6 h, release a confirmation after 72 h of a definitely missing proof (env DOMAIN_REVERIFY_INTERVAL_HOURS / _GRACE_HOURS). Transient DNS/HTTP failures never count. Recommendation: keep 6 h / 72 h.
+- A file-confirmed host that now resolves only into Dozor's own or denied addresses is never released (Q-24 deny list). Recommendation: accept until Q-24 is answered.
+- Visible effect: deleting (or losing) a domain now unpublishes, within one pass, the custom domain of any status page only that domain covered. Recommendation: keep (otherwise the name stays blocked for its new owner); add a notice in the UI later.
+- Worker jobs write audit source `api` (interim) until a `system` source exists (T-152 / Q-62).
+
+## T-244 (onboarding O3/O4)
+- O3 "http status before the service exists": the API tests an HTTP check only against a saved service (service_id). Built: tcp probe before saving, real HTTP probe right after "Добавить N сервисов" (one extra "Дальше" click). Alternative: allow POST /checks/test by full URL without service_id (backend change). Recommendation: keep as built.
+- A non-2xx answer after saving still keeps the service and check (with a note). Should it block creating the check? Recommendation: keep (the check will simply show the failure).
+- Step 4 (notifications) has no mockup; built from the existing channel dialog. A new channel is not added to routes, so no events go to it until routing is set in "Уведомления". Which events should a new channel get by default? Recommendation: critical incidents by default.
+
+## T-269 (status page contracts)
+- A status-page update naming a component id that is not on the page: refused with 400 (built) or ignored and treated as a new component? Recommendation: refuse (safer, clear error).
+
+## T-211 (request body limits)
+- Heartbeat pings (`POST /heartbeat/{token}[/start|/finish|/fail]`): a body up to 64 bytes is accepted and dropped, so `curl -d status=ok` works; a larger body gets 413. Should a heartbeat accept a payload such as the job's log output (as healthchecks.io does, e.g. up to 10–100 KB, stored with the ping)? The spec does not say. Recommendation: not now (no storage or UI for it in the handoff); revisit with the heartbeat check page.
+
+## T-274 (status feed days, subscriber cap)
+- The status page has no time zone of its own. Day bars now follow the company's time zone (`orgs.timezone`, UTC if unknown); the alternative is UTC for every page, or a time zone field on the page. Note: the public status app still prints times in UTC. Recommendation: company zone now; a page field later if customers ask.
+- Subscriber cap per page: placeholder 10 000, counting confirmed subscribers only (unconfirmed requests do not hold a place, so the cap reveals nothing about who is subscribed). Recommendation: keep 10 000 for the free service.
+- On a full page an already-subscribed address asking again gets the same 409 as a new one (no "manage" mail), so the answer does not reveal who is subscribed. Recommendation: keep.

@@ -6,6 +6,7 @@ import { publicSet } from './descriptors.ts';
 import { EventEmitter } from 'node:events';
 import { RateLimiter } from '../../app/rate-limit.ts';
 import { edgeMiddleware, publicRest } from './edge.ts';
+import { calendarOf } from './days.ts';
 import { buildComponents, buildIncidents, buildPreview, buildStatus, componentState, dayState, FEED_PARAMS, type FeedPage, type FeedRows, publicId, uptimeOf, worst } from './feed.ts';
 import { readLink, readLinkKeys, signLink } from './links.ts';
 import { renderSubscriptionMail } from './mail.ts';
@@ -19,8 +20,7 @@ const S1 = '018f0000-0000-7000-8000-0000000000a1';
 const S2 = '018f0000-0000-7000-8000-0000000000a2';
 const INC = '018f0000-0000-7000-8000-0000000000c1';
 const NOW = new Date(Date.UTC(2026, 11, 5, 12, 0, 0));
-const DAY = 86_400_000;
-const TODAY = Date.UTC(2026, 11, 5);
+const CALENDAR = calendarOf(NOW, 'UTC', FEED_PARAMS.historyDays);
 
 const page: FeedPage = {
   id: PAGE,
@@ -31,7 +31,7 @@ const page: FeedPage = {
   ],
 };
 
-const empty: FeedRows = { openIncidents: [], maintenance: [], updates: [], incidents: new Map(), days: new Map() };
+const empty: FeedRows = { openIncidents: [], maintenance: [], updates: [], incidents: new Map(), calendar: CALENDAR, days: new Map() };
 
 describe('feed', () => {
   it('uptime: valid results only; none judged is null, never 100', () => {
@@ -67,10 +67,20 @@ describe('feed', () => {
     expect(worst(['operational', 'maintenance', 'degraded'])).toBe('degraded');
   });
 
-  it('components: 90 days oldest first, UTC dates, uptime over the window; the answer passes the contract', () => {
+  it('components: 90 days oldest first, the dates of the calendar, uptime over the window; the answer passes the contract', () => {
     const rows: FeedRows = {
       ...empty,
-      days: new Map([[S1, [{ day: TODAY, valid: 100, failed: 10, latencySum: 500, latencyCount: 5 }, { day: TODAY - 89 * DAY, valid: 100, failed: 0, latencySum: 0, latencyCount: 0 }, { day: TODAY - 90 * DAY, valid: 100, failed: 100, latencySum: 0, latencyCount: 0 }]]]),
+      days: new Map([
+        [
+          S1,
+          [
+            { date: '2026-12-05', valid: 100, failed: 10, latencySum: 500, latencyCount: 5 },
+            { date: '2026-09-07', valid: 100, failed: 0, latencySum: 0, latencyCount: 0 },
+            { date: '2026-09-06', valid: 100, failed: 100, latencySum: 0, latencyCount: 0 },
+            { date: '2026-12-06', valid: 100, failed: 100, latencySum: 0, latencyCount: 0 },
+          ],
+        ],
+      ]),
     };
     const components = buildComponents(page, rows, NOW, FEED_PARAMS);
     expect(PublicComponent.array().safeParse(components).success).toBe(true);
@@ -78,7 +88,7 @@ describe('feed', () => {
     expect(api?.days).toHaveLength(90);
     expect(api?.days[0]).toEqual({ date: '2026-09-07', uptime: 100, state: 'operational' });
     expect(api?.days[89]).toEqual({ date: '2026-12-05', uptime: 90, state: 'major_outage' });
-    // the day before the window is not counted
+    // the day before the window and a date after today are not counted
     expect(api?.uptime_90d).toBe(95);
     expect(components[1]?.uptime_90d).toBeNull();
   });
@@ -119,7 +129,7 @@ describe('feed', () => {
   });
 
   it('preview: unknown days stay unknown, response time only when the page shows it', () => {
-    const rows: FeedRows = { ...empty, days: new Map([[S1, [{ day: TODAY, valid: 10, failed: 0, latencySum: 1000, latencyCount: 4 }]]]) };
+    const rows: FeedRows = { ...empty, days: new Map([[S1, [{ date: '2026-12-05', valid: 10, failed: 0, latencySum: 1000, latencyCount: 4 }]]]) };
     const shown = buildPreview(page, rows, NOW, FEED_PARAMS, true);
     const comps = shown['components'] as Record<string, { response_ms: number | null; days: string[] }>;
     expect(comps['018f0000-0000-7000-8000-0000000000b1']?.response_ms).toBe(250);

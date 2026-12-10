@@ -1,6 +1,6 @@
 // Composition of the worker process: scheduler, round sweep, heartbeat sweep, agent offline sweep, escalation timer, swap expiry sweep and
 // janitor (T-260; dozor_system finds the work, dozor_app does it in the scope of the company; with it the scope janitor of archived
-// environments, T-238; all of them need no leader), run consumers and the consumer of agent results (dozor_app, T-215) and the notifier (outbox relay and delivery consumer, T-052, wired by T-221) on one
+// environments, T-238, and the re-verification of confirmed domains, T-277; all of them need no leader), run consumers and the consumer of agent results (dozor_app, T-215) and the notifier (outbox relay and delivery consumer, T-052, wired by T-221) on one
 // reconnecting AMQP connection. The result writer runs the incident engine. startWorker owns the check runner it is given: it closes it after
 // the consumers stopped (and when the start fails). With WORKER_SCHEDULED_SENDS=on the jobs of the scheduled sends (T-328: digest, shift
 // reminders, SLO burn alerts) run next to the relay (T-340); the notifier delivers their rows and the swap notices (notifier/oncall).
@@ -23,10 +23,12 @@ import { redisClaims } from './jobs/claims.ts';
 import { Janitor, janitorDatabases } from './jobs/janitor/janitor.ts';
 import { ANSWERED_JANITOR_PARAMS } from './jobs/janitor/params.ts';
 import { ScopeJanitor } from './janitor/scopes.ts';
+import { productionProofProbe, type ProofProbe } from './domains/probe.ts';
+import { ReverifySweep } from './domains/sweep.ts';
 import { AgentResultConsumer } from './jobs/agent-consumer.ts';
 import { prefetchWithin, RunConsumer } from './jobs/consumer.ts';
 import type { Logger } from './logger.ts';
-import type { DeliveryOutcome, MessageHandler, StatusHandler } from './notifier/core/consumer.ts';
+import type { MessageHandler, StatusHandler } from './notifier/core/consumer.ts';
 import { type NotifierPolicy, type PersonNoticePolicy, type RunningNotifier, startNotifier } from './notifier/core/index.ts';
 import { INTERIM_NOTIFIER_POLICY, WEBHOOK_TIMEOUT_MS } from './notifier/core/params.ts';
 import type { DeliveryChannel } from './notifier/core/payload.ts';
@@ -34,6 +36,7 @@ import { DigestJob, INTERIM_BURN_POLICY, INTERIM_DIGEST_POLICY, ShiftReminderJob
 import { EmailSender } from './notifier/email/email.ts';
 import { INTERIM_PERSON_NOTICE_POLICY } from './notifier/oncall/params.ts';
 import { createPushChannel, logPushStart, type PushChannel, type PushDeps, pushEnabled } from './notifier/push/index.ts';
+import { PushOffHandler } from './notifier/push/off.ts';
 import { StatusMailSender } from './notifier/status/mail.ts';
 import { WebhookSender } from './notifier/webhook/webhook.ts';
 import { RealtimeRelay, realtimePublisher } from './notifier/realtime/relay.ts';
@@ -89,12 +92,18 @@ export interface WorkerDeps {
   readonly webhookDns?: DnsTransport;
   /** Transports of the push providers (default: HTTP/2 to APNs, the global fetch for FCM). Tests pass fakes. Closed by the worker. */
   readonly push?: Pick<PushDeps, 'fetch' | 'apnsTransport'>;
+  /** Spacing of the notifier.push_off_cancelled warning of an instance without push credentials (default 15 min, notifier/push/off.ts). */
+  readonly pushOffWarnEveryMs?: number;
   /** Tick of the swap expiry sweep (default 30 s, oncall/params.ts). */
   readonly swapExpiryTickMs?: number;
   /** Tick of the janitor (default 60 s, jobs/janitor). */
   readonly janitorTickMs?: number;
   /** Pause between two runs of the scope janitor (default SCOPE_JANITOR_TICK_MS, janitor/scopes.ts). */
   readonly scopeJanitorTickMs?: number;
+  /** Pause between two ticks of the domain re-verification (default 60 s, domains/sweep.ts). */
+  readonly domainReverifyTickMs?: number;
+  /** The look-up of a domain's proof (default productionProofProbe: the resolvers of the machine, real sockets). Tests pass fakes. */
+  readonly domainProofProbe?: ProofProbe;
 }
 
 /**
@@ -192,6 +201,12 @@ export interface RunningWorker {
    * idempotent statements, janitor/scopes.ts).
    */
   readonly scopeJanitor: ScopeJanitorTimer | null;
+  /**
+   * Looks at confirmed domains again and releases a confirmation whose proof stayed gone, with its status page claims (T-277,
+   * domains/README.md); runs with the scheduler (config.domainReverify). Safe on several workers at once (SKIP LOCKED stamp,
+   * compare-and-set). Its stop cancels the statement and the look in flight.
+   */
+  readonly domainReverify: ReverifySweep | null;
   readonly consumer: RunConsumer | null;
   /**
    * Agent results handed over by the API (dozor.agent.results, T-215): stored once with the incident engine in their transaction. Every
@@ -227,15 +242,12 @@ export interface ScheduledSends {
 }
 
 /**
- * The handler of push deliveries in a deployment without a push provider (T-304). Without it the delivery would find no sender, wait a
- * minute at a time and log notifier.no_sender until it expires (60 min). The interim rule is that all instances of one deployment share
- * the provider configuration (T-054, Q-17/Q-24), so no instance would ever take it: it ends at once, no attempt counted, and the consumer
- * logs notifier.cancelled with this reason (the worker logged notifier.push_off at start).
+ * The handler of push deliveries in a deployment without a push provider (T-304): notifier/push/off.ts. Without it the delivery would
+ * find no sender, wait a minute at a time and log notifier.no_sender until it expires (60 min). The interim rule is that all instances
+ * of one deployment share the provider configuration (T-054, Q-17/Q-24), so no instance would ever take it: it ends at once, no attempt
+ * counted, the consumer logs notifier.cancelled with this reason, and the handler counts them in a rate-limited warning (T-306).
  */
-export const PUSH_OFF_REASON = 'push_off';
-const pushOff: MessageHandler = {
-  handle: (): Promise<DeliveryOutcome> => Promise.resolve({ kind: 'cancelled', reason: PUSH_OFF_REASON }),
-};
+export { PUSH_OFF_REASON } from './notifier/push/off.ts';
 
 /** What the worker must close at shutdown: handed over as soon as it exists, so a failing later step of the start closes it too. */
 interface Keep {
@@ -275,7 +287,7 @@ function senders(
   }
   const push = createPushChannel(config.push, { app: app(), logger: deps.logger, ...deps.push });
   if (push === null) {
-    handlers.push = pushOff;
+    handlers.push = new PushOffHandler({ logger: deps.logger, ...(deps.pushOffWarnEveryMs === undefined ? {} : { warnEveryMs: deps.pushOffWarnEveryMs }) });
   } else {
     keep.push(push);
     handlers.push = push.sender;
@@ -323,6 +335,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   let swapExpiry: SwapExpirySweep | null = null;
   let janitor: Janitor | null = null;
   let scopeJanitor: ScopeJanitorTimer | null = null;
+  let domainReverify: ReverifySweep | null = null;
   let consumer: RunConsumer | null = null;
   let agentResults: AgentResultConsumer | null = null;
   let notifier: RunningNotifier | null = null;
@@ -503,6 +516,19 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         );
         scopeJanitor.start();
       }
+      const reverifying = config.domainReverify ?? null;
+      if (reverifying !== null) {
+        // No leader: the stamp locks the row SKIP LOCKED and the outcome is a compare-and-set on it (domains/sweep.ts).
+        domainReverify = new ReverifySweep({
+          system: system(),
+          app: app(),
+          logger,
+          probe: deps.domainProofProbe ?? productionProofProbe({ denyCidrs: reverifying.denyCidrs }),
+          params: { intervalMs: reverifying.intervalMs, graceMs: reverifying.graceMs },
+          ...(deps.domainReverifyTickMs === undefined ? {} : { tickMs: deps.domainReverifyTickMs }),
+        });
+        domainReverify.start();
+      }
     }
   } catch (error) {
     await scheduler?.stop().catch(() => undefined);
@@ -513,6 +539,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     await swapExpiry?.stop().catch(() => undefined);
     await janitor?.stop().catch(() => undefined);
     await scopeJanitor?.stop().catch(() => undefined);
+    await domainReverify?.stop().catch(() => undefined);
     await realtime?.stop().catch(() => undefined);
     await stopScheduled(scheduledSends).catch(() => undefined);
     // relay, then the delivery consumer (nothing was taken yet or it ends at once), then the broker
@@ -543,15 +570,19 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   if (config.notifier !== null && config.notifier.email !== null && (config.notifier.statusLinks ?? null) === null) logger.warn('notifier.status_email_off', {});
   // The janitor's windows are said at every start: the heartbeat window is an interim answer (Q-120), never a silent default.
   const janitorInfo = janitor === null ? null : (config.janitor ?? null);
+  // The re-verification's interval and grace are interim answers (T-277, not in the spec): said at every start, never silent.
+  const reverifyConfig = domainReverify === null ? null : (config.domainReverify ?? null);
+  const reverifyInfo = reverifyConfig === null ? null : { intervalMs: reverifyConfig.intervalMs, graceMs: reverifyConfig.graceMs };
   logger.info('worker.started', {
     locations: config.locations,
     scheduler: config.scheduler,
     prefetch,
     notifier: notifierInfo,
     janitor: janitorInfo,
+    domainReverify: reverifyInfo,
     scheduledSends: scheduledSends !== null,
   });
-  const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, swapExpiry, janitor, scopeJanitor, consumer, agentResults, notifier, realtime, scheduledSends };
+  const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, swapExpiry, janitor, scopeJanitor, domainReverify, consumer, agentResults, notifier, realtime, scheduledSends };
   let closing: Promise<void> | null = null;
   return {
     ...started,
@@ -582,6 +613,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
           step('worker.swap_expiry_stop_failed', () => started.swapExpiry?.stop()),
           step('worker.janitor_stop_failed', () => started.janitor?.stop()),
           step('worker.scope_janitor_stop_failed', () => started.scopeJanitor?.stop()),
+          step('worker.domain_reverify_stop_failed', () => started.domainReverify?.stop()),
           step('worker.relay_stop_failed', () => started.notifier?.relay?.stop()),
           step('worker.realtime_stop_failed', () => started.realtime.stop()),
           step('worker.status_sweep_stop_failed', () => started.notifier?.sweep?.stop()),

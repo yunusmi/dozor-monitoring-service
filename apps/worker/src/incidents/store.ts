@@ -21,7 +21,7 @@ import type { RoundInvalid } from '../notifier/core/payload.ts';
 import type { NotifyPayload } from './notifications.ts';
 import type { BindingRow, OpeningPolicy, PolicyRows } from './policy.ts';
 import type { KnownStamps, RulesRead, StoredRulesDoc } from './rules-cache.ts';
-import { changeStatement, eventsStatement, INCIDENT_COLUMNS, ms, toIncident, toRound } from './rows.ts';
+import { changeStatement, eventsStatement, INCIDENT_COLUMNS, INCIDENT_NULLS, ms, toIncident, toRound } from './rows.ts';
 
 export type Query = (sql: string, values?: readonly unknown[]) => Promise<Row[]>;
 
@@ -433,14 +433,13 @@ export class IncidentStore {
    * The context is not repeated on the incident rows: the result has exactly one row more than there are open incidents.
    */
   async decisionContext(checkId: string, envId: string, serviceId: string, at: number): Promise<DecisionContext> {
-    const none = INCIDENT_COLUMNS.split(',').map(() => 'NULL').join(', ');
     const rows = await this.#query(
       `WITH open AS (SELECT ${INCIDENT_COLUMNS} FROM incidents WHERE org_id = $1 AND env_id = $2 AND status <> 'resolved')
        SELECT 'o' AS ctx_part, o.*, a.incident_id AS alert_incident_id, a.wake AS alert_wake, NULL::json AS ctx_windows,
               NULL::json AS ctx_deps, NULL::json AS ctx_place, NULL::json AS ctx_bindings, NULL::json AS ctx_admins
          FROM open o LEFT JOIN incident_alerts a ON a.org_id = $1 AND a.incident_id = o.id AND a.check_id = $3
        UNION ALL
-       SELECT 'c', ${none}, NULL, NULL,
+       SELECT 'c', ${INCIDENT_NULLS}, NULL, NULL,
          (SELECT json_agg(json_build_array(floor(extract(epoch FROM w.starts_at) * 1000), floor(extract(epoch FROM w.ends_at) * 1000),
                    w.service_ids) ORDER BY w.starts_at)
             FROM (${windowsSql('$4')}) w),
@@ -766,14 +765,13 @@ export class IncidentStore {
                   AND ((i.kind = 'check' AND i.root_check_id = ${fedCheck})
                     OR EXISTS (SELECT 1 FROM incident_alerts a WHERE a.org_id = i.org_id AND a.incident_id = i.id AND a.check_id = ${fedCheck})))`,
     );
-    const none = INCIDENT_COLUMNS.split(',').map(() => 'NULL').join(', ');
     const rows = await this.#query(
       `WITH ${parts.join(',\n')}
        SELECT 'i' AS part, number, ${INCIDENT_COLUMNS}, NULL::json AS place FROM inc
        UNION ALL
        SELECT 'f', NULL, ${INCIDENT_COLUMNS}, NULL FROM fed
        UNION ALL
-       SELECT 'p', NULL, ${none}, (SELECT json_build_object('archived', archived, 'in_service', in_service) FROM place)`,
+       SELECT 'p', NULL, ${INCIDENT_NULLS}, (SELECT json_build_object('archived', archived, 'in_service', in_service) FROM place)`,
       values,
     );
     const created = rows.find((row) => row['part'] === 'i');

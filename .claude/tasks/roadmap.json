@@ -6812,7 +6812,7 @@
         "apps/api/src/modules/secrets/README.md",
         "apps/api/src/modules/secrets/secrets.integration.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "packages/database/README.md lists secret_values.not_after in the grant matrix and the column table and says updated_at moves only on value_enc",
         "the secrets README has a deploy note: no mixed old/new API instances after 0003-03, roll the code back before running down",
@@ -6820,12 +6820,14 @@
         "the unlocked path re-reads only rows whose secret is still ca_cert (no false secrets.value_unreadable not_a_ca_bundle)",
         "integration tests for the notAfter-written-since-first-read branch and for a limited reader filling only visible rows"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus; README minors 1-2 applied by the orchestrator); orchestrator after merging main: secrets integration 36/36 on fresh dozor_t182x,y, secrets unit 23/23; agent: api lint/typecheck clean, unit 1099; check-diff OK 4 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:36:55.321Z"
     },
     {
       "id": "T-183",
@@ -7466,9 +7468,11 @@
         "T-166"
       ],
       "owns": [
-        "apps/api/src/modules/checks/probe.ts"
+        "apps/api/src/modules/checks/probe.ts",
+        "apps/api/src/modules/checks/probe.test.ts",
+        "apps/api/src/modules/checks/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a test run never uses the API host resolver (no internal names, no split horizon, no timing oracle)",
         "Dozor's own public and load-balancer addresses are refused",
@@ -7478,8 +7482,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T00:43:55.949Z"
     },
     {
       "id": "T-204",
@@ -7713,18 +7717,21 @@
       "owns": [
         "apps/api/src/app/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "a body-less route reads at most a few bytes",
         "heartbeat ping with curl -d succeeds or answers a documented error",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "api lint/typecheck ok; unit 1115 ok; api+heartbeat integration 41 ok; check-diff ok",
+        "reviewer APPROVED r1; orchestrator rerun after merging main: api typecheck ok, unit 1118 ok, api+heartbeat+public integration 47 ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:55:19.027Z"
     },
     {
       "id": "T-212",
@@ -8244,13 +8251,15 @@
         "apps/api/src/modules/services/copy.ts",
         "apps/api/src/modules/services/services.integration.ts"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "api typecheck green on main",
         "environment copy keeps not_after of copied CA certificate values (integration test)",
         "no other caller left with the old signature"
       ],
-      "evidence": [],
+      "evidence": [
+        "done inside T-200: services/copy.ts:126-131 reads notAfter and passes it to writeValue (checked 2026-12-10)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -8304,17 +8313,19 @@
         "apps/worker/src/notifier/core/consumer.test.ts",
         "apps/worker/src/notifier/core/README.md"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "each item done and tested",
         "the deadline test runs in under 2 s"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus); worker lint/typecheck clean, unit 1133 (agent); orchestrator after merging main: worker notifier unit 416/416; check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:36:55.515Z"
     },
     {
       "id": "T-230",
@@ -8766,16 +8777,19 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "O3 shows the http status and time",
         "discovery card fed by the API when an endpoint exists (backend task first)",
         "step 4 of 4 built"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "round 2 fixes ed966c88",
+        "reviewer APPROVED round 2 (ed966c88); web typecheck+lint clean; web 84 files 2199 tests ok; merged 3e5630ab"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 probes 4 at a time vs API limits 1 per caller/company (429, rows fail); I2 step 4 test send drops alerting's shared-bot and rejected branches",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-09T22:53:18.763Z"
     },
@@ -8870,17 +8884,20 @@
       "owns": [
         "apps/api/src/app/modules.test.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "runs under 15 s alone or has a justified timeout",
         "no flake in a full api run under load"
       ],
-      "evidence": [],
+      "evidence": [
+        "modules.test 1.4-1.9 s alone (was 2-7 s); api unit 1129 ok; lint/typecheck ok; check-diff ok",
+        "reviewer APPROVED r1; orchestrator run after merging main: api typecheck ok, src/app 150 ok, modules.test 1.4 s"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T00:43:56.822Z"
     },
     {
       "id": "T-248",
@@ -9499,17 +9516,20 @@
         "apps/worker/src/results/writer.ts",
         "apps/worker/src/results/writer.test.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "a unit test or module assert fails on a comma expression in INCIDENT_COLUMNS",
         "writer unit test pins engine_gave_up on this path"
       ],
-      "evidence": [],
+      "evidence": [
+        "worker lint/typecheck ok; unit 1137 ok; incidents + writer.statements integration 20 ok; check-diff ok",
+        "reviewer APPROVED r1; orchestrator rerun after merging main: worker typecheck ok, incidents/results/escalation/jobs/agents unit 363 ok, incidents+writer.statements+escalation integration 38 ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T00:43:56.296Z"
     },
     {
       "id": "T-268",
@@ -9682,18 +9702,21 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "no pooled connection held during the DNS look-up",
         "one shared per-company/per-process cap",
         "integration test"
       ],
-      "evidence": [],
+      "evidence": [
+        "api lint/typecheck/test 1102 ok; status+domains integration 46 ok; check-diff ok",
+        "reviewer APPROVED r1; orchestrator rerun: api typecheck ok, status+domains unit 92 ok, integration 46 ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:55:19.247Z"
     },
     {
       "id": "T-273",
@@ -9732,20 +9755,26 @@
         "T-090"
       ],
       "owns": [
-        "apps/api/src/modules/public/**"
+        "apps/api/src/modules/public/**",
+        "apps/status/src/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "day boundaries follow the page time zone",
         "subscriber cap with a refusal",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "api lint/typecheck ok; unit 1109 ok; public integration 15 ok; status+incidents status-page 29 ok; check-diff ok",
+        "review r1: I-1 cap leaks subscription (pending rows count); I-2 apps/status last bar west of UTC",
+        "r1 fixes 1b5a0ca5: api unit 1129 ok, public integration 14 ok, status 97 ok, check-diff 16 files ok",
+        "reviewer APPROVED r2 (1b5a0ca5); orchestrator rerun: api typecheck ok, public+status unit 56 ok, public+status+incidents status-page integration 46 ok, apps/status typecheck ok, 97 tests ok"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 1,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:55:19.465Z"
     },
     {
       "id": "T-275",
@@ -9825,13 +9854,15 @@
         "apps/worker/README.md",
         "apps/worker/src/worker.stop.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a verified domain whose proof disappeared for a grace period is released",
         "the new owner can verify",
         "integration test"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 APPROVED (opus); worker lint/typecheck clean, unit 1116/1116 (orchestrator); integration on fresh t277x/y: domains + janitor + worker.integration pass; notifier-wiring end-to-end fails identically on main and older commits (fresh-vhost startup race, diagnosed, T-354), not caused by T-277; check-diff OK 14 files"
+      ],
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 file rows of a lost host never released (every non-response is unreachable); I2 page claims with no confirmed row (API revoke/delete) never released",
       "blockers": [],
       "retries": 1,
@@ -9853,7 +9884,7 @@
         "apps/worker/src/notifier/core/notifier.integration.ts",
         "apps/worker/src/agents/sweep.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the full worker integration suite passes in one slot in any file order",
         "each file cleans up or scopes to its own company",
@@ -9864,8 +9895,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T00:43:56.643Z"
     },
     {
       "id": "T-279",
@@ -10044,19 +10075,21 @@
         "apps/api/src/modules/slo/test-support.ts",
         "apps/api/src/modules/slo/analytics.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a write on a truncated window answers 409 with a test",
         "partial overlap 409 test",
         "tie order documented or fixed",
         "unit, tsc, eslint, oncall integration green"
       ],
-      "evidence": [],
+      "evidence": [
+        "api lint/typecheck ok; unit 1135 ok; oncall integration 28 ok; check-diff 8 ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T00:43:56.120Z"
     },
     {
       "id": "T-285",
@@ -10497,18 +10530,20 @@
         "apps/web/src/features/incidents/fake.ts",
         "apps/web/src/features/incidents/incident.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "in demo mode saving a postmortem shows the postmortem link on the incident page",
         "test",
         "from the T-288 review: the stale-level test in incident.test.tsx asserts the sent body {expect_level: 0}"
       ],
-      "evidence": [],
+      "evidence": [
+        "web typecheck/lint ok; incidents+postmortem 227 ok; check-diff ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T00:43:56.995Z"
     },
     {
       "id": "T-298",
@@ -10788,9 +10823,13 @@
         "apps/worker/src/incidents/notifications.ts",
         "apps/worker/src/incidents/notifications.decision.test.ts",
         "apps/worker/src/schedule/scheduler.ts",
-        "apps/worker/src/schedule/scheduler.stop.test.ts"
+        "apps/worker/src/schedule/scheduler.stop.test.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/worker.push.test.ts",
+        "apps/worker/src/notifier/push/off.ts",
+        "apps/worker/src/notifier/push/off.test.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "step0 test fails if step0 is removed from the fromPayload check",
         "a dropped value is reported",
@@ -10799,12 +10838,15 @@
         "from the T-304 review: a test where the start fails after createPushChannel and the APNs transport is closed exactly once",
         "from the T-304 review: push_off cancellations are visible - a counter metric or a periodic warn, not only an info line per delivery"
       ],
-      "evidence": [],
+      "evidence": [
+        "4 commits; check-diff 9 files ok; orchestrator runs worker unit",
+        "reviewer APPROVED r1; orchestrator run after merging main: worker typecheck + eslint ok, worker unit 91 files 1157 ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T00:43:56.472Z"
     },
     {
       "id": "T-307",
@@ -12297,6 +12339,69 @@
         "owner decision recorded under Q-06",
         "the chosen behaviour implemented for both the API look and the worker sweep",
         "integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-354",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Notify queue declared before the relay can publish (found during the T-277 checks): on a vhost without dozor.notify.deliver the broker sets its publisher (connected) before the delivery consumer declares the queue, so the relay's first publishes are unroutable and dropped and those notifications go out one claim lease (60 s) late; also makes notifier-wiring.integration.ts fail on a fresh slot",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/worker/src/amqp/**",
+        "apps/worker/src/notifier/core/topology.ts",
+        "apps/worker/src/integration/notifier-wiring.integration.ts"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "the notifier topology is declared before connected becomes true (topology hook in Broker#connectOnce or assertTopology)",
+        "the realtime relay checked for the same race",
+        "regression test: delete the queue in the slot, start the worker, delivery well under 60 s",
+        "notifier-wiring passes on a fresh slot"
+      ],
+      "evidence": [
+        "review round 1 APPROVED (opus); orchestrator after merging main on a fresh vhost t354c: notifier-wiring + notifier integration 28/28 (8 files) first run; worker amqp+notifier unit 444/444; agent: lint/typecheck clean, unit 1129; check-diff OK 5 files"
+      ],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:36:03.026Z"
+    },
+    {
+      "id": "T-355",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Cloud checks of the worker, the worker domain proof probe and the api domains verifier resolve through the public resolvers and refuse Dozor's own addresses (found during T-203): move publicResolverTransport to @dozor/checkers/cloud and use CLOUD_PROBE_RESOLVERS / CLOUD_PROBE_DENY_CIDRS everywhere a user-given name is resolved",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-203"
+      ],
+      "owns": [
+        "packages/checkers/src/cloud/**",
+        "apps/worker/src/checks/execute.ts",
+        "apps/worker/src/checks/network.ts",
+        "apps/worker/src/checks/README.md",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/domains/probe.ts",
+        "apps/api/src/modules/domains/verifier.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no query with server null reaches the host resolver in worker cloud checks, the worker domain proof probe or the api TXT verifier",
+        "Dozor's own addresses refused there too",
+        "one implementation shared from @dozor/checkers/cloud",
+        "tests",
+        "deploy configuration documented"
       ],
       "evidence": [],
       "review": null,

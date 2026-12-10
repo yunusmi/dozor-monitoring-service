@@ -104,6 +104,7 @@ export const ru = {
   'subscribe.error.rateLimited': 'Слишком много попыток. Попробуйте ещё раз через час.',
   'subscribe.error.unavailable': 'Подписка по почте пока недоступна.',
   'subscribe.error.unsupported': 'Эта страница не принимает подписки.',
+  'subscribe.error.full': 'На эту страницу подписалось максимальное число людей. Новые подписки пока не принимаются.',
   'subscribe.error.componentsUnavailable': 'Список компонентов сейчас недоступен. Попробуйте подписаться чуть позже.',
   'subscribe.error.generic': 'Не получилось оформить подписку. Попробуйте ещё раз чуть позже.',
 

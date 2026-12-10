@@ -118,7 +118,8 @@ table. I and U are for named columns: never `created_at`, `updated_at`, `at`; U 
 | orgs | S I U | S (id) |
 | org_settings | S I U, not `sign_in_only` | S (org_id, retention) |
 | environments | S I U D (U also archived_at, 0002-06) | S (org_id, id, archived_at) |
-| memberships, invites, api_tokens, domain_verifications, secrets, secret_values, service_deps, idempotency_keys | S I U D (invites, api_tokens: U env_scope narrow-only, 0003-95) | |
+| memberships, invites, api_tokens, domain_verifications, secrets, service_deps, idempotency_keys | S I U D (invites, api_tokens: U env_scope narrow-only, 0003-95) | |
+| secret_values | S I (org_id, id, secret_id, env_id, value_enc, not_after) U (value_enc, not_after) D; not_after since 0003-03 | |
 | services | S I U D | S (org_id, id, type) |
 | service_envs | S I U D | S |
 | checks | S I U D | S (schedule columns; no config, no heartbeat token) |
@@ -403,6 +404,7 @@ database: the API takes the next one, a collision fails on `incidents_number_key
 | created_at of memberships, invites, agents, service_deps, secrets; updated_at of users, orgs, org_settings, secret_values | added | lists and audit |
 | audit_log | env_id; account_audit_log | API filter by environment; actions without a company |
 | service_envs, service_deps, secret_values without org_id or id | org_id; secret_values.id, created_at, updated_at | RLS; a NULL env_id cannot be part of a primary key |
+| secret_values | not_after (0003-03): earliest expiry of a `ca_cert` bundle, NULL for every other type and for rows written before 0003-03 (the API fills those lazily, T-169); `updated_at` moves only on `value_enc`, by an UPDATE that sets it (trigger `secret_values_touch` is `BEFORE UPDATE OF value_enc` since 0003-03) | lists show the CA expiry without decrypting; writing the expiry back is not a rotation |
 | service_envs | address_via; closed forms of base_url | Q-39, Q-51 |
 | service_deps | confirmed_at | Q-39 |
 | checks.config.token | heartbeat_token_hash, heartbeat_token_enc | Q-42 |

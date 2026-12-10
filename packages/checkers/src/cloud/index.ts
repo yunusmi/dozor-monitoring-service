@@ -7,8 +7,24 @@ export {
   type DnsRecordType,
   type DnsServer,
   type DnsTransport,
+  DNS_TRIES,
+  firstTryMs,
   nodeDnsTransport,
 } from './dns-transport.ts';
+export {
+  CLOUD_PROBE_ENV,
+  type CloudProbeSettings,
+  CloudProbeSettingsError,
+  cloudDnsTransport,
+  cloudPolicySpec,
+  cloudProbeSettings,
+  DEFAULT_PROBE_RESOLVERS,
+  denyCidrsFrom,
+  MAX_DENY_CIDRS,
+  MAX_PROBE_RESOLVERS,
+  publicResolverTransport,
+  resolversFrom,
+} from './public-resolvers.ts';
 export { type IpAddress, type IpClass, classifyIp, parseCidr, parseIp } from './ip.ts';
 export { type Host, parseHost } from './host.ts';
 export { NetworkPolicy, type NetworkPolicySpec, type PortRule, createNetworkPolicy } from './policy.ts';

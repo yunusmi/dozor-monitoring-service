@@ -1,6 +1,6 @@
 # Status
 
-**2026-12-10, morning.** Packages 2-4 of the coverage map (`docs/COVERAGE.md`) are being finished by parallel Opus agents; package 5
+**2026-12-10, early morning (05:50).** Packages 2-4 of the coverage map (`docs/COVERAGE.md`) are being finished by parallel Opus agents; package 5
 (mobile) starts with the owner today, package 6 (platform) later. The roadmap is `.claude/tasks/roadmap.json`; read it in `TASKS.md`.
 Decisions are in `docs/DECISIONS.md`, deferred review minors in `docs/MINORS.md`, **owner questions with recommendations in
 `docs/OWNER_QUESTIONS.md`**.
@@ -10,22 +10,27 @@ Decisions are in `docs/DECISIONS.md`, deferred review minors in `docs/MINORS.md`
 - Tracker: about 260 CONFIGURED; the rest is mobile, platform, owner-blocked or batched minors (see `TASKS.md`).
 - Merged overnight 2026-12-09/10: T-287, T-348, T-177, T-343, T-345, T-296, T-340, T-351, T-335, T-279, T-350, T-344 (menu and X7),
   T-238 (archived environments, rest), T-282 (refresh race), T-213 (unverified-domain limits), T-254 (invite to an unconfirmed address),
-  T-352 (K4 SAN, SSL tab), T-269 (status/public contracts), T-346 (outbox index 0003-94), T-277 (domain re-verification).
+  T-352 (K4 SAN, SSL tab), T-269 (status/public contracts), T-346 (outbox index 0003-94), T-277 (domain re-verification),
+  T-229 (notifier take-time expiry), T-354 (notify queue declared before the relay publishes), T-182 (secrets fill), T-244 (onboarding
+  steps 3-4), T-272 (one probe gate for domains and status), T-211 (per-endpoint body limits), T-274 (status feed days in the company
+  zone, subscriber cap). T-227 closed as done in T-200.
 - Data-correctness bugs found and fixed overnight: T-335 (the notifier never paged the cover of an on-call member who left the
-  company), T-282 (refresh race losers stalled 30 s and answered 503).
+  company), T-282 (refresh race losers stalled 30 s and answered 503), T-354 (notifications on a fresh RabbitMQ vhost waited 60 s),
+  T-274 review (the subscriber cap first revealed whether an address was subscribed; fixed before merge).
 - iOS and Android code has never been compiled here. The full gate, qa-live and e2e are deferred to the end (owner's decision).
 
 ## In flight (resume here)
 | Task | State | Next step |
 |---|---|---|
-| T-252 agent discoveries (migration 0003-96, gateway, GET) | implementer | review, DB + agents integration on fresh slots, merge; then wire the onboarding discovery card (T-244 seam) and T-349 (indexes, now 0003-97) |
-| T-244 onboarding O3/O4 | round 1 CHANGES_REQUESTED (probe concurrency vs API limit 1, shared-bot test send) | round 2 review, full web run, merge |
-| T-354 notify queue declared before the relay publishes | implementer | review, notifier-wiring on a fresh slot, merge |
-| T-182 secrets follow-ups, T-229 notifier follow-ups | implementers | review, merge |
+| T-252 agent discoveries (migration 0003-96, gateway, GET) | implementer | review, DB + agents integration on fresh slots, merge; then the onboarding discovery card (T-244 seam), T-349 (0003-97), T-205 |
+| T-203 public resolver for check test runs (security) | implementer | review, merge |
+| T-284 on-call API follow-ups (truncated window 409) | implementer | review, oncall integration, merge |
+| T-267, T-306 worker minors; T-278 worker integration isolation; T-247 modules.test budget; T-297 web demo postmortem | implementers | review, merge |
 
 ## Next
 - T-205 (verify-email password_kept) after T-252 frees `endpoint-table.ts`; T-349 after T-252.
-- Waiting for the owner: T-353 (checks on a revoked domain, Q-06).
+- Waiting for the owner: T-353 (checks on a revoked domain, Q-06), T-068 (agent self-update: is it wanted, T-075 question), T-082/T-235
+  (AI model, Q-13), T-167 (Q-46).
 - Batched minors at the end (`docs/MINORS.md` and the minors tasks), then T-121 security review, T-120 E2E, qa-live, full gate.
 
 ## Waits for the owner
@@ -38,11 +43,10 @@ Decisions are in `docs/DECISIONS.md`, deferred review minors in `docs/MINORS.md`
   `WORKER_NOTIFIER=on|off`; status mail needs `STATUS_LINK_KEYS` and `STATUS_PUBLIC_URL`; scheduled sends `WORKER_SCHEDULED_SENDS`;
   domain re-verification `DOMAIN_REVERIFY_*` (T-277).
 - Deletion, only on a yes: stray test databases and slots of finished tasks, `dozor-sequelize-*` in `%TEMP%`, merged worktrees and
-  branches (about 250 worktrees under `.claude/worktrees`), the leftover `.claude/worktrees/diag-notify` directory.
+  branches (about 250 worktrees under `.claude/worktrees`), the leftover `.claude/worktrees/diag-notify` and `.claude/worktrees/t182b-mut` directories.
 
 ## Test notes
 - A full database integration run on a loaded machine needs `DOZOR_IT_NESTED_TIMEOUT_MS` above the 40-minute default (7200000 worked).
-- `notifier-wiring.integration.ts` end to end fails on the first run against a fresh RabbitMQ vhost (T-354 fixes the cause).
 - Load-flaky (pass alone): web onboarding focus test under a full run, worker T-210 escalation after push.integration (MINORS), T-278.
 
 ## Harness

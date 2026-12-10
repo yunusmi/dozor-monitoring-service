@@ -195,7 +195,8 @@ describe('startWorker: push (T-304)', () => {
       for (let i = 0; i < 3; i += 1) await expect(handler?.handle(pushRow(), new AbortController().signal)).resolves.toEqual({ kind: 'cancelled', reason: 'push_off' });
       const warned = log.lines.filter((line) => line.event === 'notifier.push_off_cancelled');
       // the first one at once; the next two wait for the interval (an hour here)
-      expect(warned).toEqual([{ level: 'warn', event: 'notifier.push_off_cancelled', fields: expect.objectContaining({ cancelled: 1, total: 1 }) }]);
+      expect(warned).toHaveLength(1);
+      expect(warned[0]).toMatchObject({ level: 'warn', fields: { cancelled: 1, total: 1 } });
     } finally {
       await worker.close(10);
     }

@@ -12452,7 +12452,7 @@
         "apps/api/src/modules/checks/README.md",
         "apps/api/src/modules/alerting/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "no query with server null reaches the host resolver in worker cloud checks, the worker domain proof probe or the api TXT verifier",
         "Dozor's own addresses refused there too",
@@ -12462,7 +12462,9 @@
         "alerting channel tests and worker webhook deliveries resolve through the public resolvers too (found in the T-203 review)",
         "a timed-out resolver leaves time for the next one when several are configured (per-resolver timeout share)"
       ],
-      "evidence": [],
+      "evidence": [
+        "security review APPROVED r1 + follow-up 3c08215a APPROVED; checkers 3236, agent 115, worker unit 1182 (+push test 8), worker integration 13 files/94 on t355a, api unit 81 files/1189, api integration domains/alerting/checks 6 files/105 on dozor_t355a/b; check-diff OK 29 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

@@ -11119,7 +11119,7 @@
       "priority": "P2",
       "title": "Push token ownership: a token registered by a new user leaves the previous owner (found during T-103 review); DELETE /me/devices/{id} if Q-116(4) says unregister on sign-out",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-305"
       ],
@@ -11127,7 +11127,14 @@
         "apps/api/src/modules/me/**",
         "packages/contracts/src/push/**",
         "apps/worker/src/notifier/push/payload.ts",
-        "packages/database/migrations/0003-4*"
+        "packages/database/migrations/0004-02-*",
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/models/ops/access.ts",
+        "packages/database/src/models/ops/notifications.ts",
+        "packages/database/src/models/ops/index.ts",
+        "packages/database/src/models/ops/area.ts",
+        "apps/worker/src/notifier/push/sender.ts",
+        "apps/worker/src/notifier/push/payload.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

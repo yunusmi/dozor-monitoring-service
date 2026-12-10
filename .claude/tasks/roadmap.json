@@ -10618,7 +10618,7 @@
         "apps/api/src/modules/incidents/escalate.test.ts",
         "apps/api/src/modules/incidents/open.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "stamps use the database clock",
         "only step0 and escalation-with-index audiences carry planBase",

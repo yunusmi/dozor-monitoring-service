@@ -134,41 +134,97 @@ function announcesBody(request: IncomingMessage): boolean {
   return (length !== undefined && length !== '0') || request.headers['transfer-encoding'] !== undefined;
 }
 
+/** A route without a body (body-policy.ts) was sent more than the few bytes of `{}`. */
+const noBodyTooLarge = (): ApiError =>
+  new ApiError('payload_too_large', 'this endpoint takes no request body', { headers: { connection: 'close' } });
+
+const notJson = (): ApiError => new ApiError('unsupported', 'the body must be application/json', { headers: { connection: 'close' } });
+
+/** A declared Content-Length that is not a plain number, or above `maxBytes`. */
+function declaresTooMuch(request: IncomingMessage, maxBytes: number): boolean {
+  const declared = request.headers['content-length'];
+  return declared !== undefined && (!/^\d{1,15}$/.test(declared) || Number(declared) > maxBytes);
+}
+
+/** The client went away before the body ended (a stream destroyed before its end is gone too: it would never end or close again). */
+function wasAborted(request: IncomingMessage): boolean {
+  return request.readableAborted || (request.destroyed && !request.readableEnded) || (request as { aborted?: boolean }).aborted === true;
+}
+
+/**
+ * The body bytes, at most `maxBytes`, also for a chunked body without a length. The stream is read by events, not by an async
+ * iterator: leaving an iterator early destroys the request and its socket, so the client would get a reset instead of the 413. Past
+ * the limit the stream is paused and left unread (the answer closes the connection). A client that goes away is `aborted`.
+ */
+function readCapped(request: IncomingMessage, maxBytes: number, tooMuch: () => ApiError): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    if (wasAborted(request)) {
+      reject(aborted());
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const settle = (finish: () => void): void => {
+      request.off('data', onData);
+      request.off('end', onEnd);
+      request.off('error', onGone);
+      request.off('close', onGone);
+      finish();
+    };
+    const onData = (chunk: unknown): void => {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      size += buffer.length;
+      if (size > maxBytes) {
+        request.pause();
+        settle(() => reject(tooMuch()));
+        return;
+      }
+      chunks.push(buffer);
+    };
+    const onEnd = (): void => settle(() => resolve(Buffer.concat(chunks, size)));
+    // An error, or a close before the end: the client went away while sending.
+    const onGone = (): void => settle(() => reject(aborted()));
+    request.on('data', onData);
+    request.on('end', onEnd);
+    request.on('error', onGone);
+    request.on('close', onGone);
+  });
+}
+
+function decodeUtf8(bytes: Buffer): string {
+  try {
+    return utf8.decode(bytes);
+  } catch {
+    throw new ApiError('validation_failed', 'the body is not valid UTF-8', { field: 'body' });
+  }
+}
+
 /**
  * Reads the whole body of a request with the byte limit. The content type is checked before anything is read; a declared length above
  * the limit is refused before anything is read; a stream that grows past it stops being read. The connection is closed after the
  * answer then. A client that aborts while sending is an aborted request, not a fault of the server.
  */
 export async function readJsonBody(request: IncomingMessage, limits: BodyLimits = DEFAULT_BODY_LIMITS): Promise<unknown> {
-  const declared = request.headers['content-length'];
-  if (declared !== undefined && (!/^\d{1,15}$/.test(declared) || Number(declared) > limits.maxBytes)) throw tooLarge();
-  if (announcesBody(request) && !isJsonContentType(request.headers['content-type'])) {
-    throw new ApiError('unsupported', 'the body must be application/json', { headers: { connection: 'close' } });
-  }
-  const chunks: Buffer[] = [];
-  let size = 0;
-  try {
-    for await (const chunk of request) {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-      size += buffer.length;
-      if (size > limits.maxBytes) {
-        request.pause();
-        throw tooLarge();
-      }
-      chunks.push(buffer);
-    }
-  } catch (error) {
-    if (error instanceof ApiError) throw error;
-    throw aborted();
-  }
-  if (request.readableAborted || (request as { aborted?: boolean }).aborted === true) throw aborted();
-  if (size === 0) return undefined;
+  if (declaresTooMuch(request, limits.maxBytes)) throw tooLarge();
+  if (announcesBody(request) && !isJsonContentType(request.headers['content-type'])) throw notJson();
+  const bytes = await readCapped(request, limits.maxBytes, tooLarge);
+  if (wasAborted(request)) throw aborted();
+  if (bytes.length === 0) return undefined;
   if (!isJsonContentType(request.headers['content-type'])) throw new ApiError('unsupported', 'the body must be application/json');
-  let text: string;
-  try {
-    text = utf8.decode(Buffer.concat(chunks, size));
-  } catch {
-    throw new ApiError('validation_failed', 'the body is not valid UTF-8', { field: 'body' });
-  }
-  return parseJsonBody(text, limits);
+  return parseJsonBody(decodeUtf8(bytes), limits);
+}
+
+/**
+ * The body of a route that takes none (body-policy.ts): at most `maxBytes` are read, so a large body (declared, or chunked without a
+ * length) is refused with 413 before it is buffered and the connection closed. What fits is `{}` for the contract to check (JSON only),
+ * or, `ignored` (a heartbeat called by `curl -d`), dropped whatever its content type.
+ */
+export async function readNoBody(request: IncomingMessage, policy: { readonly maxBytes: number; readonly ignored: boolean }): Promise<unknown> {
+  if (declaresTooMuch(request, policy.maxBytes)) throw noBodyTooLarge();
+  if (!policy.ignored && announcesBody(request) && !isJsonContentType(request.headers['content-type'])) throw notJson();
+  const bytes = await readCapped(request, policy.maxBytes, noBodyTooLarge);
+  if (wasAborted(request)) throw aborted();
+  if (bytes.length === 0 || policy.ignored) return undefined;
+  if (!isJsonContentType(request.headers['content-type'])) throw new ApiError('unsupported', 'the body must be application/json');
+  return parseJsonBody(decodeUtf8(bytes), DEFAULT_BODY_LIMITS);
 }

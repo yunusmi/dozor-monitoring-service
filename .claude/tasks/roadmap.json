@@ -9747,20 +9747,22 @@
         "T-090"
       ],
       "owns": [
-        "apps/api/src/modules/public/**"
+        "apps/api/src/modules/public/**",
+        "apps/status/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "day boundaries follow the page time zone",
         "subscriber cap with a refusal",
         "tests"
       ],
       "evidence": [
-        "api lint/typecheck ok; unit 1109 ok; public integration 15 ok; status+incidents status-page 29 ok; check-diff ok"
+        "api lint/typecheck ok; unit 1109 ok; public integration 15 ok; status+incidents status-page 29 ok; check-diff ok",
+        "review r1: I-1 cap leaks subscription (pending rows count); I-2 apps/status last bar west of UTC"
       ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-09T23:55:19.465Z"
     },

@@ -9750,7 +9750,7 @@
         "apps/api/src/modules/public/**",
         "apps/status/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "day boundaries follow the page time zone",
         "subscriber cap with a refusal",
@@ -9758,7 +9758,9 @@
       ],
       "evidence": [
         "api lint/typecheck ok; unit 1109 ok; public integration 15 ok; status+incidents status-page 29 ok; check-diff ok",
-        "review r1: I-1 cap leaks subscription (pending rows count); I-2 apps/status last bar west of UTC"
+        "review r1: I-1 cap leaks subscription (pending rows count); I-2 apps/status last bar west of UTC",
+        "r1 fixes 1b5a0ca5: api unit 1129 ok, public integration 14 ok, status 97 ok, check-diff 16 files ok",
+        "reviewer APPROVED r2 (1b5a0ca5); orchestrator rerun: api typecheck ok, public+status unit 56 ok, public+status+incidents status-page integration 46 ok, apps/status typecheck ok, 97 tests ok"
       ],
       "review": null,
       "blockers": [],

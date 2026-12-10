@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useApi, useSession } from '../../app/public';
+import { loadDemoIncidents } from '../incidents/useSource';
 import { createHttpPostmortemSource, type PostmortemSource } from './source';
 
 /** Demo mode (`vite --mode demo`) has no API: it brings the fake source. Both conditions start with DEV, so a production build drops the branch and the import. */
 const DEMO = import.meta.env.DEV && import.meta.env.MODE === 'demo';
 
 let demoSource: Promise<PostmortemSource> | null = null;
-function loadDemo(): Promise<PostmortemSource> {
-  demoSource ??= import('./fake').then((m) => m.createFakePostmortemSource());
+/** The fake of the demo, one per session; it is given the incidents demo fake, so a save sets `has_postmortem` there and the incident page shows the link. */
+export function loadDemoPostmortem(): Promise<PostmortemSource> {
+  demoSource ??= Promise.all([import('./fake'), loadDemoIncidents()]).then(([m, incidents]) => m.createFakePostmortemSource({ incidents }));
   return demoSource;
 }
 
@@ -21,7 +23,7 @@ export function usePostmortemSource(): PostmortemSource | null {
   useEffect(() => {
     if (!DEMO) return undefined;
     let alive = true;
-    void loadDemo().then((source) => { if (alive) setDemo(source); });
+    void loadDemoPostmortem().then((source) => { if (alive) setDemo(source); });
     return () => { alive = false; };
   }, []);
   return DEMO ? demo : http;

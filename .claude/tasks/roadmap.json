@@ -11381,7 +11381,10 @@
         "apps/api/src/modules/services/overview.ts",
         "apps/api/src/modules/services/overview.integration.ts",
         "apps/api/src/modules/checks/results.ts",
-        "apps/api/src/modules/checks/checks.integration.ts"
+        "apps/api/src/modules/checks/checks.integration.ts",
+        "packages/database/migrations/0003-98-*",
+        "packages/database/src/models/ops/**",
+        "packages/database/src/client/integration/migrations.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

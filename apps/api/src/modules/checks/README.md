@@ -70,6 +70,29 @@ to 30 days (default 1 day), 1h up to 400 days (default 7), 1d up to 400 (default
 - **Not running (Q-62).** `no_environments` (no enabled, live environment of its service in its list), `agent_removed`,
   `agent_offline` (agent locations only, none usable).
 
+## Deploy: resolvers and Dozor's own addresses (T-203)
+
+Everything the API reaches under the cloud policy (test runs, URL imports, channel tests) is configured in `probe.ts`
+(`cloudProbeSettings`); a malformed value stops the start, the message names the variable, never the value.
+
+| Variable | Format, limits | Unset |
+|---|---|---|
+| `CLOUD_PROBE_DENY_CIDRS` | comma separated CIDRs (`203.0.113.0/24, 2001:db8::/32`), at most 256 items, 16 KiB | **production (`NODE_ENV=production`) does not start**; elsewhere empty |
+| `CLOUD_PROBE_RESOLVERS` | comma separated `ip`, `ip:port`, `[ipv6]:port` (a bare IPv6 means port 53), at most 4, tried in order | `1.1.1.1`, `1.0.0.1` (port 53) |
+
+- **Production must fill `CLOUD_PROBE_DENY_CIDRS`** with Dozor's own public addresses, its load balancers and the NAT64 prefix of
+  its network: public addresses the private-range rules do not cover, which a test run must never reach. The list is also the
+  deny list of the alerting channel tests (`DENY_CIDRS`).
+- **Resolvers.** A name is never resolved by the resolver of the API machine: it knows internal names, answers split horizon and its
+  timing tells which internal names exist. Every name without an explicit server (the addresses to dial, also after a redirect,
+  a DNS check resolver given by name) goes to `CLOUD_PROBE_RESOLVERS`. Each must be a public address outside the deny list (a
+  resolver of Dozor's own network is refused at start, the default ones too) and reachable from the API over UDP and TCP 53 (or
+  its port). The next resolver is asked only after a failure (SERVFAIL, refusal, timeout) and only with the time left of the query,
+  never after "no such name". A DNS check that names a resolver address asks that one (judged by the policy); one without asks
+  `1.1.1.1` (`CLOUD_RULES.dns`, Q-53).
+- Not covered here: the cloud checks of the worker and the domain verifier (`domains/verifier.ts`, also used by status pages) still
+  use the resolver of their machine; follow-up T-355.
+
 ## Not done here
 
 - SSL checks when an address is changed in the services module (no HTTP check saved): services/ is not owned by T-166.

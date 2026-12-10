@@ -15,7 +15,8 @@ function fakeApi(answer: unknown) {
     newIdempotencyKey: () => `generated-key-${String(++n)}-abcdefgh`,
     request: (o: Call & { parse: (raw: unknown) => unknown }) => {
       calls.push({ method: o.method, path: o.path, body: o.body, idempotencyKey: o.idempotencyKey });
-      return Promise.resolve(o.parse(answer));
+      // as the real client: a parse that throws is a rejected request, not a synchronous throw
+      return Promise.resolve(answer).then(o.parse);
     },
   } as unknown as Api;
   return { api, calls };
@@ -57,6 +58,23 @@ describe('the HTTP source of Q3 against the contract', () => {
     expect(() => parsePreview({ found: [] })).toThrow();
     expect(() => parsePreview(null)).toThrow();
     expect(() => parseResult({ created: 'x', skipped: [] })).toThrow();
+  });
+
+  it('a negative or fractional count is an unreadable result, never dropped quietly', () => {
+    expect(() => parseResult({ created: { a: -1 }, skipped: [] })).toThrow(TypeError);
+    expect(() => parseResult({ created: { service: 2, a: -1 }, skipped: [] })).toThrow(TypeError);
+    expect(() => parseResult({ created: { a: 1.5 }, skipped: [] })).toThrow(TypeError);
+    expect(() => parseResult({ created: { a: -0.5 }, skipped: [] })).toThrow(TypeError);
+    expect(() => parseResult({ created: { a: 2 ** 53 }, skipped: [] })).toThrow(TypeError);
+    expect(() => parseResult({ created: { a: '1' }, skipped: [] })).toThrow(TypeError);
+    // the boundaries that are fine: 0 (not listed) and a whole positive number
+    expect(parseResult({ created: { a: 0, b: 1, c: 1_000_000 }, skipped: [] }).created).toEqual([['b', 1], ['c', 1_000_000]]);
+    expect(parseResult({ created: {}, skipped: [] }).created).toEqual([]);
+  });
+
+  it('a negative count from the server reaches the caller as an error of the apply', async () => {
+    const { api } = fakeApi({ created: { a: -1 }, skipped: [] });
+    await expect(createHttpImportsSource(api).apply(FILE_REQ, 'my-action-key-123456')).rejects.toThrow(TypeError);
   });
 });
 

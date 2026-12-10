@@ -866,12 +866,29 @@ describe('callers bound to a company (token, agent, path token, action token)', 
   });
 
   it('the person of an action token goes through the member and role check', async () => {
-    const asPerson = (userId: string): As => ({ header: 'x-test-action-token', principal: { kind: 'action_token', orgId: ORG, userId } });
+    const asPerson = (userId: string): As => ({ header: 'x-test-action-token', principal: { kind: 'action_token', orgId: ORG, userId, source: 'push' } });
     expect(await call(`/api/v1/orgs/${ORG}/t/ack`, { method: 'POST', as: asPerson(USER_ID) })).toMatchObject({ status: 201, body: { role: 'engineer' } });
     const viewer = await call(`/api/v1/orgs/${ORG}/t/ack`, { method: 'POST', as: asPerson(VIEWER) });
     expect(errorOf(viewer.body).code).toBe('forbidden');
     expect((await call(`/api/v1/orgs/${ORG}/t/ack`, { method: 'POST', as: asPerson('0190a5b0-0000-7000-8000-0000000000ff') })).status).toBe(404);
     expect((await call(`/api/v1/orgs/${OTHER_ORG}/t/ack`, { method: 'POST', as: asPerson(USER_ID) })).status).toBe(404);
+  });
+
+  it.each(['push', 'telegram'] as const)('an action of a %s token is audited as the person with that source (T-152)', async (source) => {
+    audits.length = 0;
+    const as: As = { header: 'x-test-action-token', principal: { kind: 'action_token', orgId: ORG, userId: USER_ID, source } };
+    expect((await call(`/api/v1/orgs/${ORG}/t/ack`, { method: 'POST', as })).status).toBe(201);
+    expect(audits).toEqual([expect.objectContaining({ orgId: ORG, actorType: 'user', actorId: USER_ID, action: 't.ack', source })]);
+  });
+
+  it.each([undefined, 'api', 'web', 'system', ''])('an action token whose authenticator gives the source %j is an internal error, nothing audited', async (source) => {
+    audits.length = 0;
+    logged.length = 0;
+    const as: As = { header: 'x-test-action-token', principal: { kind: 'action_token', orgId: ORG, userId: USER_ID, ...(source === undefined ? {} : { source }) } };
+    const answer = await call(`/api/v1/orgs/${ORG}/t/ack`, { method: 'POST', as });
+    expect(answer.status).toBe(500);
+    expect(errorOf(answer.body).code).toBe('internal');
+    expect(audits).toEqual([]);
   });
 });
 

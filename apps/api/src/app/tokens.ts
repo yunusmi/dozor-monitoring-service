@@ -2,9 +2,10 @@
 // `@Inject(TOKEN)` (lint rule dozor/nest-inject).
 import type { AppDatabase } from '@dozor/database/client';
 import type { CoreModels } from '@dozor/database/models/core';
+import type { OpsModels } from '@dozor/database/models/ops';
 
-/** The models of the API. T-023 widens this to core plus ops in this one place. */
-export type ApiModels = CoreModels;
+/** The models of the API: the core and the ops area (T-023), defined together by `defineApiModels` of bootstrap.ts (T-152). */
+export type ApiModels = CoreModels & OpsModels;
 export type ApiDatabase = AppDatabase<ApiModels>;
 export type Clock = () => Date;
 

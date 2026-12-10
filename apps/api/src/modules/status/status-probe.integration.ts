@@ -7,11 +7,10 @@ import { randomUUID } from 'node:crypto';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { createAppDatabase, parseDatabaseUrl } from '@dozor/database/client';
-import { defineCoreModels } from '@dozor/database/models/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DATABASE_PACKAGE, url } from '../../../test/slots.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
-import { createApi } from '../../app/bootstrap.ts';
+import { createApi, defineApiModels } from '../../app/bootstrap.ts';
 import { type ApiDatabase, type AuthRequest, type Authenticator, type Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { ProbeSlots } from '../../app/probe-steps.ts';
@@ -142,7 +141,7 @@ beforeAll(async () => {
   fixtures = appDatabase();
   small = createAppDatabase(
     { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 1, acquireTimeoutMs: 10_000, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: APPLICATION },
-    defineCoreModels,
+    defineApiModels,
   );
   for (const assign of [(x: Company) => (a = x), (x: Company) => (b = x), (x: Company) => (c = x)]) {
     const owner = await createPerson(fixtures);

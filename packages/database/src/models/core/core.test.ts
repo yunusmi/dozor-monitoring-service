@@ -59,6 +59,66 @@ describe('closed lists are those of the contracts', () => {
   ])('%s', (_name, ours, theirs) => {
     expect([...ours].sort()).toEqual([...theirs].sort());
   });
+
+  it('audit sources are those of Q-62 answer 5: the clients, the API, telegram, push and the worker (system)', () => {
+    expect([...values.AUDIT_SOURCES]).toEqual(['web', 'ios', 'android', 'api', 'telegram', 'push', 'system']);
+  });
+});
+
+describe('0003-99: the source checks of both audit tables', () => {
+  const file = '0003-99-audit-sources.cjs';
+  const listed = (step: unknown, table: string): string[][] => {
+    const text = String(step);
+    const found = [...text.matchAll(new RegExp(`ADD CONSTRAINT ${table}_source_check CHECK \\(source IN \\(([^)]*)\\)\\)`, 'g'))];
+    return found.map((match) => [...(match[1] ?? '').matchAll(/'([a-z]+)'/g)].map((value) => value[1] ?? ''));
+  };
+
+  it('up allows exactly AUDIT_SOURCES in audit_log and account_audit_log', () => {
+    const { up } = loadMigration(file).steps;
+    for (const table of ['audit_log', 'account_audit_log']) expect(up.flatMap((step) => listed(step, table))).toEqual([[...values.AUDIT_SOURCES]]);
+  });
+
+  /** Runs the steps of down against a recording stand-in of the database; `newer` says which tables hold an entry with a new source. */
+  const runDown = async (newer: readonly string[]): Promise<string[]> => {
+    const sql: string[] = [];
+    const q = (text: string): Promise<unknown[][]> => {
+      sql.push(text);
+      if (text.includes('relforcerowsecurity')) return Promise.resolve([[{ f: true }]]);
+      const table = /FROM public\.(\w+) WHERE source NOT IN/.exec(text)?.[1];
+      return Promise.resolve(table === undefined ? [[]] : [[{ newer: newer.includes(table) }]]);
+    };
+    for (const step of loadMigration(file).steps.down) {
+      if (typeof step === 'function') await (step as (run: typeof q) => Promise<void>)(q);
+      else sql.push(String(step));
+    }
+    return sql;
+  };
+  const OLD = ['web', 'ios', 'android', 'api'];
+
+  it('down restores the lists of 0001-01 and 0001-02 exactly when no entry carries a new source', async () => {
+    const sql = await runDown([]);
+    for (const table of ['audit_log', 'account_audit_log']) {
+      expect(sql.flatMap((step) => listed(step, table))).toEqual([OLD]);
+      const created = table === 'audit_log' ? read('migrations', '0001-02-company.cjs') : read('migrations', '0001-01-identity.cjs');
+      expect(created).toContain(`CONSTRAINT ${table}_source_check CHECK (source IN ('web', 'ios', 'android', 'api'))`);
+    }
+    expect(sql.join('\n')).not.toContain('NOT VALID');
+    // FORCE is lifted only around the reads and back on both tables at the end
+    expect(sql.filter((s) => /FORCE ROW LEVEL SECURITY/.test(s)).slice(-2)).toEqual([
+      'ALTER TABLE public.audit_log FORCE ROW LEVEL SECURITY',
+      'ALTER TABLE public.account_audit_log FORCE ROW LEVEL SECURITY',
+    ]);
+  });
+
+  it('down never rewrites or deletes the audit: a table with entries of a new source gets the old check NOT VALID, the other one valid', async () => {
+    const sql = await runDown(['audit_log']);
+    expect(sql.join('\n')).not.toMatch(/\b(?:UPDATE|DELETE|TRUNCATE)\b/);
+    const alter = (table: string): string | undefined => sql.find((s) => s.includes(`ADD CONSTRAINT ${table}_source_check`));
+    expect(alter('audit_log')).toMatch(/\)\) NOT VALID;$/);
+    expect(alter('account_audit_log')).not.toContain('NOT VALID');
+    for (const table of ['audit_log', 'account_audit_log']) expect(sql.flatMap((step) => listed(step, table))).toEqual([OLD]);
+    expect((await runDown(['audit_log', 'account_audit_log'])).filter((s) => s.includes('NOT VALID'))).toHaveLength(2);
+  });
 });
 
 describe('models', () => {

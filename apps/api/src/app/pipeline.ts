@@ -65,7 +65,8 @@ function actorOf(principal: Principal): AuditActor {
     case 'user':
       return { type: 'user', id: principal.userId, source: principal.source };
     case 'action_token':
-      return { type: 'user', id: principal.userId, source: 'api' };
+      // The person, from the channel of the token (push or telegram, T-152).
+      return { type: 'user', id: principal.userId, source: principal.source };
     case 'token':
       return { type: 'token', id: principal.tokenId, source: 'api' };
     default:

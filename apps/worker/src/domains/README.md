@@ -16,12 +16,12 @@ look in between (of the sweep or of the API) that found it; `unreachable` (SERVF
 refused connection, a TLS failure) never starts, continues or ends the wait. A release clears `verified_at` of the row and
 `domain_verified_at` of every page of the company the row covered and no other confirmed domain of the company covers. A page claim that
 no confirmed domain of the company covers at all (the API revoked the row after a look, or the row was deleted) is released on the
-next company pass, without a wait. All audited with actor `system`, source `api` (INTERIM as the janitor's). Cloud checks of a
+next company pass, without a wait. All audited with actor `system`, source `system` (a job of the worker, Q-62 answer 5; deploy migration 0003-99 first). Cloud checks of a
 released domain keep running: the limits of unconfirmed domains are judged when a check is saved (API), the same as after an API look
 that revokes; re-judging existing checks is T-213.
 
 Open questions: the two values of `params.ts`; Q-24: a file-confirmed host that now resolves only to denied addresses (private, or
-Dozor's own, e.g. a CNAME to the Dozor pages host) stays `unreachable` and is never released; the audit source of worker jobs.
+Dozor's own, e.g. a CNAME to the Dozor pages host) stays `unreachable` and is never released.
 
 Wiring: `apps/worker/src/worker.ts` starts `ReverifySweep` with `productionProofProbe({ denyCidrs })` on the scheduler instance
 (`config.domainReverify`, read by `config.ts` from `DOMAIN_REVERIFY_INTERVAL_HOURS`, `DOMAIN_REVERIFY_GRACE_HOURS`,
@@ -29,5 +29,5 @@ Wiring: `apps/worker/src/worker.ts` starts `ReverifySweep` with `productionProof
 scope gets the sweep's signal (the statement is cancelled) and so does the look-up. The first tick comes `firstTickMs` (default a tick)
 after the start.
 
-Tests: `decide.test.ts`, `probe.test.ts` (fake DNS and dialer, no network), `sweep.test.ts` (start and stop),
+Tests: `decide.test.ts`, `probe.test.ts` (fake DNS and dialer, no network), `sweep.test.ts` (start and stop, the audit source),
 `reverify.integration.ts` (slot database, only its own companies).

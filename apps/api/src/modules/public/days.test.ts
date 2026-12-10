@@ -15,7 +15,7 @@ describe('time zone of the days', () => {
     expect(zoneOrNull('europe/berlin')).toBe('Europe/Berlin');
     expect(zoneOrNull('UTC')).toBe('UTC');
     for (const bad of ['Nowhere/City', '', ' ', '+03:00', '-05:00', 'x'.repeat(65), null, undefined, 3, {}, 'Europe/Berlin\n']) {
-      expect(zoneOrNull(bad), String(bad)).toBeNull();
+      expect(zoneOrNull(bad), JSON.stringify(bad)).toBeNull();
     }
   });
 

@@ -27,6 +27,13 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   page; the choice of components does not change), so the answer and the number of mails are the same for every address. A stop voids
   older confirm links. Update and maintenance mails are the worker's (apps/worker/src/notifier/status, signing the same unsubscribe links).
   Limits (`SUBSCRIBE_LIMITS`): POSTs per address (IPv6 /64) at the edge, subscriptions per email address (hashed) in the handler.
+- Subscribers per page (T-274, `SUBSCRIBERS_PER_PAGE`, PLACEHOLDER 10 000; module option `subscribersPerPage`): a row holds a place
+  while it is not stopped and is confirmed or was asked for within `CONFIRM_TTL_SECONDS` (an expired request holds none). A full page
+  answers 409 `limit_reached` to EVERY email subscribe request, also from an address that holds a place, so the answer tells nothing
+  about who is subscribed; nothing is written and no mail goes. A confirm that would take a place (the row was stopped, or its request
+  expired and was asked again) is refused the same way when the page is full; a request that holds a place always confirms. Subscribe
+  and confirm lock the page row NO KEY UPDATE before counting (order: company KEY SHARE, page, subscriber, as the worker's fan-out), so
+  parallel requests at the cap never pass it. RSS stores nothing and takes no place.
 - Settings (PROVISIONAL names, Q-24): `STATUS_LINK_KEYS` (base64 keys >= 32 bytes, comma separated, the first signs),
   `STATUS_PUBLIC_URL` (origin of apps/status; links are `<origin>/<slug>/subscription?confirm=` / `?unsubscribe=`, the page there POSTs
   the token), SMTP of the auth settings. Without any of them an email subscription answers 503 `unavailable`.
@@ -40,7 +47,16 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   The path shares its shape with `/{page}/badge.svg` and `/{page}/feed.rss` of a page named `domains`: those stay the page's (the
   controller binds this route last; a database test pins it for the badge and the feed). Routing (the CNAME) is not checked (Q-67).
 
-Open parameters (one place each): Q-68 `PUBLIC_API_PREFIXES`; Q-33 `FEED_PARAMS.severityState`; `FEED_PARAMS.environments`
-(production only), `incidentTitle`, `dayThresholds`, `maintenanceAheadDays`; `SUBSCRIBE_LIMITS`; `CONFIRM_TTL_SECONDS`; `BADGE_LOOK`.
+- Days (T-274, days.ts): the daily bars are calendar dates of `FEED_PARAMS.dayZone`. A page has no time zone of its own (DATA_MODEL),
+  so `company` (interim) takes the company's (`orgs.timezone`, set at sign-up, BUSINESS_LOGIC 1), UTC when it is missing or unknown
+  to Intl; `utc` gives UTC days. The bounds (the first instant of each date, so 23 and 25 hour days at the clock changes, and a
+  midnight the clock jumps over starts the day when it is first shown) are computed with Intl and handed to the database as instants;
+  the hourly aggregates `check_results_1h` are cut by them with `width_bucket` (an hour counts to the day its start falls in: in a
+  zone with a half-hour offset the hour across midnight is the day before's). `historyDays` days (1..90, MAX_UPTIME_DAYS), today last;
+  published updates are read from the start of the first day.
 
-Known gaps: days are UTC (`uptime_daily`), not the page time zone; the cache and the limits are per process.
+Open parameters (one place each): Q-68 `PUBLIC_API_PREFIXES`; Q-33 `FEED_PARAMS.severityState`; `FEED_PARAMS.environments`
+(production only), `incidentTitle`, `dayThresholds`, `maintenanceAheadDays`, `dayZone`; `SUBSCRIBE_LIMITS`; `CONFIRM_TTL_SECONDS`;
+`SUBSCRIBERS_PER_PAGE`; `BADGE_LOOK`.
+
+Known gaps: the cache and the limits are per process; expired unconfirmed subscriber rows stay in the table (they hold no place).

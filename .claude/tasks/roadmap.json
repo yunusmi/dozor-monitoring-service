@@ -11401,14 +11401,16 @@
         "packages/database/src/models/ops/**",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "services overview p95 excludes null-latency (timeout/no_data) rows the same way checks results do, with a test where mostly-timeout traffic does not show ~95 ms",
         "a mixed bucket test (19 null fail + 1 ok at 5000 ms in one hour -> p95 about 5000) fails without the correction",
         "latency_count is read in the same statement as the histogram so newest-bucket races cannot inflate the excess",
         "or alternatively filter nulls in the continuous aggregates via a migration if chosen (decision recorded)"
       ],
-      "evidence": [],
+      "evidence": [
+        "reviewer APPROVED (migration 0003-98 compared line by line with 0002-01); database ops integration 40, migrations 0003-98+recorded 26 on dozor_t323c/d (implementer: full migrations 136 incl. up-down-up), api unit 84/1234, checks/services/deploys/slo/public/overview integration 12 files/131 on dozor_t323a/b; check-diff OK 8 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

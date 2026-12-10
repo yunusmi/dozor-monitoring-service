@@ -10613,7 +10613,10 @@
       "owns": [
         "apps/api/src/modules/incidents/escalate.ts",
         "apps/api/src/modules/incidents/open.ts",
-        "apps/api/src/modules/incidents/incidents.integration.ts"
+        "apps/api/src/modules/incidents/incidents.integration.ts",
+        "apps/api/src/modules/incidents/rows.ts",
+        "apps/api/src/modules/incidents/escalate.test.ts",
+        "apps/api/src/modules/incidents/open.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12445,7 +12448,9 @@
         "apps/api/src/modules/alerting/channel-test.test.ts",
         "apps/worker/src/worker.webhook-dns.test.ts",
         "apps/worker/src/worker.push.test.ts",
-        "apps/worker/src/worker.stop.test.ts"
+        "apps/worker/src/worker.stop.test.ts",
+        "apps/api/src/modules/checks/README.md",
+        "apps/api/src/modules/alerting/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

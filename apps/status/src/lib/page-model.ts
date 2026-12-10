@@ -91,10 +91,13 @@ function addDays(day: string, delta: number): string {
   return utcDay(date);
 }
 
-/** Exactly 90 bars ending today (or at the API's last day if it is later, a page time zone ahead of UTC); missing days are "none". */
+/**
+ * Exactly 90 bars ending at the API's last day, which is today in the page's time zone (T-274: ahead of or behind UTC); only an
+ * empty list falls back to today in UTC. Missing days are "none".
+ */
 export function barsOf(days: PublicComponent['days'], now: Date, locale: Locale): Bar[] {
   const byDate = new Map(days.map((day) => [day.date, day]));
-  const last = days.reduce((max, day) => (day.date > max ? day.date : max), utcDay(now));
+  const last = days.reduce<string | null>((max, day) => (max === null || day.date > max ? day.date : max), null) ?? utcDay(now);
   const bars: Bar[] = [];
   for (let i = MAX_UPTIME_DAYS - 1; i >= 0; i--) {
     const date = addDays(last, -i);

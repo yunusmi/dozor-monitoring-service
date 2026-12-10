@@ -65,6 +65,9 @@ export function subscribeFailure(failure: ApiFailure): { key: MessageKey; status
       return { key: 'subscribe.error.unavailable', status: 503 };
     case 'unsupported':
       return { key: 'subscribe.error.unsupported', status: 422 };
+    // T-274: a full page refuses every address alike (the API's subscriber cap); the same words for everybody.
+    case 'limit_reached':
+      return { key: 'subscribe.error.full', status: 409 };
     default:
       return { key: 'subscribe.error.generic', status: failure.status === 429 ? 429 : 502 };
   }

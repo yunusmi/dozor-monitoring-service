@@ -10494,14 +10494,16 @@
         "apps/status/src/app.test.ts",
         "apps/status/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "additive contract field with a reviewed table row",
         "status page header shows the name",
         "tests",
         "from T-294: move DomainParams, DomainAnswer and publicDomain (public.domain, GET /public/v1/domains/{host}, auth PUBLIC) from apps/api/src/modules/public/descriptors.ts into packages/contracts/src/public with a reviewed endpoint-table row; apps/status lib/api.ts parses the answer with the contract schema instead of the hand-written TODO-contract parser"
       ],
-      "evidence": [],
+      "evidence": [
+        "reviewer APPROVED r1; contracts 18 files/333, openapi 5/55, api unit 84/1234, public+status integration 5/45 on dozor_t295a/b, status vitest 8/115, status build OK; check-diff OK 19 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

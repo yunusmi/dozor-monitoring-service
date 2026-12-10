@@ -9060,9 +9060,10 @@
         "apps/worker/src/config.ts",
         "apps/worker/src/config.test.ts",
         "apps/api/src/modules/auth/core.ts",
-        "apps/worker/src/integration/notifier-wiring.integration.ts"
+        "apps/worker/src/integration/notifier-wiring.integration.ts",
+        "apps/worker/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "invite mail survives an SMTP outage",
         "one mailer",
@@ -9071,7 +9072,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T06:46:21.840Z"
     },

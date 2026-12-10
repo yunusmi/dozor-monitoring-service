@@ -11428,12 +11428,14 @@
       "owns": [
         "apps/api/src/modules/services/services.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
-        "an http:// address on an unconfirmed host (HTTP check on a cloud location, no SSL plan) is refused with domain_not_verified, so enforceReachLimits is tested in isolation",
+        "an HTTP check moved onto an unconfirmed https host (no SSL plan, its SSL check already exists) is refused with domain_not_verified, so enforceReach is tested in isolation; http:// is refused earlier with validation_failed (base_url_https_required, Q-39) and the test pins that (amended after the T-322 review: http:// cannot reach the limits)",
         "the 'SSL check itself is judged' test seeds its own checks (no test-order dependency)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review APPROVED (reasoning verified against addresses.ts, services.controller.ts, reach.ts, core limits); services.integration.ts 24/24 on t322a/b (implementer, before the plan change); api typecheck and eslint clean; check-diff OK 1 file; acceptance 1 amended (http:// cannot reach the limits, Q-39)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

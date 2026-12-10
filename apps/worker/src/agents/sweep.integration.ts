@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { type TenantOptions, type TenantScope, uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type App, appDatabase, type Company, createCompany, DATABASE, type System, systemDatabase } from '../integration/support.ts';
-import { silentLogger } from '../logger.ts';
+import { describeError, silentLogger } from '../logger.ts';
 import { agentLocation, FIRST_KEY } from './offline.ts';
 import { AgentOfflineSweep } from './sweep.ts';
 
@@ -18,14 +18,18 @@ beforeAll(() => {
   app = appDatabase();
   system = systemDatabase();
 });
+/** No agent of the slot is left online: a tick sees only the agents of its own test. */
+async function offlineAll(): Promise<void> {
+  await system.system(async ({ query }) => query("UPDATE agents SET status = 'offline' WHERE status = 'online'"));
+}
 afterAll(async () => {
+  // the agents this file leaves online (fresh, never seen, stuck) are not judged by the agent sweep of a later file (T-278)
+  await offlineAll();
   await app.close();
   await system.close();
 });
 // Agents of earlier tests (or runs) must not be selected by a tick of this one.
-beforeEach(async () => {
-  await system.system(async ({ query }) => query("UPDATE agents SET status = 'offline' WHERE status = 'online'"));
-});
+beforeEach(offlineAll);
 
 const sweep = (): AgentOfflineSweep => new AgentOfflineSweep({ app, system, logger: silentLogger });
 
@@ -311,12 +315,14 @@ describe('AgentOfflineSweep', () => {
       await released;
     });
     await isLocked;
+    // event:code, so a failure of another kind (or of another agent) says what it was
     const errors: string[] = [];
-    const logger = { ...silentLogger, error: (event: string) => void errors.push(event) };
-    const report = await new AgentOfflineSweep({ app, system, logger, pageSize: 1, scopeTimeoutMs: 1_000 }).tick().finally(release);
+    const logger = { ...silentLogger, error: (event: string, error: unknown) => void errors.push(`${event}:${String(describeError(error)['code'])}`) };
+    // Long enough for a judgement on a loaded machine (1 s timed out the free agents too, T-278); the stuck one waits it out.
+    const report = await new AgentOfflineSweep({ app, system, logger, pageSize: 1, scopeTimeoutMs: 5_000 }).tick().finally(release);
     await holder;
+    expect(errors).toEqual(['agent.offline_failed:timeout']);
     expect(report).toEqual({ selected: 3, offline: 2, opened: 4, skipped: 0, failed: 1 });
-    expect(errors).toEqual(['agent.offline_failed']);
     expect(await agentStatus(stuck.c, stuck.agentId)).toBe('online');
     expect(await incidentsOf(stuck.c)).toEqual([]);
     for (const { c, agentId } of [a, b]) {

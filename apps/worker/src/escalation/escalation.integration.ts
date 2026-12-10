@@ -33,13 +33,8 @@ beforeAll(() => {
   app = appDatabase();
   system = systemDatabase();
 });
-afterAll(async () => {
-  await app.close();
-  await system.close();
-});
-
 /** Every open incident of the slot is closed: a pass of the timer sees only the incidents of its test. */
-beforeEach(async () => {
+async function resolveOpenIncidents(): Promise<void> {
   const open = await system.system(async ({ query }) => query("SELECT DISTINCT org_id FROM incidents WHERE status <> 'resolved'"));
   for (const row of open) {
     const orgId = String(row['org_id']);
@@ -47,7 +42,16 @@ beforeEach(async () => {
       await query("UPDATE incidents SET status = 'resolved', resolved_at = now(), escalate_at = NULL WHERE org_id = $1 AND status <> 'resolved'", [orgId]);
     });
   }
+}
+
+afterAll(async () => {
+  // The incidents this file leaves open (one is due with a copy the timer refuses) are not swept by the timer of a later file (T-278).
+  await resolveOpenIncidents();
+  await app.close();
+  await system.close();
 });
+
+beforeEach(resolveOpenIncidents);
 
 const MIN = 60_000;
 const T = Math.floor(Date.now() / MIN) * MIN - 3 * 60 * MIN;

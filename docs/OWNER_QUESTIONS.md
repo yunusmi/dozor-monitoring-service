@@ -94,5 +94,5 @@ Interim choices are already built and recorded in docs/DECISIONS.md; each item s
 
 ## T-274 (status feed days, subscriber cap)
 - The status page has no time zone of its own. Day bars now follow the company's time zone (`orgs.timezone`, UTC if unknown); the alternative is UTC for every page, or a time zone field on the page. Note: the public status app still prints times in UTC. Recommendation: company zone now; a page field later if customers ask.
-- Subscriber cap per page: placeholder 10 000 (pending requests count only while their link is valid). Recommendation: keep 10 000 for the free service.
+- Subscriber cap per page: placeholder 10 000, counting confirmed subscribers only (unconfirmed requests do not hold a place, so the cap reveals nothing about who is subscribed). Recommendation: keep 10 000 for the free service.
 - On a full page an already-subscribed address asking again gets the same 409 as a new one (no "manage" mail), so the answer does not reveal who is subscribed. Recommendation: keep.

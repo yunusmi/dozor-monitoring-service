@@ -194,6 +194,8 @@ async function readAggregated(tenant: Tenant, input: ResultsInput, step: ResultS
   const page = rows.slice(0, input.limit);
   const buckets = page.map((row) => asDate(row['bucket']));
   // The minute aggregate keeps no histogram: its points have no p95 (null). Hours and days: the histograms of the environments added up.
+  // Since migration 0003-98 (T-323) a histogram counts the results with a latency only (a timeout, a no_data row is not in it), so it
+  // is used as stored; a bucket without any latency has an empty one and no p95.
   const histograms = new Map<number, number[]>();
   if (step !== '1m' && buckets.length > 0) {
     const hist = await tenant.query(
@@ -206,24 +208,6 @@ async function readAggregated(tenant: Tenant, input: ResultsInput, step: ResultS
       if (Array.isArray(row['latency_histogram'])) row['latency_histogram'].forEach((count, i) => (sum[i] = (sum[i] ?? 0) + num(count)));
       histograms.set(at, sum);
     }
-    // histogram() counts a row without a latency (a timeout, no_data) in one of the lowest buckets (below 0 or [0, 100) ms, as the
-    // bucket was aligned): those rows are taken out of both, or an hour without a single answer would show a p95 of 95 ms. A bucket
-    // without any latency has no histogram at all.
-    page.forEach((row, i) => {
-      const key = buckets[i]?.getTime() ?? NaN;
-      const sum = histograms.get(key);
-      if (sum === undefined) return;
-      if (num(row['latency_count']) <= 0) {
-        histograms.delete(key);
-        return;
-      }
-      let excess = Math.max(0, sum.reduce((n, c) => n + (c ?? 0), 0) - num(row['latency_count']));
-      for (const index of [1, 0]) {
-        const taken = Math.min(excess, sum[index] ?? 0);
-        sum[index] = (sum[index] ?? 0) - taken;
-        excess -= taken;
-      }
-    });
   }
   const points = page.map((row, i): Aggregated => {
     const at = buckets[i] ?? new Date(0);

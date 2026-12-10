@@ -303,6 +303,58 @@ describe('the policies of the owner', () => {
       expect(seen[0]?.n).toBe(0);
     });
   });
+
+  it('T-323 (0003-98): the latency histograms of hours and days hold the results with a latency only, in real time and materialised', async () => {
+    // One hour: an answer at 5000 ms, 19 timeouts and a no_data row (latency NULL). histogram() of 0002-01 counted every NULL in the bucket
+    // of the latency evaluated before it: 21 in the histogram for 1 answer.
+    const write = (at: string) =>
+      withClient('dozor_owner', (client) =>
+        client.query(
+          `INSERT INTO public.check_results (time, org_id, check_id, env_id, location, outcome, latency_ms)
+           SELECT ${at} + make_interval(secs => n), $1, $2, $3, 'fra', CASE WHEN n = 0 THEN 'ok' WHEN n = 20 THEN 'no_data' ELSE 'fail' END,
+                  CASE WHEN n = 0 THEN 5000 END
+             FROM generate_series(0, 20) n`,
+          [a.orgId, a.checkId, a.envId],
+        ),
+      );
+    type Bucket = { total: string; count: string; histogram: number[] | null };
+    const read = (view: string, width: string, at: string) =>
+      inOrg(a.orgId, () =>
+        rows<Bucket>(
+          app,
+          `SELECT total::text, latency_count::text AS count, latency_histogram AS histogram FROM public.${view}
+            WHERE check_id = $1 AND bucket = time_bucket('${width}', ${at})`,
+          [a.checkId],
+        ),
+      );
+    const expectAnswerOnly = (found: Bucket[], name: string) => {
+      expect(found.map((h) => [h.total, h.count]), name).toEqual([['21', '1']]);
+      const histogram = found[0]?.histogram ?? [];
+      expect(histogram, name).toHaveLength(102);
+      expect(histogram.reduce((n, c) => n + Number(c), 0), name).toBe(1);
+      expect(Number(histogram[51]), name).toBe(1); // [5000, 5100) ms
+    };
+    // Two hours ahead is never materialised (end_offset 1 hour): real time. Not the current hour, which holds the row of the area.
+    const ahead = `date_trunc('hour', now()) + interval '2 hours'`;
+    await write(ahead);
+    expectAnswerOnly(await read('check_results_1h_of_org', '1 hour', ahead), 'real time, hour');
+    // Five hours ago, materialised by the refresh policies.
+    const earlier = `date_trunc('hour', now()) - interval '5 hours'`;
+    await write(earlier);
+    for (const view of ['check_results_1h', 'uptime_daily']) {
+      for (const job of await jobsOf(await materialization(view))) if (job.proc === 'policy_refresh_continuous_aggregate') await owner.query(`CALL run_job(${job.id})`);
+    }
+    const hour = await materialization('check_results_1h');
+    const stored = await rows<{ n: number }>(owner, `SELECT count(*)::int AS n FROM _timescaledb_internal.${hour} WHERE org_id = $1 AND bucket = ${earlier}`, [a.orgId]);
+    expect(stored[0]?.n).toBe(1);
+    expectAnswerOnly(await read('check_results_1h_of_org', '1 hour', earlier), 'materialised, hour');
+    // The day holds both hours (and the rows of the test before): every histogram cell is an answer.
+    const days = await inOrg(a.orgId, () =>
+      rows<Bucket>(app, `SELECT total::text, latency_count::text AS count, latency_histogram AS histogram FROM public.uptime_daily_of_org WHERE check_id = $1`, [a.checkId]),
+    );
+    expect(days.length).toBeGreaterThan(0);
+    for (const day of days) expect((day.histogram ?? []).reduce((n, c) => n + Number(c), 0)).toBe(Number(day.count));
+  });
 });
 
 // ---- dozor_system: scheduler and outbox relay ------------------------------------------------------------------------------------

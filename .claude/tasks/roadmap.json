@@ -11288,7 +11288,7 @@
         "apps/api/src/modules/imports/**",
         "apps/api/src/app/idempotency.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the idempotency request_hash of imports routes excludes the token (or the README states it is hashed)",
         "a slow PagerDuty account gets a timed-out message, not target_blocked",
@@ -11401,14 +11401,16 @@
         "packages/database/src/models/ops/**",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "services overview p95 excludes null-latency (timeout/no_data) rows the same way checks results do, with a test where mostly-timeout traffic does not show ~95 ms",
         "a mixed bucket test (19 null fail + 1 ok at 5000 ms in one hour -> p95 about 5000) fails without the correction",
         "latency_count is read in the same statement as the histogram so newest-bucket races cannot inflate the excess",
         "or alternatively filter nulls in the continuous aggregates via a migration if chosen (decision recorded)"
       ],
-      "evidence": [],
+      "evidence": [
+        "reviewer APPROVED (migration 0003-98 compared line by line with 0002-01); database ops integration 40, migrations 0003-98+recorded 26 on dozor_t323c/d (implementer: full migrations 136 incl. up-down-up), api unit 84/1234, checks/services/deploys/slo/public/overview integration 12 files/131 on dozor_t323a/b; check-diff OK 8 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -11725,7 +11727,12 @@
         "apps/worker/src/notifier/core/render.ts",
         "apps/worker/src/notifier/core/render.test.ts",
         "apps/api/src/modules/alerting/templates.ts",
-        "apps/api/src/modules/alerting/templates.controller.ts"
+        "apps/api/src/modules/alerting/templates.controller.ts",
+        "apps/api/src/modules/alerting/documents.controller.ts",
+        "apps/api/src/modules/alerting/alerting.integration.ts",
+        "apps/api/src/modules/alerting/templates.test.ts",
+        "apps/api/src/modules/alerting/README.md",
+        "apps/worker/src/notifier/core/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12534,18 +12541,50 @@
       "owns": [
         "apps/api/src/modules/status/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "pages under a DNS row revoked from the status editor are released in the same transaction and answer 404 in the same process",
         "lock order as T-356",
         "integration test"
       ],
-      "evidence": [],
+      "evidence": [
+        "reviewer APPROVED r1 + follow-up b7f37cda APPROVED; api unit 84/1234, status/domains/public integration 9 files/89 on dozor_t357a/b; check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T03:47:25.089Z"
+    },
+    {
+      "id": "T-358",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Expired idempotency keys are deleted (found during the T-319 review, data retention): nothing removes idempotency_keys rows after their 24 h TTL, so stored answers (may hold personal data) and SHA-256 body hashes (imports tokens before T-319) live forever; the janitor deletes expired rows in bounded batches as dozor_system with a narrow grant",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-319"
+      ],
+      "owns": [
+        "apps/worker/src/jobs/janitor/**",
+        "packages/database/migrations/0004-01-*",
+        "packages/database/src/models/core/access.ts",
+        "packages/database/src/models/core/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "expired idempotency_keys rows are deleted by the janitor in bounded batches, live ones never",
+        "dozor_system gets only the grants it needs (reversible migration, up-down-up)",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

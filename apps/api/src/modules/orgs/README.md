@@ -33,8 +33,9 @@ Invites:
   address, the company name and the expiry when it sends and checks the token against the hash of the invite: a revoked, replaced,
   resent (older row) or accepted invite gets no letter. Logs carry ids and codes only. Deploy order: migration 0004-03, the worker, then
   the API (an older worker fails such rows as unreadable).
-- OPEN (owner question, T-251): a mail server down longer than the outbox expiry (60 min from the row, outbox defaults kept) loses the
-  letter: the row ends `expired` and the admin resends. Whether invite letters get a longer expiry or more attempts is not decided.
+- Retry window (decided, owner 2026-12-10: keep 5 attempts): the row keeps the outbox defaults (`max_attempts` 5, backoff 30 s
+  doubling), so the attempts are at about 0, 30, 90, 210 and 450 s. A mail server down for longer than about 7.5 min ends the row
+  `failed` (`attempts_exhausted`), well before the 60-min expiry, and the admin resends.
 - Letter limits (`invite-limits.ts`, INTERIM until Q-104; numbers in `DEFAULT_INVITE_MAIL_LIMITS`): create and resend send at most
   one letter per address per minute PER COMPANY (keyed by a hash of company id and normalised address, so company A neither blocks
   nor reveals its invite to company B), letters to one address from at most 10 DISTINCT companies per 24 hours (each company counts once, so one company cannot

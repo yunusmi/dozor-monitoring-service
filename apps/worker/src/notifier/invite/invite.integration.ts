@@ -164,21 +164,55 @@ describe('invite mail through the outbox', () => {
     expect(run.logger.lines.some((line) => line.event === 'notifier.cancelled' && line.fields['reason'] === 'invite_replaced')).toBe(true);
   });
 
-  it('a revoked invite gets no letter; the row of another company never reads this invite', async () => {
+  it('a revoked invite gets no letter', async () => {
     const c = await createCompany(app, 0);
-    const other = await createCompany(app, 0);
     const inviteId = uuidv7();
     const letter = await writeInvite(c, inviteId, `invitee-${randomUUID().slice(0, 8)}@example.test`);
-    // the same invite id named by a row of another company: sealed for that company, it finds no invite there
-    const foreign = encrypt(keyring, { purpose: 'invite-token', orgId: other.orgId, inviteId }, issueToken('invite').token).toString('base64');
-    const [foreignRow] = await app.tenant(other.orgId, async ({ query }) =>
-      query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'invite_email', $2::jsonb) RETURNING id", [other.orgId, JSON.stringify({ v: 1, inviteId, locale: 'en', token: foreign })]),
-    );
     await app.tenant(c.orgId, async ({ query }) => query('DELETE FROM invites WHERE org_id = $1 AND id = $2', [c.orgId, inviteId]));
     const run = instances();
     await run.pass();
     expect(run.sent).toEqual([]);
     expect(await rowOf(c, letter.outboxId)).toMatchObject({ status: 'expired', attempts: 0 });
-    expect(await rowOf(other, String(foreignRow?.['id']))).toMatchObject({ status: 'expired', attempts: 0 });
+    expect(run.logger.lines.some((line) => line.event === 'notifier.cancelled' && line.fields['reason'] === 'invite_gone')).toBe(true);
+  });
+
+  it('rows of another company naming a LIVE invite of company A send nothing and leave the invite alone', async () => {
+    const c = await createCompany(app, 0);
+    const other = await createCompany(app, 0);
+    const inviteId = uuidv7();
+    const address = `invitee-${randomUUID().slice(0, 8)}@example.test`;
+    const letter = await writeInvite(c, inviteId, address);
+    // A's own row is done already (its letter is not what this test is about); A's invite stays pending and valid
+    await system.system(async ({ query }) => query("UPDATE outbox SET status = 'expired' WHERE id = $1", [letter.outboxId]));
+    const [sealedForA] = await app.tenant(c.orgId, async ({ query }) => query("SELECT payload->>'token' AS token FROM outbox WHERE org_id = $1 AND id = $2", [c.orgId, letter.outboxId]));
+    // 1) A's sealed token copied into a row of B: the envelope is bound to A, so B's row cannot open it
+    // 2) a token sealed for B that names A's invite id: B's transaction does not see A's invite
+    const sealedForB = encrypt(keyring, { purpose: 'invite-token', orgId: other.orgId, inviteId }, issueToken('invite').token).toString('base64');
+    const foreignIds = await app.tenant(other.orgId, async ({ query }) => {
+      const ids: string[] = [];
+      for (const token of [String(sealedForA?.['token']), sealedForB]) {
+        const [row] = await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'invite_email', $2::jsonb) RETURNING id", [
+          other.orgId,
+          JSON.stringify({ v: 1, inviteId, locale: 'en', token }),
+        ]);
+        ids.push(String(row?.['id']));
+      }
+      return ids;
+    });
+    const [replayed = '', named = ''] = foreignIds;
+    const run = instances();
+    await run.pass();
+    expect(run.sent).toEqual([]);
+    expect(run.server.tries).toBe(0);
+    expect(await rowOf(other, replayed)).toMatchObject({ status: 'failed', attempts: 1 });
+    expect(await rowOf(other, named)).toMatchObject({ status: 'expired', attempts: 0 });
+    const lines = run.logger.lines;
+    expect(lines.some((line) => line.event === 'notifier.attempt_failed' && line.fields['outboxId'] === replayed && line.fields['reason'] === 'token_unreadable')).toBe(true);
+    expect(lines.some((line) => line.event === 'notifier.cancelled' && line.fields['outboxId'] === named && line.fields['reason'] === 'invite_gone')).toBe(true);
+    // A's invite is untouched: still there, not accepted, the same hash
+    const [invite] = await app.tenant(c.orgId, async ({ query }) => query('SELECT accepted_at, token_hash FROM invites WHERE org_id = $1 AND id = $2', [c.orgId, inviteId]));
+    expect(invite?.['accepted_at']).toBeNull();
+    expect(invite?.['token_hash']).toBeTruthy();
+    expect(JSON.stringify(lines)).not.toContain(address);
   });
 });

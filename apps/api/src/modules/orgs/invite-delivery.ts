@@ -1,7 +1,8 @@
 // How the link of an invite reaches the invited address (T-251). The request that makes the invite (create or resend) writes ONE outbox
 // row of kind `invite_email` in its own transaction, so the letter commits or rolls back with the invite; the worker sends it
-// (apps/worker/src/notifier/invite) with the retries of the outbox: a mail server that is down for a while delays the letter, it does not
-// lose it. The API itself sends no invite mail and has no SMTP connection for it.
+// (apps/worker/src/notifier/invite) with the retries of the outbox: a mail server that is down for a few minutes delays the letter, it does
+// not lose it (5 attempts at about 0, 30, 90, 210 and 450 s, owner 2026-12-10; a longer outage fails the row and the admin resends,
+// README.md). The API itself sends no invite mail and has no SMTP connection for it.
 // The row is `{v: 1, inviteId, locale, token}` and nothing else (the CHECK outbox_invite_check of migration 0004-03): the token is
 // encrypted with the keyring of the process (ENCRYPTION_KEY, envelope purpose invite-token, bound to the company and the invite), so the
 // database still never holds a usable token. The address, the company name and the expiry are read by the worker when it sends; it also

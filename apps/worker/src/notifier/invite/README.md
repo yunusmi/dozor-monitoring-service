@@ -1,8 +1,10 @@
 # Invite mail (T-251)
 
-The letter of an invite goes through the outbox, so a mail server that is down for a while delays the letter instead of losing it.
-The API writes the row; this directory sends it. Both use the claim, take and result of the notifier (`core/README.md`), so two
-workers or a redelivered message never send a row twice.
+The letter of an invite goes through the outbox, so a mail server that is down for a few minutes delays the letter instead of losing
+it (the retry window is below). The API writes the row; this directory sends it. Both use the claim, take and result of the notifier
+(`core/README.md`): two workers or a redelivered message do not send a row twice at the same time, but delivery is **at least once**.
+A crash after the mail server accepted the letter and before the result is written sends it again after the take lease, with the same
+Message-ID, so a receiving server or client can drop the copy.
 
 | Row (`kind = invite_email`) | Written by | Handled by |
 |---|---|---|
@@ -21,6 +23,8 @@ workers or a redelivered message never send a row twice.
   All four are written `expired`, no attempt is counted, and nothing is sent.
 - **A token that cannot be decrypted fails the row at once** (`token_unreadable`). This happens when the key is missing from
   ENCRYPTION_KEY or the row is damaged. No instance would do better.
+- **Key rotation:** during an ENCRYPTION_KEY rotation every worker must have the new key (as `decrypt` at least) before any API
+  instance makes it `active`, otherwise the rows sealed with it fail `token_unreadable` and the admin has to resend.
 - **Mailer outcomes** are handled as for every mail (`email/email.ts` `mailOutcome`):
   - temporary: retried with the backoff of the outbox;
   - permanent: failed;
@@ -47,8 +51,10 @@ workers or a redelivered message never send a row twice.
 2. This worker on every instance.
 3. The API. A worker of before T-251 fails an `invite_email` row at once as unreadable.
 
-**Open (owner):** a mail server that is down for longer than the outbox expiry (60 min from the row; the outbox defaults are kept)
-loses the letter. The row ends `expired` and the admin resends.
+**Retry window (decided, owner 2026-12-10: keep 5 attempts):** the row keeps the outbox defaults: `max_attempts` 5 and a backoff of
+30 s that doubles (`@dozor/core/notify` `SPEC_OUTBOX_POLICY`). The attempts are at about 0, 30, 90, 210 and 450 s. A mail server that
+is down for longer than about 7.5 min ends the row `failed` (`attempts_exhausted`) after the fifth attempt, long before the 60-min
+expiry, and the admin resends.
 
 Tests: `invite.test.ts` (payload, text, sender, through the consumer, logs) and `invite.integration.ts` (the database of the slot:
-the row the API writes, an SMTP outage, a resend).
+the row the API writes, an SMTP outage, a resend, a revoked invite, rows of another company naming a live invite).

@@ -5,8 +5,9 @@
 //     the invite (its hash is invites.token_hash): a resend (new token, same id) or a replacement makes the older row `invite_replaced`;
 //   - the address is the one of the invite row, the company name the one of the company now; the language is the sender's (payload).
 // A token that cannot be decrypted (a key missing from ENCRYPTION_KEY, a damaged row) fails the row at once: no instance would do better.
-// Outcomes of the mailer as for every mail (email/email.ts mailOutcome): temporary -> retry with the backoff of the outbox (an SMTP outage
-// shorter than the expiry delays the letter, it does not lose it), permanent -> failed, unknown -> failed (never retried automatically).
+// Outcomes of the mailer as for every mail (email/email.ts mailOutcome): temporary -> retry with the backoff of the outbox (default
+// max_attempts 5, base 30 s doubling: attempts at about 0, 30, 90, 210 and 450 s, so an SMTP outage shorter than about 7.5 min delays the
+// letter and a longer one fails the row, attempts_exhausted), permanent -> failed, unknown -> failed (never retried automatically).
 // The log is the consumer's: outbox id, kind and reason code only, never the address, the token, the link or the company name.
 import { decrypt, DecryptError } from '@dozor/crypto/envelope';
 import type { Keyring } from '@dozor/crypto/keyring';

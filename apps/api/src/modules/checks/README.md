@@ -70,11 +70,15 @@ to 30 days (default 1 day), 1h up to 400 days (default 7), 1d up to 400 (default
 - **Not running (Q-62).** `no_environments` (no enabled, live environment of its service in its list), `agent_removed`,
   `agent_offline` (agent locations only, none usable).
 
-## Deploy: resolvers and Dozor's own addresses (T-203)
+## Deploy: resolvers and Dozor's own addresses (T-203, T-355)
 
-Check test runs (POST /checks/test) and URL imports (`imports/module.ts` `productionFetch`) take their tools from `probe.ts`
-`cloudProbeTools` (`cloudProbeSettings`): the resolvers and the deny list below. The alerting channel tests share ONLY the deny list
-(`DENY_CIDRS`), not the resolvers. A malformed value stops the start; the message names the variable, never the value.
+Every name a customer gives is resolved through `CLOUD_PROBE_RESOLVERS`, and `CLOUD_PROBE_DENY_CIDRS` is refused, everywhere the
+cloud reaches it: check test runs (POST /checks/test) and URL imports (`imports/module.ts` `productionFetch`) through `probe.ts`
+`cloudProbeTools`, the alerting channel tests (`alerting/channel-test.ts`), the domain verifier (`domains/verifier.ts`
+`productionProbeSettings`, also used by status pages), and in the worker its cloud checks, its domain proof probe and its webhook
+deliveries (apps/worker/src/checks/README.md). One implementation, `@dozor/checkers/cloud` `public-resolvers.ts`; `probe.ts`
+wraps it (`cloudProbeSettings`). Set the same values on the API and on every worker. A malformed value stops the start; the message
+names the variable, never the value.
 
 | Variable | Format, limits | Unset |
 |---|---|---|
@@ -83,24 +87,26 @@ Check test runs (POST /checks/test) and URL imports (`imports/module.ts` `produc
 
 - **Production must fill `CLOUD_PROBE_DENY_CIDRS`** with Dozor's own public addresses, its load balancers and the NAT64 prefix of
   its network: public addresses the private-range rules do not cover, which a test run must never reach. The list is also the
-  deny list of the alerting channel tests (`DENY_CIDRS`).
-- **Resolvers.** In check test runs and URL imports a name is never resolved by the resolver of the API machine: it knows
+  deny list of the alerting channel tests, the domain verifier and everything the worker reaches for a customer.
+- **Resolvers.** No user-given name is ever resolved by the resolver of the API or worker machine: it knows
   internal names, answers split horizon and its timing tells which internal names exist. Every name without an explicit server
   (the addresses to dial, also after a redirect, a DNS check resolver given by name) goes to `CLOUD_PROBE_RESOLVERS`. Each must be
   a public address outside the deny list (a resolver of Dozor's own network is refused at start, the default ones too) and
-  reachable from the API over UDP and TCP 53 (or its port).
+  reachable from the API (test runs, URL imports, the domain verifier, channel tests) and the workers over UDP and TCP 53 (or its
+  port): open that egress.
 - **Egress to the resolvers must not be redirected.** Outgoing UDP/TCP 53 to the configured resolvers must reach them as
   addressed: a network that transparently redirects DNS traffic to a local resolver brings the host resolver (internal names,
   split horizon) back. Check this on the production network.
 - **DNS checks without a resolver always ask `1.1.1.1`** (`CLOUD_RULES.dns`, Q-53), whatever `CLOUD_PROBE_RESOLVERS` says; do
   not deny-list or block it. A DNS check that names a resolver address asks that one (judged by the policy).
-- **Failover is limited today.** The next resolver is asked only after a failure (SERVFAIL, refusal, timeout) and only with the
-  time left of the query, never after "no such name". A fast failure (refused, SERVFAIL) moves on; a timeout rarely does, because
-  c-ares retries with back-off and uses the whole budget of the query on the first resolver. T-355 adds a per-resolver share of
-  the time-out.
-- **Not covered here (follow-up T-355):** the cloud checks of the worker, the worker's real webhook deliveries, the alerting
-  channel tests (`alerting/channel-test.ts`, `nodeDnsTransport` with no server: only the deny list is shared) and the domain
-  verifier (`domains/verifier.ts`, also used by status pages) still use the resolver of their machine.
+- **Failover with a share of the time.** The next resolver is asked only after a failure (SERVFAIL, refusal, timeout), never after
+  "no such name". Each attempt gets its share of the time left (the rest divided by the resolvers not yet asked), so a silent first
+  resolver leaves time for the next one; a fast failure leaves the rest of its share to the others. With two resolvers the first
+  gets half the time: a slow but working first resolver now times out sooner and the second answers.
+- **Every c-ares query ends at its time-out** (`nodeDnsTransport`): the first try waits `timeoutMs / 7` (at least 50 ms; three tries
+  with c-ares doubling fit into the time) and a hard deadline ends the query with ETIMEOUT. This holds for every user of the
+  transport, the agent and DNS checks with an explicit resolver too; before, a silent server could hold a query up to about 2.3
+  times its time-out.
 
 ## Not done here
 

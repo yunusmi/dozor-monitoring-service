@@ -1,10 +1,19 @@
 // Which address a data or infrastructure check (postgres, redis, rabbitmq, kafka, k8s, node) may connect to from the cloud. The HTTP,
 // SSL, DNS and TCP checkers apply the same policy themselves (ProbeEnv).
 //
-// Names are resolved by c-ares (the transport of the cloud checkers): no hosts file and no search domains of the machine, so a short
-// name never becomes a name of the cloud's own network. Every answer must pass the policy; with `hideForbiddenNames` a name that
-// points at a forbidden address looks exactly like a name that does not exist.
-import { createNetworkPolicy, type DnsTransport, NetworkPolicy, nodeDnsTransport, parseIp } from '@dozor/checkers/cloud';
+// Names are resolved through the public resolvers of the profile (CLOUD_PROBE_RESOLVERS, profileDns), never the resolver of the
+// machine: it knows internal names, answers split horizon and its timing tells which internal names exist. c-ares asks them: no
+// hosts file and no search domains. Every answer must pass the policy (public only, never Dozor's own addresses of the deny list);
+// with `hideForbiddenNames` a name that points at a forbidden address looks exactly like a name that does not exist.
+import {
+  createNetworkPolicy,
+  DEFAULT_PROBE_RESOLVERS,
+  type DnsTransport,
+  NetworkPolicy,
+  nodeDnsTransport,
+  parseIp,
+  publicResolverTransport,
+} from '@dozor/checkers/cloud';
 import type { NetworkProfile } from './rules.ts';
 
 export type DialReason = 'not_found' | 'resolver_broken' | 'denied';
@@ -18,15 +27,25 @@ const RESOLVE_TIMEOUT_MS = 5_000;
 const codeOf = (error: unknown): string =>
   typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' ? error.code : '';
 
+/**
+ * The DNS of a run under `profile`: a query without a server goes to the public resolvers of the profile (DEFAULT_PROBE_RESOLVERS
+ * when it has none), each with its share of the time; a query that names its server (a DNS check, judged by the checker) goes there.
+ * `direct` is what they are asked over (c-ares; tests give a fake). Throws on a list of 0 or more than 4 resolvers.
+ */
+export function profileDns(profile: NetworkProfile, direct: DnsTransport = nodeDnsTransport): DnsTransport {
+  return publicResolverTransport(profile.resolvers ?? DEFAULT_PROBE_RESOLVERS, direct);
+}
+
 export class CloudGate {
   readonly policy: NetworkPolicy;
   readonly #hide: boolean;
   readonly #dns: DnsTransport;
 
-  constructor(profile: NetworkProfile, dns: DnsTransport = nodeDnsTransport) {
+  /** `direct`: what the public resolvers of the profile are asked over (profileDns). */
+  constructor(profile: NetworkProfile, direct: DnsTransport = nodeDnsTransport) {
     this.policy = createNetworkPolicy(profile.policy);
     this.#hide = profile.hideForbiddenNames;
-    this.#dns = dns;
+    this.#dns = profileDns(profile, direct);
   }
 
   /** An allowed address of `host`, or the reason there is none. Never throws. */

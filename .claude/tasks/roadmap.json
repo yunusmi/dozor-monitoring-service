@@ -8618,16 +8618,21 @@
         "apps/api/src/app/auth.ts",
         "apps/api/src/modules/incidents/**",
         "apps/api/src/modules/push/authenticator.ts",
-        "apps/api/src/modules/push/authenticator.test.ts"
+        "apps/api/src/modules/push/authenticator.test.ts",
+        "apps/api/src/modules/push/push.integration.ts",
+        "apps/api/src/modules/push/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "principal carries incident id",
         "mismatch answers 404",
         "test per route",
         "T-054 follow-up: the push authenticator (apps/api/src/modules/push/authenticator.ts) stops resolving the incident from the path once the principal carries it; consider using the token up inside the request transaction so a refused action (403/409) does not burn it"
       ],
-      "evidence": [],
+      "evidence": [
+        "4 commits; check-diff 10 ok; orchestrator runs api unit + incidents/push integration",
+        "reviewer APPROVED; security review APPROVED r1; api unit 79 files/1176 tests, incidents+push integration 3 files/55 tests green on dozor_t239a/b; tsc and eslint clean"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -9044,7 +9049,7 @@
         "packages/contracts/src/agents/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reversible migration with catalog and RLS",
         "bounded (1000 per agent)",
@@ -9054,7 +9059,8 @@
       "evidence": [
         "db 546, contracts 328, api 1108, openapi 55 unit ok; migrate/rollback/migrate ok; DB integration 1712 + migrations 132 ok; agents integration 28 ok; check-diff 23 ok",
         "review r1: unbounded discover.result write rate per connection",
-        "r1 fixes c0e8cfc0: api 1142, db 546 unit ok; migrate/rollback/migrate ok; DB integration 1673 ok; agents integration 29 ok; check-diff 25 ok"
+        "r1 fixes c0e8cfc0: api 1142, db 546 unit ok; migrate/rollback/migrate ok; DB integration 1673 ok; agents integration 29 ok; check-diff 25 ok",
+        "reviewer APPROVED r2; database migrations + ops integration 4 files/206 on dozor_t252e/f, contracts 18 files/328, api unit 80 files/1180, agents integration 2 files/29"
       ],
       "review": null,
       "blockers": [],
@@ -10608,9 +10614,12 @@
       "owns": [
         "apps/api/src/modules/incidents/escalate.ts",
         "apps/api/src/modules/incidents/open.ts",
-        "apps/api/src/modules/incidents/incidents.integration.ts"
+        "apps/api/src/modules/incidents/incidents.integration.ts",
+        "apps/api/src/modules/incidents/rows.ts",
+        "apps/api/src/modules/incidents/escalate.test.ts",
+        "apps/api/src/modules/incidents/open.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "stamps use the database clock",
         "only step0 and escalation-with-index audiences carry planBase",
@@ -10621,8 +10630,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T02:03:30.779Z"
     },
     {
       "id": "T-300",
@@ -10935,14 +10944,23 @@
       ],
       "owns": [
         "apps/api/src/modules/status/status.controller.ts",
-        "apps/api/src/modules/status/status.integration.ts"
+        "apps/api/src/modules/status/status.integration.ts",
+        "apps/api/src/modules/public/domains.ts",
+        "apps/api/src/modules/public/domains.test.ts",
+        "apps/api/src/app/probe-steps.ts",
+        "apps/api/src/app/probe-steps.test.ts",
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/modules/status/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "an edit is visible on the next domain look-up of the same process (test)",
         "api unit, lint, status integration green"
       ],
-      "evidence": [],
+      "evidence": [
+        "api lint/typecheck ok; unit 1172 ok; status+public+domains integration 63 ok",
+        "reviewer APPROVED r1; api unit 16 files/211 tests, status/public/domains/api integration 8 files/89 tests green on dozor_t309a/b; check-diff OK 8 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -11597,12 +11615,15 @@
       "owns": [
         "apps/worker/src/checks/heartbeat/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "one rule across sweep, escalation and janitor",
         "a test fails if the sweep and the janitor disagree"
       ],
-      "evidence": [],
+      "evidence": [
+        "worker lint/typecheck ok; unit 1157 ok; heartbeat+janitor+escalation integration 39 + heartbeat-incidents 7 ok; mutation on a copy fails; check-diff 2 ok",
+        "reviewer APPROVED r1; orchestrator after merging main: worker typecheck ok, src/checks unit 65 ok, heartbeat+janitor+escalation+heartbeat-incidents integration 46 ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -12414,9 +12435,25 @@
         "apps/worker/src/domains/probe.ts",
         "apps/api/src/modules/domains/verifier.ts",
         "apps/api/src/modules/alerting/channel-test.ts",
-        "apps/worker/src/worker.ts"
+        "apps/worker/src/worker.ts",
+        "apps/api/src/modules/checks/probe.ts",
+        "apps/api/src/modules/checks/probe.test.ts",
+        "apps/worker/src/checks/rules.ts",
+        "apps/worker/src/runner/index.ts",
+        "apps/worker/src/runner/index.test.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/src/checks/network.test.ts",
+        "apps/worker/src/checks/execute.test.ts",
+        "apps/worker/src/domains/probe.test.ts",
+        "apps/api/src/modules/domains/verifier.test.ts",
+        "apps/api/src/modules/alerting/channel-test.test.ts",
+        "apps/worker/src/worker.webhook-dns.test.ts",
+        "apps/worker/src/worker.push.test.ts",
+        "apps/worker/src/worker.stop.test.ts",
+        "apps/api/src/modules/checks/README.md",
+        "apps/api/src/modules/alerting/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "no query with server null reaches the host resolver in worker cloud checks, the worker domain proof probe or the api TXT verifier",
         "Dozor's own addresses refused there too",
@@ -12426,12 +12463,41 @@
         "alerting channel tests and worker webhook deliveries resolve through the public resolvers too (found in the T-203 review)",
         "a timed-out resolver leaves time for the next one when several are configured (per-resolver timeout share)"
       ],
-      "evidence": [],
+      "evidence": [
+        "security review APPROVED r1 + follow-up 3c08215a APPROVED; checkers 3236, agent 115, worker unit 1182 (+push test 8), worker integration 13 files/94 on t355a, api unit 81 files/1189, api integration domains/alerting/checks 6 files/105 on dozor_t355a/b; check-diff OK 29 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T01:21:42.959Z"
+    },
+    {
+      "id": "T-356",
+      "phase": 1,
+      "priority": "P2",
+      "title": "A domain revoked or deleted on the domains screen releases the status page claims it covered at once (found during the T-309 review): settleLook's revoke and remove clear status_pages.domain_verified_at for pages the company no longer covers in the same transaction (lock order company, pages, domain rows as T-277) and evict the domain look-up cache after commit, instead of waiting for the worker sweep",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-309"
+      ],
+      "owns": [
+        "apps/api/src/modules/domains/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "after a revoke or delete the page is no longer confirmed and the public domain look-up of the same process answers 404",
+        "the new owner's page confirm is not refused by the old claim",
+        "integration test",
+        "lock order as T-277"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T02:18:18.485Z"
     }
   ]
 }

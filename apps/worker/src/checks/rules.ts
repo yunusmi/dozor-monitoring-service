@@ -3,10 +3,14 @@
 // row) can choose another. They follow the agent's set (apps/agent/src/checks/rules.ts) except where the cloud differs:
 //  - the network is not the customer's: public addresses only, names of forbidden addresses look like names that do not exist,
 //    https and host names only (Q-39);
-//  - a DNS check without a resolver asks a public resolver, never the resolver of the machine (it knows internal names).
+//  - a DNS check without a resolver asks a public resolver, never the resolver of the machine (it knows internal names);
+//  - every name a check gives is resolved through the public resolvers of the deployment (CLOUD_PROBE_RESOLVERS) and Dozor's own
+//    addresses (CLOUD_PROBE_DENY_CIDRS) are refused like private ones: cloudNetwork() (T-355, README.md).
 // When the owner answers, this file changes, nothing else.
 import {
+  type CloudProbeSettings,
   type DnsCheckOptions,
+  type DnsServer,
   type HttpCheckOptions,
   MAX_HEADER_CHARS,
   type NetworkPolicySpec,
@@ -62,6 +66,11 @@ export interface NetworkProfile {
   readonly hideForbiddenNames: boolean;
   /** The resolver of a DNS check that names none. */
   readonly dnsResolver: string;
+  /**
+   * The public resolvers every name of a run is resolved through (CLOUD_PROBE_RESOLVERS), never the resolver of the machine.
+   * Absent: DEFAULT_PROBE_RESOLVERS of @dozor/checkers/cloud (profiles built before T-355, tests).
+   */
+  readonly resolvers?: readonly DnsServer[];
 }
 
 export const CLOUD_NETWORK: NetworkProfile = deepFreeze({
@@ -70,6 +79,18 @@ export const CLOUD_NETWORK: NetworkProfile = deepFreeze({
   hideForbiddenNames: true,
   dnsResolver: '1.1.1.1',
 });
+
+/**
+ * The cloud network of a deployment: CLOUD_NETWORK with the deny list (Dozor's own addresses) and the public resolvers of its cloud
+ * probe settings (WorkerConfig.cloudProbe). Plain data: it crosses into the check thread with every task.
+ */
+export function cloudNetwork(settings: CloudProbeSettings): NetworkProfile {
+  return deepFreeze({
+    ...CLOUD_NETWORK,
+    policy: { ...CLOUD_POLICY, denyCidrs: [...new Set([...CLOUD_POLICY.denyCidrs, ...settings.denyCidrs])] },
+    resolvers: settings.resolvers.map((server) => ({ address: server.address, port: server.port })),
+  });
+}
 
 export function httpRules(urlVia: NetworkProfile['urlVia']): Omit<HttpCheckOptions, 'timeoutMs' | 'signal'> {
   return deepFreeze({

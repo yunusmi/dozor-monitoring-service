@@ -7,37 +7,29 @@
 // writes only the old values, which both checks still accept. ALTER TABLE validates the new check over the table (both are append only
 // and only grow): a short ACCESS EXCLUSIVE lock and a scan, no rewrite.
 //
-// ROLLBACK ORDER: first the code, then this migration. down never rewrites nor deletes audit entries: when an entry already carries one of
-// the new sources it refuses and says how many, and the owner decides (the entries stay true as they are).
-const { migration, refuse, withoutForce } = require('../config/migration.cjs');
+// ROLLBACK ORDER: first the code, then this migration. down never rewrites nor deletes audit entries, and never fails because of them: a
+// table that already holds an entry with a new source gets the old check NOT VALID (enforced for every new row, the entries written
+// meanwhile stay true as they are; a later up validates the new check again). A table without such entries gets it exactly as before.
+const { migration, withoutForce } = require('../config/migration.cjs');
 
 const OLD = "'web', 'ios', 'android', 'api'";
 const NEW = `${OLD}, 'telegram', 'push', 'system'`;
+const TABLES = ['audit_log', 'account_audit_log'];
 
-const replace = (list) =>
-  `ALTER TABLE public.audit_log DROP CONSTRAINT audit_log_source_check,
-     ADD CONSTRAINT audit_log_source_check CHECK (source IN (${list}));
-   ALTER TABLE public.account_audit_log DROP CONSTRAINT account_audit_log_source_check,
-     ADD CONSTRAINT account_audit_log_source_check CHECK (source IN (${list}));`;
+const replace = (table, list, notValid) =>
+  `ALTER TABLE public.${table} DROP CONSTRAINT ${table}_source_check,
+     ADD CONSTRAINT ${table}_source_check CHECK (source IN (${list}))${notValid ? ' NOT VALID' : ''};`;
 
 module.exports = migration(__filename, {
-  up: [replace(NEW)],
+  up: [TABLES.map((table) => replace(table, NEW, false)).join('\n   ')],
   down: [
     // The owner reads every row: FORCE row level security would otherwise make the count an error (row_security off).
     (q) =>
-      withoutForce(q, ['audit_log', 'account_audit_log'], async (run) => {
-        const [rows] = await run(
-          `SELECT (SELECT count(*) FROM public.audit_log WHERE source NOT IN (${OLD}))::int
-                + (SELECT count(*) FROM public.account_audit_log WHERE source NOT IN (${OLD}))::int AS n`,
-        );
-        const newer = rows[0].n;
-        if (newer > 0) {
-          throw refuse(
-            `${String(newer)} audit entr(y/ies) carry the source telegram, push or system; this migration does not rewrite or delete the ` +
-              'audit. The owner decides what to do with them, then runs the rollback again',
-          );
+      withoutForce(q, TABLES, async (run) => {
+        for (const table of TABLES) {
+          const [rows] = await run(`SELECT EXISTS (SELECT 1 FROM public.${table} WHERE source NOT IN (${OLD})) AS newer`);
+          await run(replace(table, OLD, rows[0].newer === true));
         }
       }),
-    replace(OLD),
   ],
 });

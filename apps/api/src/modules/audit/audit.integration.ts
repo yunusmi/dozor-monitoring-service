@@ -68,6 +68,21 @@ beforeAll(async () => {
     await models.Invite.create({ orgId, email: 'pending@example.invalid', role: 'viewer', scopeKind: 'all', envScope: [], invitedBy: owner.userId, tokenHash: Buffer.alloc(32, 1), expiresAt: soon }, { transaction });
     await models.Invite.create({ orgId, email: 'old@example.invalid', role: 'viewer', scopeKind: 'all', envScope: [], invitedBy: owner.userId, tokenHash: Buffer.alloc(32, 2), expiresAt: new Date(Date.now() - 1000) }, { transaction });
   });
+  // Status pages: one of company a, two of company b (usage counts a company's own only).
+  for (const [company, count] of [[a, 1], [b, 2]] as const) {
+    await db.tenant(company.orgId, async ({ query, orgId }) => {
+      for (let i = 0; i < count; i += 1) {
+        await query(`INSERT INTO status_pages (org_id, id, name, slug, options) VALUES ($1, $2, 'Page', $3, '{}'::jsonb)`, [orgId, randomUUID(), `t152-${randomUUID().slice(0, 8)}`]);
+      }
+    });
+  }
+  // Audit sources of Q-62 answer 5 (T-152), in company b only so the filters of company a stay as they are.
+  await db.tenant(b.orgId, async ({ models, transaction, orgId }) => {
+    for (const source of ['telegram', 'push'] as const) {
+      await models.AuditLog.create({ orgId, actorType: 'user', actorId: stranger.userId, action: 'incidents.ack', objectType: 'incident', source }, { transaction });
+    }
+    await models.AuditLog.create({ orgId, actorType: 'system', actorId: null, action: 'janitor.strip', objectType: 'membership', source: 'system' }, { transaction });
+  });
 });
 
 afterAll(async () => {
@@ -88,6 +103,12 @@ describe('audit log', () => {
       const times = page.items.map((i) => i.at);
       expect([...times].sort().reverse()).toEqual(times);
     }
+  });
+
+  it('entries with the sources telegram, push and system (Q-62 answer 5) are stored and listed by the contract', async () => {
+    const page = orgsAudit.response.parse((await call(api, auditPath(b), { user: stranger.userId })).body);
+    expect(page.items.map((i) => i.source).sort()).toEqual(expect.arrayContaining(['push', 'system', 'telegram']));
+    expect(page.items.find((i) => i.source === 'system')).toMatchObject({ actor_type: 'system', actor_id: null, action: 'janitor.strip' });
   });
 
   it('role matrix (Q-34): viewer forbidden, limited admin refused, stranger not found', async () => {
@@ -146,7 +167,9 @@ describe('usage', () => {
   it('counts what the company has; pending invites only', async () => {
     const answer = await call(api, `/api/v1/orgs/${a.orgId}/usage`, { user: viewer.userId });
     expect(answer.status).toBe(200);
-    expect(UsageResponse.parse(answer.body)).toEqual({ members: 4, pending_invites: 1, services: 1, checks: 0, environments: 1, status_pages: 0 });
+    expect(UsageResponse.parse(answer.body)).toEqual({ members: 4, pending_invites: 1, services: 1, checks: 0, environments: 1, status_pages: 1 });
+    const ofB = await call(api, `/api/v1/orgs/${b.orgId}/usage`, { user: stranger.userId });
+    expect(UsageResponse.parse(ofB.body)).toMatchObject({ members: 1, status_pages: 2 });
     expect((await call(api, `/api/v1/orgs/${a.orgId}/usage`, { user: limitedAdmin.userId })).status).toBe(403);
     expect((await call(api, `/api/v1/orgs/${a.orgId}/usage`, { user: stranger.userId })).status).toBe(404);
   });

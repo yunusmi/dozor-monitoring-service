@@ -6,15 +6,15 @@ import { Controller, Injectable, type INestApplication, Module } from '@nestjs/c
 import { defineEndpoint, NONE, OrgRef, PageQuery, Page, PUBLIC, text, USER, Uuid } from '@dozor/contracts/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { createAppDatabase, parseDatabaseUrl, uuidv7 } from '@dozor/database/client';
-import { defineCoreModels } from '@dozor/database/models/core';
 import { z } from 'zod';
 import type { AuthRequest, Authenticator, Principal } from '../src/app/auth.ts';
 import { auditSnapshot } from '../src/app/audit.ts';
-import { createApi } from '../src/app/bootstrap.ts';
+import { createApi, defineApiModels } from '../src/app/bootstrap.ts';
 import { Ctx, Reply, type RequestContext } from '../src/app/context.ts';
 import { ApiError } from '../src/app/errors.ts';
 import { createLogger } from '../src/app/logger.ts';
 import { findMemberByEmail } from '../src/app/members.ts';
+import type { ApiModuleDefinition } from '../src/app/modules.ts';
 import { decodeCursor, keysetQuery, toPage } from '../src/app/pagination.ts';
 import { Route } from '../src/app/route.ts';
 import type { ApiDatabase } from '../src/app/tokens.ts';
@@ -303,10 +303,13 @@ class ItController {
 @Module({ controllers: [ItController], providers: [HeaderAuthenticator], exports: [HeaderAuthenticator] })
 class ItModule {}
 
+/** The test module with its header authenticator (`x-test-user`); test/api.integration.ts also starts it through a modules directory. */
+export const itModule: ApiModuleDefinition = { name: 'it', module: ItModule, authenticators: [HeaderAuthenticator] };
+
 export function appDatabase(): ApiDatabase {
   return createAppDatabase(
     { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 8, acquireTimeoutMs: 15_000, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: 'dozor-api-it' },
-    defineCoreModels,
+    defineApiModels,
   );
 }
 
@@ -316,7 +319,7 @@ export async function startTestApi(database: ApiDatabase): Promise<{ app: INestA
     database,
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
-    modules: [{ name: 'it', module: ItModule, authenticators: [HeaderAuthenticator] }],
+    modules: [itModule],
   });
   await app.listen(0, '127.0.0.1');
   return { app, base: (await app.getUrl()).replace('[::1]', '127.0.0.1') };

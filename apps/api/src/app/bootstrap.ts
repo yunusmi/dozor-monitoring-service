@@ -23,7 +23,7 @@ import { finalize, type Observable } from 'rxjs';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { createAppDatabase } from '@dozor/database/client';
 import { defineCoreModels } from '@dozor/database/models/core';
-import { defineOpsModels, type OpsModels } from '@dozor/database/models/ops';
+import { defineOpsModels } from '@dozor/database/models/ops';
 import { AuthGuard, callerKey, type RequestLimiters } from './auth.ts';
 import { type ApiConfig, ConfigError, loadConfig } from './config.ts';
 import { ErrorFilter, sendError } from './error-filter.ts';
@@ -64,7 +64,7 @@ import {
  * The models of the API process: the core area and the ops area (T-023), one set of classes per Sequelize instance. Before T-152 the
  * process defined the core area only, so every module that reads an ops model (deploys, maintenance) answered 500.
  */
-export function defineApiModels(sequelize: Parameters<typeof defineCoreModels>[0]): ApiModels & OpsModels {
+export function defineApiModels(sequelize: Parameters<typeof defineCoreModels>[0]): ApiModels {
   return { ...defineCoreModels(sequelize), ...defineOpsModels(sequelize) };
 }
 

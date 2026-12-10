@@ -88,7 +88,7 @@ async function principalOf(w: ReturnType<typeof world>, params?: Record<string, 
 describe('ActionTokenAuthenticator', () => {
   it('a valid token: its member, its company, its incident and its row; nothing is written by the authenticator', async () => {
     const w = world();
-    expect(await w.authenticator.authenticate(w.request(w.token))).toEqual({ kind: 'action_token', orgId: ORG, userId: USER, incidentId: INCIDENT, tokenId: TOKEN_ID });
+    expect(await w.authenticator.authenticate(w.request(w.token))).toEqual({ kind: 'action_token', orgId: ORG, userId: USER, incidentId: INCIDENT, tokenId: TOKEN_ID, source: 'push' });
     expect(w.table[0]?.used_at).toBeNull();
     expect(w.scopes).toEqual(['lookup']);
   });
@@ -96,14 +96,14 @@ describe('ActionTokenAuthenticator', () => {
   it('the incident comes from the token, never from the path: another id, no id or a malformed one changes nothing (the route decides)', async () => {
     const w = world();
     for (const params of [{ id: OTHER }, {}, { id: 'not-a-uuid' }, { incident: OTHER }]) {
-      expect(await principalOf(w, params)).toMatchObject({ incidentId: INCIDENT, tokenId: TOKEN_ID });
+      expect(await principalOf(w, params)).toMatchObject({ incidentId: INCIDENT, tokenId: TOKEN_ID, source: 'push' });
     }
     expect(w.table[0]?.used_at).toBeNull();
   });
 
   it('ids of the row are given in lower case', async () => {
     const w = world(undefined, undefined, { incident_id: INCIDENT.toUpperCase(), user_id: USER.toUpperCase(), id: TOKEN_ID.toUpperCase(), org_id: ORG.toUpperCase() });
-    expect(await principalOf(w)).toEqual({ kind: 'action_token', orgId: ORG, userId: USER, incidentId: INCIDENT, tokenId: TOKEN_ID });
+    expect(await principalOf(w)).toEqual({ kind: 'action_token', orgId: ORG, userId: USER, incidentId: INCIDENT, tokenId: TOKEN_ID, source: 'push' });
   });
 
   it('a row that is not what the worker writes is token_invalid (fails closed)', async () => {

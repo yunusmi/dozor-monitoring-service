@@ -27,13 +27,13 @@ export async function usageOf({ models, transaction }: TenantScope<ApiModels>, n
   const services = await models.Service.count({ transaction });
   const checks = await models.Check.count({ transaction });
   const environments = await models.Environment.count({ transaction });
+  const statusPages = await models.StatusPage.count({ transaction });
   return {
     members,
     pending_invites: pendingInvites,
     services,
     checks,
     environments,
-    // FOLLOW-UP (T-152): count StatusPage once ApiModels types the ops area (app/tokens.ts); until then a company shows none.
-    status_pages: 0,
+    status_pages: statusPages,
   };
 }

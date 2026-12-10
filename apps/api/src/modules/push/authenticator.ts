@@ -31,9 +31,16 @@ import { Inject, Injectable } from '@nestjs/common';
 import { PUSH_ACTIONS } from '@dozor/contracts/push';
 import { parseToken, TOKEN_PREFIXES } from '@dozor/crypto/tokens';
 import { type ApiDatabase, ApiError, type AuthRequest, type Authenticator, DATABASE, FoundationError, type Principal } from '../../app/index.ts';
+import type { ActionTokenSource } from '../../app/auth.ts';
 
 const BEARER = /^Bearer[ \t]+(\S{1,256})[ \t]*$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * The audit source of an action done with a token of this way (T-152, Q-62 answer 5). Only the push sender of the worker makes `dz_ack_`
+ * tokens, and ack_tokens has no channel column: a Telegram token of its own needs one (or a prefix of its own) before it can say `telegram`.
+ */
+export const TOKEN_SOURCE: ActionTokenSource = 'push';
 
 export type ActionTokenPrincipal = Extract<Principal, { readonly kind: 'action_token' }>;
 
@@ -95,7 +102,7 @@ export class ActionTokenAuthenticator implements Authenticator {
     const stored = storedOf(rows[0]);
     if (stored === null || stored.usedAt !== null) throw invalidActionToken();
     if (stored.expiresAt.getTime() <= stored.databaseNow.getTime()) throw expiredActionToken();
-    return { kind: 'action_token', orgId: stored.orgId, userId: stored.userId, incidentId: stored.incidentId, tokenId: stored.id };
+    return { kind: 'action_token', orgId: stored.orgId, userId: stored.userId, incidentId: stored.incidentId, tokenId: stored.id, source: TOKEN_SOURCE };
   }
 }
 

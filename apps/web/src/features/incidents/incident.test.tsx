@@ -14,6 +14,10 @@ import { readBadgePage, useOpenBadge } from './badge';
 import { renderApp, snapshotWithRole } from '../../app/test/helpers';
 import { probe, probeLoaders } from '../search/probe.test-utils';
 import type { IncidentDetailRecord, IncidentRecord } from './contract';
+import { loadDemoIncidents } from './useSource';
+import { loadDemoPostmortem } from '../postmortem/useSource';
+import { SAMPLE_CONTEXT, SAMPLE_INCIDENT_ID, SAMPLE_POSTMORTEM } from '../postmortem/fake';
+import { EMPTY_SECTIONS } from '../postmortem/source';
 
 const OWNER: Who = { role: 'owner' };
 const ENGINEER: Who = { role: 'engineer' };
@@ -162,6 +166,36 @@ describe('who sees which actions', () => {
     cleanup();
     await openIncident(RESOLVED, ENGINEER, source);
     expect(await screen.findByRole('link', { name: 'Постмортем' })).toBeTruthy();
+  });
+  it('INC-143 of the postmortem sample is in the incidents sample: the same id, number, title, environment and times, with its postmortem', async () => {
+    const row = sampleIncidents(T0).find((r) => r.id === SAMPLE_INCIDENT_ID);
+    expect(SAMPLE_POSTMORTEM.incidentId).toBe(SAMPLE_INCIDENT_ID);
+    expect(row).toMatchObject({
+      number: 143, title: SAMPLE_CONTEXT.title, env_id: SAMPLE_CONTEXT.envId, status: 'resolved',
+      started_at: SAMPLE_CONTEXT.startedAt, acked_at: SAMPLE_CONTEXT.ackedAt, resolved_at: SAMPLE_CONTEXT.resolvedAt,
+    });
+    // the postmortem fake starts with a draft of INC-143, so by default the incident says so; `postmortems: []` still means none
+    expect(fakeOf().rows().find((r) => r.id === SAMPLE_INCIDENT_ID)?.has_postmortem).toBe(true);
+    expect(fakeOf({ postmortems: [] }).rows().some((r) => r.has_postmortem)).toBe(false);
+    await openIncident(SAMPLE_INCIDENT_ID, VIEWER);
+    await screen.findByRole('heading', { level: 1, name: SAMPLE_CONTEXT.title });
+    expect(screen.getByRole('link', { name: 'Постмортем' }).getAttribute('href')).toBe(`/incidents/${SAMPLE_INCIDENT_ID}/postmortem`);
+  });
+  it('demo mode: the postmortem fake is given the incidents demo fake, so a saved postmortem shows the link on the incident page', async () => {
+    const incidents = await loadDemoIncidents();
+    const postmortem = await loadDemoPostmortem();
+    // one fake per demo session for both features
+    expect(await loadDemoIncidents()).toBe(incidents);
+    expect(await loadDemoPostmortem()).toBe(postmortem);
+    const disk = uuid(4);
+    await openIncident(disk, ENGINEER, incidents);
+    await screen.findByRole('heading', { level: 1, name: /Диск/ });
+    expect(screen.queryByRole('link', { name: 'Постмортем' })).toBeNull();
+    await postmortem.save(disk, { status: 'draft', sections: EMPTY_SECTIONS, tasks: [] });
+    cleanup();
+    await openIncident(disk, ENGINEER, incidents);
+    const link = await screen.findByRole('link', { name: 'Постмортем' });
+    expect(link.getAttribute('href')).toBe(`/incidents/${disk}/postmortem`);
   });
   it('a viewer sees the postmortem link of an incident that has one', async () => {
     await openIncident(RESOLVED, VIEWER);
@@ -626,6 +660,11 @@ describe('edge cases of the countdown and the actions', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(source.rows().find((r) => r.id === WAITING)).toMatchObject({ escalation_level: 1 });
     expect(source.rows().find((r) => r.id === WAITING)?.events.length).toBe(eventsBefore);
+    // the screen still showed level 0, so that is the level it sent (the other escalation is the one keyed 'other')
+    expect(source.calls.writes.filter((w) => w.call === 'escalate').map((w) => ({ key: w.key === 'other' ? 'other' : 'screen', body: w.body }))).toEqual([
+      { key: 'other', body: { expect_level: 0 } },
+      { key: 'screen', body: { expect_level: 0 } },
+    ]);
     expect(await screen.findByText('Уровень эскалации: 1')).toBeTruthy();
   });
   it('the escalated sample incident has a level above zero and shows it', async () => {

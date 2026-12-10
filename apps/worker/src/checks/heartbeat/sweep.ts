@@ -99,12 +99,15 @@ const SNAPSHOT_SQL = `WITH c AS (
          date_trunc('milliseconds', statement_timestamp()) AS now_at
     FROM c CROSS JOIN l`;
 
-// The environments a heartbeat result is written for: those of its service that are enabled and not archived (limited to env_ids);
-// a service without any environment row (a cron job has no address) stands for every environment of the company.
+// The environments a heartbeat result is written for: those where its service has an enabled service_envs row, not archived, limited
+// to env_ids. A service is in an environment only through its row there (BUSINESS_LOGIC 2; a cron job's row may have no address), so a
+// service without any row is in NO environment and gets no result (T-331). This is the reading of the janitor (jobs/janitor/statements.ts
+// ORPHANS_SQL), the escalation timer (escalation/store.ts checkState), the API (incidents/escalate.ts) and the run scheduler: where the
+// sweep writes, none of them sees the check as gone, so the janitor never closes an incident the sweep still feeds
+// (envs.integration.ts holds them together).
 const ENVS_SQL = `SELECT e.id FROM checks c JOIN environments e ON e.org_id = c.org_id
   WHERE c.org_id = $1 AND c.id = $2 AND e.archived_at IS NULL AND (c.env_ids IS NULL OR e.id = ANY (c.env_ids))
-    AND (EXISTS (SELECT 1 FROM service_envs se WHERE se.org_id = c.org_id AND se.service_id = c.service_id AND se.env_id = e.id AND se.enabled)
-         OR NOT EXISTS (SELECT 1 FROM service_envs se WHERE se.org_id = c.org_id AND se.service_id = c.service_id))
+    AND EXISTS (SELECT 1 FROM service_envs se WHERE se.org_id = c.org_id AND se.service_id = c.service_id AND se.env_id = e.id AND se.enabled)
   ORDER BY e.id`;
 
 // $5: whether a no_data row counts as "already written" (true for a no_data write; a judged write is refused only by a judged row)

@@ -10613,7 +10613,10 @@
       "owns": [
         "apps/api/src/modules/incidents/escalate.ts",
         "apps/api/src/modules/incidents/open.ts",
-        "apps/api/src/modules/incidents/incidents.integration.ts"
+        "apps/api/src/modules/incidents/incidents.integration.ts",
+        "apps/api/src/modules/incidents/rows.ts",
+        "apps/api/src/modules/incidents/escalate.test.ts",
+        "apps/api/src/modules/incidents/open.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

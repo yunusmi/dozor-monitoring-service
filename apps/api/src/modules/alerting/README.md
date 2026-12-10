@@ -31,7 +31,7 @@ Every write locks the company row FOR NO KEY UPDATE first (store.ts), is audited
 | `/integrations` | contract only (T-311): no table to keep the switches (a migration) and no integration exists yet (owner question) |
 | test of a shared-bot telegram channel | refused without sending (INTERIM Q-114, T-311) |
 | test of a company-bot telegram, email and push channel | not sent yet: `{ok: false}` (T-311 report: how to send them) |
-| default template text | not served: GET still answers `body: ""` (T-311 report: the defaults must move to core first) |
+| default template text | live (T-334): a never-saved template answers the built-in default of core in the caller's language |
 
 Personal rules (T-311): `user_rules` rows are the caller's own and name nothing of the company, so a member limited to some environments
 keeps them too. The contract names `org.leave`, the one action of reach `self` in core (any valid scope passes, nothing of the company is
@@ -89,7 +89,14 @@ change of telegramBotsFromEnv only.
 
 - Routes: the whole matrix, channels of the company only, a repeated pair refused; only the difference is written.
 - Templates: `normaliseTemplate` (CRLF/CR to LF, the same function as the worker's) then core `validateTemplate`; a webhook takes no
-  template (`params.channel` refused). A template never saved answers `body: ""`, `updated_at: null` (the worker sends its built-in text).
+  template (`params.channel` refused).
+- A template never saved (T-334, templates.ts) answers `updated_at: null` and, as `body`, core `defaultTemplate(event, channel, locale)`:
+  the built-in words the worker sends (core notify/builtin.ts, one source) as an N5 template, in the language of the caller
+  (`users.locale`, exactly `en` is English, anything else Russian; DECISIONS T-264). The editor therefore starts from the built-in
+  text. Webhook and digest have no default: `body: ""`. A saved template is answered as stored, with its `updated_at`.
+- A saved default renders like the built-in text with two known differences the template language cannot express: the start is
+  given by the `datetime` filter in the zone of the company (`2026-12-05 11:00`) instead of an ISO instant in UTC, and a blank title
+  stays blank instead of the fallback title ("без названия" / "untitled"). The email subject and the push title are never templated.
 - Personal rules: core `validateUserRule` with the Q-52 limits (10 steps, 3600 s; `PERSONAL_LIMITS`, the worker's values), one rule
   per severity. Stored as the worker reads them: `steps [{channel, delay_s}]`, `quiet_hours {from, to[, timezone]}`. The worker
   ignores `quiet_hours.timezone` (it uses the zone of the person).

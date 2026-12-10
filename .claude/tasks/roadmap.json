@@ -9888,9 +9888,10 @@
         "apps/worker/src/integration/worker.integration.ts",
         "apps/worker/src/integration/scheduler.integration.ts",
         "apps/worker/src/notifier/core/notifier.integration.ts",
-        "apps/worker/src/agents/sweep.integration.ts"
+        "apps/worker/src/agents/sweep.integration.ts",
+        "apps/api/src/modules/deploys/discovery.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the full worker integration suite passes in one slot in any file order",
         "each file cleans up or scopes to its own company",
@@ -9898,11 +9899,12 @@
         "also under load (T-054 round 2): api src/modules/deploys/discovery.test.ts imports every module and hit its 60 s timeout (87 s alone); give module-importing tests a budget that holds under parallel runs, or share one import"
       ],
       "evidence": [
-        "worker typecheck/lint ok; full worker integration in one slot twice, two file orders: 28 files 190/190 each; check-diff 5 ok"
+        "worker typecheck/lint ok; full worker integration in one slot twice, two file orders: 28 files 190/190 each; check-diff 5 ok",
+        "review r1: worker files accepted; acceptance line 4 (api deploys/discovery.test.ts budget) not covered"
       ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T00:43:56.643Z"
     },

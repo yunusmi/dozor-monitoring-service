@@ -19,6 +19,8 @@ const content = (o: Partial<PushContent> = {}): PushContent => ({
   alertBody: 'Сервис: checkout\nОкружение: Production',
   incident: INCIDENT,
   actionToken: TOKEN,
+  // The shapes below are the ones of before T-314; the recipient has its own block.
+  recipient: null,
   ...o,
 });
 
@@ -188,7 +190,7 @@ describe('the recipient (T-314): the user id of the person paged, so the app of 
     },
   );
 
-  it('without a recipient nothing is invented', () => {
+  it('a null recipient is left out: nothing is invented', () => {
     expect(apnsMessage(content(), true).payload['dozor']).not.toHaveProperty('recipient');
     expect(fcmMessage(content()).data).not.toHaveProperty('recipient');
   });

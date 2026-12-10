@@ -188,7 +188,8 @@ export const access: AreaAccess = {
   globalUnique: {
     ack_tokens_token_hash_key: 'hash of a random 256-bit token',
     status_pages_slug_key: 'public address of a status page',
-    status_pages_custom_domain_key: 'a verified domain belongs to one page; an unverified claim blocks nobody',  },
+    status_pages_custom_domain_key: 'a verified domain belongs to one page; an unverified claim blocks nobody',
+  },
   functions: [
     'public.check_round_verdict_once()',
     'public.check_layer_members()',

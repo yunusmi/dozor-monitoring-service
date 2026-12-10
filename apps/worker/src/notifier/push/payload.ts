@@ -42,16 +42,16 @@ export interface PushContent {
   readonly actionToken: string | null;
   /**
    * The user id of the person paged (contracts PushData.recipient, T-314): the app refuses a page addressed to another account (T-317).
-   * Anything but a user id is left out, which the app treats as "not mine" (fails closed). The sender always sets it (sender.ts); it is
-   * optional only for the transport tests that build a message by hand.
+   * Required, so every builder of a page states it (sender.ts sets the member it pages); null only where no person is known. null, or
+   * anything but a user id, is left out of the push, which the app treats as "not mine" (fails closed).
    */
-  readonly recipient?: string;
+  readonly recipient: string | null;
 }
 
 /** The recipient when it is a user id, otherwise nothing (see PushContent.recipient). */
 function recipientOf(content: PushContent): { recipient: string } | Record<string, never> {
   const value = content.recipient;
-  return value !== undefined && PushData.shape.recipient.safeParse(value).success ? { recipient: value } : {};
+  return value !== null && PushData.shape.recipient.safeParse(value).success ? { recipient: value } : {};
 }
 
 export type InterruptionLevel = 'critical' | 'time-sensitive' | 'active';

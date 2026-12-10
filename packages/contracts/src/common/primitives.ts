@@ -179,8 +179,11 @@ export const ACTION_SOURCES = ['web', 'ios', 'android', 'telegram'] as const;
 export const ActionSource = z.enum(ACTION_SOURCES);
 export type ActionSource = z.infer<typeof ActionSource>;
 
-/** Source of an audit entry (DATA_MODEL audit_log.source). */
-export const AUDIT_SOURCES = ['web', 'ios', 'android', 'api'] as const;
+/**
+ * Source of an audit entry (DATA_MODEL audit_log.source). Q-62 answer 5 (T-152): `telegram` (a button of a Telegram message),
+ * `push` (an action of a push notification), `system` (a job of the worker) next to the clients and the API.
+ */
+export const AUDIT_SOURCES = ['web', 'ios', 'android', 'api', 'telegram', 'push', 'system'] as const;
 export const AuditSource = z.enum(AUDIT_SOURCES);
 
 /** Limits that really occur in the product; every cap derived from them uses this table. */

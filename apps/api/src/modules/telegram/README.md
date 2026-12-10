@@ -16,8 +16,8 @@
   (`incidents.ack` with `unchanged: "already_applied"`, empty diff otherwise); no realtime event is published.
 - **Answer.** `answerCallbackQuery` in the webhook answer itself (Telegram runs it for the bot of the webhook), so the API
   needs no bot token.
-- **Audit, INTERIM until T-152.** The request recorder of a public route writes actor `system`, source `api`; the diff names
-  `user_id` and `via: "telegram"`. With T-152 the actor becomes the person and the source `telegram`.
+- **Audit** (T-152, Q-62 answer 5). `ack.ts` writes the entry with a recorder of its own: actor the person (`user`), source
+  `telegram`; the diff still says `via: "telegram"`. The webhook is not an audited route, so the request recorder is not used.
 
 ## `GET /api/v1/telegram/problems` (X8 banner)
 

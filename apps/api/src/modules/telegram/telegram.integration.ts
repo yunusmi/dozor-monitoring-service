@@ -94,7 +94,7 @@ async function post(
 const state = async (id: string) => {
   const [row] = await q('SELECT status, acked_by FROM incidents WHERE id = $1', [id]);
   const events = await q("SELECT actor_id, data FROM incident_events WHERE incident_id = $1 AND type = 'acked'", [id]);
-  const audit = await q("SELECT actor_type, source, diff FROM audit_log WHERE object_id = $1 AND action = 'incidents.ack'", [id]);
+  const audit = await q("SELECT actor_type, actor_id, source, diff FROM audit_log WHERE object_id = $1 AND action = 'incidents.ack' ORDER BY at, id", [id]);
   return { status: row?.['status'], ackedBy: row?.['acked_by'] ?? null, events, audit };
 };
 
@@ -167,7 +167,8 @@ describe('Telegram webhook', () => {
     expect(after.events).toHaveLength(1);
     expect(after.events[0]).toMatchObject({ actor_id: engineer.userId, data: { source: 'telegram' } });
     expect(after.audit).toHaveLength(1);
-    expect(after.audit[0]).toMatchObject({ source: 'api' });
+    // T-152: the person is the actor, the source is telegram (Q-62 answer 5)
+    expect(after.audit[0]).toMatchObject({ actor_type: 'user', actor_id: engineer.userId, source: 'telegram' });
     expect(JSON.stringify(after.audit[0]?.['diff'])).toContain('telegram');
     expect(eventsOf(id)).toEqual(['incident.acked']);
     const again = await post({ data: chatButton(id), from: TG.engineer });
@@ -176,6 +177,10 @@ describe('Telegram webhook', () => {
     expect(repeated.events).toHaveLength(1);
     // the repeat is audited as the web ack's repeat, and publishes no realtime event
     expect(repeated.audit).toHaveLength(2);
+    expect(repeated.audit.map((row) => [row['actor_type'], row['actor_id'], row['source']])).toEqual([
+      ['user', engineer.userId, 'telegram'],
+      ['user', engineer.userId, 'telegram'],
+    ]);
     expect(repeated.audit.map((row) => JSON.stringify(row['diff'])).filter((diff) => diff.includes('already_applied'))).toHaveLength(1);
     expect(eventsOf(id)).toEqual(['incident.acked']);
   });

@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/styles.css">
+<link rel="stylesheet" href="dozor-theme.css">
+<script src="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/_ds_bundle.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css">
+<style>
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);}
+a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
+</style>
+</helmet>
+
+<section style="background:var(--color-bg); padding:64px 72px 140px; display:flex; flex-direction:column; gap:48px;">
+  <div style="display:flex; flex-direction:column; gap:10px; max-width:820px;">
+    <div style="font-size:12px; color:var(--color-neutral-400); letter-spacing:.08em; text-transform:uppercase;">Dozor · English</div>
+    <h1 style="margin:0; font-size:40px; font-weight:500; letter-spacing:-.015em;">Key screens in English</h1>
+    <p style="margin:0; font-size:15px; line-height:1.6; color:var(--color-neutral-300); text-wrap:pretty;">Английская версия ключевого сценария: показывает длину строк и тон. В коде все тексты выносятся в ключи i18n, язык выбирается в профиле. Английский обычно на 15–30% короче русского, поэтому вёрстка рассчитана на русский. <a href="Dozor - карта экранов.dc.html">Все экраны</a></p>
+  </div>
+
+  <div style="display:flex; flex-wrap:wrap; gap:44px; align-items:flex-start;">
+
+    <!-- E1 -->
+    <div id="EN1" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">EN1 · Overview</span>
+      <div data-screen-label="EN1 Overview" style="width:1180px; height:760px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:220px minmax(0,1fr); background:var(--color-bg);">
+        <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 14px;"><div style="width:28px; height:28px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:15px;"></i></div><span style="font-size:16px; font-weight:500;">Dozor</span></div>
+          <div style="display:flex; flex-direction:column; gap:1px; padding:8px 10px; border-radius:var(--radius-md); background:var(--color-neutral-800); font-size:13px; margin-bottom:12px;"><span>PadelApp</span><span style="font-size:11px; color:var(--color-accent-200);">production</span></div>
+          <sc-for list="{{ nav }}" as="n" hint-placeholder-count="7"><div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.c }};"><i class="ph {{ n.icon }}" style="font-size:17px;"></i><span style="flex:1;">{{ n.label }}</span><span style="font-size:11px; color:var(--color-accent-200);">{{ n.badge }}</span></div></sc-for>
+          <div style="margin-top:auto; padding:12px 10px; display:flex; flex-direction:column; gap:6px; font-size:12px;"><span style="color:var(--color-neutral-400);">On call now</span><span style="font-size:13px;">Anya Kovaleva · until Fri 10:00</span></div>
+        </aside>
+        <main style="padding:24px 28px; display:flex; flex-direction:column; gap:18px; min-width:0;">
+          <div style="display:flex; align-items:center;"><span style="font-size:24px; font-weight:500;">Overview</span><div style="margin-left:auto; display:flex; gap:8px;"><button class="btn btn-ghost"><i class="ph ph-magnifying-glass"></i>Search ⌘K</button><button class="btn btn-primary"><i class="ph ph-plus"></i>Service</button></div></div>
+          <div style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px;"><sc-for list="{{ kpis }}" as="k" hint-placeholder-count="4"><div class="card" style="gap:6px;"><span style="font-size:12px; color:var(--color-neutral-400);">{{ k.l }}</span><span style="font-size:26px; font-weight:500; color:{{ k.c }};">{{ k.v }}</span><span style="font-size:12px; color:var(--color-neutral-400);">{{ k.s }}</span></div></sc-for></div>
+          <div style="display:flex; align-items:center; gap:16px; padding:14px 16px; border-radius:var(--radius-md); border:1px solid var(--color-accent); box-shadow:0 0 24px color-mix(in srgb,var(--color-accent) 22%,transparent);"><span style="width:10px; height:10px; border-radius:50%; background:var(--color-accent); box-shadow:0 0 10px var(--color-accent);"></span><span style="display:flex; flex-direction:column; gap:2px; flex:1;"><span style="font-size:14px; font-weight:500;">gateway: /push-api/health returns 503</span><span style="font-size:12px; color:var(--color-neutral-300);">INC-147 · 14 min · likely cause: FCM quota · acknowledged by Anya K.</span></span><button class="btn btn-secondary">Open incident</button></div>
+          <div style="display:flex; flex-direction:column;">
+            <div style="display:grid; grid-template-columns:minmax(0,1fr) 300px 70px 80px; gap:16px; padding:0 8px 10px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--color-neutral-400);"><span>Service</span><span>45 days</span><span>p95</span><span>Uptime</span></div>
+            <sc-for list="{{ rows }}" as="s" hint-placeholder-count="7">
+              <div style="display:grid; grid-template-columns:minmax(0,1fr) 300px 70px 80px; gap:16px; align-items:center; padding:10px 8px; background:linear-gradient(to right,transparent,var(--color-divider) 48px,var(--color-divider) calc(100% - 48px),transparent) no-repeat bottom / 100% 1px;">
+                <span style="display:flex; align-items:center; gap:10px;"><span style="width:8px; height:8px; border-radius:50%; background:{{ s.dot }};"></span><span style="display:flex; flex-direction:column; gap:1px;"><span style="font-size:14px; color:{{ s.nc }};">{{ s.name }}</span><span style="font-size:11px; color:var(--color-neutral-400);">{{ s.where }}</span></span></span>
+                <div style="display:flex; gap:2px; height:20px;"><sc-for list="{{ s.bars }}" as="b" hint-placeholder-count="45"><span style="flex:1; border-radius:1px; background:{{ b }};"></span></sc-for></div>
+                <span style="font-size:13px; color:var(--color-neutral-300);">{{ s.p95 }}</span>
+                <span style="font-size:13px; color:{{ s.nc }};">{{ s.up }}</span>
+              </div>
+            </sc-for>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <!-- EN2 -->
+    <div id="EN2" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">EN2 · Incident</span>
+      <div data-screen-label="EN2 Incident" style="width:1180px; height:700px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; background:var(--color-bg); padding:24px 32px; box-sizing:border-box; display:flex; flex-direction:column; gap:16px;">
+        <div style="display:flex; align-items:center; gap:10px;"><span style="font-size:13px; color:var(--color-neutral-400);">Incidents / INC-147</span><div style="margin-left:auto; display:flex; gap:8px;"><button class="btn btn-ghost"><i class="ph ph-broadcast"></i>Update status page</button><button class="btn btn-secondary"><i class="ph ph-arrow-fat-line-up"></i>Escalate</button><button class="btn btn-primary"><i class="ph ph-check"></i>Resolve</button></div></div>
+        <div style="display:flex; gap:8px;"><span class="tag tag-outline">Critical</span><span class="tag tag-accent">Acknowledged</span><span class="tag tag-neutral">14 min</span></div>
+        <span style="font-size:28px; font-weight:500;">gateway: /push-api/health returns 503</span>
+        <div style="display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:28px;">
+          <div style="display:flex; flex-direction:column; gap:14px;"><span style="font-size:12px; color:var(--color-neutral-400);">Timeline</span>
+            <sc-for list="{{ tl }}" as="t" hint-placeholder-count="6"><div style="display:grid; grid-template-columns:64px minmax(0,1fr); gap:12px;"><span style="font-size:12px; color:var(--color-neutral-400);">{{ t.t }}</span><span style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:14px;">{{ t.w }}</span><span style="font-size:12px; color:var(--color-neutral-400);">{{ t.s }}</span></span></div></sc-for>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            <div class="card" style="gap:8px;"><span class="card-kicker" style="display:flex; gap:6px; align-items:center;"><i class="ph ph-sparkle"></i>Summary</span><span style="font-size:13px; line-height:1.55; color:var(--color-neutral-200);">Started 2 h after deploy 1.4.2 (FCM batching). Response body: “fcm: quota exceeded”. Similar to INC-121 in September.</span></div>
+            <div class="card" style="gap:8px;"><span class="card-kicker">Escalation policy · Backend</span><span style="font-size:13px;">1 · On-call: push + Telegram — now</span><span style="font-size:13px;">2 · Secondary — +5 min</span><span style="font-size:13px;">3 · Team lead + webhook — +15 min</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- EN3 -->
+    <div id="EN3" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">EN3 · Mobile: critical alert</span>
+      <div data-screen-label="EN3 Mobile alert" style="width:390px; height:844px; border-radius:48px; box-shadow:var(--shadow-lg),0 0 0 10px var(--color-neutral-900); overflow:hidden; display:flex; flex-direction:column; background:radial-gradient(120% 60% at 50% 0%, color-mix(in srgb,var(--color-accent) 28%,var(--color-bg)) 0%, var(--color-bg) 65%);">
+        <div style="height:50px; display:flex; align-items:center; justify-content:space-between; padding:0 30px; font-size:14px; font-weight:500;"><span>3:12</span><span style="display:flex; gap:6px;"><i class="ph-fill ph-cell-signal-full"></i><i class="ph-fill ph-battery-medium"></i></span></div>
+        <div style="flex:1; display:flex; flex-direction:column; padding:40px 28px 36px; gap:24px;">
+          <span style="font-size:13px; color:var(--color-accent-200); letter-spacing:.06em;">CRITICAL · INC-147</span>
+          <div style="display:flex; flex-direction:column; gap:10px;"><span style="font-size:34px; font-weight:500; line-height:1.1;">gateway is down</span><span style="font-size:15px; color:var(--color-neutral-300); line-height:1.5;">/push-api/health → 503 from 3 regions. Likely cause: FCM quota.</span></div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;"><div class="card" style="gap:4px;"><span style="font-size:11px; color:var(--color-neutral-400);">Ongoing</span><span style="font-size:20px;">2 min</span></div><div class="card" style="gap:4px;"><span style="font-size:11px; color:var(--color-neutral-400);">Affected</span><span style="font-size:20px;">3 services</span></div></div>
+          <span style="font-size:13px; color:var(--color-neutral-400);">Escalates to Igor S. in 5 min if not acknowledged.</span>
+          <div style="margin-top:auto; display:flex; flex-direction:column; gap:10px;">
+            <div style="height:64px; border-radius:32px; border:1px solid var(--color-accent); display:flex; align-items:center; padding:6px; gap:14px; box-shadow:0 0 28px color-mix(in srgb,var(--color-accent) 30%,transparent);"><div style="width:52px; height:52px; border-radius:50%; background:var(--color-accent-700); display:grid; place-items:center;"><i class="ph ph-check" style="font-size:22px; color:var(--color-accent-100);"></i></div><span style="font-size:16px; color:var(--color-accent-100);">Slide to acknowledge</span></div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;"><button class="btn btn-secondary" style="height:48px;"><i class="ph ph-arrow-fat-line-up"></i>Escalate</button><button class="btn btn-ghost" style="height:48px;"><i class="ph ph-bell-slash"></i>Snooze 10 min</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- EN4 -->
+    <div id="EN4" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">EN4 · Mobile: incidents</span>
+      <div data-screen-label="EN4 Mobile incidents" style="width:390px; height:844px; border-radius:48px; box-shadow:var(--shadow-lg),0 0 0 10px var(--color-neutral-900); overflow:hidden; display:flex; flex-direction:column; background:var(--color-bg);">
+        <div style="height:50px; display:flex; align-items:center; justify-content:space-between; padding:0 30px; font-size:14px; font-weight:500;"><span>9:41</span><span style="display:flex; gap:6px;"><i class="ph-fill ph-cell-signal-full"></i><i class="ph-fill ph-battery-high"></i></span></div>
+        <div style="flex:1; display:flex; flex-direction:column; gap:14px; padding:10px 20px 0;">
+          <span style="font-size:28px; font-weight:500;">Incidents</span>
+          <sc-for list="{{ minc }}" as="i" hint-placeholder-count="4"><div style="display:flex; flex-direction:column; gap:6px; padding:14px; border-radius:var(--radius-md); background:{{ i.bg }}; box-shadow:{{ i.ring }};"><div style="display:flex; align-items:center; gap:8px; font-size:11px; color:var(--color-neutral-400);"><span style="width:7px; height:7px; border-radius:50%; background:{{ i.dot }};"></span>{{ i.meta }}<span style="margin-left:auto;">{{ i.t }}</span></div><span style="font-size:15px;">{{ i.title }}</span><span style="font-size:12px; color:var(--color-neutral-400);">{{ i.sub }}</span></div></sc-for>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(4,1fr); padding:10px 12px 28px; background:var(--color-surface);"><sc-for list="{{ tabs }}" as="t" hint-placeholder-count="4"><div style="display:flex; flex-direction:column; align-items:center; gap:4px; font-size:11px; color:{{ t.c }}; min-height:44px; justify-content:center;"><i class="ph {{ t.icon }}" style="font-size:22px;"></i>{{ t.label }}</div></sc-for></div>
+      </div>
+    </div>
+
+    <!-- EN5 -->
+    <div id="EN5" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">EN5 · Public status page</span>
+      <div data-screen-label="EN5 Status page" style="width:760px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); background:var(--color-bg); padding:40px 48px; box-sizing:border-box; display:flex; flex-direction:column; gap:24px;">
+        <div style="display:flex; align-items:center; gap:10px;"><div style="width:30px; height:30px; border-radius:var(--radius-md); background:var(--color-neutral-800); display:grid; place-items:center;">P</div><span style="font-size:17px; font-weight:500;">PadelApp Status</span><button class="btn btn-secondary" style="margin-left:auto;"><i class="ph ph-bell"></i>Subscribe</button></div>
+        <div style="padding:18px 20px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:flex; flex-direction:column; gap:6px;"><span style="font-size:20px; font-weight:500;">Partial outage: push notifications</span><span style="font-size:14px; color:var(--color-neutral-300); line-height:1.5;">3:14 AM — We’ve identified the cause and are increasing the delivery quota. Bookings and payments are not affected. Next update in 30 minutes.</span></div>
+        <sc-for list="{{ comps }}" as="c" hint-placeholder-count="4"><div style="display:flex; flex-direction:column; gap:8px;"><div style="display:flex; font-size:14px;"><span>{{ c.name }}</span><span style="margin-left:auto; font-size:13px; color:{{ c.color }};">{{ c.state }}</span></div><div style="display:flex; gap:2px; height:24px;"><sc-for list="{{ c.bars }}" as="b" hint-placeholder-count="60"><span style="flex:1; border-radius:1px; background:{{ b }};"></span></sc-for></div></div></sc-for>
+        <span style="font-size:12px; color:var(--color-neutral-500);">Powered by Dozor</span>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;dark&quot;,&quot;light&quot;],&quot;default&quot;:&quot;dark&quot;,&quot;tsType&quot;:&quot;'dark'|'light'&quot;}}">
+class Component extends DCLogic {
+  applyTheme() { const p = this.props.theme; if (p) localStorage.setItem('dozor-theme', p); document.documentElement.setAttribute('data-theme', p || localStorage.getItem('dozor-theme') || 'dark'); }
+  componentDidMount() { this.applyTheme(); }
+  componentDidUpdate() { this.applyTheme(); }
+  renderVals() {
+    const UP = 'var(--color-neutral-600)', DOWN = 'var(--color-accent)', DEG = 'var(--color-accent-700)';
+    const bars = (n, d = [], g = []) => Array.from({ length: n }, (_, i) => d.includes(i) ? DOWN : g.includes(i) ? DEG : UP);
+    const ok = { dot: 'var(--color-neutral-500)', nc: 'var(--color-text)' };
+    return {
+      nav: [['ph-squares-four', 'Overview', 1, ''], ['ph-cube', 'Services', 0, ''], ['ph-siren', 'Incidents', 0, '1'], ['ph-calendar-dots', 'On-call', 0, ''], ['ph-broadcast', 'Status pages', 0, ''], ['ph-cpu', 'Agents', 0, ''], ['ph-gear-six', 'Settings', 0, '']].map(([icon, label, a, badge]) => ({ icon, label, badge, bg: a ? 'var(--color-neutral-800)' : 'transparent', c: a ? 'var(--color-text)' : 'var(--color-neutral-300)' })),
+      kpis: [{ l: 'Healthy', v: '15 / 16', s: '41 checks', c: 'var(--color-text)' }, { l: 'Open incidents', v: '1', s: 'MTTA 1m 52s', c: 'var(--color-accent-200)' }, { l: 'SSL expiring', v: '1', s: 'within 14 days', c: 'var(--color-text)' }, { l: '30-day uptime', v: '99.94%', s: 'SLO 99.9%', c: 'var(--color-text)' }],
+      rows: [
+        { name: 'gateway', where: '4 endpoints · Backend', p95: '—', up: '99.71%', bars: bars(45, [44], [30]), dot: DOWN, nc: 'var(--color-accent-200)' },
+        { name: 'auth', where: 'SSL expires in 9 days', p95: '74 ms', up: '99.98%', bars: bars(45, [], [44]), ...ok },
+        { name: 'external', where: '3 endpoints · Integrations', p95: '130 ms', up: '100%', bars: bars(45), ...ok },
+        { name: 'postgresql', where: 'via agent acme-dc-1', p95: '18 ms', up: '99.90%', bars: bars(45, [22]), ...ok },
+        { name: 'redis', where: 'via agent · hit rate 94.7%', p95: '2 ms', up: '100%', bars: bars(45), ...ok },
+        { name: 'rabbitmq', where: 'via agent · queues OK', p95: '6 ms', up: '100%', bars: bars(45), ...ok },
+        { name: 'billing-nightly', where: 'cron heartbeat · 2:00 AM', p95: '—', up: '100%', bars: bars(45, [], [17]), ...ok },
+      ],
+      tl: [
+        { t: '3:11:20', w: 'gateway: /push-api/health → 503', s: 'Frankfurt, Helsinki, Moscow · 2 of 3 checks' },
+        { t: '3:12:02', w: 'Incident INC-147 opened', s: 'Critical · policy “Backend”' },
+        { t: '3:12:03', w: 'Anya K. notified', s: 'critical push · Telegram' },
+        { t: '3:13:44', w: 'Anya K. acknowledged from iPhone', s: 'MTTA 1m 41s · escalation cancelled' },
+        { t: '3:14:30', w: 'Status page updated', s: '“Push notification delays”' },
+        { t: '3:21:10', w: 'Note: raising FCM quota', s: 'Anya K. · mobile app' },
+      ],
+      minc: [
+        { meta: 'CRITICAL · INC-147', t: '14 min', title: 'gateway: /push-api/health → 503', sub: 'Led by Anya K. · status page updated', dot: DOWN, bg: 'var(--color-surface)', ring: 'inset 0 0 0 1px var(--color-accent-700)' },
+        { meta: 'WARNING · INC-146', t: '9 h', title: 'SSL auth.padelapp.club — 9 days left', sub: 'Unassigned · tap to take it', dot: 'var(--color-accent-600)', bg: 'var(--color-surface)', ring: 'none' },
+        { meta: 'Resolved · INC-145', t: 'yesterday', title: 'mailer: timeout 5000 ms', sub: 'Auto-resolved after 2 min', dot: 'var(--color-neutral-600)', bg: 'transparent', ring: 'none' },
+      ],
+      tabs: [['ph-siren', 'Incidents', 1], ['ph-pulse', 'Services', 0], ['ph-calendar-dots', 'On-call', 0], ['ph-user', 'Profile', 0]].map(([icon, label, a]) => ({ icon, label, c: a ? 'var(--color-accent)' : 'var(--color-neutral-400)' })),
+      comps: [
+        { name: 'App & sign-in', state: 'Operational', color: 'var(--color-neutral-300)', bars: bars(60, [], [41]) },
+        { name: 'API', state: 'Degraded', color: 'var(--color-accent-300)', bars: bars(60, [], [59]) },
+        { name: 'Push notifications', state: 'Partial outage', color: 'var(--color-accent-200)', bars: bars(60, [59], [30]) },
+        { name: 'Email', state: 'Operational', color: 'var(--color-neutral-300)', bars: bars(60, [], [57]) },
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>

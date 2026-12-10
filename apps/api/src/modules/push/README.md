@@ -29,5 +29,6 @@ POST /incidents/{id}/ack | /escalate | /snooze   Authorization: Bearer dz_ack_..
 
 ## Interim
 
-- **Audit source.** T-152 has not landed, so the pipeline audits an action token with `source: 'api'` and the member as the actor
-  (`pipeline.ts` `actorOf`). T-152 changes it to `push` (and `telegram`).
+- **Audit source** (T-152, Q-62 answer 5). The principal carries `source: 'push'` (`TOKEN_SOURCE`): only the push sender makes
+  `dz_ack_` tokens and ack_tokens has no channel column. The pipeline (`actorOf`) audits the action with the member as the actor and
+  that source; a principal without a known source is a 500, never `api`. A Telegram token of its own needs a channel column first.

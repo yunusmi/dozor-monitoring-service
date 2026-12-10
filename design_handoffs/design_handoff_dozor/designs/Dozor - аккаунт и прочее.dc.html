@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/styles.css">
+<link rel="stylesheet" href="dozor-theme.css">
+<script src="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/_ds_bundle.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css">
+<style>
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);}
+a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
+</style>
+</helmet>
+
+<section style="background:var(--color-bg); padding:64px 72px 140px; display:flex; flex-direction:column; gap:56px;">
+  <div style="display:flex; flex-direction:column; gap:10px; max-width:820px;">
+    <div style="font-size:12px; color:var(--color-neutral-400); letter-spacing:.08em; text-transform:uppercase;">Dozor · аккаунт, служебные экраны и состояния</div>
+    <h1 style="margin:0; font-size:40px; font-weight:500; letter-spacing:-.015em;">Профиль, компания, журнал, поиск и все крайние случаи</h1>
+    <p style="margin:0; font-size:15px; line-height:1.6; color:var(--color-neutral-300); text-wrap:pretty;">Экраны, без которых продукт не готов к релизу: личные настройки, оплата, аудит, плановые работы, heartbeat для cron-задач, пустые состояния и ошибки. <a href="Dozor - карта экранов.dc.html">Все экраны</a></p>
+  </div>
+
+  <div style="display:flex; flex-wrap:wrap; gap:48px; align-items:flex-start;">
+
+    <!-- X1 -->
+    <div id="X1" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">X1 · Мой профиль: контакты, правила оповещения, привязка телефона</span>
+      <div data-screen-label="X1 Профиль" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:232px minmax(0,1fr); background:var(--color-bg);">
+        <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 14px;"><div style="width:28px; height:28px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:15px;"></i></div><span style="font-size:16px; font-weight:500;">Dozor</span></div>
+          <sc-for list="{{ navNone }}" as="n" hint-placeholder-count="8"><div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:17px;"></i>{{ n.label }}</div></sc-for>
+          <div style="margin-top:auto; display:flex; align-items:center; gap:10px; padding:10px; border-radius:var(--radius-md); background:var(--color-neutral-800);"><span style="width:28px; height:28px; border-radius:50%; background:var(--color-accent-800); color:var(--color-accent-100); display:grid; place-items:center; font-size:11px;">ВЫ</span><span style="font-size:13px;">Мой профиль</span></div>
+        </aside>
+        <main style="padding:24px 32px; display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:28px; align-content:start;">
+          <div style="grid-column:1 / -1; display:flex; align-items:center; gap:14px;"><span style="width:48px; height:48px; border-radius:50%; background:var(--color-accent-800); color:var(--color-accent-100); display:grid; place-items:center;">ВЫ</span><span style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:22px; font-weight:500;">Мой профиль</span><span style="font-size:13px; color:var(--color-neutral-400);">you@padelapp.club · Инженер · Backend</span></span></div>
+          <div style="display:flex; flex-direction:column; gap:20px;">
+            <div style="display:flex; flex-direction:column; gap:10px;">
+              <span class="card-kicker">Как со мной связаться</span>
+              <sc-for list="{{ contacts }}" as="c" hint-placeholder-count="4">
+                <div style="display:grid; grid-template-columns:28px minmax(0,1fr) auto; gap:12px; align-items:center; padding:10px 12px; border-radius:var(--radius-md); background:var(--color-surface);"><i class="ph {{ c.icon }}" style="font-size:19px; color:var(--color-neutral-300);"></i><span style="display:flex; flex-direction:column; gap:1px;"><span style="font-size:13px;">{{ c.name }}</span><span style="font-size:12px; color:var(--color-neutral-400);">{{ c.value }}</span></span><span style="font-size:12px; color:{{ c.c }};">{{ c.state }}</span></div>
+              </sc-for>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:10px;">
+              <span class="card-kicker">Мои правила оповещения</span>
+              <sc-for list="{{ personal }}" as="p" hint-placeholder-count="3">
+                <div style="display:grid; grid-template-columns:110px minmax(0,1fr); gap:12px; align-items:center; font-size:13px;"><span style="color:var(--color-neutral-300);">{{ p.when }}</span><div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;"><sc-for list="{{ p.steps }}" as="s" hint-placeholder-count="3"><span class="tag tag-neutral">{{ s }}</span></sc-for></div></div>
+              </sc-for>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
+              <div class="field"><label>Часовой пояс</label><input class="input" value="Europe/Moscow"></div>
+              <div class="field"><label>Язык</label><input class="input" value="Русский"></div>
+              <div class="field"><label>Вход</label><input class="input" value="GitHub + 2FA"></div>
+            </div>
+          </div>
+          <div class="card" style="gap:14px; align-items:flex-start;">
+            <span class="card-kicker">Подключить телефон</span>
+            <div style="width:180px; height:180px; border-radius:var(--radius-md); background:var(--color-neutral-100); display:grid; grid-template-columns:repeat(9,1fr); padding:12px; gap:3px; box-sizing:border-box;">
+              <sc-for list="{{ qr }}" as="q" hint-placeholder-count="81"><span style="background:{{ q }}; border-radius:1px;"></span></sc-for>
+            </div>
+            <span style="font-size:13px; line-height:1.5; color:var(--color-neutral-300);">Откройте Dozor на телефоне → «Сканировать QR». Адрес сервера и вход подставятся сами.</span>
+            <span style="font-size:12px; color:var(--color-neutral-400);">Подключено: iPhone 15 · Pixel 8</span>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <!-- X2 -->
+    <div id="X2" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">X2 · Компания</span>
+      <div data-screen-label="X2 Компания" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:232px minmax(0,1fr); background:var(--color-bg);">
+        <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:18px;"></i><span style="font-size:15px; font-weight:500;">Настройки</span></div>
+          <sc-for list="{{ navBilling }}" as="n" hint-placeholder-count="9"><div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:16px;"></i>{{ n.label }}</div></sc-for>
+        </aside>
+        <main style="padding:24px 32px; display:flex; flex-direction:column; gap:22px;">
+          <div style="display:flex; align-items:center;"><span style="font-size:22px; font-weight:500;">Компания</span></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr); gap:14px;">
+            <sc-for list="{{ usage }}" as="u" hint-placeholder-count="3">
+              <div class="card" style="gap:6px;"><span style="font-size:12px; color:var(--color-neutral-400);">{{ u.name }}</span><span style="font-size:26px; font-weight:500;">{{ u.val }}</span><span style="font-size:12px; color:var(--color-neutral-400);">{{ u.sub }}</span></div>
+            </sc-for>
+          </div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px;">
+            <div style="display:flex; flex-direction:column; gap:12px;">
+              <span class="card-kicker">Компания</span>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;"><div class="field"><label>Название</label><input class="input" value="PadelApp"></div><div class="field"><label>Адрес</label><input class="input" value="dozor.dev/padelapp"></div></div>
+              <div class="field"><label>Вход только через</label><input class="input" value="Google Workspace · padelapp.club"></div>
+              <div class="field"><label>Хранение данных</label><input class="input" value="EU (Франкфурт)"></div>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:12px;">
+              <span class="card-kicker">Опасная зона</span>
+              <div style="display:flex; align-items:center; gap:12px; padding:12px 14px; border-radius:var(--radius-md); border:1px solid var(--color-neutral-700);"><span style="display:flex; flex-direction:column; gap:2px; flex:1;"><span style="font-size:13px;">Экспорт всех данных</span><span style="font-size:12px; color:var(--color-neutral-400);">JSON: сервисы, проверки, инциденты — для резервной копии или аудита</span></span><button class="btn btn-ghost">Экспорт</button></div>
+              <div style="display:flex; align-items:center; gap:12px; padding:12px 14px; border-radius:var(--radius-md); border:1px solid var(--color-accent-700);"><span style="display:flex; flex-direction:column; gap:2px; flex:1;"><span style="font-size:13px;">Удалить компанию</span><span style="font-size:12px; color:var(--color-neutral-400);">Безвозвратно, через 7 дней после подтверждения</span></span><button class="btn btn-secondary">Удалить</button></div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <!-- X3 -->
+    <div id="X3" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">X3 · Журнал действий</span>
+      <div data-screen-label="X3 Журнал действий" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:232px minmax(0,1fr); background:var(--color-bg);">
+        <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:18px;"></i><span style="font-size:15px; font-weight:500;">Настройки</span></div>
+          <sc-for list="{{ navAudit }}" as="n" hint-placeholder-count="9"><div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:16px;"></i>{{ n.label }}</div></sc-for>
+        </aside>
+        <main style="padding:24px 32px; display:flex; flex-direction:column; gap:16px;">
+          <div style="display:flex; align-items:center; gap:10px;"><span style="font-size:22px; font-weight:500;">Журнал действий</span><span style="font-size:13px; color:var(--color-neutral-400);">кто, что и когда менял</span><button class="btn btn-ghost" style="margin-left:auto;"><i class="ph ph-download-simple"></i>CSV</button></div>
+          <div style="display:flex; gap:6px;"><span class="tag tag-neutral">Кто: все</span><span class="tag tag-neutral">Объект: все</span><span class="tag tag-neutral">Окружение: все</span><span class="tag tag-neutral">7 дней</span></div>
+          <sc-for list="{{ audit }}" as="a" hint-placeholder-count="10">
+            <div style="display:grid; grid-template-columns:110px 30px minmax(0,1fr) 120px; gap:12px; align-items:center; padding:9px 6px; background:linear-gradient(to right,transparent,var(--color-divider) 48px,var(--color-divider) calc(100% - 48px),transparent) no-repeat bottom / 100% 1px;">
+              <span style="font-size:12px; color:var(--color-neutral-400); font-variant-numeric:tabular-nums;">{{ a.when }}</span>
+              <span style="width:26px; height:26px; border-radius:50%; background:var(--color-neutral-800); display:grid; place-items:center; font-size:10px;">{{ a.ini }}</span>
+              <span style="display:flex; flex-direction:column; gap:2px; min-width:0;"><span style="font-size:13px;">{{ a.what }}</span><span style="font-size:11px; color:var(--color-neutral-400); font-family:ui-monospace,Menlo,monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{{ a.diff }}</span></span>
+              <span style="font-size:12px; color:var(--color-neutral-400);">{{ a.src }}</span>
+            </div>
+          </sc-for>
+        </main>
+      </div>
+    </div>
+
+    <!-- X4 -->
+    <div id="X4" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">X4 · Плановые работы</span>
+      <div data-screen-label="X4 Плановые работы" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; background:var(--color-bg); position:relative;">
+        <div style="padding:28px 36px; display:flex; flex-direction:column; gap:14px; opacity:.35;"><span style="font-size:22px; font-weight:500;">Статус-страница</span><div class="card" style="height:120px;"></div><div class="card" style="height:240px;"></div></div>
+        <div style="position:absolute; inset:0; background:color-mix(in srgb,var(--color-bg) 55%,transparent); display:grid; place-items:center;">
+          <div class="dialog" style="width:620px; gap:16px;">
+            <div class="dialog-title" style="font-size:18px;">Плановые работы</div>
+            <div class="field"><label>Заголовок для пользователей</label><input class="input" value="Обновление API-шлюза"></div>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;"><div class="field"><label>Дата</label><input class="input" value="4 дек 2026"></div><div class="field"><label>С</label><input class="input" value="02:00"></div><div class="field"><label>До</label><input class="input" value="02:30"></div></div>
+            <div class="field"><label>Затронутые сервисы</label><div style="display:flex; gap:6px; flex-wrap:wrap; padding:8px; border-radius:var(--radius-md); border:1px solid var(--color-divider);"><span class="tag tag-accent">gateway</span><span class="tag tag-accent">push-notifications</span><span class="tag tag-accent">user-notifications</span></div></div>
+            <div class="field"><label>Сообщение</label><textarea class="input" style="min-height:70px;">Возможны кратковременные ошибки push-уведомлений. Данные не пострадают.</textarea></div>
+            <div style="display:flex; flex-direction:column; gap:10px; font-size:13px;">
+              <sc-for list="{{ maint }}" as="m" hint-placeholder-count="3"><span style="display:flex; align-items:center; gap:10px;"><i class="ph {{ m.icon }}" style="font-size:18px; color:{{ m.c }};"></i>{{ m.label }}</span></sc-for>
+            </div>
+            <div class="dialog-actions" style="display:flex; justify-content:flex-end; gap:8px;"><button class="btn btn-ghost">Отмена</button><button class="btn btn-primary">Запланировать</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- X5 -->
+    <div id="X5" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">X5 · Heartbeat для cron-задач</span>
+      <div data-screen-label="X5 Heartbeat" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; background:var(--color-bg); display:grid; grid-template-columns:minmax(0,1fr) 480px;">
+        <div style="padding:28px 40px; display:flex; flex-direction:column; gap:18px;">
+          <div style="display:flex; align-items:center; gap:10px; font-size:13px; color:var(--color-neutral-400);"><i class="ph ph-arrow-left"></i>Сервисы<span>/</span><span style="color:var(--color-text);">billing-nightly</span></div>
+          <span style="font-size:24px; font-weight:500;">Heartbeat · billing-nightly</span>
+          <span style="font-size:14px; color:var(--color-neutral-400); line-height:1.5; max-width:560px;">Задача сама сообщает, что отработала. Если сигнала нет вовремя, открывается инцидент.</span>
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; max-width:640px;"><div class="field"><label>Расписание (cron)</label><input class="input" value="0 2 * * *" style="font-family:ui-monospace,Menlo,monospace;"></div><div class="field"><label>Часовой пояс</label><input class="input" value="Europe/Moscow"></div><div class="field"><label>Допуск</label><input class="input" value="15 мин"></div></div>
+          <span style="font-size:13px; color:var(--color-neutral-300);">«Каждый день в 02:00 · ждём сигнал до 02:15»</span>
+          <div style="display:flex; flex-direction:column; gap:8px; max-width:640px;">
+            <span style="font-size:12px; color:var(--color-neutral-300);">Добавьте в конец задачи</span>
+            <div style="font-family:ui-monospace,Menlo,monospace; font-size:13px; line-height:1.7; background:var(--color-surface); padding:14px 16px; border-radius:var(--radius-md); color:var(--color-neutral-200);">curl -fsS -m 10 https://dozor.dev/hb/k3f9a2c1</div>
+            <span style="font-size:12px; color:var(--color-neutral-400);">Для отчёта об ошибке: /hb/k3f9a2c1/fail · длительность: /start и /finish</span>
+          </div>
+        </div>
+        <div style="background:var(--color-surface); padding:28px 24px; display:flex; flex-direction:column; gap:14px;">
+          <span class="card-kicker">Последние запуски</span>
+          <sc-for list="{{ hbRuns }}" as="r" hint-placeholder-count="7">
+            <div style="display:grid; grid-template-columns:16px 90px minmax(0,1fr) 70px; gap:10px; align-items:center; font-size:13px;"><span style="width:8px; height:8px; border-radius:50%; background:{{ r.dot }};"></span><span style="color:var(--color-neutral-300);">{{ r.day }}</span><span style="color:{{ r.c }};">{{ r.what }}</span><span style="color:var(--color-neutral-400); text-align:right;">{{ r.dur }}</span></div>
+          </sc-for>
+        </div>
+      </div>
+    </div>
+
+    <!-- X6 -->
+    <div id="X6" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">X6 · Поиск и команды (⌘K)</span>
+      <div data-screen-label="X6 Поиск" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; background:var(--color-bg); position:relative;">
+        <div style="padding:28px 36px; display:flex; flex-direction:column; gap:14px; opacity:.3;"><span style="font-size:22px; font-weight:500;">Обзор</span><div style="display:grid; grid-template-columns:repeat(4,1fr); gap:12px;"><div class="card" style="height:90px;"></div><div class="card" style="height:90px;"></div><div class="card" style="height:90px;"></div><div class="card" style="height:90px;"></div></div><div class="card" style="height:400px;"></div></div>
+        <div style="position:absolute; inset:0; background:color-mix(in srgb,var(--color-bg) 55%,transparent); display:flex; justify-content:center; padding-top:110px;">
+          <div style="width:640px; align-self:flex-start; border-radius:var(--radius-lg); background:var(--color-surface); box-shadow:var(--shadow-lg); overflow:hidden;">
+            <div style="display:flex; align-items:center; gap:12px; padding:16px 18px; font-size:16px;"><i class="ph ph-magnifying-glass" style="color:var(--color-neutral-400); font-size:19px;"></i><span>gate</span><span style="width:1px; height:20px; background:var(--color-accent);"></span><span class="tag tag-neutral" style="margin-left:auto;">esc</span></div>
+            <sc-for list="{{ cmdGroups }}" as="g" hint-placeholder-count="3">
+              <div style="display:flex; flex-direction:column; padding:6px 8px 10px;">
+                <span style="font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--color-neutral-500); padding:6px 10px;">{{ g.title }}</span>
+                <sc-for list="{{ g.items }}" as="i" hint-placeholder-count="2">
+                  <div style="display:flex; align-items:center; gap:12px; padding:9px 10px; border-radius:var(--radius-md); font-size:14px; background:{{ i.bg }};"><i class="ph {{ i.icon }}" style="color:var(--color-neutral-400); font-size:17px;"></i><span>{{ i.label }}</span><span style="margin-left:auto; font-size:12px; color:var(--color-neutral-400);">{{ i.hint }}</span></div>
+                </sc-for>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- X7 -->
+    <div id="X7" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">X7 · Пустые состояния</span>
+      <div data-screen-label="X7 Пустые состояния" style="width:1280px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px;">
+        <sc-for list="{{ empties }}" as="e" hint-placeholder-count="6">
+          <div style="height:320px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); background:var(--color-bg); display:flex; flex-direction:column; justify-content:center; gap:12px; padding:32px 36px;">
+            <i class="ph {{ e.icon }}" style="font-size:30px; color:var(--color-accent);"></i>
+            <span style="font-size:18px; font-weight:500;">{{ e.title }}</span>
+            <span style="font-size:13px; line-height:1.5; color:var(--color-neutral-400);">{{ e.text }}</span>
+            <button class="btn btn-secondary" style="align-self:flex-start; margin-top:6px;">{{ e.cta }}</button>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+
+    <!-- X8 -->
+    <div id="X8" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">X8 · Ошибки и деградация самого Dozor</span>
+      <div data-screen-label="X8 Ошибки" style="width:1280px; display:grid; grid-template-columns:minmax(0,1fr) 390px; gap:28px; align-items:start;">
+        <div style="display:flex; flex-direction:column; gap:16px;">
+          <sc-for list="{{ banners }}" as="b" hint-placeholder-count="4">
+            <div style="display:flex; align-items:center; gap:14px; padding:14px 16px; border-radius:var(--radius-md); background:var(--color-surface); border:1px solid {{ b.bd }};">
+              <i class="ph {{ b.icon }}" style="font-size:22px; color:{{ b.ic }};"></i>
+              <span style="display:flex; flex-direction:column; gap:2px; flex:1;"><span style="font-size:14px;">{{ b.title }}</span><span style="font-size:12px; color:var(--color-neutral-400); line-height:1.45;">{{ b.text }}</span></span>
+              <button class="btn btn-ghost">{{ b.cta }}</button>
+            </div>
+          </sc-for>
+          <div style="height:260px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); background:var(--color-bg); display:flex; flex-direction:column; justify-content:center; gap:10px; padding:36px 44px;">
+            <span style="font-size:48px; font-weight:500; color:var(--color-neutral-600);">404</span>
+            <span style="font-size:18px; font-weight:500;">Такого инцидента нет или у вас нет доступа</span>
+            <span style="font-size:13px; color:var(--color-neutral-400);">Возможно, он в другом окружении или компании.</span>
+            <button class="btn btn-secondary" style="align-self:flex-start;">К инцидентам</button>
+          </div>
+        </div>
+        <div style="width:390px; height:780px; border-radius:48px; box-shadow:var(--shadow-lg),0 0 0 10px var(--color-neutral-900); overflow:hidden; display:flex; flex-direction:column; background:var(--color-bg);">
+          <div style="height:50px; display:flex; align-items:center; justify-content:space-between; padding:0 30px; font-size:14px; font-weight:500;"><span>09:41</span><span style="display:flex; gap:6px;"><i class="ph ph-cell-signal-slash"></i><i class="ph-fill ph-battery-high"></i></span></div>
+          <div style="margin:6px 16px 0; padding:10px 12px; border-radius:var(--radius-md); border:1px solid var(--color-accent-700); display:flex; gap:10px; align-items:center; font-size:13px;"><i class="ph ph-wifi-slash" style="color:var(--color-accent); font-size:18px;"></i><span style="flex:1;">Нет связи · данные на 09:32</span><span style="color:var(--color-accent-300);">Повторить</span></div>
+          <div style="padding:18px 20px; display:flex; flex-direction:column; gap:14px; opacity:.6;"><span style="font-size:28px; font-weight:500;">Инциденты</span><div class="card" style="height:90px;"></div><div class="card" style="height:90px;"></div></div>
+          <div style="padding:0 20px; display:flex; flex-direction:column; gap:8px;"><span style="font-size:13px; color:var(--color-neutral-300); line-height:1.5;">Подтверждение инцидента сохранится и уйдёт, когда появится сеть. Алерты при этом продолжат приходить в Telegram и на почту.</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;dark&quot;,&quot;light&quot;],&quot;default&quot;:&quot;dark&quot;,&quot;tsType&quot;:&quot;'dark'|'light'&quot;}}">
+class Component extends DCLogic {
+  applyTheme() { const p = this.props.theme; if (p) localStorage.setItem('dozor-theme', p); document.documentElement.setAttribute('data-theme', p || localStorage.getItem('dozor-theme') || 'dark'); }
+  componentDidMount() { this.applyTheme(); }
+  componentDidUpdate() { this.applyTheme(); }
+  renderVals() {
+    const app = [['ph-squares-four', 'Обзор'], ['ph-cube', 'Сервисы'], ['ph-siren', 'Инциденты'], ['ph-calendar-dots', 'Дежурства'], ['ph-broadcast', 'Статус-страницы'], ['ph-stack', 'Окружения'], ['ph-cpu', 'Агенты'], ['ph-gear-six', 'Настройки']];
+    const settings = [['ph-pulse', 'Все проверки'], ['ph-sliders-horizontal', 'Правила алертов'], ['ph-bell-ringing', 'Уведомления'], ['ph-users', 'Участники и роли'], ['ph-key', 'API-токены'], ['ph-lock-key', 'Секреты'], ['ph-plugs', 'Окружения и интеграции'], ['ph-buildings', 'Компания'], ['ph-scroll', 'Журнал действий']];
+    const mk = (items, a) => items.map(([icon, label], i) => ({ icon, label, bg: i === a ? 'var(--color-neutral-800)' : 'transparent', color: i === a ? 'var(--color-text)' : 'var(--color-neutral-300)' }));
+    const seed = [1,1,1,0,1,0,1,1,1, 1,0,1,0,0,1,1,0,1, 1,1,1,0,1,0,1,1,1, 0,0,0,1,0,1,0,0,0, 1,0,1,1,0,0,1,1,0, 0,1,0,0,1,1,0,1,1, 1,1,1,0,0,1,0,1,0, 1,0,1,0,1,0,1,0,1, 1,1,1,0,1,1,0,1,1];
+    return {
+      navNone: mk(app, -1), navBilling: mk(settings, 7), navAudit: mk(settings, 8),
+      qr: seed.map((v) => v ? 'var(--color-neutral-900)' : 'transparent'),
+      contacts: [
+        { icon: 'ph-device-mobile', name: 'Push', value: 'iPhone 15 · Pixel 8', state: 'critical разрешены', c: 'var(--color-accent-300)' },
+        { icon: 'ph-telegram-logo', name: 'Telegram', value: '@you_dev', state: 'подключён', c: 'var(--color-neutral-300)' },
+        { icon: 'ph-envelope-simple', name: 'Email', value: 'you@padelapp.club', state: 'подтверждён', c: 'var(--color-neutral-300)' },
+      ],
+      personal: [
+        { when: 'Critical', steps: ['Push сразу', 'Telegram через 1 мин', 'Email через 5 мин'] },
+        { when: 'Warning', steps: ['Telegram', 'только в смену'] },
+        { when: 'Вне смены', steps: ['ничего, кроме прямых упоминаний'] },
+      ],
+      usage: [
+        { name: 'Участники', val: '6', sub: '1 приглашение ждёт ответа' },
+        { name: 'Сервисы и проверки', val: '16 · 41', sub: 'в 3 окружениях' },
+        { name: 'Статус-страницы', val: '1', sub: 'status.padelapp.club' },
+      ],
+      audit: [
+        { when: 'сегодня 11:02', ini: 'ВЫ', what: 'Добавлен эндпоинт gateway · GET /push-api/health', diff: '+ expect: status=200, body.status="ok"', src: 'веб' },
+        { when: 'сегодня 10:40', ini: 'АК', what: 'Изменены пороги диска в production', diff: 'disk.warning 80% → 85%', src: 'веб' },
+        { when: 'сегодня 03:13', ini: 'АК', what: 'Подтверждён инцидент INC-147', diff: 'ack · MTTA 1:41', src: 'iOS' },
+        { when: 'вчера 19:20', ini: 'TF', what: 'Создано 3 проверки в staging', diff: 'services:write · токен Terraform', src: 'API' },
+        { when: 'вчера 16:05', ini: 'ИС', what: 'Обмен сменой с Марком Л.', diff: 'сб 10:00 → вс 10:00', src: 'Android' },
+        { when: '29 нояб', ini: 'ВЫ', what: 'Обновлён секрет pg-monitor-password', diff: 'значение скрыто · production', src: 'веб' },
+        { when: '28 нояб', ini: 'АК', what: 'Приглашён dima@padelapp.club', diff: 'роль: Инженер', src: 'веб' },
+        { when: '27 нояб', ini: 'CI', what: 'Деплой gateway v1.4.2', diff: 'deploys:write · GitLab CI', src: 'API' },
+        { when: '27 нояб', ini: 'ВЫ', what: 'Создано окружение staging', diff: 'копия production · 11 сервисов', src: 'веб' },
+      ],
+      maint: [
+        { icon: 'ph-check-square', c: 'var(--color-accent)', label: 'Не будить дежурных по этим сервисам во время работ' },
+        { icon: 'ph-check-square', c: 'var(--color-accent)', label: 'Показать на статус-странице и разослать подписчикам за 24 ч' },
+        { icon: 'ph-square', c: 'var(--color-neutral-500)', label: 'Повторять каждую неделю' },
+      ],
+      hbRuns: [
+        { day: 'сегодня', what: 'сигнал в 02:06', dur: '6 мин', dot: 'var(--color-neutral-500)', c: 'var(--color-text)' },
+        { day: '30 нояб', what: 'сигнал в 02:05', dur: '5 мин', dot: 'var(--color-neutral-500)', c: 'var(--color-text)' },
+        { day: '29 нояб', what: 'сигнал в 02:07', dur: '7 мин', dot: 'var(--color-neutral-500)', c: 'var(--color-text)' },
+        { day: '28 нояб', what: '/fail · exit 1', dur: '1 мин', dot: 'var(--color-accent)', c: 'var(--color-accent-200)' },
+        { day: '27 нояб', what: 'сигнал в 02:05', dur: '5 мин', dot: 'var(--color-neutral-500)', c: 'var(--color-text)' },
+        { day: '14 нояб', what: 'нет сигнала до 02:15', dur: '—', dot: 'var(--color-accent)', c: 'var(--color-accent-200)' },
+        { day: '13 нояб', what: 'сигнал в 02:04', dur: '4 мин', dot: 'var(--color-neutral-500)', c: 'var(--color-text)' },
+      ],
+      cmdGroups: [
+        { title: 'Сервисы', items: [{ icon: 'ph-globe', label: 'gateway', hint: 'production · 1 эндпоинт падает', bg: 'var(--color-neutral-800)' }, { icon: 'ph-globe', label: 'gateway', hint: 'staging', bg: 'transparent' }] },
+        { title: 'Инциденты', items: [{ icon: 'ph-siren', label: 'INC-147 gateway: /push-api/health → 503', hint: 'открыт', bg: 'transparent' }] },
+        { title: 'Действия', items: [{ icon: 'ph-plus', label: 'Добавить эндпоинт в gateway', hint: '', bg: 'transparent' }, { icon: 'ph-bell-slash', label: 'Тишина для gateway на 1 час', hint: '', bg: 'transparent' }, { icon: 'ph-arrows-left-right', label: 'Переключить окружение', hint: 'G E', bg: 'transparent' }] },
+      ],
+      empties: [
+        { icon: 'ph-cube', title: 'Сервисов пока нет', text: 'Добавьте первый сервис и его healthcheck-эндпоинт — проверка начнётся сразу.', cta: 'Добавить сервис' },
+        { icon: 'ph-sun', title: 'Открытых инцидентов нет', text: 'Всё работает. Последний инцидент закрыт 2 дня назад за 22 минуты.', cta: 'История инцидентов' },
+        { icon: 'ph-calendar-blank', title: 'Дежурства не настроены', text: 'Без расписания алерты получают все. Создайте ротацию, чтобы будить только одного.', cta: 'Создать расписание' },
+        { icon: 'ph-cpu', title: 'Агентов нет', text: 'Чтобы проверять внутренние Postgres, Redis и RabbitMQ, запустите агента в своей сети.', cta: 'Подключить агента' },
+        { icon: 'ph-bell-simple-slash', title: 'Некуда отправлять алерты', text: 'Подключите Telegram, email или приложение — иначе о сбое никто не узнает.', cta: 'Настроить уведомления' },
+        { icon: 'ph-magnifying-glass', title: 'Ничего не нашлось', text: 'Попробуйте другое название или сбросьте фильтры по окружению и статусу.', cta: 'Сбросить фильтры' },
+      ],
+      banners: [
+        { icon: 'ph-cpu', ic: 'var(--color-accent)', bd: 'var(--color-accent-700)', title: 'Агент dev-box не на связи 14 мин', text: '6 проверок за ним помечены «нет данных», алерты по ним не отправляются.', cta: 'Инструкция' },
+        { icon: 'ph-telegram-logo', ic: 'var(--color-accent)', bd: 'var(--color-accent-700)', title: 'Telegram не принимает сообщения', text: 'Бота удалили из чата. 3 алерта ждут в очереди и будут погашены через 60 мин.', cta: 'Проверить канал' },
+        { icon: 'ph-lock', ic: 'var(--color-accent-300)', bd: 'var(--color-neutral-700)', title: 'Секрет yc-root-ca истекает через 20 дней', text: 'От него зависят проверки postgresql и redis.', cta: 'Обновить' },
+        { icon: 'ph-arrow-circle-up', ic: 'var(--color-neutral-300)', bd: 'var(--color-neutral-700)', title: 'Dozor обновлён до 1.3', text: 'Исправление ретраев webhook и новые проверки Kafka.', cta: 'Что нового' },
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>

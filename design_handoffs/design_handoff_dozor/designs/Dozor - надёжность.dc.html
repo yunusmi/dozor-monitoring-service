@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/styles.css">
+<link rel="stylesheet" href="dozor-theme.css">
+<script src="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/_ds_bundle.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css">
+<style>
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);}
+a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
+</style>
+</helmet>
+
+<section style="background:var(--color-bg); padding:64px 72px 140px; display:flex; flex-direction:column; gap:56px;">
+  <div style="display:flex; flex-direction:column; gap:10px; max-width:820px;">
+    <div style="font-size:12px; color:var(--color-neutral-400); letter-spacing:.08em; text-transform:uppercase;">Dozor · надёжность</div>
+    <h1 style="margin:0; font-size:40px; font-weight:500; letter-spacing:-.015em;">SLO, постмортемы, ИИ-сводка и шаблоны</h1>
+    <p style="margin:0; font-size:15px; line-height:1.6; color:var(--color-neutral-300); text-wrap:pretty;">Фичи, которые превращают мониторинг в процесс: договориться о целевой надёжности, разобрать инцидент и не повторить его. <a href="Dozor - карта экранов.dc.html">Все экраны</a></p>
+  </div>
+
+  <div style="display:flex; flex-wrap:wrap; gap:48px; align-items:flex-start;">
+
+    <!-- N1 SLO -->
+    <div id="N1" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">N1 · SLO и бюджет ошибок</span>
+      <div data-screen-label="N1 SLO" style="width:1280px; height:800px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:420px minmax(0,1fr); background:var(--color-bg);">
+        <div style="background:var(--color-surface); padding:24px 20px; display:flex; flex-direction:column; gap:10px;">
+          <div style="display:flex; align-items:center;"><span style="font-size:22px; font-weight:500;">SLO</span><button class="btn btn-primary" style="margin-left:auto;"><i class="ph ph-plus"></i>SLO</button></div>
+          <sc-for list="{{ slos }}" as="s" hint-placeholder-count="5">
+            <div style="display:flex; flex-direction:column; gap:8px; padding:12px 14px; border-radius:var(--radius-md); background:{{ s.bg }}; border:1px solid {{ s.bd }};">
+              <div style="display:flex; align-items:center; gap:8px;"><span style="font-size:14px;">{{ s.name }}</span><span style="margin-left:auto; font-size:12px; color:var(--color-neutral-400);">цель {{ s.target }}</span></div>
+              <div style="height:6px; border-radius:3px; background:var(--color-neutral-800); position:relative;"><span style="position:absolute; left:0; top:0; bottom:0; width:{{ s.w }}; border-radius:3px; background:{{ s.c }};"></span></div>
+              <div style="display:flex; font-size:12px;"><span style="color:var(--color-neutral-300);">{{ s.actual }}</span><span style="margin-left:auto; color:{{ s.lc }};">{{ s.left }}</span></div>
+            </div>
+          </sc-for>
+        </div>
+        <div style="padding:24px 32px; display:flex; flex-direction:column; gap:18px; min-width:0;">
+          <div style="display:flex; align-items:flex-start; gap:12px;"><div style="display:flex; flex-direction:column; gap:4px;"><span style="font-size:24px; font-weight:500;">Push-уведомления доходят</span><span style="font-size:13px; color:var(--color-neutral-400);">99,5% успешных запросов POST /push-api/send за 30 дней · gateway, push-notifications</span></div><button class="btn btn-ghost" style="margin-left:auto;"><i class="ph ph-pencil-simple"></i>Изменить</button></div>
+          <div style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px;">
+            <sc-for list="{{ sloKpis }}" as="k" hint-placeholder-count="4"><div class="card" style="gap:4px;"><span style="font-size:12px; color:var(--color-neutral-400);">{{ k.l }}</span><span style="font-size:24px; font-weight:500; color:{{ k.c }};">{{ k.v }}</span><span style="font-size:11px; color:var(--color-neutral-400);">{{ k.s }}</span></div></sc-for>
+          </div>
+          <div class="card" style="gap:10px; flex:1;">
+            <div style="display:flex; align-items:center;"><span class="card-kicker">Остаток бюджета ошибок</span><span style="margin-left:auto; font-size:11px; color:var(--color-neutral-400);">30 дней</span></div>
+            <div style="flex:1; position:relative;">
+              <svg viewBox="0 0 600 200" preserveAspectRatio="none" style="position:absolute; inset:0; width:100%; height:100%;">
+                <path d="M0 10 L600 200" stroke="var(--color-neutral-700)" stroke-dasharray="4 4" fill="none"></path>
+                <path d="{{ burnPath }}" stroke="var(--color-accent)" stroke-width="2" fill="none"></path>
+              </svg>
+              <span style="position:absolute; right:8px; top:8px; font-size:11px; color:var(--color-neutral-400);">пунктир — равномерный расход</span>
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px;">
+            <div style="display:flex; gap:12px; align-items:flex-start; padding:14px 16px; border-radius:var(--radius-md); border:1px solid var(--color-accent-700);"><i class="ph ph-fire" style="font-size:20px; color:var(--color-accent);"></i><span style="display:flex; flex-direction:column; gap:3px;"><span style="font-size:13px;">Скорость сгорания ×6 за последний час</span><span style="font-size:12px; color:var(--color-neutral-400); line-height:1.45;">При таком темпе бюджет кончится через 2 дня. Алерт по burn rate отправлен дежурному.</span></span></div>
+            <div style="display:flex; flex-direction:column; gap:8px; padding:14px 16px; border-radius:var(--radius-md); background:var(--color-surface); font-size:13px;"><span class="card-kicker">Алерты по burn rate</span><span style="display:flex; justify-content:space-between;"><span>×14 за 1 ч</span><span style="color:var(--color-neutral-400);">Critical · будить</span></span><span style="display:flex; justify-content:space-between;"><span>×6 за 6 ч</span><span style="color:var(--color-neutral-400);">Critical</span></span><span style="display:flex; justify-content:space-between;"><span>×1 за 3 дня</span><span style="color:var(--color-neutral-400);">Warning · в дайджест</span></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- N2 ИИ-СВОДКА -->
+    <div id="N2" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">N2 · ИИ-сводка внутри инцидента</span>
+      <div data-screen-label="N2 ИИ-сводка" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:minmax(0,1fr) 440px; background:var(--color-bg);">
+        <div style="padding:24px 32px; display:flex; flex-direction:column; gap:16px; opacity:.55;">
+          <span style="font-size:13px; color:var(--color-neutral-400);">Инциденты / INC-147</span>
+          <span style="font-size:28px; font-weight:500;">gateway: /push-api/health → 503</span>
+          <div class="card" style="height:120px;"></div><div class="card" style="height:280px;"></div>
+        </div>
+        <div style="background:var(--color-surface); box-shadow:var(--shadow-lg); padding:24px; display:flex; flex-direction:column; gap:16px;">
+          <div style="display:flex; align-items:center; gap:10px;"><i class="ph ph-sparkle" style="font-size:20px; color:var(--color-accent);"></i><span style="font-size:16px; font-weight:500;">Сводка</span><span style="margin-left:auto; font-size:11px; color:var(--color-neutral-400);">обновлено 03:21</span></div>
+          <div style="display:flex; flex-direction:column; gap:6px;"><span class="card-kicker">Что происходит</span><span style="font-size:14px; line-height:1.55;">Эндпоинт /push-api/health отвечает 503 с 03:12 во всех трёх регионах. Основной API работает.</span></div>
+          <div style="display:flex; flex-direction:column; gap:6px;"><span class="card-kicker">Вероятная причина</span><span style="font-size:14px; line-height:1.55;">Сбой начался через 2 ч после деплоя 1.4.2 (батчинг FCM). В ответе: <span style="font-family:ui-monospace,Menlo,monospace; font-size:12px; color:var(--color-accent-200);">fcm: quota exceeded</span>. Похожий инцидент INC-121 в сентябре решили увеличением квоты.</span></div>
+          <div style="display:flex; flex-direction:column; gap:8px;"><span class="card-kicker">Что можно сделать</span>
+            <sc-for list="{{ aiActions }}" as="a" hint-placeholder-count="3"><span style="display:flex; gap:10px; font-size:13px; line-height:1.45;"><i class="ph {{ a.icon }}" style="color:var(--color-accent); margin-top:2px;"></i>{{ a.t }}</span></sc-for>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:6px;"><span class="card-kicker">Источники</span><div style="display:flex; gap:6px; flex-wrap:wrap;"><span class="tag tag-neutral">3 проверки</span><span class="tag tag-neutral">деплой 1.4.2</span><span class="tag tag-neutral">INC-121</span><span class="tag tag-neutral">метрики 5xx</span></div></div>
+          <div style="margin-top:auto; display:flex; gap:8px;"><button class="btn btn-ghost"><i class="ph ph-thumbs-up"></i></button><button class="btn btn-ghost"><i class="ph ph-thumbs-down"></i></button><button class="btn btn-secondary" style="margin-left:auto;"><i class="ph ph-broadcast"></i>Текст для статус-страницы</button></div>
+          <span style="font-size:11px; color:var(--color-neutral-500); line-height:1.45;">Модель видит только данные этого инцидента. ИИ можно отключить в настройках компании.</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- N3 ПОСТМОРТЕМ -->
+    <div id="N3" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">N3 · Постмортем (черновик собран автоматически)</span>
+      <div data-screen-label="N3 Постмортем" style="width:1280px; height:900px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:minmax(0,1fr) 340px; background:var(--color-bg);">
+        <div style="padding:32px 56px; display:flex; flex-direction:column; gap:20px; max-width:760px;">
+          <div style="display:flex; align-items:center; gap:8px;"><span class="tag tag-neutral">Черновик</span><span style="font-size:12px; color:var(--color-neutral-400);">INC-143 · postgresql: connection refused · 24 нояб</span></div>
+          <span style="font-size:30px; font-weight:500; letter-spacing:-.01em;">Недоступность базы 22 минуты</span>
+          <div style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px;"><sc-for list="{{ pmFacts }}" as="f" hint-placeholder-count="4"><div style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:11px; color:var(--color-neutral-400);">{{ f.l }}</span><span style="font-size:16px;">{{ f.v }}</span></div></sc-for></div>
+          <sc-for list="{{ pmSections }}" as="s" hint-placeholder-count="3">
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              <div style="display:flex; align-items:center; gap:8px;"><span style="font-size:16px; font-weight:500;">{{ s.title }}</span><span style="font-size:11px; color:var(--color-accent-300); display:{{ s.ai }}; gap:4px; align-items:center;"><i class="ph ph-sparkle"></i>черновик ИИ</span></div>
+              <span style="font-size:14px; line-height:1.6; color:var(--color-neutral-200);">{{ s.text }}</span>
+            </div>
+          </sc-for>
+          <div style="display:flex; flex-direction:column; gap:8px;"><span style="font-size:16px; font-weight:500;">Задачи</span>
+            <sc-for list="{{ pmTasks }}" as="t" hint-placeholder-count="3"><div style="display:grid; grid-template-columns:20px minmax(0,1fr) 110px 90px; gap:10px; align-items:center; font-size:13px;"><i class="ph {{ t.icon }}" style="color:{{ t.c }}; font-size:17px;"></i><span>{{ t.t }}</span><span style="color:var(--color-neutral-400);">{{ t.who }}</span><span style="color:var(--color-neutral-400);">{{ t.link }}</span></div></sc-for>
+          </div>
+        </div>
+        <div style="background:var(--color-surface); padding:24px; display:flex; flex-direction:column; gap:14px;">
+          <span class="card-kicker">Хронология из инцидента</span>
+          <sc-for list="{{ pmTimeline }}" as="t" hint-placeholder-count="6"><div style="display:grid; grid-template-columns:44px minmax(0,1fr); gap:8px; font-size:12px;"><span style="color:var(--color-neutral-400); font-variant-numeric:tabular-nums;">{{ t.t }}</span><span style="color:var(--color-neutral-200); line-height:1.45;">{{ t.w }}</span></div></sc-for>
+          <div style="margin-top:auto; display:flex; flex-direction:column; gap:8px;"><button class="btn btn-secondary"><i class="ph ph-users"></i>Отправить на ревью</button><button class="btn btn-ghost"><i class="ph ph-export"></i>Экспорт в Notion / Confluence</button></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- N5 ШАБЛОНЫ -->
+    <!-- N5 ШАБЛОНЫ -->
+    <div id="N5" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">N5 · Шаблоны сообщений</span>
+      <div data-screen-label="N5 Шаблоны" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:240px minmax(0,1fr) 420px; background:var(--color-bg);">
+        <div style="background:var(--color-surface); padding:20px 12px; display:flex; flex-direction:column; gap:2px;">
+          <span class="card-kicker" style="padding:0 10px 10px;">Шаблоны</span>
+          <sc-for list="{{ tplList }}" as="t" hint-placeholder-count="7"><div style="padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ t.bg }}; color:{{ t.c }};">{{ t.name }}</div></sc-for>
+        </div>
+        <div style="padding:24px 28px; display:flex; flex-direction:column; gap:14px; min-width:0;">
+          <div style="display:flex; align-items:center;"><span style="font-size:20px; font-weight:500;">Critical · открытие</span><div class="seg" style="margin-left:auto;"><label class="seg-opt"><input type="radio" name="ch" checked>Telegram</label><label class="seg-opt"><input type="radio" name="ch">Email</label><label class="seg-opt"><input type="radio" name="ch">Push</label></div></div>
+          <div style="flex:1; font-family:ui-monospace,Menlo,monospace; font-size:13px; line-height:1.8; background:var(--color-surface); border-radius:var(--radius-md); padding:16px 18px; color:var(--color-neutral-200); white-space:pre;">{{ tplBody }}</div>
+          <div style="display:flex; flex-direction:column; gap:8px;"><span style="font-size:12px; color:var(--color-neutral-400);">Переменные</span><div style="display:flex; gap:6px; flex-wrap:wrap;"><sc-for list="{{ vars }}" as="v" hint-placeholder-count="10"><span class="tag tag-outline" style="font-family:ui-monospace,Menlo,monospace; font-size:11px;">{{ v }}</span></sc-for></div></div>
+          <div style="display:flex; gap:8px;"><button class="btn btn-ghost">Сбросить к стандартному</button><button class="btn btn-primary" style="margin-left:auto;">Сохранить</button></div>
+        </div>
+        <div style="background:var(--color-surface); padding:24px; display:flex; flex-direction:column; gap:12px;">
+          <span class="card-kicker">Предпросмотр в Telegram</span>
+          <div style="padding:14px 16px; border-radius:14px 14px 14px 4px; background:var(--color-neutral-800); font-size:13px; line-height:1.6; display:flex; flex-direction:column; gap:6px;">
+            <span style="font-weight:500;">🔴 CRITICAL — production</span>
+            <span><b style="font-weight:500;">gateway</b>: /push-api/health → 503</span>
+            <span style="color:var(--color-neutral-300);">Вероятная причина: квота FCM · с 03:12 · 3 региона</span>
+            <span style="color:var(--color-neutral-300);">Дежурит: @anya_k</span>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; padding-top:6px;"><span style="padding:8px; border-radius:8px; background:var(--color-neutral-700); text-align:center; font-size:12px;">Беру</span><span style="padding:8px; border-radius:8px; background:var(--color-neutral-700); text-align:center; font-size:12px;">Открыть</span></div>
+          </div>
+          <span style="font-size:12px; color:var(--color-neutral-400); line-height:1.5;">Кнопка «Беру» в Telegram подтверждает инцидент так же, как свайп в приложении.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;dark&quot;,&quot;light&quot;],&quot;default&quot;:&quot;dark&quot;,&quot;tsType&quot;:&quot;'dark'|'light'&quot;}}">
+class Component extends DCLogic {
+  applyTheme() { const p = this.props.theme; if (p) localStorage.setItem('dozor-theme', p); document.documentElement.setAttribute('data-theme', p || localStorage.getItem('dozor-theme') || 'dark'); }
+  componentDidMount() { this.applyTheme(); }
+  componentDidUpdate() { this.applyTheme(); }
+  renderVals() {
+    const tog = (on) => on ? { track: 'var(--color-accent-700)', knob: 'var(--color-accent-100)', x: '14px' } : { track: 'var(--color-neutral-700)', knob: 'var(--color-neutral-400)', x: '2px' };
+    const pts = [10, 14, 18, 22, 25, 30, 34, 37, 42, 46, 50, 54, 70, 76, 80, 84, 88, 92, 96, 100, 104, 108, 112, 118, 124, 128, 132, 150, 162, 170];
+    const burnPath = pts.map((y, i) => `${i ? 'L' : 'M'}${(i / 29 * 600).toFixed(0)} ${y}`).join(' ');
+    const sel = (a) => ({ bg: a ? 'var(--color-bg)' : 'transparent', bd: a ? 'var(--color-accent-700)' : 'transparent' });
+    return {
+      slos: [
+        { name: 'Push-уведомления доходят', target: '99,5%', actual: '99,62% сейчас', left: 'бюджет 24%', w: '24%', c: 'var(--color-accent)', lc: 'var(--color-accent-200)', ...sel(true) },
+        { name: 'Вход в приложение', target: '99,9%', actual: '99,97%', left: 'бюджет 71%', w: '71%', c: 'var(--color-neutral-500)', lc: 'var(--color-neutral-300)', ...sel(false) },
+        { name: 'API p95 < 500 мс', target: '99%', actual: '99,4%', left: 'бюджет 60%', w: '60%', c: 'var(--color-neutral-500)', lc: 'var(--color-neutral-300)', ...sel(false) },
+        { name: 'Бронирование корта', target: '99,9%', actual: '99,95%', left: 'бюджет 52%', w: '52%', c: 'var(--color-neutral-500)', lc: 'var(--color-neutral-300)', ...sel(false) },
+        { name: 'Ночной биллинг вовремя', target: '29 из 30', actual: '28 из 30', left: 'исчерпан', w: '0%', c: 'var(--color-accent)', lc: 'var(--color-accent-200)', ...sel(false) },
+      ],
+      sloKpis: [{ l: 'Сейчас', v: '99,62%', s: 'цель 99,5%', c: 'var(--color-text)' }, { l: 'Бюджет', v: '24%', s: '52 из 216 мин осталось', c: 'var(--color-accent-200)' }, { l: 'Скорость сгорания', v: '×6', s: 'за последний час', c: 'var(--color-accent-200)' }, { l: 'Сброс', v: '9 дней', s: 'скользящее окно', c: 'var(--color-text)' }],
+      burnPath,
+      aiActions: [{ icon: 'ph-arrow-counter-clockwise', t: 'Откатить gateway до 1.4.1 — 2 мин через GitLab' }, { icon: 'ph-gauge', t: 'Поднять квоту FCM в Firebase Console' }, { icon: 'ph-broadcast', t: 'Сообщить на статус-странице: «Задержки push-уведомлений»' }],
+      pmFacts: [{ l: 'Длительность', v: '22 мин' }, { l: 'Затронуто', v: '5 сервисов' }, { l: 'MTTA', v: '1:12' }, { l: 'SLO', v: '−18% бюджета' }],
+      pmSections: [
+        { title: 'Что случилось', ai: 'inline-flex', text: 'В 14:02 Postgres перестал принимать подключения: закончились слоты max_connections после роста пула в external. Dozor сгруппировал 6 алертов в один инцидент и разбудил дежурную через 40 секунд.' },
+        { title: 'Почему', ai: 'inline-flex', text: 'В релизе external 2.8 размер пула вырос с 10 до 50 на под, при 6 подах это 300 подключений при лимите 200. Нагрузочный тест не запускался.' },
+        { title: 'Что сработало хорошо', ai: 'none', text: 'Группировка по зависимостям — один алерт вместо шести. Статус-страница обновилась автоматически через 2 минуты.' },
+      ],
+      pmTasks: [
+        { icon: 'ph-check-square', c: 'var(--color-accent)', t: 'Вернуть пул external к 10, вынести в конфиг', who: 'Марк Л.', link: 'PAD-412' },
+        { icon: 'ph-square', c: 'var(--color-neutral-500)', t: 'Добавить проверку: занято подключений Postgres > 80%', who: 'Вы', link: 'в Dozor' },
+        { icon: 'ph-square', c: 'var(--color-neutral-500)', t: 'PgBouncer перед основной базой', who: 'Игорь С.', link: 'PAD-413' },
+      ],
+      pmTimeline: [{ t: '13:58', w: 'Деплой external 2.8' }, { t: '14:02', w: 'postgresql: connection refused' }, { t: '14:02', w: 'Сгруппировано 6 алертов' }, { t: '14:03', w: 'Аня К. подтвердила' }, { t: '14:04', w: 'Статус-страница: «Сбой входа»' }, { t: '14:19', w: 'Откат external до 2.7' }, { t: '14:24', w: 'Все проверки в норме, инцидент закрыт' }],
+      callRules: [
+        { label: 'Critical, если push не подтверждён за 2 мин', hint: 'основное правило', ...tog(true) },
+        { label: 'Ночью 00:00–08:00 звонить сразу', hint: 'для дежурного', ...tog(true) },
+        { label: 'SMS как резерв при недоставке push', hint: '60 с', ...tog(true) },
+        { label: 'Warning — никогда не звонить', hint: '', ...tog(true) },
+      ],
+      phones: [
+        { name: 'Аня Ковалёва', num: '+7 916 ••• •• 42', st: 'подтверждён', c: 'var(--color-neutral-300)' },
+        { name: 'Вы', num: '+7 903 ••• •• 18', st: 'подтверждён', c: 'var(--color-neutral-300)' },
+        { name: 'Марк Лебедев', num: '+49 151 ••• •• 07', st: 'ждёт кода', c: 'var(--color-accent-300)' },
+      ],
+      keypad: [{ n: '1', bd: 'var(--color-accent)', c: 'var(--color-accent-200)' }, { n: '2', bd: 'var(--color-neutral-700)', c: 'var(--color-neutral-300)' }, { n: '3', bd: 'var(--color-neutral-700)', c: 'var(--color-neutral-300)' }],
+      tplList: ['Critical · открытие', 'Warning · открытие', 'Повтор', 'Эскалация', 'Восстановление', 'Ежедневный дайджест', 'Статус-страница · подписчикам'].map((name, i) => ({ name, bg: i === 0 ? 'var(--color-neutral-800)' : 'transparent', c: i === 0 ? 'var(--color-text)' : 'var(--color-neutral-300)' })),
+      tplBody: '🔴 <b>CRITICAL</b> — {{env.name}}\n\n<b>{{service.name}}</b>: {{check.title}}\n{{#cause}}Вероятная причина: {{cause}}{{/cause}}\nС {{incident.started_at | time}} · {{incident.regions}}\n\nДежурит: {{oncall.telegram}}\n\n[Беру] [Открыть]',
+      vars: ['env.name', 'service.name', 'check.title', 'check.error', 'incident.id', 'incident.started_at', 'incident.regions', 'cause', 'oncall.telegram', 'deploy.version'],
+    };
+  }
+}
+</script>
+</body>
+</html>

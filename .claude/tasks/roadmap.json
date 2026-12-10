@@ -7715,14 +7715,15 @@
       "owns": [
         "apps/api/src/app/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a body-less route reads at most a few bytes",
         "heartbeat ping with curl -d succeeds or answers a documented error",
         "tests"
       ],
       "evidence": [
-        "api lint/typecheck ok; unit 1115 ok; api+heartbeat integration 41 ok; check-diff ok"
+        "api lint/typecheck ok; unit 1115 ok; api+heartbeat integration 41 ok; check-diff ok",
+        "reviewer APPROVED r1; orchestrator rerun after merging main: api typecheck ok, unit 1118 ok, api+heartbeat+public integration 47 ok"
       ],
       "review": null,
       "blockers": [],
@@ -9748,13 +9749,15 @@
       "owns": [
         "apps/api/src/modules/public/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "day boundaries follow the page time zone",
         "subscriber cap with a refusal",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "api lint/typecheck ok; unit 1109 ok; public integration 15 ok; status+incidents status-page 29 ok; check-diff ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

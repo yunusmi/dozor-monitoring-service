@@ -50,6 +50,13 @@ sessions (pre-hijack). Reset links carry the token in the fragment (`/reset-pass
 Rotated on every use. A used token presented again, and the loser of two parallel refreshes with one token, end the whole session
 (the app signs in again at worst; a copied token racing the app looks the same).
 
+## Mail
+
+Sign-in mail (`mail.ts`) leaves after the answer through the one SMTP mailer of the process: SMTP_MAILER of `modules/mail` (T-251),
+which the core imports (`mail` of the core options; the shipped module passes `processMail`, the same class the public module imports).
+One transport, one limit of concurrent sends, closed once at shutdown. Without SMTP_URL the kind of each mail is logged
+(`auth.mail_not_configured`). Invite letters are the worker's (outbox kind `invite_email`, `orgs/README.md`).
+
 ## Left (see the T-030 report)
 
 Equal work for known and unknown addresses in resend and forgot (a known address writes a code or a link; an unknown one does not),

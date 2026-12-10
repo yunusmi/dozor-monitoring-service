@@ -43,7 +43,7 @@ beforeAll(async () => {
     database: db,
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
-    modules: [auth.auth, { name: 'orgs', module: defineOrgsModule(auth.core, { delivery: { deliver: () => undefined }, previewEmail: 'full' }) }],
+    modules: [auth.auth, { name: 'orgs', module: defineOrgsModule(auth.core, { delivery: { deliver: () => Promise.resolve() }, previewEmail: 'full' }) }],
     trustedProxies: ['127.0.0.1'],
     limits: { address: { limit: 100_000, windowMs: 60_000 }, caller: { limit: 100_000, windowMs: 60_000 } },
   });

@@ -3,6 +3,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Inject, Injectable, type MiddlewareConsumer, Module, type NestMiddleware, type NestModule, RequestMethod, type Type } from '@nestjs/common';
 import { type ApiModuleDefinition, LOGGER, type Logger, mapError, sendError } from '../../app/index.ts';
+import { processMail } from '../mail/module.ts';
 import { AuthController } from './auth.controller.ts';
 import { BearerAuthenticator, SessionAuthenticator } from './authenticators.ts';
 import { type AuthModuleOptions, defineAuthCore } from './core.ts';
@@ -56,7 +57,8 @@ export function defineAuthModules(options: AuthModuleOptions): { readonly core: 
   return { core, auth: { name: 'auth', module: defineAuthModule(core), authenticators: [SessionAuthenticator, BearerAuthenticator] } };
 }
 
-const defaults = defineAuthModules({ settings: authSettingsFromEnv(process.env) });
+// The mailer of the process (modules/mail): the same module class as the public module imports, so one SMTP transport (T-251).
+const defaults = defineAuthModules({ settings: authSettingsFromEnv(process.env), mail: processMail });
 
 /** The services of the process, also used by the `me` module. */
 export const authCore = defaults.core;

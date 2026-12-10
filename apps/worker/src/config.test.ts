@@ -124,7 +124,8 @@ const smtp = {
   SMTP_FROM: 'alerts@dozor.example',
 };
 
-const emailOnly = { ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'on', NOTIFIER_WEBHOOK: 'off', ...smtp };
+// ENCRYPTION_KEY: the invite mail of an email instance opens the token of a row with it (T-251)
+const emailOnly = { ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'on', NOTIFIER_WEBHOOK: 'off', ENCRYPTION_KEY: KEY, ...smtp };
 const webhookOnly = { ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'on', ENCRYPTION_KEY: KEY };
 
 describe('WORKER_NOTIFIER', () => {
@@ -162,7 +163,7 @@ describe('WORKER_NOTIFIER', () => {
 
   it('on with both senders off: the relay and the fan-out run, no sender, no SMTP and no key needed', () => {
     const config = loadConfig({ ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' });
-    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null }, statusLinks: null });
+    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null }, statusLinks: null, invites: null });
   });
 });
 
@@ -310,9 +311,10 @@ describe('webhooks (NOTIFIER_WEBHOOK=on)', () => {
     expect(inspect(config, { depth: 10 })).not.toContain(KEY.slice('k1:active:'.length));
   });
 
-  it('webhook off: no key needed and the webhook variables are not read', () => {
+  it('webhook off: no key needed for it and the webhook variables are not read', () => {
     const config = loadConfig({ ...emailOnly, NOTIFIER_WEBHOOK_PORTS: 'nonsense' });
     expect(config.notifier?.webhook).toBeNull();
+    expect(loadConfig({ ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' }).notifier?.webhook).toBeNull();
   });
 
   it('both senders on', () => {
@@ -335,7 +337,7 @@ describe('the root .env.example', () => {
     expect(values).toMatchObject({ WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' });
     // the key of the file is a placeholder: a real one stands in for it
     const config = loadConfig({ ...base, ...values, ENCRYPTION_KEY: KEY });
-    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null }, statusLinks: null });
+    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null }, statusLinks: null, invites: null });
   });
 });
 
@@ -388,6 +390,54 @@ describe('status page mail (T-271)', () => {
     expect(plain).toMatch(/^STATUS_PUBLIC_URL: /);
     expect(plain).not.toContain('secret-host');
     expect(loadConfig({ ...emailOnly, STATUS_LINK_KEYS: keyA, STATUS_PUBLIC_URL: 'http://127.0.0.1:4321' }).notifier?.statusLinks?.publicUrl).toBe('http://127.0.0.1:4321');
+  });
+});
+
+describe('invite mail (T-251)', () => {
+  it('email on needs ENCRYPTION_KEY: the token of an invite travels encrypted in its outbox row', () => {
+    expect(failure({ ...emailOnly, ENCRYPTION_KEY: undefined })).toBe('ENCRYPTION_KEY: missing (required with NOTIFIER_EMAIL=on)');
+    expect(failure({ ...emailOnly, ENCRYPTION_KEY: ' ' })).toBe('ENCRYPTION_KEY: missing (required with NOTIFIER_EMAIL=on)');
+    expect(failure({ ...emailOnly, NOTIFIER_WEBHOOK: 'on', WORKER_LOCATIONS: 'fra', ENCRYPTION_KEY: undefined })).toBe(
+      'ENCRYPTION_KEY: missing (required with WORKER_LOCATIONS or NOTIFIER_WEBHOOK=on or NOTIFIER_EMAIL=on)',
+    );
+    // email off: nothing of the invite mail is needed or read
+    expect(loadConfig({ ...emailOnly, NOTIFIER_EMAIL: 'off', ENCRYPTION_KEY: undefined }).notifier?.invites).toBeNull();
+  });
+
+  it('email on: the keyring and PUBLIC_URL; the configuration shows key ids, never key material', () => {
+    const config = loadConfig({ ...emailOnly, PUBLIC_URL: 'https://app.dozor.example' });
+    expect(config.notifier?.invites?.keyring.activeKeyId).toBe('k1');
+    expect(config.notifier?.invites?.publicUrl).toBe('https://app.dozor.example');
+    expect(JSON.stringify(config)).not.toContain(KEY.slice('k1:active:'.length));
+    expect(inspect(config, { depth: 10 })).not.toContain(KEY.slice('k1:active:'.length));
+    // optional: without it the letter carries the invite code
+    expect(loadConfig(emailOnly).notifier?.invites?.publicUrl).toBeNull();
+    expect(loadConfig({ ...emailOnly, PUBLIC_URL: ' ' }).notifier?.invites?.publicUrl).toBeNull();
+  });
+
+  it('PUBLIC_URL has the rules of the API: an origin only, https, http on a loopback host', () => {
+    for (const value of ['http://127.0.0.1:5173', 'http://localhost:5173', 'http://[::1]:5173', 'https://app.dozor.example:8443', 'https://app.dozor.example/']) {
+      expect(loadConfig({ ...emailOnly, PUBLIC_URL: value }).notifier?.invites?.publicUrl, value).toBe(new URL(value).origin);
+    }
+    for (const [value, message] of [
+      ['app.dozor.example', 'PUBLIC_URL: not a URL'],
+      ['https://app.dozor.example/web', 'PUBLIC_URL: an origin only (scheme, host, port)'],
+      ['https://app.dozor.example/?x=1', 'PUBLIC_URL: an origin only (scheme, host, port)'],
+      ['https://app.dozor.example/#x', 'PUBLIC_URL: an origin only (scheme, host, port)'],
+      ['https://user:secret-pass@app.dozor.example', 'PUBLIC_URL: an origin only (scheme, host, port)'],
+      ['http://app.secret-host.example', 'PUBLIC_URL: https, or http on a loopback host'],
+      ['ftp://app.dozor.example', 'PUBLIC_URL: https, or http on a loopback host'],
+    ] as const) {
+      const error = failure({ ...emailOnly, PUBLIC_URL: value });
+      expect(error, value).toBe(message);
+      expect(error).not.toContain('secret');
+    }
+  });
+
+  it('PUBLIC_URL is checked whenever it is set: a typo never waits for the first invite', () => {
+    expect(failure({ ...base, PUBLIC_URL: 'http://app.dozor.example' })).toBe('PUBLIC_URL: https, or http on a loopback host');
+    expect(failure({ ...webhookOnly, PUBLIC_URL: 'https://app.dozor.example/web' })).toBe('PUBLIC_URL: an origin only (scheme, host, port)');
+    expect(loadConfig({ ...webhookOnly, PUBLIC_URL: 'https://app.dozor.example' }).notifier?.invites).toBeNull();
   });
 });
 

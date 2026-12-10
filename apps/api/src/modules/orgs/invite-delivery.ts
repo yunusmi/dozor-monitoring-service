@@ -1,129 +1,61 @@
-// How the link of an invite reaches the invited address. The token exists only here and in the link: the database keeps its hash.
-// The letter leaves after the COMMIT of the request that made the invite (create or resend), through the mailer port of @dozor/mailer
-// with the SMTP settings of the sign-in module (kind `invite`); a rolled back invite sends nothing. There is no outbox kind for mail
-// (core has none, the ops outbox knows notify, webhook and status_email), so a letter that fails is not retried: the failure is
-// logged with its code only (never the address, the token or the link) and the admin sends the invite again (resend, a new link).
-// Without SMTP_URL nothing is sent and the kind is logged, like the mail of sign-in (UnconfiguredAuthMailer).
-import { randomUUID } from 'node:crypto';
-import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
+// How the link of an invite reaches the invited address (T-251). The request that makes the invite (create or resend) writes ONE outbox
+// row of kind `invite_email` in its own transaction, so the letter commits or rolls back with the invite; the worker sends it
+// (apps/worker/src/notifier/invite) with the retries of the outbox: a mail server that is down for a few minutes delays the letter, it does
+// not lose it (5 attempts at about 0, 30, 90, 210 and 450 s, owner 2026-12-10; a longer outage fails the row and the admin resends,
+// README.md). The API itself sends no invite mail and has no SMTP connection for it.
+// The row is `{v: 1, inviteId, locale, token}` and nothing else (the CHECK outbox_invite_check of migration 0004-03): the token is
+// encrypted with the keyring of the process (ENCRYPTION_KEY, envelope purpose invite-token, bound to the company and the invite), so the
+// database still never holds a usable token. The address, the company name and the expiry are read by the worker when it sends; it also
+// checks the token against the hash of the invite, so a revoked, replaced, resent or accepted invite gets no (further) letter.
+// Nothing here logs: no address, token or link ever reaches a log.
+import { Inject, Injectable } from '@nestjs/common';
+import { encrypt } from '@dozor/crypto/envelope';
+import type { Keyring } from '@dozor/crypto/keyring';
 import type { Secret } from '@dozor/crypto/redact';
-import { createMailer, type Mailer, MailerError, secret } from '@dozor/mailer/mailer';
-import { LOGGER, type Logger } from '../../app/index.ts';
-import type { AuthSettings } from '../auth/settings.ts';
-import { AUTH_SETTINGS } from '../auth/tokens.ts';
-import type { CommitHook } from './access-changes.ts';
+import type { TenantScope } from '@dozor/database/client';
+import { type ApiModels, KEYRING } from '../../app/index.ts';
 
 export const INVITE_DELIVERY = Symbol('dozor.orgs.invite-delivery');
+
+/** The outbox kind of the letter of an invite (OUTBOX_KINDS of @dozor/database). */
+export const INVITE_EMAIL_KIND = 'invite_email';
 
 export type InviteLocale = 'ru' | 'en';
 
 export interface InviteLetter {
   readonly inviteId: string;
-  readonly email: string;
-  readonly expiresAt: Date;
-  /** The user id of the sender. */
-  readonly invitedBy: string;
-  /** The name of the company as its admins wrote it. */
-  readonly orgName: string;
   /** The language of the sender (the invited person has no account yet). */
   readonly locale: InviteLocale;
-  /** Shown once in the link, never logged, never stored. */
+  /** Shown once in the link, never logged; stored only encrypted, in the outbox row of the letter. */
   readonly token: Secret<string>;
 }
 
+/** The payload the worker reads (InviteLetterSchema of apps/worker/src/notifier/invite/payload.ts; orgs.test.ts pins both). */
+export interface InviteLetterPayload {
+  readonly v: 1;
+  readonly inviteId: string;
+  readonly locale: InviteLocale;
+  /** base64 of the envelope of the token. */
+  readonly token: string;
+}
+
 export interface InviteDelivery {
-  /** Sends the letter after `hook` committed; never throws, never waits for the mail server. */
-  deliver(hook: CommitHook, letter: InviteLetter): void;
+  /** Writes the letter in the transaction of `scope`: it leaves only if the invite commits. Throws when it cannot (the request fails). */
+  deliver(scope: TenantScope<ApiModels>, letter: InviteLetter): Promise<void>;
 }
 
-/** The link the web app opens (`/invites/accept#token=`, apps/web auth feature); the token sits in the fragment: it never reaches a server request line, Referer or access log. Without PUBLIC_URL the token itself. */
-export function inviteLink(publicUrl: string | null, token: string): string | null {
-  return publicUrl === null ? null : `${publicUrl}/invites/accept#token=${encodeURIComponent(token)}`;
+export function invitePayload(keyring: Keyring, orgId: string, letter: InviteLetter): InviteLetterPayload {
+  const sealed = encrypt(keyring, { purpose: 'invite-token', orgId, inviteId: letter.inviteId }, letter.token);
+  return { v: 1, inviteId: letter.inviteId, locale: letter.locale, token: sealed.toString('base64') };
 }
 
-/** Text of the letter; Russian first, English for `en`. The company name goes into the body only (never a header). */
-export function renderInviteMail(letter: InviteLetter, publicUrl: string | null): { subject: string; text: string } {
-  const ru = letter.locale === 'ru';
-  const token = letter.token.expose();
-  const link = inviteLink(publicUrl, token) ?? (ru ? `Код приглашения: ${token}` : `Invite code: ${token}`);
-  const until = letter.expiresAt.toISOString().slice(0, 10);
-  return ru
-    ? {
-        subject: 'Приглашение в Dozor',
-        text: `Вас пригласили в компанию «${letter.orgName}» в Dozor. Чтобы принять приглашение, откройте ссылку (действует до ${until}):\n${link}\n\nЕсли вы не ждали приглашения, просто удалите это письмо.`,
-      }
-    : {
-        subject: 'Invitation to Dozor',
-        text: `You have been invited to the company "${letter.orgName}" at Dozor. To accept, open the link (valid until ${until}):\n${link}\n\nIf you did not expect an invitation, ignore this email.`,
-      };
-}
-
-/** Through @dozor/mailer (T-029), one mailer per process, with the SMTP settings of the sign-in module. */
-export class SmtpInviteDelivery implements InviteDelivery {
-  readonly #mailer: Mailer;
-  readonly #domain: string;
-
-  constructor(
-    private readonly settings: AuthSettings & { readonly smtp: NonNullable<AuthSettings['smtp']> },
-    private readonly logger: Logger,
-  ) {
-    const smtp = settings.smtp;
-    this.#domain = smtp.from.slice(smtp.from.indexOf('@') + 1) || 'dozor.dev';
-    this.#mailer = createMailer({
-      host: smtp.host,
-      port: smtp.port,
-      tlsMode: smtp.tlsMode,
-      ...(smtp.user === null || smtp.password === null ? {} : { auth: { user: smtp.user, password: secret(smtp.password) } }),
-      from: smtp.from,
-      clientName: this.#domain,
-      timeouts: { totalTimeoutMs: 30_000, connectTimeoutMs: 10_000, greetingTimeoutMs: 10_000, idleTimeoutMs: 10_000, closeTimeoutMs: 2_000 },
-      limits: { maxConcurrentSends: 4, maxServerResponseBytes: 16_384, maxBodyBytes: 100_000 },
-    });
-  }
-
-  deliver(hook: CommitHook, letter: InviteLetter): void {
-    hook.afterCommit(() => {
-      const { subject, text } = renderInviteMail(letter, this.settings.publicUrl);
-      const messageId = `<invite-${randomUUID()}@${this.#domain}>`;
-      this.#mailer.send({ to: letter.email, subject, text, messageId, kind: 'invite' }).then(
-        () => undefined,
-        (error: unknown) => {
-          const code = error instanceof MailerError ? error.code : 'unknown';
-          this.logger.warn('orgs.invite_mail_failed', { invite_id: letter.inviteId, code });
-        },
-      );
-    });
-  }
-
-  close(): Promise<void> {
-    return this.#mailer.close();
-  }
-}
-
-/** No SMTP_URL: nothing is sent; the invite id is logged so that a stand shows why no letter arrived. */
-export class UnconfiguredInviteDelivery implements InviteDelivery {
-  constructor(private readonly logger: Logger) {}
-
-  deliver(hook: CommitHook, letter: InviteLetter): void {
-    hook.afterCommit(() => this.logger.warn('orgs.invite_mail_not_configured', { invite_id: letter.inviteId }));
-  }
-}
-
-/** The delivery of the process: SMTP of the settings, or the logging stand-in. Closes the mailer at shutdown. */
+/** The delivery of the process: one outbox row per letter (create and resend each write one). */
 @Injectable()
-export class DefaultInviteDelivery implements InviteDelivery, OnApplicationShutdown {
-  readonly #inner: SmtpInviteDelivery | UnconfiguredInviteDelivery;
+export class OutboxInviteDelivery implements InviteDelivery {
+  constructor(@Inject(KEYRING) private readonly keyring: Keyring) {}
 
-  constructor(@Inject(AUTH_SETTINGS) settings: AuthSettings, @Inject(LOGGER) logger: Logger) {
-    const smtp = settings.smtp;
-    this.#inner = smtp === null ? new UnconfiguredInviteDelivery(logger) : new SmtpInviteDelivery({ ...settings, smtp }, logger);
-  }
-
-  deliver(hook: CommitHook, letter: InviteLetter): void {
-    this.#inner.deliver(hook, letter);
-  }
-
-  async onApplicationShutdown(): Promise<void> {
-    if (this.#inner instanceof SmtpInviteDelivery) await this.#inner.close();
+  async deliver(scope: TenantScope<ApiModels>, letter: InviteLetter): Promise<void> {
+    const payload = invitePayload(this.keyring, scope.orgId, letter);
+    await scope.query(`INSERT INTO outbox (org_id, kind, payload) VALUES ($1, '${INVITE_EMAIL_KIND}', $2::jsonb)`, [scope.orgId, JSON.stringify(payload)]);
   }
 }

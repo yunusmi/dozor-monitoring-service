@@ -19,7 +19,9 @@ export type EnvelopeContext =
       readonly environmentId: string | null;
     }
   | { readonly purpose: 'totp-secret'; readonly userId: string }
-  | { readonly purpose: 'heartbeat-token'; readonly orgId: string; readonly checkId: string };
+  | { readonly purpose: 'heartbeat-token'; readonly orgId: string; readonly checkId: string }
+  /** T-251: the token of an invite, carried by its outbox row (kind invite_email) to the mail of the worker. */
+  | { readonly purpose: 'invite-token'; readonly orgId: string; readonly inviteId: string };
 
 export type PlaintextProblem = 'invalid_plaintext' | 'plaintext_too_large';
 export type EncryptErrorCode = PlaintextProblem | 'invalid_context' | 'invalid_keyring' | 'encryption_failed';
@@ -77,6 +79,11 @@ function scopeOf(context: EnvelopeContext): Scope | null {
       const org = uuidBytes(context.orgId);
       const check = uuidBytes(context.checkId);
       return org === null || check === null ? null : { label: 'dozor/v1/envelope/heartbeat-token', fields: [org, check] };
+    }
+    case 'invite-token': {
+      const org = uuidBytes(context.orgId);
+      const invite = uuidBytes(context.inviteId);
+      return org === null || invite === null ? null : { label: 'dozor/v1/envelope/invite-token', fields: [org, invite] };
     }
     default:
       return null;

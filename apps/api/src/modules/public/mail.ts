@@ -6,9 +6,9 @@
 //            answer and the mail count are the same for every address and nobody learns from the API whether an address is subscribed
 // The mails of published updates and maintenance are the worker's (apps/worker/src/notifier/status).
 import { randomUUID } from 'node:crypto';
-import { createMailer, type Mailer, MailerError, secret } from '@dozor/mailer/mailer';
+import { MailerError } from '@dozor/mailer/mailer';
 import type { Logger } from '../../app/index.ts';
-import type { SmtpSettings } from '../auth/settings.ts';
+import type { SmtpTransport } from '../mail/mailer.ts';
 
 export interface SubscriptionMail {
   readonly kind?: 'confirm';
@@ -82,30 +82,16 @@ export function renderSubscriptionMail(mail: AnySubscriptionMail): { subject: st
   };
 }
 
+/** Sends through the one mailer of the process (modules/mail, T-251; closed there at shutdown); a send runs in the background. */
 export class SmtpSubscriptionMailer implements SubscriptionMailer {
-  readonly #mailer: Mailer;
-  readonly #domain: string;
-
   constructor(
-    settings: SmtpSettings,
+    private readonly transport: SmtpTransport,
     private readonly logger: Logger,
-  ) {
-    this.#domain = settings.from.slice(settings.from.indexOf('@') + 1) || 'dozor.dev';
-    this.#mailer = createMailer({
-      host: settings.host,
-      port: settings.port,
-      tlsMode: settings.tlsMode,
-      ...(settings.user === null || settings.password === null ? {} : { auth: { user: settings.user, password: secret(settings.password) } }),
-      from: settings.from,
-      clientName: this.#domain,
-      timeouts: { totalTimeoutMs: 30_000, connectTimeoutMs: 10_000, greetingTimeoutMs: 10_000, idleTimeoutMs: 10_000, closeTimeoutMs: 2_000 },
-      limits: { maxConcurrentSends: 4, maxServerResponseBytes: 16_384, maxBodyBytes: 100_000 },
-    });
-  }
+  ) {}
 
   send(mail: AnySubscriptionMail): void {
     const { subject, text } = renderSubscriptionMail(mail);
-    this.#mailer.send({ to: mail.to, subject, text, messageId: `<status-${randomUUID()}@${this.#domain}>`, kind: 'notification' }).then(
+    this.transport.mailer.send({ to: mail.to, subject, text, messageId: `<status-${randomUUID()}@${this.transport.domain}>`, kind: 'notification' }).then(
       () => undefined,
       (error: unknown) => this.logger.warn('status.subscription_mail_failed', { code: error instanceof MailerError ? error.code : 'unknown' }),
     );

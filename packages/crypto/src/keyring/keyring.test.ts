@@ -192,6 +192,7 @@ describe('subkeys', () => {
       'dozor/v1/envelope/secret-value': 'd4bd6094a614e38dcb0513210c698c6466205b63248c9b4f613cc8940a778ad2',
       'dozor/v1/envelope/totp-secret': 'd4eae773cae33e1bdf638f16ca60a7e12a875db48e6f220b3c7439536d0e6129',
       'dozor/v1/envelope/heartbeat-token': '8c2f7e82fd45ce1cb1204a45e3526110835c64d015e5bff8068965ff59f0c718',
+      'dozor/v1/envelope/invite-token': '25685656cf43cae691e989cc2d1e01fbd7c19d4d99a305ab42f8f4b659d22688',
       'dozor/v1/mac/email-code': 'e831c559314b4753dbd69244986853c543b8bf7f1c1e7e60b21ca211dd569901',
       'dozor/v1/mac/backup-code': '96cba6f60800603a03387d3e53f45970ad9c4120e1f523d4c7becd28e5868acf',
     };

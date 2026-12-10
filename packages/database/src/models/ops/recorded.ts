@@ -238,5 +238,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0003-94-outbox-pending-narrow.cjs": "07396fd28908f162701693fe598902084de8e1257576ac766f6727863bb4b593",
   "0003-96-agent-discoveries.cjs": "a3ef6f4fed6d9e7a04081b80e51aaab124c44b58fadcc926586a340744eda5f5",
   "0003-98-latency-histogram-nulls.cjs": "8162179b8e1aa13486745cff60c69aff3c9cc510ffd9f1fbc5878955c4d09906",
-  "0004-02-device-claims.cjs": "70c47af37d49d0ee2842a954df2bb9f14b8e032e1fa0566677396296b02bbd9e"
+  "0004-02-device-claims.cjs": "70c47af37d49d0ee2842a954df2bb9f14b8e032e1fa0566677396296b02bbd9e",
+  "0004-03-outbox-invite-mail.cjs": "867f3b5e9a0083ec53a10fdb644da87489389abc9c6cd6c90f6c553b1b0c0ed0"
 };

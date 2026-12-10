@@ -117,13 +117,13 @@ export class InvitesController {
     // The company row first (NO KEY UPDATE: foreign-key inserts are not blocked). A lock on the invites of the address locks nothing
     // when there are none, so two invites to the same new address at once would both stay. An advisory lock per (company, address)
     // would be narrower, but the statement filter of @dozor/database refuses advisory locks.
-    const org = await loadOrg(scope, 'change');
+    await loadOrg(scope, 'change');
     await checkInvite(scope, actor, email, role, envScope);
     const release = await this.#mayMail(scope, scope.orgId, email, ctx.now);
-    return this.#reserved(release, () => this.#create(ctx, org.name, actor, email, role, envScope));
+    return this.#reserved(release, () => this.#create(ctx, actor, email, role, envScope));
   }
 
-  async #create(ctx: RequestContext<typeof orgsInvitesCreate>, orgName: string, actor: Member, email: string, role: 'admin' | 'engineer' | 'viewer', envScope: readonly string[] | null): Promise<unknown> {
+  async #create(ctx: RequestContext<typeof orgsInvitesCreate>, actor: Member, email: string, role: 'admin' | 'engineer' | 'viewer', envScope: readonly string[] | null): Promise<unknown> {
     const scope = tenantOf(ctx);
     const { models, transaction, orgId } = scope;
     // A new invite to the same address replaces the ones not accepted (the link that was lost is useless, the new one counts): they
@@ -141,7 +141,7 @@ export class InvitesController {
     );
     await ctx.audit.record({ objectType: 'invite', objectId: row.id, after: inviteSnapshot(row) });
     const locale = await senderLocale(scope, actor.userId);
-    this.delivery.deliver(ctx, { inviteId: row.id, email: row.email, expiresAt: row.expiresAt, invitedBy: actor.userId, orgName, locale, token: issued.token });
+    await this.delivery.deliver(scope, { inviteId: row.id, locale, token: issued.token });
     return inviteResponse(row);
   }
 
@@ -155,15 +155,15 @@ export class InvitesController {
   async resend(@Ctx() ctx: RequestContext<typeof orgsInvitesResend>): Promise<unknown> {
     const scope = tenantOf(ctx);
     const actor = memberOf(ctx);
-    const org = await loadOrg(scope, 'change');
+    await loadOrg(scope, 'change');
     const old = await openInvite(scope, ctx.params.id);
     const stored = toEnvScope(old);
     await checkInvite(scope, actor, old.email, old.role, stored);
     const release = await this.#mayMail(scope, scope.orgId, old.email, ctx.now);
-    return this.#reserved(release, () => this.#resend(ctx, org.name, actor, old, stored));
+    return this.#reserved(release, () => this.#resend(ctx, actor, old, stored));
   }
 
-  async #resend(ctx: RequestContext<typeof orgsInvitesResend>, orgName: string, actor: Member, old: InviteRow, stored: ReturnType<typeof toEnvScope>): Promise<unknown> {
+  async #resend(ctx: RequestContext<typeof orgsInvitesResend>, actor: Member, old: InviteRow, stored: ReturnType<typeof toEnvScope>): Promise<unknown> {
     const scope = tenantOf(ctx);
     const { models, transaction, orgId } = scope;
     const before = inviteSnapshot(old);
@@ -175,7 +175,7 @@ export class InvitesController {
     );
     await ctx.audit.record({ objectType: 'invite', objectId: row.id, before, after: inviteSnapshot(row) });
     const locale = await senderLocale(scope, actor.userId);
-    this.delivery.deliver(ctx, { inviteId: row.id, email: row.email, expiresAt: row.expiresAt, invitedBy: actor.userId, orgName, locale, token: issued.token });
+    await this.delivery.deliver(scope, { inviteId: row.id, locale, token: issued.token });
     return inviteResponse(row);
   }
 

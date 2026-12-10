@@ -271,6 +271,58 @@ describe('once-only sends', () => {
   });
 });
 
+describe('outbox kind invite_email (T-251, 0004-03)', () => {
+  const insert = (c: Company, payload: unknown): Promise<string | null> =>
+    tryIn(c.orgId, `INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'invite_email', $2)`, [c.orgId, json(payload)]);
+  // An envelope of a token is about 118 bytes; the base64 alphabet and padding are what the API writes.
+  const token = Buffer.alloc(118, 7).toString('base64');
+  const letter = { v: 1, inviteId: uuidv7(), locale: 'ru', token };
+
+  it('takes {v: 1, inviteId, locale, token} in both languages', async () => {
+    expect(await insert(a, letter)).toBeNull();
+    expect(await insert(a, { ...letter, locale: 'en' })).toBeNull();
+    expect(await insert(a, { ...letter, token: 'AQJrMQ=' })).toBeNull();
+  });
+
+  it('refuses any other key: an address, a name or a link never get into the row', async () => {
+    for (const extra of [{ email: 'a@example.com' }, { to: 'a@example.com' }, { link: 'https://x/invites/accept#token=dz_inv_x' }, { orgName: 'Acme' }, { source: 'invite' }]) {
+      expect(await insert(a, { ...letter, ...extra }), Object.keys(extra)[0]).toBe('23514');
+    }
+  });
+
+  it('refuses a missing or malformed part', async () => {
+    const without = (key: keyof typeof letter): Record<string, unknown> => Object.fromEntries(Object.entries(letter).filter(([name]) => name !== key));
+    for (const payload of [
+      without('v'),
+      without('inviteId'),
+      without('locale'),
+      without('token'),
+      { ...letter, v: 2 },
+      { ...letter, v: '1' },
+      { ...letter, inviteId: 'inv_1' },
+      { ...letter, inviteId: letter.inviteId.toUpperCase() },
+      { ...letter, inviteId: 7 },
+      { ...letter, locale: 'de' },
+      { ...letter, locale: 'RU' },
+      { ...letter, locale: null },
+      { ...letter, token: '' },
+      { ...letter, token: 'dz_inv_plain-token' },
+      { ...letter, token: 'A'.repeat(255) },
+      { ...letter, token: 12 },
+      { ...letter, token: null },
+      {},
+    ]) {
+      expect(await insert(a, payload), json(payload)).toBe('23514');
+    }
+  });
+
+  it('only dozor_system moves its state; the app inserts in its own company only', async () => {
+    expect(await insert(b, letter)).toBeNull();
+    expect(await tryIn(a.orgId, `INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'invite_email', $2)`, [b.orgId, json(letter)])).toBe('42501');
+    expect(await tryIn(a.orgId, `UPDATE outbox SET status = 'sent' WHERE kind = 'invite_email'`)).toBe('42501');
+  });
+});
+
 describe('outbox kind realtime', () => {
   const insert = (c: Company, kind: string, payload: unknown): Promise<string | null> =>
     tryIn(c.orgId, 'INSERT INTO outbox (org_id, kind, payload) VALUES ($1, $2, $3)', [c.orgId, kind, json(payload)]);
@@ -302,7 +354,12 @@ describe('outbox kind realtime', () => {
 
   it('every other kind is unchanged: any object payload, and no other kind is new', async () => {
     for (const kind of ['notify', 'webhook', 'status_email']) expect(await insert(a, kind, { x: 1 }), kind).toBeNull();
-    for (const kind of ['realtime ', 'Realtime', 'ws', '']) expect(await insert(a, kind, { v: 1, event }), kind).toBe('23514');
+    for (const kind of ['realtime ', 'Realtime', 'ws', '', 'invite', 'Invite_email']) expect(await insert(a, kind, { v: 1, event }), kind).toBe('23514');
+  });
+
+  it('the realtime frame is not an invite letter, an invite letter not a realtime frame', async () => {
+    expect(await insert(a, 'invite_email', { v: 1, event })).toBe('23514');
+    expect(await insert(a, 'realtime', { v: 1, inviteId: uuidv7(), locale: 'ru', token: 'AQJrMQ==' })).toBe('23514');
   });
 
   it('the relay deletes a published realtime row, never a row of another kind; the app deletes nothing', async () => {

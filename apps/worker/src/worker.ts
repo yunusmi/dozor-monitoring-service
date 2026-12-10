@@ -28,7 +28,7 @@ import { ReverifySweep } from './domains/sweep.ts';
 import { AgentResultConsumer } from './jobs/agent-consumer.ts';
 import { prefetchWithin, RunConsumer } from './jobs/consumer.ts';
 import type { Logger } from './logger.ts';
-import type { MessageHandler, StatusHandler } from './notifier/core/consumer.ts';
+import type { InviteHandler, MessageHandler, StatusHandler } from './notifier/core/consumer.ts';
 import { type NotifierPolicy, type PersonNoticePolicy, type RunningNotifier, startNotifier } from './notifier/core/index.ts';
 import { INTERIM_NOTIFIER_POLICY, WEBHOOK_TIMEOUT_MS } from './notifier/core/params.ts';
 import type { DeliveryChannel } from './notifier/core/payload.ts';
@@ -37,6 +37,7 @@ import { EmailSender } from './notifier/email/email.ts';
 import { INTERIM_PERSON_NOTICE_POLICY } from './notifier/oncall/params.ts';
 import { createPushChannel, logPushStart, type PushChannel, type PushDeps, pushEnabled } from './notifier/push/index.ts';
 import { PushOffHandler } from './notifier/push/off.ts';
+import { InviteMailSender } from './notifier/invite/mail.ts';
 import { StatusMailSender } from './notifier/status/mail.ts';
 import { WebhookSender } from './notifier/webhook/webhook.ts';
 import { RealtimeRelay, realtimePublisher } from './notifier/realtime/relay.ts';
@@ -266,16 +267,24 @@ export function webhookDnsOf(config: WorkerConfig, direct: DnsTransport = nodeDn
   return cloudDnsTransport(cloudProbeOf(config), direct);
 }
 
-/** The senders this instance has: one per channel, and the mail of status pages (T-271; only with email on and the status links set). */
+/**
+ * The senders this instance has: one per channel, the mail of status pages (T-271; only with email on and the status links set) and the
+ * letters of invites (T-251; with email on). All mail of the instance goes through ONE mailer (one SMTP pool, one close at shutdown).
+ */
 function senders(
   config: NotifierConfig,
   webhookDns: DnsTransport,
   deps: WorkerDeps,
   app: () => AppDatabase<unknown>,
   keep: Keep,
-): { readonly channels: Partial<Record<DeliveryChannel, MessageHandler>>; readonly statusMail: StatusHandler | null } {
+): {
+  readonly channels: Partial<Record<DeliveryChannel, MessageHandler>>;
+  readonly statusMail: StatusHandler | null;
+  readonly inviteMail: InviteHandler | null;
+} {
   const handlers: Partial<Record<DeliveryChannel, MessageHandler>> = {};
   let statusMail: StatusHandler | null = null;
+  let inviteMail: InviteHandler | null = null;
   if (config.webhook !== null) {
     handlers.webhook = new WebhookSender({
       app: app(),
@@ -296,6 +305,10 @@ function senders(
     handlers.email = new EmailSender({ app: app(), logger: deps.logger, mailer, messageIdDomain: config.email.messageIdDomain });
     const links = config.statusLinks ?? null;
     if (links !== null) statusMail = new StatusMailSender({ app: app(), logger: deps.logger, mailer, links, messageIdDomain: config.email.messageIdDomain });
+    const invites = config.invites ?? null;
+    if (invites !== null) {
+      inviteMail = new InviteMailSender({ app: app(), mailer, keyring: invites.keyring, publicUrl: invites.publicUrl, messageIdDomain: config.email.messageIdDomain });
+    }
   }
   const push = createPushChannel(config.push, { app: app(), logger: deps.logger, ...deps.push });
   if (push === null) {
@@ -304,7 +317,7 @@ function senders(
     keep.push(push);
     handlers.push = push.sender;
   }
-  return { channels: handlers, statusMail };
+  return { channels: handlers, statusMail, inviteMail };
 }
 
 /** Stops the three jobs together (each waits for the company in flight); the first failure is thrown after all of them stopped. */
@@ -430,6 +443,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         notices: deps.noticePolicy ?? INTERIM_PERSON_NOTICE_POLICY,
         senders: handlers.channels,
         statusMail: handlers.statusMail,
+        inviteMail: handlers.inviteMail,
         relay: true,
         ...(deps.relayTickMs === undefined ? {} : { relayTickMs: deps.relayTickMs }),
       });

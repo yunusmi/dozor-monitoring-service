@@ -19,8 +19,11 @@ export const NOTIFY_EVENTS = ['warning', 'critical', 'escalation', 'recovery', '
 export const CHANNEL_TYPES = ['telegram', 'email', 'webhook', 'push'] as const;
 export const PERSONAL_CHANNELS = ['push', 'telegram', 'email'] as const;
 export const DEVICE_PLATFORMS = ['ios', 'android', 'web'] as const;
-/** `realtime` (T-310): an event for open sockets, published by the relay, never delivered to a person. */
-export const OUTBOX_KINDS = ['notify', 'webhook', 'status_email', 'realtime'] as const;
+/**
+ * `realtime` (T-310): an event for open sockets, published by the relay, never delivered to a person. `invite_email` (T-251): the letter of
+ * an invite, `{v: 1, inviteId, locale, token}` with the token encrypted (migration 0004-03).
+ */
+export const OUTBOX_KINDS = ['notify', 'webhook', 'status_email', 'realtime', 'invite_email'] as const;
 export const OUTBOX_STATUSES = ['pending', 'sent', 'failed', 'expired'] as const;
 export const STATUS_UPDATE_STATES = ['investigating', 'identified', 'monitoring', 'resolved', 'maintenance'] as const;
 export const SUBSCRIBER_TYPES = ['email', 'telegram', 'webhook', 'rss'] as const;

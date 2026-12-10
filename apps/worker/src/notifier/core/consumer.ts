@@ -13,10 +13,12 @@
 // Postgres is the truth: every message is acked, also after an error. A row whose message is gone is claimed again by the relay
 // when its claim or take runs out.
 // Rows of kind status_email (T-271, notifier/status) go through the same claim, take and result; their handlers are `handlers.status`.
+// So do rows of kind invite_email (T-251, notifier/invite), handled by `handlers.invite`.
 import { type AttemptOutcome, applyAttempt, isExpired } from '@dozor/core/notify';
 import type { Channel, ChannelModel, ConsumeMessage } from 'amqplib';
 import { type Broker, reason } from '../../amqp/broker.ts';
 import type { Logger } from '../../logger.ts';
+import { INVITE_KIND, type InviteMessage, readInviteMessage } from '../invite/payload.ts';
 import { readStatusMessage, STATUS_KIND, type StatusMessage } from '../status/payload.ts';
 import { MAX_WAIT_MS, NO_SENDER_WAIT_MS, policyOf, SCOPE_TIMEOUT_MS, TAKE_LEASE_MS, TAKE_MARGIN_MS } from './params.ts';
 import { type DeliveryChannel, type Message, type NoticeChannel, readMessage } from './payload.ts';
@@ -52,6 +54,8 @@ export interface TakenOf<M> {
 export type TakenRow = TakenOf<Message>;
 /** A taken row of kind status_email (T-271). */
 export type TakenStatusRow = TakenOf<StatusMessage>;
+/** A taken row of kind invite_email (T-251). */
+export type TakenInviteRow = TakenOf<InviteMessage>;
 
 export interface HandlerOf<M> {
   handle(row: TakenOf<M>, signal: AbortSignal): Promise<DeliveryOutcome>;
@@ -59,6 +63,7 @@ export interface HandlerOf<M> {
 
 export type MessageHandler = HandlerOf<Message>;
 export type StatusHandler = HandlerOf<StatusMessage>;
+export type InviteHandler = HandlerOf<InviteMessage>;
 
 export interface StatusHandlers {
   /** A published update: its fan-out into one row per subscriber (needs only the database). */
@@ -77,6 +82,8 @@ export interface Handlers {
   readonly channels: Partial<Readonly<Record<DeliveryChannel | NoticeChannel, MessageHandler>>>;
   /** status_email rows (T-271). A missing handler is like a missing sender: the row waits (no attempt counted) for an instance that has it. */
   readonly status?: StatusHandlers;
+  /** invite_email rows (T-251; needs SMTP and ENCRYPTION_KEY). A missing handler is like a missing sender: the row waits for an instance that has it. */
+  readonly invite?: InviteHandler;
 }
 
 export interface ConsumerOptions {
@@ -95,19 +102,31 @@ interface Held {
   readonly nextRetryAtMs: number;
 }
 
-/** A taken row of one of the two families, told apart for the dispatch. */
-type Taken = { readonly family: 'notify'; readonly row: TakenRow } | { readonly family: 'status'; readonly row: TakenStatusRow };
+/** A taken row of one of the three families, told apart for the dispatch. */
+type Taken =
+  | { readonly family: 'notify'; readonly row: TakenRow }
+  | { readonly family: 'status'; readonly row: TakenStatusRow }
+  | { readonly family: 'invite'; readonly row: TakenInviteRow };
+
+type Read =
+  | { readonly family: 'notify'; readonly message: Message }
+  | { readonly family: 'status'; readonly message: StatusMessage }
+  | { readonly family: 'invite'; readonly message: InviteMessage };
 
 /** What the result of an attempt needs of a taken row, whatever its family. */
 type TakenAny = TakenOf<{ readonly kind: string }>;
 
 type Take = { readonly status: 'stale' } | { readonly status: 'unreadable' } | { readonly status: 'expired' } | { readonly status: 'taken'; readonly taken: Taken; readonly held: Held };
 
-/** The message of a row: status_email rows are read by notifier/status, every other kind by payload.ts. */
-function readAny(kind: string, payload: unknown): { readonly family: 'notify'; readonly message: Message } | { readonly family: 'status'; readonly message: StatusMessage } | null {
+/** The message of a row: status_email rows are read by notifier/status, invite_email rows by notifier/invite, every other kind by payload.ts. */
+function readAny(kind: string, payload: unknown): Read | null {
   if (kind === STATUS_KIND) {
     const message = readStatusMessage(payload);
     return message === null ? null : { family: 'status', message };
+  }
+  if (kind === INVITE_KIND) {
+    const message = readInviteMessage(payload);
+    return message === null ? null : { family: 'invite', message };
   }
   const message = readMessage(kind, payload);
   return message === null ? null : { family: 'notify', message };
@@ -271,18 +290,27 @@ export class DeliveryConsumer {
           nowMs: now,
         };
         const taken: Taken =
-          read.family === 'status' ? { family: 'status', row: { ...base, message: read.message } } : { family: 'notify', row: { ...base, message: read.message } };
+          read.family === 'status'
+            ? { family: 'status', row: { ...base, message: read.message } }
+            : read.family === 'invite'
+              ? { family: 'invite', row: { ...base, message: read.message } }
+              : { family: 'notify', row: { ...base, message: read.message } };
         return { status: 'taken', taken, held };
       },
       { timeoutMs: SCOPE_TIMEOUT_MS },
     );
   }
 
-  /** The handler of a taken row, or the channel it lacks (null: no channel, a fan-out or a status row). */
+  /** The handler of a taken row, or the channel it lacks (null: no channel, a fan-out, a status row or an invite letter). */
   #handlerOf(taken: Taken): { readonly run: ((signal: AbortSignal) => Promise<DeliveryOutcome>) | null; readonly channel: string | null } {
     if (taken.family === 'status') {
       const { row } = taken;
       const handler = row.message.kind === 'status_delivery' ? this.#o.handlers.status?.mail : this.#o.handlers.status?.fanout;
+      return { run: handler === undefined ? null : (signal) => handler.handle(row, signal), channel: null };
+    }
+    if (taken.family === 'invite') {
+      const { row } = taken;
+      const handler = this.#o.handlers.invite;
       return { run: handler === undefined ? null : (signal) => handler.handle(row, signal), channel: null };
     }
     const { row } = taken;

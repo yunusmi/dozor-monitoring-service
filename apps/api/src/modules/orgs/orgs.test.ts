@@ -18,8 +18,10 @@ import { uniqueTeams } from './members.controller.ts';
 import { inviteSnapshot } from './invites.controller.ts';
 import { acceptThrottleKey } from './accept.controller.ts';
 import { DEFAULT_INVITE_MAIL_LIMITS, InviteCooldown, inviteAddressKey } from './invite-limits.ts';
-import { inviteLink, type InviteLetter, renderInviteMail, UnconfiguredInviteDelivery } from './invite-delivery.ts';
-import { Secret } from '@dozor/crypto/redact';
+import { type InviteLetter, invitePayload, OutboxInviteDelivery } from './invite-delivery.ts';
+import { decrypt, DecryptError } from '@dozor/crypto/envelope';
+import { issueToken } from '@dozor/crypto/tokens';
+import { readInviteMessage } from '../../../../worker/src/notifier/invite/payload.ts';
 import { apiModule, orgsProviders, SHIPPED_PREVIEW_EMAIL } from './module.ts';
 import { maskEmail, type PreviewEmail } from './preview.ts';
 import { FALLBACK_SLUG, randomSlug, randomSuffix, RANDOM_ATTEMPTS, SLUG_ATTEMPTS, withFreeSlug } from './slug.ts';
@@ -242,41 +244,56 @@ describe('HTTP without a session authenticator', () => {
   });
 });
 
-describe('the invite letter', () => {
-  const letter = (locale: 'ru' | 'en'): InviteLetter => ({
-    inviteId: '0190a5b0-0000-7000-8000-0000000000bb',
-    email: 'new@example.invalid',
-    expiresAt: new Date('2026-12-12T10:00:00Z'),
-    invitedBy: '0190a5b0-0000-7000-8000-000000000001',
-    orgName: 'Acme',
-    locale,
-    token: new Secret('dz_inv_abc+/='),
+describe('the letter of an invite: one outbox row (T-251)', () => {
+  const ORG = '0190a5b0-0000-7000-8000-0000000000aa';
+  const INVITE = '0190a5b0-0000-7000-8000-0000000000bb';
+  const ring = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
+  const issued = issueToken('invite');
+  const letter = (locale: 'ru' | 'en' = 'ru'): InviteLetter => ({ inviteId: INVITE, locale, token: issued.token });
+
+  it('the payload is {v, inviteId, locale, token} with the token sealed for this company and invite only', () => {
+    const payload = invitePayload(ring, ORG, letter('en'));
+    expect(Object.keys(payload).sort()).toEqual(['inviteId', 'locale', 'token', 'v']);
+    expect(payload).toMatchObject({ v: 1, inviteId: INVITE, locale: 'en' });
+    expect(JSON.stringify(payload)).not.toContain(issued.token.expose());
+    expect(JSON.stringify(payload)).not.toContain('dz_inv_');
+    const sealed = Buffer.from(payload.token, 'base64');
+    expect(decrypt(ring, { purpose: 'invite-token', orgId: ORG, inviteId: INVITE }, sealed).expose()).toBe(issued.token.expose());
+    for (const place of [
+      { purpose: 'invite-token', orgId: INVITE, inviteId: INVITE },
+      { purpose: 'invite-token', orgId: ORG, inviteId: ORG },
+      { purpose: 'heartbeat-token', orgId: ORG, checkId: INVITE },
+    ] as const) {
+      expect(() => decrypt(ring, place, sealed)).toThrow(DecryptError);
+    }
+    // a fresh nonce every time: two letters of the same token are different rows
+    expect(invitePayload(ring, ORG, letter('en')).token).not.toBe(payload.token);
   });
 
-  it('the link of the web app with the token encoded; without PUBLIC_URL the token itself; Russian first', () => {
-    expect(inviteLink('https://app.dozor.dev', 'dz_inv_a+b')).toBe('https://app.dozor.dev/invites/accept#token=dz_inv_a%2Bb');
-    expect(inviteLink(null, 'x')).toBeNull();
-    const ru = renderInviteMail(letter('ru'), 'https://app.dozor.dev');
-    expect(ru.subject).toBe('Приглашение в Dozor');
-    expect(ru.text).toContain('«Acme»');
-    expect(ru.text).toContain('https://app.dozor.dev/invites/accept#token=dz_inv_abc%2B%2F%3D');
-    expect(ru.text).toContain('2026-12-12');
-    const en = renderInviteMail(letter('en'), null);
-    expect(en.subject).toBe('Invitation to Dozor');
-    expect(en.text).toContain('Invite code: dz_inv_abc+/=');
-    // The company name stays in the body: a subject never carries text of a company.
-    expect(`${ru.subject}${en.subject}`).not.toContain('Acme');
+  it('is exactly what the worker reads (InviteLetterSchema of notifier/invite)', () => {
+    for (const locale of ['ru', 'en'] as const) {
+      const payload = invitePayload(ring, ORG, letter(locale));
+      expect(readInviteMessage(JSON.parse(JSON.stringify(payload)))).toEqual({ kind: 'invite_letter', payload });
+    }
   });
 
-  it('leaves only after the commit; without SMTP the id is logged, never the address or the token', () => {
-    const logged: string[] = [];
-    const logger = { info: () => undefined, warn: (event: string, fields?: unknown) => void logged.push(`${event} ${JSON.stringify(fields)}`), error: () => undefined };
-    const pending: (() => void)[] = [];
-    new UnconfiguredInviteDelivery(logger).deliver({ afterCommit: (callback) => void pending.push(callback) }, letter('ru'));
-    expect(logged).toEqual([]);
-    for (const callback of pending) callback();
-    expect(logged).toEqual(['orgs.invite_mail_not_configured {"invite_id":"0190a5b0-0000-7000-8000-0000000000bb"}']);
-    expect(logged.join()).not.toMatch(/example\.invalid|dz_inv_/);
+  it('is written in the transaction of the request, as one INSERT into the outbox; a failure fails the request', async () => {
+    const statements: { sql: string; values: readonly unknown[] }[] = [];
+    const scope = {
+      orgId: ORG,
+      query: (sql: string, values: readonly unknown[] = []) => {
+        statements.push({ sql, values });
+        return Promise.resolve([]);
+      },
+    } as unknown as Parameters<OutboxInviteDelivery['deliver']>[0];
+    await new OutboxInviteDelivery(ring).deliver(scope, letter());
+    expect(statements).toHaveLength(1);
+    expect(statements[0]?.sql).toBe(`INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'invite_email', $2::jsonb)`);
+    expect(statements[0]?.values[0]).toBe(ORG);
+    const written = JSON.parse(String(statements[0]?.values[1])) as Record<string, unknown>;
+    expect(Object.keys(written).sort()).toEqual(['inviteId', 'locale', 'token', 'v']);
+    const refused = { orgId: ORG, query: () => Promise.reject(new Error('23514')) } as unknown as Parameters<OutboxInviteDelivery['deliver']>[0];
+    await expect(new OutboxInviteDelivery(ring).deliver(refused, letter())).rejects.toThrow('23514');
   });
 });
 

@@ -31,7 +31,9 @@ runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_
   decrypts the secrets a check references just before a run. **Required when `WORKER_LOCATIONS` is set**; when it is set it is checked
   even without locations. A missing or malformed key stops the start with `ConfigError` `ENCRYPTION_KEY: <code>` (the code of the
   keyring and the entry number, never a part of the key). A scheduler-only worker (no locations) needs no key. The webhook sender
-  needs it too (HMAC secrets of webhook channels): **required with `NOTIFIER_WEBHOOK=on`**.
+  needs it too (HMAC secrets of webhook channels): **required with `NOTIFIER_WEBHOOK=on`**. The invite sender needs it to open the
+  invite token sealed in its outbox row (T-251): **required with `NOTIFIER_EMAIL=on`**. During a key rotation every worker must hold
+  the new key before any API instance makes it active ([src/notifier/invite/README.md](src/notifier/invite/README.md)).
 
 ### Notifier (T-221)
 
@@ -40,6 +42,8 @@ runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_
 | `WORKER_NOTIFIER` | `on` / `off`, **required, no default** (a missing value stops the start): this process runs the outbox relay and the delivery consumer. **At least one worker of a deployment must run with `WORKER_NOTIFIER=on`, otherwise nothing is delivered**; several may (claim and take, [src/notifier/core/README.md](src/notifier/core/README.md)). |
 | `NOTIFIER_EMAIL`, `NOTIFIER_WEBHOOK` | `on` / `off`, **both required** with `WORKER_NOTIFIER=on` (no default): the senders of this instance. A delivery of a channel without a sender here waits for an instance that has one (`notifier.no_sender`, bounded by the 60 min expiry). |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_FROM`, `NOTIFIER_MESSAGE_ID_DOMAIN` | required with `NOTIFIER_EMAIL=on`, and only then. `SMTP_TLS`: `tls`, `starttls` (demanded) or `plain-loopback` (a loopback IP only). The Message-ID domain is a host name of at least two labels. The dev stand's Mailpit is SMTP `127.0.0.1:10259` (UI `127.0.0.1:18259`). **Provisional (Q-24, open):** where the operator's SMTP credentials live is not decided; `SMTP_*` from the environment is interim. |
+| `ENCRYPTION_KEY` | **required with `NOTIFIER_EMAIL=on`** (T-251, the invite letters): the keyring of the API, see above. |
+| `PUBLIC_URL` | optional, **provisional (Q-24, open)**: the origin of the web app, the same name and rules as the API's (an origin only, `https`, or `http` on a loopback host). The invite letter links to `<PUBLIC_URL>/invites/accept#token=...`; without it the letter carries the invite code. |
 | `SMTP_USER`, `SMTP_PASSWORD` | together or not at all. Errors name the variable only; the password is a mailer `Secret` (masked in JSON and inspect). |
 | `SMTP_CLIENT_NAME` | EHLO name, default `NOTIFIER_MESSAGE_ID_DOMAIN`. |
 | `NOTIFIER_WEBHOOK_SCHEMES` | `https` (default) or `https,http`: https is always included (a list without it is refused); plain http only where the owner allows it, and then every start logs the warning `notifier.webhook_plain_http`. |
@@ -56,6 +60,16 @@ and `webhookDns`.
 started from an environment that does not set them exits at start with `ConfigError` (`WORKER_NOTIFIER: not set ...`) and never
 becomes ready, so the old replicas keep running. Add the variables to every worker's environment BEFORE rolling out this version,
 with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new variables.
+
+**Invite mail (T-251, [src/notifier/invite/README.md](src/notifier/invite/README.md)):** with `NOTIFIER_EMAIL=on` the worker also
+sends the letters of invites (outbox kind `invite_email`). It then needs `ENCRYPTION_KEY`, the same keyring as the API: the invite
+token travels encrypted in its outbox row. `PUBLIC_URL` (optional, provisional Q-24) gives the link; without it the letter carries the
+invite code. All mail of one instance (email deliveries, status page mail, invite letters) goes through one SMTP mailer.
+
+**Rolling deploy of T-251:** a new replica with `NOTIFIER_EMAIL=on` and no `ENCRYPTION_KEY` exits at start with `ConfigError`
+(`ENCRYPTION_KEY: missing (required with ... NOTIFIER_EMAIL=on)`) and never becomes ready, so the old replicas keep running. Add the key to the environment of every such worker
+BEFORE rolling out this version. Order: migration 0004-03, then this worker on every instance, then the API (a worker of before T-251
+fails an `invite_email` row at once as unreadable).
 
 ## Design
 

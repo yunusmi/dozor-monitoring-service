@@ -11242,7 +11242,7 @@
       "owns": [
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a Telegram refusal in the channel test says the bot token was refused/unreachable, not 'not available yet'",
         "the telegram registration integration test really creates a channel with a refusing registrar (201, row, one alerting.telegram_webhook_not_registered log line) and covers a PATCH config change and that registration happens after COMMIT",
@@ -11375,7 +11375,7 @@
         "apps/api/src/modules/agents/handoff.test.ts",
         "apps/worker/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "when a first-connect waiter times out, waiters queued after it for the same session fail too (no r2,r1,r2 reorder), with a test",
         "the dead-letter replay runbook step 1 requires the main queue to be well below its 1M limit (reject-publish nacks the shovel)"
@@ -11428,7 +11428,7 @@
       "owns": [
         "apps/api/src/modules/services/services.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "an http:// address on an unconfirmed host (HTTP check on a cloud location, no SSL plan) is refused with domain_not_verified, so enforceReachLimits is tested in isolation",
         "the 'SSL check itself is judged' test seeds its own checks (no test-order dependency)"

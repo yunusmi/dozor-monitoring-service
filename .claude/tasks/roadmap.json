@@ -7472,7 +7472,7 @@
         "apps/api/src/modules/checks/probe.test.ts",
         "apps/api/src/modules/checks/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a test run never uses the API host resolver (no internal names, no split horizon, no timing oracle)",
         "Dozor's own public and load-balancer addresses are refused",
@@ -7480,7 +7480,9 @@
       ],
       "evidence": [
         "probe.test 30 ok; api lint/typecheck ok; api unit 79 files 1159 ok; check-diff 3 ok",
-        "review r1: README claims channel tests use the public resolvers"
+        "review r1: README claims channel tests use the public resolvers",
+        "r1 fixes dc7d4e88: README scoped, probe.test 31 ok, lint/typecheck ok, check-diff ok",
+        "security reviewer APPROVED r2 (dc7d4e88); orchestrator: api typecheck ok, api unit 79 files 1160 ok, checks/alerting/imports integration 100 ok"
       ],
       "review": null,
       "blockers": [],
@@ -9888,7 +9890,8 @@
         "apps/worker/src/integration/worker.integration.ts",
         "apps/worker/src/integration/scheduler.integration.ts",
         "apps/worker/src/notifier/core/notifier.integration.ts",
-        "apps/worker/src/agents/sweep.integration.ts"
+        "apps/worker/src/agents/sweep.integration.ts",
+        "apps/api/src/modules/deploys/discovery.test.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -9898,11 +9901,13 @@
         "also under load (T-054 round 2): api src/modules/deploys/discovery.test.ts imports every module and hit its 60 s timeout (87 s alone); give module-importing tests a budget that holds under parallel runs, or share one import"
       ],
       "evidence": [
-        "worker typecheck/lint ok; full worker integration in one slot twice, two file orders: 28 files 190/190 each; check-diff 5 ok"
+        "worker typecheck/lint ok; full worker integration in one slot twice, two file orders: 28 files 190/190 each; check-diff 5 ok",
+        "review r1: worker files accepted; acceptance line 4 (api deploys/discovery.test.ts budget) not covered",
+        "r1 fix 15292d1e: discovery.test 1.5 s alone (was 7.2), deploys+app 208 ok, lint/typecheck ok, check-diff 6 ok"
       ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T00:43:56.643Z"
     },
@@ -10083,7 +10088,7 @@
         "apps/api/src/modules/slo/test-support.ts",
         "apps/api/src/modules/slo/analytics.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a write on a truncated window answers 409 with a test",
         "partial overlap 409 test",
@@ -10091,7 +10096,8 @@
         "unit, tsc, eslint, oncall integration green"
       ],
       "evidence": [
-        "api lint/typecheck ok; unit 1135 ok; oncall integration 28 ok; check-diff 8 ok"
+        "api lint/typecheck ok; unit 1135 ok; oncall integration 28 ok; check-diff 8 ok",
+        "reviewer APPROVED r1 + post-review 793c8e6a; orchestrator: api typecheck ok, oncall/slo/alerting unit 109 ok, oncall integration 28 ok"
       ],
       "review": null,
       "blockers": [],
@@ -10538,14 +10544,15 @@
         "apps/web/src/features/incidents/fake.ts",
         "apps/web/src/features/incidents/incident.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "in demo mode saving a postmortem shows the postmortem link on the incident page",
         "test",
         "from the T-288 review: the stale-level test in incident.test.tsx asserts the sent body {expect_level: 0}"
       ],
       "evidence": [
-        "web typecheck/lint ok; incidents+postmortem 227 ok; check-diff ok"
+        "web typecheck/lint ok; incidents+postmortem 227 ok; check-diff ok",
+        "reviewer APPROVED r1; orchestrator after merging main: web typecheck ok, full web 84 files 2201 ok, production build ok with no fake in dist"
       ],
       "review": null,
       "blockers": [],

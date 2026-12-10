@@ -18,9 +18,11 @@ import {
   departedOf,
   duplicateBinding,
   ignoredWarning,
+  inWinningOrder,
   instantOf,
   policyField,
   refuseLongTimeline,
+  refuseTruncated,
   requestField,
   scheduleAnswer,
   storedRestrictions,
@@ -73,6 +75,39 @@ describe('stored schedules to core', () => {
     }
     const { schedule } = coreScheduleOf(rec, [manual], [], { from: MONDAY, to: MONDAY + DAY });
     expect(schedule.overrides[0]).not.toHaveProperty('createdBy');
+  });
+
+  it('overrides are listed in the order they win: newest first, of the same instant the greater id, as core ranks them', () => {
+    const at = (n: number, createdAt: number, userId: string): OverrideRecord => ({
+      id: id(n),
+      scheduleId: rec.id,
+      kind: 'manual',
+      userId,
+      startsAt: new Date(MONDAY),
+      endsAt: new Date(MONDAY + DAY),
+      createdBy: null,
+      swapId: null,
+      createdAt: new Date(createdAt),
+    });
+    // the worker's read order (created_at DESC, id): of a tie the lesser id, the loser, first
+    const read = [at(310, 9, A), at(300, 5, B), at(301, 5, C), at(302, 5, A)];
+    const listed = inWinningOrder(read);
+    expect(listed.map((o) => o.id)).toEqual([id(310), id(302), id(301), id(300)]);
+    expect(read.map((o) => o.id)).toEqual([id(310), id(300), id(301), id(302)]);
+    // the first listed of overlapping overrides is the one core puts on call, also once each winner is gone (A, A, C, B)
+    for (let k = 0; k < listed.length; k += 1) {
+      const rest = listed.slice(k);
+      const { schedule } = coreScheduleOf(rec, rest, [], { from: MONDAY, to: MONDAY + DAY });
+      expect(finalTimeline(schedule, MONDAY, MONDAY + DAY).map((seg) => seg.userId)).toEqual([rest[0]?.userId]);
+    }
+    // one id stored twice (never in the database) falls back to the user id, as core does
+    expect(inWinningOrder([at(300, 5, A), at(300, 5, C)]).map((o) => o.userId)).toEqual([C, A]);
+  });
+
+  it('a write is never judged on a cut window: refused with 409 invalid_state at the given field', () => {
+    expect(() => refuseTruncated(false, 2000, 'body.ends_at')).not.toThrow();
+    expect(() => refuseTruncated(true, 2000, 'body.ends_at')).toThrow(expect.objectContaining({ code: 'invalid_state', field: 'body.ends_at' }));
+    expect(() => refuseTruncated(true, 2000)).toThrow(expect.objectContaining({ code: 'invalid_state', field: undefined }));
   });
 
   it('restrictions: an element of another shape keeps its index and is reported by core; a column that is not a list is reported too', () => {

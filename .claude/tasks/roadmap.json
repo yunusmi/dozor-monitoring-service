@@ -11398,13 +11398,15 @@
       "owns": [
         "apps/web/src/features/imports/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "parseResult refuses negative or non-integer counts, with a test for {created:{a:-1}}",
         "idempotency_in_progress / idempotency_conflict on an apply get their own wait-and-retry text (ru+en)",
         "the apply row sits at the bottom as in the Q3 mockup"
       ],
-      "evidence": [],
+      "evidence": [
+        "review APPROVED (all 3 criteria; no double-import path on a renewed key); imports tests 84/84, web suite 2216/2216 (implementer), web typecheck and lint clean (reviewer), check-diff OK 7 files; qa-live look at the apply row pending (end of project)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

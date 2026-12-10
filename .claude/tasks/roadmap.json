@@ -9063,13 +9063,15 @@
         "apps/worker/src/integration/notifier-wiring.integration.ts",
         "apps/worker/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "invite mail survives an SMTP outage",
         "one mailer",
         "no address in logs"
       ],
-      "evidence": [],
+      "evidence": [
+        "review r1 CHANGES_REQUESTED (retry window docs) -> r2 APPROVED by the same reviewer (309a8026); security verified (sealed token bound to org+invite, payload check of exactly four keys, tenant-scoped re-read, nothing in logs); reviewer runs: crypto 1437, database models 226 incl. the 0004-03 recorded hash, api mail/orgs/auth/public/app 304, worker invite/config/core 206 then 73 after r2; tsc and lint clean in api, worker, database, crypto; check-diff OK 41 files; storage-p23 30/30 once on t251a/b; worker/api/database integration (incl. 0004-03 up/down/up) pending on the Mac"
+      ],
       "review": null,
       "blockers": [],
       "retries": 1,

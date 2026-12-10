@@ -27,7 +27,7 @@ import { tenantOf } from '../services/access.ts';
 import { companyEnvIds } from '../services/store.ts';
 import { evictSnapshots } from '../public/pages.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
-import { useActionToken } from '../push/authenticator.ts';
+import { invalidActionToken, type PushAction, useActionToken } from '../push/authenticator.ts';
 import { type Actor, assertMayChange, assertMayCreate, assertMayPublish, assertOwnIncident, assertScopeAlive, type IncidentAction, incidentNotFound, incidentView as seeIncident, listScope, placeOf, userOf } from './access.ts';
 import { applyAck, applyResolve, type ActionOutcome } from './actions.ts';
 import { INTERIM_MANUAL_PARAMS, lockIncident, type ManualOutcome, manualEscalate, type Query, shareCompany } from './escalate.ts';
@@ -156,7 +156,7 @@ export class IncidentsController {
   @Route(incidentsEscalate)
   async escalate(@Ctx() ctx: RequestContext<typeof incidentsEscalate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const { before, actor } = await this.lockedForChange(ctx, tenant, 'incidents.escalate');
+    const { before, actor } = await this.lockedForChange(ctx, tenant, 'incidents.escalate', 'ESCALATE');
     const outcome: ManualOutcome = await manualEscalate({
       query: tenant.query,
       orgId: tenant.orgId,
@@ -210,7 +210,7 @@ export class IncidentsController {
   @Route(incidentsSnooze)
   async snooze(@Ctx() ctx: RequestContext<typeof incidentsSnooze>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const { incident, before, actor } = await this.lockedForChange(ctx, tenant, 'incidents.ack');
+    const { incident, before, actor } = await this.lockedForChange(ctx, tenant, 'incidents.ack', 'SNOOZE');
     if (incident.status === 'resolved') throw new ApiError('invalid_state', 'a resolved incident cannot be snoozed');
     const userId = userOf(actor);
     const { until } = await snoozeIncident(tenant.query, tenant.orgId, incident.id, userId, ctx.body.minutes);
@@ -332,9 +332,12 @@ export class IncidentsController {
     ctx: RequestContext<typeof incidentsAck | typeof incidentsResolve | typeof incidentsEscalate | typeof incidentsNote | typeof incidentsPostmortemPut | typeof incidentsSnooze>,
     tenant: Tenant,
     action: IncidentAction,
+    /** The action a push/Telegram token must be made for on this route; null: the route never takes one (refused, fail closed). */
+    pushAction: PushAction | null = null,
   ): Promise<Locked> {
     const id = ctx.params.id.toLowerCase();
     assertOwnIncident(ctx, id);
+    if (ctx.principal.kind === 'action_token' && pushAction === null) throw invalidActionToken();
     if (!(await shareCompany(tenant.query, tenant.orgId))) throw incidentNotFound();
     const envIds = await companyEnvIds(tenant);
     assertScopeAlive(ctx, envIds);
@@ -347,7 +350,7 @@ export class IncidentsController {
     const actor = await assertMayChange(ctx, action, place, envIds);
     // A push/Telegram action token is used up here, in this transaction, after the incident lock (a second request with the same token
     // waits for it, then finds the token used): a refusal after this point (409, a fault) rolls it back with the action (T-239).
-    if (ctx.principal.kind === 'action_token') await useActionToken(tenant.query, tenant.orgId, ctx.principal);
+    if (ctx.principal.kind === 'action_token' && pushAction !== null) await useActionToken(tenant.query, tenant.orgId, ctx.principal, pushAction);
     return { incident: locked.incident, before, actor };
   }
 
@@ -357,7 +360,7 @@ export class IncidentsController {
     decide: (q: Query, orgId: string, incident: Incident, actor: Actor, now: number) => Promise<ActionOutcome>,
   ): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const { incident, before, actor } = await this.lockedForChange(ctx, tenant, action);
+    const { incident, before, actor } = await this.lockedForChange(ctx, tenant, action, action === 'incidents.ack' ? 'ACK' : null);
     const outcome = await decide(tenant.query, tenant.orgId, incident, actor, ctx.now.getTime());
     switch (outcome.kind) {
       case 'changed':

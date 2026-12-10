@@ -13,8 +13,9 @@ const TOKEN_ID = '0190a5b2-0000-7000-8000-00000000000c';
 const INCIDENT = '0190a5b2-0000-7000-8000-00000000000d';
 const OTHER = '0190a5b2-0000-7000-8000-00000000000e';
 const NOW = new Date(Date.UTC(2026, 11, 5, 3, 0));
-const USE_SQL =
-  'UPDATE ack_tokens SET used_at = now() WHERE org_id = $1 AND id = $2 AND incident_id = $3 AND user_id = $4 AND used_at IS NULL AND expires_at > now() RETURNING id';
+const USE_SQL = `UPDATE ack_tokens SET used_at = now()
+      WHERE org_id = $1 AND id = $2 AND incident_id = $3 AND user_id = $4 AND $5::text = ANY(actions) AND used_at IS NULL AND expires_at > now()
+      RETURNING id`;
 
 interface TokenRow {
   org_id: string;
@@ -24,6 +25,7 @@ interface TokenRow {
   token_hash: Buffer;
   expires_at: Date;
   used_at: Date | null;
+  actions: string[];
 }
 
 type Query = (sql: string, values?: readonly unknown[]) => Promise<Record<string, unknown>[]>;
@@ -31,7 +33,7 @@ type Query = (sql: string, values?: readonly unknown[]) => Promise<Record<string
 /** `databaseNow`: the clock of the fake database, the only clock the authenticator judges the expiry by. */
 function world(expiresAt = new Date(NOW.getTime() + 30 * 60_000), databaseNow = NOW, row: Partial<TokenRow> = {}) {
   const issued = issueToken('ack');
-  const table: TokenRow[] = [{ org_id: ORG, id: TOKEN_ID, incident_id: INCIDENT, user_id: USER, token_hash: issued.hash, expires_at: expiresAt, used_at: null, ...row }];
+  const table: TokenRow[] = [{ org_id: ORG, id: TOKEN_ID, incident_id: INCIDENT, user_id: USER, token_hash: issued.hash, expires_at: expiresAt, used_at: null, actions: ['ACK', 'ESCALATE', 'SNOOZE'], ...row }];
   const scopes: string[] = [];
   const database = {
     lookup: (_kind: string, hash: Uint8Array, fn: (scope: { query: Query }) => Promise<unknown>) => {
@@ -53,8 +55,8 @@ function world(expiresAt = new Date(NOW.getTime() + 30 * 60_000), databaseNow = 
   /** The query of the request transaction: the conditional UPDATE of useActionToken. */
   const query: Query = (sql, values = []) => {
     expect(sql).toBe(USE_SQL);
-    const [org, id, incident, user] = values as [string, string, string, string];
-    const hit = table.filter((r) => r.org_id === org && r.id === id && r.incident_id === incident && r.user_id === user && r.used_at === null && r.expires_at > databaseNow);
+    const [org, id, incident, user, action] = values as [string, string, string, string, string];
+    const hit = table.filter((r) => r.org_id === org && r.id === id && r.incident_id === incident && r.user_id === user && r.actions.includes(action) && r.used_at === null && r.expires_at > databaseNow);
     for (const r of hit) r.used_at = databaseNow;
     return Promise.resolve(hit.map((r) => ({ id: r.id })));
   };
@@ -156,9 +158,9 @@ describe('useActionToken', () => {
   it('uses the token once: a second use (a replay, or the request that waited for the row) is token_invalid', async () => {
     const w = world();
     const principal = await principalOf(w);
-    await useActionToken(w.query, ORG, principal);
+    await useActionToken(w.query, ORG, principal, 'ACK');
     expect(w.table[0]?.used_at).toEqual(NOW);
-    expect(await codeOf(useActionToken(w.query, ORG, principal))).toBe('token_invalid');
+    expect(await codeOf(useActionToken(w.query, ORG, principal, 'ACK'))).toBe('token_invalid');
     // And the authenticator refuses it from now on.
     expect(await codeOf(w.authenticator.authenticate(w.request(w.token)))).toBe('token_invalid');
   });
@@ -166,7 +168,7 @@ describe('useActionToken', () => {
   it('two requests at once with the same token: exactly one uses it', async () => {
     const w = world();
     const [p1, p2] = [await principalOf(w), await principalOf(w)];
-    const results = await Promise.allSettled([useActionToken(w.query, ORG, p1), useActionToken(w.query, ORG, p2)]);
+    const results = await Promise.allSettled([useActionToken(w.query, ORG, p1, 'ACK'), useActionToken(w.query, ORG, p2, 'ACK')]);
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
   });
 
@@ -176,7 +178,7 @@ describe('useActionToken', () => {
     const row = w.table[0];
     if (row === undefined) throw new Error('a row');
     row.expires_at = new Date(NOW.getTime() - 1);
-    expect(await codeOf(useActionToken(w.query, ORG, principal))).toBe('token_invalid');
+    expect(await codeOf(useActionToken(w.query, ORG, principal, 'ACK'))).toBe('token_invalid');
     expect(row.used_at).toBeNull();
   });
 
@@ -184,15 +186,34 @@ describe('useActionToken', () => {
     const w = world();
     const principal = await principalOf(w);
     for (const changed of [{ ...principal, incidentId: OTHER }, { ...principal, userId: OTHER }, { ...principal, tokenId: OTHER }]) {
-      expect(await codeOf(useActionToken(w.query, ORG, changed))).toBe('token_invalid');
+      expect(await codeOf(useActionToken(w.query, ORG, changed, 'ACK'))).toBe('token_invalid');
     }
+    expect(w.table[0]?.used_at).toBeNull();
+  });
+
+  it('only for an action the token was made for: another action is token_invalid and leaves it good for its own', async () => {
+    const w = world(undefined, undefined, { actions: ['ACK'] });
+    const principal = await principalOf(w);
+    for (const action of ['ESCALATE', 'SNOOZE'] as const) expect(await codeOf(useActionToken(w.query, ORG, principal, action))).toBe('token_invalid');
+    expect(w.table[0]?.used_at).toBeNull();
+    await useActionToken(w.query, ORG, principal, 'ACK');
+    expect(w.table[0]?.used_at).toEqual(NOW);
+    const none = world(undefined, undefined, { actions: [] });
+    expect(await codeOf(useActionToken(none.query, ORG, await principalOf(none), 'ACK'))).toBe('token_invalid');
+  });
+
+  it('an action that is not a push action is a defect, never sent to the database', async () => {
+    const w = world();
+    const principal = await principalOf(w);
+    const bad: unknown = 'ack';
+    await expect(useActionToken(w.query, ORG, principal, bad as 'ACK')).rejects.toThrow('unknown push action');
     expect(w.table[0]?.used_at).toBeNull();
   });
 
   it('only in the scope of its own company', async () => {
     const w = world();
     const principal = await principalOf(w);
-    await expect(useActionToken(w.query, OTHER, principal)).rejects.toThrow('own company');
+    await expect(useActionToken(w.query, OTHER, principal, 'ACK')).rejects.toThrow('own company');
     expect(w.table[0]?.used_at).toBeNull();
   });
 });

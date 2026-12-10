@@ -12534,7 +12534,7 @@
       "owns": [
         "apps/api/src/modules/status/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "pages under a DNS row revoked from the status editor are released in the same transaction and answer 404 in the same process",
         "lock order as T-356",

@@ -10,8 +10,8 @@ import { edgeMiddleware } from './edge.ts';
 import { FEED_PARAMS, PUBLIC_FEED, PublicFeed } from './feed.ts';
 import { SmtpSubscriptionMailer, type SubscriptionMailer } from './mail.ts';
 import { SnapshotCache } from './pages.ts';
-import { DOMAINS, EMAIL_LIMITER, PUBLIC_SETTINGS, publicController, SNAPSHOTS, SUBSCRIPTION_MAILER } from './public.controller.ts';
-import { type PublicSettings, publicSettingsFromEnv, SUBSCRIBE_LIMITS, type SubscribeLimits } from './settings.ts';
+import { DOMAINS, EMAIL_LIMITER, PUBLIC_SETTINGS, publicController, SNAPSHOTS, SUBSCRIBER_CAP, SUBSCRIPTION_MAILER } from './public.controller.ts';
+import { type PublicSettings, publicSettingsFromEnv, SUBSCRIBE_LIMITS, type SubscribeLimits, SUBSCRIBERS_PER_PAGE, subscriberCap } from './settings.ts';
 
 export interface PublicModuleOptions {
   readonly settings: PublicSettings;
@@ -20,6 +20,8 @@ export interface PublicModuleOptions {
   readonly limits?: SubscribeLimits;
   readonly prefixes?: readonly PublicPrefix[];
   readonly feed?: PublicFeed;
+  /** Subscribers a page holds (default SUBSCRIBERS_PER_PAGE); tests pass a small one. */
+  readonly subscribersPerPage?: number;
 }
 
 const ADDRESS_LIMITER = Symbol('dozor.public.address-limiter');
@@ -37,6 +39,7 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
   const feed = options.feed ?? new PublicFeed(FEED_PARAMS);
   const snapshots = new SnapshotCache(feed.params);
   const smtp = options.settings.smtp;
+  const cap = subscriberCap(options.subscribersPerPage ?? SUBSCRIBERS_PER_PAGE);
 
   class PublicModule implements NestModule {
     constructor(
@@ -58,6 +61,7 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
       { provide: PUBLIC_SETTINGS, useValue: options.settings },
       { provide: ADDRESS_LIMITER, useValue: new RateLimiter(limits.address) },
       { provide: EMAIL_LIMITER, useValue: new RateLimiter(limits.email) },
+      { provide: SUBSCRIBER_CAP, useValue: cap },
       options.mailer !== undefined
         ? { provide: SUBSCRIPTION_MAILER, useValue: options.mailer }
         : {

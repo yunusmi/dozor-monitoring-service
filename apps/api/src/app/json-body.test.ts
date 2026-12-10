@@ -125,8 +125,8 @@ describe('reading the body', () => {
 });
 
 describe('a route without a body (T-211)', () => {
-  const none = { maxBytes: 64, ignored: false };
-  const ping = { maxBytes: 64, ignored: true };
+  const none = { maxBytes: 64, dropsNonJson: false };
+  const ping = { maxBytes: 64, dropsNonJson: true };
 
   /** A stream that counts its reads: pulled 0 times means not a byte was read. */
   function counted(headers: Record<string, string>, chunk = 'x'.repeat(1024)): { stream: IncomingMessage; pulls: () => number } {
@@ -186,11 +186,12 @@ describe('a route without a body (T-211)', () => {
     expect((await failure(readNoBody(request('ok', { 'transfer-encoding': 'chunked' }), none))).code).toBe('unsupported');
   });
 
-  it('a heartbeat drops a small body of any type (curl -d), JSON and broken bytes included', async () => {
+  it('a heartbeat drops a small body not declared JSON (curl -d, no type, broken bytes); a JSON one still goes to the contract', async () => {
     const form = { 'content-type': 'application/x-www-form-urlencoded', 'content-length': '9' };
     expect(await readNoBody(request('status=ok', form), ping)).toBeUndefined();
     expect(await readNoBody(request('ok', { 'transfer-encoding': 'chunked' }), ping)).toBeUndefined();
-    expect(await readNoBody(request('{"a":1}'), ping)).toBeUndefined();
+    expect(await readNoBody(request('{"a":1}'), ping)).toEqual({ a: 1 });
+    expect((await failure(readNoBody(request('{"a":'), ping))).code).toBe('validation_failed');
     expect(await readNoBody(request('{"a":', { 'content-type': 'text/plain' }), ping)).toBeUndefined();
     expect(await readNoBody(request(Buffer.from([0xff, 0xfe]), { 'content-type': 'application/octet-stream' }), ping)).toBeUndefined();
     expect(await readNoBody(request('x'.repeat(64), {}), ping)).toBeUndefined();

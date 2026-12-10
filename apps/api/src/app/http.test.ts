@@ -807,13 +807,17 @@ describe('a route without a body reads a few bytes at most (T-211)', () => {
     expect(errorOf(form.body).code).toBe('unsupported');
   });
 
-  it('a heartbeat URL takes what `curl -d` sends (form-urlencoded, no type, chunked) and drops it; a larger one is 413', async () => {
+  it('a heartbeat URL takes what `curl -d` sends (form-urlencoded, no type, chunked) and drops it; JSON is checked; a larger one is 413', async () => {
     const curl = { ...pingAs, 'content-type': 'application/x-www-form-urlencoded', 'content-length': '9' };
     expect(await send('/api/v1/orgs/acme/t/beat', { method: 'GET', headers: curl, chunks: ['status=ok'], end: true })).toMatchObject({ status: 200, body: { org: ORG } });
     const untyped = await send('/api/v1/orgs/acme/t/beat', { method: 'GET', headers: { ...pingAs, 'content-length': '64' }, chunks: ['x'.repeat(64)], end: true });
     expect(untyped).toMatchObject({ status: 200, body: { org: ORG } });
     const chunked = await send('/api/v1/orgs/acme/t/beat', { method: 'GET', headers: { ...pingAs, 'transfer-encoding': 'chunked' }, chunks: ['{"a":1}'], end: true });
     expect(chunked).toMatchObject({ status: 200, body: { org: ORG } });
+    // A body declared JSON is not dropped: the contract (no fields) refuses one with content.
+    const json = await send('/api/v1/orgs/acme/t/beat', { method: 'GET', headers: { ...pingAs, 'content-type': 'application/json', 'content-length': '7' }, chunks: ['{"a":1}'], end: true });
+    expect(json.status).toBe(400);
+    expect(errorOf(json.body)).toMatchObject({ code: 'validation_failed', field: 'body.a' });
     const log = await send('/api/v1/orgs/acme/t/beat', { method: 'GET', headers: { ...pingAs, 'content-type': 'text/plain', 'content-length': '65' }, chunks: ['x'.repeat(65)], end: true });
     expect(log.status).toBe(413);
     expect(errorOf(log.body).code).toBe('payload_too_large');

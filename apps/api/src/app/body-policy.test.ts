@@ -27,11 +27,11 @@ describe('which routes take a body (T-211)', () => {
 
   it('a heartbeat URL ignores a small body; another route without a body checks it as JSON; a body route reads 1 MiB of JSON', () => {
     for (const endpoint of [heartbeatPing, heartbeatStart, heartbeatFinish, heartbeatFail]) {
-      expect(bodyPolicyOf(endpoint), endpoint.id).toEqual({ kind: 'none', maxBytes: NO_BODY_MAX_BYTES, ignored: true });
+      expect(bodyPolicyOf(endpoint), endpoint.id).toEqual({ kind: 'none', maxBytes: NO_BODY_MAX_BYTES, dropsNonJson: true });
     }
-    expect(bodyPolicyOf({ auth: PUBLIC, body: NoBody })).toEqual({ kind: 'none', maxBytes: NO_BODY_MAX_BYTES, ignored: false });
-    expect(bodyPolicyOf({ auth: [...PATH_TOKEN, ...USER], body: NoBody })).toMatchObject({ kind: 'none', ignored: false });
-    expect(bodyPolicyOf({ auth: [], body: NoBody })).toMatchObject({ kind: 'none', ignored: false });
+    expect(bodyPolicyOf({ auth: PUBLIC, body: NoBody })).toEqual({ kind: 'none', maxBytes: NO_BODY_MAX_BYTES, dropsNonJson: false });
+    expect(bodyPolicyOf({ auth: [...PATH_TOKEN, ...USER], body: NoBody })).toMatchObject({ kind: 'none', dropsNonJson: false });
+    expect(bodyPolicyOf({ auth: [], body: NoBody })).toMatchObject({ kind: 'none', dropsNonJson: false });
     expect(bodyPolicyOf({ auth: PATH_TOKEN, body: z.strictObject({ a: z.string() }) })).toEqual({ kind: 'json', limits: DEFAULT_BODY_LIMITS });
     expect(NO_BODY_MAX_BYTES).toBeLessThanOrEqual(64);
   });

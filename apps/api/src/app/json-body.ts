@@ -216,15 +216,20 @@ export async function readJsonBody(request: IncomingMessage, limits: BodyLimits 
 
 /**
  * The body of a route that takes none (body-policy.ts): at most `maxBytes` are read, so a large body (declared, or chunked without a
- * length) is refused with 413 before it is buffered and the connection closed. What fits is `{}` for the contract to check (JSON only),
- * or, `ignored` (a heartbeat called by `curl -d`), dropped whatever its content type.
+ * length) is refused with 413 before it is buffered and the connection closed. What fits is JSON for the contract to check (`{}`
+ * passes); with `dropsNonJson` (a heartbeat called by `curl -d`) a body that is not declared JSON (form-urlencoded, text, no type) is
+ * dropped instead of refused as unsupported. A JSON body is checked by the contract on every route.
  */
-export async function readNoBody(request: IncomingMessage, policy: { readonly maxBytes: number; readonly ignored: boolean }): Promise<unknown> {
+export async function readNoBody(request: IncomingMessage, policy: { readonly maxBytes: number; readonly dropsNonJson: boolean }): Promise<unknown> {
   if (declaresTooMuch(request, policy.maxBytes)) throw noBodyTooLarge();
-  if (!policy.ignored && announcesBody(request) && !isJsonContentType(request.headers['content-type'])) throw notJson();
+  const json = isJsonContentType(request.headers['content-type']);
+  if (!policy.dropsNonJson && announcesBody(request) && !json) throw notJson();
   const bytes = await readCapped(request, policy.maxBytes, noBodyTooLarge);
   if (wasAborted(request)) throw aborted();
-  if (bytes.length === 0 || policy.ignored) return undefined;
-  if (!isJsonContentType(request.headers['content-type'])) throw new ApiError('unsupported', 'the body must be application/json');
+  if (bytes.length === 0) return undefined;
+  if (!json) {
+    if (policy.dropsNonJson) return undefined;
+    throw new ApiError('unsupported', 'the body must be application/json');
+  }
   return parseJsonBody(decodeUtf8(bytes), DEFAULT_BODY_LIMITS);
 }

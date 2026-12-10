@@ -43,12 +43,15 @@ past SHIFT_HORIZON_MS (35 days, a parameter) or when off call. Overrides truncat
 - Instants: every time of a request (override and swap ranges, timeline/overrides/vacations ranges, `start_at` of simulate) must lie in
   1970..9999 UTC, the instants core computes; outside it is `validation_failed` at its field.
 - Truncation: at most 2000 overrides per schedule are read for a question (the newest). When there are more, the timeline and every
-  simulated step naming that schedule carry `overrides_truncated` (logged as `oncall.overrides_truncated`).
-- Restrictions are read from the database as the worker reads them (other keys of a stored element are not looked at); a request must
-  send exactly `{type, from, to}`.
-- Restrictions: the contract has one record per layer, stored as a list of `{type: 'critical_only', from, to}` (what the worker reads).
-  A stored element of another shape is skipped by core and reported: `ignored_entries` is logged (`oncall.ignored_entries`, paths only)
-  and returned in `warnings` of the timeline and the simulation.
+  simulated step naming that schedule carry `overrides_truncated` (logged as `oncall.overrides_truncated`). A write is never judged on a
+  cut window (T-284): an override, a swap request or a swap accept whose range touches more than 2000 overrides is refused with 409
+  `invalid_state` (field `body.ends_at` for the first two), nothing is written; a shorter range is judged.
+- `GET .../overrides` lists in winning order: the newest `created_at` first, of the same instant the greater id (core's order; the
+  store reads `created_at DESC, id` as the worker, so the controller sorts the ties).
+- Restrictions: the contract has one record per layer, stored as a list of `{type: 'critical_only', from, to}` (what the worker reads); a
+  request must send exactly `{type, from, to}`. They are read from the database as the worker reads them (other keys of a stored element
+  are not looked at); a stored element of another shape is skipped by core and reported: `ignored_entries` is logged
+  (`oncall.ignored_entries`, paths only) and returned in `warnings` of the timeline and the simulation.
 - Policies: every PATCH bumps `version`, also an empty one. Bindings come in no particular order. Unchanged steps that name people or schedules which went since are not re-checked.
 - Swaps: both people of an accepted swap get an outbox row (`source: 'oncall_swap'`, see swaps.ts). The notifier does not read that
   source yet.

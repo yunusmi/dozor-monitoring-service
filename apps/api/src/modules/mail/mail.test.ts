@@ -1,0 +1,151 @@
+// One SMTP mailer per API process (T-251): sign-in mail and the mail of status page subscriptions share the transport of the mail module,
+// which is made once and closed once at shutdown. No database and no mail server: the transport is a recorder.
+import 'reflect-metadata';
+import { randomBytes } from 'node:crypto';
+import type { INestApplication } from '@nestjs/common';
+import { parseKeyring } from '@dozor/crypto/keyring';
+import type { MailerConfig, MailMessage, SendResult } from '@dozor/mailer/mailer';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createApi } from '../../app/bootstrap.ts';
+import { createLogger } from '../../app/logger.ts';
+import type { ApiDatabase } from '../../app/tokens.ts';
+import { defineAuthCore } from '../auth/core.ts';
+import type { AuthMailer } from '../auth/mail.ts';
+import { authCore } from '../auth/module.ts';
+import { authSettingsFromEnv } from '../auth/settings.ts';
+import { AUTH_MAIL } from '../auth/tokens.ts';
+import type { SubscriptionMailer } from '../public/mail.ts';
+import { apiModule as publicApiModule, publicModule } from '../public/module.ts';
+import { SUBSCRIPTION_MAILER } from '../public/public.controller.ts';
+import { publicSettingsFromEnv } from '../public/settings.ts';
+import { defineMailModule, mailDomain, mailerConfig, ProcessMailer } from './mailer.ts';
+import { apiModule, processMail } from './module.ts';
+
+const PASSWORD = 'smtp-secret-pa55word';
+const settings = authSettingsFromEnv({ SMTP_URL: `smtp://mailer:${PASSWORD}@smtp.example.com:587`, MAIL_FROM: 'noreply@mail.dozor.example' });
+const smtp = settings.smtp;
+if (smtp === null) throw new Error('the test settings have SMTP');
+
+/** A factory of recording transports: every mailer it made, what each sent, how often each was closed. */
+function transports() {
+  const made: { config: MailerConfig; sent: MailMessage[]; closed: number }[] = [];
+  const make = (config: MailerConfig) => {
+    const one = { config, sent: [] as MailMessage[], closed: 0 };
+    made.push(one);
+    return {
+      send: (message: MailMessage): Promise<SendResult> => {
+        one.sent.push(message);
+        return Promise.resolve({ status: 'sent', messageId: message.messageId, kind: message.kind });
+      },
+      close: (): Promise<void> => {
+        one.closed += 1;
+        return Promise.resolve();
+      },
+    };
+  };
+  return { made, make };
+}
+
+const database = { models: {}, close: () => Promise.resolve() } as unknown as ApiDatabase;
+let app: INestApplication | null = null;
+afterEach(async () => {
+  await app?.close();
+  app = null;
+});
+
+async function start(modules: Parameters<typeof createApi>[0]['modules']): Promise<INestApplication> {
+  app = await createApi({
+    database,
+    keyring: parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`),
+    logger: createLogger(() => undefined),
+    modules,
+    limits: { address: { limit: 1000, windowMs: 60_000 }, caller: { limit: 1000, windowMs: 60_000 } },
+  });
+  return app;
+}
+
+const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+describe('one SMTP mailer per process (T-251)', () => {
+  it('sign-in and subscription mail hold the same transport: made once, both send through it, closed once at shutdown', async () => {
+    const t = transports();
+    const mail = defineMailModule(smtp, t.make);
+    const core = defineAuthCore({ settings, mail, sessionEvents: { sessionEnded: () => undefined } });
+    const started = await start([
+      { name: 'auth-core', module: core },
+      { name: 'public', module: publicModule({ settings: publicSettingsFromEnv({}, smtp), mail }) },
+    ]);
+    expect(t.made).toHaveLength(1);
+    started.get<AuthMailer>(AUTH_MAIL, { strict: false }).send({ kind: 'password_changed', to: 'a@example.test', locale: 'ru' });
+    started.get<SubscriptionMailer>(SUBSCRIPTION_MAILER, { strict: false }).send({ to: 'b@example.test', pageName: 'Acme', confirmUrl: 'https://s/c', unsubscribeUrl: 'https://s/u' });
+    await flush();
+    expect(t.made[0]?.sent.map((m) => [m.to, m.kind])).toEqual([
+      ['a@example.test', 'auth'],
+      ['b@example.test', 'notification'],
+    ]);
+    expect(t.made[0]?.sent.map((m) => m.messageId.replace(/^<(\w+)-[^@]+@/, '<$1@'))).toEqual(['<auth@mail.dozor.example>', '<status@mail.dozor.example>']);
+    await started.close();
+    app = null;
+    expect(t.made[0]?.closed).toBe(1);
+  });
+
+  it('two mail modules are two transports: sharing comes from importing the same class', async () => {
+    const t = transports();
+    const core = defineAuthCore({ settings, mail: defineMailModule(smtp, t.make), sessionEvents: { sessionEnded: () => undefined } });
+    await start([
+      { name: 'auth-core', module: core },
+      { name: 'public', module: publicModule({ settings: publicSettingsFromEnv({}, smtp), mail: defineMailModule(smtp, t.make) }) },
+    ]);
+    expect(t.made).toHaveLength(2);
+  });
+
+  it('the modules of the process import the one processMail, which is discovered as `mail`', () => {
+    const imports = (module: unknown): unknown[] => (Reflect.getMetadata('imports', module as object) as unknown[] | undefined) ?? [];
+    expect(apiModule).toEqual({ name: 'mail', module: processMail });
+    expect(imports(authCore)).toContain(processMail);
+    expect(imports(publicApiModule.module)).toContain(processMail);
+  });
+
+  it('without SMTP_URL there is no transport: both senders log that mail is not configured', async () => {
+    const lines: string[] = [];
+    const none = authSettingsFromEnv({});
+    const mail = defineMailModule(none.smtp);
+    app = await createApi({
+      database,
+      keyring: parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`),
+      logger: createLogger((_level, line) => void lines.push(line)),
+      modules: [
+        { name: 'auth-core', module: defineAuthCore({ settings: none, mail, sessionEvents: { sessionEnded: () => undefined } }) },
+        { name: 'public', module: publicModule({ settings: publicSettingsFromEnv({}, null), mail }) },
+      ],
+      limits: { address: { limit: 1000, windowMs: 60_000 }, caller: { limit: 1000, windowMs: 60_000 } },
+    });
+    app.get<AuthMailer>(AUTH_MAIL, { strict: false }).send({ kind: 'password_changed', to: 'a@example.test', locale: 'en' });
+    app.get<SubscriptionMailer>(SUBSCRIPTION_MAILER, { strict: false }).send({ to: 'b@example.test', pageName: 'Acme', confirmUrl: 'https://s/c', unsubscribeUrl: 'https://s/u' });
+    expect(lines.some((line) => line.includes('auth.mail_not_configured'))).toBe(true);
+    expect(lines.some((line) => line.includes('status.subscription_mail_not_configured'))).toBe(true);
+    expect(lines.join('\n')).not.toContain('example.test');
+  });
+});
+
+describe('the process mailer', () => {
+  it('one configuration: the server of SMTP_URL, the sender, the EHLO name of its domain, bounded sends; the password stays a secret', () => {
+    const config = mailerConfig(smtp);
+    expect(config).toMatchObject({ host: 'smtp.example.com', port: 587, tlsMode: 'starttls', from: 'noreply@mail.dozor.example', clientName: 'mail.dozor.example' });
+    expect(config.limits.maxConcurrentSends).toBe(8);
+    expect(config.auth?.user).toBe('mailer');
+    expect(config.auth?.password.reveal()).toBe(PASSWORD);
+    expect(JSON.stringify(config)).not.toContain(PASSWORD);
+    expect(mailDomain('a@b.example')).toBe('b.example');
+    expect(mailDomain('nobody')).toBe('nobody');
+    expect(mailDomain('nobody@')).toBe('dozor.dev');
+  });
+
+  it('close is idempotent: the transport is closed once', async () => {
+    const t = transports();
+    const mailer = new ProcessMailer(smtp, t.make);
+    await Promise.all([mailer.close(), mailer.close()]);
+    await mailer.close();
+    expect(t.made[0]?.closed).toBe(1);
+  });
+});

@@ -4,6 +4,8 @@ import { Inject, type MiddlewareConsumer, Module, type NestModule, RequestMethod
 import { type ApiModuleDefinition, CLOCK, type Clock, LOGGER, type Logger } from '../../app/index.ts';
 import { RateLimiter } from '../../app/rate-limit.ts';
 import { authSettingsFromEnv } from '../auth/settings.ts';
+import { defineMailModule, SMTP_MAILER, type SmtpTransport } from '../mail/mailer.ts';
+import { processMail } from '../mail/module.ts';
 import { PUBLIC_API_PREFIXES, type PublicPrefix, publicSet } from './descriptors.ts';
 import { DomainCache } from './domains.ts';
 import { edgeMiddleware } from './edge.ts';
@@ -15,8 +17,13 @@ import { type PublicSettings, publicSettingsFromEnv, SUBSCRIBE_LIMITS, type Subs
 
 export interface PublicModuleOptions {
   readonly settings: PublicSettings;
-  /** Tests pass their own; default: SMTP of the settings, or a stand-in that logs that mail is not configured. */
+  /** Tests pass their own; default: the mailer of `mail`, or a stand-in that logs that mail is not configured. */
   readonly mailer?: SubscriptionMailer;
+  /**
+   * The mail module whose SMTP_MAILER the default sender uses (the module of the process passes processMail of modules/mail, the one
+   * the sign-in core imports too: one transport, T-251). Default: a module of its own on `settings.smtp`. Not imported with `mailer`.
+   */
+  readonly mail?: Type<unknown>;
   readonly limits?: SubscribeLimits;
   readonly prefixes?: readonly PublicPrefix[];
   readonly feed?: PublicFeed;
@@ -38,7 +45,6 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
   const limits = options.limits ?? SUBSCRIBE_LIMITS;
   const feed = options.feed ?? new PublicFeed(FEED_PARAMS);
   const snapshots = new SnapshotCache(feed.params);
-  const smtp = options.settings.smtp;
   const cap = subscriberCap(options.subscribersPerPage ?? SUBSCRIBERS_PER_PAGE);
 
   class PublicModule implements NestModule {
@@ -53,6 +59,7 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
     }
   }
   Module({
+    imports: options.mailer === undefined ? [options.mail ?? defineMailModule(options.settings.smtp)] : [],
     controllers: prefixes.map((prefix) => publicController(publicSet(prefix))),
     providers: [
       { provide: SNAPSHOTS, useValue: snapshots },
@@ -66,8 +73,9 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
         ? { provide: SUBSCRIPTION_MAILER, useValue: options.mailer }
         : {
             provide: SUBSCRIPTION_MAILER,
-            useFactory: (logger: Logger): SubscriptionMailer => (smtp === null ? new UnconfiguredMailer(logger) : new SmtpSubscriptionMailer(smtp, logger)),
-            inject: [LOGGER],
+            useFactory: (logger: Logger, transport: SmtpTransport | null): SubscriptionMailer =>
+              transport === null ? new UnconfiguredMailer(logger) : new SmtpSubscriptionMailer(transport, logger),
+            inject: [LOGGER, SMTP_MAILER],
           },
     ],
   })(PublicModule);
@@ -76,5 +84,5 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
 
 export const apiModule: ApiModuleDefinition = {
   name: 'public',
-  module: publicModule({ settings: publicSettingsFromEnv(process.env, authSettingsFromEnv(process.env).smtp) }),
+  module: publicModule({ settings: publicSettingsFromEnv(process.env, authSettingsFromEnv(process.env).smtp), mail: processMail }),
 };

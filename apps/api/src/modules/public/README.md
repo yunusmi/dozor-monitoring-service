@@ -38,7 +38,8 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   as the worker's fan-out), so parallel confirms at the cap never pass it. RSS stores nothing and takes no place.
 - Settings (PROVISIONAL names, Q-24): `STATUS_LINK_KEYS` (base64 keys >= 32 bytes, comma separated, the first signs),
   `STATUS_PUBLIC_URL` (origin of apps/status; links are `<origin>/<slug>/subscription?confirm=` / `?unsubscribe=`, the page there POSTs
-  the token), SMTP of the auth settings. Without any of them an email subscription answers 503 `unavailable`.
+  the token), SMTP of the auth settings. Without any of them an email subscription answers 503 `unavailable`. The mails leave through
+  the one SMTP mailer of the process (`modules/mail`, T-251), shared with sign-in and closed at shutdown.
 
 - Custom domain (domains.ts): `{host}` is a Host value as a browser sent it; it is lower-cased, its port and final dot dropped, then
   checked with the name rules of the domains module (`parseDomain`, DOMAIN_RULES: no address, no single label, no special-use name,

@@ -3,9 +3,9 @@
 // (no account enumeration, the time of the SMTP dialogue is not part of the answer). A failure is logged with its code only; the
 // address, the code and the link never reach a log.
 import { randomUUID } from 'node:crypto';
-import { createMailer, isPlainAddress, type Mailer, MailerError, secret } from '@dozor/mailer/mailer';
+import { isPlainAddress, MailerError } from '@dozor/mailer/mailer';
 import type { Logger } from '../../app/index.ts';
-import type { AuthSettings } from './settings.ts';
+import type { SmtpTransport } from '../mail/mailer.ts';
 
 export type Locale = 'ru' | 'en';
 
@@ -49,42 +49,23 @@ export function renderAuthMail(mail: AuthMail): { subject: string; text: string 
   }
 }
 
-/** Sends through @dozor/mailer (T-029). One mailer per process; a send runs in the background. */
+/** Sends through the one mailer of the process (modules/mail, T-251); a send runs in the background. */
 export class SmtpAuthMailer implements AuthMailer {
-  readonly #mailer: Mailer;
-  readonly #domain: string;
-
   constructor(
-    settings: NonNullable<AuthSettings['smtp']>,
+    private readonly transport: SmtpTransport,
     private readonly logger: Logger,
-  ) {
-    this.#domain = settings.from.slice(settings.from.indexOf('@') + 1) || 'dozor.dev';
-    this.#mailer = createMailer({
-      host: settings.host,
-      port: settings.port,
-      tlsMode: settings.tlsMode,
-      ...(settings.user === null || settings.password === null ? {} : { auth: { user: settings.user, password: secret(settings.password) } }),
-      from: settings.from,
-      clientName: this.#domain,
-      timeouts: { totalTimeoutMs: 30_000, connectTimeoutMs: 10_000, greetingTimeoutMs: 10_000, idleTimeoutMs: 10_000, closeTimeoutMs: 2_000 },
-      limits: { maxConcurrentSends: 8, maxServerResponseBytes: 16_384, maxBodyBytes: 100_000 },
-    });
-  }
+  ) {}
 
   send(mail: AuthMail): void {
     const { subject, text } = renderAuthMail(mail);
-    const messageId = `<auth-${randomUUID()}@${this.#domain}>`;
-    this.#mailer.send({ to: mail.to, subject, text, messageId, kind: 'auth' }).then(
+    const messageId = `<auth-${randomUUID()}@${this.transport.domain}>`;
+    this.transport.mailer.send({ to: mail.to, subject, text, messageId, kind: 'auth' }).then(
       () => undefined,
       (error: unknown) => {
         const code = error instanceof MailerError ? error.code : 'unknown';
         this.logger.warn('auth.mail_failed', { kind: mail.kind, code });
       },
     );
-  }
-
-  close(): Promise<void> {
-    return this.#mailer.close();
   }
 }
 
@@ -97,8 +78,9 @@ export class UnconfiguredAuthMailer implements AuthMailer {
   }
 }
 
-export function createAuthMailer(settings: AuthSettings, logger: Logger): AuthMailer {
-  return settings.smtp === null ? new UnconfiguredAuthMailer(logger) : new SmtpAuthMailer(settings.smtp, logger);
+/** The sender of sign-in mail on the mailer of the process (SMTP_MAILER of modules/mail; null without SMTP_URL). */
+export function createAuthMailer(transport: SmtpTransport | null, logger: Logger): AuthMailer {
+  return transport === null ? new UnconfiguredAuthMailer(logger) : new SmtpAuthMailer(transport, logger);
 }
 
 /**

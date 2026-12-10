@@ -57,6 +57,8 @@ const env = (over: Record<string, string> = {}) => ({
   SMTP_TLS: 'plain-loopback',
   SMTP_FROM: 'alerts@notify.dozor.example',
   NOTIFIER_MESSAGE_ID_DOMAIN: 'notify.dozor.example',
+  // NOTIFIER_EMAIL=on needs the keyring of the invite mail (T-251)
+  ENCRYPTION_KEY: KEY,
   ...over,
 });
 

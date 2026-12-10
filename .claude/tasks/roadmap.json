@@ -9117,7 +9117,7 @@
       "priority": "P2",
       "title": "Run a check now on its agent (found during T-218): POST /checks/{id}/run contract + route calling AGENT_COMMANDS.runNow, rate-limited; fan-out to the API process holding the agent connection (RabbitMQ) when it is not local",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-218",
         "T-201"
@@ -9126,7 +9126,12 @@
         "packages/contracts/src/checks/**",
         "packages/contracts/src/endpoint-table.ts",
         "apps/api/src/modules/checks/**",
-        "apps/api/src/modules/agents/commands.ts"
+        "apps/api/src/modules/agents/commands.ts",
+        "apps/api/src/modules/agents/module.ts",
+        "apps/api/src/modules/agents/command-relay.ts",
+        "apps/api/src/modules/agents/command-relay.test.ts",
+        "apps/api/src/modules/agents/commands.test.ts",
+        "apps/api/src/modules/agents/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12644,7 +12649,7 @@
       "priority": "P2",
       "title": "Worker audit rows use source system (found during T-152): domains sweep and janitor scopes write AUDIT_SOURCE system instead of api",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-152"
       ],
@@ -12654,7 +12659,9 @@
         "apps/worker/src/janitor/scopes.ts",
         "apps/worker/src/janitor/scopes.test.ts",
         "apps/worker/src/domains/README.md",
-        "apps/worker/src/janitor/README.md"
+        "apps/worker/src/janitor/README.md",
+        "apps/worker/src/janitor/scopes.integration.ts",
+        "apps/worker/src/domains/reverify.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

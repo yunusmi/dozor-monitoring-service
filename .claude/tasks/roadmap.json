@@ -7536,7 +7536,7 @@
         "apps/api/src/modules/auth/**",
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "SessionResponse of verify-email carries password_kept (or equivalent) without revealing anything to a caller who did not prove the code",
         "the web shows the set-a-new-password notice from it",
@@ -12490,7 +12490,7 @@
       "owns": [
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "after a revoke or delete the page is no longer confirmed and the public domain look-up of the same process answers 404",
         "the new owner's page confirm is not refused by the old claim",
@@ -12500,7 +12500,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T02:18:18.485Z"
     }

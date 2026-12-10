@@ -4,7 +4,9 @@
 //  - `Cache-Control: public, max-age=30` on reads (the CDN of API.md; an error keeps the `no-store` of the error filter);
 //  - `Cross-Origin-Resource-Policy: cross-origin` instead of the foundation's `same-origin` (the badge is an <img> of other sites);
 //  - the address window of SUBSCRIBE_LIMITS on POSTs (subscribe, confirm, unsubscribe), before anything is read.
-// The RSS feed is a route of the controller since T-269 (the contract has `application/rss+xml`), behind the foundation's gates.
+// The RSS feed is a route of the controller since T-269 (the contract has `application/rss+xml`), behind the foundation's gates: it
+// takes a slot of the one in-flight cap of the process (IN_FLIGHT) under the same key as every other route of the address (T-281).
+// This middleware caps nothing in flight; a cap here would be a second one an address gets on top of the foundation's.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ApiError, mapError, sendError } from '../../app/index.ts';
 import { addressKey, type RateLimiter } from '../../app/rate-limit.ts';

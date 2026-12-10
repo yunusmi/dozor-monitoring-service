@@ -7536,7 +7536,7 @@
         "apps/api/src/modules/auth/**",
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "SessionResponse of verify-email carries password_kept (or equivalent) without revealing anything to a caller who did not prove the code",
         "the web shows the set-a-new-password notice from it",
@@ -9996,7 +9996,7 @@
         "apps/api/src/modules/public/edge.ts",
         "apps/api/src/modules/public/module.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "RSS and pipeline requests of one anonymous address share one cap",
         "tests"
@@ -12500,7 +12500,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T02:18:18.485Z"
     }

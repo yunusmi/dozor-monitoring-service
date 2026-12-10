@@ -43,6 +43,7 @@ const contexts: readonly EnvelopeContext[] = [
   { ...base, environmentId: null },
   { purpose: 'totp-secret', userId: ITEM },
   { purpose: 'heartbeat-token', orgId: ORG, checkId: ITEM },
+  { purpose: 'invite-token', orgId: ORG, inviteId: ITEM },
 ];
 
 describe('round trip', () => {
@@ -105,6 +106,8 @@ describe('format', () => {
       '01026b3103030303030303030303030374bee93e1308dcdebf1ca78c18fa4a82f5803a856b5a2c1b0b4027f1'],
     ['heartbeat token', { purpose: 'heartbeat-token', orgId: ORG, checkId: ITEM },
       '01026b310404040404040404040404046cae92c051d36163be447bdc6d4d6bc0aae4765f75e3849a4c2b0407'],
+    ['invite token', { purpose: 'invite-token', orgId: ORG, inviteId: ITEM },
+      '01026b31050505050505050505050505bff0da720e3ee6bebf160a04173a1bfa07d8473ac27fdc41777c4c77'],
   ])('a stored value of version 1 opens: %s', (_name, context, stored) => {
     const fixed = parseKeyring(`k1:active:${createHash('sha256').update('dozor test fixture').digest('base64')}`);
     expect(decrypt(fixed, context, Buffer.from(stored, 'hex')).expose()).toBe('known answer');
@@ -191,6 +194,10 @@ describe('binding to the place', () => {
     { purpose: 'heartbeat-token', orgId: ORG, checkId: ITEM },
     { purpose: 'heartbeat-token', orgId: OTHER, checkId: ITEM },
     { purpose: 'heartbeat-token', orgId: ORG, checkId: OTHER },
+    { purpose: 'invite-token', orgId: ORG, inviteId: ITEM },
+    { purpose: 'invite-token', orgId: OTHER, inviteId: ITEM },
+    { purpose: 'invite-token', orgId: ORG, inviteId: OTHER },
+    { purpose: 'invite-token', orgId: ITEM, inviteId: ORG },
   ];
 
   it('a value opens only in its own place', () => {
@@ -216,6 +223,10 @@ describe('binding to the place', () => {
     ['user undefined', { purpose: 'totp-secret' }],
     ['check undefined', { purpose: 'heartbeat-token', orgId: ORG }],
     ['heartbeat without an org', { purpose: 'heartbeat-token', checkId: ITEM }],
+    ['invite undefined', { purpose: 'invite-token', orgId: ORG }],
+    ['invite not a UUID', { purpose: 'invite-token', orgId: ORG, inviteId: 'inv_1' }],
+    ['invite without an org', { purpose: 'invite-token', inviteId: ITEM }],
+    ['invite under the field name of a check', { purpose: 'invite-token', orgId: ORG, checkId: ITEM }],
     ['unknown purpose', { purpose: 'other', orgId: ORG }],
     ['no purpose', {}],
   ])('invalid context: %s', (_name, context) => {

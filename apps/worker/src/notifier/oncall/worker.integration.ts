@@ -1,6 +1,7 @@
 // T-340 against the dev stand (slot DOZOR_IT_SLOT): a worker built by startWorker with WORKER_SCHEDULED_SENDS=on writes the digest of a
 // company whose send time has come and delivers it once to the address of the channel routed to `digest`, through the mailer the worker
 // made (a fake transport: nothing leaves the process); further passes of the job write and send nothing more; close() stops the jobs.
+import { randomBytes } from 'node:crypto';
 import { uuidv7 } from '@dozor/database/client';
 import type { MailMessage } from '@dozor/mailer/mailer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -35,6 +36,8 @@ const env = {
   SMTP_TLS: 'plain-loopback',
   SMTP_FROM: 'alerts@notify.dozor.example',
   NOTIFIER_MESSAGE_ID_DOMAIN: 'notify.dozor.example',
+  // NOTIFIER_EMAIL=on needs the keyring of the invite mail (T-251)
+  ENCRYPTION_KEY: `k1:active:${randomBytes(32).toString('base64')}`,
 };
 
 function fakeMailer(): WorkerMailer & { readonly sent: MailMessage[] } {

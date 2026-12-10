@@ -702,6 +702,63 @@ describe('0003-98: the latency histograms of hours and days without the results 
   });
 });
 
+describe('0004-03: the outbox kind invite_email (T-251)', () => {
+  const FILE = '0004-03-outbox-invite-mail.cjs';
+  const migration = () => frame.migration(FILE, stepsOf(FILE));
+  const org = '00000000-0000-4000-8000-000000000251';
+  const letter = JSON.stringify({ v: 1, inviteId: '00000000-0000-4000-8000-0000000002a1', locale: 'ru', token: 'AQJrMQ==' });
+  const scoped = async <T>(role: Role, work: (client: pg.Client) => Promise<T>): Promise<T> =>
+    withClient(role, async (client) => {
+      await client.query('BEGIN');
+      try {
+        await client.query(`SELECT set_config('app.org_id', $1, true)`, [org]);
+        const result = await work(client);
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      }
+    });
+  /** The kinds of the outbox rows of the test company, in order. */
+  const kinds = (): Promise<string[]> =>
+    scoped('dozor_owner', async (owner) => (await owner.query<{ kind: string }>('SELECT kind FROM public.outbox WHERE org_id = $1 ORDER BY id', [org])).rows.map((r) => r.kind));
+  /** A company with one notify row and one invite letter, written by the app; deleted afterwards (the slot stays empty). */
+  async function withRows(work: () => Promise<void>): Promise<void> {
+    await scoped('dozor_app', async (app) => {
+      await app.query(`INSERT INTO public.orgs (id, name, slug, region, timezone) VALUES ($1, 'T-251', 'test-t251-outbox', 'ru', 'UTC')`, [org]);
+      await app.query(`INSERT INTO public.outbox (org_id, kind, payload) VALUES ($1, 'notify', '{"x": 1}'), ($1, 'invite_email', $2)`, [org, letter]);
+    });
+    try {
+      await work();
+    } finally {
+      await scoped('dozor_owner', (owner) => owner.query('DELETE FROM public.orgs WHERE id = $1', [org]));
+    }
+  }
+  const insertLetter = (): Promise<string | null> =>
+    scoped('dozor_app', (app) => app.query(`INSERT INTO public.outbox (org_id, kind, payload) VALUES ($1, 'invite_email', $2)`, [org, letter])).then(
+      () => null,
+      (error: unknown) => String(Reflect.get(error as object, 'code')),
+    );
+
+  it('down deletes the invite letters only and refuses the kind again; up takes it again', async () => {
+    await withRows(async () => {
+      expect(await kinds()).toEqual(['notify', 'invite_email']);
+      const qi = queryInterface();
+      await migration().down(qi);
+      try {
+        expect(await kinds()).toEqual(['notify']);
+        expect(await insertLetter()).toBe('23514');
+      } finally {
+        await migration().up(qi);
+      }
+      expect(await insertLetter()).toBeNull();
+      expect(await kinds()).toEqual(['notify', 'invite_email']);
+    });
+    expect(await applied()).toContain(FILE);
+  });
+});
+
 describe('what a migration runs', () => {
   it.each(migrationFiles())('%s is what was recorded', (file) => {
     const recorded = AREAS.flatMap(({ area }) => area.migrations[file] ?? []);

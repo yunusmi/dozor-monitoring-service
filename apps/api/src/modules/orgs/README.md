@@ -25,8 +25,16 @@ Invites:
 - The token is only in the letter; the database keeps its SHA-256. Unknown, expired, used, replaced and revoked tokens answer
   `token_invalid` alike; refused tries count per client address (5 in 15 minutes lock it for 15 minutes, 429, per process; key below).
 - The audit snapshot of an invite has no address (PII; Q-62 4): id, role, scope, sender, expiry.
-- Mail: `invite-delivery.ts`, after the COMMIT, through `@dozor/mailer` (kind `invite`) with the SMTP settings of the sign-in module;
-  without SMTP the invite id is logged. No outbox kind for mail exists, so a failed letter is not retried (resend).
+- Mail (T-251): `invite-delivery.ts` writes ONE outbox row of kind `invite_email` in the transaction of create and of resend, so the
+  letter commits or rolls back with the invite; the worker sends it (`apps/worker/src/notifier/invite`) through the one mailer of its
+  instance, with the retries and backoff of the outbox. The API has no SMTP connection for invites. The row is
+  `{v: 1, inviteId, locale, token}` and nothing else (CHECK of migration 0004-03): the token is sealed with ENCRYPTION_KEY (envelope
+  purpose `invite-token`, bound to the company and the invite), so the database still holds no usable token. The worker reads the
+  address, the company name and the expiry when it sends and checks the token against the hash of the invite: a revoked, replaced,
+  resent (older row) or accepted invite gets no letter. Logs carry ids and codes only. Deploy order: migration 0004-03, the worker, then
+  the API (an older worker fails such rows as unreadable).
+- OPEN (owner question, T-251): a mail server down longer than the outbox expiry (60 min from the row, outbox defaults kept) loses the
+  letter: the row ends `expired` and the admin resends. Whether invite letters get a longer expiry or more attempts is not decided.
 - Letter limits (`invite-limits.ts`, INTERIM until Q-104; numbers in `DEFAULT_INVITE_MAIL_LIMITS`): create and resend send at most
   one letter per address per minute PER COMPANY (keyed by a hash of company id and normalised address, so company A neither blocks
   nor reveals its invite to company B), letters to one address from at most 10 DISTINCT companies per 24 hours (each company counts once, so one company cannot

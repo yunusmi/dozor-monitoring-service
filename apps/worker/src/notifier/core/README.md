@@ -26,7 +26,7 @@ INSERT INTO outbox (org_id, kind, payload [, max_attempts, due_at]) VALUES ($1, 
 ```
 
 - `status`, `attempts`, `next_retry_at`, `last_attempt_at` and `retry_delay_ms` belong to the notifier (`dozor_system`). Producers never set them.
-- `kind` is one of `notify`, `webhook` or `status_email`. Producers write `notify`; the fan-out writes children of kind `notify` (email) and `webhook`.
+- `kind` is one of `notify`, `webhook`, `status_email` or `invite_email` (`realtime` rows have a relay of their own). Producers write `notify`; the fan-out writes children of kind `notify` (email) and `webhook`. `status_email` is the mail of status pages (`../status/README.md`), `invite_email` the letter of an invite, written by the API (`../invite/README.md`).
 - `payload` is a strict object, versioned with `v: 1` and told apart by `source`:
   - **`source: 'incident'`** — `{v, source, incidentId, envId, severity, reason, audience, index?}`. It is written by `incidents/notifications.ts` and by the escalation timer.
     - `audience` is one of `step0 | repeat | escalation | incident | recovery | admins`.
@@ -68,7 +68,7 @@ INSERT INTO outbox (org_id, kind, payload [, max_attempts, due_at]) VALUES ($1, 
      - On a claimed row `decideSend` would give the same expiry when `attempts > 0`, but it would answer `wait`, because the claim ends in the future. When `attempts = 0` and the claim ends before the due time, which happens only after a clock jump, it would add the whole first wait and could let an expired message out.
      - The result: after a clock step back, a row the relay kept alive only by `restartCost` is expired at the take. A message may be dropped up to one retry delay early, but it is never sent past its expiry.
 3. **Handler** (fan-out, email or webhook) runs with a signal that aborts `TAKE_MARGIN_MS` (30 s) before the take lapses. Its result is written after that, while the take still holds.
-   - If this instance has no sender for the channel, the delivery waits `NO_SENDER_WAIT_MS` for another instance. No attempt is counted, and the expiry bounds the wait. The same applies to a `status_email` row without its status handler.
+   - If this instance has no sender for the channel, the delivery waits `NO_SENDER_WAIT_MS` for another instance. No attempt is counted, and the expiry bounds the wait. The same applies to a `status_email` row without its status handler and to an `invite_email` row without the invite sender (NOTIFIER_EMAIL=off).
    - The fan-out therefore writes deliveries for every channel that has a delivery kind, so instances may differ in their senders.
    - **Misconfiguration: no instance has the sender** (for example, no SMTP configured anywhere). Such rows are never sent and never fail:
      - They cycle about once a minute: the relay claims, a consumer takes and defers 60 s, then the relay claims again.

@@ -8,8 +8,9 @@
 //   WORKER_SCHEDULER     'on' (default) or 'off'
 //   WORKER_PREFETCH      unacknowledged runs per location, 1..256, default 16 (capped by the runner's threads, see worker.ts)
 //   ENCRYPTION_KEY       the keyring of the API (packages/crypto keyring): the check runner decrypts the secrets a check references,
-//                        the webhook sender the HMAC secrets of webhook channels. Required when WORKER_LOCATIONS is set or
-//                        NOTIFIER_WEBHOOK=on; checked whenever it is set (a typo never waits for the first run).
+//                        the webhook sender the HMAC secrets of webhook channels, the invite mail the token of an invite (T-251).
+//                        Required when WORKER_LOCATIONS is set, NOTIFIER_WEBHOOK=on or NOTIFIER_EMAIL=on; checked whenever it is set
+//                        (a typo never waits for the first run).
 //
 // The cloud probe (T-203, T-355; read by cloudProbeSettings of @dozor/checkers/cloud, the same names and rules as the API, see
 // checks/README.md). Everything this worker resolves for a customer (cloud checks, the domain proof look-up, webhook deliveries) goes
@@ -69,6 +70,13 @@
 // The values are the API's (the API verifies the unsubscribe links the worker signs). Never in an error or a log.
 //   STATUS_LINK_KEYS     PROVISIONAL Q-24  comma separated base64 keys of at least 32 bytes (at most 4), the first one signs
 //   STATUS_PUBLIC_URL    PROVISIONAL Q-24  origin of the public status pages (apps/status): https, http only on loopback
+//
+// Invite mail (T-251, notifier/invite). With NOTIFIER_EMAIL=on this instance sends the letters of invites (outbox kind invite_email); it
+// needs ENCRYPTION_KEY (the same keyring as the API: the token of an invite travels encrypted in its outbox row). Off: the letters wait
+// for an instance that sends them (they expire after 60 min).
+//   PUBLIC_URL           PROVISIONAL Q-24  origin of the web app, the same name, value and rules as the API's (auth/settings.ts): an origin
+//                        only, https, http only on a loopback host. Optional, checked whenever it is set: without it the letter carries
+//                        the invite code instead of the link, as the API did before T-251
 //
 // Push (T-304, wired from T-054; read by pushConfigFromEnv, notifier/push/config.ts). With WORKER_NOTIFIER=on, never required: a provider
 // is on when all of its variables are set, off when none is, anything in between is a start error. No provider at all: push deliveries
@@ -188,6 +196,19 @@ export interface NotifierConfig {
    * null (configurations built before T-271).
    */
   readonly statusLinks?: StatusLinks | null;
+  /**
+   * The letters of invites (T-251): the keyring that opens the token of a row, the origin of the web app. null: this instance sends no
+   * invite letter (NOTIFIER_EMAIL=off); those rows wait for an instance that does. loadConfig always sets it; absent is null
+   * (configurations built before T-251).
+   */
+  readonly invites?: InviteMailConfig | null;
+}
+
+export interface InviteMailConfig {
+  /** Opens the token of an invite_email row (invite-token). Its JSON and inspect forms show ids only, never key material. */
+  readonly keyring: Keyring;
+  /** PUBLIC_URL: the origin of the web app; null: the letter carries the invite code. */
+  readonly publicUrl: string | null;
 }
 
 /**
@@ -464,6 +485,26 @@ function statusLinks(env: Readonly<Record<string, string | undefined>>): StatusL
   return { keys, publicUrl };
 }
 
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/** PUBLIC_URL with the rules of the API (auth/settings.ts publicUrlOf): an origin only; https, http only on a loopback host. */
+export function webPublicUrl(value: string | undefined): string | null {
+  if (value === undefined || value.trim() === '') return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ConfigError('PUBLIC_URL: not a URL');
+  }
+  if (url.pathname !== '/' || url.search !== '' || url.hash !== '' || url.username !== '' || url.password !== '') {
+    throw new ConfigError('PUBLIC_URL: an origin only (scheme, host, port)');
+  }
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname))) {
+    throw new ConfigError('PUBLIC_URL: https, or http on a loopback host');
+  }
+  return url.origin;
+}
+
 /** PushConfigError names the variable and never the value: its message is kept as it is. */
 function push(env: Readonly<Record<string, string | undefined>>): PushConfig {
   try {
@@ -488,7 +529,11 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
   const notifierOn = requiredFlag('WORKER_NOTIFIER', env['WORKER_NOTIFIER'], null);
   const emailOn = notifierOn && requiredFlag('NOTIFIER_EMAIL', env['NOTIFIER_EMAIL'], 'WORKER_NOTIFIER=on');
   const webhookOn = notifierOn && requiredFlag('NOTIFIER_WEBHOOK', env['NOTIFIER_WEBHOOK'], 'WORKER_NOTIFIER=on');
-  const needsKey = [runs.length > 0 ? 'WORKER_LOCATIONS' : null, webhookOn ? 'NOTIFIER_WEBHOOK=on' : null].filter((name) => name !== null);
+  const needsKey = [runs.length > 0 ? 'WORKER_LOCATIONS' : null, webhookOn ? 'NOTIFIER_WEBHOOK=on' : null, emailOn ? 'NOTIFIER_EMAIL=on' : null].filter(
+    (name) => name !== null,
+  );
+  // checked whenever it is set (a typo never waits for the first invite)
+  const publicUrl = webPublicUrl(env['PUBLIC_URL']);
   const scheduler = flag('WORKER_SCHEDULER', env['WORKER_SCHEDULER'], true);
   const cleaning = janitor(env);
   // read first: the deny lists of the domain look-up and the webhooks add Dozor's own addresses
@@ -522,6 +567,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
       webhook: webhookOn && keyring !== null ? webhook(env, keyring, cloud) : null,
       push: push(env),
       statusLinks: emailOn ? statusLinks(env) : null,
+      // readKeyring refused a missing key above when the email sender is on
+      invites: emailOn && keyring !== null ? { keyring, publicUrl } : null,
     },
   };
 }

@@ -8,7 +8,8 @@ import { Injectable, type INestApplication, Module, type Type } from '@nestjs/co
 import { ErrorResponse } from '@dozor/contracts/common';
 import { Invite, InvitePreview, Member, Org } from '@dozor/contracts/orgs';
 import { parseKeyring } from '@dozor/crypto/keyring';
-import { parseToken } from '@dozor/crypto/tokens';
+import { decrypt } from '@dozor/crypto/envelope';
+import { parseToken, verifyToken } from '@dozor/crypto/tokens';
 import { type TenantScope, uuidv7 } from '@dozor/database/client';
 import { findInviteByHash } from '@dozor/database/models/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -25,8 +26,7 @@ import { SessionService } from '../auth/sessions.ts';
 import { acceptInvite, noInvite } from './accept.ts';
 import { ACCEPT_THROTTLE } from './accept.controller.ts';
 import type { LoginThrottle } from '../auth/throttle.ts';
-import type { CommitHook } from './access-changes.ts';
-import type { InviteLetter } from './invite-delivery.ts';
+import type { InviteDelivery, InviteLetter } from './invite-delivery.ts';
 import type { InviteMailLimits } from './invite-limits.ts';
 import { defineOrgsModule } from './module.ts';
 
@@ -41,13 +41,19 @@ class HeaderAuthenticator implements Authenticator {
   }
 }
 
-const letters: InviteLetter[] = [];
+/** A letter as the worker would send it: the letter of the row and the address and sender of its invite, read in the transaction. */
+type Captured = InviteLetter & { readonly email: string; readonly invitedBy: string | null };
+const letters: Captured[] = [];
 /** `failDelivery` makes the handler throw after the letter was reserved: the request rolls back (T-258). */
 let failDelivery = false;
-const capture = {
-  deliver: (hook: CommitHook, letter: InviteLetter): void => {
+const capture: InviteDelivery = {
+  deliver: async (scope, letter) => {
     if (failDelivery) throw new Error('delivery refused');
-    hook.afterCommit(() => void letters.push(letter));
+    const [row] = await scope.query('SELECT email, invited_by FROM invites WHERE id = $1', [letter.inviteId]);
+    const invitedBy = row?.['invited_by'];
+    const captured = { ...letter, email: String(row?.['email']), invitedBy: typeof invitedBy === 'string' ? invitedBy : null };
+    // like the outbox row: only a committed invite has a letter
+    scope.transaction.afterCommit(() => void letters.push(captured));
   },
 };
 const logs: string[] = [];
@@ -69,7 +75,7 @@ const clock = (): Date => new Date(Date.now() + offset);
 const later = (ms = 60_000): void => {
   offset += ms;
 };
-/** The module as shipped (the default delivery: no SMTP in SETTINGS, so it logs) with the stub authenticator. */
+/** The module as shipped (the default delivery: the outbox row of the letter) with the stub authenticator. */
 const ShippedOrgs = withHeaderAuth(defineOrgsModule(testCore, { previewEmail: 'full' }));
 
 let db: ApiDatabase;
@@ -404,7 +410,7 @@ describe('invites', () => {
   async function invite(t: Awaited<ReturnType<typeof team>>, by: Person, body: Record<string, unknown>): Promise<Answer> {
     return call(`${t.org}/invites`, by, { method: 'POST', body, key: randomUUID() });
   }
-  const tokenOf = (inviteId: string): InviteLetter => {
+  const tokenOf = (inviteId: string): Captured => {
     const letter = letters.find((l) => l.inviteId === inviteId);
     if (letter === undefined) throw new Error('no letter');
     return letter;
@@ -413,7 +419,7 @@ describe('invites', () => {
     new AuditRecorder('invites.accept', { type: 'system', id: null, source: 'api' }, null).recordIn(scope, entry);
 
   /** The account of the invited address, then the company part of the acceptance in one tenant scope with its user id. */
-  async function accept(company: Company, letter: InviteLetter, email = letter.email, existing?: string): Promise<unknown> {
+  async function accept(company: Company, letter: Captured, email = letter.email, existing?: string): Promise<unknown> {
     const parsed = parseToken(letter.token.expose(), 'invite');
     if (parsed === null) throw new Error('not an invite token');
     const found = await findInviteByHash(db, parsed.hash);
@@ -470,14 +476,38 @@ describe('invites', () => {
     expect(pending).toHaveLength(1);
   });
 
-  it('without SMTP the invite is kept and only its id is logged (the admin can resend)', async () => {
+  it('the shipped delivery (T-251): one outbox row per invite and per resend, no address in it, the token sealed for the invite', async () => {
     const t = await team();
     const address = email();
     const answer = await call(`${t.org}/invites`, t.admin, { method: 'POST', body: { email: address, role: 'viewer' }, key: randomUUID(), at: shippedBase });
     expect(answer.status).toBe(201);
     const created = Invite.parse(answer.body);
-    expect(logs.some((line) => line.includes('orgs.invite_mail_not_configured') && line.includes(created.id))).toBe(true);
+    later();
+    const resent = await call(`${t.org}/invites/${created.id}/resend`, t.admin, { method: 'POST', key: randomUUID(), at: shippedBase });
+    expect(resent.status).toBe(200);
+    // a refused invite (the address of a member) writes no row
+    later();
+    const refused = await call(`${t.org}/invites`, t.admin, { method: 'POST', body: { email: t.owner.email, role: 'viewer' }, key: randomUUID(), at: shippedBase });
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    const rows = await db.tenant(t.company.orgId, ({ query }) => query("SELECT payload, status FROM outbox WHERE kind = 'invite_email' ORDER BY id"));
+    expect(rows.map((row) => row['status'])).toEqual(['pending', 'pending']);
+    expect(JSON.stringify(rows)).not.toContain(address);
+    const ring = parseKeyring(KEY);
+    const tokens = rows.map((row) => {
+      const payload = row['payload'] as Record<string, unknown>;
+      expect(Object.keys(payload).sort()).toEqual(['inviteId', 'locale', 'token', 'v']);
+      expect(payload).toMatchObject({ v: 1, inviteId: created.id });
+      expect(['ru', 'en']).toContain(payload['locale']);
+      return decrypt(ring, { purpose: 'invite-token', orgId: t.company.orgId, inviteId: created.id }, Buffer.from(String(payload['token']), 'base64')).expose();
+    });
+    expect(JSON.stringify(rows)).not.toContain(tokens[0] ?? 'dz_inv_');
+    const stored = await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.findOne({ where: { id: created.id }, transaction }));
+    // the resend replaced the token: the worker cancels the first row and sends the second
+    expect(verifyToken(tokens[0], 'invite', stored?.tokenHash)).toBe(false);
+    expect(verifyToken(tokens[1], 'invite', stored?.tokenHash)).toBe(true);
+    // the API sends no invite mail and logs nothing of the letter
     expect(logs.join(' ')).not.toContain(address);
+    expect(logs.some((line) => line.includes('invite_mail'))).toBe(false);
   });
 
   it('accepting: member with the scope of the invite, accepted_at set, audited; a second use fails', async () => {

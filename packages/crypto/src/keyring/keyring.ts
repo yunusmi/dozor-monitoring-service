@@ -48,6 +48,8 @@ export const KEY_LABELS = [
   'dozor/v1/envelope/secret-value',
   'dozor/v1/envelope/totp-secret',
   'dozor/v1/envelope/heartbeat-token',
+  // T-251: the token of an invite in its outbox row, from the API to the mail of the worker.
+  'dozor/v1/envelope/invite-token',
   'dozor/v1/mac/email-code',
   // T-009: backup codes are low-entropy, like email codes, and are stored as an HMAC.
   'dozor/v1/mac/backup-code',

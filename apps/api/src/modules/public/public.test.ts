@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { RateLimiter } from '../../app/rate-limit.ts';
 import { edgeMiddleware, publicRest } from './edge.ts';
 import { calendarOf } from './days.ts';
-import { buildComponents, buildIncidents, buildPreview, buildStatus, componentState, dayState, FEED_PARAMS, type FeedPage, type FeedRows, publicId, uptimeOf, worst } from './feed.ts';
+import { buildComponents, buildIncidents, buildPreview, buildStatus, componentState, dayState, FEED_PARAMS, type FeedPage, type FeedRows, publicId, publicPageName, uptimeOf, worst } from './feed.ts';
 import { readLink, readLinkKeys, signLink } from './links.ts';
 import { renderSubscriptionMail } from './mail.ts';
 import { type PageReader, SnapshotCache } from './pages.ts';
@@ -300,6 +300,43 @@ describe('review round 1: texts cut by characters, never half a surrogate pair',
     expect(JSON.stringify([status, incidents])).not.toMatch(lone);
     const components = buildComponents({ ...page, components: [{ id: '018f0000-0000-7000-8000-0000000000b1', name: `${'c'.repeat(119)}${EMOJI}`, serviceIds: [S1] }] }, rows, NOW, FEED_PARAMS);
     expect(PublicComponent.array().safeParse(components).success).toBe(true);
+  });
+});
+
+describe('the page name in the status answer (T-295)', () => {
+  it('is the stored name, first key of the answer, and passes the contract', () => {
+    const status = buildStatus(page, empty, NOW, FEED_PARAMS);
+    expect(status.name).toBe('Acme');
+    expect(Object.keys(status)).toEqual(['name', 'state', 'incidents', 'maintenance']);
+    expect(PublicStatus.parse(status).name).toBe('Acme');
+  });
+
+  it('a name the editor changed is the new one in the next answer (no name kept apart from the page row)', () => {
+    expect(buildStatus({ ...page, name: 'Acme Status' }, empty, NOW, FEED_PARAMS).name).toBe('Acme Status');
+  });
+
+  it('cut to 120 UTF-16 units without splitting a character; exactly 120 stays whole', () => {
+    expect(publicPageName('n'.repeat(120))).toBe('n'.repeat(120));
+    const cut = publicPageName(`${'n'.repeat(119)}${EMOJI}`);
+    expect(cut).toBe('n'.repeat(119));
+    expect(publicPageName(`${'n'.repeat(118)}${EMOJI}tail`)).toBe(`${'n'.repeat(118)}${EMOJI}`);
+    const status = buildStatus({ ...page, name: `${'n'.repeat(119)}${EMOJI}` }, empty, NOW, FEED_PARAMS);
+    expect(PublicStatus.safeParse(status).success).toBe(true);
+    expect(JSON.stringify(status)).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
+  it('a name that cannot be shown is left out (the client shows the slug), never a 500 of the answer check', () => {
+    for (const bad of ['', '   ', ' ', '\t\n', `${' '.repeat(119)}${EMOJI}`]) {
+      expect(publicPageName(bad), JSON.stringify(bad)).toBeUndefined();
+      const status = buildStatus({ ...page, name: bad }, empty, NOW, FEED_PARAMS);
+      expect('name' in status, JSON.stringify(bad)).toBe(false);
+      expect(PublicStatus.safeParse(status).success).toBe(true);
+    }
+  });
+
+  it('markup is text: the API sends it as it is stored (JSON), the status page escapes it', () => {
+    const name = '<img src=x onerror=alert(1)> & "Acme"';
+    expect(buildStatus({ ...page, name }, empty, NOW, FEED_PARAMS).name).toBe(name);
   });
 });
 

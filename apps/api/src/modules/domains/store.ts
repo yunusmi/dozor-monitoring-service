@@ -1,7 +1,7 @@
 // Rows of domain_verifications as the module reads them, and the locks of backend.md: the company row with NO KEY UPDATE to
 // serialise the creations of one company (the count and the duplicate check cannot both pass for two requests), FOR KEY SHARE before
 // an insert that names the company (the audit entry), the domain row with NO KEY UPDATE for a check (only non-key columns change)
-// and FOR UPDATE for a deletion.
+// and FOR UPDATE for a deletion; when a confirmation ends, every row of the company with NO KEY UPDATE after the pages (claims.ts, T-356).
 import type { TenantScope } from '@dozor/database/client';
 import type { ApiModels } from '../../app/index.ts';
 
@@ -46,6 +46,16 @@ export async function shareCompany(tenant: Tenant): Promise<void> {
 export async function loadDomains(tenant: Tenant): Promise<StoredDomain[]> {
   const { models, transaction } = tenant;
   const rows = await models.DomainVerification.findAll({ attributes: ATTRIBUTES, order: [['domain', 'ASC']], transaction });
+  return rows.map(stored);
+}
+
+/**
+ * Every domain row of the company, locked FOR NO KEY UPDATE in id order: the last step of the lock order of T-277 (claims.ts), taken
+ * when a confirmation ends, after the company and the pages. A row deleted meanwhile is not returned; a changed one is read as committed.
+ */
+export async function lockDomains(tenant: Tenant): Promise<StoredDomain[]> {
+  const { models, transaction } = tenant;
+  const rows = await models.DomainVerification.findAll({ attributes: ATTRIBUTES, order: [['id', 'ASC']], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
   return rows.map(stored);
 }
 

@@ -11,6 +11,12 @@ export const SignupRequest = z.strictObject({ email: Email, password: NewPasswor
  * security review, pre-registration takeover).
  */
 export const VerifyEmailRequest = z.strictObject({ email: Email, code: SixDigitCode, password: LoginPassword.optional() });
+/**
+ * The session of a proven code, plus what became of the stored password (T-205): `password_kept` true = the request carried the
+ * stored password and it stays; false = none was sent or another one (someone else signed up with the address first), so it was
+ * cleared and a reset link mailed. Only this success answer carries it: a wrong, expired or used code answers the same error as before.
+ */
+export const VerifyEmailResponse = SessionResponse.extend({ password_kept: z.boolean() });
 /** `remember`: "Запомнить на 30 дней" of the web sign-in form (a longer session cookie); ignored by the apps. */
 export const LoginRequest = z.strictObject({ email: Email, password: LoginPassword, remember: z.boolean().optional() });
 /**
@@ -54,7 +60,7 @@ export const ResendVerifyEmailRequest = z.strictObject({ email: Email });
 export const authSignup = defineEndpoint({ ...NONE, id: 'auth.signup', method: 'POST', path: '/api/v1/auth/signup', auth: PUBLIC, body: SignupRequest, response: Accepted, summary: 'Sign up; a confirmation code is sent by email' });
 
 /** Confirm the email with the 6-digit code */
-export const authVerifyEmail = defineEndpoint({ ...NONE, id: 'auth.verifyEmail', storeResponse: false, method: 'POST', path: '/api/v1/auth/verify-email', auth: PUBLIC, body: VerifyEmailRequest, response: SessionResponse, status: 200, summary: 'Confirm the email with the 6-digit code' });
+export const authVerifyEmail = defineEndpoint({ ...NONE, id: 'auth.verifyEmail', storeResponse: false, method: 'POST', path: '/api/v1/auth/verify-email', auth: PUBLIC, body: VerifyEmailRequest, response: VerifyEmailResponse, status: 200, summary: 'Confirm the email with the 6-digit code' });
 
 /** Log in; asks for the second factor when enabled */
 export const authLogin = defineEndpoint({ ...NONE, id: 'auth.login', storeResponse: false, method: 'POST', path: '/api/v1/auth/login', auth: PUBLIC, body: LoginRequest, response: LoginResponse, status: 200, summary: 'Log in; asks for the second factor when enabled' });

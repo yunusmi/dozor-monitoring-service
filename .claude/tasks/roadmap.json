@@ -5729,17 +5729,21 @@
         "packages/contracts/src/orgs/**",
         "packages/database/src/models/core/values.ts",
         "packages/database/src/models/core/core.test.ts",
-        "packages/database/migrations/0003-01-audit-sources.cjs",
+        "packages/database/migrations/0003-99-*",
         "apps/api/src/app/auth.ts",
         "apps/api/src/app/pipeline.ts",
         "apps/api/src/modules/audit/usage.ts",
         "apps/api/src/app/tokens.ts",
-        "apps/api/src/app/bootstrap.ts"
+        "apps/api/src/app/bootstrap.ts",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/database/src/models/core/recorded.ts",
+        "apps/api/src/modules/audit/**",
+        "apps/api/src/modules/telegram/ack.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "AUDIT_SOURCES in contracts and the database values add telegram, push and system (Q-62 answer 5), keeping web, ios, android, api",
-        "a reversible migration 0003-01-audit-sources.cjs replaces audit_log_source_check and account_audit_log_source_check; up, down, up on a slot database (database-migration skill)",
+        "a reversible migration 0003-99-audit-sources.cjs replaces audit_log_source_check and account_audit_log_source_check; up, down, up on a slot database (database-migration skill)",
         "the action_token Principal carries source push|telegram and pipeline actorOf uses it instead of the hardcoded api; tests",
         "the orgsUsage descriptor moves from apps/api/src/modules/audit/usage.ts into packages/contracts/src/orgs and the endpoint list, so OpenAPI includes it",
         "lint, typecheck, unit and integration suites green",
@@ -5751,8 +5755,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T04:25:19.435Z"
     },
     {
       "id": "T-153",
@@ -7536,7 +7540,7 @@
         "apps/api/src/modules/auth/**",
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "SessionResponse of verify-email carries password_kept (or equivalent) without revealing anything to a caller who did not prove the code",
         "the web shows the set-a-new-password notice from it",
@@ -7544,7 +7548,9 @@
         "tests",
         "a password that was sent but did not match (someone else registered the address first) is shown to the person, not passed over silently (T-164 review m2)"
       ],
-      "evidence": [],
+      "evidence": [
+        "reviewer APPROVED r1; contracts 18 files/329, api unit 82 files/1215, auth integration 2 files/41 on dozor_t205a/b, web auth 3 files/140, api+web tsc clean; check-diff OK 15 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -9996,12 +10002,14 @@
         "apps/api/src/modules/public/edge.ts",
         "apps/api/src/modules/public/module.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "RSS and pipeline requests of one anonymous address share one cap",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "reviewer APPROVED r1 (defect already gone since T-269; one IN_FLIGHT instance exposed via DI, tests prove sharing and release); api unit 83 files/1217, public + api.integration 4 files/40 on dozor_t281a/b; check-diff OK 7 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -10483,21 +10491,28 @@
         "apps/api/src/modules/public/**",
         "apps/status/src/lib/page-name.ts",
         "apps/status/src/components/PageHeader.astro",
-        "apps/status/src/lib/api.ts"
+        "apps/status/src/lib/api.ts",
+        "apps/status/src/pages/[slug]/**",
+        "apps/status/src/lib/page-name.test.ts",
+        "apps/status/src/lib/api.test.ts",
+        "apps/status/src/app.test.ts",
+        "apps/status/README.md"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "additive contract field with a reviewed table row",
         "status page header shows the name",
         "tests",
         "from T-294: move DomainParams, DomainAnswer and publicDomain (public.domain, GET /public/v1/domains/{host}, auth PUBLIC) from apps/api/src/modules/public/descriptors.ts into packages/contracts/src/public with a reviewed endpoint-table row; apps/status lib/api.ts parses the answer with the contract schema instead of the hand-written TODO-contract parser"
       ],
-      "evidence": [],
+      "evidence": [
+        "reviewer APPROVED r1; contracts 18 files/333, openapi 5/55, api unit 84/1234, public+status integration 5/45 on dozor_t295a/b, status vitest 8/115, status build OK; check-diff OK 19 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T03:32:02.106Z"
     },
     {
       "id": "T-296",
@@ -11273,7 +11288,7 @@
         "apps/api/src/modules/imports/**",
         "apps/api/src/app/idempotency.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the idempotency request_hash of imports routes excludes the token (or the README states it is hashed)",
         "a slow PagerDuty account gets a timed-out message, not target_blocked",
@@ -11285,8 +11300,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T04:25:26.057Z"
     },
     {
       "id": "T-320",
@@ -11386,7 +11401,7 @@
         "packages/database/src/models/ops/**",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "services overview p95 excludes null-latency (timeout/no_data) rows the same way checks results do, with a test where mostly-timeout traffic does not show ~95 ms",
         "a mixed bucket test (19 null fail + 1 ok at 5000 ms in one hour -> p95 about 5000) fails without the correction",
@@ -11712,7 +11727,7 @@
         "apps/api/src/modules/alerting/templates.ts",
         "apps/api/src/modules/alerting/templates.controller.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "one source of the built-in texts",
         "worker output unchanged for ru and en (snapshot tests)",
@@ -11722,8 +11737,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T04:25:26.249Z"
     },
     {
       "id": "T-335",
@@ -12490,19 +12505,47 @@
       "owns": [
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "after a revoke or delete the page is no longer confirmed and the public domain look-up of the same process answers 404",
         "the new owner's page confirm is not refused by the old claim",
         "integration test",
         "lock order as T-277"
       ],
+      "evidence": [
+        "reviewer CHANGES_REQUESTED r1 (deadlock vs status editor, skipped in-flight confirmations), APPROVED r2; api unit 84 files/1228, domains/status/public/services integration 12 files/117 on dozor_t356a/b; check-diff OK 6 files"
+      ],
+      "review": null,
+      "blockers": [],
+      "retries": 1,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T02:18:18.485Z"
+    },
+    {
+      "id": "T-357",
+      "phase": 1,
+      "priority": "P2",
+      "title": "The status module's own revoke releases the other pages under a revoked DNS row at once (found during the T-356 review, data correctness): status.controller.ts #settleLook, when a verify-domain look finds a DNS row gone, releases every page of the company that row covered and no other confirmed domain covers, with the T-356 lock order and audit shape, and evicts their names after commit",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-356"
+      ],
+      "owns": [
+        "apps/api/src/modules/status/**"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "pages under a DNS row revoked from the status editor are released in the same transaction and answer 404 in the same process",
+        "lock order as T-356",
+        "integration test"
+      ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
-      "claimedAt": "2026-12-10T02:18:18.485Z"
+      "claimedAt": "2026-12-10T03:47:25.089Z"
     }
   ]
 }

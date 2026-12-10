@@ -34,16 +34,18 @@ import { ProbeSlots } from './probe-steps.ts';
 import {
   ADDRESS_LIMIT,
   addressKey,
+  anonymousInFlightKey,
   CALLER_LIMIT,
   CALLER_MAX_IN_FLIGHT,
   InFlightLimiter,
+  type InFlightLimits,
   MACHINE_MAX_IN_FLIGHT,
   type RateLimit,
   RateLimiter,
 } from './rate-limit.ts';
 import { stateOf } from './request-state.ts';
 import { checkRoutes, type RouteDefinition, routesOfModule } from './route.ts';
-import { type ApiDatabase, AUTHENTICATORS, CLOCK, type Clock, DATABASE, KEYRING, LIMITERS, LOGGER, PROBE_SLOTS } from './tokens.ts';
+import { type ApiDatabase, AUTHENTICATORS, CLOCK, type Clock, DATABASE, IN_FLIGHT, KEYRING, LIMITERS, LOGGER, PROBE_SLOTS } from './tokens.ts';
 
 export interface ApiDependencies {
   readonly database: ApiDatabase;
@@ -131,7 +133,7 @@ export class InFlightGate implements NestInterceptor {
     const principal = stateOf(request).principal;
     if (principal === undefined) throw new FoundationError('the guard did not run');
     const machine = principal.kind === 'agent' || principal.kind === 'path_token';
-    const key = callerKey(principal) ?? `anon:${addressKey(clientAddress(request))}`;
+    const key = callerKey(principal) ?? anonymousInFlightKey(clientAddress(request));
     const release = (machine ? this.machines : this.callers).acquire(key);
     try {
       return next.handle().pipe(finalize(release));
@@ -181,18 +183,24 @@ export function createLimiters(limits: ApiDependencies['limits']): RequestLimite
   return { address: new RateLimiter(limits?.address ?? ADDRESS_LIMIT), caller: new RateLimiter(limits?.caller ?? CALLER_LIMIT) };
 }
 
+/** The in-flight caps of the process (CALLER_MAX_IN_FLIGHT, MACHINE_MAX_IN_FLIGHT unless `limits` says otherwise). */
+export function createInFlight(limits: ApiDependencies['limits']): InFlightLimits {
+  return {
+    callers: new InFlightLimiter(limits?.inFlight ?? CALLER_MAX_IN_FLIGHT),
+    machines: new InFlightLimiter(limits?.machineInFlight ?? MACHINE_MAX_IN_FLIGHT),
+  };
+}
+
 /**
  * The root module: the global foundation module and every module. The foundation provides and exports to every module DATABASE,
- * KEYRING, LOGGER, CLOCK, LIMITERS and AUTHENTICATORS (the Authenticator providers that the modules export and list in
- * `authenticators`; to collect them it imports exactly those modules).
+ * KEYRING, LOGGER, CLOCK, LIMITERS, IN_FLIGHT, PROBE_SLOTS and AUTHENTICATORS (the Authenticator providers that the modules export and
+ * list in `authenticators`; to collect them it imports exactly those modules). The in-flight gate takes IN_FLIGHT from the foundation,
+ * so it and every module share the one pair of caps of the process (T-281).
  */
 export function createRootModule(
   deps: ApiDependencies,
   limiters: RequestLimiters = createLimiters(deps.limits),
-  inFlight: { readonly callers: InFlightLimiter; readonly machines: InFlightLimiter } = {
-    callers: new InFlightLimiter(deps.limits?.inFlight ?? CALLER_MAX_IN_FLIGHT),
-    machines: new InFlightLimiter(deps.limits?.machineInFlight ?? MACHINE_MAX_IN_FLIGHT),
-  },
+  inFlight: InFlightLimits = createInFlight(deps.limits),
 ): DynamicModule {
   const clock: Clock = deps.clock ?? (() => new Date());
   const withAuthenticators = deps.modules.filter((m) => (m.authenticators ?? []).length > 0);
@@ -207,10 +215,11 @@ export function createRootModule(
       { provide: LOGGER, useValue: deps.logger },
       { provide: CLOCK, useValue: clock },
       { provide: LIMITERS, useValue: limiters },
+      { provide: IN_FLIGHT, useValue: inFlight },
       { provide: PROBE_SLOTS, useValue: deps.probes ?? new ProbeSlots() },
       { provide: AUTHENTICATORS, useFactory: (...found: unknown[]) => found, inject: authenticatorTokens },
     ],
-    exports: [DATABASE, KEYRING, LOGGER, CLOCK, LIMITERS, AUTHENTICATORS, PROBE_SLOTS],
+    exports: [DATABASE, KEYRING, LOGGER, CLOCK, LIMITERS, IN_FLIGHT, AUTHENTICATORS, PROBE_SLOTS],
   };
   return {
     module: ApiRootModule,
@@ -218,7 +227,7 @@ export function createRootModule(
     providers: [
       { provide: APP_GUARD, useClass: AuthGuard },
       // In this order: the in-flight cap wraps the pipeline, so a refused request never reads its body or takes a connection.
-      { provide: APP_INTERCEPTOR, useFactory: () => new InFlightGate(inFlight.callers, inFlight.machines) },
+      { provide: APP_INTERCEPTOR, useFactory: (caps: InFlightLimits) => new InFlightGate(caps.callers, caps.machines), inject: [IN_FLIGHT] },
       { provide: APP_INTERCEPTOR, useClass: RequestPipeline },
       { provide: APP_FILTER, useClass: ApiErrorFilter },
     ],

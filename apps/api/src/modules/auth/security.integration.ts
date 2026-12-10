@@ -84,6 +84,7 @@ describe('pre-registration takeover (round 2, item 1)', () => {
     await post('/api/v1/auth/signup', { email, password: PASSWORD });
     const verified = await post('/api/v1/auth/verify-email', { email, code: await codeOf(email), password: PASSWORD });
     expect(verified.status).toBe(200);
+    expect(verified.body['password_kept']).toBe(true);
     expect(cookieOf(verified, 'dozor_session')).toBeDefined();
     expect(api.mails.some((m) => m.to === email && m.kind === 'password_reset')).toBe(false);
     expect((await post('/api/v1/auth/login', { email, password: PASSWORD })).status).toBe(200);
@@ -94,9 +95,68 @@ describe('pre-registration takeover (round 2, item 1)', () => {
     await post('/api/v1/auth/signup', { email, password: PASSWORD });
     const verified = await post('/api/v1/auth/verify-email', { email, code: await codeOf(email) });
     expect(verified.status).toBe(200);
+    expect(verified.body['password_kept']).toBe(false);
     const reset = await waitForMail(api, email, 'password_reset');
     expect(reset.kind === 'password_reset' ? reset.resetUrl : '').toContain('#token=');
     expect((await post('/api/v1/auth/login', { email, password: PASSWORD })).body.error?.code).toBe('invalid_credentials');
+  });
+
+  it('verify with a password that is not the stored one answers password_kept: false, clears it and mails a reset link (T-205)', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: PASSWORD });
+    const verified = await post('/api/v1/auth/verify-email', { email, code: await codeOf(email), password: 'another long password 2' });
+    expect(verified.status).toBe(200);
+    expect(verified.body['password_kept']).toBe(false);
+    expect(cookieOf(verified, 'dozor_session')).toBeDefined();
+    expect((await waitForMail(api, email, 'password_reset')).kind).toBe('password_reset');
+    expect((await post('/api/v1/auth/login', { email, password: PASSWORD })).body.error?.code).toBe('invalid_credentials');
+    expect((await post('/api/v1/auth/login', { email, password: 'another long password 2' })).body.error?.code).toBe('invalid_credentials');
+  });
+
+  it('the answer of an app carries password_kept next to its tokens (T-205)', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: PASSWORD });
+    const verified = await post('/api/v1/auth/verify-email', { email, code: await codeOf(email), password: PASSWORD }, { client: 'ios', site: 'none' });
+    expect(verified.status).toBe(200);
+    expect(verified.body['password_kept']).toBe(true);
+    const tokens = verified.body['tokens'] as { access_token?: unknown; refresh_token?: unknown } | undefined;
+    expect(String(tokens?.access_token)).toMatch(/^dz_at_/);
+    expect(typeof tokens?.refresh_token).toBe('string');
+    expect(verified.cookies).toEqual([]);
+  });
+
+  it('a caller who did not prove the code learns nothing of the password: the same errors, no password_kept, nothing changes (T-205)', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: PASSWORD });
+    const code = await codeOf(email);
+    const wrong = [{ password: PASSWORD }, { password: 'not the stored password' }, {}];
+    const answers = [];
+    for (const extra of wrong) answers.push(await post('/api/v1/auth/verify-email', { email, code: otherThan(code), ...extra }));
+    for (const answer of answers) {
+      expect(answer.status).toBe(400);
+      expect(answer.body).toEqual({ error: answers[2]?.body.error });
+      expect(answer.body.error?.code).toBe('invalid_code');
+      expect('password_kept' in answer.body).toBe(false);
+      expect(answer.cookies).toEqual([]);
+    }
+    // An expired code (known to the caller) answers the same whatever password comes with it, and keeps the stored one.
+    const late = newEmail();
+    await post('/api/v1/auth/signup', { email: late, password: PASSWORD });
+    const lateCode = await codeOf(late);
+    api.advance(16 * 60_000);
+    const expired = [
+      await post('/api/v1/auth/verify-email', { email: late, code: lateCode, password: PASSWORD }),
+      await post('/api/v1/auth/verify-email', { email: late, code: lateCode, password: 'not the stored password' }),
+    ];
+    for (const answer of expired) {
+      expect(answer.status).toBe(expired[0]?.status);
+      expect(answer.body).toEqual({ error: expired[0]?.body.error });
+      expect(answer.body.error?.code).toBe('code_expired');
+      expect('password_kept' in answer.body).toBe(false);
+    }
+    // Neither address lost its password or was confirmed by those tries.
+    for (const address of [email, late]) expect((await post('/api/v1/auth/login', { email: address, password: PASSWORD })).body.error?.code).toBe('email_not_verified');
+    expect(api.mails.some((m) => (m.to === email || m.to === late) && m.kind === 'password_reset')).toBe(false);
   });
 
   it('attacker first, then the victim with resend and verify: the password of the attacker never logs in', async () => {
@@ -114,7 +174,10 @@ describe('pre-registration takeover (round 2, item 1)', () => {
     expect((await post('/api/v1/auth/verify-email/resend', { email })).status).toBe(202);
     const code = [...api.mails].reverse().find((m) => m.to === email && m.kind === 'verify_code');
     if (code?.kind !== 'verify_code') throw new Error('no code');
-    expect((await post('/api/v1/auth/verify-email', { email, code: code.code, password: victim })).status).toBe(200);
+    const verified = await post('/api/v1/auth/verify-email', { email, code: code.code, password: victim });
+    expect(verified.status).toBe(200);
+    // T-205: the victim typed a password that is not the stored one; the answer says so, the web shows "set a new password".
+    expect(verified.body['password_kept']).toBe(false);
     expect((await post('/api/v1/auth/login', { email, password: attacker })).body.error?.code).toBe('invalid_credentials');
     const link = await waitForMail(api, email, 'password_reset');
     if (link.kind !== 'password_reset') throw new Error('kind');
@@ -150,7 +213,9 @@ describe('pre-registration takeover (round 2, item 1)', () => {
     await waitForMail(api, email, 'signup_existing');
     // The second sign-up made no new code: the first one still works.
     expect([...api.mails].reverse().find((m) => m.to === email && m.kind === 'verify_code')).toMatchObject({ code });
-    expect((await post('/api/v1/auth/verify-email', { email, code, password: victim })).status).toBe(200);
+    const verified = await post('/api/v1/auth/verify-email', { email, code, password: victim });
+    expect(verified.status).toBe(200);
+    expect(verified.body['password_kept']).toBe(true);
     expect((await post('/api/v1/auth/login', { email, password: victim })).status).toBe(200);
     expect((await post('/api/v1/auth/login', { email, password: attacker })).body.error?.code).toBe('invalid_credentials');
   });

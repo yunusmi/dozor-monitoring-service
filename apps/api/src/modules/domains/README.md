@@ -27,15 +27,31 @@ companies may confirm the same one, each with its own challenge).
 - Tests: `domains.test.ts` (names, SSRF of the look-up with fake DNS and dialer, limits), `gate.test.ts` (the gate, and the file
   look-up end to end through a real local TLS server with a test root: 200 -> checker -> preview -> verified),
   `domains.integration.ts` (HTTP on a slot database, stand-in verifier), `probe-steps.integration.ts` (T-202: a pool of two
-  connections with blackhole look-ups, a deletion during a look-up, a failing look-up, and the checks probe path `testProbe`).
+  connections with blackhole look-ups, a deletion during a look-up, a failing look-up, and the checks probe path `testProbe`),
+  `claims.test.ts` and `release.integration.ts` (T-356: the claims released by a revoke and a deletion, with the status pages and the
+  public look-up in one process).
 - Limits (`limits.ts`): for the checks module (T-166): `enforceUnverifiedDomainLimits(tenant, {host, intervalSeconds,
   existingUnverifiedChecks})` in the transaction of a cloud check change; the count of the other unconfirmed checks is the caller's
   (`isHostVerified`).
-- Deleting a confirmed domain (T-213): the company row NO KEY UPDATE first (as a save of a check takes it), then the domain row; after
+- Deleting a confirmed domain (T-213): the company row NO KEY UPDATE (as a save of a check takes it; after the pages, see below), then the domain rows; after
   the row is gone every cloud check of the company that now reaches a host no confirmed domain covers is judged as a saved check is
   (`services/reach.ts`): `domain_not_verified` (an interval under the limit) or `limit_reached` keeps the domain (Q-06 open: refused,
   never paused). More checks than `COUNT_SCAN_LIMIT` (`domainsModule(..., scanLimit)`): refused, fail closed. A domain never confirmed
   is deleted without a judgement. A confirmed domain revoked by a look (proof gone) is not judged: that is not a request to refuse.
+- Status page claims (`claims.ts`, T-356): when a look revokes a confirmed row (`settleLook`) or a confirmed row is deleted, every status
+  page of the company whose `domain_verified_at` that row covered and no other confirmed domain covers loses it in the same transaction
+  (audited with the action the worker's sweep uses, `statusPages.domain.released`; the entry has `before.domain_verified_at` and
+  `after: {domain_verified_at: null, domain: <the released name>, domain_id, reason: proof_gone | domain_deleted}`), so the new
+  owner of the name can confirm it at once; after the COMMIT the names leave the domain look-up cache of this process (`evictDomains`,
+  other API processes within their 30 s). A refusal or rollback (409 of a settle, a T-213 refusal) releases and evicts nothing.
+  Coverage is `covers` of `name.ts` (DOMAIN_RULES), the same as the status pages and the worker (T-277). Lock order of T-277: the
+  company KEY SHARE, every page whose name the row covers, confirmed or not (NO KEY UPDATE, id order: a page being confirmed right now
+  is waited for and read as committed), for a deletion then the company NO KEY UPDATE (after the pages, as the status editor takes it
+  after its page: the other order deadlocks), every domain row of the company (NO KEY UPDATE, id order, `lockDomains`), then a deleted
+  row FOR UPDATE. A look whose outcome cannot revoke (`verified`, `unreachable`, or `onProofGone: keep`) locks its row alone.
+  Remaining gap: a page that takes a covered name while the revoke or deletion runs (a page renamed into the name, or a new page with
+  it) is not among the locked pages, and the status editor judges "covered" on unlocked domain rows (status/domain.ts
+  `coveredByConfirmed`), so it can be confirmed by the domain that is ending and keep that claim; the worker's sweep releases it (T-277).
 
 Open questions as parameters (one place each): Q-06 limits `UNVERIFIED_DOMAIN_LIMITS` (300 s, 20); Q-67 and coverage `DOMAIN_RULES`
 (no IDN; DNS covers subdomains, a file only its host); `VERIFY_POLICY` (cooldown 30 s, a proof that is gone revokes, 2 at once, 1 per company, 10 per minute per company);

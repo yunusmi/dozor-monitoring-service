@@ -11288,7 +11288,7 @@
         "apps/api/src/modules/imports/**",
         "apps/api/src/app/idempotency.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the idempotency request_hash of imports routes excludes the token (or the README states it is hashed)",
         "a slow PagerDuty account gets a timed-out message, not target_blocked",
@@ -11734,7 +11734,7 @@
         "apps/api/src/modules/alerting/README.md",
         "apps/worker/src/notifier/core/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one source of the built-in texts",
         "worker output unchanged for ru and en (snapshot tests)",
@@ -12555,6 +12555,36 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T03:47:25.089Z"
+    },
+    {
+      "id": "T-358",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Expired idempotency keys are deleted (found during the T-319 review, data retention): nothing removes idempotency_keys rows after their 24 h TTL, so stored answers (may hold personal data) and SHA-256 body hashes (imports tokens before T-319) live forever; the janitor deletes expired rows in bounded batches as dozor_system with a narrow grant",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-319"
+      ],
+      "owns": [
+        "apps/worker/src/jobs/janitor/**",
+        "packages/database/migrations/0004-01-*",
+        "packages/database/src/models/core/access.ts",
+        "packages/database/src/models/core/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "expired idempotency_keys rows are deleted by the janitor in bounded batches, live ones never",
+        "dozor_system gets only the grants it needs (reversible migration, up-down-up)",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

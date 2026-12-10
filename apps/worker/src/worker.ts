@@ -28,7 +28,7 @@ import { ReverifySweep } from './domains/sweep.ts';
 import { AgentResultConsumer } from './jobs/agent-consumer.ts';
 import { prefetchWithin, RunConsumer } from './jobs/consumer.ts';
 import type { Logger } from './logger.ts';
-import type { DeliveryOutcome, MessageHandler, StatusHandler } from './notifier/core/consumer.ts';
+import type { MessageHandler, StatusHandler } from './notifier/core/consumer.ts';
 import { type NotifierPolicy, type PersonNoticePolicy, type RunningNotifier, startNotifier } from './notifier/core/index.ts';
 import { INTERIM_NOTIFIER_POLICY, WEBHOOK_TIMEOUT_MS } from './notifier/core/params.ts';
 import type { DeliveryChannel } from './notifier/core/payload.ts';
@@ -36,6 +36,7 @@ import { DigestJob, INTERIM_BURN_POLICY, INTERIM_DIGEST_POLICY, ShiftReminderJob
 import { EmailSender } from './notifier/email/email.ts';
 import { INTERIM_PERSON_NOTICE_POLICY } from './notifier/oncall/params.ts';
 import { createPushChannel, logPushStart, type PushChannel, type PushDeps, pushEnabled } from './notifier/push/index.ts';
+import { PushOffHandler } from './notifier/push/off.ts';
 import { StatusMailSender } from './notifier/status/mail.ts';
 import { WebhookSender } from './notifier/webhook/webhook.ts';
 import { RealtimeRelay, realtimePublisher } from './notifier/realtime/relay.ts';
@@ -91,6 +92,8 @@ export interface WorkerDeps {
   readonly webhookDns?: DnsTransport;
   /** Transports of the push providers (default: HTTP/2 to APNs, the global fetch for FCM). Tests pass fakes. Closed by the worker. */
   readonly push?: Pick<PushDeps, 'fetch' | 'apnsTransport'>;
+  /** Spacing of the notifier.push_off_cancelled warning of an instance without push credentials (default 15 min, notifier/push/off.ts). */
+  readonly pushOffWarnEveryMs?: number;
   /** Tick of the swap expiry sweep (default 30 s, oncall/params.ts). */
   readonly swapExpiryTickMs?: number;
   /** Tick of the janitor (default 60 s, jobs/janitor). */
@@ -239,15 +242,12 @@ export interface ScheduledSends {
 }
 
 /**
- * The handler of push deliveries in a deployment without a push provider (T-304). Without it the delivery would find no sender, wait a
- * minute at a time and log notifier.no_sender until it expires (60 min). The interim rule is that all instances of one deployment share
- * the provider configuration (T-054, Q-17/Q-24), so no instance would ever take it: it ends at once, no attempt counted, and the consumer
- * logs notifier.cancelled with this reason (the worker logged notifier.push_off at start).
+ * The handler of push deliveries in a deployment without a push provider (T-304): notifier/push/off.ts. Without it the delivery would
+ * find no sender, wait a minute at a time and log notifier.no_sender until it expires (60 min). The interim rule is that all instances
+ * of one deployment share the provider configuration (T-054, Q-17/Q-24), so no instance would ever take it: it ends at once, no attempt
+ * counted, the consumer logs notifier.cancelled with this reason, and the handler counts them in a rate-limited warning (T-306).
  */
-export const PUSH_OFF_REASON = 'push_off';
-const pushOff: MessageHandler = {
-  handle: (): Promise<DeliveryOutcome> => Promise.resolve({ kind: 'cancelled', reason: PUSH_OFF_REASON }),
-};
+export { PUSH_OFF_REASON } from './notifier/push/off.ts';
 
 /** What the worker must close at shutdown: handed over as soon as it exists, so a failing later step of the start closes it too. */
 interface Keep {
@@ -287,7 +287,7 @@ function senders(
   }
   const push = createPushChannel(config.push, { app: app(), logger: deps.logger, ...deps.push });
   if (push === null) {
-    handlers.push = pushOff;
+    handlers.push = new PushOffHandler({ logger: deps.logger, ...(deps.pushOffWarnEveryMs === undefined ? {} : { warnEveryMs: deps.pushOffWarnEveryMs }) });
   } else {
     keep.push(push);
     handlers.push = push.sender;

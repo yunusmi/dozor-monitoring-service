@@ -10935,7 +10935,12 @@
       ],
       "owns": [
         "apps/api/src/modules/status/status.controller.ts",
-        "apps/api/src/modules/status/status.integration.ts"
+        "apps/api/src/modules/status/status.integration.ts",
+        "apps/api/src/modules/public/domains.ts",
+        "apps/api/src/modules/public/domains.test.ts",
+        "apps/api/src/app/probe-steps.ts",
+        "apps/api/src/app/probe-steps.test.ts",
+        "apps/api/src/app/pipeline.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

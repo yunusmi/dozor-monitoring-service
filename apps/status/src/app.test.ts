@@ -13,6 +13,7 @@ const root = join(import.meta.dirname, '..');
 /** The server's read cache time in this suite (DOZOR_TEST_READ_TTL_MS), so tests can wait past it. */
 const TTL_MS = 1_000;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 let outDir = '';
 let api: Server;
 let app: ChildProcess | null = null;
@@ -23,7 +24,7 @@ let answer: { status: number; body: unknown } = { status: 202, body: { accepted:
 /** The "flaky" page answers 503 while this is set (after one good read). */
 let flakyDown = false;
 
-type Kind = 'operational' | 'outage' | 'maintenance' | 'error' | 'hostile' | 'flaky' | 'nocomp';
+type Kind = 'operational' | 'outage' | 'maintenance' | 'error' | 'hostile' | 'flaky' | 'nocomp' | 'named';
 const PAGES: Record<string, Kind> = {
   'all-good': 'operational',
   acme: 'outage',
@@ -32,10 +33,18 @@ const PAGES: Record<string, Kind> = {
   hostile: 'hostile',
   flaky: 'flaky',
   nocomp: 'nocomp',
+  named: 'named',
 };
 
 /** Customer text is data: it must come out escaped. */
 const EVIL = '<script>alert(1)</script> & "Co"';
+/** The page name of `named` (T-295): markup, quotes, an ampersand and an emoji. */
+const HOSTILE_NAME = '\u{1F525}<img src=x onerror=alert(1)> "Acme" & Co';
+const HOSTILE_NAME_HTML = '\u{1F525}&lt;img src=x onerror=alert(1)&gt; &quot;Acme&quot; &amp; Co';
+/** The same in a double-quoted attribute value, as Astro writes it. */
+const HOSTILE_NAME_ATTR = '\u{1F525}<img src=x onerror=alert(1)> &quot;Acme&quot; &amp; Co';
+/** The document with every double-quoted attribute value emptied: what is left is markup and text. */
+const tagsOnly = (html: string): string => html.replace(/="[^"]*"/g, '=""');
 
 function json(res: ServerResponse, statusCode: number, body: unknown): void {
   res.writeHead(statusCode, { 'content-type': 'application/json' });
@@ -72,7 +81,7 @@ function stubApi(): Server {
       }
       if (kind === 'nocomp' && what === 'components') return json(res, 500, { error: { code: 'internal', message: 'boom' } });
       const shown = kind === 'outage' || kind === 'maintenance' ? kind : 'operational';
-      if (what === 'status') return json(res, 200, status(shown, now));
+      if (what === 'status') return json(res, 200, kind === 'named' ? { ...status(shown, now), name: HOSTILE_NAME } : status(shown, now));
       if (what === 'components') return json(res, 200, components(now, kind === 'outage'));
       if (what === 'incidents') return json(res, 200, kind === 'outage' ? [PAST_INCIDENT, status('outage', now).incidents[0]] : []);
       if (what === 'feed.rss') {
@@ -259,6 +268,33 @@ describe('C1 status page', () => {
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;Co&quot;');
     expect(html).toMatch(/Серьёзный сбой: &lt;script&gt;/);
     expect(html).not.toMatch(/<script/i);
+  });
+
+  it('the page name of the status answer (T-295) is in the header, the title, the description and the h1, escaped', async () => {
+    const html = await (await get('/named')).text();
+    // Outside quoted attribute values there is no markup of the name; inside them `"` and `&` are escaped, so a value cannot end early
+    // (Astro leaves `<` as it is there: harmless inside quotes).
+    expect(tagsOnly(html)).not.toContain('<img');
+    expect(html).not.toMatch(/<script/i);
+    expect(html).toMatch(new RegExp(`<span class="sp-name"[^>]*>${escapeRe(HOSTILE_NAME_HTML)}</span>`));
+    expect(html).toMatch(/<span class="sp-mark"[^>]*>\u{1F525}<\/span>/u);
+    expect(html).toContain(`<title>${HOSTILE_NAME_HTML}: статус сервисов</title>`);
+    expect(html).toMatch(new RegExp(`<meta name="description" content="[^"]*${escapeRe(HOSTILE_NAME_ATTR)}\\.">`));
+    expect(html).toMatch(new RegExp(`<h1 class="dz-sr-only"[^>]*>${escapeRe(HOSTILE_NAME_HTML)}: статус сервисов</h1>`));
+    // the subscribe and subscription pages take the same name (through the read cache)
+    const subscribe = await (await get('/named/subscribe')).text();
+    expect(subscribe).toContain(`<title>${HOSTILE_NAME_HTML}: подписка на обновления</title>`);
+    expect(subscribe).toMatch(new RegExp(`<span class="sp-name"[^>]*>${escapeRe(HOSTILE_NAME_HTML)}</span>`));
+    const subscription = await (await get('/named/subscription?confirm=v1.payload.mac')).text();
+    expect(subscription).toContain(`<title>${HOSTILE_NAME_HTML}: подписка</title>`);
+    for (const page of [subscribe, subscription]) expect(tagsOnly(page)).not.toContain('<img');
+    expect(posts).toEqual([]);
+  });
+
+  it('a status answer without a name keeps the slug (an API before T-295)', async () => {
+    const html = await (await get('/all-good')).text();
+    expect(html).toContain('<title>all-good: статус сервисов</title>');
+    expect(html).toMatch(/<span class="sp-name"[^>]*>all-good<\/span>/);
   });
 
   it('sends the security headers', async () => {

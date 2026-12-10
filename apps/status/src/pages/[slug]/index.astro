@@ -10,7 +10,7 @@ import PastIncidents from '../../components/PastIncidents.astro';
 import StatusBanners from '../../components/StatusBanners.astro';
 import { t } from '../../i18n';
 import { DEGRADED_CACHE_SECONDS, getComponents, getIncidents, getStatus, isSlug, pagePath } from '../../lib/api';
-import { pageName } from '../../lib/page-name';
+import { nameOf, pageName } from '../../lib/page-name';
 import { bannersOf, componentView, pastIncidents, upcomingMaintenance } from '../../lib/page-model';
 import { href, viewStateOf } from '../../lib/view-state';
 
@@ -30,10 +30,12 @@ let page: {
   stale: boolean;
   partial: boolean;
 } | null = null;
+/** The status answer; it also gives the page name (T-295) of the header, the title and the description. */
+let status: Awaited<ReturnType<typeof getStatus>> | null = null;
 
 if (isSlug(slug)) {
   // Status first: a made-up name costs one API read (and one cached 404), not three.
-  const status = await getStatus(slug, Astro.clientAddress);
+  status = await getStatus(slug, Astro.clientAddress);
   if (status.ok) {
     const [components, incidents] = await Promise.all([getComponents(slug, Astro.clientAddress), getIncidents(slug, Astro.clientAddress)]);
     const now = new Date();
@@ -62,7 +64,8 @@ if (state === 'ok' && page !== null) {
   Astro.response.status = 503;
   Astro.response.headers.set('cache-control', 'no-store');
 }
-const name = isSlug(slug) ? pageName(slug) : '';
+// Customer text: only ever in {} and attribute values, which Astro escapes. No answer, or no name in it: the slug.
+const name = isSlug(slug) ? nameOf(status, pageName(slug)) : '';
 const path = isSlug(slug) ? pagePath(Astro.locals, slug) : '/';
 ---
 

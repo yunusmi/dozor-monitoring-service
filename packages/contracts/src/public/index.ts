@@ -1,6 +1,6 @@
 // Public status API: no token, cached by the CDN for 30 s. Every response here is shown to anonymous visitors.
 import { z } from 'zod';
-import { Email, NONE, PUBLIC, Url, Slug, StatusUpdateState, Timestamp, Uuid, defineEndpoint, list, text } from '../common/index.ts';
+import { Email, NONE, Name, PUBLIC, Url, Slug, StatusUpdateState, Timestamp, Uuid, defineEndpoint, list, text } from '../common/index.ts';
 
 export const PUBLIC_CACHE_SECONDS = 30;
 export const PageParams = z.strictObject({ page: Slug });
@@ -26,7 +26,15 @@ export const PublicIncident = z.object({
   updates: list(PublicUpdate, 200),
 });
 export const PublicMaintenance = z.object({ id: PublicId, title: text(200), starts_at: Timestamp, ends_at: Timestamp, message: text(4000) });
+/**
+ * The name of the page as its editor stored it (StatusPage.name, at most 120 characters, customer text: a client shows it escaped).
+ * Optional (T-295, additive): an API from before T-295 does not send it, and an API leaves it out when the stored name cannot be
+ * shown (blank once cut to the bound); a client then shows the slug.
+ */
+export const PublicPageName = Name.describe('The page name (customer text, shown escaped); absent when it cannot be shown: show the slug.');
+
 export const PublicStatus = z.object({
+  name: PublicPageName.optional(),
   state: PublicState,
   incidents: list(PublicIncident, 100),
   maintenance: list(PublicMaintenance, 100),
@@ -66,6 +74,13 @@ export const SubscriptionStopped = z.object({ unsubscribed: z.literal(true) });
 /** The longest RSS document the feed may answer (the pipeline checks only that it is text). */
 export const MAX_FEED_LENGTH = 10_000_000;
 
+/** The longest `{host}` of the domain look-up: a Host value as a browser sent it (a name of 253 letters, a final dot and a port). */
+export const MAX_HOST_PARAM = 260;
+/** `{host}`: the Host value as a browser sent it; the API lower-cases it, drops the port and the final dot, then applies the domain rules. */
+export const DomainParams = z.strictObject({ host: text(MAX_HOST_PARAM, 1) });
+/** The slug of the page a verified custom domain shows (apps/status routes a request by its Host; T-294). */
+export const DomainAnswer = z.object({ page: Slug });
+
 /** Overall state, open incidents, maintenance */
 export const publicStatus = defineEndpoint({ ...NONE, id: 'public.status', method: 'GET', path: '/public/v1/{page}/status', auth: PUBLIC, params: PageParams, response: PublicStatus, summary: 'Overall state, open incidents, maintenance' });
 
@@ -90,4 +105,11 @@ export const publicSubscriptionConfirm = defineEndpoint({ ...NONE, id: 'public.s
 /** Stop an email subscription (the link of every mail; works any number of times) */
 export const publicSubscriptionUnsubscribe = defineEndpoint({ ...NONE, id: 'public.subscription.unsubscribe', audited: false, idempotent: false, method: 'POST', path: '/public/v1/{page}/subscriptions/unsubscribe', auth: PUBLIC, params: PageParams, body: LinkTokenBody, response: SubscriptionStopped, status: 200, summary: 'Stop an email subscription (the link of every mail)' });
 
-export const endpoints = [publicStatus, publicComponents, publicIncidents, publicBadge, publicSubscribe, publicFeed, publicSubscriptionConfirm, publicSubscriptionUnsubscribe] as const;
+/**
+ * The page of a verified custom domain (T-294; in the contract since T-295). Unknown, unverified and malformed names are the same 404
+ * `not_found`. The path shares the shape `/{page}/...` with the page routes: a host always has a dot, so only `badge.svg` and
+ * `feed.rss` of a page named `domains` look alike; those stay the page's (a server binds this route after the page routes).
+ */
+export const publicDomain = defineEndpoint({ ...NONE, id: 'public.domain', method: 'GET', path: '/public/v1/domains/{host}', auth: PUBLIC, params: DomainParams, response: DomainAnswer, summary: 'The page of a verified custom domain' });
+
+export const endpoints = [publicStatus, publicComponents, publicIncidents, publicBadge, publicSubscribe, publicFeed, publicSubscriptionConfirm, publicSubscriptionUnsubscribe, publicDomain] as const;

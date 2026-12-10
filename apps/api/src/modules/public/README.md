@@ -1,4 +1,4 @@
-# public: the public status API (T-090, custom domains T-294)
+# public: the public status API (T-090, custom domains T-294, page name T-295)
 
 No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descriptors.ts): `/public/v1` (the contract, API.md) and
 `/api/public/v1` (landing, mockup Q2) until Q-68 is answered.
@@ -10,14 +10,16 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
 | `POST /{page}/subscribe` | 202; email: double opt-in mail; rss: nothing stored; telegram and webhook: 422 `unsupported` for now |
 | `POST /{page}/subscriptions/confirm {token}` | `public.subscription.confirm`; confirms (link of the mail, expires after `CONFIRM_TTL_SECONDS`) |
 | `POST /{page}/subscriptions/unsubscribe {token}` | `public.subscription.unsubscribe`; stops, any number of times |
-| `GET /domains/{host}` | TODO-contract (T-294); `{page: <slug>}` of a verified custom domain, for apps/status to route by Host |
+| `GET /domains/{host}` | `public.domain` (contract since T-295); `{page: <slug>}` of a verified custom domain, for apps/status to route by Host |
 
-- What leaves (feed.ts): components (their page ids, names, state, daily uptime), updates written for the page, maintenance of the
+- What leaves (feed.ts): the page name in the status answer (T-295, `publicPageName`: cut to 120 UTF-16 units, left out when what is left
+  is blank to the contract, e.g. a no-break space the column check lets through; the client then shows the slug), components (their page ids, names, state, daily uptime), updates written for the page, maintenance of the
   page's services. Incidents and maintenance get opaque ids (`publicId`; `PublicId` of the contract says so); titles are the names of the touched components
   (`FEED_PARAMS.incidentTitle`); no check, service, member or company id, no check detail. There is no database role limited to
   published data: the page is found through the `lookup_public` RLS policy, the rest is read in a tenant scope and projected here.
 - Cache: one snapshot per page for 30 s per process (pages.ts), `Cache-Control: public, max-age=30` for the CDN. Parallel misses
-  of one slug share one read; a failed read is not kept; the editor's PATCH drops the page's snapshot in its own process.
+  of one slug share one read; a failed read is not kept; the editor's PATCH drops the page's snapshot in its own process (a renamed
+  page answers its new name at once there, elsewhere within 30 s, like the rest of the answer). No ETag (Express etag is off).
 - RSS is a route of the controller (T-269; before, the edge answered it with its own in-flight cap): the foundation's gates and the
   request scopes apply as to the other reads, the edge only adds CORS and the cache header.
 - Text fields are cut by characters to the contract's UTF-16 bounds (`fit`, rows.ts): Postgres bounds text by code points. CORS: any origin,

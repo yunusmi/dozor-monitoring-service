@@ -118,9 +118,15 @@ export const access: AreaAccess = {
     routes: tenant({ select: 'all', insert: 'all', delete: true }),
     message_templates: tenant(siud(['org_id', 'event', 'channel', 'body'], ['body'])),
     user_contacts: account(siud(['user_id', 'id', 'type', 'value', 'verified_at'], ['value', 'verified_at'])),
-    devices: account(
-      siud(['user_id', 'id', 'platform', 'push_token', 'critical_allowed'], ['push_token', 'critical_allowed', 'last_seen_at']),
-    ),
+    // T-314: while the caller holds a claim of a token (device_claims), it reads and deletes the rows of exactly that token of any account.
+    devices: {
+      ...account(siud(['user_id', 'id', 'platform', 'push_token', 'critical_allowed', 'last_seen_at'], ['push_token', 'critical_allowed', 'last_seen_at'])),
+      policies: { self: all(USER), member_read: read(ORG), claim_read: read(USER), claim_delete: { command: 'DELETE', settings: [USER] } },
+    },
+    // Written and deleted again inside the transaction of POST /me/devices; never changed, so no UPDATE. Its key, the SHA-256 of a token,
+    // spans accounts on purpose: two registrations of one token by different accounts wait for each other (an account table, so not in
+    // globalUnique, which lists the indexes of tenant tables).
+    device_claims: { policies: { self: all(USER) }, app: { select: 'all', insert: ['user_id', 'token_hash'], delete: true }, system: {} },
     user_rules: tenant(
       siud(['org_id', 'user_id', 'severity', 'steps', 'quiet_hours', 'only_on_shift'], ['steps', 'quiet_hours', 'only_on_shift']),
     ),
@@ -182,8 +188,7 @@ export const access: AreaAccess = {
   globalUnique: {
     ack_tokens_token_hash_key: 'hash of a random 256-bit token',
     status_pages_slug_key: 'public address of a status page',
-    status_pages_custom_domain_key: 'a verified domain belongs to one page; an unverified claim blocks nobody',
-  },
+    status_pages_custom_domain_key: 'a verified domain belongs to one page; an unverified claim blocks nobody',  },
   functions: [
     'public.check_round_verdict_once()',
     'public.check_layer_members()',

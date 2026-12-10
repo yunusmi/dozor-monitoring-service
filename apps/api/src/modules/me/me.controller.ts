@@ -210,7 +210,7 @@ export class MeController {
   /**
    * Upsert by (user_id, push_token) in the scope of the account; the token then belongs to the caller alone (T-314). When A signs out on
    * a phone and B signs in, B registers the same token: the rows of every other account with exactly this token are deleted in this
-   * transaction, or A's pages would keep reaching a phone B holds. The right to do that is a claim (migration 0003-41): the SHA-256 of
+   * transaction, or A's pages would keep reaching a phone B holds. The right to do that is a claim (migration 0004-02): the SHA-256 of
    * the token in device_claims lets this transaction read and delete the devices rows of that token, and the claim is gone again before
    * the commit. The caller never learns whether somebody else held the token: the same statements run either way, the answer has no
    * trace of it, and the audit (the caller's own account_audit_log, which no route shows to the account) carries only a count.

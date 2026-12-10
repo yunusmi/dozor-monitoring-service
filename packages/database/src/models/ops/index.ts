@@ -12,6 +12,7 @@ import {
 } from './incidents.ts';
 import {
   defineDevice,
+  defineDeviceClaim,
   defineMessageTemplate,
   defineNotificationChannel,
   defineOutbox,
@@ -76,6 +77,8 @@ export function defineOpsModels(sequelize: Sequelize) {
     ScheduledSend: defineScheduledSend(sequelize),
     // T-252
     AgentDiscovery: defineAgentDiscovery(sequelize),
+    // T-314
+    DeviceClaim: defineDeviceClaim(sequelize),
   };
 }
 export type OpsModels = ReturnType<typeof defineOpsModels>;

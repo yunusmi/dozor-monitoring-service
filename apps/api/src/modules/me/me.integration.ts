@@ -152,6 +152,10 @@ describe('POST /me/devices: the token belongs to the account that registered it 
     const ra = await register(a.cookie, { platform: 'android', push_token: token, critical_allowed: true });
     expect(ra.status).toBeLessThan(300);
     expect(await pagedDevices(a.userId)).toHaveLength(1);
+    // A signs out on the phone: that alone leaves the device of A (no unregistration, Q-116(4) is open), pages would still reach it.
+    expect((await call(api, '/api/v1/auth/logout', { method: 'POST', cookie: a.cookie })).status).toBe(204);
+    expect(await pagedDevices(a.userId)).toHaveLength(1);
+    // B signs in on the same phone and registers the same token.
     const rb = await register(b.cookie, { platform: 'android', push_token: token, critical_allowed: false });
     expect(rb.status).toBeLessThan(300);
     expect(rb.body['id']).not.toBe(ra.body['id']);

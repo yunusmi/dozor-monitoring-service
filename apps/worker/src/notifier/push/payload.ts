@@ -42,7 +42,8 @@ export interface PushContent {
   readonly actionToken: string | null;
   /**
    * The user id of the person paged (contracts PushData.recipient, T-314): the app refuses a page addressed to another account (T-317).
-   * Anything but a user id is left out, which the app treats as "not mine" (fails closed). Optional until the sender fills it.
+   * Anything but a user id is left out, which the app treats as "not mine" (fails closed). The sender always sets it (sender.ts); it is
+   * optional only for the transport tests that build a message by hand.
    */
   readonly recipient?: string;
 }

@@ -150,6 +150,59 @@ describe('clip', () => {
   });
 });
 
+describe('the recipient (T-314): the user id of the person paged, so the app of another account refuses the page (T-317)', () => {
+  const USER = '0190a5b2-0000-7000-8000-0000000000aa';
+
+  it('APNs: in the `dozor` part of an incident page, also of a recovery; it validates for the app', () => {
+    for (const page of [content({ recipient: USER }), content({ recipient: USER, event: 'recovery', actionToken: null })]) {
+      const { payload } = apnsMessage(page, true);
+      expect(payload['dozor']).toMatchObject({ recipient: USER });
+      expect(ApnsPayload.parse(payload).dozor?.recipient).toBe(USER);
+    }
+  });
+
+  it('APNs: a page without an incident has no `dozor`, so no recipient (it carries no token, nothing to act on)', () => {
+    const { payload } = apnsMessage(content({ recipient: USER, event: 'round_invalid', incident: null, actionToken: null }), true);
+    expect(payload).not.toHaveProperty('dozor');
+    expect(JSON.stringify(payload)).not.toContain(USER);
+  });
+
+  it('FCM: in the data of every message, with and without an incident; it validates for the app', () => {
+    const incident = fcmMessage(content({ recipient: USER })).data;
+    expect(incident['recipient']).toBe(USER);
+    expect(FcmDataMessage.parse({ data: incident }).data.recipient).toBe(USER);
+    const notice = fcmMessage(content({ recipient: USER, event: 'round_invalid', incident: null, actionToken: null })).data;
+    expect(Object.keys(notice).sort()).toEqual(['alert_body', 'alert_title', 'event', 'recipient', 'severity']);
+    expect(FcmDataMessage.parse({ data: notice }).data.recipient).toBe(USER);
+  });
+
+  it.each(['', 'not-a-user', `${USER} `, ` ${USER}`, `${USER}\n`, USER.replaceAll('-', ''), 'x'.repeat(5000)])(
+    'anything but a user id (%j) is left out, and the page still validates (the app treats it as not its own)',
+    (bad) => {
+      const apns = apnsMessage(content({ recipient: bad }), true).payload;
+      expect(apns['dozor']).not.toHaveProperty('recipient');
+      expect(ApnsPayload.safeParse(apns).success).toBe(true);
+      const { data } = fcmMessage(content({ recipient: bad, event: 'round_invalid', incident: null, actionToken: null }));
+      expect(data).not.toHaveProperty('recipient');
+      expect(FcmDataMessage.safeParse({ data }).success).toBe(true);
+    },
+  );
+
+  it('without a recipient nothing is invented', () => {
+    expect(apnsMessage(content(), true).payload['dozor']).not.toHaveProperty('recipient');
+    expect(fcmMessage(content()).data).not.toHaveProperty('recipient');
+  });
+
+  it('a huge body is still cut to 4 KB with the recipient on board, and the recipient survives', () => {
+    const apns = apnsMessage(content({ recipient: USER, alertBody: 'я'.repeat(10_000) }), true).payload;
+    expect(Buffer.byteLength(JSON.stringify(apns))).toBeLessThanOrEqual(MAX_PUSH_BYTES);
+    expect(apns['dozor']).toMatchObject({ recipient: USER });
+    const { data } = fcmMessage(content({ recipient: USER, alertBody: 'я'.repeat(10_000) }));
+    expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThanOrEqual(MAX_PUSH_BYTES);
+    expect(data['recipient']).toBe(USER);
+  });
+});
+
 describe('against the contracts of the mobile apps (T-304: action_token, category and dozor optional, thread-id, FCM event and alert text)', () => {
   it('a recovery (no token, no category) and a round_invalid page (no dozor) validate for APNs; a recovery validates for FCM', () => {
     const recovery = content({ event: 'recovery', actionToken: null });

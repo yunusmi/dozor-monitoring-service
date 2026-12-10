@@ -37,6 +37,11 @@ describe('uncoveredClaims', () => {
     expect(names(uncoveredClaims(claims, { domain: 'example.com', method: 'dns' }, [], exact))).toEqual(['example.com']);
   });
 
+  it('a page that is not confirmed is never released (the lock reads every page by its name)', () => {
+    const pages: Claim[] = [{ id: 'p1', customDomain: 'example.com', domainVerifiedAt: null }, claim('www.example.com')];
+    expect(names(uncoveredClaims(pages, { domain: 'example.com', method: 'dns' }, [], DOMAIN_RULES))).toEqual(['www.example.com']);
+  });
+
   it('nothing to release: no claims, or the ended domain covers none', () => {
     expect(uncoveredClaims([], { domain: 'example.com', method: 'dns' }, [], DOMAIN_RULES)).toEqual([]);
     expect(uncoveredClaims([claim('other.org')], { domain: 'example.com', method: 'dns' }, [], DOMAIN_RULES)).toEqual([]);

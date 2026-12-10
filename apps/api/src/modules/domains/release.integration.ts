@@ -128,20 +128,47 @@ async function renameBehind(c: Company, pageId: string): Promise<string> {
  * A writer of another domain row (the stamp of a look: the company, then its row) in a transaction of its own, held until `release`.
  * It holds no page.
  */
-async function holdRow(c: Company, rowId: string): Promise<{ done: Promise<unknown>; release: () => void }> {
+function holdRow(c: Company, rowId: string): Promise<Held> {
+  return hold(c, async (query, orgId) => {
+    await query('SELECT id FROM orgs WHERE id = $1 FOR KEY SHARE', [orgId]);
+    await query('SELECT id FROM domain_verifications WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [orgId, rowId]);
+  });
+}
+
+type Query = (sql: string, params: unknown[]) => Promise<unknown>;
+
+interface Held {
+  /** The transaction: settles after `release`, with its COMMIT. */
+  readonly done: Promise<unknown>;
+  readonly release: () => void;
+}
+
+/** Runs `work` in a transaction of `c` of its own and keeps it open (its locks held, its writes uncommitted) until `release`. */
+async function hold(c: Company, work: (query: Query, orgId: string) => Promise<unknown>): Promise<Held> {
   let release: () => void = () => undefined;
   const held = new Promise<void>((resolve) => (release = resolve));
   let locked: () => void = () => undefined;
   const isLocked = new Promise<void>((resolve) => (locked = resolve));
   const done = db.tenant(c.orgId, async ({ query, orgId }) => {
-    await query('SELECT id FROM orgs WHERE id = $1 FOR KEY SHARE', [orgId]);
-    await query('SELECT id FROM domain_verifications WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [orgId, rowId]);
+    await work(query, orgId);
     locked();
     await held;
   });
   await isLocked;
   return { done, release };
 }
+
+/** The request, and whether it has answered yet. */
+function track(request: Promise<Answer>): { readonly answer: Promise<Answer>; answered: () => boolean } {
+  let answered = false;
+  const answer = request.then((value) => {
+    answered = true;
+    return value;
+  });
+  return { answer, answered: () => answered };
+}
+
+const pause = (ms: number): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A second company takes the name over: its page confirms it through verify-domain (a look that finds its own proof). */
 async function takeOver(domain: string): Promise<{ answer: Answer; slug: string }> {
@@ -212,7 +239,7 @@ describe('a look that finds the proof gone (settleLook)', () => {
     expect((await lookUp(`www.${domain}`)).status).toBe(404);
     expect((await lookUp(keep)).body).toEqual({ page: kept.slug });
     expect(await releasesOf(c, apex.id)).toEqual([
-      { before: { domain_verified_at: expect.any(String) as unknown }, after: { domain_verified_at: null, domain_id: id, reason: 'proof_gone' } },
+      { before: { domain_verified_at: expect.any(String) as unknown }, after: { domain_verified_at: null, domain, domain_id: id, reason: 'proof_gone' } },
     ]);
     expect(await releasesOf(c, kept.id)).toEqual([]);
 
@@ -315,7 +342,7 @@ describe('a confirmed domain deleted (DELETE /domains/{id})', () => {
     expect((await lookUp(`x.${exact}`)).status).toBe(404);
     expect((await lookUp(exact)).body).toEqual({ page: kept.slug });
     expect(await releasesOf(c, below.id)).toEqual([
-      { before: { domain_verified_at: expect.any(String) as unknown }, after: { domain_verified_at: null, domain_id: id, reason: 'domain_deleted' } },
+      { before: { domain_verified_at: expect.any(String) as unknown }, after: { domain_verified_at: null, domain: `api.${domain}`, domain_id: id, reason: 'domain_deleted' } },
     ]);
 
     const { answer, slug } = await takeOver(domain);
@@ -376,5 +403,74 @@ describe('a confirmed domain deleted (DELETE /domains/{id})', () => {
     await done;
     expect((await deletion).status).toBe(204);
     expect(await claimOf(c, p.id)).toBeNull();
+  });
+
+  it('lock order of T-277: the deletion waits for a page it covers before it serialises the company or locks any domain row', async () => {
+    const c = await createCompany(db, owner);
+    const domain = `page-${tag}.acme-test.com`;
+    const id = await confirmed(c, domain);
+    const other = await confirmed(c, `other-${tag}.acme-test.org`);
+    const p = await page(c, domain);
+    const { done, release } = await hold(c, (query, orgId) => query('SELECT id FROM status_pages WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [orgId, p.id]));
+    const deletion = track(call(`/api/v1/domains/${id}`, { method: 'DELETE', company: c }));
+    await pause(300);
+    expect(deletion.answered()).toBe(false);
+    // While it waits for the page it holds neither the company NO KEY UPDATE nor any domain row: SKIP LOCKED sees them all free.
+    const free = await db.tenant(c.orgId, async ({ query, orgId }) => ({
+      company: (await query('SELECT id FROM orgs WHERE id = $1 FOR NO KEY UPDATE SKIP LOCKED', [orgId])).length,
+      rows: (await query('SELECT id FROM domain_verifications WHERE org_id = $1 ORDER BY id FOR NO KEY UPDATE SKIP LOCKED', [orgId])).map((row) => row['id']),
+    }));
+    expect(free.company).toBe(1);
+    expect([...free.rows].sort()).toEqual([id, other].sort());
+    release();
+    await done;
+    expect((await deletion.answer).status).toBe(204);
+    expect(await claimOf(c, p.id)).toBeNull();
+  });
+
+  it('no deadlock with the status editor, which holds a page and then serialises the company (a new name without a domain row)', async () => {
+    const c = await createCompany(db, owner);
+    const domain = `dl-${tag}.acme-test.com`;
+    const fresh = `fresh-${tag}.other-test.org`;
+    const id = await confirmed(c, domain);
+    const p = await page(c, domain);
+    // A writer that serialises the company first, so both requests line up behind it: the deletion first, then the editor.
+    const { done, release } = await hold(c, (query, orgId) => query('SELECT id FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [orgId]));
+    const deletion = track(call(`/api/v1/domains/${id}`, { method: 'DELETE', company: c }));
+    await pause(300);
+    // The editor: the company KEY SHARE, the page, then (ensureDomainRow for the new name) the company NO KEY UPDATE.
+    const rename = track(call(`/api/v1/status-pages/${p.id}`, { method: 'PATCH', company: c, body: { custom_domain: fresh } }));
+    await pause(300);
+    expect(deletion.answered()).toBe(false);
+    expect(rename.answered()).toBe(false);
+    release();
+    await done;
+    const [deleted, renamed] = await Promise.all([deletion.answer, rename.answer]);
+    expect(deleted.status, deleted.text).toBe(204);
+    expect(renamed.status, renamed.text).toBe(200);
+    expect(renamed.body).toMatchObject({ custom_domain: fresh, domain_verified_at: null });
+    expect(await releasesOf(c, p.id)).toHaveLength(1);
+  });
+
+  it('a page being confirmed while the deletion runs is waited for and released after its COMMIT', async () => {
+    const c = await createCompany(db, owner);
+    const domain = `fly-${tag}.acme-test.com`;
+    // The page first: no confirmed domain covers it yet.
+    const p = await page(c, `www.${domain}`);
+    expect(p.confirmed).toBe(false);
+    const id = await confirmed(c, domain);
+    // A confirmation of the page in flight (the status editor's covered path or its settle): the page locked and confirmed, uncommitted.
+    const { done, release } = await hold(c, async (query, orgId) => {
+      await query('SELECT id FROM status_pages WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [orgId, p.id]);
+      await query('UPDATE status_pages SET domain_verified_at = $3 WHERE org_id = $1 AND id = $2', [orgId, p.id, now]);
+    });
+    const deletion = track(call(`/api/v1/domains/${id}`, { method: 'DELETE', company: c }));
+    await pause(300);
+    expect(deletion.answered()).toBe(false);
+    release();
+    await done;
+    expect((await deletion.answer).status).toBe(204);
+    expect(await claimOf(c, p.id)).toBeNull();
+    expect(await releasesOf(c, p.id)).toHaveLength(1);
   });
 });

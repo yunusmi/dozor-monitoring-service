@@ -158,19 +158,22 @@ export class DomainsController {
   /**
    * Forgets a domain. A confirmed one covered hosts that its checks may reach: after the row is gone the cloud checks that now reach a
    * host no confirmed domain covers are judged by the limits of unconfirmed domains as a saved check is (services/reach.ts, Q-06); a
-   * refusal (`domain_not_verified`, `limit_reached`, the errors of the checks module) keeps the domain. The company row is taken
-   * NO KEY UPDATE first, as a save of a check takes it, so that no save can pass the count meanwhile; then the domain row.
+   * refusal (`domain_not_verified`, `limit_reached`, the errors of the checks module) keeps the domain. Locks (T-277, claims.ts): the
+   * company KEY SHARE, the pages the row covers, then the company NO KEY UPDATE (as a save of a check takes it, so that no save can
+   * pass the count meanwhile), every domain row of the company, and the deleted row FOR UPDATE. The company is serialised only after
+   * the pages: the status editor holds a page and then takes the company NO KEY UPDATE (status/domain.ts ensureDomainRow), so the
+   * other way round the two would deadlock.
    */
   @Route(domainsDelete)
   async remove(@Ctx() ctx: RequestContext<typeof domainsDelete>): Promise<undefined> {
     const tenant = tenantOf(ctx);
     const { id } = ctx.params;
-    await serialiseCompany(tenant);
-    // The lock order of T-277 (claims.ts): the pages the row covers (also for a row not confirmed yet: a look may confirm it before
-    // its lock is granted), every domain row of the company, then this row FOR UPDATE (it is deleted).
+    await shareCompany(tenant);
+    // The pages the row covers, also for a row not confirmed yet (a look may confirm it before its lock is granted).
     const named = await loadDomain(tenant, id, 'none');
     if (named === null) throw notFound();
     const claims = await lockCoveredClaims(tenant, named, DOMAIN_RULES);
+    await serialiseCompany(tenant);
     const others = (await lockDomains(tenant)).filter((entry) => entry.id !== id);
     const stored = await loadDomain(tenant, id, 'delete');
     if (stored === null) throw notFound();

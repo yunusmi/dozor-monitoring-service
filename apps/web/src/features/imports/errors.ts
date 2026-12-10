@@ -37,6 +37,16 @@ export function failureOf(error: unknown, applying: boolean): Failure {
         return { key: 'errValidation' };
       case 'unsupported': return { key: field === 'body.url' ? 'errUnsupportedUrl' : 'errUnsupportedFile' };
       case 'forbidden': return { key: 'errForbidden' };
+      // An apply keeps its key across retries. `idempotency_in_progress`: the first attempt with this key is still running (or its
+      // answer was not kept); the key stays, the retry replays it. `idempotency_conflict`: the key was used with another body (a token
+      // sent once and not the next time); the key is renewed, the retry runs the import again and what exists is skipped.
+      // A dry run sends a fresh key every time, so neither can be its own: it gets the generic text below.
+      case 'idempotency_in_progress':
+        if (applying) return { key: 'errInProgress' };
+        break;
+      case 'idempotency_conflict':
+        if (applying) return { key: 'errKeyConflict' };
+        break;
       default: break;
     }
   }

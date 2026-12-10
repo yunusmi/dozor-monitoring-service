@@ -718,6 +718,113 @@ describe('answers: status, headers, broken input', () => {
   });
 });
 
+describe('a route without a body reads a few bytes at most (T-211)', () => {
+  interface Sent {
+    readonly status: number;
+    readonly body: unknown;
+    readonly connection: string | undefined;
+    /** The server had read a byte of the body when it answered (at `prefinish`, before Node drains an unread rest). */
+    readonly readWhenAnswered: boolean | undefined;
+  }
+
+  /**
+   * One request whose body is written in `chunks` and, unless `end`, never finished: a server that waited for the whole body would
+   * never answer. Resolves with the first answer; the request is destroyed then.
+   */
+  async function send(path: string, init: { method: string; headers: Record<string, string>; chunks: readonly string[]; end: boolean }): Promise<Sent> {
+    const server = app.getHttpServer() as Server;
+    const mark = randomBytes(8).toString('hex');
+    let readWhenAnswered: boolean | undefined;
+    const capture = (request: IncomingMessage, response: ServerResponse): void => {
+      if (request.headers['x-test-capture'] !== mark) return;
+      response.once('prefinish', () => {
+        readWhenAnswered = request.readableDidRead;
+      });
+    };
+    server.prependListener('request', capture);
+    try {
+      const target = new URL(`${base}${path}`);
+      return await new Promise<Sent>((resolve, reject) => {
+        const headers = { ...init.headers, 'x-test-capture': mark };
+        const request = httpRequest({ host: target.hostname, port: target.port, path: target.pathname, method: init.method, headers }, (response) => {
+          const parts: Buffer[] = [];
+          response.on('data', (chunk: Buffer) => parts.push(chunk));
+          response.on('end', () => {
+            const text = Buffer.concat(parts).toString('utf8');
+            resolve({
+              status: response.statusCode ?? 0,
+              body: text === '' ? undefined : (JSON.parse(text) as unknown),
+              connection: response.headers.connection,
+              readWhenAnswered,
+            });
+            request.destroy();
+          });
+        });
+        // The server may close while the client still sends: that is the point, not a failure of the test.
+        request.on('error', (error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ECONNRESET' && error.code !== 'EPIPE') reject(error);
+        });
+        for (const chunk of init.chunks) request.write(chunk);
+        if (init.end) request.end();
+      });
+    } finally {
+      server.removeListener('request', capture);
+    }
+  }
+
+  const pingAs = { 'x-test-path-token': JSON.stringify({ kind: 'path_token', orgId: ORG, objectId: ITEM }) };
+
+  it('a declared body above the few bytes is refused with 413 before a byte is read, the connection closed (public GET, path token)', async () => {
+    for (const [path, extra] of [['/api/v1/t/scopes', {}], ['/api/v1/orgs/acme/t/beat', pingAs]] as const) {
+      const headers = { ...extra, 'content-type': 'application/json', 'content-length': String(10 * 1024 * 1024) };
+      const answer = await send(path, { method: 'GET', headers, chunks: ['{"pad":"'], end: false });
+      expect(answer.status, path).toBe(413);
+      expect(errorOf(answer.body), path).toEqual({ code: 'payload_too_large', message: 'this endpoint takes no request body' });
+      expect(answer.connection, path).toBe('close');
+      expect(answer.readWhenAnswered, path).toBe(false);
+    }
+  });
+
+  it('a chunked body without a length is answered 413 (not a reset) once past the few bytes, while the client still sends', async () => {
+    for (const [path, extra] of [['/api/v1/t/scopes', {}], ['/api/v1/orgs/acme/t/beat', pingAs]] as const) {
+      const headers = { ...extra, 'content-type': 'application/json', 'transfer-encoding': 'chunked' };
+      const answer = await send(path, { method: 'GET', headers, chunks: ['x'.repeat(40), 'x'.repeat(40)], end: false });
+      expect(answer.status, path).toBe(413);
+      expect(errorOf(answer.body).code, path).toBe('payload_too_large');
+      expect(answer.connection, path).toBe('close');
+    }
+  });
+
+  it('nothing or `{}` passes; any other JSON is the contract error; a non-JSON body is unsupported', async () => {
+    expect(await call('/api/v1/t/scopes')).toMatchObject({ status: 200, body: { scopes: true } });
+    const empty = await send('/api/v1/t/scopes', { method: 'GET', headers: { 'content-type': 'application/json', 'content-length': '2' }, chunks: ['{}'], end: true });
+    expect(empty).toMatchObject({ status: 200, body: { scopes: true } });
+    const extra = await send('/api/v1/t/scopes', { method: 'GET', headers: { 'content-type': 'application/json', 'content-length': '7' }, chunks: ['{"a":1}'], end: true });
+    expect(extra.status).toBe(400);
+    expect(errorOf(extra.body)).toMatchObject({ code: 'validation_failed', field: 'body.a' });
+    const form = await send('/api/v1/t/scopes', { method: 'GET', headers: { 'content-type': 'application/x-www-form-urlencoded', 'content-length': '2' }, chunks: ['ok'], end: true });
+    expect(form.status).toBe(415);
+    expect(errorOf(form.body).code).toBe('unsupported');
+  });
+
+  it('a heartbeat URL takes what `curl -d` sends (form-urlencoded, no type, chunked) and drops it; a larger one is 413', async () => {
+    const curl = { ...pingAs, 'content-type': 'application/x-www-form-urlencoded', 'content-length': '9' };
+    expect(await send('/api/v1/orgs/acme/t/beat', { method: 'GET', headers: curl, chunks: ['status=ok'], end: true })).toMatchObject({ status: 200, body: { org: ORG } });
+    const untyped = await send('/api/v1/orgs/acme/t/beat', { method: 'GET', headers: { ...pingAs, 'content-length': '64' }, chunks: ['x'.repeat(64)], end: true });
+    expect(untyped).toMatchObject({ status: 200, body: { org: ORG } });
+    const chunked = await send('/api/v1/orgs/acme/t/beat', { method: 'GET', headers: { ...pingAs, 'transfer-encoding': 'chunked' }, chunks: ['{"a":1}'], end: true });
+    expect(chunked).toMatchObject({ status: 200, body: { org: ORG } });
+    const log = await send('/api/v1/orgs/acme/t/beat', { method: 'GET', headers: { ...pingAs, 'content-type': 'text/plain', 'content-length': '65' }, chunks: ['x'.repeat(65)], end: true });
+    expect(log.status).toBe(413);
+    expect(errorOf(log.body).code).toBe('payload_too_large');
+  });
+
+  it('a route with a body keeps the 1 MiB of JSON', async () => {
+    const padded = `{"name":"dozor"${' '.repeat(200_000)}}`;
+    expect(await call('/api/v1/t/echo', { method: 'POST', body: padded })).toMatchObject({ status: 201, body: { name: 'dozor' } });
+  });
+});
+
 describe('callers bound to a company (token, agent, path token, action token)', () => {
   it('a token, an agent and a path token naming another company by {org} get not_found', async () => {
     const token = asToken(ORG, ['checks:write']);

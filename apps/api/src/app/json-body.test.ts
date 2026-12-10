@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 import type { IncomingMessage } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from './errors.ts';
-import { DEFAULT_BODY_LIMITS, isJsonContentType, parseJsonBody, readJsonBody, scanJson } from './json-body.ts';
+import { DEFAULT_BODY_LIMITS, isJsonContentType, parseJsonBody, readJsonBody, readNoBody, scanJson } from './json-body.ts';
 
 const limits = { maxBytes: 1024, maxDepth: 4, maxKeys: 5, maxNumericStrings: 3 };
 
@@ -93,11 +93,117 @@ describe('reading the body', () => {
     expect(aborted).toMatchObject({ code: 'validation_failed', status: 400, field: 'body' });
   });
 
+  it('a stream past the limit is left unread: the next chunks are never pulled', async () => {
+    let pulled = 0;
+    const stream = new Readable({
+      highWaterMark: 1,
+      read() {
+        pulled += 1;
+        this.push(Buffer.from('x'.repeat(600)));
+      },
+    }) as unknown as IncomingMessage;
+    Object.assign(stream, { headers: { 'content-type': 'application/json', 'transfer-encoding': 'chunked' }, method: 'POST' });
+    expect((await failure(readJsonBody(stream, limits))).code).toBe('payload_too_large');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pulled).toBeLessThanOrEqual(3);
+    expect(stream.destroyed).toBe(false);
+  });
+
+  it('a request already gone before reading is aborted, not a hang', async () => {
+    const stream = request('{}');
+    stream.destroy();
+    expect(await failure(readJsonBody(stream, limits))).toMatchObject({ code: 'validation_failed', field: 'body' });
+  });
+
   it('knows the JSON content type', () => {
     expect(isJsonContentType('application/json')).toBe(true);
     expect(isJsonContentType('Application/JSON; charset=UTF-8')).toBe(true);
     expect(isJsonContentType('application/json; charset=latin1')).toBe(false);
     expect(isJsonContentType('application/jsonx')).toBe(false);
     expect(isJsonContentType(undefined)).toBe(false);
+  });
+});
+
+describe('a route without a body (T-211)', () => {
+  const none = { maxBytes: 64, ignored: false };
+  const ping = { maxBytes: 64, ignored: true };
+
+  /** A stream that counts its reads: pulled 0 times means not a byte was read. */
+  function counted(headers: Record<string, string>, chunk = 'x'.repeat(1024)): { stream: IncomingMessage; pulls: () => number } {
+    let pulled = 0;
+    const stream = new Readable({
+      highWaterMark: 1,
+      read() {
+        pulled += 1;
+        this.push(Buffer.from(chunk));
+      },
+    }) as unknown as IncomingMessage;
+    Object.assign(stream, { headers, method: 'POST' });
+    return { stream, pulls: () => pulled };
+  }
+
+  it('a declared length above the few bytes is refused with 413 before a byte is read, the connection closed', async () => {
+    for (const policy of [none, ping]) {
+      const { stream, pulls } = counted({ 'content-type': 'application/json', 'content-length': '65' });
+      const refused = await failure(readNoBody(stream, policy));
+      expect(refused).toMatchObject({ code: 'payload_too_large', status: 413, message: 'this endpoint takes no request body' });
+      expect(refused.headers).toEqual({ connection: 'close' });
+      expect(pulls()).toBe(0);
+    }
+    for (const declared of ['1048576', '-1', '1e3', ' 5', '99999999999999999999']) {
+      const { stream, pulls } = counted({ 'content-length': declared });
+      expect((await failure(readNoBody(stream, ping))).status, declared).toBe(413);
+      expect(pulls(), declared).toBe(0);
+    }
+  });
+
+  it('a chunked body without a length stops being read past the few bytes (413), the stream left paused, not destroyed', async () => {
+    for (const policy of [none, ping]) {
+      const { stream, pulls } = counted({ 'content-type': 'application/json', 'transfer-encoding': 'chunked' });
+      expect((await failure(readNoBody(stream, policy))).code).toBe('payload_too_large');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(pulls()).toBeLessThanOrEqual(3);
+      expect(stream.destroyed).toBe(false);
+    }
+    // 65 bytes in small chunks: refused at the byte past the limit.
+    const { stream } = counted({ 'transfer-encoding': 'chunked' }, 'x'.repeat(13));
+    expect((await failure(readNoBody(stream, ping))).code).toBe('payload_too_large');
+  });
+
+  it('exactly the limit is read; nothing and `{}` pass to the contract; another JSON value too (the contract refuses it)', async () => {
+    expect(await readNoBody(request('', {}), none)).toBeUndefined();
+    expect(await readNoBody(request('', { 'content-length': '0', 'content-type': 'text/plain' }), none)).toBeUndefined();
+    expect(await readNoBody(request('{}'), none)).toEqual({});
+    expect(await readNoBody(request(`{}${' '.repeat(62)}`, { 'content-type': 'application/json', 'content-length': '64' }), none)).toEqual({});
+    expect(await readNoBody(request('{"a":1}'), none)).toEqual({ a: 1 });
+    expect((await failure(readNoBody(request('{"a":'), none))).code).toBe('validation_failed');
+  });
+
+  it('a non-JSON body is unsupported on an ordinary route, before a byte is read', async () => {
+    const { stream, pulls } = counted({ 'content-type': 'application/x-www-form-urlencoded', 'content-length': '2' });
+    expect((await failure(readNoBody(stream, none))).code).toBe('unsupported');
+    expect(pulls()).toBe(0);
+    expect((await failure(readNoBody(request('ok', { 'transfer-encoding': 'chunked' }), none))).code).toBe('unsupported');
+  });
+
+  it('a heartbeat drops a small body of any type (curl -d), JSON and broken bytes included', async () => {
+    const form = { 'content-type': 'application/x-www-form-urlencoded', 'content-length': '9' };
+    expect(await readNoBody(request('status=ok', form), ping)).toBeUndefined();
+    expect(await readNoBody(request('ok', { 'transfer-encoding': 'chunked' }), ping)).toBeUndefined();
+    expect(await readNoBody(request('{"a":1}'), ping)).toBeUndefined();
+    expect(await readNoBody(request('{"a":', { 'content-type': 'text/plain' }), ping)).toBeUndefined();
+    expect(await readNoBody(request(Buffer.from([0xff, 0xfe]), { 'content-type': 'application/octet-stream' }), ping)).toBeUndefined();
+    expect(await readNoBody(request('x'.repeat(64), {}), ping)).toBeUndefined();
+  });
+
+  it('a client that goes away is aborted, never a 500', async () => {
+    const stream = new Readable({
+      read() {
+        this.push(Buffer.from('{'));
+        this.destroy(Object.assign(new Error('aborted'), { code: 'ECONNRESET' }));
+      },
+    }) as unknown as IncomingMessage;
+    Object.assign(stream, { headers: { 'content-type': 'application/json', 'transfer-encoding': 'chunked' }, method: 'POST' });
+    expect(await failure(readNoBody(stream, ping))).toMatchObject({ code: 'validation_failed', status: 400, field: 'body' });
   });
 });

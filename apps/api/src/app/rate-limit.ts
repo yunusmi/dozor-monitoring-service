@@ -82,6 +82,11 @@ export function addressKey(remote: string | undefined): string {
   return `${groups.slice(0, 4).map((g) => g.toString(16)).join(':')}::/64`;
 }
 
+/** The in-flight key of an anonymous caller: `anon:` and the key of its address, the same bucket for every route it calls. */
+export function anonymousInFlightKey(remote: string | undefined): string {
+  return `anon:${addressKey(remote)}`;
+}
+
 export class RateLimiter {
   /** In the order of window starts: the first entry has the oldest window. */
   readonly #windows = new Map<string, Window>();
@@ -173,4 +178,14 @@ export class InFlightLimiter {
   get size(): number {
     return this.#running.size;
   }
+}
+
+/**
+ * The in-flight caps of this process, ONE pair per process (T-281): the foundation gate takes its slots from it, and a module that
+ * caps a path of its own outside the pipeline injects the same pair (IN_FLIGHT), so a caller never gets a second cap there.
+ * `callers`: people, API tokens, anonymous addresses (`anonymousInFlightKey`); `machines`: agents and heartbeat URLs.
+ */
+export interface InFlightLimits {
+  readonly callers: InFlightLimiter;
+  readonly machines: InFlightLimiter;
 }

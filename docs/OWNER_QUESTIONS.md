@@ -107,3 +107,6 @@ Interim choices are already built and recorded in docs/DECISIONS.md; each item s
 
 ## T-323 (deploy metrics during a full outage)
 - After the p95 fix, an hour in which every probe timed out has no latency, so the deploy screen's 24h/7d point series skips it (the contract requires p50/p95/p99 per point; the raw 1h path already skipped such minutes). The outage then is not visible as a point on the error chart, only in the summary. Should such hours appear as points with an error rate and empty latencies (contract change)?
+
+## T-334 (default notification templates)
+- The template editor now opens with Dozor's built-in text (the worker's lines) in the editor's language. The N5 mockup example (`🔴 CRITICAL — {{env.name}} …` with cause, regions, on-call) was not used: the spec .md files give no default text and the renderer never fills cause/regions/on-call. Keep the built-in lines as the default?

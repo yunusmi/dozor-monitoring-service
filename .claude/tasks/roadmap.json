@@ -11736,13 +11736,15 @@
         "apps/api/src/modules/alerting/README.md",
         "apps/worker/src/notifier/core/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "one source of the built-in texts",
         "worker output unchanged for ru and en (snapshot tests)",
         "the API returns the default with updated_at null"
       ],
-      "evidence": [],
+      "evidence": [
+        "reviewer APPROVED r1 (snapshot verified on the old code); core 1174, worker 93 files/1188, api unit 85/1241, alerting integration 3 files/43 on dozor_t334a/b; check-diff OK 11 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

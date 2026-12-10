@@ -9063,7 +9063,7 @@
         "apps/worker/src/integration/notifier-wiring.integration.ts",
         "apps/worker/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "invite mail survives an SMTP outage",
         "one mailer",

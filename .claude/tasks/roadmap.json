@@ -9128,7 +9128,7 @@
         "apps/api/src/modules/checks/**",
         "apps/api/src/modules/agents/commands.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reviewed endpoint-table row",
         "rate limit",
@@ -9139,8 +9139,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T13:26:24.325Z"
     },
     {
       "id": "T-254",
@@ -12656,7 +12656,7 @@
         "apps/worker/src/domains/README.md",
         "apps/worker/src/janitor/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "sweep and janitor audit rows carry source system",
         "tests",
@@ -12666,8 +12666,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T13:26:28.385Z"
     }
   ]
 }

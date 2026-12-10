@@ -7715,13 +7715,15 @@
       "owns": [
         "apps/api/src/app/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a body-less route reads at most a few bytes",
         "heartbeat ping with curl -d succeeds or answers a documented error",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "api lint/typecheck ok; unit 1115 ok; api+heartbeat integration 41 ok; check-diff ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -9691,14 +9693,15 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "no pooled connection held during the DNS look-up",
         "one shared per-company/per-process cap",
         "integration test"
       ],
       "evidence": [
-        "api lint/typecheck/test 1102 ok; status+domains integration 46 ok; check-diff ok"
+        "api lint/typecheck/test 1102 ok; status+domains integration 46 ok; check-diff ok",
+        "reviewer APPROVED r1; orchestrator rerun: api typecheck ok, status+domains unit 92 ok, integration 46 ok"
       ],
       "review": null,
       "blockers": [],

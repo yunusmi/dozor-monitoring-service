@@ -7472,7 +7472,7 @@
         "apps/api/src/modules/checks/probe.test.ts",
         "apps/api/src/modules/checks/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a test run never uses the API host resolver (no internal names, no split horizon, no timing oracle)",
         "Dozor's own public and load-balancer addresses are refused",
@@ -7480,7 +7480,8 @@
       ],
       "evidence": [
         "probe.test 30 ok; api lint/typecheck ok; api unit 79 files 1159 ok; check-diff 3 ok",
-        "review r1: README claims channel tests use the public resolvers"
+        "review r1: README claims channel tests use the public resolvers",
+        "r1 fixes dc7d4e88: README scoped, probe.test 31 ok, lint/typecheck ok, check-diff ok"
       ],
       "review": null,
       "blockers": [],
@@ -10085,7 +10086,7 @@
         "apps/api/src/modules/slo/test-support.ts",
         "apps/api/src/modules/slo/analytics.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a write on a truncated window answers 409 with a test",
         "partial overlap 409 test",
@@ -10093,7 +10094,8 @@
         "unit, tsc, eslint, oncall integration green"
       ],
       "evidence": [
-        "api lint/typecheck ok; unit 1135 ok; oncall integration 28 ok; check-diff 8 ok"
+        "api lint/typecheck ok; unit 1135 ok; oncall integration 28 ok; check-diff 8 ok",
+        "reviewer APPROVED r1 + post-review 793c8e6a; orchestrator: api typecheck ok, oncall/slo/alerting unit 109 ok, oncall integration 28 ok"
       ],
       "review": null,
       "blockers": [],

@@ -12444,7 +12444,8 @@
         "apps/api/src/modules/domains/verifier.test.ts",
         "apps/api/src/modules/alerting/channel-test.test.ts",
         "apps/worker/src/worker.webhook-dns.test.ts",
-        "apps/worker/src/worker.push.test.ts"
+        "apps/worker/src/worker.push.test.ts",
+        "apps/worker/src/worker.stop.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

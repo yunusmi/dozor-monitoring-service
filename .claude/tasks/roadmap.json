@@ -8618,7 +8618,7 @@
         "apps/api/src/app/auth.ts",
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "principal carries incident id",
         "mismatch answers 404",
@@ -8629,8 +8629,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T01:27:29.171Z"
     },
     {
       "id": "T-240",
@@ -10934,7 +10934,7 @@
         "apps/api/src/modules/status/status.controller.ts",
         "apps/api/src/modules/status/status.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an edit is visible on the next domain look-up of the same process (test)",
         "api unit, lint, status integration green"
@@ -10943,8 +10943,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T01:27:29.894Z"
     },
     {
       "id": "T-310",
@@ -11360,7 +11360,7 @@
         "apps/api/src/modules/checks/results.ts",
         "apps/api/src/modules/checks/checks.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "services overview p95 excludes null-latency (timeout/no_data) rows the same way checks results do, with a test where mostly-timeout traffic does not show ~95 ms",
         "a mixed bucket test (19 null fail + 1 ok at 5000 ms in one hour -> p95 about 5000) fails without the correction",
@@ -11371,8 +11371,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T01:27:29.414Z"
     },
     {
       "id": "T-324",
@@ -11594,7 +11594,7 @@
       "owns": [
         "apps/worker/src/checks/heartbeat/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "one rule across sweep, escalation and janitor",
         "a test fails if the sweep and the janitor disagree"
@@ -11603,8 +11603,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T01:27:29.663Z"
     },
     {
       "id": "T-332",

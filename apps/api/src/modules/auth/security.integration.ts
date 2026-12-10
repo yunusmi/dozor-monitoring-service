@@ -2,9 +2,9 @@
 // test/vitest.integration.config.ts of the API).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAppDatabase, parseDatabaseUrl } from '@dozor/database/client';
-import { defineCoreModels } from '@dozor/database/models/core';
 import { url } from '../../../test/slots.ts';
 import { appDatabase } from '../../../test/support.ts';
+import { defineApiModels } from '../../app/bootstrap.ts';
 import type { ApiDatabase } from '../../app/index.ts';
 import { call, cookieOf, newEmail, PASSWORD, signedUp, startAuthApi, type TestAuthApi, totpAt, waitForMail } from './integration-support.ts';
 
@@ -335,7 +335,7 @@ describe('parallel guesses (4)', () => {
 async function withTightPool<T>(acquireTimeoutMs: number, fn: (small: TestAuthApi, tight: ApiDatabase) => Promise<T>): Promise<T> {
   const tight = createAppDatabase(
     { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 1, acquireTimeoutMs, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: 'dozor-api-it-t231' },
-    defineCoreModels,
+    defineApiModels,
   );
   try {
     const small = await startAuthApi(tight);

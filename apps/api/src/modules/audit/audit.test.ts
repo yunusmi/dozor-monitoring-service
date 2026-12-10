@@ -1,13 +1,13 @@
 import 'reflect-metadata';
 import { Transform } from 'node:stream';
 import { deflateRawSync } from 'node:zlib';
+import { endpoints as orgsEndpoints, orgsUsage, UsageResponse } from '@dozor/contracts/orgs';
 import { describe, expect, it } from 'vitest';
 import { collectRoutes } from '../../app/bootstrap.ts';
 import { apiModule as tokens } from '../tokens/module.ts';
 import { AUDIT_CSV_COLUMNS, auditCsvLine, BOM, csvField, csvLine } from './csv.ts';
 import { auditWhere } from './filters.ts';
 import { apiModule as audit } from './module.ts';
-import { orgsUsage, UsageResponse } from './usage.ts';
 import { after, AUDIT_EXPORT_BATCH, Budget, EXPORT_BATCH, exportCompany } from './export.ts';
 import { ApiError } from '../../app/index.ts';
 import { HeavyReads } from './gate.ts';
@@ -266,6 +266,12 @@ describe('routes', () => {
   it('the token authenticator is registered through apiModule.authenticators', () => {
     expect(tokens.authenticators).toHaveLength(1);
     expect(audit.authenticators ?? []).toHaveLength(0);
+  });
+
+  it('usage is served with the descriptor of the contracts, which the endpoint list (OpenAPI) holds (T-152)', () => {
+    const usage = collectRoutes([audit]).find((r) => r.endpoint.id === 'orgs.usage');
+    expect(usage?.endpoint).toBe(orgsUsage);
+    expect(orgsEndpoints).toContain(orgsUsage);
   });
 
   it('usage has the shape the web reads', () => {

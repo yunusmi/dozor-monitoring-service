@@ -249,8 +249,11 @@ export class ResultHandoff {
       if (other === waiter) after = true;
       if (other === waiter || (after && waiter.order !== null && other.order === waiter.order)) failing.push(other);
     }
-    // Not waiting any more (already written or failed): its timer is cleared then, so this is a defence only.
-    if (!after) return;
+    // Not waiting any more (written or failed clears its timer, so not reached): it still fails, its promise never stays unsettled.
+    if (!after) {
+      waiter.fail('not_connected');
+      return;
+    }
     for (const other of failing) this.#waiting.delete(other);
     for (const other of failing) other.fail('not_connected');
   }

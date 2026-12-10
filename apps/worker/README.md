@@ -198,11 +198,16 @@ the delivery limit of 20, so one message lives through about 20 x (10 min + abou
 1. **Fix the cause first.** The database answers again, at least one worker of this version runs and consumes `dozor.agent.results`
    (the queue has a consumer, its backlog drains). A replay into a broken database only dead-letters the messages again after 20 more
    deliveries. **Wait until the main queue is well below its limits** (T-320): `dozor.agent.results` holds at most 1,000,000 messages
-   and 2 GiB of bodies and then refuses publishes (`reject-publish`), and it refuses the shovel's publishes as well (the broker nacks
-   them), so a move into a full queue stalls or stops part-way. Before step 3 the main queue's messages plus the dead-letter queue's
-   (at most 100,000) must stay far below 1,000,000, and their body bytes far below 2 GiB: `rabbitmqctl list_queues -p <vhost> name
-   messages message_bytes`, or Management UI -> Queues. The main queue is back to near zero once its backlog drained; until then wait,
-   the dead letters are kept 7 days.
+   and 2 GiB of bodies and then refuses publishes (`reject-publish`), the shovel's too: the broker nacks them. **A move into a full
+   main queue can lose acknowledged results for good.** With `"ack-mode":"on-confirm"` a nacked message goes back to
+   `dozor.agent.results.dead`, and every such return counts: RabbitMQ 4 drops a quorum-queue message after 20 returns (step 2), so
+   a shovel that keeps retrying into a full queue drops the very results the replay is for. Verify this on the deployed RabbitMQ
+   version (its shovel's handling of a nack and its quorum-queue delivery limit) before the first replay. Before step 3 the main
+   queue's messages plus those moved must stay far below 1,000,000, and their body bytes far below 2 GiB: `rabbitmqctl list_queues
+   -p <vhost> name messages message_bytes`, or Management UI -> Queues. The main queue is back to near zero once its backlog drained;
+   until then wait, the dead letters are kept 7 days. The dead-letter queue has no byte limit: its 100,000 messages of up to 64 KiB
+   (about 6 GiB) can alone be more than the main queue takes, so when its `message_bytes` is not far below 2 GiB, move it in parts
+   (step 3).
 2. **Inspect.** Management UI: Queues -> `dozor.agent.results.dead` (vhost of the deployment) -> Get messages, with Ack mode
    "Nack message requeue true" (the messages stay). Or `rabbitmqadmin -V <vhost> get queue=dozor.agent.results.dead count=20
    ackmode=ack_requeue_true`. RabbitMQ 4 counts every return of a quorum-queue message, and a quorum queue without its own limit (as
@@ -222,8 +227,13 @@ the delivery limit of 20, so one message lives through about 20 x (10 min + abou
    ```
 
    (`amqp:///<vhost>`: the local broker, the vhost of the deployment URL-encoded; a bare `amqp://` is the default vhost `/`.)
-   Moved messages start a new life in the main queue (delivery count 0). Replay in one go and do not run two moves at once: the
-   order of the dead-letter queue is roughly the order of failure, not of the results.
+   Moved messages start a new life in the main queue (delivery count 0). Do not run two moves at once: the order of the
+   dead-letter queue is roughly the order of failure, not of the results. **Watch the main queue during the move** (messages and
+   `message_bytes`, as in step 1): when it nears either limit, delete the shovel (`rabbitmqctl clear_parameter -p <vhost> shovel
+   agent-results-replay`) before the broker nacks it, and go on in parts.
+   **In parts** (a large dead-letter queue, step 1): the same shovel with `"src-delete-after":<N>` instead of `"queue-length"` moves
+   N messages (for example 10,000) and then deletes itself. Between parts let the main queue drain and check step 1 again; then start
+   the next part, until the dead-letter queue is empty (or only `rejected` ones are left).
 4. **Check.** The dead-letter queue is empty (or only `rejected` ones are left), the main queue drains, and the worker's
    `agent_result.counts` log shows the outcomes.
 

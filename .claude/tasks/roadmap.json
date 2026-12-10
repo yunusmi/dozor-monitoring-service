@@ -9034,7 +9034,7 @@
         "apps/api/src/modules/orgs/invite-delivery.ts",
         "apps/worker/src/notifier/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "invite mail survives an SMTP outage",
         "one mailer",
@@ -9044,8 +9044,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T06:46:21.840Z"
     },
     {
       "id": "T-252",

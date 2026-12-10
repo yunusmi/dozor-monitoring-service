@@ -1,8 +1,11 @@
 // The pure parts of the module, without a database: CSRF and origin rules, cookies, the client header, OAuth state and `next`,
-// throttles, settings from the environment, the rules of a new password, the ticket form and the bearer authenticator.
+// throttles, settings from the environment, the rules of a new password, the ticket form and the bearer authenticator, and the
+// answer of verify-email against its contract.
 import 'reflect-metadata';
 import { describe, expect, it } from 'vitest';
-import type { AuthRequest } from '../../app/index.ts';
+import { authMfa, authVerifyEmail } from '@dozor/contracts/auth';
+import { type AuthRequest, FoundationError } from '../../app/index.ts';
+import { toOutcome } from '../../app/pipeline.ts';
 import { BearerAuthenticator, bearerValue } from './authenticators.ts';
 import { assertCookieRequestAllowed, assertNotCrossSite, clientOf, deviceOf, originMatchesHost, originOf, serializeCookie, sessionCookieName } from './http.ts';
 import { readTicket } from './mfa.ts';
@@ -233,5 +236,24 @@ describe('the bearer authenticator', () => {
     expect(asked).toEqual(['dz_at_abc']);
     expect(bearerValue('bearer   dz_at_x  ')).toBe('dz_at_x');
     expect(bearerValue(['Bearer a', 'Bearer b'])).toBeNull();
+  });
+});
+
+describe('the answer of verify-email (T-205)', () => {
+  const user = { id: '0190a5b0-0000-7000-8000-000000000001', email: 'a@b.co', name: null, locale: 'ru', timezone: 'Europe/Moscow' };
+
+  it('password_kept goes out through the contract check, true or false, next to the session', () => {
+    expect(toOutcome(authVerifyEmail, { user, password_kept: true }).json).toEqual({ user, password_kept: true });
+    expect(toOutcome(authVerifyEmail, { user, password_kept: false }).json).toEqual({ user, password_kept: false });
+  });
+
+  it('an answer without it, or with something else, is refused instead of sent (the client never has to guess)', () => {
+    expect(() => toOutcome(authVerifyEmail, { user })).toThrow(FoundationError);
+    expect(() => toOutcome(authVerifyEmail, { user, password_kept: 'yes' })).toThrow(FoundationError);
+    expect(() => toOutcome(authVerifyEmail, { user, password_kept: null })).toThrow(FoundationError);
+  });
+
+  it('the other session answers stay as they were', () => {
+    expect(toOutcome(authMfa, { user, password_kept: true }).json).toEqual({ user });
   });
 });

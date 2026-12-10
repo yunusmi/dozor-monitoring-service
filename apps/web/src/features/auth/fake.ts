@@ -18,6 +18,11 @@ export interface FakeAuthOptions {
   readonly failWith?: () => Error | null;
   /** The path the fake OAuth callback answers with (as the server's state would carry it); absent = no `next` in the answer. */
   readonly oauthNext?: string;
+  /**
+   * verify-email: whether a password sent with the code is the stored one (default true). false plays someone else having signed up
+   * with the address first; `'unsaid'` plays a server before T-205 (no password_kept in the answer). No password sent: never kept.
+   */
+  readonly signupPasswordMatches?: boolean | 'unsaid';
 }
 
 const DEFAULT_USER: AuthUser = {
@@ -147,7 +152,10 @@ export function createFakeAuthSource(options: FakeAuthOptions = {}): FakeAuthSou
       if (payload.code !== validCode) {
         throw new ApiError({ code: 'invalid_code', status: 400, message: 'invalid verification code' });
       }
-      return { ...DEFAULT_USER, email: payload.email };
+      const matches = options.signupPasswordMatches ?? true;
+      const user = { ...DEFAULT_USER, email: payload.email };
+      if (matches === 'unsaid') return { user, passwordKept: null };
+      return { user, passwordKept: payload.password !== undefined && matches };
     },
     async login(payload, _key, signal) {
       state.calls.push(`login:${payload.email}`);

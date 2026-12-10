@@ -103,6 +103,19 @@ describe('HTTP source', () => {
     expect(odd.calls[0]?.path).toBe('/invites/..%2Fme');
   });
 
+  it('verify-email reads password_kept of the answer (T-205); an answer without it, or with something else, says null', async () => {
+    for (const kept of [true, false]) {
+      const s = stubApi({ user: USER, password_kept: kept });
+      await expect(s.source.verifyEmail({ email: 'a@b.ru', code: '123456', password: 'pw' }, 'key-00019')).resolves.toEqual({ user: USER, passwordKept: kept });
+      expect(s.calls[0]).toMatchObject({ method: 'POST', path: '/auth/verify-email', body: { email: 'a@b.ru', code: '123456', password: 'pw' }, skipUnauthenticatedHandler: true });
+    }
+    for (const answer of [{ user: USER }, { user: USER, password_kept: 'true' }, { user: USER, password_kept: null }, { user: USER, password_kept: 1 }]) {
+      await expect(stubApi(answer).source.verifyEmail({ email: 'a@b.ru', code: '123456' }, 'key-00020')).resolves.toEqual({ user: USER, passwordKept: null });
+    }
+    // the session itself is still checked
+    await expect(stubApi({ password_kept: true }).source.verifyEmail({ email: 'a@b.ru', code: '123456' }, 'key-00021')).rejects.toBeDefined();
+  });
+
   it('MFA setup, sessions and revoke use the /me contract paths', async () => {
     const setup = stubApi({ otpauth_url: 'otpauth://totp/Dozor:a?secret=ABC', secret: 'ABC' });
     await expect(setup.source.setupMfa('key-00010')).resolves.toMatchObject({ secret: 'ABC' });
@@ -117,7 +130,10 @@ describe('fake source', () => {
   it('checks the codes and records the calls without their secrets', async () => {
     const fake = createFakeAuthSource();
     await expect(fake.verifyEmail({ email: 'a@b.ru', code: '000000' }, 'k')).rejects.toMatchObject({ code: 'invalid_code' });
-    await expect(fake.verifyEmail({ email: 'a@b.ru', code: '482913' }, 'k')).resolves.toMatchObject({ email: 'a@b.ru' });
+    await expect(fake.verifyEmail({ email: 'a@b.ru', code: '482913' }, 'k')).resolves.toMatchObject({ user: { email: 'a@b.ru' }, passwordKept: false });
+    await expect(fake.verifyEmail({ email: 'a@b.ru', code: '482913', password: 'super-secret-pass' }, 'k')).resolves.toMatchObject({ passwordKept: true });
+    const other = createFakeAuthSource({ signupPasswordMatches: false });
+    await expect(other.verifyEmail({ email: 'a@b.ru', code: '482913', password: 'super-secret-pass' }, 'k')).resolves.toMatchObject({ passwordKept: false });
     await fake.login({ email: 'a@b.ru', password: 'super-secret-pass' }, 'k');
     await fake.resetPassword({ token: 'demo', password: 'super-secret-pass' }, 'k');
     expect(JSON.stringify(fake.state.calls)).not.toContain('super-secret-pass');

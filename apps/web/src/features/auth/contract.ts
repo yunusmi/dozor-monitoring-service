@@ -14,6 +14,7 @@ import {
   type ResetPasswordRequest,
   type SignupRequest,
   type VerifyEmailRequest,
+  VerifyEmailResponse,
 } from '@dozor/contracts/auth';
 import { SessionResponse, list, toClient } from '@dozor/contracts/common';
 import { Me, MfaEnableResponse, MfaSetupResponse, SessionInfo } from '@dozor/contracts/me';
@@ -35,6 +36,7 @@ export const CLIENT_LOGIN = toClient(LoginResponse);
 export const CLIENT_OAUTH_CALLBACK = toClient(OAuthCallbackResponse);
 export const CLIENT_MFA_REQUIRED = toClient(MfaRequiredResponse);
 export const CLIENT_SESSION = toClient(SessionResponse);
+export const CLIENT_VERIFY_EMAIL = toClient(VerifyEmailResponse);
 export const CLIENT_ME = toClient(Me);
 export const CLIENT_MFA_SETUP = toClient(MfaSetupResponse);
 export const CLIENT_MFA_ENABLE = toClient(MfaEnableResponse);

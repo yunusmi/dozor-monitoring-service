@@ -61,8 +61,9 @@ default 0.0.0.0). A remote database is reached with TLS (certificate verified), 
 | `decodeCursor`, `encodeCursor`, `keysetQuery`, `toPage` (+ types) | lists |
 | `findMemberByEmail`, `checkAuthRoles`, `checkMember`, `enforceFieldRoles`, `roleOfAction` | members and roles |
 | `viewScope`, `tokenViewScope`, `isObjectScoped` | viewing routes of callers limited to some environments (see "Limited members") |
-| `DATABASE`, `KEYRING`, `LOGGER`, `CLOCK`, `LIMITERS`, `AUTHENTICATORS` | injection tokens, all from the global foundation module: inject them in any module without importing anything |
-| `ApiDatabase`, `ApiModels`, `Clock`, `Logger`, `RequestLimiters`, `RateLimiter` | types of what those tokens give |
+| `DATABASE`, `KEYRING`, `LOGGER`, `CLOCK`, `LIMITERS`, `IN_FLIGHT`, `PROBE_SLOTS`, `AUTHENTICATORS` | injection tokens, all from the global foundation module: inject them in any module without importing anything |
+| `ApiDatabase`, `ApiModels`, `Clock`, `Logger`, `RequestLimiters`, `RateLimiter`, `InFlightLimits`, `InFlightLimiter` | types of what those tokens give |
+| `anonymousInFlightKey` | the in-flight key of an anonymous address, the one the gate uses: a module that caps a path outside the pipeline takes a slot of `IN_FLIGHT` under it, never a cap of its own (T-281) |
 | `Authenticator`, `AuthRequest`, `Principal`, `readCookie`, `addressKey` | own authenticators, gateways (cookie of an upgrade, address key of the rate limit) |
 | `ApiModuleDefinition`, `PublicScopes`, `ORG_HEADER` | module definition, public routes, Q-46 header |
 
@@ -74,6 +75,7 @@ Import from `app/index.ts` only, not from the files behind it.
 |---|---|
 | address rate limit (before anything is read) | `bootstrap.ts`, `rate-limit.ts` |
 | authentication by the `auth` list of the descriptor; caller rate limit; `insufficient_scope` for tokens | `auth.ts` |
+| in-flight cap (429 before the body is read): one slot of `IN_FLIGHT` per caller, an anonymous one by its address; the same pair for every route and module of the process, released when the pipeline ends (success, error, a client that went away) | `bootstrap.ts` (`InFlightGate`), `rate-limit.ts` |
 | body: byte limit, scan of depth, keys and numeric strings before `JSON.parse` (Q-38) | `json-body.ts` |
 | a route whose descriptor has no body reads at most 64 bytes (413 above, also chunked); a heartbeat URL drops a non-JSON one (`curl -d`) | `body-policy.ts` |
 | params, query, body by the zod schemas of the descriptor (`ContractPipe`) | `input.ts` |

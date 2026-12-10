@@ -73,6 +73,7 @@ const MESSAGE = fcmMessage({
   alertBody: 'b',
   incident: { id: '0190a5b2-0000-7000-8000-000000000001', number: 7, severity: 'critical', title: 'x', envId: '0190a5b2-0000-7000-8000-000000000002', escalateAtMs: null },
   actionToken: `dz_ack_${'c'.repeat(49)}`,
+  recipient: null,
 });
 
 function google(sendStatus = 200): (call: Call) => { status: number; body: string } {

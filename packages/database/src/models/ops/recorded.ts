@@ -35,6 +35,18 @@ export const recorded: Recorded = {
       "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
     },
+    "device_claims.self": {
+      "using": "(user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\"))",
+      "check": "(user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\"))"
+    },
+    "devices.claim_delete": {
+      "using": "(EXISTS ( SELECT 1\n   FROM device_claims c\n  WHERE ((c.user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\")) AND (c.token_hash = sha256(convert_to(devices.push_token, 'UTF8'::name))))))",
+      "check": null
+    },
+    "devices.claim_read": {
+      "using": "(EXISTS ( SELECT 1\n   FROM device_claims c\n  WHERE ((c.user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\")) AND (c.token_hash = sha256(convert_to(devices.push_token, 'UTF8'::name))))))",
+      "check": null
+    },
     "devices.member_read": {
       "using": "(EXISTS ( SELECT 1\n   FROM memberships m\n  WHERE ((m.user_id = devices.user_id) AND (m.org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\")))))",
       "check": null
@@ -225,5 +237,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0003-93-scheduled-sends.cjs": "9dac60cad9532f981e69626956dc9e3386d8c2c86ae763c49823865236455ae0",
   "0003-94-outbox-pending-narrow.cjs": "07396fd28908f162701693fe598902084de8e1257576ac766f6727863bb4b593",
   "0003-96-agent-discoveries.cjs": "a3ef6f4fed6d9e7a04081b80e51aaab124c44b58fadcc926586a340744eda5f5",
-  "0003-98-latency-histogram-nulls.cjs": "8162179b8e1aa13486745cff60c69aff3c9cc510ffd9f1fbc5878955c4d09906"
+  "0003-98-latency-histogram-nulls.cjs": "8162179b8e1aa13486745cff60c69aff3c9cc510ffd9f1fbc5878955c4d09906",
+  "0004-02-device-claims.cjs": "70c47af37d49d0ee2842a954df2bb9f14b8e032e1fa0566677396296b02bbd9e"
 };

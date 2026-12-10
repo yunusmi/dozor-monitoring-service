@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { PolicySnapshot, Target } from '@dozor/core/oncall';
 import type { Sequelize } from 'sequelize';
 import type { Area, CompanyIds, Query } from '../../client/area.ts';
@@ -217,11 +217,10 @@ async function accountRows(query: Query, userId: string): Promise<void> {
     uuidv7(),
     new Date(),
   ]);
-  await query(`INSERT INTO devices (user_id, id, platform, push_token, critical_allowed) VALUES ($1, $2, 'ios', $3, true)`, [
-    userId,
-    uuidv7(),
-    `apns-${randomBytes(16).toString('hex')}`,
-  ]);
+  const pushToken = `apns-${randomBytes(16).toString('hex')}`;
+  await query(`INSERT INTO devices (user_id, id, platform, push_token, critical_allowed) VALUES ($1, $2, 'ios', $3, true)`, [userId, uuidv7(), pushToken]);
+  // A claim of the own token (T-314). The API never leaves one behind; the isolation tests need a row.
+  await query('INSERT INTO device_claims (user_id, token_hash) VALUES ($1, $2)', [userId, createHash('sha256').update(pushToken, 'utf8').digest()]);
 }
 
 export const area: Area = {

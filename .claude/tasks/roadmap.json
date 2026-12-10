@@ -9511,12 +9511,14 @@
         "apps/worker/src/results/writer.ts",
         "apps/worker/src/results/writer.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a unit test or module assert fails on a comma expression in INCIDENT_COLUMNS",
         "writer unit test pins engine_gave_up on this path"
       ],
-      "evidence": [],
+      "evidence": [
+        "worker lint/typecheck ok; unit 1137 ok; incidents + writer.statements integration 20 ok; check-diff ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -10520,13 +10522,15 @@
         "apps/web/src/features/incidents/fake.ts",
         "apps/web/src/features/incidents/incident.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "in demo mode saving a postmortem shows the postmortem link on the incident page",
         "test",
         "from the T-288 review: the stale-level test in incident.test.tsx asserts the sent body {expect_level: 0}"
       ],
-      "evidence": [],
+      "evidence": [
+        "web typecheck/lint ok; incidents+postmortem 227 ok; check-diff ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

@@ -1,6 +1,6 @@
 // Closed lists of the CHECK constraints of the ops area. An integration test compares them with the catalog, a unit test with @dozor/core
 // and @dozor/contracts.
-import { CHECK_KINDS, SEVERITIES } from '../core/values.ts';
+import { CHECK_KINDS, SERVICE_TYPES, SEVERITIES } from '../core/values.ts';
 
 export const RUN_OUTCOMES = ['ok', 'fail', 'no_data'] as const;
 export const ROUND_VERDICTS = ['fail', 'unconfirmed', 'ok', 'blind'] as const;
@@ -59,6 +59,7 @@ export const COLUMN_VALUES: Readonly<Record<string, readonly string[]>> = {
   'subscribers.type': SUBSCRIBER_TYPES,
   'deploys.source': DEPLOY_SOURCES,
   'scheduled_sends.kind': SCHEDULED_SEND_KINDS,
+  'agent_discoveries.kind': SERVICE_TYPES,
 };
 
 /** NOT NULL columns the database fills (`now()`): no default in the model. */

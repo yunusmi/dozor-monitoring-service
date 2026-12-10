@@ -1,7 +1,8 @@
-// T3 agents: list, register (the token is answered once, only its SHA-256 is stored), remove. Who: `agents.list` is `view` (company
-// reach: a member limited to some environments is refused centrally), register and remove are `agents.manage` (admin).
+// T3 agents: list, register (the token is answered once, only its SHA-256 is stored), remove, and what an agent found in its networks
+// (T-252, onboarding O4). Who: `agents.list` and `agents.discoveries` are `view` (company reach: a member limited to some environments is
+// refused centrally, whatever its environments, archived or not; an API token has no access), register and remove are `agents.manage`.
 import { Controller, Inject } from '@nestjs/common';
-import { agentsCreate, agentsDelete, agentsList } from '@dozor/contracts/agents';
+import { agentsCreate, agentsDelete, agentsDiscoveries, agentsList, MAX_AGENT_DISCOVERIES } from '@dozor/contracts/agents';
 import { issueToken } from '@dozor/crypto/tokens';
 import { DbError } from '@dozor/database/client';
 import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
@@ -91,6 +92,30 @@ export class AgentsController {
     const { models, transaction } = tenantOf(ctx);
     const rows = await models.Agent.findAll({ attributes: [...LISTED], order: [['createdAt', 'DESC'], ['id', 'DESC']], limit: MAX_AGENTS, transaction });
     return rows.map((row) => agentView(row));
+  }
+
+  /**
+   * The agent's last list of discovered services, in one statement (one snapshot: the time and the items of the same list). 404 for an
+   * agent that is not one of this company.
+   */
+  @Route(agentsDiscoveries)
+  async discoveries(@Ctx() ctx: RequestContext<typeof agentsDiscoveries>): Promise<unknown> {
+    const { query, orgId } = tenantOf(ctx);
+    const rows = await query(
+      `SELECT a.id, a.discovered_at, d.kind, d.host, d.port FROM agents a
+         LEFT JOIN agent_discoveries d ON d.org_id = a.org_id AND d.agent_id = a.id
+        WHERE a.org_id = $1 AND a.id = $2
+        ORDER BY d.host, d.port, d.kind LIMIT $3`,
+      [orgId, ctx.params.id, MAX_AGENT_DISCOVERIES],
+    );
+    const [first] = rows;
+    if (first === undefined) throw new ApiError('not_found', 'no such agent');
+    const at = first['discovered_at'];
+    const items = rows.flatMap((row) => {
+      const { kind, host, port } = row;
+      return typeof kind === 'string' && typeof host === 'string' && typeof port === 'number' ? [{ kind, host, port }] : [];
+    });
+    return { agent_id: String(first['id']), discovered_at: at instanceof Date ? at.toISOString() : null, items };
   }
 
   @Route(agentsCreate)

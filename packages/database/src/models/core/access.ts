@@ -141,7 +141,8 @@ export const access: AreaAccess = {
     agents: tenant(
       siud(
         ['org_id', 'id', 'name', 'token_hash', 'version', 'env_ids', 'last_seen_at', 'ip', 'status'],
-        ['name', 'token_hash', 'version', 'env_ids', 'last_seen_at', 'ip', 'status'],
+        // discovered_at, discovery_connected_at (migration 0003-96, T-252): the gateway, with the agent's list of discovered services.
+        ['name', 'token_hash', 'version', 'env_ids', 'last_seen_at', 'ip', 'status', 'discovered_at', 'discovery_connected_at'],
       ),
       { select: ['org_id', 'id', 'status', 'last_seen_at'], update: ['status'] },
       { lookup_hash: byHash },

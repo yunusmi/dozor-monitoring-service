@@ -12448,7 +12448,9 @@
         "apps/api/src/modules/alerting/channel-test.test.ts",
         "apps/worker/src/worker.webhook-dns.test.ts",
         "apps/worker/src/worker.push.test.ts",
-        "apps/worker/src/worker.stop.test.ts"
+        "apps/worker/src/worker.stop.test.ts",
+        "apps/api/src/modules/checks/README.md",
+        "apps/api/src/modules/alerting/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

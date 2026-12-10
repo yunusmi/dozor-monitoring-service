@@ -11727,7 +11727,12 @@
         "apps/worker/src/notifier/core/render.ts",
         "apps/worker/src/notifier/core/render.test.ts",
         "apps/api/src/modules/alerting/templates.ts",
-        "apps/api/src/modules/alerting/templates.controller.ts"
+        "apps/api/src/modules/alerting/templates.controller.ts",
+        "apps/api/src/modules/alerting/documents.controller.ts",
+        "apps/api/src/modules/alerting/alerting.integration.ts",
+        "apps/api/src/modules/alerting/templates.test.ts",
+        "apps/api/src/modules/alerting/README.md",
+        "apps/worker/src/notifier/core/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

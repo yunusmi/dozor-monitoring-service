@@ -48,7 +48,8 @@ recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since
 - Merged on 2026-12-10 (afternoon/evening): T-357 (status-module revoke releases sibling claims), T-319 (import token out of the
   idempotency hash), T-334 (built-in notification templates), T-314 (push token ownership, 0004-02), T-152 (audit sources
   telegram/push/system, 0003-99; deploys and maintenance answered 500 before), T-359 (worker audit source system), T-321 (web imports
-  minors), T-322 (services tests), T-316 (alerting minors), T-320 (agent results order), T-253 (run a check now, cross-process relay).
+  minors), T-322 (services tests), T-316 (alerting minors), T-320 (agent results order), T-253 (run a check now, cross-process relay),
+  T-251 (invite mail through the outbox, 0004-03; one SMTP mailer per API process; owner: keep 5 attempts).
 - Merged in the morning 2026-12-10: T-306, T-247, T-267, T-297, T-284, T-203, T-278, T-331, T-309, T-239, T-355, T-252, T-299, T-281,
   T-205, T-356, T-295, T-323.
 - Data/security bugs fixed today: T-323 (Timescale put null latencies into a neighbour bucket), T-239 (a push action token could act on
@@ -58,9 +59,7 @@ recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since
 - iOS and Android code has never been compiled (package 5, with the owner on the Mac).
 
 ## In flight
-| Task | State | Next step |
-|---|---|---|
-| T-251 invite mail through the outbox (0004-03), one SMTP mailer per API process | review r1 CHANGES_REQUESTED (retry window docs), implementer fixing | same reviewer confirms, merge |
+Nothing. Every task started on Windows is merged; no worktree there holds unmerged work.
 
 ## Next
 - Spec features: T-209 (audited heartbeat URL reveal, X5), T-261 (on-call contract gaps). Both own `contracts/src/endpoint-table.ts`:
@@ -73,7 +72,7 @@ recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since
 - At the end: batched minors (`docs/MINORS.md` and the minors tasks), T-121 security review, T-120 E2E, qa-live, full gate.
 
 ## Waits for the owner
-- `docs/OWNER_QUESTIONS.md`: every interim choice with a recommendation (today: T-205, T-323, T-334, T-314, T-253, T-251).
+- `docs/OWNER_QUESTIONS.md`: every interim choice with a recommendation (today: T-205, T-323, T-334, T-314, T-253).
 - Older open questions are in `TASKS.md`: Q-46, Q-114, Q-13, Q-119, Q-120, Q-121, Q-122, Q-98, Q-58, Q-84, Q-24, Q-102.
 - Mobile: the apps never send the sign-up password to verify-email (T-205); APNs notices without an incident carry no recipient and
   Q-116(4) sign-out unregister (T-314); T-230 auth contract.

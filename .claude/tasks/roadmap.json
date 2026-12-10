@@ -8622,14 +8622,17 @@
         "apps/api/src/modules/push/push.integration.ts",
         "apps/api/src/modules/push/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "principal carries incident id",
         "mismatch answers 404",
         "test per route",
         "T-054 follow-up: the push authenticator (apps/api/src/modules/push/authenticator.ts) stops resolving the incident from the path once the principal carries it; consider using the token up inside the request transaction so a refused action (403/409) does not burn it"
       ],
-      "evidence": [],
+      "evidence": [
+        "4 commits; check-diff 10 ok; orchestrator runs api unit + incidents/push integration",
+        "reviewer APPROVED; security review APPROVED r1; api unit 79 files/1176 tests, incidents+push integration 3 files/55 tests green on dozor_t239a/b; tsc and eslint clean"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -10945,12 +10948,15 @@
         "apps/api/src/app/pipeline.ts",
         "apps/api/src/modules/status/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "an edit is visible on the next domain look-up of the same process (test)",
         "api unit, lint, status integration green"
       ],
-      "evidence": [],
+      "evidence": [
+        "api lint/typecheck ok; unit 1172 ok; status+public+domains integration 63 ok",
+        "reviewer APPROVED r1; api unit 16 files/211 tests, status/public/domains/api integration 8 files/89 tests green on dozor_t309a/b; check-diff OK 8 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -12456,6 +12462,33 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T01:21:42.959Z"
+    },
+    {
+      "id": "T-356",
+      "phase": 1,
+      "priority": "P2",
+      "title": "A domain revoked or deleted on the domains screen releases the status page claims it covered at once (found during the T-309 review): settleLook's revoke and remove clear status_pages.domain_verified_at for pages the company no longer covers in the same transaction (lock order company, pages, domain rows as T-277) and evict the domain look-up cache after commit, instead of waiting for the worker sweep",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-309"
+      ],
+      "owns": [
+        "apps/api/src/modules/domains/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "after a revoke or delete the page is no longer confirmed and the public domain look-up of the same process answers 404",
+        "the new owner's page confirm is not refused by the old claim",
+        "integration test",
+        "lock order as T-277"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

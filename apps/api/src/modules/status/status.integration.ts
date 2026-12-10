@@ -625,3 +625,125 @@ describe('publishing an update (T-271)', () => {
     await expect(db.tenant(b.orgId, (tenant) => publishStatusUpdate(tenant, { pageId, incidentId: null, state: 'resolved', message: 'x' }))).rejects.toThrow();
   });
 });
+
+describe('domain look-up of the same process after an edit (T-309)', () => {
+  const lookUp = (host: string): Promise<Answer> => call(`/public/v1/domains/${host}`, { user: null });
+
+  /** A page of company a with `domain` confirmed through verify-domain (a look that finds the proof). */
+  async function verifiedPage(domain: string): Promise<{ id: string; slug: string }> {
+    const pageSlug = `dom-${randomUUID().slice(0, 8)}`;
+    const created = await call('/api/v1/status-pages', { method: 'POST', body: { name: 'Domain cache', slug: pageSlug, custom_domain: domain, components: [] } });
+    expect(created.status, created.text).toBe(201);
+    const id = String(created.body['id']);
+    now = new Date(now.getTime() + 60_000);
+    verifier.next = 'verified';
+    const found = await call(`/api/v1/status-pages/${id}/verify-domain`, { method: 'POST' });
+    expect(found.body, found.text).toMatchObject({ verified: true });
+    return { id, slug: pageSlug };
+  }
+
+  /** Renames the page in the database behind the API's back: a cached look-up still names the old slug, a fresh read the new one. */
+  const renameBehind = (id: string, to: string): Promise<unknown> =>
+    db.tenant(a.orgId, ({ query, orgId }) => query('UPDATE status_pages SET slug = $3 WHERE org_id = $1 AND id = $2', [orgId, id, to]));
+
+  /**
+   * The domain row loses its confirmation while the page keeps it (as a look of the domains screen leaves them): the next
+   * verify-domain of the page is no longer answered at once as covered, its look reaches step 3.
+   */
+  const unconfirmRow = (domain: string): Promise<unknown> =>
+    db.tenant(a.orgId, ({ query, orgId }) => query('UPDATE domain_verifications SET verified_at = NULL WHERE org_id = $1 AND domain = $2', [orgId, domain]));
+
+  it('a slug change, a domain change and a removal are seen on the next look-up; a rolled-back edit drops nothing', async () => {
+    const tag = randomUUID().slice(0, 8);
+    const first = `cache-a-${tag}.acme-test.com`;
+    const second = `cache-b-${tag}.acme-test.com`;
+    const taken = `dom-taken-${tag}`;
+    expect((await call('/api/v1/status-pages', { method: 'POST', body: { name: 'Taken', slug: taken, components: [] } })).status).toBe(201);
+    const page = await verifiedPage(first);
+    expect((await lookUp(first)).body).toEqual({ page: page.slug });
+    // The answer is cached: a change the API did not make is not seen within the 30 s (the clock stands still from here).
+    const behind = `${page.slug}-x`;
+    await renameBehind(page.id, behind);
+    expect((await lookUp(first)).body).toEqual({ page: page.slug });
+
+    // A refused edit rolls back: nothing is dropped, the cached answer stays.
+    const refused = await call(`/api/v1/status-pages/${page.id}`, { method: 'PATCH', body: { slug: taken, name: 'Refused' } });
+    expect(refused.body.error?.code).toBe('slug_taken');
+    expect((await lookUp(first)).body).toEqual({ page: page.slug });
+
+    // An edit of the name alone drops the domain too: the next look-up reads the row as it is now.
+    const renamed = await call(`/api/v1/status-pages/${page.id}`, { method: 'PATCH', body: { name: 'Renamed' } });
+    expect(renamed.status, renamed.text).toBe(200);
+    expect((await lookUp(first)).body).toEqual({ page: behind });
+
+    // A new slug through the API: seen at once.
+    const nextSlug = `${page.slug}-y`;
+    const moved = await call(`/api/v1/status-pages/${page.id}`, { method: 'PATCH', body: { slug: nextSlug } });
+    expect(moved.status, moved.text).toBe(200);
+    expect((await lookUp(first)).body).toEqual({ page: nextSlug });
+
+    // Another domain: the old name is 404 at once, the new one is unproven (404).
+    const changed = await call(`/api/v1/status-pages/${page.id}`, { method: 'PATCH', body: { custom_domain: second } });
+    expect(changed.status, changed.text).toBe(200);
+    expect(changed.body['domain_verified_at']).toBeNull();
+    expect((await lookUp(first)).status).toBe(404);
+    expect((await lookUp(second)).status).toBe(404);
+
+    // The domain removed from a confirmed page: 404 at once.
+    const third = `cache-c-${tag}.acme-test.com`;
+    const other = await verifiedPage(third);
+    expect((await lookUp(third)).body).toEqual({ page: other.slug });
+    const removed = await call(`/api/v1/status-pages/${other.id}`, { method: 'PATCH', body: { custom_domain: null } });
+    expect(removed.status, removed.text).toBe(200);
+    expect((await lookUp(third)).status).toBe(404);
+  });
+
+  it('a look that finds the proof gone (step 3) is 404 on the next look-up; a look that changes nothing keeps the answer cached', async () => {
+    const domain = `cache-gone-${randomUUID().slice(0, 8)}.acme-test.com`;
+    const page = await verifiedPage(domain);
+    await unconfirmRow(domain);
+    now = new Date(now.getTime() + 60_000);
+    expect((await lookUp(domain)).body).toEqual({ page: page.slug });
+    const behind = `${page.slug}-x`;
+    await renameBehind(page.id, behind);
+
+    // Unreachable: the page keeps its proof, nothing is dropped (the cached slug stays).
+    verifier.next = 'unreachable';
+    const unsure = await call(`/api/v1/status-pages/${page.id}/verify-domain`, { method: 'POST' });
+    expect(unsure.body, unsure.text).toMatchObject({ verified: true });
+    expect((await lookUp(domain)).body).toEqual({ page: page.slug });
+
+    // The proof is gone (revoke): 404 at once, not after 30 s. The cooldown of the name needs a later look.
+    now = new Date(now.getTime() + 30_000);
+    expect((await lookUp(domain)).body).toEqual({ page: behind });
+    verifier.next = 'not_found';
+    const gone = await call(`/api/v1/status-pages/${page.id}/verify-domain`, { method: 'POST' });
+    expect(gone.body, gone.text).toMatchObject({ verified: false, domain_verified_at: null });
+    expect((await lookUp(domain)).status).toBe(404);
+  });
+
+  it('a step 3 that is refused (the row was looked at again meanwhile: 409) drops nothing', async () => {
+    const domain = `cache-race-${randomUUID().slice(0, 8)}.acme-test.com`;
+    const page = await verifiedPage(domain);
+    await unconfirmRow(domain);
+    now = new Date(now.getTime() + 60_000);
+    expect((await lookUp(domain)).body).toEqual({ page: page.slug });
+    await renameBehind(page.id, `${page.slug}-x`);
+    verifier.next = 'not_found';
+    let open: () => void = () => undefined;
+    verifier.latches.set(domain, new Promise<void>((resolve) => (open = resolve)));
+    const looks = verifier.seen.length;
+    const look = call(`/api/v1/status-pages/${page.id}/verify-domain`, { method: 'POST' });
+    for (let i = 0; i < 250 && verifier.seen.length === looks; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(verifier.seen.at(-1)?.domain).toBe(domain);
+    // Another stamp on the row while the look-up waits: step 3 finds it and refuses (409), its transaction rolls back.
+    await db.tenant(a.orgId, ({ query, orgId }) =>
+      query('UPDATE domain_verifications SET last_checked_at = $3 WHERE org_id = $1 AND domain = $2', [orgId, domain, new Date(now.getTime() + 1)]),
+    );
+    open();
+    verifier.latches.delete(domain);
+    const answer = await look;
+    expect(answer.status, answer.text).toBe(409);
+    expect((await lookUp(domain)).body).toEqual({ page: page.slug });
+  });
+});

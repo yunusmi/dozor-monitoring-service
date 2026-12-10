@@ -9,11 +9,34 @@ import type {
   RoundVerdict,
 } from '@dozor/core/incidents';
 
+/**
+ * A list of plain column names, checked when the module loads (T-267): a name that is not a bare identifier (an expression, a
+ * qualified or quoted name, a comma) throws, so a list that the NULL row (nullsFor) or a reader could miscount never ships.
+ */
+export function columnList(names: readonly string[]): readonly string[] {
+  if (names.length === 0) throw new Error('a column list is empty');
+  for (const name of names) {
+    if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error(`not a bare column name: ${JSON.stringify(name.slice(0, 80))}`);
+  }
+  if (new Set(names).size !== names.length) throw new Error('a column list repeats a name');
+  return Object.freeze([...names]);
+}
+
+/** One NULL per column of the list: the filler row of a UNION ALL with the columns (incidents/store.ts). */
+export const nullsFor = (names: readonly string[]): string => names.map(() => 'NULL').join(', ');
+
 /** The columns of core Incident (the copy of the policy is read apart: it is large and only the own incident needs it). */
-export const INCIDENT_COLUMNS =
-  'id, kind, env_id, root_check_id, root_service_id, agent_id, severity, status, started_at, acked_at, acked_by, resolved_at, ' +
-  'escalated, escalation_level, escalation_plan_base, last_notified_at, last_step_at, last_alert_at, escalate_at, escalation_waits, ' +
-  'maintenance, grouped_into, opened_round_at, closed_round_at';
+export const INCIDENT_COLUMN_NAMES = columnList([
+  'id', 'kind', 'env_id', 'root_check_id', 'root_service_id', 'agent_id', 'severity', 'status', 'started_at', 'acked_at', 'acked_by',
+  'resolved_at', 'escalated', 'escalation_level', 'escalation_plan_base', 'last_notified_at', 'last_step_at', 'last_alert_at',
+  'escalate_at', 'escalation_waits', 'maintenance', 'grouped_into', 'opened_round_at', 'closed_round_at',
+]);
+
+/** INCIDENT_COLUMN_NAMES as a select list. */
+export const INCIDENT_COLUMNS = INCIDENT_COLUMN_NAMES.join(', ');
+
+/** One NULL per column of INCIDENT_COLUMNS, counted from the names, never from the text. */
+export const INCIDENT_NULLS = nullsFor(INCIDENT_COLUMN_NAMES);
 
 type Row = Readonly<Record<string, unknown>>;
 

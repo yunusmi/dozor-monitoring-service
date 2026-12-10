@@ -17,7 +17,7 @@ import { appDatabase, type Company, createCompany, createPerson, KEY, type Perso
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
-import { PAGE_RELEASED_ACTION } from '../domains/claims.ts';
+import { COVERED_CLAIMS_SQL, PAGE_RELEASED_ACTION } from '../domains/claims.ts';
 import { domainsModule } from '../domains/module.ts';
 import type { DomainVerifier, VerifyOutcome, VerifyRequest } from '../domains/verifier.ts';
 import type { SubscriptionMailer } from '../public/mail.ts';
@@ -60,7 +60,7 @@ interface Answer {
 
 interface PgClient {
   connect: () => Promise<void>;
-  query: (sql: string) => Promise<{ rows: { n?: number }[] }>;
+  query: (sql: string, values: unknown[]) => Promise<{ rows: { n?: number }[] }>;
   end: () => Promise<void>;
 }
 
@@ -201,20 +201,42 @@ async function hold(c: Company, work: (query: Query, orgId: string) => Promise<u
   return { done, release };
 }
 
-const holdPage = (c: Company, pageId: string): Promise<Held> =>
-  hold(c, (query, orgId) => query('SELECT id FROM status_pages WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [orgId, pageId]));
+/** A holder of one page; `marker` is in the text of its statement, so `waitingBehind` finds its server process. */
+interface PageHolder extends Held {
+  readonly marker: string;
+}
 
-/** Polls (own connection: the tenant client refuses this statement) until `count` backends of this database wait for a lock, bounded. */
-async function waitingForLocks(count: number): Promise<void> {
+async function holdPage(c: Company, pageId: string): Promise<PageHolder> {
+  const marker = `holder_${randomUUID().replaceAll('-', '')}`;
+  const held = await hold(c, (query, orgId) => query(`SELECT id AS ${marker} FROM status_pages WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE`, [orgId, pageId]));
+  return { ...held, marker };
+}
+
+/**
+ * The backends that wait, directly or in the queue behind another waiter, for the lock of `holder` while running the statement that
+ * locks the pages a domain row covers (COVERED_CLAIMS_SQL: the settle of a look and a DELETE of the domains screen). Another suite on
+ * the same database, or another statement of these requests, is not counted.
+ */
+const WAITING_BEHIND_SQL = `WITH RECURSIVE holder AS (
+    SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND position($1 in query) > 0 AND pid <> pg_backend_pid()
+  ), behind(pid) AS (
+    SELECT a.pid FROM pg_stat_activity a JOIN holder h ON h.pid = ANY (pg_blocking_pids(a.pid))
+    UNION SELECT a.pid FROM pg_stat_activity a JOIN behind b ON b.pid = ANY (pg_blocking_pids(a.pid))
+  )
+  SELECT count(*)::int AS n FROM pg_stat_activity a JOIN behind USING (pid)
+  WHERE a.datname = current_database() AND a.wait_event_type = 'Lock' AND position($2 in a.query) > 0`;
+
+/** Polls (own connection: the tenant client refuses this statement) until `count` such backends wait behind `holder`, bounded. */
+async function waitingBehind(holder: PageHolder, count: number): Promise<void> {
   const { Client } = createRequire(`${DATABASE_PACKAGE}package.json`)('pg') as { Client: new (options: { connectionString: string }) => PgClient };
   const client = new Client({ connectionString: url('dozor_app') });
   await client.connect();
   try {
     const until = Date.now() + 15_000;
     for (;;) {
-      const { rows } = await client.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+      const { rows } = await client.query(WAITING_BEHIND_SQL, [holder.marker, COVERED_CLAIMS_SQL]);
       if ((rows[0]?.n ?? 0) >= count) return;
-      if (Date.now() > until) throw new Error(`fewer than ${String(count)} backends ever waited for a lock`);
+      if (Date.now() > until) throw new Error(`fewer than ${String(count)} requests ever waited behind the holder`);
       await pause(25);
     }
   } finally {
@@ -350,6 +372,36 @@ describe('verify-domain finds the proof of a confirmed row gone (T-357)', () => 
   });
 });
 
+describe('a look that finds no proof on a row that was never confirmed', () => {
+  it('keeps the page confirmed through a parent confirmed meanwhile (a second verify-domain answered as covered during the look-up)', async () => {
+    const c = await createCompany(db, owner);
+    const parent = `cov-${tag}.acme-test.com`;
+    const domain = `www.${parent}`;
+    const own = await page(c, domain);
+    expect(own.confirmed).toBe(false);
+    const look = await heldLook(c, own.id, domain);
+    await confirmed(c, parent);
+    // The second click: step 1 finds the name covered by the parent and confirms the page at once, without a look-up.
+    const seen = verifier.seen.length;
+    const second = await call(`/api/v1/status-pages/${own.id}/verify-domain`, { method: 'POST', company: c });
+    expect(second.status, second.text).toBe(200);
+    expect(second.body).toMatchObject({ verified: true, domain_verified_at: now.toISOString() });
+    expect(verifier.seen.length).toBe(seen);
+    expect((await lookUp(domain)).body).toEqual({ page: own.slug });
+    await renameBehind(c, own.id);
+
+    look.open();
+    const answer = await look.answer;
+    expect(answer.status, answer.text).toBe(200);
+    expect(answer.body).toMatchObject({ verified: true, domain_verified_at: now.toISOString() });
+    expect((await rowOf(c, domain))?.verifiedAt).toBeNull();
+    expect(await claimOf(c, own.id)).not.toBeNull();
+    expect(await releasesOf(c, own.id)).toEqual([]);
+    // Nothing dropped: the cached answer (the slug before the rename behind the API's back) stays.
+    expect((await lookUp(domain)).body).toEqual({ page: own.slug });
+  });
+});
+
 describe('a look that does not revoke releases and drops nothing', () => {
   /** The scene with the row and the pages confirmed during the look-up and every name cached, its pages renamed behind the API's back. */
   async function cachedScene(prefix: string, outcome: VerifyOutcome = 'not_found'): Promise<{ c: Company; domain: string; rowId: string; own: Page; sibling: Page; look: Awaited<ReturnType<typeof heldLook>> }> {
@@ -438,9 +490,10 @@ describe('lock order of T-277 in the settle of a look that may revoke', () => {
     const { c, domain, rowId, own, sibling } = await scene('order');
     const look = await heldLook(c, own.id, domain);
     await confirmBehind(c, rowId, [own.id, sibling.id]);
-    const { done, release } = await holdPage(c, sibling.id);
+    const holder = await holdPage(c, sibling.id);
+    const { done, release } = holder;
     look.open();
-    await waitingForLocks(1);
+    await waitingBehind(holder, 1);
     expect(look.answered()).toBe(false);
     // While it waits for the sibling it holds neither its own page nor any domain row: SKIP LOCKED sees them all free.
     const free = await db.tenant(c.orgId, async ({ query, orgId }) => ({
@@ -464,15 +517,16 @@ describe('lock order of T-277 in the settle of a look that may revoke', () => {
     await confirmBehind(c, rowId, [own.id, sibling.id]);
     expect((await lookUp(domain)).body).toEqual({ page: own.slug });
     // Both line up behind a holder of the sibling (the smallest id): the deletion first, then the settle of the look.
-    const { done, release } = await holdPage(c, sibling.id);
+    const holder = await holdPage(c, sibling.id);
+    const { done, release } = holder;
     let deleted = false;
     const deletion = call(`/api/v1/domains/${rowId}`, { method: 'DELETE', company: c }).then((value) => {
       deleted = true;
       return value;
     });
-    await waitingForLocks(1);
+    await waitingBehind(holder, 1);
     look.open();
-    await waitingForLocks(2);
+    await waitingBehind(holder, 2);
     expect(deleted).toBe(false);
     expect(look.answered()).toBe(false);
     release();
@@ -493,15 +547,16 @@ describe('lock order of T-277 in the settle of a look that may revoke', () => {
     const { c, domain, rowId, own, sibling } = await scene('dllook');
     const look = await heldLook(c, own.id, domain);
     await confirmBehind(c, rowId, [own.id, sibling.id]);
-    const { done, release } = await holdPage(c, sibling.id);
+    const holder = await holdPage(c, sibling.id);
+    const { done, release } = holder;
     look.open();
-    await waitingForLocks(1);
+    await waitingBehind(holder, 1);
     let deleted = false;
     const deletion = call(`/api/v1/domains/${rowId}`, { method: 'DELETE', company: c }).then((value) => {
       deleted = true;
       return value;
     });
-    await waitingForLocks(2);
+    await waitingBehind(holder, 2);
     expect(deleted).toBe(false);
     expect(look.answered()).toBe(false);
     release();

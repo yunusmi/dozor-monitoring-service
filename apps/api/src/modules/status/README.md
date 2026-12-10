@@ -42,7 +42,11 @@ the API: reads and writes are raw SQL with `org_id` (store.ts).
   every domain row of the company in id order; any other outcome locks the page and then its row. Step 3 is a transaction of its own,
   so nothing of step 1 is held. A refusal (409, 404) or a rollback releases and drops nothing. `release.integration.ts`: the release,
   the kept claims, the refusals, the lock order, and a DELETE of the same row on the domains screen in both orders (no deadlock).
-  A look whose row was already unconfirmed (no revoke) still clears this page's claim alone, as before.
+  A look that leaves its row unconfirmed without a revoke (the row was never confirmed, or `onProofGone: keep`) clears this page's
+  claim only when no other confirmed domain of the company covers its name, so a page confirmed meanwhile through a parent (a second
+  verify-domain answered as covered while the look-up ran) keeps it. On a look that may revoke the domain rows are locked; with
+  `onProofGone: keep` they are read unlocked under the page's lock, which is safe because every change that ends a confirmation locks
+  the pages its row covers (this one among them) before it writes the row.
 
 - Publishing an update (T-271, updates.ts): `publishStatusUpdate` writes the `status_updates` row and its `status_email` outbox row in the
   caller's transaction; the worker mails it to the confirmed subscribers (apps/worker/src/notifier/status). No route here publishes yet:

@@ -34,7 +34,7 @@ import {
   viewScope,
 } from '../../app/index.ts';
 import { type Claim, confirmedOf, lockCoveredClaims, releaseClaims, uncoveredClaims } from '../domains/claims.ts';
-import { DOMAIN_RULES } from '../domains/name.ts';
+import { DOMAIN_RULES, isHostVerified, type VerifiedDomain } from '../domains/name.ts';
 import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from '../domains/policy.ts';
 import { loadDomain, lockDomains, type StoredDomain } from '../domains/store.ts';
 import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from '../domains/verifier.ts';
@@ -171,7 +171,13 @@ async function lockForRevoke(tenant: Tenant, pageId: string, domain: string, row
   return { page, stored, claims, others: rows.filter((row) => row.id !== rowId) };
 }
 
-const componentsOf = (input:readonly { id?: string | undefined; name: string; service_ids: readonly string[] }[]): ComponentWrite[] =>
+/** The confirmed domains of the company other than the row `rowId`: from the locked `rows` when given, else read now. */
+async function otherConfirmed(tenant: Tenant, rowId: string, rows: readonly StoredDomain[] | null): Promise<VerifiedDomain[]> {
+  const all = rows ?? [...(await domainsByName(tenant)).values()];
+  return confirmedOf(all.filter((row) => row.id !== rowId));
+}
+
+const componentsOf = (input: readonly { id?: string | undefined; name: string; service_ids: readonly string[] }[]): ComponentWrite[] =>
   input.map((component) => ({
     ...(component.id === undefined ? {} : { id: component.id.toLowerCase() }),
     name: component.name,
@@ -332,7 +338,14 @@ export class StatusPagesController {
       const current = await reloadPage(tenant, pageId);
       return this.#movePage(tenant, step, current, changed, current.domainVerifiedAt !== null, look, stamp);
     }
-    return this.#movePage(tenant, step, page, changed, changed.verifiedAt !== null, look, stamp);
+    // A look that leaves its row unconfirmed (it was not confirmed, or `onProofGone: keep`) keeps the page's claim when another
+    // confirmed domain of the company covers its name, as the revoke above does: e.g. a parent confirmed meanwhile, the page confirmed
+    // through it by a second verify-domain (the covered answer of step 1) while this look-up ran. On a look that may revoke every
+    // domain row is locked; otherwise the rows are read unlocked, which is safe under the lock of this page: every change that ends a
+    // confirmation (a revoke or DELETE of the domains screen, this settle, the worker's sweep) locks the pages it covers, this one
+    // among them, before it writes its row, so it either committed before this page was locked or re-reads the page after this COMMIT.
+    const kept = changed.verifiedAt === null && page.domainVerifiedAt !== null && isHostVerified(await otherConfirmed(tenant, rowId, mayRevoke ? others : null), domain, DOMAIN_RULES);
+    return this.#movePage(tenant, step, page, changed, changed.verifiedAt !== null || kept, look, stamp);
   }
 
   /**

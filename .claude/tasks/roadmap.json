@@ -9688,13 +9688,15 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no pooled connection held during the DNS look-up",
         "one shared per-company/per-process cap",
         "integration test"
       ],
-      "evidence": [],
+      "evidence": [
+        "api lint/typecheck/test 1102 ok; status+domains integration 46 ok; check-diff ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

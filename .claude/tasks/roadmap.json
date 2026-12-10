@@ -7468,7 +7468,9 @@
         "T-166"
       ],
       "owns": [
-        "apps/api/src/modules/checks/probe.ts"
+        "apps/api/src/modules/checks/probe.ts",
+        "apps/api/src/modules/checks/probe.test.ts",
+        "apps/api/src/modules/checks/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -7476,10 +7478,13 @@
         "Dozor's own public and load-balancer addresses are refused",
         "configuration documented for deploy"
       ],
-      "evidence": [],
+      "evidence": [
+        "probe.test 30 ok; api lint/typecheck ok; api unit 79 files 1159 ok; check-diff 3 ok",
+        "review r1: README claims channel tests use the public resolvers"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T00:43:55.949Z"
     },
@@ -8882,12 +8887,15 @@
       "owns": [
         "apps/api/src/app/modules.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "runs under 15 s alone or has a justified timeout",
         "no flake in a full api run under load"
       ],
-      "evidence": [],
+      "evidence": [
+        "modules.test 1.4-1.9 s alone (was 2-7 s); api unit 1129 ok; lint/typecheck ok; check-diff ok",
+        "reviewer APPROVED r1; orchestrator run after merging main: api typecheck ok, src/app 150 ok, modules.test 1.4 s"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -9039,10 +9047,13 @@
         "replace per agent",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "db 546, contracts 328, api 1108, openapi 55 unit ok; migrate/rollback/migrate ok; DB integration 1712 + migrations 132 ok; agents integration 28 ok; check-diff 23 ok",
+        "review r1: unbounded discover.result write rate per connection"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-09T23:31:59.034Z"
     },
@@ -9879,14 +9890,16 @@
         "apps/worker/src/notifier/core/notifier.integration.ts",
         "apps/worker/src/agents/sweep.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the full worker integration suite passes in one slot in any file order",
         "each file cleans up or scopes to its own company",
         "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)",
         "also under load (T-054 round 2): api src/modules/deploys/discovery.test.ts imports every module and hit its 60 s timeout (87 s alone); give module-importing tests a budget that holds under parallel runs, or share one import"
       ],
-      "evidence": [],
+      "evidence": [
+        "worker typecheck/lint ok; full worker integration in one slot twice, two file orders: 28 files 190/190 each; check-diff 5 ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -10070,14 +10083,16 @@
         "apps/api/src/modules/slo/test-support.ts",
         "apps/api/src/modules/slo/analytics.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a write on a truncated window answers 409 with a test",
         "partial overlap 409 test",
         "tie order documented or fixed",
         "unit, tsc, eslint, oncall integration green"
       ],
-      "evidence": [],
+      "evidence": [
+        "api lint/typecheck ok; unit 1135 ok; oncall integration 28 ok; check-diff 8 ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -10523,14 +10538,15 @@
         "apps/web/src/features/incidents/fake.ts",
         "apps/web/src/features/incidents/incident.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "in demo mode saving a postmortem shows the postmortem link on the incident page",
         "test",
         "from the T-288 review: the stale-level test in incident.test.tsx asserts the sent body {expect_level: 0}"
       ],
       "evidence": [
-        "web typecheck/lint ok; incidents+postmortem 227 ok; check-diff ok"
+        "web typecheck/lint ok; incidents+postmortem 227 ok; check-diff ok",
+        "reviewer APPROVED r1; orchestrator after merging main: web typecheck ok, full web 84 files 2201 ok, production build ok with no fake in dist"
       ],
       "review": null,
       "blockers": [],
@@ -10822,7 +10838,7 @@
         "apps/worker/src/notifier/push/off.ts",
         "apps/worker/src/notifier/push/off.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "step0 test fails if step0 is removed from the fromPayload check",
         "a dropped value is reported",
@@ -10831,7 +10847,10 @@
         "from the T-304 review: a test where the start fails after createPushChannel and the APNs transport is closed exactly once",
         "from the T-304 review: push_off cancellations are visible - a counter metric or a periodic warn, not only an info line per delivery"
       ],
-      "evidence": [],
+      "evidence": [
+        "4 commits; check-diff 9 files ok; orchestrator runs worker unit",
+        "reviewer APPROVED r1; orchestrator run after merging main: worker typecheck + eslint ok, worker unit 91 files 1157 ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -12365,6 +12384,44 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-09T23:36:03.026Z"
+    },
+    {
+      "id": "T-355",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Cloud checks of the worker, the worker domain proof probe, the api domains verifier, alerting channel tests (api channel-test.ts) and worker webhook deliveries (worker.ts webhookDns) resolve through the public resolvers and refuse Dozor's own addresses (found during T-203): move publicResolverTransport to @dozor/checkers/cloud and use CLOUD_PROBE_RESOLVERS / CLOUD_PROBE_DENY_CIDRS everywhere a user-given name is resolved",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-203"
+      ],
+      "owns": [
+        "packages/checkers/src/cloud/**",
+        "apps/worker/src/checks/execute.ts",
+        "apps/worker/src/checks/network.ts",
+        "apps/worker/src/checks/README.md",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/domains/probe.ts",
+        "apps/api/src/modules/domains/verifier.ts",
+        "apps/api/src/modules/alerting/channel-test.ts",
+        "apps/worker/src/worker.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no query with server null reaches the host resolver in worker cloud checks, the worker domain proof probe or the api TXT verifier",
+        "Dozor's own addresses refused there too",
+        "one implementation shared from @dozor/checkers/cloud",
+        "tests",
+        "deploy configuration documented",
+        "alerting channel tests and worker webhook deliveries resolve through the public resolvers too (found in the T-203 review)",
+        "a timed-out resolver leaves time for the next one when several are configured (per-resolver timeout share)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

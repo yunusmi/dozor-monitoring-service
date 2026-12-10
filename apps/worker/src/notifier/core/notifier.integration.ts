@@ -8,9 +8,10 @@
 import type { MailMessage } from '@dozor/mailer/mailer';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { Broker, OutgoingMessage } from '../../amqp/broker.ts';
+import { Broker, type OutgoingMessage } from '../../amqp/broker.ts';
 import { IncidentEngine } from '../../incidents/engine.ts';
 import {
+  AMQP_URL,
   type App,
   appDatabase,
   broker,
@@ -23,7 +24,7 @@ import {
   withAmqp,
 } from '../../integration/support.ts';
 import type { RunJob } from '../../jobs/job.ts';
-import { silentLogger } from '../../logger.ts';
+import { describeError, silentLogger } from '../../logger.ts';
 import { ResultWriter } from '../../results/writer.ts';
 import type { RunResult } from '../../runner/runner.ts';
 import { runKey } from '../../schedule/slots.ts';
@@ -118,11 +119,22 @@ interface InstanceOptions {
   readonly publish?: (real: (messages: readonly OutgoingMessage[]) => Promise<void>, messages: readonly OutgoingMessage[]) => Promise<void>;
   readonly system?: SystemRunner;
   readonly start?: boolean;
+  /** How long a publish waits for its confirms (the production default 5 s when not given). */
+  readonly confirmTimeoutMs?: number;
+}
+
+/** The memory logger with the code of each logged error among the fields: a failure assertion says what failed. */
+function codedLogger(): ReturnType<typeof memoryLogger> {
+  const inner = memoryLogger();
+  return { ...inner, error: (event, error, fields = {}) => inner.error(event, error, { ...fields, code: describeError(error)['code'] }) };
 }
 
 async function instance(name: string, options: InstanceOptions): Promise<Instance> {
-  const b = broker(name);
-  const logger = memoryLogger();
+  const b =
+    options.confirmTimeoutMs === undefined
+      ? broker(name)
+      : new Broker({ url: AMQP_URL, logger: silentLogger, connectionName: name, backoff: { initialMs: 50, maxMs: 500, factor: 2 }, confirmTimeoutMs: options.confirmTimeoutMs });
+  const logger = codedLogger();
   const fail: MessageHandler = { handle: () => Promise.resolve({ kind: 'failed', reason: 'no_handler' }) };
   const consumer = new DeliveryConsumer({
     system,
@@ -201,9 +213,16 @@ async function diagnose(c: Company, ids: readonly string[], instances: readonly 
   return JSON.stringify({ statuses: [...statuses], events: [...events], first, pending });
 }
 
-async function settle(what: string, condition: () => Promise<boolean>, c: Company, ids: readonly string[], instances: readonly Instance[]): Promise<void> {
+async function settle(
+  what: string,
+  condition: () => Promise<boolean>,
+  c: Company,
+  ids: readonly string[],
+  instances: readonly Instance[],
+  timeoutMs = 20_000,
+): Promise<void> {
   try {
-    await waitFor(condition, 20_000, what);
+    await waitFor(condition, timeoutMs, what);
   } catch (error) {
     throw new Error(`${error instanceof Error ? error.message : 'timeout'}: ${await diagnose(c, ids, instances)}`);
   }
@@ -222,15 +241,18 @@ describe('notifier', () => {
     // than in production (60 s) but longer than a pass of the relay on the dev stand (100 claims take about 1.5 s): a claim shorter
     // than the pass lapses before its publish (logged as notifier.claims_lapsed, claimed again later).
     const twice = (real: (messages: readonly OutgoingMessage[]) => Promise<void>, messages: readonly OutgoingMessage[]) => real([...messages, ...messages]);
-    const a = await instance('notifier-it-a', { email: sender, claimLeaseMs: 10_000, publish: twice });
-    const b = await instance('notifier-it-b', { email: sender, claimLeaseMs: 10_000, publish: twice });
+    // 240 persistent messages per pass: a loaded machine can hold their confirms for seconds (T-278), so the publish waits up to 15 s
+    // (claims that lapse meanwhile are claimed again, which this test allows) and the rows get 45 s to settle.
+    const a = await instance('notifier-it-a', { email: sender, claimLeaseMs: 10_000, publish: twice, confirmTimeoutMs: 15_000 });
+    const b = await instance('notifier-it-b', { email: sender, claimLeaseMs: 10_000, publish: twice, confirmTimeoutMs: 15_000 });
     try {
       const ids = await insertDeliveries(c, 120);
-      await settle('every row to be sent', () => allIn(c, ids, 'sent'), c, ids, [a, b]);
+      await settle('every row to be sent', () => allIn(c, ids, 'sent'), c, ids, [a, b], 45_000);
       expect([...sender.sends.keys()].sort()).toEqual([...ids].sort());
-      expect([...sender.sends.values()].every((count) => count === 1)).toBe(true);
+      expect([...sender.sends.entries()].filter(([, count]) => count !== 1)).toEqual([]);
+      const failures = ['notifier.relay_failed', 'notifier.handler_failed', 'notifier.take_failed'];
       for (const logger of [a.logger, b.logger]) {
-        expect(logger.events().filter((event) => ['notifier.relay_failed', 'notifier.handler_failed', 'notifier.take_failed'].includes(event))).toEqual([]);
+        expect(logger.lines.filter((line) => failures.includes(line.event)).map((line) => `${line.event}:${String(line.fields['code'])}`)).toEqual([]);
       }
     } finally {
       await a.stop();

@@ -6812,7 +6812,7 @@
         "apps/api/src/modules/secrets/README.md",
         "apps/api/src/modules/secrets/secrets.integration.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "packages/database/README.md lists secret_values.not_after in the grant matrix and the column table and says updated_at moves only on value_enc",
         "the secrets README has a deploy note: no mixed old/new API instances after 0003-03, roll the code back before running down",
@@ -6820,12 +6820,14 @@
         "the unlocked path re-reads only rows whose secret is still ca_cert (no false secrets.value_unreadable not_a_ca_bundle)",
         "integration tests for the notAfter-written-since-first-read branch and for a limited reader filling only visible rows"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus; README minors 1-2 applied by the orchestrator); orchestrator after merging main: secrets integration 36/36 on fresh dozor_t182x,y, secrets unit 23/23; agent: api lint/typecheck clean, unit 1099; check-diff OK 4 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:36:55.321Z"
     },
     {
       "id": "T-183",
@@ -7713,7 +7715,7 @@
       "owns": [
         "apps/api/src/app/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a body-less route reads at most a few bytes",
         "heartbeat ping with curl -d succeeds or answers a documented error",
@@ -7723,8 +7725,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:55:19.027Z"
     },
     {
       "id": "T-212",
@@ -8244,13 +8246,15 @@
         "apps/api/src/modules/services/copy.ts",
         "apps/api/src/modules/services/services.integration.ts"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "api typecheck green on main",
         "environment copy keeps not_after of copied CA certificate values (integration test)",
         "no other caller left with the old signature"
       ],
-      "evidence": [],
+      "evidence": [
+        "done inside T-200: services/copy.ts:126-131 reads notAfter and passes it to writeValue (checked 2026-12-10)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -8304,17 +8308,19 @@
         "apps/worker/src/notifier/core/consumer.test.ts",
         "apps/worker/src/notifier/core/README.md"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "each item done and tested",
         "the deadline test runs in under 2 s"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus); worker lint/typecheck clean, unit 1133 (agent); orchestrator after merging main: worker notifier unit 416/416; check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:36:55.515Z"
     },
     {
       "id": "T-230",
@@ -9682,18 +9688,20 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no pooled connection held during the DNS look-up",
         "one shared per-company/per-process cap",
         "integration test"
       ],
-      "evidence": [],
+      "evidence": [
+        "api lint/typecheck/test 1102 ok; status+domains integration 46 ok; check-diff ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:55:19.247Z"
     },
     {
       "id": "T-273",
@@ -9734,7 +9742,7 @@
       "owns": [
         "apps/api/src/modules/public/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "day boundaries follow the page time zone",
         "subscriber cap with a refusal",
@@ -9744,8 +9752,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:55:19.465Z"
     },
     {
       "id": "T-275",
@@ -12320,19 +12328,21 @@
         "apps/worker/src/notifier/core/topology.ts",
         "apps/worker/src/integration/notifier-wiring.integration.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "the notifier topology is declared before connected becomes true (topology hook in Broker#connectOnce or assertTopology)",
         "the realtime relay checked for the same race",
         "regression test: delete the queue in the slot, start the worker, delivery well under 60 s",
         "notifier-wiring passes on a fresh slot"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 1 APPROVED (opus); orchestrator after merging main on a fresh vhost t354c: notifier-wiring + notifier integration 28/28 (8 files) first run; worker amqp+notifier unit 444/444; agent: lint/typecheck clean, unit 1129; check-diff OK 5 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-09T23:36:03.026Z"
     }
   ]
 }

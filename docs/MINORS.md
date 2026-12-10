@@ -222,3 +222,7 @@ Each item: task it came from, where, what. Strike through when done.
 - `onboarding/AgentStep.tsx` DiscoveredCard vs mockup: raw kind enum instead of "PostgreSQL" with icon and "добавить"; the consent line is hidden once discovery exists; the list is read once after connect (an early empty answer never refreshes). For T-252's wiring.
 - `onboarding/ServicesStep.tsx:253` one role=status per saved row (2N announcements).
 - `onboarding.test.tsx:708` title says "Открыть Dozor" and "Позже" leave the wizard but only the first is clicked.
+- T-244 r2: `onboarding/probeLane.ts:1` imports AbortedError from app/api/errors (export it from app/public); the worst case per probe is ~80 s when another tab holds the company's probe slot (the step can be skipped).
+- T-229 r1: the ['abort','write'] order check is weak (the written state check is what catches it); README step 3 should say a handler that ignores the signal loses its write (notifier.result_lost); expiredAtTake's maxAttempts parameter has no effect.
+- T-354 r1: notifier/core/topology.ts must stay a leaf (no imports from amqp/; comment); notifier-wiring.integration.ts:198 the elapsed check repeats the waitFor timeout; relay publish without mandatory: a queue deleted while running still costs one lease (optional mandatory + return as failure, as the API handoff does).
+- T-182 r1: the limited-reader test calls caExpiries directly (the GET /secrets wiring for a limited user is untested until T-147); no test of a second batch over 1000 rows.

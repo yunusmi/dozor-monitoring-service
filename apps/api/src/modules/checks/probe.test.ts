@@ -1,6 +1,7 @@
-import type { DnsQuery, DnsTransport } from '@dozor/checkers/cloud';
+import type { Dialer, DnsQuery, DnsTransport } from '@dozor/checkers/cloud';
+import { TestCheckRequest } from '@dozor/contracts/checks';
 import { describe, expect, it } from 'vitest';
-import { cloudProbeSettings, cloudProbeTools, DEFAULT_PROBE_RESOLVERS, guardedAddress, publicResolverTransport } from './probe.ts';
+import { cloudProbeSettings, cloudProbeTools, DEFAULT_PROBE_RESOLVERS, guardedAddress, notFoundAnswer, publicResolverTransport, runTest } from './probe.ts';
 
 const err = (code: string): Error => Object.assign(new Error(code), { code });
 const live = (): AbortSignal => new AbortController().signal;
@@ -76,11 +77,37 @@ describe('cloud probe settings (T-203)', () => {
     const open = cloudProbeTools({});
     await expect(guardedAddress(open, '93.184.216.7', 443, 1000, live())).resolves.toBe('93.184.216.7');
     const tools = cloudProbeTools({ CLOUD_PROBE_DENY_CIDRS: '93.184.216.0/24' });
-    await expect(guardedAddress(tools, '93.184.216.7', 443, 1000, live())).rejects.toThrow();
+    await expect(guardedAddress(tools, '93.184.216.7', 443, 1000, live())).rejects.toThrow('unreachable');
     const { transport } = scripted([() => Promise.resolve(['93.184.216.9'])]);
     await expect(guardedAddress({ ...open, dns: transport, families: [4] }, 'status.example.org', 443, 1000, live())).resolves.toBe('93.184.216.9');
     const again = scripted([() => Promise.resolve(['93.184.216.9'])]);
-    await expect(guardedAddress({ ...tools, dns: again.transport, families: [4] }, 'status.example.org', 443, 1000, live())).rejects.toThrow();
+    await expect(guardedAddress({ ...tools, dns: again.transport, families: [4] }, 'status.example.org', 443, 1000, live())).rejects.toThrow('unreachable');
+  });
+
+  it('an HTTP test run to a name of Dozor own addresses answers exactly like a name that does not exist, and dials nothing', async () => {
+    const dialled: string[] = [];
+    const dialer: Dialer = {
+      dial: ({ address }) => {
+        dialled.push(address);
+        return Promise.reject(err('ECONNREFUSED'));
+      },
+    };
+    const dns: DnsTransport = {
+      query: (query) => (query.name === 'status.example.org' && query.type === 'A' ? Promise.resolve(['93.184.216.9']) : Promise.reject(err('ENOTFOUND'))),
+    };
+    const draft = TestCheckRequest.parse({
+      kind: 'http',
+      config: { method: 'GET', path: '/health', expect: { status: 200 } },
+      env_id: '00000000-0000-4000-8000-000000000001',
+      run_from: 'fra',
+    });
+    const tools = { ...cloudProbeTools({ CLOUD_PROBE_DENY_CIDRS: '93.184.216.0/24' }), dns, dialer, families: [4] as const };
+    const answer = (baseUrl: string) => runTest(tools, { draft, baseUrl, timeoutMs: 2000, secrets: new Map() });
+    const own = await answer('https://status.example.org');
+    const missing = await answer('https://missing.example.org');
+    expect(own).toEqual(notFoundAnswer(['status']));
+    expect(own).toEqual(missing);
+    expect(dialled).toEqual([]);
   });
 });
 

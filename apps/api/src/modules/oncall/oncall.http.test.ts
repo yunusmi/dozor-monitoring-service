@@ -3,10 +3,10 @@
 import { Module, type INestApplication } from '@nestjs/common';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { FoundationError } from '../../app/index.ts';
-import { call, errorCode, fakeDatabase, startApi, type TestMember } from '../slo/test-support.ts';
+import { call, errorCode, fakeDatabase, startApi, type TestMember } from '../../../test/http.ts';
 import { PoliciesController } from './policies.controller.ts';
 import { SchedulesController } from './schedules.controller.ts';
-import type { NewOverride, OnCallStore, OverrideRecord, ScheduleRecord, SwapRecord } from './store.ts';
+import type { NewOverride, NewSwap, OnCallStore, OverrideRecord, ScheduleRecord, SwapRecord } from './store.ts';
 import { ONCALL_STORE } from './tokens.ts';
 
 const id = (n: number): string => `0190a5b0-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -38,16 +38,21 @@ const members: Record<string, TestMember> = {
   [C]: { role: 'admin', envScope: null },
 };
 
-/** The store of one test: the overrides already stored, the created_at the database gives the new row, what was written. */
+/**
+ * The store of one test: the overrides already stored (read back in this order, whatever the range), how many have not ended (null: all
+ * of them), the created_at the database gives the new row, what was written.
+ */
 interface Scene {
   stored: OverrideRecord[];
+  notEnded: number | null;
   insertedAt: number;
   swap: SwapRecord | null;
   readonly inserted: NewOverride[];
   readonly outbox: unknown[];
+  readonly swaps: NewSwap[];
 }
 
-const scene: Scene = { stored: [], insertedAt: NOW, swap: null, inserted: [], outbox: [] };
+const scene: Scene = { stored: [], notEnded: null, insertedAt: NOW, swap: null, inserted: [], outbox: [], swaps: [] };
 
 const unused = (): never => {
   throw new FoundationError('oncall http test: not used by these routes');
@@ -61,7 +66,7 @@ const store: OnCallStore = {
   insertSchedule: unused,
   updateLayerMembers: unused,
   overridesIn: () => Promise.resolve([...scene.stored]),
-  countOverridesEndingAfter: () => Promise.resolve(scene.stored.length),
+  countOverridesEndingAfter: () => Promise.resolve(scene.notEnded ?? scene.stored.length),
   insertOverride: (_t, o) => {
     scene.inserted.push(o);
     return Promise.resolve({ ...o, createdAt: new Date(scene.insertedAt) });
@@ -69,9 +74,12 @@ const store: OnCallStore = {
   membersAmong: (_t, ids) => Promise.resolve(new Set(ids.filter((u) => members[u] !== undefined))),
   unlimitedAdmins: unused,
   companyEnvIds: () => Promise.resolve([]),
-  pendingSwaps: unused,
-  countPendingSwaps: unused,
-  insertSwap: unused,
+  pendingSwaps: () => Promise.resolve([]),
+  countPendingSwaps: () => Promise.resolve(0),
+  insertSwap: (_t, sw) => {
+    scene.swaps.push(sw);
+    return Promise.resolve({ ...sw, status: 'pending', createdAt: new Date(NOW), decidedAt: null });
+  },
   findSwap: (_t, sid) => Promise.resolve(sid === SWAP ? scene.swap : null),
   acceptSwap: (_t, sid, decidedAt) => Promise.resolve(sid === SWAP && scene.swap !== null ? { ...scene.swap, status: 'accepted', decidedAt } : null),
   insertOutbox: (_t, payload) => {
@@ -91,9 +99,12 @@ const store: OnCallStore = {
   serviceEnvIds: unused,
 };
 
-function override(userId: string, createdAt: number, n: number): OverrideRecord {
-  return { id: id(n), scheduleId: SCHEDULE, kind: 'manual', userId, startsAt: new Date(MONDAY), endsAt: new Date(MONDAY + DAY), createdBy: A, swapId: null, createdAt: new Date(createdAt) };
+function override(userId: string, createdAt: number, n: number, from = MONDAY, to = MONDAY + DAY): OverrideRecord {
+  return { id: id(n), scheduleId: SCHEDULE, kind: 'manual', userId, startsAt: new Date(from), endsAt: new Date(to), createdBy: A, swapId: null, createdAt: new Date(createdAt) };
 }
+
+/** `count` overrides of C on Monday, the newest first (the read order of the store). */
+const manyOverrides = (count: number): OverrideRecord[] => Array.from({ length: count }, (_, i) => override(C, NOW - 10_000 - i, 1000 + i));
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
@@ -114,10 +125,12 @@ describe('on-call routes with an in-memory store', () => {
 
   afterEach(() => {
     scene.stored = [];
+    scene.notEnded = null;
     scene.insertedAt = NOW;
     scene.swap = null;
     scene.inserted.length = 0;
     scene.outbox.length = 0;
+    scene.swaps.length = 0;
     audits.length = 0;
   });
 
@@ -178,5 +191,71 @@ describe('on-call routes with an in-memory store', () => {
     const answer = await call(base, `/api/v1/schedules/${SCHEDULE}/timeline?from=${encodeURIComponent(iso(MONDAY))}&to=${encodeURIComponent(iso(MONDAY + 7 * DAY))}`, { user: A });
     expect(answer.status).toBe(200);
     expect(answer.body['warnings']).toEqual([{ code: 'overrides_truncated', schedule_id: SCHEDULE, limit: 2000 }]);
+  });
+
+  it('Q-44 under concurrency, partial overlap: a newer override took part of the range, so the stored row is refused (409)', async () => {
+    // C took Monday afternoon meanwhile; B's row is older and would hold only the morning.
+    scene.stored = [override(C, NOW - 1_000, 300, MONDAY + DAY / 2, MONDAY + DAY)];
+    scene.insertedAt = NOW - 5_000;
+    const refused = await createOverride(B);
+    expect(refused.status).toBe(409);
+    expect(errorCode(refused)).toBe('conflict');
+    expect(audits).toEqual([]);
+    // the same partial overlap with B's row the newer one: B holds the whole range
+    scene.insertedAt = NOW;
+    const created = await createOverride(B);
+    expect(created.status).toBe(201);
+    expect(audits).toHaveLength(1);
+  });
+
+  it('an override whose range touches more overrides than are read is refused (409) instead of judged on the newest 2000', async () => {
+    // the newest 2000 would let B's override through; past the limit nothing is decided, nothing written
+    scene.notEnded = 0;
+    scene.stored = manyOverrides(2001);
+    const refused = await createOverride(B);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ error: { code: 'invalid_state', field: 'body.ends_at' } });
+    expect(scene.inserted).toEqual([]);
+    expect(audits).toEqual([]);
+    // exactly at the limit the window is whole and the override is judged (and taken)
+    scene.stored = manyOverrides(2000);
+    const created = await createOverride(B);
+    expect(created.status).toBe(201);
+    expect(scene.inserted).toHaveLength(1);
+  });
+
+  it('a swap request and a swap accept on a cut window are refused (409): no request, no override, no outbox row, no audit', async () => {
+    // A is on call all week (rotation A, B, C from Monday); the swap asks B to take Wednesday
+    const wednesday = { starts_at: iso(MONDAY + 2 * DAY), ends_at: iso(MONDAY + 3 * DAY) };
+    const ask = () => call(base, `/api/v1/schedules/${SCHEDULE}/swap-requests`, { method: 'POST', user: A, body: { to_user_id: B, ...wednesday } });
+    const accept = () => call(base, `/api/v1/swap-requests/${SWAP}/accept`, { method: 'POST', user: B });
+    scene.swap = { id: SWAP, scheduleId: SCHEDULE, fromUserId: A, toUserId: B, startsAt: new Date(MONDAY + 2 * DAY), endsAt: new Date(MONDAY + 3 * DAY), status: 'pending', createdAt: new Date(NOW - DAY), decidedAt: null };
+    scene.stored = manyOverrides(2001);
+    for (const answer of [await ask(), await accept()]) {
+      expect(answer.status).toBe(409);
+      expect(errorCode(answer)).toBe('invalid_state');
+    }
+    expect(scene.swaps).toEqual([]);
+    expect(scene.inserted).toEqual([]);
+    expect(scene.outbox).toEqual([]);
+    expect(audits).toEqual([]);
+    // at the limit both are judged and go through
+    scene.stored = manyOverrides(2000);
+    expect((await ask()).status).toBe(201);
+    expect((await accept()).status).toBe(200);
+    expect(scene.swaps).toHaveLength(1);
+    expect(scene.inserted).toHaveLength(1);
+  });
+
+  it('GET overrides lists ties in winning order: of the same created_at the greater id first, the one the timeline puts on call', async () => {
+    // the store reads created_at DESC, id: of the tie the lesser id (the loser) first
+    scene.stored = [override(A, NOW - 1_000, 303, MONDAY + DAY, MONDAY + 2 * DAY), override(B, NOW - 5_000, 301), override(C, NOW - 5_000, 302)];
+    const range = `from=${encodeURIComponent(iso(MONDAY))}&to=${encodeURIComponent(iso(MONDAY + 2 * DAY))}`;
+    const listed = await call(base, `/api/v1/schedules/${SCHEDULE}/overrides?${range}`, { user: A });
+    expect(listed.status).toBe(200);
+    expect(listed.body).toMatchObject([{ id: id(303) }, { id: id(302), user_id: C }, { id: id(301), user_id: B }]);
+    const timeline = await call(base, `/api/v1/schedules/${SCHEDULE}/timeline?${range}`, { user: A });
+    const primary = (timeline.body['layers'] as { segments: { user_id: string | null }[] }[])[0];
+    expect(primary?.segments[0]?.user_id).toBe(C);
   });
 });

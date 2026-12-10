@@ -29,10 +29,12 @@ import {
   coreScheduleOf,
   departedOf,
   ignoredWarning,
+  inWinningOrder,
   instantOf,
   issueError,
   overrideItem,
   refuseLongTimeline,
+  refuseTruncated,
   requestField,
   scheduleAnswer,
   segmentAnswer,
@@ -198,7 +200,8 @@ export class SchedulesController {
     const range = rangeOf(ctx.query);
     if ((await this.store.findSchedule(t, ctx.params.id, 'none')) === null) throw notFound('schedule');
     const rows = await this.store.overridesIn(t, ctx.params.id, new Date(range.from), new Date(range.to), MAX_OVERRIDES);
-    return rows.map(overrideItem);
+    // Newest first; ties in the order they win (the store reads them the worker's way, the loser of a tie first).
+    return inWinningOrder(rows).map(overrideItem);
   }
 
   @Route(schedulesVacations)
@@ -261,6 +264,7 @@ export class SchedulesController {
     }
     const s = loaded.converted.schedule;
     this.#warnings(t, loaded);
+    refuseTruncated(loaded.truncated, MAX_OVERRIDES, 'body.ends_at');
     // The same rules R1 applies before it sends (apps/web features/oncall model.ts checkOverride), decided here with the full data.
     if (scheduleConfigProblems(s).length > 0) throw new ApiError('invalid_state', 'the schedule cannot be computed');
     if (finalTimeline(s, startsAt, endsAt).every((seg) => seg.userId === userId)) {
@@ -301,6 +305,7 @@ export class SchedulesController {
       throw new ApiError('limit_reached', `a schedule has at most ${MAX_PENDING_SWAPS} pending swap requests`);
     }
     this.#warnings(t, loaded);
+    refuseTruncated(loaded.truncated, MAX_OVERRIDES, 'body.ends_at');
     const existing = (await this.store.pendingSwaps(t, loaded.rec.id, ctx.now, new Date(startsAt), new Date(endsAt))).map(coreSwapOf);
     const id = uuidv7(now);
     const result = createSwapRequest(loaded.converted.schedule, { id, fromUserId: member.userId, toUserId, startsAt, endsAt }, existing, now);
@@ -324,6 +329,7 @@ export class SchedulesController {
     const request = await this.store.findSwap(t, ctx.params.id, 'no_key_update');
     if (request === null) throw notFound('swap request');
     this.#warnings(t, loaded);
+    refuseTruncated(loaded.truncated, MAX_OVERRIDES);
     const result = acceptSwap(loaded.converted.schedule, coreSwapOf(request), member.userId, now);
     if (!result.ok) throw swapRefusal(result.error);
     const accepted = await this.store.acceptSwap(t, request.id, ctx.now);

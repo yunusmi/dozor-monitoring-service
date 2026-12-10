@@ -8622,7 +8622,7 @@
         "apps/api/src/modules/push/push.integration.ts",
         "apps/api/src/modules/push/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "principal carries incident id",
         "mismatch answers 404",
@@ -8630,7 +8630,8 @@
         "T-054 follow-up: the push authenticator (apps/api/src/modules/push/authenticator.ts) stops resolving the incident from the path once the principal carries it; consider using the token up inside the request transaction so a refused action (403/409) does not burn it"
       ],
       "evidence": [
-        "4 commits; check-diff 10 ok; orchestrator runs api unit + incidents/push integration"
+        "4 commits; check-diff 10 ok; orchestrator runs api unit + incidents/push integration",
+        "reviewer APPROVED; security review APPROVED r1; api unit 79 files/1176 tests, incidents+push integration 3 files/55 tests green on dozor_t239a/b; tsc and eslint clean"
       ],
       "review": null,
       "blockers": [],

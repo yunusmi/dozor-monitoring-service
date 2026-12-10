@@ -7472,13 +7472,15 @@
         "apps/api/src/modules/checks/probe.test.ts",
         "apps/api/src/modules/checks/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a test run never uses the API host resolver (no internal names, no split horizon, no timing oracle)",
         "Dozor's own public and load-balancer addresses are refused",
         "configuration documented for deploy"
       ],
-      "evidence": [],
+      "evidence": [
+        "probe.test 30 ok; api lint/typecheck ok; api unit 79 files 1159 ok; check-diff 3 ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -9044,10 +9046,13 @@
         "replace per agent",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "db 546, contracts 328, api 1108, openapi 55 unit ok; migrate/rollback/migrate ok; DB integration 1712 + migrations 132 ok; agents integration 28 ok; check-diff 23 ok",
+        "review r1: unbounded discover.result write rate per connection"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-09T23:31:59.034Z"
     },

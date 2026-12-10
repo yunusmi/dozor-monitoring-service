@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +9,9 @@ import { renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { createFakeImportsSource, SAMPLE_PREVIEW, SAMPLE_RESULT, type FakeImports, type FakeOptions } from './fake';
 import featureModule from './feature';
 import { ImportsView } from './ImportsPage';
+
+/** The stylesheet as written (the test run does not process CSS, so `?raw` would be empty). */
+const importsCss = readFileSync(join(process.cwd(), 'src/features/imports/imports.css'), 'utf8');
 
 const TOKEN = 'glsa_Zq9-never-store-me-7731';
 const URL_OK = 'https://monitoring.example.com';
@@ -101,6 +106,30 @@ describe('the flow (URL source)', () => {
     expect(screen.queryByRole('button', { name: 'Перенести в production' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Перенести ещё' }));
     expect(await screen.findByText(/Выберите источник/)).toBeTruthy();
+  });
+
+  it('the apply row sits at the bottom of the side column, the button on its right (Q3)', async () => {
+    await mount();
+    fillUrl();
+    read();
+    await screen.findByRole('heading', { name: 'Найдено в Grafana' });
+    const button = screen.getByRole('button', { name: 'Перенести в production' });
+    const row = button.closest('.imports-apply');
+    if (row === null) throw new Error('no apply row');
+    const side = row.parentElement;
+    expect(side?.classList.contains('imports-side')).toBe(true);
+    // the last child of the column, after the preview, and the button after the note
+    expect(side?.lastElementChild).toBe(row);
+    expect(row.lastElementChild).toBe(button);
+    expect(side?.querySelector('.imports-preview')?.compareDocumentPosition(row)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // the layout itself: the column stretches to the height of the form and the row is pushed down (jsdom draws no layout)
+    const rule = (selector: string): string => {
+      const at = importsCss.indexOf(`\n${selector} {`);
+      return at < 0 ? '' : importsCss.slice(at, importsCss.indexOf('}', at));
+    };
+    expect(rule('.imports-side')).toMatch(/align-self:\s*stretch/);
+    expect(rule('.imports-apply')).toMatch(/margin-top:\s*auto/);
+    expect(rule('.imports-apply .imports-submit')).toMatch(/margin-left:\s*auto/);
   });
 
   it('the form is checked first: no address, an http address, no token, a token with a non-ASCII character send nothing', async () => {
@@ -320,6 +349,50 @@ describe('error states', () => {
     expect(await screen.findByText('Не удалось выполнить запрос. Повторите попытку.')).toBeTruthy();
   });
 
+  const IN_PROGRESS_RU = 'Предыдущая попытка этого переноса ещё выполняется или уже завершилась. Подождите минуту и повторите: повтор не создаст дубли.';
+  const CONFLICT_RU = 'Предыдущая попытка этого переноса ушла с другими данными и могла уже выполниться. Подождите минуту, проверьте сервисы и повторите: то, что уже есть, будет пропущено.';
+  const KEY_CASES: ReadonlyArray<readonly [string, ApiError, string]> = [
+    ['idempotency_in_progress', err('idempotency_in_progress', 409), IN_PROGRESS_RU],
+    ['idempotency_conflict', err('idempotency_conflict', 409, 'header.idempotency-key'), CONFLICT_RU],
+  ];
+
+  it.each(KEY_CASES)('an apply answered %s says to wait and retry, not "failed"', async (_name, error, text) => {
+    const { source } = await mount({ fail: (a) => (a === 'apply' ? error : null) });
+    fillUrl();
+    read();
+    await screen.findByRole('heading', { name: 'Найдено в Grafana' });
+    fireEvent.change(tokenField(), { target: { value: TOKEN } });
+    apply();
+    const banner = await screen.findByRole('alert');
+    expect(within(banner).getByText(text)).toBeTruthy();
+    expect(within(banner).queryByText('Не удалось выполнить запрос. Повторите попытку.')).toBeNull();
+    expect(source.applies).toHaveLength(1);
+    // the preview and the apply button stay for the retry
+    expect(screen.getByRole('heading', { name: 'Найдено в Grafana' })).toBeTruthy();
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Перенести в production' })).toHaveProperty('disabled', false); });
+  });
+
+  it.each(KEY_CASES)('a dry run answered %s (it sends a fresh key every time) gets the generic text', async (_name, error) => {
+    await mount({ fail: () => error });
+    fillUrl();
+    read();
+    expect(await within(await screen.findByRole('alert')).findByText('Не удалось выполнить запрос. Повторите попытку.')).toBeTruthy();
+  });
+
+  it.each([
+    ['idempotency_in_progress', 'The previous attempt of this import is still running or has already finished. Wait a minute and try again: a repeat creates no duplicates.'],
+    ['idempotency_conflict', 'The previous attempt of this import was sent with other data and may already have run. Wait a minute, check the services and try again: what already exists is skipped.'],
+  ] as const)('the English text of an apply answered %s', async (code, text) => {
+    await mount({ fail: (a) => (a === 'apply' ? err(code, 409) : null) }, { ...OWNER, locale: 'en' });
+    fireEvent.change(await screen.findByLabelText(/URL \(/), { target: { value: URL_OK } });
+    fireEvent.change(screen.getByLabelText(/Access token/), { target: { value: TOKEN } });
+    fireEvent.click(screen.getByRole('button', { name: 'Read the configuration' }));
+    await screen.findByRole('heading', { name: 'Found in Grafana' });
+    fireEvent.change(screen.getByLabelText(/Access token/), { target: { value: TOKEN } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import into production' }));
+    expect(await screen.findByText(text)).toBeTruthy();
+  });
+
   it('the English texts exist for a refusal', async () => {
     await mount({ fail: () => err('rate_limited', 429, undefined, hdr('3')) }, { ...OWNER, locale: 'en' });
     fireEvent.change(await screen.findByLabelText(/URL \(/), { target: { value: URL_OK } });
@@ -446,6 +519,30 @@ describe('the Idempotency-Key of an apply', () => {
     await screen.findByRole('heading', { name: 'Найдено в Grafana' });
     applyAgain();
     await screen.findByRole('heading', { name: 'Перенос выполнен' });
+    expect(source.applies[1]?.key).not.toBe(source.applies[0]?.key);
+  });
+
+  it('is kept after idempotency_in_progress: the retry replays the first attempt', async () => {
+    let fails = 1;
+    const source = await readyToApply({ fail: (a) => (a === 'apply' && fails-- > 0 ? new ApiError({ code: 'idempotency_in_progress', status: 409, message: 'x' }) : null) });
+    applyAgain();
+    await waitApplies(source, 1);
+    expect(await screen.findByText(/ещё выполняется или уже завершилась/)).toBeTruthy();
+    applyAgain();
+    await screen.findByRole('heading', { name: 'Перенос выполнен' });
+    expect(source.applies).toHaveLength(2);
+    expect(source.applies[1]?.key).toBe(source.applies[0]?.key);
+  });
+
+  it('is renewed after idempotency_conflict: the key belonged to another body', async () => {
+    let fails = 1;
+    const source = await readyToApply({ fail: (a) => (a === 'apply' && fails-- > 0 ? new ApiError({ code: 'idempotency_conflict', status: 409, message: 'x', field: 'header.idempotency-key' }) : null) });
+    applyAgain();
+    await waitApplies(source, 1);
+    expect(await screen.findByText(/ушла с другими данными/)).toBeTruthy();
+    applyAgain();
+    await screen.findByRole('heading', { name: 'Перенос выполнен' });
+    expect(source.applies).toHaveLength(2);
     expect(source.applies[1]?.key).not.toBe(source.applies[0]?.key);
   });
 

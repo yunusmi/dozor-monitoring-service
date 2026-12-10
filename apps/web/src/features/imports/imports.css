@@ -1,6 +1,8 @@
 /* Q3. Tokens only; found and mapped are grey and quiet, the only accent is for what is skipped and for errors. */
 .imports-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
 .imports-form, .imports-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+/* the side column is as tall as the form, so the apply row (margin-top: auto) sits at its bottom, as in Q3 */
+.imports-side { align-self: stretch; }
 .imports-title { margin: 0; font-size: 26px; font-weight: 500; letter-spacing: normal; }
 .imports-intro { margin: 0; font-size: 14px; line-height: 1.5; color: var(--color-neutral-400); }
 .imports-sources { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -29,7 +31,8 @@
 .imports-row-extra { font-size: 12px; color: var(--color-neutral-300); overflow-wrap: anywhere; }
 .imports-more { margin: 0; font-size: 12px; color: var(--color-neutral-400); }
 .imports-empty { display: flex; flex-direction: column; gap: 4px; padding: 14px; border-radius: var(--radius-md); background: var(--color-surface); font-size: 13px; color: var(--color-neutral-400); }
-.imports-apply { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 4px; }
+.imports-apply { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: auto; padding-top: 4px; }
+.imports-apply .imports-submit { margin-left: auto; }
 .imports-note { flex: 1 1 220px; font-size: 12px; color: var(--color-neutral-400); }
 @media (max-width: 1023px) { .imports-page { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
 @media (max-width: 479px) { .imports-sources { grid-template-columns: minmax(0, 1fr); } .imports-row { grid-template-columns: minmax(0, 1fr); } }

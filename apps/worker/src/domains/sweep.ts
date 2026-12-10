@@ -28,8 +28,8 @@ import { API_OUTCOME_ACTIONS, type ConfirmedDomain, covers, COVERAGE, type Decis
 import { INTERIM_REVERIFY_PARAMS, type ReverifyParams, validParams } from './params.ts';
 import type { ProofOutcome, ProofProbe, ProofRequest } from './probe.ts';
 
-/** INTERIM like the janitor's (scopes.ts AUDIT_SOURCE): audit_log.source has no value for a job of the worker; open for the owner. */
-export const AUDIT_SOURCE = 'api';
+/** A job of the worker (Q-62 answer 5, T-152): needs migration 0003-99 (audit_log_source_check with `system`) deployed first. */
+export const AUDIT_SOURCE = 'system';
 export const PAGE_RELEASED_ACTION = 'statusPages.domain.released';
 
 export const COMPANIES_SQL = 'SELECT id FROM orgs WHERE ($1::uuid IS NULL OR id > $1::uuid) ORDER BY id LIMIT $2';

@@ -196,8 +196,8 @@ describe('a domain whose proof is gone', () => {
     expect(await domainState(a, rowA)).toEqual({ verified: false, lastCheckedAt: t0 + 4 * H });
     expect(await pageVerified(a, pageA)).toBe(false);
     expect(await pageVerified(a, pageA2)).toBe(true);
-    expect(await actions(a, rowA)).toEqual([`${REVERIFY_ACTIONS.missing}/system/api`, `${REVERIFY_ACTIONS.released}/system/api`]);
-    expect(await actions(a, pageA)).toEqual([`${PAGE_RELEASED_ACTION}/system/api`]);
+    expect(await actions(a, rowA)).toEqual([`${REVERIFY_ACTIONS.missing}/system/system`, `${REVERIFY_ACTIONS.released}/system/system`]);
+    expect(await actions(a, pageA)).toEqual([`${PAGE_RELEASED_ACTION}/system/system`]);
     expect(await actions(a, pageA2)).toEqual([]);
 
     // A released row is no longer looked at; the new owner claims the name.
@@ -226,7 +226,7 @@ describe('a domain whose proof is gone', () => {
     expect(await s.reverify(a, row)).toMatchObject({ look: 'not_found', decision: 'keep' });
     now = t0 + 4 * H;
     expect(await s.reverify(a, row)).toMatchObject({ look: 'not_found', decision: 'release' });
-    expect(await actions(a, row)).toEqual([REVERIFY_ACTIONS.missing, REVERIFY_ACTIONS.restored, REVERIFY_ACTIONS.missing, REVERIFY_ACTIONS.released].map((x) => `${x}/system/api`));
+    expect(await actions(a, row)).toEqual([REVERIFY_ACTIONS.missing, REVERIFY_ACTIONS.restored, REVERIFY_ACTIONS.missing, REVERIFY_ACTIONS.released].map((x) => `${x}/system/system`));
   });
 
   it('a proof that is there writes nothing but the stamp', async () => {
@@ -275,7 +275,7 @@ describe('two workers, the API and other companies', () => {
     gated.release();
     expect(await first).toMatchObject({ look: 'not_found', decision: 'missing' });
     expect(gated.looks()).toBe(1);
-    expect(await actions(a, row)).toEqual([`${REVERIFY_ACTIONS.missing}/system/api`]);
+    expect(await actions(a, row)).toEqual([`${REVERIFY_ACTIONS.missing}/system/system`]);
   });
 
   it('an API look during the look-up wins: nothing is written', async () => {
@@ -336,7 +336,7 @@ describe('two workers, the API and other companies', () => {
     const report = await s.tick();
     expect(report).toEqual({ companies: 2, looked: 2, unreachable: 1, released: 0, pagesReleased: 0, failed: 0, wrapped: true });
     expect(seen).toEqual([domainA, domainB]);
-    expect(await actions(a, rowA)).toEqual([`${REVERIFY_ACTIONS.missing}/system/api`]);
+    expect(await actions(a, rowA)).toEqual([`${REVERIFY_ACTIONS.missing}/system/system`]);
     expect(await actions(b, rowB)).toEqual([]);
     expect(await domainState(b, rowB)).toEqual({ verified: true, lastCheckedAt: now });
     expect(s.cursor).toBeNull();
@@ -460,8 +460,8 @@ describe('file hosts, uncovered page claims and API looks', () => {
     expect(await pageVerified(a, revokedPage)).toBe(false);
     expect(await pageVerified(a, deletedPage)).toBe(false);
     expect(await pageVerified(a, coveredPage)).toBe(true);
-    expect(await actions(a, revokedPage)).toEqual([`${PAGE_RELEASED_ACTION}/system/api`]);
-    expect(await actions(a, deletedPage)).toEqual([`${PAGE_RELEASED_ACTION}/system/api`]);
+    expect(await actions(a, revokedPage)).toEqual([`${PAGE_RELEASED_ACTION}/system/system`]);
+    expect(await actions(a, deletedPage)).toEqual([`${PAGE_RELEASED_ACTION}/system/system`]);
     expect(await actions(a, coveredPage)).toEqual([]);
     expect(await claim(b, waiting)).toBe('ok');
     // Nothing left to release: a second pass writes nothing.

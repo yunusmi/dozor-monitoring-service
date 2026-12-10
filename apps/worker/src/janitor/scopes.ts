@@ -38,10 +38,10 @@ export { RESTORE_MS };
 export const STRIP_AFTER_MS = ARCHIVED_ENV_PURGE_AFTER_MS;
 
 /**
- * INTERIM (no source value fits a job of the worker; audit_log.source is one of web, ios, android, api): the audit rows of the janitor
- * carry `api` with actor_type `system`. Open for the owner; a value of its own needs a migration of audit_log_source_check.
+ * The audit rows of the janitor carry source `system` (a job of the worker, Q-62 answer 5, T-152) with actor_type `system`. Deploy
+ * order: migration 0003-99 (audit_log_source_check with `system`) first, then this code.
  */
-export const AUDIT_SOURCE = 'api';
+export const AUDIT_SOURCE = 'system';
 export const AUDIT_ACTION = 'janitor.archived_env_scope';
 
 export interface ScopeJanitorOptions {

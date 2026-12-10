@@ -9117,7 +9117,7 @@
       "priority": "P2",
       "title": "Run a check now on its agent (found during T-218): POST /checks/{id}/run contract + route calling AGENT_COMMANDS.runNow, rate-limited; fan-out to the API process holding the agent connection (RabbitMQ) when it is not local",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-218",
         "T-201"
@@ -9126,7 +9126,12 @@
         "packages/contracts/src/checks/**",
         "packages/contracts/src/endpoint-table.ts",
         "apps/api/src/modules/checks/**",
-        "apps/api/src/modules/agents/commands.ts"
+        "apps/api/src/modules/agents/commands.ts",
+        "apps/api/src/modules/agents/module.ts",
+        "apps/api/src/modules/agents/command-relay.ts",
+        "apps/api/src/modules/agents/command-relay.test.ts",
+        "apps/api/src/modules/agents/commands.test.ts",
+        "apps/api/src/modules/agents/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

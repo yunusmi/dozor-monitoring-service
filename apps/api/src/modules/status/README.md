@@ -30,6 +30,20 @@ the API: reads and writes are raw SQL with `org_id` (store.ts).
   domain, or the row was looked at again (another stamp): 409 `conflict`, nothing written; the stamp of step 1 stays, so the
   cooldown holds. A look-up that ran out of time is `unreachable`; one that throws fails the request (500) after step 1 committed.
 
+- A look that finds the proof of a confirmed row gone (T-357): verify-domain answers a covered name at once, so its row is
+  unconfirmed in step 1, but the domains screen can confirm it while the look-up runs. When step 3 then revokes the row, it releases
+  the status page claims the row covered as the domains screen does (domains/claims.ts, T-356): every page of the company whose name
+  the row covers (`covers`, DOMAIN_RULES) and that no other confirmed domain covers gets `domain_verified_at = NULL` in the same
+  transaction, this page included, audited `statusPages.domain.released` with `after.domain`, `domain_id` and `reason: proof_gone`;
+  the names leave the domain look-up of this process after the COMMIT (`evictDomains`). The page keeps its claim when another confirmed
+  domain covers it (the answer is then `verified: true`). Lock order (T-277): an outcome that may revoke (`not_found` with
+  `onProofGone: revoke`) takes the company KEY SHARE, every page the row covers in id order (confirmed or not; the page of the look
+  among them, never ahead of a page with a smaller id, which would close a cycle with a revoke or DELETE of the domains screen), then
+  every domain row of the company in id order; any other outcome locks the page and then its row. Step 3 is a transaction of its own,
+  so nothing of step 1 is held. A refusal (409, 404) or a rollback releases and drops nothing. `release.integration.ts`: the release,
+  the kept claims, the refusals, the lock order, and a DELETE of the same row on the domains screen in both orders (no deadlock).
+  A look whose row was already unconfirmed (no revoke) still clears this page's claim alone, as before.
+
 - Publishing an update (T-271, updates.ts): `publishStatusUpdate` writes the `status_updates` row and its `status_email` outbox row in the
   caller's transaction; the worker mails it to the confirmed subscribers (apps/worker/src/notifier/status). No route here publishes yet:
   POST /incidents/{id}/status-page (T-268) must publish through it.
@@ -42,8 +56,8 @@ the API: reads and writes are raw SQL with `org_id` (store.ts).
 - Public caches (T-309): after the COMMIT of a change (PATCH) the page's snapshots (old and new slug, `evictSnapshots`) and the
   custom-domain look-up of its old and new domain (`evictDomains`, public/domains.ts) are dropped in this process; the domain names
   are dropped on every change, since the look-up maps a name to the slug. A verify-domain look that moves the page's confirmation
-  drops its name after the COMMIT of the step that wrote it (step 1 for a covered name, step 3 through `SettleStep.afterCommit`); a
-  rollback drops nothing. So the next look-up of the same process reads the row again. Not told: other API processes, and a release
+  drops its name after the COMMIT of the step that wrote it (step 1 for a covered name, step 3 through `SettleStep.afterCommit`), and a
+  look that revokes its row drops the names of every page it released (T-357, above); a rollback drops nothing. So the next look-up of the same process reads the row again. Not told: other API processes, and a release
   by the worker's re-verification sweep (T-277, another process). There a changed or unconfirmed domain keeps answering with its
   page for up to PUBLIC_CACHE_SECONDS (30 s); no cross-process signal for now. The eviction shortens only the API's part: the
   status server's own read cache (apps/status, 30 s) and a CDN in front are not told either and may add up to their own 30 s.

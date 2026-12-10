@@ -11734,7 +11734,7 @@
         "apps/api/src/modules/alerting/README.md",
         "apps/worker/src/notifier/core/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one source of the built-in texts",
         "worker output unchanged for ru and en (snapshot tests)",

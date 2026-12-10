@@ -54,8 +54,40 @@ export function canonicalJson(value: unknown): string {
 
 export const sha256 = (text: string): Buffer => createHash('sha256').update(text, 'utf8').digest();
 
+/**
+ * Body fields whose VALUE never enters the request hash, by endpoint id (T-319): a credential of a third party that the request only
+ * passes on, the token of a URL import (Grafana, Prometheus, PagerDuty). The request hash is a bare SHA-256 (T-173 will key it) and a
+ * row is kept at least IDEMPOTENCY_TTL_MS: the hash of a body whose only unknown is a token could be searched with a list of tokens.
+ * Such a field is replaced by UNHASHED_VALUE when the body has it as its own key: whether it was sent still counts, its value does not.
+ * Only these top-level keys of these endpoints change; every other field and every other endpoint is hashed exactly as sent.
+ * Semantics: a repeated key with the same request and ANOTHER token is the same request. Its stored answer is replayed (the key
+ * belongs to one caller of one company, who got that answer already) and the new token is not used; a request that failed (a
+ * refused token) left no key, so the same key with a corrected token runs.
+ */
+const UNHASHED_BODY_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['imports.apply', Object.freeze(['token'])],
+  ['imports.dryRun', Object.freeze(['token'])],
+]);
+
+/** What an unhashed field is hashed as. */
+export const UNHASHED_VALUE = '[unhashed]';
+
+/** The body fields of an endpoint that are hashed as UNHASHED_VALUE (none for most). */
+export function unhashedFields(endpointId: string): readonly string[] {
+  return UNHASHED_BODY_FIELDS.get(endpointId) ?? [];
+}
+
+/** The body as it is hashed: the unhashed fields of the endpoint replaced, the rest untouched (a body that is not an object as it is). */
+export function hashedBody(endpointId: string, body: unknown): unknown {
+  const fields = unhashedFields(endpointId);
+  if (fields.length === 0 || typeof body !== 'object' || body === null || Array.isArray(body)) return body;
+  const copy: Record<string, unknown> = { ...(body as Record<string, unknown>) };
+  for (const field of fields) if (Object.hasOwn(copy, field)) copy[field] = UNHASHED_VALUE;
+  return copy;
+}
+
 export function requestHash(endpointId: string, input: { params: unknown; query: unknown; body: unknown }): Buffer {
-  return sha256(canonicalJson({ endpoint: endpointId, params: input.params, query: input.query, body: input.body }));
+  return sha256(canonicalJson({ endpoint: endpointId, params: input.params, query: input.query, body: hashedBody(endpointId, input.body) }));
 }
 
 interface KeyRow {

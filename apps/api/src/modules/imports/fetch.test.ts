@@ -5,7 +5,7 @@ import { createServer as createHttpsServer, type Server as HttpsServer } from 'n
 import { createNetworkPolicy, type DnsQuery, nodeDialer, systemClock } from '@dozor/checkers/cloud';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cloudPolicy, type ProbeTools } from '../checks/probe.ts';
-import { checkedUrl, FETCH_SCHEMES, FetchError, fetchText, type FetchSettings } from './fetch.ts';
+import { checkedUrl, FETCH_SCHEMES, FetchError, FetchProgress, fetchText, type FetchSettings } from './fetch.ts';
 import { type Json, FormatError } from './json.ts';
 import { fetchPagerDuty } from './pagerduty.ts';
 import { makeTlsMaterial } from './tls.test-support.ts';
@@ -54,6 +54,10 @@ beforeAll(async () => {
         return;
       case '/slow':
         return; // never answers
+      case '/slow-body':
+        res.writeHead(200).flushHeaders();
+        res.write('{"a":');
+        return; // answers, then never ends the body
       default:
         res.writeHead(404).end();
     }
@@ -78,8 +82,8 @@ const failure = async (promise: Promise<unknown>): Promise<string> => {
     throw error;
   }
 };
-const get = (path: string, extra: Partial<FetchSettings> = {}, host = 'local.test', headers: Record<string, string> = {}): Promise<string> =>
-  fetchText(settings(extra), { url: `http://${host}:${String(port)}${path}`, headers }, new AbortController().signal);
+const get = (path: string, extra: Partial<FetchSettings> = {}, host = 'local.test', headers: Record<string, string> = {}, progress?: FetchProgress): Promise<string> =>
+  fetchText(settings(extra), { url: `http://${host}:${String(port)}${path}`, headers }, new AbortController().signal, progress);
 
 describe('fetch of a URL import', () => {
   it('reads a 2xx body; the headers go to the checked address with the host of the URL', async () => {
@@ -120,6 +124,25 @@ describe('fetch of a URL import', () => {
     const start = Date.now();
     expect(await failure(get('/slow', { requestTimeoutMs: 300 }))).toBe('timeout');
     expect(Date.now() - start).toBeLessThan(2_000);
+  });
+
+  it('marks the progress when the source answers at all (any status, a body cut by the time-out), never for a silent or refused one', async () => {
+    const silent = new FetchProgress();
+    expect(await failure(get('/slow', { requestTimeoutMs: 300 }, 'local.test', {}, silent))).toBe('timeout');
+    expect(silent.answered).toBe(false);
+    const refused = new FetchProgress();
+    expect(await failure(get('/ok', { tools: cloud }, 'local.test', {}, refused))).toBe('unreachable');
+    expect(await failure(get('/ok', {}, 'nowhere.test', {}, refused))).toBe('unreachable');
+    expect(refused.answered).toBe(false);
+    const slowBody = new FetchProgress();
+    expect(await failure(get('/slow-body', { requestTimeoutMs: 300 }, 'local.test', {}, slowBody))).toBe('timeout');
+    expect(slowBody.answered).toBe(true);
+    const denied = new FetchProgress();
+    expect(await failure(get('/denied', {}, 'local.test', {}, denied))).toBe('refused_token 401');
+    expect(denied.answered).toBe(true);
+    const ok = new FetchProgress();
+    expect(await get('/ok', {}, 'local.test', {}, ok)).toBe('{"a":1}');
+    expect(ok.answered).toBe(true);
   });
 
   it('production takes https only and no credentials in the URL', () => {

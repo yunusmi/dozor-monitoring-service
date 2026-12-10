@@ -1,12 +1,15 @@
 // Calls of the create handlers of the owning modules (services, checks, on-call) on behalf of an import: the context each handler gets
-// is the one the pipeline would give for that body, with the caller, the transaction and the audit recorder of the import. The member
-// is the one the pipeline read (and, after a fetch, read again in step 3): imports.manage is company-wide, so it is never limited.
+// is the one the pipeline would give for that body, with the caller, the transaction, the audit recorder and the after-commit
+// callbacks of the import. The member is the one of the transaction the import writes in: the one the pipeline read for an uploaded
+// file, and the one read again in step 3 after a fetch (`memberNow`), so a handler judges with the role of now, not of step 1.
+// imports.manage is company-wide, so the member is never limited to some environments (the pipeline refuses such a caller).
 import { checksCreate, type CreateCheckRequest } from '@dozor/contracts/checks';
 import { type CreateScheduleRequest, schedulesCreate } from '@dozor/contracts/oncall';
 import { type CreatePolicyRequest, policiesCreate } from '@dozor/contracts/policies';
 import { type CreateServiceRequest, servicesCreate } from '@dozor/contracts/services';
+import { loadMember } from '@dozor/database/models/core';
 import type { z } from 'zod';
-import { type ApiError, type AuditRecorder, FoundationError, type RequestContext } from '../../app/index.ts';
+import { ApiError, type AuditRecorder, FoundationError, type Member, type RequestContext } from '../../app/index.ts';
 import type { Tenant } from '../services/store.ts';
 import type { SourceObject } from './model.ts';
 
@@ -16,6 +19,22 @@ export interface Run {
   readonly tenant: Tenant;
   readonly audit: AuditRecorder;
   readonly now: Date;
+  /** The member as the transaction of `tenant` reads it (null: the caller is not a person). */
+  readonly member: Member | null;
+  /** After-commit callbacks of the transaction of `tenant` (`ctx.afterCommit`, or those of step 3). */
+  readonly afterCommit: (callback: () => void | Promise<void>) => void;
+}
+
+/**
+ * The member of step 3 of a URL import, read again in its transaction. The pipeline has just read the rights again (probe-steps.ts,
+ * `#recheck`, with the same row lock) and refused a caller who lost them, but it hands the handler none: the role of step 1 could
+ * be stale. A member gone in between is `not_found`, as the pipeline answers.
+ */
+export async function memberNow(tenant: Tenant, member: Member | null): Promise<Member | null> {
+  if (member === null) return null;
+  const stored = await loadMember(tenant, member.userId, 'share');
+  if (stored === null) throw new ApiError('not_found', 'no such company');
+  return { userId: stored.userId, role: stored.role, envScope: stored.envScope };
 }
 
 export interface Mapped extends SourceObject {
@@ -56,11 +75,10 @@ function base(run: Run) {
     now: run.now,
     tenant: run.tenant,
     account: null,
-    member: ctx.member,
+    member: run.member,
     audit: run.audit,
     scopes: null,
-    // After a fetch (step 3) the callbacks of the request are over: this throws, so a handler that needs one fails loudly.
-    afterCommit: (callback: () => void | Promise<void>) => ctx.afterCommit(callback),
+    afterCommit: run.afterCommit,
   };
 }
 

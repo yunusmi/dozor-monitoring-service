@@ -1,6 +1,6 @@
 // Per source: how an uploaded export is read, which requests a URL import makes, and how the documents become a discovery.
 import type { IMPORT_SOURCES } from '@dozor/contracts/imports';
-import { fetchText, type FetchSettings } from './fetch.ts';
+import { type FetchProgress, fetchText, type FetchSettings } from './fetch.ts';
 import { discoverGrafana } from './grafana.ts';
 import { discoverKuma } from './kuma.ts';
 import { FETCH_LIMITS, FILE_LIMITS, MAX_PEOPLE, MAX_PLANNED, MAX_PLANNED_CHECKS } from './limits.ts';
@@ -81,10 +81,20 @@ export const fetchable = (source: Source): boolean => source !== 'uptime-kuma';
 
 const base = (url: string): string => url.replace(/\/+$/, '');
 
-/** The documents of a URL import (step 2 of the request: no transaction). Throws FetchError or FormatError only. */
-export async function fetchDocuments(settings: FetchSettings, source: Source, url: string, token: string | undefined, signal: AbortSignal): Promise<Json[]> {
+/**
+ * The documents of a URL import (step 2 of the request: no transaction); `progress` is marked once the source answers any of its
+ * requests. Throws FetchError or FormatError only.
+ */
+export async function fetchDocuments(
+  settings: FetchSettings,
+  source: Source,
+  url: string,
+  token: string | undefined,
+  signal: AbortSignal,
+  progress: FetchProgress,
+): Promise<Json[]> {
   const get = async (path: string, headers: Readonly<Record<string, string>>): Promise<Json> =>
-    parseExport(await fetchText(settings, { url: `${base(url)}${path}`, headers: { accept: 'application/json', ...headers } }, signal), FETCH_LIMITS);
+    parseExport(await fetchText(settings, { url: `${base(url)}${path}`, headers: { accept: 'application/json', ...headers } }, signal, progress), FETCH_LIMITS);
   const bearer: Record<string, string> = token === undefined ? {} : { authorization: `Bearer ${token}` };
   switch (source) {
     case 'grafana':

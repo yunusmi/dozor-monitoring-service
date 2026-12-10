@@ -33,8 +33,10 @@ import {
   tokenViewScope,
   viewScope,
 } from '../../app/index.ts';
+import { type Claim, confirmedOf, lockCoveredClaims, releaseClaims, uncoveredClaims } from '../domains/claims.ts';
+import { DOMAIN_RULES, isHostVerified, type VerifiedDomain } from '../domains/name.ts';
 import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from '../domains/policy.ts';
-import { loadDomain, type StoredDomain } from '../domains/store.ts';
+import { loadDomain, lockDomains, type StoredDomain } from '../domains/store.ts';
 import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from '../domains/verifier.ts';
 import { PROBE_GATE, type ProbeGate } from '../domains/gate.ts';
 import { domainAudit } from '../domains/view.ts';
@@ -117,6 +119,62 @@ export function readOptions(options: unknown): Record<string, unknown> {
     throw new ApiError('validation_failed', 'an option has the wrong type or length', { field: typeof key === 'string' ? `body.options.${key}` : 'body.options' });
   }
   return { ...(options as Record<string, unknown>) };
+}
+
+const pageMoved = (): ApiError => new ApiError('conflict', 'the domain of the page changed meanwhile, see the page');
+const domainNotFound = (): ApiError => new ApiError('not_found', 'no such domain');
+
+/** What step 3 of a look holds: the page, its domain row, and for a look that may revoke the covered pages and the other domain rows. */
+interface SettleLocks {
+  readonly page: StoredPage;
+  readonly stored: StoredDomain;
+  readonly claims: readonly Claim[];
+  readonly others: readonly StoredDomain[];
+}
+
+/** Locks of a look that cannot revoke (`verified`, `unreachable`, or `onProofGone: keep`): the page, then its row. */
+async function lockPageAndRow(tenant: Tenant, pageId: string, domain: string, rowId: string): Promise<SettleLocks> {
+  const page = await loadPage(tenant, pageId, 'change');
+  if (page === null) throw pageNotFound();
+  if (page.customDomain !== domain) throw pageMoved();
+  const stored = await loadDomain(tenant, rowId, 'check');
+  if (stored === null || stored.domain !== domain) throw domainNotFound();
+  return { page, stored, claims: [], others: [] };
+}
+
+/**
+ * Locks of a look that may revoke its row (T-357), the order of T-277 and of the domains screen (domains/claims.ts): every page the
+ * row covers, confirmed or not, in id order (the page of the look among them, never locked ahead of the others: a page with a smaller
+ * id taken after it would close a cycle with a revoke or a DELETE of the domains screen, which lock the same pages in id order), then
+ * every domain row of the company in id order. Step 3 runs in a transaction of its own: nothing of step 1 is held here.
+ */
+async function lockForRevoke(tenant: Tenant, pageId: string, domain: string, rowId: string): Promise<SettleLocks> {
+  // The name and the method of a row never change: the pages it covers are known before its lock.
+  const named = await loadDomain(tenant, rowId, 'none');
+  const claims = named === null || named.domain !== domain ? [] : await lockCoveredClaims(tenant, named, DOMAIN_RULES);
+  const own = claims.find((claim) => claim.id === pageId);
+  if (own === undefined || own.customDomain !== domain) {
+    // Not locked as a page under the row: deleted, or its domain changed. A refusal writes nothing, so it needs no lock.
+    const page = await loadPage(tenant, pageId, 'none');
+    if (page === null) throw pageNotFound();
+    if (page.customDomain !== domain) throw pageMoved();
+    if (named === null || named.domain !== domain) throw domainNotFound();
+    // The page took the name back after the covered pages were read: not among the locked ones.
+    throw pageMoved();
+  }
+  // Locked above (NO KEY UPDATE as a page under the row): this read is the latest committed version.
+  const page = await loadPage(tenant, pageId, 'none');
+  if (page === null) throw new FoundationError('a locked status page is missing');
+  const rows = await lockDomains(tenant);
+  const stored = rows.find((row) => row.id === rowId);
+  if (stored === undefined) throw domainNotFound();
+  return { page, stored, claims, others: rows.filter((row) => row.id !== rowId) };
+}
+
+/** The confirmed domains of the company other than the row `rowId`: from the locked `rows` when given, else read now. */
+async function otherConfirmed(tenant: Tenant, rowId: string, rows: readonly StoredDomain[] | null): Promise<VerifiedDomain[]> {
+  const all = rows ?? [...(await domainsByName(tenant)).values()];
+  return confirmedOf(all.filter((row) => row.id !== rowId));
 }
 
 const componentsOf = (input: readonly { id?: string | undefined; name: string; service_ids: readonly string[] }[]): ComponentWrite[] =>
@@ -224,7 +282,8 @@ export class StatusPagesController {
       // A page saved before its domain row existed (or whose row was deleted in the domains screen) gets one now.
       const ensured = await ensureDomainRow(tenant, domain);
       if (ensured.created) await ctx.audit.record({ objectType: 'domain', objectId: ensured.row.id, after: domainAudit(ensured.row) });
-      // Locked (company, page, then the row: the order of step 3), so the cooldown is read after any stamp another request committed.
+      // Locked (company, page, then the row: pages before domain rows, as in step 3), so the cooldown is read after any stamp another
+      // request committed.
       const row = await loadDomain(tenant, ensured.row.id, 'check');
       // The unlocked read of ensureDomainRow can lose to a DELETE of the domains screen committed before the lock is granted.
       if (row === null) throw new ApiError('conflict', 'the domain was removed meanwhile, see the domains screen');
@@ -248,16 +307,17 @@ export class StatusPagesController {
     });
   }
 
-  /** Step 3 of a look (see verifyDomain): compare-and-set on the page's domain and the stamp of step 1; a look-up out of time is `unreachable`. */
+  /**
+   * Step 3 of a look (see verifyDomain): compare-and-set on the page's domain and the stamp of step 1; a look-up out of time is
+   * `unreachable`. A look that revokes a confirmed row releases the pages it covered as the domains screen does (T-357, domains/claims.ts).
+   */
   async #settleLook(pageId: string, domain: string, rowId: string, stamp: Date, end: ProbeEnd<VerifyOutcome>, step: SettleStep): Promise<unknown> {
     const look: VerifyOutcome = end.kind === 'done' ? end.value : 'unreachable';
     const { tenant } = step;
     await shareCompany(tenant);
-    const page = await loadPage(tenant, pageId, 'change');
-    if (page === null) throw pageNotFound();
-    if (page.customDomain !== domain) throw new ApiError('conflict', 'the domain of the page changed meanwhile, see the page');
-    const stored = await loadDomain(tenant, rowId, 'check');
-    if (stored === null || stored.domain !== domain) throw new ApiError('not_found', 'no such domain');
+    // An outcome that would end a confirmation takes the lock order of T-277 (lockForRevoke); any other locks the page and its row.
+    const mayRevoke = afterLook({ verifiedAt: stamp }, look, stamp, VERIFY_POLICY).verifiedAt === null;
+    const { page, stored, claims, others } = mayRevoke ? await lockForRevoke(tenant, pageId, domain, rowId) : await lockPageAndRow(tenant, pageId, domain, rowId);
     if (stored.lastCheckedAt === null || stored.lastCheckedAt.getTime() !== stamp.getTime()) {
       throw new ApiError('conflict', 'the domain was looked at again meanwhile, see its latest look');
     }
@@ -268,7 +328,24 @@ export class StatusPagesController {
     const changed = await loadDomain(tenant, rowId, 'none');
     if (changed === null) throw new FoundationError('a domain written in this transaction is missing');
     await step.audit.record({ action: OUTCOME_ACTION, objectType: 'domain', objectId: rowId, before: domainAudit(stored), after: { ...domainAudit(changed), outcome: look } });
-    return this.#movePage(tenant, step, page, changed, changed.verifiedAt !== null, look, stamp);
+    if (stored.verifiedAt !== null && changed.verifiedAt === null) {
+      if (!mayRevoke) throw new FoundationError('a look revoked a domain without the locks of its pages');
+      // The row is revoked (T-357, as the domains screen's settleLook): every page it covered that no other confirmed domain of the
+      // company covers is released, this page too (audited `statusPages.domain.released`); its names leave the look-up after the COMMIT.
+      const released = await releaseClaims(tenant, step.audit, uncoveredClaims(claims, stored, confirmedOf(others), DOMAIN_RULES), { domainId: rowId, reason: 'proof_gone' });
+      if (released.length > 0) step.afterCommit(() => evictDomains(released));
+      // The page keeps what the release left it: a page another confirmed domain covers stays confirmed.
+      const current = await reloadPage(tenant, pageId);
+      return this.#movePage(tenant, step, current, changed, current.domainVerifiedAt !== null, look, stamp);
+    }
+    // A look that leaves its row unconfirmed (it was not confirmed, or `onProofGone: keep`) keeps the page's claim when another
+    // confirmed domain of the company covers its name, as the revoke above does: e.g. a parent confirmed meanwhile, the page confirmed
+    // through it by a second verify-domain (the covered answer of step 1) while this look-up ran. On a look that may revoke every
+    // domain row is locked; otherwise the rows are read unlocked, which is safe under the lock of this page: every change that ends a
+    // confirmation (a revoke or DELETE of the domains screen, this settle, the worker's sweep) locks the pages it covers, this one
+    // among them, before it writes its row, so it either committed before this page was locked or re-reads the page after this COMMIT.
+    const kept = changed.verifiedAt === null && page.domainVerifiedAt !== null && isHostVerified(await otherConfirmed(tenant, rowId, mayRevoke ? others : null), domain, DOMAIN_RULES);
+    return this.#movePage(tenant, step, page, changed, changed.verifiedAt !== null || kept, look, stamp);
   }
 
   /**

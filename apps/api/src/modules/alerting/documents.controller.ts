@@ -9,6 +9,7 @@ import { ApiError, Ctx, type RequestContext, Route } from '../../app/index.ts';
 import { memberOf, tenantOf } from './access.ts';
 import { requestedRoutes, routesAnswer, routesDiff, templateToStore, userRulesAnswer, userRulesToStore } from './documents.ts';
 import type { AlertingStore } from './store.ts';
+import { callerLocale, templateAnswer } from './templates.ts';
 import { ALERTING_STORE } from './tokens.ts';
 
 @Controller()
@@ -44,10 +45,14 @@ export class DocumentsController {
 
   @Route(templatesGet)
   async getTemplate(@Ctx() ctx: RequestContext<typeof templatesGet>): Promise<unknown> {
+    const t = tenantOf(ctx);
     const { event, channel } = ctx.params;
-    const stored = await this.store.findTemplate(tenantOf(ctx), event, channel);
-    // No template: the worker sends its built-in text; the editor starts empty (`updated_at` null says "never saved").
-    return { event, channel, body: stored?.body ?? '', updated_at: stored === null ? null : stored.updatedAt.toISOString() };
+    const stored = await this.store.findTemplate(t, event, channel);
+    // No template: the worker sends its built-in text, and the editor starts from the same words (core defaultTemplate) in the
+    // caller's language; `updated_at` null says "never saved" (T-334). The locale is read only when it is needed; a caller who is not a
+    // person of the company (none reaches this USER route today) gets Russian, the default language, rather than a new refusal.
+    const locale = stored !== null || ctx.member === null ? 'ru' : await callerLocale(t, ctx.member.userId);
+    return templateAnswer(event, channel, stored, locale);
   }
 
   /** Saved as normaliseTemplate gives it (CRLF and CR become LF) and only when core can render it (validateTemplate). */

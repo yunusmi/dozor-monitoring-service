@@ -3,17 +3,20 @@
 //  - `file`: the export is read and judged in the transaction of the request.
 //  - `url` (+ `token`): the request runs in the steps of app/probe-steps.ts (T-202, the T-291 pattern): step 1 authorises, audits the
 //    attempt of an apply (source and host, never the token or the path) and takes a fetch slot; step 2 fetches with no transaction
-//    or connection held; step 3 reads the rights of the caller again and judges and creates in a new short transaction.
-// The judging and creating part (the file, or step 3) holds an import slot (IMPORT_CAPS): one per company and caller at once.
+//    or connection held; step 3 reads the rights of the caller again (the pipeline, then the member for the handlers: calls.ts
+//    memberNow) and judges and creates in a new short transaction.
+// The judging and creating part (the file, or step 3) holds an import slot (IMPORT_CAPS): one per company and caller at once IN THIS
+// PROCESS (several replicas do not share it, README.md), released when the work ends, before the COMMIT of its transaction.
 // Apply never trusts a preview: it reads the export again and every object goes through the rules of its module (engine.ts).
-// The token is only ever put into the header of the fetch: it is not stored, logged, audited or answered.
+// The token is only ever put into the header of the fetch: it is not stored, logged, audited or answered, and its value is not part
+// of the Idempotency-Key request hash (app/idempotency.ts UNHASHED_BODY_FIELDS).
 import { Controller, Inject } from '@nestjs/common';
 import { importsApply, importsDryRun } from '@dozor/contracts/imports';
 import { ApiError, callerOf, Ctx, detached, type ProbeEnd, PROBE_SLOTS, type ProbeSlots, type RequestContext, Route } from '../../app/index.ts';
 import { tenantOf } from '../services/access.ts';
-import type { Run } from './calls.ts';
+import { memberNow, type Run } from './calls.ts';
 import { type Creators, execute, type Outcome } from './engine.ts';
-import { checkedUrl, FetchError, type FetchSettings } from './fetch.ts';
+import { checkedUrl, FetchError, FetchProgress, type FetchSettings } from './fetch.ts';
 import { FormatError, type Json } from './json.ts';
 import { FETCH_CAPS, IMPORT_CAPS } from './limits.ts';
 import type { Discovery } from './model.ts';
@@ -34,15 +37,27 @@ function formatError(error: FormatError, field: 'body.file' | 'body.url'): ApiEr
   return new ApiError('validation_failed', error.message, { field });
 }
 
-/** A failed fetch as an API error. A refused, unknown or silent address are one answer (fetch.ts). */
-function fetchError(error: FetchError): ApiError {
+/**
+ * A source that answered and then ran out of time (one request over its time-out, or the whole fetch over FETCH_TOTAL_TIMEOUT_MS: a
+ * large PagerDuty account is read in many requests). PRODUCT PARAMETER (T-319): `unavailable`, as other third parties that fail
+ * (auth/oauth.ts); the message points to the export file, which has no time limit of a fetch.
+ */
+const SLOW_SOURCE = 'the source answered too slowly: try again later, or import its export file';
+
+/**
+ * A failed fetch as an API error. A refused, unknown or silent address are one answer (fetch.ts): a time-out is that answer too,
+ * unless the source had already answered (`progress`), when it is a slow source and says so.
+ */
+function fetchError(error: FetchError, progress: FetchProgress): ApiError {
   switch (error.failure) {
     case 'url':
       return new ApiError('validation_failed', 'not a URL that can be fetched', { field: 'body.url' });
     case 'scheme':
       return new ApiError('validation_failed', 'the address must use https', { field: 'body.url' });
-    case 'unreachable':
     case 'timeout':
+      if (progress.answered) return new ApiError('unavailable', SLOW_SOURCE, { field: 'body.url' });
+      return new ApiError('target_blocked', 'the address cannot be reached from Dozor', { field: 'body.url' });
+    case 'unreachable':
       return new ApiError('target_blocked', 'the address cannot be reached from Dozor', { field: 'body.url' });
     case 'refused_token':
       return new ApiError('validation_failed', 'the source refused the token', { field: 'body.token' });
@@ -126,7 +141,7 @@ export class ImportsController {
           if (error instanceof FormatError) throw formatError(error, 'body.file');
           throw error;
         }
-        const run: Run = { ctx, tenant, audit: ctx.audit, now: ctx.now };
+        const run: Run = { ctx, tenant, audit: ctx.audit, now: ctx.now, member: ctx.member, afterCommit: (callback) => ctx.afterCommit(callback) };
         const outcome = await execute(run, this.creators, discovery, mode);
         if (mode === 'apply') await ctx.audit.record({ objectType: 'import', after: summary(source, 'file', discovery, outcome) });
         return answer(mode, discovery, outcome);
@@ -136,11 +151,13 @@ export class ImportsController {
     if (!fetchable(source)) throw new ApiError('unsupported', 'this source is imported from its export file', { field: 'body.url' });
     if (source === 'pagerduty' && token === undefined) throw new ApiError('validation_failed', 'PagerDuty needs an API key', { field: 'body.token' });
     if (token !== undefined && !TOKEN.test(token)) throw new ApiError('validation_failed', 'the token may hold printable ASCII characters only', { field: 'body.token' });
+    // Shared by step 2 (marks it) and step 3 (reads it, also after the probe timed out); it only ever turns true.
+    const progress = new FetchProgress();
     let host: string;
     try {
       host = checkedUrl(url, this.fetch.schemes).url.host;
     } catch (error) {
-      if (error instanceof FetchError) throw fetchError(error);
+      if (error instanceof FetchError) throw fetchError(error, progress);
       throw error;
     }
     // A fetch that the caps would refuse at the end of step 1 is refused now, before anything is written.
@@ -156,7 +173,7 @@ export class ImportsController {
       caps: FETCH_CAPS,
       probe: async (signal) => {
         try {
-          return { kind: 'documents', docs: await fetchDocuments(settings, source, url, token, signal) };
+          return { kind: 'documents', docs: await fetchDocuments(settings, source, url, token, signal, progress) };
         } catch (error) {
           if (error instanceof FetchError || error instanceof FormatError) return { kind: 'failed', error };
           throw error;
@@ -165,9 +182,9 @@ export class ImportsController {
       settle: {
         kind: 'transaction',
         run: async (end: ProbeEnd<Fetched>, step) => {
-          if (end.kind === 'timed_out') throw fetchError(new FetchError('timeout'));
+          if (end.kind === 'timed_out') throw fetchError(new FetchError('timeout'), progress);
           const fetched = end.value;
-          if (fetched.kind === 'failed') throw fetched.error instanceof FetchError ? fetchError(fetched.error) : formatError(fetched.error, 'body.url');
+          if (fetched.kind === 'failed') throw fetched.error instanceof FetchError ? fetchError(fetched.error, progress) : formatError(fetched.error, 'body.url');
           let discovery: Discovery;
           try {
             discovery = discoverDocuments(source, fetched.docs);
@@ -176,7 +193,8 @@ export class ImportsController {
             throw error;
           }
           return inSlot(this.slots, tenant.orgId, caller, async () => {
-            const run: Run = { ctx, tenant: step.tenant, audit: step.audit, now: step.now };
+            const member = await memberNow(step.tenant, ctx.member);
+            const run: Run = { ctx, tenant: step.tenant, audit: step.audit, now: step.now, member, afterCommit: (callback) => step.afterCommit(callback) };
             const outcome = await execute(run, this.creators, discovery, mode);
             if (mode === 'apply') await step.audit.record({ objectType: 'import', after: summary(source, 'url', discovery, outcome) });
             return answer(mode, discovery, outcome);

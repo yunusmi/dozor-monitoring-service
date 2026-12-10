@@ -16,7 +16,8 @@ const stub: DomainVerifier = { verify: () => Promise.resolve('not_found') };
 function provided(module: Type<unknown>, token: symbol): unknown {
   const providers: unknown = Reflect.getMetadata(MODULE_METADATA.PROVIDERS, module);
   if (!Array.isArray(providers)) return undefined;
-  for (const entry of providers) {
+  const entries: readonly unknown[] = providers;
+  for (const entry of entries) {
     if (typeof entry === 'object' && entry !== null && 'provide' in entry && entry.provide === token && 'useValue' in entry) return entry.useValue;
   }
   return undefined;

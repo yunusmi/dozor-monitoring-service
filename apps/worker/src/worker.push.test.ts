@@ -12,13 +12,16 @@ const h = vi.hoisted(() => ({
   calls: [] as string[],
   tenants: [] as string[],
   handlers: null as Record<string, { handle(row: TakenRow, signal: AbortSignal): Promise<unknown> }> | null,
+  /** T-306: the broker start fails (after createPushChannel, which runs before it). */
+  failStart: false,
 }));
 
 vi.mock('./amqp/broker.ts', () => ({
   Broker: class {
     onConnect(): void {}
     start(): Promise<void> {
-      return Promise.resolve();
+      h.calls.push('broker.start');
+      return h.failStart ? Promise.reject(new Error('broker refused')) : Promise.resolve();
     }
     close(): Promise<void> {
       h.calls.push('broker.close');
@@ -127,7 +130,39 @@ describe('startWorker: push (T-304)', () => {
     await worker.close(10);
     expect(apnsTransport.close).toHaveBeenCalledTimes(1);
     // after the consumer, before the broker and the database
-    expect(h.calls).toEqual(['consumer.stop', 'broker.close', 'app.close']);
+    expect(h.calls).toEqual(['broker.start', 'consumer.stop', 'broker.close', 'app.close']);
+  });
+
+  it('a start that fails after the push channel was made closes the APNs transport exactly once, and throws the cause (T-306)', async () => {
+    h.calls.length = 0;
+    h.handlers = null;
+    h.failStart = true;
+    try {
+      const log = memoryLogger();
+      const apnsTransport = { post: vi.fn(), close: vi.fn(() => Promise.resolve()) };
+      await expect(startWorker(configWith({ ...APNS, ...FCM }), { logger: log, runner: null, push: { apnsTransport } })).rejects.toThrow('broker refused');
+      expect(h.handlers?.['push']).toBeDefined(); // the channel was made before the failing step
+      expect(apnsTransport.close).toHaveBeenCalledTimes(1);
+      // after the broker, before the database; a close of the push channel that fails would be logged, never thrown over the cause
+      expect(h.calls).toEqual(['broker.start', 'broker.close', 'app.close']);
+      expect(log.events()).not.toContain('worker.push_close_failed');
+      expect(log.events()).not.toContain('worker.started');
+    } finally {
+      h.failStart = false;
+    }
+  });
+
+  it('a failed start whose APNs close fails too: logged once, the cause of the start is what is thrown', async () => {
+    h.failStart = true;
+    try {
+      const log = memoryLogger();
+      const apnsTransport = { post: vi.fn(), close: vi.fn(() => Promise.reject(new Error('session gone'))) };
+      await expect(startWorker(configWith(APNS), { logger: log, runner: null, push: { apnsTransport } })).rejects.toThrow('broker refused');
+      expect(apnsTransport.close).toHaveBeenCalledTimes(1);
+      expect(log.events().filter((event) => event === 'worker.push_close_failed')).toHaveLength(1);
+    } finally {
+      h.failStart = false;
+    }
   });
 
   it('one provider is enough', async () => {
@@ -147,6 +182,20 @@ describe('startWorker: push (T-304)', () => {
       // cancelled, not deferred: no_sender (a retry every minute until the expiry) never happens
       expect(outcome).toEqual({ kind: 'cancelled', reason: 'push_off' });
       expect(h.tenants).toEqual([]);
+    } finally {
+      await worker.close(10);
+    }
+  });
+
+  it('without credentials: the cancellations are counted in a rate-limited warning, not only one info line each (T-306)', async () => {
+    const log = memoryLogger();
+    const worker = await startWorker(configWith({}), { logger: log, runner: null, pushOffWarnEveryMs: 3_600_000 });
+    try {
+      const handler = h.handlers?.['push'];
+      for (let i = 0; i < 3; i += 1) await expect(handler?.handle(pushRow(), new AbortController().signal)).resolves.toEqual({ kind: 'cancelled', reason: 'push_off' });
+      const warned = log.lines.filter((line) => line.event === 'notifier.push_off_cancelled');
+      // the first one at once; the next two wait for the interval (an hour here)
+      expect(warned).toEqual([{ level: 'warn', event: 'notifier.push_off_cancelled', fields: expect.objectContaining({ cancelled: 1, total: 1 }) }]);
     } finally {
       await worker.close(10);
     }

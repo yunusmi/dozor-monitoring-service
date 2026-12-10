@@ -593,6 +593,27 @@ describe('SSL checks that follow an address (T-200)', () => {
     expect(envs.find((e) => e.env_id === devEnv)?.base_url).toBe('https://ssl-f2.example.com');
   });
 
+  it('Q-06: with no SSL check planned, the moved HTTP check alone refuses an unconfirmed host (domain_not_verified)', async () => {
+    // Every address written here is a cloud one, so an http:// address never gets this far (Q-39: no address_via in the API).
+    const svc = await newService('q06-reach', []);
+    expect((await put(svc, devEnv, 'http://reach.unconfirmed.test')).body.error).toMatchObject({ code: 'validation_failed', field: 'body.base_url' });
+    // The service has no other address, and its SSL check of the new host:443 exists already: nothing is planned, so without the
+    // limits on the HTTP check (cloud, every 120 seconds) the change would pass.
+    await addHttp(svc, 120);
+    const sslFor = (host: string) =>
+      db.tenant(a.orgId, async ({ models, transaction, orgId }) =>
+        (await models.Check.create({ orgId, serviceId: svc, kind: 'ssl', config: { host, port: 443, warn_days: 14, crit_days: 3 }, intervalS: 300, runFrom: ['fra'] }, { transaction })).id,
+      );
+    const seeded = [await sslFor('reach.unconfirmed.test'), await sslFor('reach.example.com')];
+    const refused = await put(svc, devEnv, 'https://reach.unconfirmed.test');
+    expect(refused.body.error).toMatchObject({ code: 'domain_not_verified', field: 'body.interval_s' });
+    expect(Service.parse((await call(`/services/${svc}`)).body).envs).toEqual([]);
+    expect((await sslOf(svc)).map((c) => c.id)).toEqual(seeded);
+    // The same change onto a confirmed host passes and adds no SSL check: the refusal above was the HTTP check's alone.
+    expect((await put(svc, devEnv, 'https://reach.example.com')).status).toBe(200);
+    expect((await sslOf(svc)).map((c) => c.id)).toEqual(seeded);
+  });
+
   it('Q-06: an address on an unconfirmed domain is judged as a saved check is; at the company cap the change fails and nothing changes', async () => {
     // The HTTP check reaches the new host from now on: an interval under the limit is refused (the same error as the checks module).
     const fast = await newService('q06-fast', [inProd('q06-fast.example.com')]);
@@ -619,9 +640,14 @@ describe('SSL checks that follow an address (T-200)', () => {
   });
 
   it('Q-06: the SSL check itself is judged: an unchanged address that still lacks its SSL check fails at the cap and leaves nothing', async () => {
+    // Its own 21 checks of unconfirmed hosts put the company over the cap of 20, whatever ran before.
+    const cap = await newService('q06-ssl-cap', [inProd('q06-ssl-cap.unconfirmed.test')]);
+    await db.tenant(a.orgId, ({ models, transaction, orgId }) =>
+      models.Check.bulkCreate(Array.from({ length: 21 }, (_, i) => ({ orgId, serviceId: cap, kind: 'tcp' as const, config: { host: 'cap-ssl.unconfirmed.test', port: 3000 + i }, runFrom: ['fra'] })), { transaction }),
+    );
     const svc = await newService('q06-ssl', [inProd('q06-ssl.unconfirmed.test')]);
     await addHttp(svc, 600);
-    // The address is unchanged, so only the SSL check is planned; the company is over the cap (see the test above).
+    // The address is unchanged, so only the SSL check is planned, and its interval is within the limit: only the cap refuses it.
     const refused = await put(svc, a.envId, 'https://q06-ssl.unconfirmed.test');
     expect(refused.body.error?.code).toBe('limit_reached');
     expect(await sslOf(svc)).toEqual([]);

@@ -11149,7 +11149,7 @@
         "apps/worker/src/notifier/push/apns.test.ts",
         "apps/worker/src/notifier/push/fcm.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "POST /me/devices with a token already held by another user moves it to the caller (old row removed server-side, audited without the token)",
         "after A signs out and B signs in on the same phone pages for A no longer reach that phone",
@@ -11159,7 +11159,9 @@
         "from the T-305 review (minors, same files): INSERT sets last_seen_at from the request clock like the update; the cap test asserts which rows survive and the dropped_old audit; an Idempotency-Key replay test; a per-user advisory lock before the trim; a comment tying the token regexes to apns.ts/fcm.ts",
         "merge order: after T-220 (recorded.ts/access.ts); then owns widen to packages/database/src/models/ops/{recorded,access,notifications,index,area}.ts, apps/worker/src/notifier/push/sender.ts and payload.test.ts for the prepared patch (device_claims migration 0003-41, recipient in sender)"
       ],
-      "evidence": [],
+      "evidence": [
+        "security review APPROVED (r2 + recipient follow-up); worker tsc clean, worker unit 1200/1200; database 548, migrations 0004-02 + recorded 25, contracts 336, api 1248, me+push integration 19; check-diff OK 15 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

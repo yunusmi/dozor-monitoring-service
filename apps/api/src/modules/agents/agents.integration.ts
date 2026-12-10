@@ -739,7 +739,7 @@ describe('discovered services (T-252)', () => {
     expect(await rowsOf(a, created.agent.id)).toEqual([]);
   });
 
-  it('who: a viewer of the company reads; a member limited to environments is refused; another company and unknown ids are 404', async () => {
+  it('who: a viewer of the company reads; a member limited to environments is refused; another company, a non-member and unknown ids are 404', async () => {
     const created = await register(a, [a.envId], 'discover-access');
     const limited = await createPerson(db);
     await addMember(db, a, limited, 'admin', [a.envId]);
@@ -750,7 +750,8 @@ describe('discovered services (T-252)', () => {
     expect((await discoveries(randomUUID())).status).toBe(404);
     expect((await discoveries('not-a-uuid')).status).toBe(400);
     const stranger = await createPerson(db);
-    expect((await discoveries(created.agent.id, stranger.userId)).status).toBe(403);
+    // not a member: the pipeline does not reveal the company (404)
+    expect((await discoveries(created.agent.id, stranger.userId)).status).toBe(404);
     expect((await discoveries(created.agent.id, viewer.userId)).status).toBe(200);
   });
 });

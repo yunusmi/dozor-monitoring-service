@@ -5729,17 +5729,21 @@
         "packages/contracts/src/orgs/**",
         "packages/database/src/models/core/values.ts",
         "packages/database/src/models/core/core.test.ts",
-        "packages/database/migrations/0003-01-audit-sources.cjs",
+        "packages/database/migrations/0003-99-*",
         "apps/api/src/app/auth.ts",
         "apps/api/src/app/pipeline.ts",
         "apps/api/src/modules/audit/usage.ts",
         "apps/api/src/app/tokens.ts",
-        "apps/api/src/app/bootstrap.ts"
+        "apps/api/src/app/bootstrap.ts",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/database/src/models/core/recorded.ts",
+        "apps/api/src/modules/audit/**",
+        "apps/api/src/modules/telegram/ack.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "AUDIT_SOURCES in contracts and the database values add telegram, push and system (Q-62 answer 5), keeping web, ios, android, api",
-        "a reversible migration 0003-01-audit-sources.cjs replaces audit_log_source_check and account_audit_log_source_check; up, down, up on a slot database (database-migration skill)",
+        "a reversible migration 0003-99-audit-sources.cjs replaces audit_log_source_check and account_audit_log_source_check; up, down, up on a slot database (database-migration skill)",
         "the action_token Principal carries source push|telegram and pipeline actorOf uses it instead of the hardcoded api; tests",
         "the orgsUsage descriptor moves from apps/api/src/modules/audit/usage.ts into packages/contracts/src/orgs and the endpoint list, so OpenAPI includes it",
         "lint, typecheck, unit and integration suites green",
@@ -5751,8 +5755,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T04:25:19.435Z"
     },
     {
       "id": "T-153",
@@ -11284,7 +11288,7 @@
         "apps/api/src/modules/imports/**",
         "apps/api/src/app/idempotency.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the idempotency request_hash of imports routes excludes the token (or the README states it is hashed)",
         "a slow PagerDuty account gets a timed-out message, not target_blocked",
@@ -11296,8 +11300,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T04:25:26.057Z"
     },
     {
       "id": "T-320",
@@ -11397,7 +11401,7 @@
         "packages/database/src/models/ops/**",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "services overview p95 excludes null-latency (timeout/no_data) rows the same way checks results do, with a test where mostly-timeout traffic does not show ~95 ms",
         "a mixed bucket test (19 null fail + 1 ok at 5000 ms in one hour -> p95 about 5000) fails without the correction",
@@ -11723,7 +11727,7 @@
         "apps/api/src/modules/alerting/templates.ts",
         "apps/api/src/modules/alerting/templates.controller.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "one source of the built-in texts",
         "worker output unchanged for ru and en (snapshot tests)",
@@ -11733,8 +11737,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T04:25:26.249Z"
     },
     {
       "id": "T-335",

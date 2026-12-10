@@ -23,6 +23,7 @@ import { finalize, type Observable } from 'rxjs';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { createAppDatabase } from '@dozor/database/client';
 import { defineCoreModels } from '@dozor/database/models/core';
+import { defineOpsModels } from '@dozor/database/models/ops';
 import { AuthGuard, callerKey, type RequestLimiters } from './auth.ts';
 import { type ApiConfig, ConfigError, loadConfig } from './config.ts';
 import { ErrorFilter, sendError } from './error-filter.ts';
@@ -45,7 +46,27 @@ import {
 } from './rate-limit.ts';
 import { stateOf } from './request-state.ts';
 import { checkRoutes, type RouteDefinition, routesOfModule } from './route.ts';
-import { type ApiDatabase, AUTHENTICATORS, CLOCK, type Clock, DATABASE, IN_FLIGHT, KEYRING, LIMITERS, LOGGER, PROBE_SLOTS } from './tokens.ts';
+import {
+  type ApiDatabase,
+  type ApiModels,
+  AUTHENTICATORS,
+  CLOCK,
+  type Clock,
+  DATABASE,
+  IN_FLIGHT,
+  KEYRING,
+  LIMITERS,
+  LOGGER,
+  PROBE_SLOTS,
+} from './tokens.ts';
+
+/**
+ * The models of the API process: the core area and the ops area (T-023), one set of classes per Sequelize instance. Before T-152 the
+ * process defined the core area only, so every module that reads an ops model (deploys, maintenance) answered 500.
+ */
+export function defineApiModels(sequelize: Parameters<typeof defineCoreModels>[0]): ApiModels {
+  return { ...defineCoreModels(sequelize), ...defineOpsModels(sequelize) };
+}
 
 export interface ApiDependencies {
   readonly database: ApiDatabase;
@@ -300,7 +321,7 @@ export async function startFromEnvironment(env: Readonly<Record<string, string |
     throw new ConfigError('the modules directory is not known; run the source tree, or the bundle made by build/bundle.mjs');
   }
   const modules = await discoverModules(options.modulesDir);
-  const database = createAppDatabase(config.database, defineCoreModels);
+  const database = createAppDatabase(config.database, defineApiModels);
   try {
     // Connection, role and settings are checked once before anything is served.
     await database.lookup('public', 'startup-probe', async ({ query }) => query('SELECT 1 AS ok'));

@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/styles.css">
+<link rel="stylesheet" href="dozor-theme.css">
+<script src="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/_ds_bundle.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css">
+<style>
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);}
+a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
+@keyframes dzpulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--color-accent) 60%,transparent)}100%{box-shadow:0 0 0 10px transparent}}
+</style>
+</helmet>
+
+<section style="background:var(--color-bg); padding:64px 72px 140px; display:flex; flex-direction:column; gap:56px;">
+  <div style="display:flex; flex-direction:column; gap:10px; max-width:760px;">
+    <div style="font-size:12px; color:var(--color-neutral-400); letter-spacing:.08em; text-transform:uppercase;">Dozor · мониторинг + on-call</div>
+    <h1 style="margin:0; font-size:40px; font-weight:500; letter-spacing:-.015em;">Тихо, пока всё работает</h1>
+    <p style="margin:0; font-size:15px; line-height:1.6; color:var(--color-neutral-300); text-wrap:pretty;">Визуальный принцип: здоровые сервисы — серые и спокойные, акцентным цветом и свечением подсвечивается только то, что требует внимания. Ниже веб-панель, мобильное приложение и публичная статус-страница. Архитектура и план — в <a href="Dozor - архитектура и план.dc.html">отдельном файле</a>.</p>
+  </div>
+
+  <!-- ВЕБ-ПАНЕЛЬ -->
+  <div style="display:flex; flex-direction:column; gap:20px;">
+    <div style="display:flex; align-items:center; gap:12px;"><span class="tag tag-accent">A</span><span style="font-size:20px; font-weight:500;">Веб-панель</span></div>
+    <div style="display:flex; flex-wrap:wrap; gap:48px; align-items:flex-start;">
+
+      <!-- A1 обзор -->
+      <div id="A1" style="display:flex; flex-direction:column; gap:10px;">
+        <span style="font-size:13px; color:var(--color-neutral-400);">A1 · Обзор сервисов</span>
+        <div data-screen-label="A1 Обзор" style="width:1280px; height:820px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:232px minmax(0,1fr); background:var(--color-bg);">
+          <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:4px;">
+            <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 14px;">
+              <div style="width:28px; height:28px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:15px;"></i></div>
+              <span style="font-size:16px; font-weight:500;">Dozor</span>
+            </div>
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 10px; border-radius:var(--radius-md); background:var(--color-neutral-800); font-size:13px; margin-bottom:12px;">
+              <span style="display:flex; flex-direction:column; gap:1px;"><span>Acme</span><span style="font-size:11px; color:var(--color-neutral-400);">production</span></span><i class="ph ph-caret-up-down" style="color:var(--color-neutral-400);"></i>
+            </div>
+            <sc-for list="{{ nav }}" as="n" hint-placeholder-count="7">
+              <div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};">
+                <i class="ph {{ n.icon }}" style="font-size:17px;"></i><span style="flex:1;">{{ n.label }}</span><span style="font-size:11px; color:var(--color-accent-200);">{{ n.badge }}</span>
+              </div>
+            </sc-for>
+            <div style="margin-top:auto; padding:12px 10px; display:flex; flex-direction:column; gap:8px; font-size:12px;">
+              <span style="color:var(--color-neutral-400);">Сейчас дежурит</span>
+              <div style="display:flex; align-items:center; gap:10px;">
+                <div style="width:28px; height:28px; border-radius:50%; background:var(--color-accent-800); color:var(--color-accent-100); display:grid; place-items:center; font-size:11px;">АК</div>
+                <span style="display:flex; flex-direction:column; gap:1px;"><span style="font-size:13px;">Аня Ковалёва</span><span style="color:var(--color-neutral-400);">до 10:00 пт</span></span>
+              </div>
+            </div>
+          </aside>
+          <main style="padding:24px 32px; display:flex; flex-direction:column; gap:22px; min-width:0;">
+            <div style="display:flex; align-items:center; gap:12px;">
+              <span style="font-size:24px; font-weight:500;">Обзор</span>
+              <div style="margin-left:auto; display:flex; gap:8px;">
+                <button class="btn btn-ghost"><i class="ph ph-magnifying-glass"></i>Поиск  ⌘K</button>
+                <button class="btn btn-primary"><i class="ph ph-plus"></i>Проверка</button>
+              </div>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px;">
+              <sc-for list="{{ kpis }}" as="k" hint-placeholder-count="4">
+                <div class="card" style="gap:6px;">
+                  <span style="font-size:12px; color:var(--color-neutral-400);">{{ k.label }}</span>
+                  <span style="font-size:26px; font-weight:500; color:{{ k.color }};">{{ k.value }}</span>
+                  <span style="font-size:12px; color:var(--color-neutral-400);">{{ k.sub }}</span>
+                </div>
+              </sc-for>
+            </div>
+            <div style="display:flex; align-items:center; gap:16px; padding:14px 16px; border-radius:var(--radius-md); border:1px solid var(--color-accent); box-shadow:0 0 24px color-mix(in srgb,var(--color-accent) 22%,transparent);">
+              <span style="width:10px; height:10px; border-radius:50%; background:var(--color-accent); animation:dzpulse 1.6s infinite;"></span>
+              <div style="display:flex; flex-direction:column; gap:2px; flex:1;">
+                <span style="font-size:14px; font-weight:500;">payments-api: /health отвечает 503</span>
+                <span style="font-size:12px; color:var(--color-neutral-300);">INC-142 · 14 мин · причина, вероятно, в postgres-main (connection refused) · подтвердила Аня К.</span>
+              </div>
+              <button class="btn btn-secondary">Открыть инцидент</button>
+            </div>
+            <div style="display:flex; flex-direction:column; min-width:0;">
+              <div style="display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 300px 70px 80px; gap:16px; padding:0 8px 10px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--color-neutral-400);">
+                <span>Сервис</span><span>Проверки</span><span>90 дней</span><span>p95</span><span>Аптайм</span>
+              </div>
+              <sc-for list="{{ services }}" as="s" hint-placeholder-count="8">
+                <div style="display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 300px 70px 80px; gap:16px; align-items:center; padding:11px 8px; background:linear-gradient(to right,transparent,var(--color-divider) 48px,var(--color-divider) calc(100% - 48px),transparent) no-repeat bottom / 100% 1px;">
+                  <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+                    <span style="width:8px; height:8px; border-radius:50%; flex:none; background:{{ s.dot }}; box-shadow:{{ s.glow }};"></span>
+                    <span style="display:flex; flex-direction:column; gap:1px; min-width:0;"><span style="font-size:14px; color:{{ s.nameColor }};">{{ s.name }}</span><span style="font-size:11px; color:var(--color-neutral-400);">{{ s.where }}</span></span>
+                  </div>
+                  <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                    <sc-for list="{{ s.checks }}" as="c" hint-placeholder-count="2"><span class="tag tag-neutral" style="font-size:10px; padding:2px 7px;">{{ c }}</span></sc-for>
+                  </div>
+                  <div style="display:flex; gap:2px; height:22px; align-items:stretch;">
+                    <sc-for list="{{ s.bars }}" as="b" hint-placeholder-count="45"><span style="flex:1; border-radius:1px; background:{{ b }};"></span></sc-for>
+                  </div>
+                  <span style="font-size:13px; color:var(--color-neutral-300); font-variant-numeric:tabular-nums;">{{ s.p95 }}</span>
+                  <span style="font-size:13px; font-variant-numeric:tabular-nums; color:{{ s.nameColor }};">{{ s.uptime }}</span>
+                </div>
+              </sc-for>
+            </div>
+          </main>
+        </div>
+      </div>
+
+      <!-- A2 инцидент -->
+      <div id="A2" style="display:flex; flex-direction:column; gap:10px;">
+        <span style="font-size:13px; color:var(--color-neutral-400);">A2 · Инцидент</span>
+        <div data-screen-label="A2 Инцидент" style="width:1280px; height:820px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:flex; flex-direction:column; background:var(--color-bg);">
+          <div style="padding:20px 32px; display:flex; align-items:center; gap:14px;">
+            <span style="font-size:13px; color:var(--color-neutral-400); display:flex; gap:6px; align-items:center;"><i class="ph ph-arrow-left"></i>Инциденты</span>
+            <span style="color:var(--color-neutral-600);">/</span><span style="font-size:13px;">INC-142</span>
+            <div style="margin-left:auto; display:flex; gap:8px;">
+              <button class="btn btn-ghost"><i class="ph ph-broadcast"></i>Обновить статус-страницу</button>
+              <button class="btn btn-secondary"><i class="ph ph-arrow-fat-line-up"></i>Эскалировать</button>
+              <button class="btn btn-primary"><i class="ph ph-check"></i>Решено</button>
+            </div>
+          </div>
+          <div style="flex:1; display:grid; grid-template-columns:minmax(0,1fr) 380px; gap:32px; padding:4px 32px 28px; min-height:0;">
+            <div style="display:flex; flex-direction:column; gap:22px; min-width:0;">
+              <div style="display:flex; flex-direction:column; gap:10px;">
+                <div style="display:flex; gap:8px;"><span class="tag tag-outline">Критично</span><span class="tag tag-accent">Подтверждён</span><span class="tag tag-neutral">14 мин</span></div>
+                <span style="font-size:28px; font-weight:500; letter-spacing:-.01em;">payments-api: /health отвечает 503</span>
+                <span style="font-size:14px; color:var(--color-neutral-300); line-height:1.5; max-width:640px;">Падение подтверждено из 3 точек (2 региона + агент в сети Acme). Проверка postgres-main упала на 40 с раньше, поэтому Dozor сгруппировал оба алерта в один инцидент.</span>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:0;">
+                <span style="font-size:12px; color:var(--color-neutral-400); padding-bottom:12px;">Хронология</span>
+                <sc-for list="{{ timeline }}" as="t" hint-placeholder-count="7">
+                  <div style="display:grid; grid-template-columns:56px 20px minmax(0,1fr); gap:12px; min-height:52px;">
+                    <span style="font-size:12px; color:var(--color-neutral-400); font-variant-numeric:tabular-nums; padding-top:2px;">{{ t.time }}</span>
+                    <div style="display:flex; flex-direction:column; align-items:center;">
+                      <span style="width:10px; height:10px; border-radius:50%; margin-top:4px; background:{{ t.dot }}; border:1px solid {{ t.ring }};"></span>
+                      <span style="flex:1; width:1px; background:var(--color-neutral-800);"></span>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:2px; padding-bottom:14px;">
+                      <span style="font-size:14px;">{{ t.title }}</span>
+                      <span style="font-size:12px; color:var(--color-neutral-400);">{{ t.sub }}</span>
+                    </div>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:14px;">
+              <div class="card" style="gap:14px;">
+                <span class="card-kicker">Цепочка зависимостей</span>
+                <div style="display:flex; flex-direction:column; gap:8px; font-size:13px;">
+                  <div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); border:1px solid var(--color-neutral-700);"><i class="ph ph-globe"></i>checkout-web<span style="margin-left:auto; color:var(--color-neutral-400);">деградация</span></div>
+                  <i class="ph ph-arrow-down" style="color:var(--color-neutral-500); padding-left:14px;"></i>
+                  <div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); border:1px solid var(--color-accent-600);"><i class="ph ph-cube"></i>payments-api<span style="margin-left:auto; color:var(--color-accent-200);">503</span></div>
+                  <i class="ph ph-arrow-down" style="color:var(--color-neutral-500); padding-left:14px;"></i>
+                  <div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); border:1px solid var(--color-accent); box-shadow:0 0 16px color-mix(in srgb,var(--color-accent) 30%,transparent);"><i class="ph ph-database"></i>postgres-main<span style="margin-left:auto; color:var(--color-accent-200);">первопричина</span></div>
+                </div>
+              </div>
+              <div class="card" style="gap:10px;">
+                <span class="card-kicker">Последняя ошибка</span>
+                <div style="font-family:ui-monospace,Menlo,monospace; font-size:12px; line-height:1.6; color:var(--color-neutral-200); background:var(--color-bg); padding:10px 12px; border-radius:var(--radius-md);">pg: connect ECONNREFUSED 10.0.4.12:5432<br>agent: acme-dc-1 · 3/3 попытки<br>timeout 5000 ms</div>
+              </div>
+              <div class="card" style="gap:10px;">
+                <span class="card-kicker">Политика эскалации · Backend</span>
+                <div style="display:flex; flex-direction:column; gap:8px; font-size:13px;">
+                  <span style="display:flex; gap:10px; align-items:center;"><span style="width:20px; color:var(--color-neutral-400);">1</span>Дежурный: push + Telegram<span style="margin-left:auto; color:var(--color-neutral-400);">сразу</span></span>
+                  <span style="display:flex; gap:10px; align-items:center;"><span style="width:20px; color:var(--color-neutral-400);">2</span>Второй дежурный<span style="margin-left:auto; color:var(--color-neutral-400);">+5 мин</span></span>
+                  <span style="display:flex; gap:10px; align-items:center;"><span style="width:20px; color:var(--color-neutral-400);">3</span>Тимлид + webhook в PagerDuty<span style="margin-left:auto; color:var(--color-neutral-400);">+15 мин</span></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОБИЛЬНОЕ -->
+  <div style="display:flex; flex-direction:column; gap:20px;">
+    <div style="display:flex; align-items:center; gap:12px;"><span class="tag tag-accent">B</span><span style="font-size:20px; font-weight:500;">Мобильное приложение (iOS / Android, нативно)</span></div>
+    <div style="display:flex; flex-wrap:wrap; gap:48px; align-items:flex-start;">
+
+      <!-- B1 алерт -->
+      <div id="B1" style="display:flex; flex-direction:column; gap:10px;">
+        <span style="font-size:13px; color:var(--color-neutral-400);">B1 · Входящий алерт (Critical Alert)</span>
+        <div data-screen-label="B1 Алерт" style="width:390px; height:844px; border-radius:48px; box-shadow:var(--shadow-lg),0 0 0 10px var(--color-neutral-900); overflow:hidden; display:flex; flex-direction:column; background:radial-gradient(120% 60% at 50% 0%, color-mix(in srgb,var(--color-accent) 28%,var(--color-bg)) 0%, var(--color-bg) 65%);">
+          <div style="height:50px; display:flex; align-items:center; justify-content:space-between; padding:0 30px; font-size:14px; font-weight:500;"><span>03:12</span><span style="display:flex; gap:6px;"><i class="ph-fill ph-cell-signal-full"></i><i class="ph-fill ph-battery-medium"></i></span></div>
+          <div style="flex:1; display:flex; flex-direction:column; padding:40px 28px 36px; gap:24px;">
+            <div style="display:flex; align-items:center; gap:10px; font-size:13px; color:var(--color-accent-200);"><span style="width:8px; height:8px; border-radius:50%; background:var(--color-accent); animation:dzpulse 1.4s infinite;"></span>КРИТИЧНО · INC-142</div>
+            <div style="display:flex; flex-direction:column; gap:10px;">
+              <span style="font-size:34px; font-weight:500; line-height:1.1; letter-spacing:-.01em;">payments-api не отвечает</span>
+              <span style="font-size:15px; color:var(--color-neutral-300); line-height:1.5;">/health → 503 из 3 точек. Вероятная причина — postgres-main.</span>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+              <div class="card" style="gap:4px;"><span style="font-size:11px; color:var(--color-neutral-400);">Длится</span><span style="font-size:20px;">2 мин</span></div>
+              <div class="card" style="gap:4px;"><span style="font-size:11px; color:var(--color-neutral-400);">Затронуто</span><span style="font-size:20px;">3 сервиса</span></div>
+            </div>
+            <span style="font-size:13px; color:var(--color-neutral-400);">Если не подтвердить за 5 мин, алерт уйдёт Игорю С.</span>
+            <div style="margin-top:auto; display:flex; flex-direction:column; gap:10px;">
+              <div style="height:64px; border-radius:32px; border:1px solid var(--color-accent); display:flex; align-items:center; padding:6px; gap:14px; box-shadow:0 0 28px color-mix(in srgb,var(--color-accent) 30%,transparent);">
+                <div style="width:52px; height:52px; border-radius:50%; background:var(--color-accent-700); display:grid; place-items:center;"><i class="ph ph-check" style="font-size:22px; color:var(--color-accent-100);"></i></div>
+                <span style="font-size:16px; color:var(--color-accent-100);">Свайп — беру инцидент</span>
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                <button class="btn btn-secondary" style="height:48px;"><i class="ph ph-arrow-fat-line-up"></i>Эскалировать</button>
+                <button class="btn btn-ghost" style="height:48px;"><i class="ph ph-bell-slash"></i>Отложить 10 мин</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- B2 инцидент -->
+      <div id="B2" style="display:flex; flex-direction:column; gap:10px;">
+        <span style="font-size:13px; color:var(--color-neutral-400);">B2 · Инцидент</span>
+        <div data-screen-label="B2 Инцидент" style="width:390px; height:844px; border-radius:48px; box-shadow:var(--shadow-lg),0 0 0 10px var(--color-neutral-900); overflow:hidden; display:flex; flex-direction:column; background:var(--color-bg);">
+          <div style="height:50px; display:flex; align-items:center; justify-content:space-between; padding:0 30px; font-size:14px; font-weight:500;"><span>03:15</span><span style="display:flex; gap:6px;"><i class="ph-fill ph-cell-signal-full"></i><i class="ph-fill ph-battery-medium"></i></span></div>
+          <div style="padding:6px 20px 0; display:flex; align-items:center; gap:12px;"><i class="ph ph-caret-left" style="font-size:22px;"></i><span style="font-size:15px; color:var(--color-neutral-300);">INC-142</span><i class="ph ph-dots-three" style="font-size:22px; margin-left:auto;"></i></div>
+          <div style="flex:1; display:flex; flex-direction:column; gap:20px; padding:18px 20px 24px; min-height:0;">
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <div style="display:flex; gap:6px;"><span class="tag tag-outline">Критично</span><span class="tag tag-accent">Вы ведёте</span></div>
+              <span style="font-size:24px; font-weight:500; line-height:1.2;">payments-api: /health 503</span>
+            </div>
+            <div class="card" style="gap:8px;">
+              <span style="font-size:11px; color:var(--color-neutral-400);">Ответ /health, последние 30 мин</span>
+              <div style="display:flex; align-items:flex-end; gap:3px; height:56px;">
+                <sc-for list="{{ spark }}" as="h" hint-placeholder-count="30"><span style="flex:1; border-radius:2px; height:{{ h.h }}; background:{{ h.c }};"></span></sc-for>
+              </div>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:14px;">
+              <sc-for list="{{ mtimeline }}" as="t" hint-placeholder-count="4">
+                <div style="display:flex; gap:12px;">
+                  <span style="font-size:12px; color:var(--color-neutral-400); width:40px; font-variant-numeric:tabular-nums;">{{ t.time }}</span>
+                  <div style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:14px;">{{ t.title }}</span><span style="font-size:12px; color:var(--color-neutral-400);">{{ t.sub }}</span></div>
+                </div>
+              </sc-for>
+            </div>
+            <div style="margin-top:auto; display:flex; flex-direction:column; gap:10px;">
+              <div style="display:flex; align-items:center; gap:10px; padding:0 14px; height:44px; border-radius:var(--radius-md); background:var(--color-surface); font-size:14px; color:var(--color-neutral-400);"><i class="ph ph-chat-text"></i>Заметка в хронологию…</div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                <button class="btn btn-secondary" style="height:48px;"><i class="ph ph-broadcast"></i>Статус</button>
+                <button class="btn btn-primary" style="height:48px;"><i class="ph ph-check"></i>Решено</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- B3 дежурства -->
+      <div id="B3" style="display:flex; flex-direction:column; gap:10px;">
+        <span style="font-size:13px; color:var(--color-neutral-400);">B3 · Дежурства</span>
+        <div data-screen-label="B3 Дежурства" style="width:390px; height:844px; border-radius:48px; box-shadow:var(--shadow-lg),0 0 0 10px var(--color-neutral-900); overflow:hidden; display:flex; flex-direction:column; background:var(--color-bg);">
+          <div style="height:50px; display:flex; align-items:center; justify-content:space-between; padding:0 30px; font-size:14px; font-weight:500;"><span>11:40</span><span style="display:flex; gap:6px;"><i class="ph-fill ph-cell-signal-full"></i><i class="ph-fill ph-battery-high"></i></span></div>
+          <div style="flex:1; display:flex; flex-direction:column; gap:20px; padding:14px 20px 0; min-height:0;">
+            <span style="font-size:28px; font-weight:500;">Дежурства</span>
+            <div class="card" style="gap:12px; border:1px solid var(--color-accent-700);">
+              <span class="card-kicker">Ваша смена · Backend</span>
+              <span style="font-size:20px;">Пт 10:00 → Пн 10:00</span>
+              <div style="display:flex; gap:4px;"><span style="flex:1; height:4px; border-radius:2px; background:var(--color-neutral-700);"></span><span style="flex:3; height:4px; border-radius:2px; background:var(--color-accent-800);"></span></div>
+              <span style="font-size:12px; color:var(--color-neutral-400);">Начнётся через 2 дня · за прошлую смену 1 ночной алерт</span>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <button class="btn btn-secondary"><i class="ph ph-swap"></i>Поменяться</button>
+                <button class="btn btn-ghost"><i class="ph ph-calendar-plus"></i>В календарь</button>
+              </div>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:4px;">
+              <span style="font-size:12px; color:var(--color-neutral-400); padding-bottom:6px;">Ротация на неделю</span>
+              <sc-for list="{{ rota }}" as="r" hint-placeholder-count="5">
+                <div style="display:flex; align-items:center; gap:12px; padding:10px 0;">
+                  <span style="font-size:13px; width:32px; color:var(--color-neutral-400);">{{ r.day }}</span>
+                  <div style="width:30px; height:30px; border-radius:50%; display:grid; place-items:center; font-size:11px; background:{{ r.bg }}; color:{{ r.fg }};">{{ r.ini }}</div>
+                  <span style="font-size:14px; flex:1;">{{ r.name }}</span>
+                  <span style="font-size:12px; color:var(--color-neutral-400);">{{ r.note }}</span>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(4,1fr); padding:10px 12px 28px; background:var(--color-surface);">
+            <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="4">
+              <div style="display:flex; flex-direction:column; align-items:center; gap:4px; font-size:11px; color:{{ t.c }}; min-height:44px; justify-content:center;"><i class="ph {{ t.icon }}" style="font-size:22px;"></i>{{ t.label }}</div>
+            </sc-for>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- СТАТУС-СТРАНИЦА -->
+  <div style="display:flex; flex-direction:column; gap:20px;">
+    <div style="display:flex; align-items:center; gap:12px;"><span class="tag tag-accent">C</span><span style="font-size:20px; font-weight:500;">Публичная статус-страница</span></div>
+    <div id="C1" data-screen-label="C1 Статус-страница" style="width:1100px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); background:var(--color-bg); padding:48px 64px 56px; display:flex; flex-direction:column; gap:36px; box-sizing:border-box;">
+      <div style="display:flex; align-items:center; gap:12px;">
+        <div style="width:32px; height:32px; border-radius:var(--radius-md); background:var(--color-neutral-800); display:grid; place-items:center; font-weight:500;">A</div>
+        <span style="font-size:18px; font-weight:500;">Acme Status</span>
+        <button class="btn btn-secondary" style="margin-left:auto;"><i class="ph ph-bell"></i>Подписаться</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:10px; padding:20px 22px; border-radius:var(--radius-md); border:1px solid var(--color-accent); box-shadow:0 0 30px color-mix(in srgb,var(--color-accent) 18%,transparent);">
+        <span style="font-size:22px; font-weight:500;">Частичный сбой: оплата картой</span>
+        <span style="font-size:14px; color:var(--color-neutral-300); line-height:1.5;">03:14 — Мы нашли причину: недоступна основная база платежей. Переключаемся на реплику, следующее обновление через 15 минут.</span>
+      </div>
+      <div style="display:flex; flex-direction:column;">
+        <sc-for list="{{ components }}" as="s" hint-placeholder-count="5">
+          <div style="display:flex; flex-direction:column; gap:10px; padding:16px 0; background:linear-gradient(to right,transparent,var(--color-divider) 48px,var(--color-divider) calc(100% - 48px),transparent) no-repeat bottom / 100% 1px;">
+            <div style="display:flex; align-items:center; gap:10px;"><span style="font-size:15px;">{{ s.name }}</span><span style="margin-left:auto; font-size:13px; color:{{ s.color }};">{{ s.state }}</span></div>
+            <div style="display:flex; gap:2px; height:28px;"><sc-for list="{{ s.bars }}" as="b" hint-placeholder-count="90"><span style="flex:1; border-radius:1px; background:{{ b }};"></span></sc-for></div>
+            <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--color-neutral-500);"><span>90 дней назад</span><span>{{ s.uptime }}</span><span>сегодня</span></div>
+          </div>
+        </sc-for>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:14px;">
+        <span style="font-size:16px; font-weight:500;">Прошлые инциденты</span>
+        <div style="display:flex; flex-direction:column; gap:4px;"><span style="font-size:14px;">Задержки уведомлений по email</span><span style="font-size:12px; color:var(--color-neutral-400);">18 нояб · 42 мин · решено</span></div>
+        <div style="display:flex; flex-direction:column; gap:4px;"><span style="font-size:14px;">Плановые работы: обновление API-шлюза</span><span style="font-size:12px; color:var(--color-neutral-400);">9 нояб · 20 мин · завершено</span></div>
+      </div>
+      <span style="font-size:12px; color:var(--color-neutral-500);">Работает на Dozor</span>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;dark&quot;,&quot;light&quot;],&quot;default&quot;:&quot;dark&quot;,&quot;tsType&quot;:&quot;'dark'|'light'&quot;}}">
+class Component extends DCLogic {
+  applyTheme() { const p = this.props.theme; if (p) localStorage.setItem('dozor-theme', p); document.documentElement.setAttribute('data-theme', p || localStorage.getItem('dozor-theme') || 'dark'); }
+  componentDidMount() { this.applyTheme(); }
+  componentDidUpdate() { this.applyTheme(); }
+  renderVals() {
+    const UP = 'var(--color-neutral-600)', DOWN = 'var(--color-accent)', DEG = 'var(--color-accent-700)';
+    const bars = (n, downs = [], degs = []) => Array.from({ length: n }, (_, i) => downs.includes(i) ? DOWN : degs.includes(i) ? DEG : UP);
+    const ok = { dot: 'var(--color-neutral-500)', glow: 'none', nameColor: 'var(--color-text)' };
+    const bad = { dot: 'var(--color-accent)', glow: '0 0 10px var(--color-accent)', nameColor: 'var(--color-accent-200)' };
+    const warn = { dot: 'var(--color-accent-600)', glow: 'none', nameColor: 'var(--color-text)' };
+    const sel = { bg: 'var(--color-neutral-800)', color: 'var(--color-text)' }, idle = { bg: 'transparent', color: 'var(--color-neutral-300)' };
+    return {
+      nav: [
+        { icon: 'ph-squares-four', label: 'Обзор', badge: '', ...sel },
+        { icon: 'ph-cube', label: 'Сервисы', badge: '', ...idle },
+        { icon: 'ph-siren', label: 'Инциденты', badge: '1', ...idle },
+        { icon: 'ph-calendar-dots', label: 'Дежурства', badge: '', ...idle },
+        { icon: 'ph-broadcast', label: 'Статус-страницы', badge: '', ...idle },
+        { icon: 'ph-cpu', label: 'Агенты', badge: '', ...idle },
+        { icon: 'ph-gear-six', label: 'Настройки', badge: '', ...idle },
+      ],
+      kpis: [
+        { label: 'В норме', value: '28 / 30', sub: '142 проверки', color: 'var(--color-text)' },
+        { label: 'Открытые инциденты', value: '1', sub: 'MTTA 1 мин 40 с', color: 'var(--color-accent-200)' },
+        { label: 'SSL истекает', value: '2', sub: 'в ближайшие 14 дней', color: 'var(--color-text)' },
+        { label: 'Аптайм 30 дней', value: '99,94%', sub: 'SLO 99,9%', color: 'var(--color-text)' },
+      ],
+      services: [
+        { name: 'payments-api', where: 'k8s · prod · 3 региона', checks: ['HTTP', 'SSL'], bars: bars(45, [44], [30]), p95: '—', uptime: '99,71%', ...bad },
+        { name: 'postgres-main', where: 'агент acme-dc-1', checks: ['Postgres', 'TCP'], bars: bars(45, [44]), p95: '—', uptime: '99,80%', ...bad },
+        { name: 'checkout-web', where: 'Vercel', checks: ['HTTP', 'SSL', 'DNS'], bars: bars(45, [], [44]), p95: '640 мс', uptime: '99,93%', ...warn },
+        { name: 'orders-service', where: 'k8s · prod', checks: ['HTTP', 'K8s'], bars: bars(45), p95: '88 мс', uptime: '100%', ...ok },
+        { name: 'redis-cache', where: 'агент acme-dc-1', checks: ['Redis'], bars: bars(45, [], [12]), p95: '2 мс', uptime: '99,99%', ...ok },
+        { name: 'rabbitmq', where: 'агент acme-dc-1', checks: ['AMQP', 'очереди'], bars: bars(45), p95: '6 мс', uptime: '100%', ...ok },
+        { name: 'events-kafka', where: 'агент acme-dc-2', checks: ['Kafka', 'lag'], bars: bars(45, [], [21, 22]), p95: '—', uptime: '99,98%', ...ok },
+        { name: 'billing-nightly', where: 'cron heartbeat · 02:00', checks: ['Heartbeat'], bars: bars(45), p95: '—', uptime: '100%', ...ok },
+        { name: 'auth.acme.io', where: 'SSL · истекает через 9 дн', checks: ['SSL', 'DNS'], bars: bars(45), p95: '120 мс', uptime: '100%', ...ok },
+      ],
+      timeline: [
+        { time: '03:11:20', title: 'postgres-main: connection refused', sub: 'агент acme-dc-1 · подтверждено 3/3 попытками', dot: 'var(--color-accent)', ring: 'var(--color-accent)' },
+        { time: '03:12:01', title: 'payments-api: /health → 503', sub: 'eu-central, eu-north · группировка по зависимости', dot: 'var(--color-accent)', ring: 'var(--color-accent)' },
+        { time: '03:12:02', title: 'Создан инцидент INC-142', sub: 'Критично · политика «Backend»', dot: 'var(--color-bg)', ring: 'var(--color-neutral-500)' },
+        { time: '03:12:03', title: 'Уведомлена Аня К.', sub: 'push (critical) · Telegram', dot: 'var(--color-bg)', ring: 'var(--color-neutral-500)' },
+        { time: '03:13:44', title: 'Аня К. подтвердила с телефона', sub: 'MTTA 1 мин 41 с', dot: 'var(--color-accent-700)', ring: 'var(--color-accent-400)' },
+        { time: '03:14:30', title: 'Обновлена статус-страница', sub: '«Частичный сбой: оплата картой»', dot: 'var(--color-bg)', ring: 'var(--color-neutral-500)' },
+        { time: '03:21:10', title: 'Заметка: переключаем на реплику', sub: 'Аня К. · из мобильного приложения', dot: 'var(--color-bg)', ring: 'var(--color-neutral-500)' },
+      ],
+      spark: Array.from({ length: 30 }, (_, i) => i < 22 ? { h: (30 + ((i * 37) % 25)) + '%', c: 'var(--color-neutral-600)' } : { h: '100%', c: 'var(--color-accent)' }),
+      mtimeline: [
+        { time: '03:11', title: 'postgres-main недоступен', sub: 'первопричина' },
+        { time: '03:12', title: 'Алерт отправлен вам', sub: 'push · Telegram' },
+        { time: '03:13', title: 'Вы подтвердили', sub: 'MTTA 1:41' },
+        { time: '03:14', title: 'Статус-страница обновлена', sub: 'автошаблон' },
+      ],
+      rota: [
+        { day: 'Ср', ini: 'АК', name: 'Аня Ковалёва', note: 'сейчас', bg: 'var(--color-accent-800)', fg: 'var(--color-accent-100)' },
+        { day: 'Чт', ini: 'АК', name: 'Аня Ковалёва', note: '', bg: 'var(--color-neutral-800)', fg: 'var(--color-neutral-200)' },
+        { day: 'Пт', ini: 'ВЫ', name: 'Вы', note: 'с 10:00', bg: 'var(--color-neutral-800)', fg: 'var(--color-accent-200)' },
+        { day: 'Сб', ini: 'ВЫ', name: 'Вы', note: 'выходные ×1,5', bg: 'var(--color-neutral-800)', fg: 'var(--color-accent-200)' },
+        { day: 'Пн', ini: 'ИС', name: 'Игорь Савин', note: 'с 10:00', bg: 'var(--color-neutral-800)', fg: 'var(--color-neutral-200)' },
+      ],
+      tabs: [
+        { icon: 'ph-siren', label: 'Инциденты', c: 'var(--color-neutral-400)' },
+        { icon: 'ph-pulse', label: 'Сервисы', c: 'var(--color-neutral-400)' },
+        { icon: 'ph-calendar-dots', label: 'Дежурства', c: 'var(--color-accent)' },
+        { icon: 'ph-user', label: 'Профиль', c: 'var(--color-neutral-400)' },
+      ],
+      components: [
+        { name: 'Оплата картой', state: 'Частичный сбой', color: 'var(--color-accent-200)', uptime: '99,71%', bars: bars(90, [89], [60]) },
+        { name: 'Сайт и личный кабинет', state: 'Деградация', color: 'var(--color-accent-300)', uptime: '99,93%', bars: bars(90, [], [89]) },
+        { name: 'API', state: 'Работает', color: 'var(--color-neutral-300)', uptime: '100%', bars: bars(90) },
+        { name: 'Уведомления', state: 'Работает', color: 'var(--color-neutral-300)', uptime: '99,96%', bars: bars(90, [], [71]) },
+        { name: 'Авторизация', state: 'Работает', color: 'var(--color-neutral-300)', uptime: '100%', bars: bars(90) },
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>

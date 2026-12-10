@@ -228,7 +228,7 @@ describe('the scope janitor', () => {
     expect(entries.map((e) => `${String(e['object_type'])} ${String(e['object_id'])}`).sort()).toEqual(
       [`api_token ${w.tokens.listed}`, `invite ${w.invite}`, `member ${w.users.onlyOld}`, `member ${w.users.wide}`].sort(),
     );
-    for (const entry of entries) expect(entry).toMatchObject({ actor_type: 'system', actor_id: null, action: AUDIT_ACTION, env_id: null, source: 'api' });
+    for (const entry of entries) expect(entry).toMatchObject({ actor_type: 'system', actor_id: null, action: AUDIT_ACTION, env_id: null, source: 'system' });
     const diff = entries.find((e) => e['object_id'] === w.users.wide)?.['diff'] as { before: { env_scope: string[] }; after: { env_scope: string[] } };
     expect(sorted(diff.before.env_scope)).toEqual(before[w.users.wide]?.ids);
     expect(sorted(diff.after.env_scope)).toEqual(sorted([w.live, w.edge]));

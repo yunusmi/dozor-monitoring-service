@@ -6,15 +6,16 @@
 //  3. in ONE tenant scope (committed by the pipeline after the answer): company KEY SHARE, member read with a share lock, incident
 //     FOR NO KEY UPDATE, canChange(member, incidents.ack) with the environments of the company, core acknowledge, one conditional UPDATE
 //     with its event (data.source = telegram, shown by the web timeline), audit_log, and the realtime event after COMMIT.
-// Audit: INTERIM until T-152 (audit sources telegram/push/system): the entry is written by the request's recorder, whose actor is
-// `system` with source `api` on this public route; the diff names the person (`user_id`) and `via: telegram`. acked_by and the event
-// actor are the person.
+// Audit (T-152, Q-62 answer 5): the entry is written by a recorder of the press, with the person as the actor and the source `telegram`
+// (the webhook is a public route that is not audited: the recorder of the request would say `system`/`api`). The diff still names the
+// person (`user_id`) and `via: telegram`. acked_by and the event actor are the person.
 import { acknowledge, type TransitionResult } from '@dozor/core/incidents';
 import { canChange } from '@dozor/core/config';
 import { IncidentStatus, Severity } from '@dozor/contracts/common';
 import { loadMember } from '@dozor/database/models/core';
 import { uuidv7 } from '@dozor/database/client';
-import { type AuditRecorder, FoundationError, type PublicScopes } from '../../app/index.ts';
+import { AuditRecorder } from '../../app/audit.ts';
+import { FoundationError, type PublicScopes } from '../../app/index.ts';
 import { incidentObject, placeOf } from '../incidents/access.ts';
 import { applyDecision } from '../incidents/actions.ts';
 import { lockIncident, shareCompany } from '../incidents/escalate.ts';
@@ -39,7 +40,8 @@ export interface PressDeps {
   readonly scopes: PublicScopes;
   readonly keys: readonly Buffer[];
   readonly now: Date;
-  readonly audit: AuditRecorder;
+  /** The recorder of the request. Not used since T-152 (the entry is the person's, see the top); telegram.controller.ts still passes it. */
+  readonly audit?: unknown;
   readonly realtime: Realtime;
   readonly hook: CommitHook;
 }
@@ -96,7 +98,7 @@ export async function pressAck(deps: PressDeps, press: Press): Promise<PressResu
     if (after === null) throw new FoundationError('a locked incident is still there');
     // a repeat is audited too, as the web ack does (incidents controller: `unchanged: already_applied`); it publishes nothing
     const repeat = outcome.kind === 'unchanged';
-    await deps.audit.recordIn(scope, {
+    await new AuditRecorder('incidents.ack', { type: 'user', id: userId, source: 'telegram' }, null).recordIn(scope, {
       action: 'incidents.ack',
       objectType: 'incident',
       objectId: incidentId,

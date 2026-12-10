@@ -13,6 +13,10 @@ import { stateOf } from './request-state.ts';
 import { routeOf } from './route.ts';
 import { type ApiModels, AUTHENTICATORS, CLOCK, type Clock, LIMITERS } from './tokens.ts';
 
+/** The audit sources an action token can carry: the channel whose message held it (T-152). */
+export const ACTION_TOKEN_SOURCES = ['push', 'telegram'] as const satisfies readonly (typeof AUDIT_SOURCES)[number][];
+export type ActionTokenSource = (typeof ACTION_TOKEN_SOURCES)[number];
+
 export type Principal =
   | { readonly kind: 'anonymous' }
   /** A person: cookie session (web) or bearer access token (mobile). `source` goes into the audit log. */
@@ -39,7 +43,15 @@ export type Principal =
    * (lower case) is the incident the token was made for: a route of another incident answers 404. `tokenId` is the id of its row
    * (never the secret): the route uses the token up in the transaction of the request, so a refused action leaves it unused.
    */
-  | { readonly kind: 'action_token'; readonly orgId: string; readonly userId: string; readonly incidentId: string; readonly tokenId: string };
+  | {
+      readonly kind: 'action_token';
+      readonly orgId: string;
+      readonly userId: string;
+      readonly incidentId: string;
+      readonly tokenId: string;
+      /** Where the token was pressed (Q-62 answer 5, T-152): the audit entry of the action carries it. */
+      readonly source: ActionTokenSource;
+    };
 
 type AuthKind = Exclude<AuthMethod['kind'], 'public'>;
 
@@ -180,6 +192,10 @@ export class AuthGuard implements CanActivate {
       const principal = await authenticator.authenticate(request, method);
       if (principal === null) continue;
       if (principal.kind !== PRINCIPAL_OF[method.kind]) throw new FoundationError(`authenticator ${method.kind} gave a ${principal.kind}`);
+      // The source goes into the audit entry: an action token without a known one is a defect of its authenticator, never `api`.
+      if (principal.kind === 'action_token' && !(ACTION_TOKEN_SOURCES as readonly unknown[]).includes(principal.source)) {
+        throw new FoundationError('authenticator action_token gave no source');
+      }
       if (method.kind === 'api_token' && principal.kind === 'token' && !principal.scopes.some((scope) => method.scopes.includes(scope))) {
         throw new ApiError('insufficient_scope', 'the token has no scope for this call');
       }

@@ -16,8 +16,6 @@ coverage/
 !.env.sample
 !.env.template
 
-# Product handoff: reference only, not in git (Q-18)
-design_handoffs/
 
 # Agent worktrees
 .claude/worktrees/

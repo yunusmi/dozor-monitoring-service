@@ -127,7 +127,9 @@ describe('one company', () => {
     expect(f.calls[0]?.values).toEqual([GRACE_S, null, 50]);
     expect(f.calls.find((c) => c.sql === PENDING_SQL)?.values).toEqual([org(1), GRACE_S]);
     const strip = f.calls.filter((c) => c.where === org(1) && TABLES.some((t) => c.sql === stripSql(t)));
-    expect(strip.map((c) => c.values)).toEqual(TABLES.map((t) => [org(1), GRACE_S, 10, AUDIT_ACTION, t.objectType, AUDIT_SOURCE]));
+    // The literal, not the constant: a source other than `system` (a job of the worker, migration 0003-99) fails here.
+    expect(AUDIT_SOURCE).toBe('system');
+    expect(strip.map((c) => c.values)).toEqual(TABLES.map((t) => [org(1), GRACE_S, 10, AUDIT_ACTION, t.objectType, 'system']));
     expect(f.infos.map((i) => i.event)).toEqual(['janitor.scopes_stripped']);
   });
 

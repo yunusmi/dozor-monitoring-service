@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/styles.css">
+<link rel="stylesheet" href="dozor-theme.css">
+<script src="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/_ds_bundle.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<style>
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);}
+a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
+</style>
+</helmet>
+
+<section style="background:var(--color-bg); padding:64px 72px 140px; display:flex; flex-direction:column; gap:64px;">
+  <div style="display:flex; flex-direction:column; gap:10px; max-width:760px;">
+    <div style="font-size:12px; color:var(--color-neutral-400); letter-spacing:.08em; text-transform:uppercase;">Dozor · инженерная часть</div>
+    <h1 style="margin:0; font-size:40px; font-weight:500; letter-spacing:-.015em;">Архитектура, план и README</h1>
+    <p style="margin:0; font-size:15px; line-height:1.6; color:var(--color-neutral-300); text-wrap:pretty;">Стек: Node / TypeScript в монорепозитории, нативные iOS и Android. Закрытый репозиторий, один бесплатный сервис, в котором компании регистрируются сами; мультитенантность заложена с первого дня. Экраны — в <a href="Dozor - продукт.dc.html">файле продукта</a>.</p>
+  </div>
+
+  <!-- АРХИТЕКТУРА -->
+  <div id="D1" data-screen-label="D1 Архитектура" style="width:1280px; display:flex; flex-direction:column; gap:24px;">
+    <div style="display:flex; align-items:center; gap:12px;"><span class="tag tag-accent">D</span><span style="font-size:20px; font-weight:500;">Архитектура</span></div>
+    <div style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; padding:28px; border-radius:var(--radius-lg); background:var(--color-surface);">
+      <sc-for list="{{ lanes }}" as="l" hint-placeholder-count="4">
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          <span style="font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:var(--color-accent-300);">{{ l.title }}</span>
+          <sc-for list="{{ l.items }}" as="b" hint-placeholder-count="3">
+            <div style="display:flex; flex-direction:column; gap:6px; padding:14px; border-radius:var(--radius-md); background:var(--color-bg); border:1px solid {{ b.border }};">
+              <span style="display:flex; align-items:center; gap:8px; font-size:14px; font-weight:500;"><i class="ph {{ b.icon }}" style="font-size:17px; color:var(--color-neutral-300);"></i>{{ b.name }}</span>
+              <span style="font-size:12px; line-height:1.5; color:var(--color-neutral-300);">{{ b.desc }}</span>
+              <span style="font-size:11px; color:var(--color-neutral-500); font-family:ui-monospace,Menlo,monospace;">{{ b.tech }}</span>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:12px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">Путь алерта</span>
+      <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px;">
+        <sc-for list="{{ flow }}" as="f" hint-placeholder-count="7">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span style="padding:8px 12px; border-radius:var(--radius-md); border:1px solid {{ f.border }}; font-size:13px; white-space:nowrap;">{{ f.label }}</span>
+            <i class="ph ph-arrow-right" style="color:var(--color-neutral-500); display:{{ f.arrow }};"></i>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </div>
+
+  <!-- РЕШЕНИЯ -->
+  <div id="D2" data-screen-label="D2 Ключевые решения" style="width:1280px; display:flex; flex-direction:column; gap:24px;">
+    <div style="display:flex; flex-direction:column; gap:6px;">
+      <span style="font-size:20px; font-weight:500;">Что рассказывать на собеседовании</span>
+      <span style="font-size:14px; color:var(--color-neutral-400);">Восемь решений, у каждого есть понятная причина и компромисс</span>
+    </div>
+    <div style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px;">
+      <sc-for list="{{ decisions }}" as="d" hint-placeholder-count="8">
+        <div class="card" style="gap:10px;">
+          <i class="ph {{ d.icon }}" style="font-size:22px; color:var(--color-accent);"></i>
+          <span class="card-title" style="font-size:15px;">{{ d.title }}</span>
+          <p class="card-body" style="line-height:1.55; text-wrap:pretty;">{{ d.body }}</p>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+
+  <!-- ПЛАН -->
+  <div id="E1" data-screen-label="E1 План" style="width:1280px; display:flex; flex-direction:column; gap:24px;">
+    <div style="display:flex; align-items:center; gap:12px;"><span class="tag tag-accent">E</span><span style="font-size:20px; font-weight:500;">План по этапам · ~12 недель в одиночку</span></div>
+    <div style="display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:14px;">
+      <sc-for list="{{ phases }}" as="p" hint-placeholder-count="5">
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          <div style="height:3px; border-radius:2px; background:{{ p.bar }};"></div>
+          <span style="font-size:12px; color:var(--color-neutral-400);">{{ p.when }}</span>
+          <span style="font-size:17px; font-weight:500;">{{ p.title }}</span>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <sc-for list="{{ p.items }}" as="it" hint-placeholder-count="4">
+              <span style="display:flex; gap:8px; font-size:13px; line-height:1.45; color:var(--color-neutral-200);"><i class="ph ph-dot-outline" style="color:var(--color-neutral-500); margin-top:2px;"></i>{{ it }}</span>
+            </sc-for>
+          </div>
+          <span style="font-size:12px; line-height:1.5; color:var(--color-accent-300); padding-top:4px;">{{ p.done }}</span>
+        </div>
+      </sc-for>
+    </div>
+    <div style="display:flex; gap:12px; align-items:flex-start; padding:16px 18px; border-radius:var(--radius-md); border:1px solid var(--color-neutral-700); max-width:900px;">
+      <i class="ph ph-lightbulb" style="font-size:20px; color:var(--color-accent); margin-top:1px;"></i>
+      <span style="font-size:14px; line-height:1.55; color:var(--color-neutral-200);">Сначала используйте Dozor сами: подключите к нему все 30+ сервисов, которые вы уже мониторили. Реальные цифры (сколько ложных алертов отсекли, какой получился MTTA) — самая сильная часть кейса на собеседовании.</span>
+    </div>
+  </div>
+
+  <!-- README -->
+  <div id="F1" data-screen-label="F1 README" style="display:flex; flex-direction:column; gap:20px;">
+    <div style="display:flex; align-items:center; gap:12px;"><span class="tag tag-accent">F</span><span style="font-size:20px; font-weight:500;">README в закрытом репозитории</span></div>
+    <div style="width:900px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); background:var(--color-surface); padding:40px 48px; display:flex; flex-direction:column; gap:24px; box-sizing:border-box;">
+      <div style="display:flex; align-items:center; gap:14px;">
+        <div style="width:44px; height:44px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph ph-eye" style="font-size:22px; color:var(--color-accent);"></i></div>
+        <div style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:26px; font-weight:500;">Dozor</span><span style="font-size:14px; color:var(--color-neutral-300);">Мониторинг и on-call для команд — бесплатно, в одном инструменте</span></div>
+      </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;"><span class="tag tag-neutral">Закрытый код</span><span class="tag tag-neutral">TypeScript</span><span class="tag tag-neutral">Docker</span><span class="tag tag-neutral">Helm</span><span class="tag tag-neutral">iOS · Android</span></div>
+      <div style="height:260px; border-radius:var(--radius-md); border:1px dashed var(--color-neutral-600); display:grid; place-items:center; font-size:13px; color:var(--color-neutral-400);">скриншот панели A1 + GIF «алерт → свайп → решено»</div>
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <span style="font-size:17px; font-weight:500;">Почему Dozor</span>
+        <sc-for list="{{ why }}" as="w" hint-placeholder-count="4">
+          <span style="display:flex; gap:10px; font-size:14px; line-height:1.5; color:var(--color-neutral-200);"><i class="ph ph-check" style="color:var(--color-accent); margin-top:3px;"></i>{{ w }}</span>
+        </sc-for>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <span style="font-size:17px; font-weight:500;">Локальная разработка</span>
+        <div style="font-family:ui-monospace,Menlo,monospace; font-size:13px; line-height:1.8; background:var(--color-bg); padding:14px 18px; border-radius:var(--radius-md); color:var(--color-neutral-200);">
+          <div><span style="color:var(--color-neutral-500);">$</span> pnpm install</div>
+          <div><span style="color:var(--color-neutral-500);">$</span> docker compose -f dev.compose.yml up -d <span style="color:var(--color-neutral-500);"># Postgres, Timescale, Redis</span></div>
+          <div><span style="color:var(--color-neutral-500);">$</span> pnpm dev</div>
+          <div style="color:var(--color-neutral-500);"># панель → http://localhost:5173 · API → :3000</div>
+        </div>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <span style="font-size:17px; font-weight:500;">Доступ и деплой</span>
+        <span style="font-size:14px; line-height:1.55; color:var(--color-neutral-300);">Репозиторий закрытый, доступ по приглашению. Продакшен — один сервис dozor.dev с регионами РФ и EU, деплой из main через CI. Для показа на собеседовании — демо-аккаунт и запись экрана.</span>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;dark&quot;,&quot;light&quot;],&quot;default&quot;:&quot;dark&quot;,&quot;tsType&quot;:&quot;'dark'|'light'&quot;}}">
+class Component extends DCLogic {
+  applyTheme() { const p = this.props.theme; if (p) localStorage.setItem('dozor-theme', p); document.documentElement.setAttribute('data-theme', p || localStorage.getItem('dozor-theme') || 'dark'); }
+  componentDidMount() { this.applyTheme(); }
+  componentDidUpdate() { this.applyTheme(); }
+  renderVals() {
+    const n = 'var(--color-neutral-700)', a = 'var(--color-accent-600)';
+    const flowItems = ['Scheduler', 'BullMQ', 'Checker / Agent', 'Результат → TimescaleDB', 'Incident engine', 'Outbox', 'Notifier → push / TG / email', 'Ack с телефона'];
+    return {
+      lanes: [
+        { title: 'Клиенты', items: [
+          { icon: 'ph-browser', name: 'Web', desc: 'Панель и редактор правил, обновления в реальном времени', tech: 'React · Vite · TanStack', border: n },
+          { icon: 'ph-device-mobile', name: 'iOS / Android', desc: 'Critical alerts, ack, дежурства. Можно указать адрес своего сервера', tech: 'SwiftUI · Compose', border: n },
+          { icon: 'ph-broadcast', name: 'Status page', desc: 'Публичная SSR-страница с кешем на CDN', tech: 'Astro / SSR', border: n },
+        ]},
+        { title: 'Ядро', items: [
+          { icon: 'ph-plugs-connected', name: 'API', desc: 'REST + WebSocket, организации, RBAC, API-токены', tech: 'Fastify · Zod · Drizzle', border: a },
+          { icon: 'ph-clock-clockwise', name: 'Scheduler', desc: 'Раскладывает проверки по очередям с jitter, шардирует по org', tech: 'BullMQ repeatable', border: n },
+          { icon: 'ph-siren', name: 'Incident engine', desc: 'Машина состояний, защита от флаппинга, группировка по зависимостям', tech: 'xstate-подобный FSM', border: a },
+        ]},
+        { title: 'Исполнители', items: [
+          { icon: 'ph-pulse', name: 'Checker workers', desc: 'HTTP, SSL, TCP, DNS; проверки с нескольких регионов', tech: 'undici · tls · dns', border: n },
+          { icon: 'ph-cpu', name: 'Agent', desc: 'Работает внутри сети клиента, держит исходящее соединение. Проверяет Postgres, Redis, RabbitMQ, Kafka, K8s', tech: 'Node SEA бинарник', border: a },
+          { icon: 'ph-paper-plane-tilt', name: 'Notifier', desc: 'Эскалации по таймерам, ретраи, ограничение частоты', tech: 'APNs · FCM · TG · SMTP', border: n },
+        ]},
+        { title: 'Данные', items: [
+          { icon: 'ph-database', name: 'Postgres', desc: 'Конфигурация, инциденты, аудит. RLS по org_id', tech: 'Postgres 16', border: n },
+          { icon: 'ph-chart-line', name: 'TimescaleDB', desc: 'Результаты проверок, continuous aggregates для аптайма', tech: 'hypertables', border: n },
+          { icon: 'ph-lightning', name: 'Redis', desc: 'Очереди, блокировки, presence, pub/sub для WebSocket', tech: 'Redis 7', border: n },
+        ]},
+      ],
+      flow: flowItems.map((label, i) => ({ label, border: i === 4 ? 'var(--color-accent)' : 'var(--color-neutral-700)', arrow: i === flowItems.length - 1 ? 'none' : 'inline-block' })),
+      decisions: [
+        { icon: 'ph-buildings', title: 'Мультитенантность с первого дня', body: 'org_id в каждой таблице плюс Postgres RLS. Каждая компания изолирована на уровне базы — ошибка в коде не покажет чужие данные.' },
+        { icon: 'ph-wave-sine', title: 'Защита от флаппинга', body: 'Инцидент открывается при N неудачах из M и подтверждении из двух и более точек. Без этого дежурного будят ложные алерты.' },
+        { icon: 'ph-tree-structure', title: 'Граф зависимостей', body: 'Если упал Postgres, алерты от 12 сервисов поверх него не нужны. Группировка по графу выдаёт один инцидент с первопричиной.' },
+        { icon: 'ph-arrows-in', title: 'Агент только на исходящих', body: 'Агент сам подключается к серверу по WSS, входящие порты у клиента не открываются. Для безопасников это главное условие.' },
+        { icon: 'ph-envelope-simple', title: 'Outbox + идемпотентность', body: 'Уведомление пишется в той же транзакции, что и смена состояния. Ретраи не присылают дубли, рестарт ничего не теряет.' },
+        { icon: 'ph-timer', title: 'Таймеры эскалации', body: 'Отложенные задачи с ключом инцидента. Подтверждение отменяет всю цепочку атомарно.' },
+        { icon: 'ph-bell-ringing', title: 'Critical alerts', body: 'На iOS используется entitlement critical alerts, на Android — full-screen intent. Алерт звучит даже в режиме «Не беспокоить».' },
+        { icon: 'ph-shield-check', title: 'Защита бесплатного сервиса', body: 'Бесплатно — значит, придут боты. Лимиты частоты проверок, запрет проверок чужих доменов без подтверждения и подозрительных регистраций в админке.' },
+      ],
+      phases: [
+        { when: 'Недели 1–2', title: 'Каркас', bar: 'var(--color-accent)', items: ['Монорепо: pnpm + turbo', 'Организации, пользователи, RBAC, RLS', 'HTTP и SSL проверки, BullMQ', 'Хранение результатов в TimescaleDB'], done: 'Готово, когда проверки 30 ваших сервисов пишутся в базу' },
+        { when: 'Недели 3–4', title: 'Инциденты', bar: 'var(--color-accent-600)', items: ['FSM инцидента, флаппинг', 'Telegram, email, webhook', 'Веб-панель: обзор и инцидент', 'WebSocket-обновления'], done: 'Готово, когда первый реальный алерт пришёл в Telegram' },
+        { when: 'Недели 5–7', title: 'On-call + iOS', bar: 'var(--color-accent-700)', items: ['Расписания и ротации', 'Политики эскалации, таймеры', 'iOS: алерт, ack, инцидент', 'APNs critical alerts'], done: 'Готово, когда свайп «беру» на телефоне отменяет эскалацию' },
+        { when: 'Недели 8–9', title: 'Агент', bar: 'var(--color-accent-800)', items: ['Агент: WSS, токены, автообновление', 'Postgres, Redis, RabbitMQ, Kafka', 'K8s, cron heartbeat, DNS', 'Граф зависимостей'], done: 'Готово, когда весь ваш прошлый мониторинг заменён на Dozor' },
+        { when: 'Недели 10–12', title: 'Запуск', bar: 'var(--color-neutral-600)', items: ['Продакшен в двух регионах', 'Статус-страница', 'Документация, демо-аккаунт', 'Android, первые внешние команды'], done: 'Потом: SSO, антиабуз, мультирегион проверок' },
+      ],
+      why: [
+        'Мониторинг и дежурства в одном инструменте: проверка нашла сбой → дежурный получил алерт → статус-страница обновилась',
+        'Видит внутренние Postgres, Redis, RabbitMQ и Kafka через агента без открытых портов',
+        'Не будит по ложным тревогам: подтверждение из нескольких точек и группировка по первопричине',
+        'Нативные приложения с алертами, которые пробивают «Не беспокоить»',
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -306,7 +306,33 @@ export const orgsExport = defineEndpoint({
     summary: 'Export all company data as a zip of JSON files',
   });
 
+const UsageCount = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+
+/** The usage cards of the company page (X2, T-150; moved here from the API in T-152). */
+export const UsageResponse = z.object({
+  members: UsageCount,
+  /** Invites not accepted and not expired. */
+  pending_invites: UsageCount,
+  services: UsageCount,
+  checks: UsageCount,
+  environments: UsageCount,
+  status_pages: UsageCount,
+});
+
+/** Usage of the company; any member without a limited scope (`view`). */
+export const orgsUsage = defineEndpoint({
+  ...NONE,
+  id: 'orgs.usage',
+  action: 'view',
+  method: 'GET',
+  path: '/api/v1/orgs/{org}/usage',
+  auth: USER,
+  params: OrgParams,
+  response: UsageResponse,
+  summary: 'Usage of the company: members, pending invites, services, checks, environments, status pages',
+});
+
 /** Leave the company: any member; "not the last owner" is a rule of core, the API answers with an error */
 export const orgsLeave = defineEndpoint({ ...NONE, id: 'orgs.leave', action: 'org.leave', method: 'POST', path: '/api/v1/orgs/{org}/leave', auth: USER, params: OrgParams, response: NoContent, status: 204, summary: 'Leave the company (Q-39 16: any member)' });
 
-export const endpoints = [orgsCreate, orgsGet, orgsUpdate, orgsMembersList, orgsMembersUpdate, orgsMembersRemove, orgsInvitesCreate, orgsInvitesList, orgsInvitesResend, orgsInvitesRevoke, invitesAccept, invitesPreview, orgsApiTokensList, orgsApiTokensCreate, orgsApiTokensRevoke, orgsAudit, orgsExport, orgsLeave] as const;
+export const endpoints = [orgsCreate, orgsGet, orgsUpdate, orgsMembersList, orgsMembersUpdate, orgsMembersRemove, orgsInvitesCreate, orgsInvitesList, orgsInvitesResend, orgsInvitesRevoke, invitesAccept, invitesPreview, orgsApiTokensList, orgsApiTokensCreate, orgsApiTokensRevoke, orgsAudit, orgsExport, orgsUsage, orgsLeave] as const;

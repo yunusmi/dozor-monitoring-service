@@ -10538,14 +10538,15 @@
         "apps/web/src/features/incidents/fake.ts",
         "apps/web/src/features/incidents/incident.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "in demo mode saving a postmortem shows the postmortem link on the incident page",
         "test",
         "from the T-288 review: the stale-level test in incident.test.tsx asserts the sent body {expect_level: 0}"
       ],
       "evidence": [
-        "web typecheck/lint ok; incidents+postmortem 227 ok; check-diff ok"
+        "web typecheck/lint ok; incidents+postmortem 227 ok; check-diff ok",
+        "reviewer APPROVED r1; orchestrator after merging main: web typecheck ok, full web 84 files 2201 ok, production build ok with no fake in dist"
       ],
       "review": null,
       "blockers": [],

@@ -145,4 +145,27 @@ describe('T-212 plan base', () => {
     // level 1 of a plan based at 1 is its first level (BEFORE); the payload base 0 would have given level 1 (AFTER)
     expect(await pagedWith(planned({ planBase: 1, level: 1 }), incidentNotifyPayload({ ...incident, planBase: 0, at: DECISION }))).toEqual([BEFORE]);
   });
+
+  // T-306: for step0 the index IS the plan base, so any two sound bases page the same first level; what the branch decides is which
+  // base is read at all. A stored base no plan accepts (here -1) makes the difference visible: it reaches the lookup only if the payload
+  // base is ignored, and the lookup refuses it (the admins are paged instead of the first level, a policy_unreadable problem).
+  it('step0 with a payload plan base never reads the stored one', async () => {
+    const run = async (payload: IncidentNotify): Promise<{ paged: string[]; problems: unknown }> => {
+      const { query, statements } = fakeQuery(() => RELAY, planned({ planBase: -1, level: 0 }));
+      const logger = memoryLogger();
+      await new FanoutHandler({ app: fakeTenant(query), logger, policy, senders: new Set(['email']) }).handle(row(payload));
+      return {
+        paged: statements
+          .filter((s) => s.sql.startsWith('INSERT INTO outbox'))
+          .map((s) => (JSON.parse(String(s.values[2])) as { target: { userId: string } }).target.userId),
+        problems: logger.lines.find((line) => line.event === 'notifier.fanout_problems')?.fields['problems'],
+      };
+    };
+    const stamped = await run(incidentNotifyPayload({ ...base, planBase: 0, at: DECISION }));
+    expect(stamped).toEqual({ paged: [BEFORE], problems: undefined });
+    // control: the same row without a payload base reads the stored one, which the lookup refuses
+    const old = await run(incidentNotifyPayload({ ...base, at: DECISION }));
+    expect(old.paged).not.toContain(BEFORE);
+    expect(old.problems).toEqual(expect.arrayContaining([expect.stringMatching(/^notifier\.policy_unreadable\./)]));
+  });
 });

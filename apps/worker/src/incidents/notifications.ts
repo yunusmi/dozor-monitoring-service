@@ -44,19 +44,33 @@ export interface Notified {
    * `planBase`; with `at` also with the decision instant (the instant of the "notified" event), which only a writer whose event times
    * are on the database clock may ask for. Without `at` the fan-out falls back to the row's created_at (written in the decision
    * transaction). A writer that gives no stamp (incidents/engine.ts until T-279) writes the payload as before and the fan-out falls
-   * back to created_at and the stored plan base. A value outside the schema's bounds is left out, so a stamped row is always readable.
+   * back to created_at and the stored plan base. A value outside the schema's bounds is left out, so a stamped row is always readable,
+   * and reported (notificationsOf): a defect of the writer, not silently a message on the fallback clock.
    */
   readonly stamp?: { readonly planBase: number; readonly at?: true };
 }
 
-/** The messages of one change. A reason this code does not know is sent to the current audience of the incident and reported. */
+/** What notificationsOf reports for a stamp value it left out of the payload (T-306); the value is a number, never personal data. */
+export const droppedStamp = (field: 'planBase' | 'at', value: number): string => `dropped ${field}=${String(value)}`;
+
+/**
+ * The messages of one change. A reason this code does not know is sent to the current audience of the incident and reported through
+ * `unknownReason`; so is a stamp value outside the schema's bounds that is left out (`droppedStamp`: the plan base once per change, the
+ * decision instant once per message), because every writer already logs what this callback reports as a warning.
+ */
 export function notificationsOf(change: Notified, unknownReason: (reason: string) => void = () => undefined): NotifyPayload[] {
   const out: NotifyPayload[] = [];
+  let planBaseReported = false;
   for (const event of change.events) {
     if (event.type !== 'notified') continue;
     const reason = typeof event.data['reason'] === 'string' ? event.data['reason'] : 'unknown';
     const known = AUDIENCE[reason];
     if (known === undefined) unknownReason(reason);
+    if (change.stamp !== undefined && !isPlanBase(change.stamp.planBase) && !planBaseReported) {
+      planBaseReported = true;
+      unknownReason(droppedStamp('planBase', change.stamp.planBase));
+    }
+    if (change.stamp?.at === true && !isDecisionAt(event.at)) unknownReason(droppedStamp('at', event.at));
     const index = event.data['index'];
     out.push({
       v: 1,

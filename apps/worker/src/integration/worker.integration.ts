@@ -12,7 +12,7 @@ import { INTERIM_AGENT_OFFLINE_PARAMS } from '../agents/params.ts';
 import { AgentOfflineSweep } from '../agents/sweep.ts';
 import { agentLocation } from '../agents/offline.ts';
 import { EscalationTimer } from '../escalation/timer.ts';
-import { type Logger, silentLogger } from '../logger.ts';
+import { describeError, type Logger, silentLogger } from '../logger.ts';
 import { type CheckRunner, inProcessRunner } from '../runner/runner.ts';
 import { startWorker } from '../worker.ts';
 import {
@@ -41,7 +41,22 @@ beforeAll(() => {
   app = appDatabase();
   system = systemDatabase();
 });
+/**
+ * Every open incident of the slot is closed: the escalation timer of a started worker sweeps every company, so an incident another file
+ * left due (one with a copy the timer refuses: escalation.invalid) must not reach it, and the ones of this file reach no later file (T-278).
+ */
+async function resolveOpenIncidents(): Promise<void> {
+  const open = await system.system(async ({ query }) => query("SELECT DISTINCT org_id FROM incidents WHERE status <> 'resolved'"));
+  for (const row of open) {
+    const orgId = String(row['org_id']);
+    await app.tenant(orgId, async ({ query }) => {
+      await query("UPDATE incidents SET status = 'resolved', resolved_at = now(), escalate_at = NULL WHERE org_id = $1 AND status <> 'resolved'", [orgId]);
+    });
+  }
+}
+
 afterAll(async () => {
+  await resolveOpenIncidents();
   await app.close();
   await system.close();
 });
@@ -125,8 +140,9 @@ const notifies = async (c: Company, id: string) =>
 
 describe('escalation timer wiring (T-210)', () => {
   it('a started worker escalates a due incident; close() stops the timer', async () => {
+    await resolveOpenIncidents();
     const errors: string[] = [];
-    const logger: Logger = { ...silentLogger, error: (event) => void errors.push(event) };
+    const logger: Logger = { ...silentLogger, error: (event, error) => void errors.push(`${event}:${String(describeError(error)['code'])}`) };
     const ticks = vi.spyOn(EscalationTimer.prototype, 'tick');
     const worker = await startWorker(loadConfig(env({ WORKER_SCHEDULER: 'on' })), { logger, runner: null, escalationTickMs: 50 });
     const c = await createCompany(app, 2);
@@ -249,7 +265,7 @@ describe('agent offline sweep wiring (T-241)', () => {
     // agents of other tests or runs must not be judged by this worker's ticks
     await system.system(async ({ query }) => query("UPDATE agents SET status = 'offline' WHERE status = 'online'"));
     const errors: string[] = [];
-    const logger: Logger = { ...silentLogger, error: (event) => void errors.push(event) };
+    const logger: Logger = { ...silentLogger, error: (event, error) => void errors.push(`${event}:${String(describeError(error)['code'])}`) };
     const ticks = vi.spyOn(AgentOfflineSweep.prototype, 'tick');
     // the shortest params the sweep takes (lostAfterMs > 0, no grace); core still judges by the contract's 60 s, so the agent is silent for 90 s
     const worker = await startWorker(loadConfig(env({ WORKER_SCHEDULER: 'on' })), {

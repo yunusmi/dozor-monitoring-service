@@ -7472,16 +7472,21 @@
         "apps/api/src/modules/checks/probe.test.ts",
         "apps/api/src/modules/checks/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a test run never uses the API host resolver (no internal names, no split horizon, no timing oracle)",
         "Dozor's own public and load-balancer addresses are refused",
         "configuration documented for deploy"
       ],
-      "evidence": [],
+      "evidence": [
+        "probe.test 30 ok; api lint/typecheck ok; api unit 79 files 1159 ok; check-diff 3 ok",
+        "review r1: README claims channel tests use the public resolvers",
+        "r1 fixes dc7d4e88: README scoped, probe.test 31 ok, lint/typecheck ok, check-diff ok",
+        "security reviewer APPROVED r2 (dc7d4e88); orchestrator: api typecheck ok, api unit 79 files 1160 ok, checks/alerting/imports integration 100 ok"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T00:43:55.949Z"
     },
@@ -8611,9 +8616,11 @@
       ],
       "owns": [
         "apps/api/src/app/auth.ts",
-        "apps/api/src/modules/incidents/**"
+        "apps/api/src/modules/incidents/**",
+        "apps/api/src/modules/push/authenticator.ts",
+        "apps/api/src/modules/push/authenticator.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "principal carries incident id",
         "mismatch answers 404",
@@ -8624,8 +8631,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T01:27:29.171Z"
     },
     {
       "id": "T-240",
@@ -9037,17 +9044,21 @@
         "packages/contracts/src/agents/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration with catalog and RLS",
         "bounded (1000 per agent)",
         "replace per agent",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "db 546, contracts 328, api 1108, openapi 55 unit ok; migrate/rollback/migrate ok; DB integration 1712 + migrations 132 ok; agents integration 28 ok; check-diff 23 ok",
+        "review r1: unbounded discover.result write rate per connection",
+        "r1 fixes c0e8cfc0: api 1142, db 546 unit ok; migrate/rollback/migrate ok; DB integration 1673 ok; agents integration 29 ok; check-diff 25 ok"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-09T23:31:59.034Z"
     },
@@ -9882,19 +9893,25 @@
         "apps/worker/src/integration/worker.integration.ts",
         "apps/worker/src/integration/scheduler.integration.ts",
         "apps/worker/src/notifier/core/notifier.integration.ts",
-        "apps/worker/src/agents/sweep.integration.ts"
+        "apps/worker/src/agents/sweep.integration.ts",
+        "apps/api/src/modules/deploys/discovery.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "the full worker integration suite passes in one slot in any file order",
         "each file cleans up or scopes to its own company",
         "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)",
         "also under load (T-054 round 2): api src/modules/deploys/discovery.test.ts imports every module and hit its 60 s timeout (87 s alone); give module-importing tests a budget that holds under parallel runs, or share one import"
       ],
-      "evidence": [],
+      "evidence": [
+        "worker typecheck/lint ok; full worker integration in one slot twice, two file orders: 28 files 190/190 each; check-diff 5 ok",
+        "review r1: worker files accepted; acceptance line 4 (api deploys/discovery.test.ts budget) not covered",
+        "r1 fix 15292d1e: discovery.test 1.5 s alone (was 7.2), deploys+app 208 ok, lint/typecheck ok, check-diff 6 ok",
+        "reviewer APPROVED r2 (15292d1e); orchestrator after merging main: api deploys+app 208 ok, worker typecheck ok, full worker integration in one slot 28 files 190 ok"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T00:43:56.643Z"
     },
@@ -10075,7 +10092,7 @@
         "apps/api/src/modules/slo/test-support.ts",
         "apps/api/src/modules/slo/analytics.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a write on a truncated window answers 409 with a test",
         "partial overlap 409 test",
@@ -10083,7 +10100,8 @@
         "unit, tsc, eslint, oncall integration green"
       ],
       "evidence": [
-        "api lint/typecheck ok; unit 1135 ok; oncall integration 28 ok; check-diff 8 ok"
+        "api lint/typecheck ok; unit 1135 ok; oncall integration 28 ok; check-diff 8 ok",
+        "reviewer APPROVED r1 + post-review 793c8e6a; orchestrator: api typecheck ok, oncall/slo/alerting unit 109 ok, oncall integration 28 ok"
       ],
       "review": null,
       "blockers": [],
@@ -10530,14 +10548,15 @@
         "apps/web/src/features/incidents/fake.ts",
         "apps/web/src/features/incidents/incident.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "in demo mode saving a postmortem shows the postmortem link on the incident page",
         "test",
         "from the T-288 review: the stale-level test in incident.test.tsx asserts the sent body {expect_level: 0}"
       ],
       "evidence": [
-        "web typecheck/lint ok; incidents+postmortem 227 ok; check-diff ok"
+        "web typecheck/lint ok; incidents+postmortem 227 ok; check-diff ok",
+        "reviewer APPROVED r1; orchestrator after merging main: web typecheck ok, full web 84 files 2201 ok, production build ok with no fake in dist"
       ],
       "review": null,
       "blockers": [],
@@ -10918,7 +10937,7 @@
         "apps/api/src/modules/status/status.controller.ts",
         "apps/api/src/modules/status/status.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an edit is visible on the next domain look-up of the same process (test)",
         "api unit, lint, status integration green"
@@ -10927,8 +10946,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T01:27:29.894Z"
     },
     {
       "id": "T-310",
@@ -11344,7 +11363,7 @@
         "apps/api/src/modules/checks/results.ts",
         "apps/api/src/modules/checks/checks.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "services overview p95 excludes null-latency (timeout/no_data) rows the same way checks results do, with a test where mostly-timeout traffic does not show ~95 ms",
         "a mixed bucket test (19 null fail + 1 ok at 5000 ms in one hour -> p95 about 5000) fails without the correction",
@@ -11355,8 +11374,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T01:27:29.414Z"
     },
     {
       "id": "T-324",
@@ -11578,7 +11597,7 @@
       "owns": [
         "apps/worker/src/checks/heartbeat/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "one rule across sweep, escalation and janitor",
         "a test fails if the sweep and the janitor disagree"
@@ -11587,8 +11606,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T01:27:29.663Z"
     },
     {
       "id": "T-332",
@@ -12380,7 +12399,7 @@
       "id": "T-355",
       "phase": 1,
       "priority": "P2",
-      "title": "Cloud checks of the worker, the worker domain proof probe and the api domains verifier resolve through the public resolvers and refuse Dozor's own addresses (found during T-203): move publicResolverTransport to @dozor/checkers/cloud and use CLOUD_PROBE_RESOLVERS / CLOUD_PROBE_DENY_CIDRS everywhere a user-given name is resolved",
+      "title": "Cloud checks of the worker, the worker domain proof probe, the api domains verifier, alerting channel tests (api channel-test.ts) and worker webhook deliveries (worker.ts webhookDns) resolve through the public resolvers and refuse Dozor's own addresses (found during T-203): move publicResolverTransport to @dozor/checkers/cloud and use CLOUD_PROBE_RESOLVERS / CLOUD_PROBE_DENY_CIDRS everywhere a user-given name is resolved",
       "agent": "implementer",
       "model": "sonnet",
       "deps": [
@@ -12393,22 +12412,26 @@
         "apps/worker/src/checks/README.md",
         "apps/worker/src/config.ts",
         "apps/worker/src/domains/probe.ts",
-        "apps/api/src/modules/domains/verifier.ts"
+        "apps/api/src/modules/domains/verifier.ts",
+        "apps/api/src/modules/alerting/channel-test.ts",
+        "apps/worker/src/worker.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no query with server null reaches the host resolver in worker cloud checks, the worker domain proof probe or the api TXT verifier",
         "Dozor's own addresses refused there too",
         "one implementation shared from @dozor/checkers/cloud",
         "tests",
-        "deploy configuration documented"
+        "deploy configuration documented",
+        "alerting channel tests and worker webhook deliveries resolve through the public resolvers too (found in the T-203 review)",
+        "a timed-out resolver leaves time for the next one when several are configured (per-resolver timeout share)"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T01:21:42.959Z"
     }
   ]
 }

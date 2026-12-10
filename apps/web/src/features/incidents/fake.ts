@@ -1,6 +1,7 @@
 import { ApiError } from '../../app/public';
 import type { CreateBody, IncidentDetailRecord, IncidentEventRecord, IncidentRecord, MemberRecord, ResultPoint, ServiceGraphData, StatusPageState } from './contract';
 import { RESULTS_LIMIT, type DetailRequest, type IncidentPage, type IncidentsSource, type ListRequest, type ResultsRequest } from './source';
+import { SAMPLE_CONTEXT, SAMPLE_INCIDENT_ID } from '../postmortem/fake';
 
 export type FakeCall = 'list' | 'get' | 'ack' | 'escalate' | 'resolve' | 'note' | 'statusPage' | 'create' | 'graph' | 'results' | 'members';
 
@@ -30,7 +31,7 @@ export interface FakeOptions {
   eventsPerPage?: number;
   /** Id of the member who acts (the session user). */
   actorId?: string;
-  /** Ids of the incidents that start with a postmortem (default: the sample's resolved INC-145); the others have `has_postmortem` false. */
+  /** Ids of the incidents that start with a postmortem (default: the sample's resolved INC-145 and INC-143, whose draft the postmortem fake holds); the others have `has_postmortem` false. */
   postmortems?: readonly string[];
   /** The dependency graph of every environment (default: sampleGraph()). */
   graph?: ServiceGraphData;
@@ -51,6 +52,7 @@ const CHECK_C = uuid(803);
 const CHECK_DISK = uuid(804);
 const CHECK_SSL = uuid(805);
 const CHECK_MAIL = uuid(806);
+const CHECK_PG = uuid(807);
 const MINUTE = 60_000;
 
 /** The services of the sample (A2 chain): checkout-web -> push-worker -> gateway (root of INC-147) -> postgres-main. */
@@ -123,7 +125,11 @@ export function sampleMembers(): MemberRecord[] {
   ];
 }
 
-/** Incidents of the demo and of the tests, relative to `now`: one waiting for acknowledgement (its escalation runs), one acknowledged, resolved ones. */
+/**
+ * Incidents of the demo and of the tests, relative to `now`: one waiting for acknowledgement (its escalation runs), one acknowledged, resolved ones.
+ * The last one is INC-143 of the postmortem sample (postmortem/fake.ts): same id, title, environment and times, so in demo mode its
+ * postmortem and its incident page are one incident.
+ */
 export function sampleIncidents(now: number): IncidentDetailRecord[] {
   const at = (msAgo: number): string => new Date(now - msAgo).toISOString();
   const event = (n: number, msAgo: number, type: string, data: Record<string, string | number | boolean | null | string[]>, actor: string | null = null): IncidentEventRecord => ({ id: uuid(2000 + n), at: at(msAgo), type, actor_id: actor, data });
@@ -184,7 +190,27 @@ export function sampleIncidents(now: number): IncidentDetailRecord[] {
       events_next_cursor: null,
       alerts: [],
     },
+    postmortemSampleIncident(),
   ];
+}
+
+/** INC-143 of the postmortem sample, at the fixed times of its postmortem timeline (not relative to `now`). */
+function postmortemSampleIncident(): IncidentDetailRecord {
+  const { startedAt, ackedAt, resolvedAt } = SAMPLE_CONTEXT;
+  const ms = (from: string, to: string): number => Date.parse(to) - Date.parse(from);
+  const event = (n: number, at: string, type: string, data: Record<string, string | number>, actor: string | null = null): IncidentEventRecord => ({ id: uuid(2100 + n), at, type, actor_id: actor, data });
+  return {
+    id: SAMPLE_INCIDENT_ID, number: SAMPLE_CONTEXT.number, env_id: SAMPLE_CONTEXT.envId, root_check_id: CHECK_PG, root_service_id: SERVICE.db, severity: 'critical', status: 'resolved',
+    title: SAMPLE_CONTEXT.title, started_at: startedAt, acked_at: ackedAt, acked_by: ACTOR, resolved_at: resolvedAt, escalated: false, escalation_level: 0, manual: false, has_postmortem: false,
+    last_notified_at: null, policy_id: null, escalate_at: null, ai_summary: null,
+    events: [
+      event(1, startedAt, 'opened', { reason: 'Critical' }),
+      event(2, ackedAt ?? startedAt, 'acked', { source: 'web', mtta_ms: ms(startedAt, ackedAt ?? startedAt) }, ACTOR),
+      event(3, resolvedAt ?? startedAt, 'resolved', { reason: 'manual', mttr_ms: ms(startedAt, resolvedAt ?? startedAt) }, ACTOR),
+    ],
+    events_next_cursor: null,
+    alerts: [{ check_id: CHECK_PG, first_at: startedAt, last_at: resolvedAt ?? startedAt, count: 6 }],
+  };
 }
 
 const pause = (ms: number, signal?: AbortSignal): Promise<void> =>
@@ -200,7 +226,7 @@ export function createFakeIncidentsSource(initial?: readonly IncidentDetailRecor
   const perPage = options.eventsPerPage ?? 200;
   let rows: IncidentDetailRecord[] = [...(initial ?? sampleIncidents(clock()))];
   let next = 100;
-  const withPostmortem = new Set(options.postmortems ?? [uuid(3)]);
+  const withPostmortem = new Set(options.postmortems ?? [uuid(3), SAMPLE_INCIDENT_ID]);
   rows = rows.map((r) => (withPostmortem.has(r.id) ? { ...r, has_postmortem: true } : r));
   const calls: FakeIncidents['calls'] = { lists: [], gets: [], writes: [], graphs: [], results: [], members: [] };
   const graphData = options.graph ?? sampleGraph();

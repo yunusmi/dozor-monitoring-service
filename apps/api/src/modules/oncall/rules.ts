@@ -155,6 +155,21 @@ export function capped<T>(rows: readonly T[], limit: number): { readonly rows: r
   return rows.length > limit ? { rows: rows.slice(0, limit), truncated: true } : { rows, truncated: false };
 }
 
+/**
+ * Overrides in the order they win (Q-44, core byPriority reversed): the newest `created_at` first; of the same instant the greater id,
+ * then the greater user id. The rows are read in the worker's order (`created_at DESC, id`), whose ties put the loser first.
+ */
+export function inWinningOrder(rows: readonly OverrideRecord[]): OverrideRecord[] {
+  const desc = (x: string, y: string): number => (x < y ? 1 : x > y ? -1 : 0);
+  return [...rows].sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime() || desc(x.id, y.id) || desc(x.userId, y.userId));
+}
+
+/** A write must not be judged on a cut window: a range touched by more than `limit` overrides is refused (409), never decided. */
+export function refuseTruncated(truncated: boolean, limit: number, field?: string): void {
+  if (!truncated) return;
+  throw new ApiError('invalid_state', `more than ${limit} overrides touch the range: it cannot be judged, use a shorter range`, field === undefined ? {} : { field });
+}
+
 /** A timeline answer holds at most `max` segments per layer (the list of the contract); more is a range to ask in parts. */
 export function refuseLongTimeline(layers: readonly { readonly segments: readonly unknown[] }[], max: number): void {
   if (layers.some((l) => l.segments.length > max)) {

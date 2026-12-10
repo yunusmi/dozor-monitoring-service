@@ -96,3 +96,7 @@ Interim choices are already built and recorded in docs/DECISIONS.md; each item s
 - The status page has no time zone of its own. Day bars now follow the company's time zone (`orgs.timezone`, UTC if unknown); the alternative is UTC for every page, or a time zone field on the page. Note: the public status app still prints times in UTC. Recommendation: company zone now; a page field later if customers ask.
 - Subscriber cap per page: placeholder 10 000, counting confirmed subscribers only (unconfirmed requests do not hold a place, so the cap reveals nothing about who is subscribed). Recommendation: keep 10 000 for the free service.
 - On a full page an already-subscribed address asking again gets the same 409 as a new one (no "manage" mail), so the answer does not reveal who is subscribed. Recommendation: keep.
+
+## T-203 (public resolvers for check test runs)
+- With `CLOUD_PROBE_RESOLVERS` unset, every hostname a customer types into a check test run goes to Cloudflare (1.1.1.1, 1.0.0.1); DNS checks without a resolver already ask 1.1.1.1 (Q-53). Alternatives: another public resolver (Quad9 9.9.9.9 has a no-logging policy), or Dozor's own recursive resolver on a separate public network. Recommendation: keep 1.1.1.1/1.0.0.1 for now, mention it in the privacy policy; consider an own resolver before launch.
+- Production deploy must set `CLOUD_PROBE_DENY_CIDRS` (Dozor's public, load-balancer and NAT64 ranges); the API refuses to start without it. Who owns this list in ops?

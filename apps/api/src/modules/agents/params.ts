@@ -28,6 +28,11 @@ export interface AgentParams {
   readonly maxResultAgeMs: number;
   /** config.sync is built again this often and sent when it changed (other modules do not tell the gateway about changes). */
   readonly resyncMs: number;
+  /**
+   * A discover.result list of an agent is written at most once per this interval per API process (T-252 review), and at most once per
+   * connection. The real agent sends one list per process start, again only after a reconnect that lost its acknowledgement.
+   */
+  readonly discoveryMinIntervalMs: number;
 }
 
 export const INTERIM_AGENT_PARAMS: AgentParams = Object.freeze({
@@ -40,4 +45,5 @@ export const INTERIM_AGENT_PARAMS: AgentParams = Object.freeze({
   maxSkewMs: 10 * 60_000,
   maxResultAgeMs: 24 * 60 * 60_000,
   resyncMs: 60_000,
+  discoveryMinIntervalMs: 60_000,
 });

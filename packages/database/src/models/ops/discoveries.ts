@@ -10,7 +10,8 @@ export const MAX_AGENT_DISCOVERIES = 1000;
 export function defineAgentDiscovery(sequelize: Sequelize) {
   /**
    * One service an agent found (`discover.result` item): kind, host (lower case) and port. The gateway replaces the whole list of an
-   * agent in one transaction; the list's time is agents.discovered_at, `seenAt` is the same time on every row of it.
+   * agent in one transaction. `seenAt` is when the list was written (the same on every row of it); agents.discovered_at is when it was
+   * last reported (an equal list reported again is not rewritten, only that time moves).
    */
   class AgentDiscovery extends Model<InferAttributes<AgentDiscovery>, InferCreationAttributes<AgentDiscovery>> {
     declare orgId: string;

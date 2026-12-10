@@ -50,10 +50,13 @@ export type WriteOutcome =
   | 'too_old';
 
 /**
- * A discover.result: `written` (the agent's list replaced), `stale` (a list of a newer connection of the agent is stored already: this one
- * came over an older connection and is not stored), `gone` (the agent was removed).
+ * A discover.result: `written` (the agent's list replaced), `unchanged` (the same list is stored: only its times moved), `stale` (a list
+ * of a newer connection of the agent is stored already: this one came over an older connection and is not stored), `gone` (the agent was
+ * removed).
  */
-export type DiscoveryOutcome = 'written' | 'stale' | 'gone';
+export type DiscoveryOutcome = 'written' | 'unchanged' | 'stale' | 'gone';
+
+const discoveryKey = (kind: unknown, host: unknown, port: unknown): string => `${String(kind)}\u0000${String(host)}\u0000${String(port)}`;
 
 /** The table bounds the jsonb text (65,536 bytes, with a space after every colon and comma): the compact JSON stays below this. */
 const MAX_PAYLOAD_BYTES = MAX_AGENT_RESULT_PAYLOAD_BYTES;
@@ -316,6 +319,12 @@ export class AgentStore {
       );
       const seenAt = written?.['discovered_at'];
       if (!(seenAt instanceof Date)) throw new RangeError('the database returned no discovered_at');
+      // The same list again (a resend after a lost acknowledgement): read, not rewritten; its rows keep their seen_at.
+      const old = await query('SELECT kind, host, port FROM agent_discoveries WHERE org_id = $1 AND agent_id = $2', [agent.orgId, agent.agentId]);
+      if (old.length === items.length) {
+        const keys = new Set(old.map((r) => discoveryKey(r['kind'], r['host'], r['port'])));
+        if (keys.size === items.length && items.every((i) => keys.has(discoveryKey(i.kind, i.host, i.port)))) return 'unchanged';
+      }
       await query('DELETE FROM agent_discoveries WHERE org_id = $1 AND agent_id = $2', [agent.orgId, agent.agentId]);
       if (items.length > 0) {
         await query(

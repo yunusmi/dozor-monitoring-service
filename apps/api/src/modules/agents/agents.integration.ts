@@ -660,7 +660,7 @@ describe('discovered services (T-252)', () => {
     db.tenant(company.orgId, ({ query }) => query('SELECT kind, host, port, seen_at FROM agent_discoveries WHERE agent_id = $1 ORDER BY host, port', [agentId]));
   const many = (n: number, prefix = 'h') => Array.from({ length: n }, (_, i) => ({ kind: 'http' as const, host: `${prefix}${String(i).padStart(4, '0')}`, port: 80 }));
 
-  it('a discover.result over the socket is stored before its pong and replaces the list; a viewer reads it; an empty list keeps its time', async () => {
+  it('a discover.result over the socket is stored before its pong and a viewer reads it; a second list on the connection or after a quick reconnect is acknowledged, not stored', async () => {
     const created = await register(a, [a.envId], 'discovering');
     expect(await listed(created.agent.id)).toEqual({ agent_id: created.agent.id, discovered_at: null, items: [] });
     const client = await connect(created.token);
@@ -689,15 +689,46 @@ describe('discovered services (T-252)', () => {
     expect(first.discovered_at).not.toBeNull();
     const stored = await rowsOf(a, created.agent.id);
     expect(stored.map((row) => (row['seen_at'] as Date).toISOString())).toEqual([first.discovered_at, first.discovered_at]);
+    // T-252 review: one list per connection, and per agent at most one write per discoveryMinIntervalMs (also across a reconnect)
     await send([{ kind: 'kafka', host: 'kafka-1', port: 9092 }], 2);
-    expect((await listed(created.agent.id)).items).toEqual([{ kind: 'kafka', host: 'kafka-1', port: 9092 }]);
-    await send([], 3);
+    expect(await listed(created.agent.id)).toEqual(first);
+    expect(client.socket.readyState).toBe(1);
+    client.socket.close();
+    await client.closed;
+    const again = await connect(created.token);
+    await waitFor(() => again.messages.length > 0);
+    const againPongs: number[] = [];
+    again.socket.on('pong', () => againPongs.push(1));
+    again.socket.send(JSON.stringify({ type: 'discover.result', items: [] }));
+    again.socket.ping(Buffer.from([0, 0, 0, 9]));
+    await waitFor(() => againPongs.length === 1);
+    expect(await listed(created.agent.id)).toEqual(first);
+    again.socket.close();
+  });
+
+  it('the store replaces a list, keeps an equal one (only its time moves) and stores an empty one with its time', async () => {
+    const created = await register(a, [a.envId], 'discover-replace');
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, engine);
+    const at = (await store.connected(agent, null))?.lastSeenAt ?? 0;
+    const pg = { kind: 'postgres' as const, host: 'db', port: 5432 };
+    const kafka = { kind: 'kafka' as const, host: 'kafka-1', port: 9092 };
+    expect(await store.writeDiscoveries(agent, [pg, kafka], at)).toBe('written');
+    const first = await listed(created.agent.id);
+    const seenAt = (await rowsOf(a, created.agent.id)).map((row) => (row['seen_at'] as Date).toISOString());
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await store.writeDiscoveries(agent, [kafka, pg], at)).toBe('unchanged');
+    const same = await listed(created.agent.id);
+    expect(same.items).toEqual(first.items);
+    expect(Date.parse(same.discovered_at ?? '')).toBeGreaterThan(Date.parse(first.discovered_at ?? ''));
+    expect((await rowsOf(a, created.agent.id)).map((row) => (row['seen_at'] as Date).toISOString())).toEqual(seenAt);
+    expect(await store.writeDiscoveries(agent, [kafka], at)).toBe('written');
+    expect((await listed(created.agent.id)).items).toEqual([kafka]);
+    expect(await store.writeDiscoveries(agent, [], at)).toBe('written');
     const empty = await listed(created.agent.id);
     expect(empty.items).toEqual([]);
     expect(empty.discovered_at).not.toBeNull();
-    expect(Date.parse(empty.discovered_at ?? '')).toBeGreaterThanOrEqual(Date.parse(first.discovered_at ?? ''));
-    expect(client.socket.readyState).toBe(1);
-    client.socket.close();
+    expect(await store.writeDiscoveries(agent, [], at)).toBe('unchanged');
   });
 
   it('a list of an older connection never replaces one of a newer connection; a later list of the same connection does', async () => {

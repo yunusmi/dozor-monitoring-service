@@ -224,5 +224,5 @@ export const migrations: Readonly<Record<string, string>> = {
   "0003-92-outbox-realtime.cjs": "676c8dacb442348a0c8deea5a25d1c3130a0b2ddc531225ec21fc2501fa95458",
   "0003-93-scheduled-sends.cjs": "9dac60cad9532f981e69626956dc9e3386d8c2c86ae763c49823865236455ae0",
   "0003-94-outbox-pending-narrow.cjs": "07396fd28908f162701693fe598902084de8e1257576ac766f6727863bb4b593",
-  "0003-96-agent-discoveries.cjs": "a9ee1c93b4f63ec4991b7e50f3b79b1256681d8f5c60ac12d85651f1c9819db5"
+  "0003-96-agent-discoveries.cjs": "a3ef6f4fed6d9e7a04081b80e51aaab124c44b58fadcc926586a340744eda5f5"
 };

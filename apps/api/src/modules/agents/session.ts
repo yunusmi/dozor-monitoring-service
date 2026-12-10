@@ -133,6 +133,8 @@ export class AgentSession implements LiveConnection {
   private stored: number | null = null;
   /** The last_seen_at connected() stored for this connection (database clock): the order of its discover.result lists (T-252). */
   private connectedAt: number | null = null;
+  /** A discover.result was taken on this connection: at most one list per connection is written (T-252 review). */
+  private discoveryTaken = false;
   private silence: NodeJS.Timeout | null = null;
   private resync: NodeJS.Timeout | null = null;
   private lastSync: string | null = null;
@@ -442,25 +444,46 @@ export class AgentSession implements LiveConnection {
         // Stored before the pong like a result (T-252): a failed write ends the connection with 1011 and the agent sends it again.
         const droppedItems = decoded.droppedItems;
         this.enqueue(async () => {
-          await this.discovered(message.items, droppedItems);
-          await this.seen(at);
+          await this.discovered(message.items, droppedItems, at);
+          if (!this.closed) await this.seen(at);
         }, size);
         return;
       }
     }
   }
 
-  /** The agent's list of discovered services replaces the stored one (store.writeDiscoveries); counts are logged, never hosts. */
-  private async discovered(items: Parameters<typeof discoveriesOf>[0], droppedByContract: number): Promise<void> {
+  /**
+   * The agent's list of discovered services replaces the stored one (store.writeDiscoveries); counts are logged, never hosts. Bounded
+   * (T-252 review): the first list of a connection only, and only when this process stored none of the agent within
+   * discoveryMinIntervalMs (kept in the registry, so a reconnect does not reset it). Any other list is acknowledged like a stored one,
+   * not written, and counted in the dropped log (`discovery_repeated`, `discovery_throttled`). The real agent sends one list per process
+   * start and again only after a reconnect that lost the acknowledgement, which the interval covers: the list is stored already.
+   * Not covered: an agent restarted within the interval whose new scan ends within it too; its list is acknowledged and not stored,
+   * until its next start.
+   */
+  private async discovered(items: Parameters<typeof discoveriesOf>[0], droppedByContract: number, at: number): Promise<void> {
     // Set by the first work of the queue (start); a connection whose connected() did not store it is closed, and nothing after runs.
     if (this.connectedAt === null) throw new RangeError('discover.result before the connection was stored');
+    if (this.discoveryTaken) {
+      this.noteDropped('discovery_repeated', at);
+      return;
+    }
+    this.discoveryTaken = true;
+    const { registry, params } = this.deps;
+    const interval = params.discoveryMinIntervalMs;
+    if (!registry.discoveryDue(this.agent.agentId, this.deps.now(), interval)) {
+      this.noteDropped('discovery_throttled', at);
+      return;
+    }
     const list = discoveriesOf(items);
     const outcome = await this.deps.store.writeDiscoveries(this.agent, list.items, this.connectedAt);
     if (outcome === 'gone') {
       this.close(AGENT_CLOSE.removed, 'removed');
       return;
     }
-    this.deps.logger.info(outcome === 'written' ? 'agents.discovery_stored' : 'agents.discovery_stale', {
+    if (outcome !== 'stale') registry.noteDiscovery(this.agent.agentId, this.deps.now(), interval);
+    this.deps.logger.info(outcome === 'stale' ? 'agents.discovery_stale' : 'agents.discovery_stored', {
+      outcome,
       agentId: this.agent.agentId,
       items: list.items.length,
       dropped: droppedByContract + list.dropped,

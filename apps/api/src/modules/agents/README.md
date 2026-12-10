@@ -144,8 +144,18 @@ a host that is not an address or a name (`[0-9a-z._:%-]`, 1 to 253, the rule of 
 **Storing** (store.writeDiscoveries, migration 0003-96): like a result, in the order of the connection and before the pong of the next
 ping (a failed write is 1011, the agent sends the list again). One transaction: the agent row locked FOR NO KEY UPDATE, the agent's
 rows in `agent_discoveries` deleted, the new list inserted (jsonb_array_elements, one statement), `agents.discovered_at` set to the
-database clock (also for an empty list: "found nothing" differs from "reported nothing", which is NULL). A trigger of the table refuses
-more than 1000 rows per agent whoever writes them. The log has counts only (`agents.discovery_stored` / `agents.discovery_stale`:
+database clock (also for an empty list: "found nothing" differs from "reported nothing", which is NULL). A list equal to the stored one
+(as a set) is `unchanged`: only `discovered_at` moves, the rows and their `seen_at` stay. A trigger of the table refuses
+more than 1000 rows per agent whoever writes them (counted after the agent row lock, so it relies on READ COMMITTED, the level of every
+scope).
+
+**Bounded writes (T-252 review):** a full replace costs a lock, up to 1000 deletes and 1000 inserts, so the frame budget alone is not
+enough. At most ONE list per connection is written; at most one per agent per `discoveryMinIntervalMs` (params.ts, 60 s) per API
+process, the time kept in the registry like the budget so a reconnect does not reset it (a failed or stale write does not start it).
+Any other list is acknowledged like a stored one, not written, and counted in the once-a-minute `agents.results_dropped` line
+(`discovery_repeated`, `discovery_throttled`). The real agent sends one list per process start (apps/agent agent.ts afterOpen) and
+again only after a reconnect that lost the acknowledgement, which is then stored already. Not covered: an agent restarted within the
+interval whose new scan also ends within it; its list is acknowledged and not stored until its next start. The log has counts only (`agents.discovery_stored` / `agents.discovery_stale`:
 items, dropped), never hosts.
 
 **Order:** discover.result has no time or sequence of its own (the protocol of apps/agent is not changed here). The order of lists is
@@ -159,6 +169,11 @@ it, and a new agent process scans again.
 whole company; a member limited to some environments gets 403 `env_scope_denied`, whichever environments, archived or not; API tokens
 have no access) answers `{agent_id, discovered_at, items[{kind, host, port}]}` from one statement, so the time and the items are of the
 same list; 404 for an agent that is not one of this company. The agent's rows go with it (ON DELETE CASCADE).
+
+**For T-244 and anything that turns a discovered item into a check or a service address:** a discovered host is what an agent (or a
+stolen agent token) said, checked here only for its form. Such code must validate the host itself, like any address a user types (the
+SSRF rule of the backend rules: the resolved address, also after redirects), and never trust it because it came from the company's own
+agent.
 
 ## Removing an agent
 

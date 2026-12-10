@@ -7,7 +7,9 @@
 // protocol has no time or sequence of its own, so a list sent over an OLDER connection (a write still in flight when the agent reconnected)
 // never replaces one of a newer connection. Within one connection the messages are handled in order, the later list wins.
 // The bound is a statement trigger as well, so a writer that forgets it cannot store more: it locks the agents it wrote for (FOR NO KEY
-// UPDATE, the lock of the gateway, so two writers of one agent are counted one after the other) and counts their rows.
+// UPDATE, the lock of the gateway, so two writers of one agent are counted one after the other) and counts their rows. That relies on
+// READ COMMITTED (the level of every scope of @dozor/database): the count after the lock sees what the writer before committed. Under
+// REPEATABLE READ or SERIALIZABLE the count would use the snapshot taken before the lock wait and could let two writers pass 1000.
 const { TIME, migration, rls, tenantPolicy } = require('../config/migration.cjs');
 
 // SERVICE_TYPES of @dozor/database core (contracts ServiceType): the kinds of the protocol's DiscoveredItem.
@@ -41,6 +43,7 @@ module.exports = migration(__filename, {
      END $fn$;
      CREATE TRIGGER agent_discoveries_bound AFTER INSERT ON public.agent_discoveries REFERENCING NEW TABLE AS added
        FOR EACH STATEMENT EXECUTE FUNCTION public.check_agent_discoveries_bound();
+     REVOKE ALL ON FUNCTION public.check_agent_discoveries_bound() FROM PUBLIC;
      ${rls('agent_discoveries')}
      ${tenantPolicy('agent_discoveries')}
      GRANT SELECT, INSERT (org_id, agent_id, kind, host, port, seen_at), DELETE ON public.agent_discoveries TO dozor_app;`,

@@ -174,7 +174,7 @@ describe('X8 error pages', () => {
   });
 
   it('the three pages are reachable by address, with a title, even for a signed-in member', async () => {
-    for (const [p, heading, title] of [['/offline', 'Нет связи', 'Нет связи'], ['/maintenance', 'Плановые работы', 'Плановые работы'], ['/server-error', 'Dozor не отвечает', 'Ошибка сервера']] as const) {
+    for (const [p, heading, title] of [['/offline', 'Нет связи', 'Нет связи'], ['/down-for-maintenance', 'Плановые работы', 'Плановые работы'], ['/server-error', 'Dozor не отвечает', 'Ошибка сервера']] as const) {
       const { unmount } = await renderApp({ path: p, fake: { snapshot: snapshotWithRole('viewer') }, boot: { loaders: probeLoaders } });
       // the page is a lazy chunk loaded on the first visit: on a loaded machine that alone took more than the default 1 s (T-138)
       expect(await screen.findByRole('heading', { level: 2, name: heading })).toBeTruthy();
@@ -208,7 +208,7 @@ describe('X8 banners', () => {
       <>
         <NoticeBanner kind="agent" name="dev-box" minutes={14} checks={6} />
         <NoticeBanner kind="channel" queued={3} minutes={60} />
-        <NoticeBanner kind="secret" name="yc-root-ca" days={20} dependents="postgresql и redis" />
+        <NoticeBanner kind="secret" name="yc-root-ca" days={20} checks={2} />
         <NoticeBanner kind="updated" version="1.3" text="Исправление ретраев webhook и новые проверки Kafka." />
       </>
     );
@@ -217,6 +217,7 @@ describe('X8 banners', () => {
     expect(agent?.className).toContain('dz-banner-problem');
     expect(screen.getByText(/6 проверок за ним помечены «нет данных»/)).toBeTruthy();
     expect(screen.getByText(/3 алерта ждут в очереди/)).toBeTruthy();
+    expect(screen.getByText('От него зависят 2 проверки.')).toBeTruthy();
     const secret = screen.getByText('Секрет yc-root-ca истекает через 20 дней').closest('.dz-banner');
     expect(secret?.className).not.toContain('dz-banner-problem');
     expect(within(screen.getByRole('main')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Инструкция', 'Проверить канал', 'Обновить', 'Что нового']);
@@ -228,6 +229,32 @@ describe('X8 banners', () => {
     await screen.findByText('Агент dev-box не на связи 14 мин');
     expect(within(screen.getByRole('main')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Что нового']);
     expect(within(screen.getByText(/Секрет yc-root-ca/).closest('.dz-banner') as HTMLElement).queryByRole('button')).toBeNull();
+  });
+});
+
+describe('X8 banners: what the signals of the API can say', () => {
+  it('an agent without a count of checks, hours and days of an outage; an expired secret and one no check uses', async () => {
+    await renderProbe(
+      <>
+        <NoticeBanner kind="agent" name="a" minutes={0} checks={null} />
+        <NoticeBanner kind="agent" name="b" minutes={60} checks={1} />
+        <NoticeBanner kind="agent" name="c" minutes={24 * 60} checks={0} />
+        <NoticeBanner kind="agent" name="d" minutes={-5} checks={null} />
+        <NoticeBanner kind="secret" name="old" days={0} checks={0} />
+        <NoticeBanner kind="secret" name="soon" days={1} checks={5} />
+      </>,
+      role('viewer'),
+    );
+    expect(await screen.findByText('Агент a не на связи 0 мин')).toBeTruthy();
+    expect(screen.getAllByText('Проверки за ним помечены «нет данных», алерты по ним не отправляются.')).toHaveLength(2);
+    expect(screen.getByText('Агент b не на связи 1 ч')).toBeTruthy();
+    expect(screen.getByText(/1 проверка за ним помечена/)).toBeTruthy();
+    expect(screen.getByText('Агент c не на связи 1 день')).toBeTruthy();
+    expect(screen.getByText('Агент d не на связи 0 мин')).toBeTruthy();
+    expect(screen.getByText('Секрет old истёк')).toBeTruthy();
+    expect(screen.getByText('Проверки его сейчас не используют.')).toBeTruthy();
+    expect(screen.getByText('Секрет soon истекает через 1 день')).toBeTruthy();
+    expect(screen.getByText('От него зависят 5 проверок.')).toBeTruthy();
   });
 });
 

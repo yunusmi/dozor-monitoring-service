@@ -16,12 +16,15 @@ import { trustOf, upgradeAddress } from '../ws/address.ts';
 import type { AgentParams } from './params.ts';
 import { MAX_AGENT_MESSAGE_BYTES } from './protocol.ts';
 import { AGENT_CLOSE, AGENT_REGISTRY, type AgentRegistry } from './registry.ts';
+import type { AgentResults } from './handoff.ts';
 import { AgentSession, type AgentSocket } from './session.ts';
 import type { AgentPrincipal, AgentStore } from './store.ts';
 
 export const AGENT_STORE = Symbol('dozor.agents.store');
 export const AGENT_PARAMS = Symbol('dozor.agents.params');
 export const AGENT_STATUS = Symbol('dozor.agents.status');
+/** Where results go (handoff.ts AgentResults): the broker for the worker; without a sink the store writes them (no incident engine). */
+export const AGENT_RESULTS = Symbol('dozor.agents.results');
 export const AGENT_PATH = '/agent';
 
 export type StatusListener = (agent: AgentPrincipal, status: 'online' | 'offline', at: number) => void;
@@ -62,6 +65,8 @@ export function defineAgentGateway(): Type<unknown> {
       @Inject(LOGGER) private readonly logger: Logger,
       @Inject(CLOCK) private readonly clock: Clock,
       @Inject(HttpAdapterHost) private readonly adapterHost: HttpAdapterHost,
+      // Last, so that the order of the others stays (a test constructs the gateway by position); optional for the same reason.
+      @Inject(AGENT_RESULTS) private readonly results?: AgentResults,
     ) {
       holder.verify = (request) => this.verify(request);
     }
@@ -104,6 +109,7 @@ export function defineAgentGateway(): Type<unknown> {
         return;
       }
       const address = this.address(request);
+      const results = this.results?.sink ?? null;
       const session = new AgentSession(client, agent, address === undefined ? null : address.replace(/^::ffff:/, ''), {
         store: this.store,
         registry: this.registry,
@@ -111,6 +117,7 @@ export function defineAgentGateway(): Type<unknown> {
         params: this.params,
         now: () => this.clock().getTime(),
         onStatus: this.status,
+        ...(results === null ? {} : { results }),
       });
       session.start();
     }

@@ -6,14 +6,15 @@ import { Controller, Inject } from '@nestjs/common';
 import { secretsCreate, secretsDelete, secretsList, secretsUpdate } from '@dozor/contracts/secrets';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { ApiError, Ctx, FoundationError, KEYRING, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
-import { type EnvScope, mayChangeWhole, mayWriteValues, type Reader, seesSecret, shownValueEnvIds, visibleCheckIds } from './access.ts';
-import { caExpiries, companyEnvIds, countSecrets, loadSecrets, lockCompany, readValues, secretNameTaken, setNotAfter, writeValue } from './store.ts';
+import { type EnvScope, liveScope, mayChangeWhole, mayWriteValues, type Reader, seesSecret, shownSecret, shownValueEnvIds, visibleCheckIds } from './access.ts';
+import { archivedEnvIds, caExpiries, companyEnvIds, countSecrets, loadSecrets, lockCompany, readValues, secretNameTaken, setNotAfter, writeValue } from './store.ts';
 import { checkUses, headerUses, webhookUses } from './usage.ts';
 import { checkValue, type SecretType, type ValueUsage, valueError } from './values.ts';
 import { type StoredSecret, secretAudit, secretView } from './view.ts';
 
 /** The list of the contract holds at most this many secrets, so a company has at most this many. */
 export const MAX_SECRETS = 1000;
+const WEBHOOK_IN_USE = 'webhook channels sign with this secret; change them first';
 
 type Tenant = NonNullable<RequestContext['tenant']>;
 interface ValueWrite {
@@ -26,9 +27,10 @@ function tenantOf(ctx: RequestContext): Tenant {
   return ctx.tenant;
 }
 
-function readerOf(ctx: RequestContext): Reader {
+/** The member as the handlers see it; an archived environment of their scope grants nothing (Q-65). */
+function readerOf(ctx: RequestContext, archived: ReadonlySet<string>): Reader {
   if (ctx.member === null) throw new ApiError('forbidden', 'only a member of the company manages secrets');
-  return { role: ctx.member.role, envScope: ctx.member.envScope === null ? null : ctx.member.envScope.map((id) => id.toLowerCase()) };
+  return { role: ctx.member.role, envScope: liveScope(ctx.member.envScope === null ? null : ctx.member.envScope.map((id) => id.toLowerCase()), archived) };
 }
 
 const envsOf = (secret: StoredSecret): (string | null)[] => secret.values.map((value) => value.envId);
@@ -36,14 +38,17 @@ const normalised = (values: readonly ValueWrite[]): ValueWrite[] => values.map((
 const scopeDenied = (field?: string): ApiError =>
   new ApiError('env_scope_denied', 'not allowed with access limited to some environments', field === undefined ? {} : { field });
 
-/** Each environment at most once, each a (still existing) environment of the company unless the secret already has a value there. */
-function checkPlaces(values: readonly ValueWrite[], companyEnvs: readonly string[], known: readonly (string | null)[]): void {
+/**
+ * Each environment at most once, each a (still existing) environment of the company unless the secret already has a value there; never
+ * an archived one (Q-65: a value kept for a restore is not rotated while archived).
+ */
+function checkPlaces(values: readonly ValueWrite[], companyEnvs: readonly string[], known: readonly (string | null)[], archived: ReadonlySet<string>): void {
   const seen = new Set<string | null>();
   values.forEach((value, index) => {
     const field = `body.values.${String(index)}.env_id`;
     if (seen.has(value.env_id)) throw new ApiError('validation_failed', 'an environment is named twice', { field });
     seen.add(value.env_id);
-    if (value.env_id !== null && !known.includes(value.env_id) && !companyEnvs.includes(value.env_id)) {
+    if (value.env_id !== null && (archived.has(value.env_id) || (!known.includes(value.env_id) && !companyEnvs.includes(value.env_id)))) {
       throw new ApiError('validation_failed', 'not an environment of this company', { field });
     }
   });
@@ -70,7 +75,8 @@ export class SecretsController {
   ) {}
 
   /** The answer for one stored secret, as the reader may see it. */
-  private async view(tenant: Tenant, reader: Reader, secret: StoredSecret): Promise<unknown> {
+  private async view(tenant: Tenant, reader: Reader, stored: StoredSecret, archived: ReadonlySet<string>): Promise<unknown> {
+    const secret = shownSecret(stored, archived);
     const uses = (await checkUses(tenant, secret.name)).get(secret.name) ?? [];
     const envIds = reader.envScope === null ? [] : await companyEnvIds(tenant, false);
     const shown = shownValueEnvIds(reader.envScope, envsOf(secret));
@@ -87,9 +93,13 @@ export class SecretsController {
   @Route(secretsList)
   async list(@Ctx() ctx: RequestContext<typeof secretsList>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const reader = readerOf(ctx);
+    const archived = await archivedEnvIds(tenant);
+    const reader = readerOf(ctx, archived);
     const scope: EnvScope = reader.envScope;
-    const secrets = (await loadSecrets(tenant)).filter((secret) => seesSecret(scope, envsOf(secret))).slice(0, MAX_SECRETS);
+    const secrets = (await loadSecrets(tenant))
+      .map((secret) => shownSecret(secret, archived))
+      .filter((secret) => seesSecret(scope, envsOf(secret)))
+      .slice(0, MAX_SECRETS);
     const uses = await checkUses(tenant);
     const envIds = scope === null ? [] : await companyEnvIds(tenant, false);
     const cas = secrets.filter((secret) => secret.type === 'ca_cert').map((secret) => ({ id: secret.id, envIds: shownValueEnvIds(scope, envsOf(secret)) }));
@@ -100,7 +110,8 @@ export class SecretsController {
   @Route(secretsCreate)
   async create(@Ctx() ctx: RequestContext<typeof secretsCreate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const reader = readerOf(ctx);
+    const archived = await archivedEnvIds(tenant);
+    const reader = readerOf(ctx, archived);
     const { models, transaction, orgId } = tenant;
     const { name, type } = ctx.body;
     const values = normalised(ctx.body.values);
@@ -108,7 +119,7 @@ export class SecretsController {
     // Creations of one company one after the other: the count and the name check below cannot both pass for two requests.
     // The company row first, then its environments (parent before child).
     await lockCompany(tenant);
-    checkPlaces(values, await companyEnvIds(tenant, true), []);
+    checkPlaces(values, await companyEnvIds(tenant, true), [], archived);
     if ((await countSecrets(tenant)) >= MAX_SECRETS) throw new ApiError('limit_reached', `a company has at most ${String(MAX_SECRETS)} secrets`);
     if (await secretNameTaken(tenant, name)) throw new ApiError('conflict', 'a secret with this name exists', { field: 'body.name' });
     // A check may already name the secret (a reference saved before, or a secret deleted and created again).
@@ -118,13 +129,14 @@ export class SecretsController {
     for (const [index, value] of values.entries()) await writeValue(tenant, this.keyring, row.id, value.env_id, value.value, expiries[index] ?? null);
     const created = await this.reload(tenant, row.id);
     await ctx.audit.record({ objectType: 'secret', objectId: created.id, after: secretAudit(created) });
-    return this.view(tenant, reader, created);
+    return this.view(tenant, reader, created, archived);
   }
 
   @Route(secretsUpdate)
   async update(@Ctx() ctx: RequestContext<typeof secretsUpdate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const reader = readerOf(ctx);
+    const archived = await archivedEnvIds(tenant);
+    const reader = readerOf(ctx, archived);
     const { models, transaction } = tenant;
     const [stored] = await loadSecrets(tenant, ctx.params.id, 'change');
     if (stored === undefined || !seesSecret(reader.envScope, envsOf(stored))) throw new ApiError('not_found', 'no such secret');
@@ -137,13 +149,17 @@ export class SecretsController {
 
     if (!mayWriteValues(reader.envScope, writes.map((v) => v.env_id))) throw scopeDenied('body.values');
     if ((renamed || retyped) && !mayChangeWhole(reader.envScope, envsOf(stored))) throw scopeDenied(renamed ? 'body.name' : 'body.type');
-    if (writes.length > 0) checkPlaces(writes, await companyEnvIds(tenant, true), envsOf(stored));
+    if (writes.length > 0) checkPlaces(writes, await companyEnvIds(tenant, true), envsOf(stored), archived);
 
     if (renamed || retyped) {
       // Checks name the secret and expect its type (T-032): a change would break them silently.
       const used = ((await checkUses(tenant, stored.name)).get(stored.name) ?? []).length > 0;
       if (used && renamed) throw new ApiError('conflict', 'checks use this secret by its name; change them first', { field: 'body.name' });
       if (used && retyped) throw new ApiError('conflict', 'checks use this secret with its type; change them first', { field: 'body.type' });
+      // Webhook channels name it too and accept only a password or token secret (alerting channels.ts, T-310).
+      if ((await webhookUses(tenant, stored.name)) > 0) {
+        throw new ApiError('conflict', WEBHOOK_IN_USE, { field: renamed ? 'body.name' : 'body.type' });
+      }
     }
     if (renamed && (await secretNameTaken(tenant, name, stored.id))) throw new ApiError('conflict', 'a secret with this name exists', { field: 'body.name' });
 
@@ -175,18 +191,21 @@ export class SecretsController {
       before: secretAudit(stored),
       after: secretAudit(after, rotated.length > 0 ? rotated : undefined),
     });
-    return this.view(tenant, reader, after);
+    return this.view(tenant, reader, after, archived);
   }
 
   @Route(secretsDelete)
   async remove(@Ctx() ctx: RequestContext<typeof secretsDelete>): Promise<undefined> {
     const tenant = tenantOf(ctx);
-    const reader = readerOf(ctx);
+    const reader = readerOf(ctx, await archivedEnvIds(tenant));
     const { models, transaction } = tenant;
     const [stored] = await loadSecrets(tenant, ctx.params.id, 'delete');
     if (stored === undefined || !seesSecret(reader.envScope, envsOf(stored))) throw new ApiError('not_found', 'no such secret');
     if (!mayChangeWhole(reader.envScope, envsOf(stored))) throw scopeDenied();
-    // Allowed while checks use it (the screen of T-042 warns); those checks then fail with a missing secret.
+    // Allowed while checks use it (the screen of T-042 warns); those checks then fail with a missing secret. Refused while a webhook
+    // channel signs with it: the worker never sends unsigned, so the channel would go silent (T-177, found during T-339). The secret row
+    // is locked above and a channel save locks it FOR SHARE, so a channel saved concurrently is either counted here or finds no secret.
+    if ((await webhookUses(tenant, stored.name)) > 0) throw new ApiError('conflict', WEBHOOK_IN_USE);
     await models.Secret.destroy({ where: { id: stored.id }, transaction });
     await ctx.audit.record({ objectType: 'secret', objectId: stored.id, before: secretAudit(stored) });
     return undefined;

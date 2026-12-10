@@ -2,12 +2,14 @@
 
 | File | What |
 |---|---|
-| `agents.controller.ts` | `GET/POST /api/v1/agents`, `DELETE /api/v1/agents/{id}`: the token `dz_agent_...` is answered once, only its SHA-256 is stored; audited; removing closes the agent's open offline incidents (core) and its live connection after the COMMIT (4401) |
+| `discoveries.ts` | discover.result items as stored (T-252): host in lower case, an item the table refuses left out, repeats merged, ordered, at most 1000 |
+| `agents.controller.ts` | `GET /api/v1/agents/{id}/discoveries` (T-252, viewer, company reach); `GET/POST /api/v1/agents`, `DELETE /api/v1/agents/{id}`: the token `dz_agent_...` is answered once, only its SHA-256 is stored; audited; removing closes the agent's open offline incidents (core) and its live connection after the COMMIT (4401) |
 | `install.ts` | install commands (Docker, Helm, file) after infra/agent/README.md, never with the token; registry and download URL are placeholders until decided (`DOZOR_AGENT_IMAGE`, `DOZOR_AGENT_DOWNLOAD`) |
 | `gateway.ts` | the Nest gateway on the ws adapter: token checked before the upgrade (401), address and caller limits (429), `maxPayload` 512 KiB (1009), no compression, `autoPong: false`; the adapter's JSON.parse of frames is shut off for agent clients |
 | `session.ts` | one connection: messages in order, the pong only after everything before the ping was stored (acknowledgement = storage), 1011 on a failed write (no pong, the agent resends), 1008 on a refused message, paused when its budget is spent, 1013 at the hard caps, silence 60 s drops it, `check.run_now` |
 | `commands.ts` | `AGENT_COMMANDS` (exported): `runNow(orgId, agentId, checkId)` for other modules |
 | `bounded-json.ts`, `protocol.ts` | the only reader of agent frames: bounded parser (no digits-only or long keys as properties, strings < 16,384, nodes/depth/keys/items bounded), then the strict contract `AgentToServer` |
+| `handoff.ts` | results to the worker (T-215): the message, the confirm channel of the process (`ResultHandoff`), the sink of the session |
 | `results.ts` | `payload.outcome` / `payload.judges_target` / `payload.at` -> outcome and time; round = the check's grid point (same grid as the cloud scheduler) |
 | `store.ts` | every statement, in ONE tenant scope per call, always naming the agent: authentication (hash lookup + constant-time compare), config.sync (only this agent's checks and secret names), result writing |
 | `incidents.ts` | "agent unavailable": core `decideAgentOffline` / `decideAgentOnline`, company-row lock for the number, admins' policy copy, outbox `notify`, no_data results |
@@ -16,14 +18,39 @@
 
 ## Results
 
-One transaction per result: assignment checked (the check runs from `agent:<id>`, the environment is the agent's and the check's,
-enabled, not archived), the check's `check_due` row locked (seeded on the scheduler's grid if missing), a duplicate refused on
-(check_id, env_id, location, `at`), the row inserted, then the incident engine. A second run in the same round is stored with
-`round_at` NULL and does not reach the engine. `ok:false` with `judges_target: false` or `outcome: no_data` is `no_data` and never pages.
+**With a broker (T-215, `handoff.ts`; AMQP_URL or `defineAgentsModule({ results: { url } })`):** the session reads a result
+(`results.ts`: outcome, time; a result too old or too far ahead is refused here) and publishes it to the durable quorum queue
+`dozor.agent.results` (default exchange, `persistent`, `mandatory`, publisher confirm, message-id = agent/check/env/at). The pong of a
+ping waits until every result before it is confirmed; not connected, nacked (full queue: reject-publish), returned (no queue),
+channel lost or no confirm within 5 s closes the connection with 1011 and no pong, so the agent sends its window again. Right after
+the API starts (agents reconnect at once while the broker connection is still being made), a result waits for the first broker
+connect within the same 5 s from its publish instead of failing at once; the waiting results are published in order when it is there
+(T-318). After the first connect a lost connection fails at once. Results are
+published without waiting for each confirm (in order, on one channel); at most 500 results / 256 KiB per connection wait for their
+confirm, and their bytes count in the registry like waiting frames and toward the session's fair share (T-318; the bound below grows
+by at most 16 MiB, the handoff's cap, see registry.ts). The message (snake_case, v 1, at most 64 KiB) is the shared contract
+`@dozor/contracts/agents` (`result-queue.ts`: schema, queue names and arguments, bounds), which the worker reads with; it names the
+company and agent of the token; the worker
+(apps/worker/src/jobs/agent-consumer.ts, results/agent-writer.ts) re-checks them against the agent row, stores the result once and
+runs the incident engine in the same transaction. Broker trouble is logged as counts once a minute (`agents.results_not_confirmed`),
+never the content. `handoff.integration.ts` runs the gateway, the broker and the worker's consumer together.
 
-**Design question (open):** the incident engine (`IncidentEngine.afterResult`) lives in `apps/worker/src/incidents`, which the API
-cannot import. `ResultEngine` is the port; the module runs with `engine: null` until the engine moves to a package (or agent results
-are handed to the worker's writer through RabbitMQ). Until then agent results are stored but open no incident.
+While RabbitMQ blocks the connection (a memory or disk alarm), a publish fails at once (`blocked`) without writing; the bytes handed
+to publish and not yet confirmed (also those amqplib still buffers, and those waiting for the first connect) are capped at 16 MiB per
+process (`overloaded`) and count until the broker settles them or the channel closes. Both end the connection with 1011, so the agent keeps its results.
+
+**Deploy order:** the worker declares `dozor.agent.results`, the API only publishes to it. On rollout the worker goes first
+(apps/worker/README.md, "Agent results": rollout, dead-letter replay, failover); an API
+that runs before the queue exists gets every result returned (mandatory publish), so its agents get 1011 and keep their results
+(buffered up to 24 h) until the queue exists. Production refuses to start without AMQP_URL (`handoffSettings`, module.ts).
+
+**Without a broker** (no AMQP_URL outside production; logged at start as `agents.results_engine_off`; with NODE_ENV=production the
+API refuses to start without AMQP_URL, so agent results can never skip the engine there): the store writes the result itself, one
+transaction per result: assignment checked (the check runs from `agent:<id>`, the environment is the agent's and the check's,
+enabled, not archived), the check's `check_due` row locked (seeded on the scheduler's grid if missing), a duplicate refused on
+(check_id, env_id, location, `at`), the row inserted, then the `engine` option (none in production: such results open no incident).
+A second run in the same round is stored with `round_at` NULL and does not reach the engine. `ok:false` with `judges_target: false`
+or `outcome: no_data` is `no_data` and never pages.
 
 ## Offline
 
@@ -52,21 +79,24 @@ store anyway.
 
 **The whole process** (registry.ts, m3, T-218 review 2, T-266): the marks follow the heap limit (v8 heap_size_limit): above 1/8 of it
 (pauseBytes) the process is overloaded, below 1/16 (resumeBytes) it is not; the constructor takes an explicit pair. While overloaded,
-a session stops reading once its own waiting frames reach the fair share, and reads again once its own queue has drained below half of
-it (or the process is below the low mark). The share is FIXED: `share = max(64 KiB, resumeBytes / maxConnections)`. (A share that
+a session stops reading once its own waiting frames and its results waiting for their confirm reach the fair share, and reads again
+once they have drained below half of it (or the process is below the low mark). The share is FIXED: `share = max(64 KiB, resumeBytes / maxConnections)`. (A share that
 followed the live count bounded nothing: a pause does not take back what a session holds, so sessions joining one after another each
 filled under the share of their time, resumeBytes x (1 + ln N) in all.) No timer ends a pause, and with at most maxConnections sessions
 the waiting frames of the process stay below, in any order of joins and leaves,
 
     pauseBytes + maxConnections x (share + frame) + frame      (frame: at most 512 KiB)
 
+plus the results waiting for their confirm: per connection 256 KiB and one message of 64 KiB, of the process at most 16 MiB (the
+handoff's cap), so `+ min(16 MiB, maxConnections x 320 KiB)`.
+
 **Connection cap**: `maxConnections` = heap / 8 MiB (second constructor argument of `AgentRegistry` overrides it), so the share is one
 frame (512 KiB) at any heap size and the bound is heap / 8 + heap / 8 + 512 KiB:
 
 | heap | pauseBytes / resumeBytes | maxConnections | share | counted bytes at most |
 |---|---|---|---|---|
-| 2 GiB | 256 / 128 MiB | 256 | 512 KiB | 512 MiB + 512 KiB |
-| 4 GiB | 512 / 256 MiB | 512 | 512 KiB | 1 GiB + 512 KiB |
+| 2 GiB | 256 / 128 MiB | 256 | 512 KiB | 512 MiB + 512 KiB (+ 16 MiB unconfirmed) |
+| 4 GiB | 512 / 256 MiB | 512 | 512 KiB | 1 GiB + 512 KiB (+ 16 MiB unconfirmed) |
 
 A frame costs two to three times its bytes once parsed and lives on the V8 heap while handled, so the agents' frames may hold a
 quarter of the heap, counted. Above the cap the gateway answers the upgrade with 503 (gateway.ts verifyClient, after the token is
@@ -83,7 +113,7 @@ wait is at most `acquireTimeoutMs` (5 s), a new connection `connectTimeoutMs` (5
 `scopeTimeoutMs` (30 s) and the client's `query_timeout` 35 s (apps/api config.ts DATABASE_DEFAULTS), so about 45 s at the very most.
 Reconnect churn that outpaces it is limited by the address and agent limiters of the upgrade. A pause lasts as long as the session's
 own store needs to drain half a share; a quiet agent (of any company) holding less than the share is never paused, and a paused
-session always has queued work, so it drains. A store stalled past the agent's pong timeout ends in a reconnect.
+session always has queued work or results waiting for a confirm (settled within 5 s), so it drains. A store stalled past the agent's pong timeout ends in a reconnect.
 
 **Silence and last_seen_at:** silence (60 s without a frame) is counted also while paused, so a dead agent behind a paused socket is
 dropped and judged offline as usual (every pause but the backlog's is far shorter). last_seen_at is only ever the time of a real frame,
@@ -104,10 +134,46 @@ again. Answers: `sent`, `not_assigned` (also a malformed id), `not_connected` (n
 connection already). A store failure rejects the request and leaves the connection alone.
 Not covered: an endpoint that triggers it (no contract yet) and an agent connected to another API process (needs a fan-out).
 
-## Discovery (discover.result)
+## Discovery (discover.result, T-252)
 
-Accepted (strict contract, at most 1000 items, each frame within the budgets above) and counted in the log, NOT stored: there is no
-table for discovered services yet (packages/database, outside this module). Storing it needs a migration first (T-218 report).
+**Reading** (protocol.ts): the envelope is strict (`type` and `items` only, at most 1000 items; a broken envelope is 1008 like any
+refused message); the items are read one by one with the contract's `DiscoveredItem`, and an item it refuses (a kind a newer agent
+knows, a bad host or port) is left out and counted, never the whole list. `discoveries.ts` then puts the host in lower case, leaves out
+a host that is not an address or a name (`[0-9a-z._:%-]`, 1 to 253, the rule of the table), merges repeats and orders the list.
+
+**Storing** (store.writeDiscoveries, migration 0003-96): like a result, in the order of the connection and before the pong of the next
+ping (a failed write is 1011, the agent sends the list again). One transaction: the agent row locked FOR NO KEY UPDATE, the agent's
+rows in `agent_discoveries` deleted, the new list inserted (jsonb_array_elements, one statement), `agents.discovered_at` set to the
+database clock (also for an empty list: "found nothing" differs from "reported nothing", which is NULL). A list equal to the stored one
+(as a set) is `unchanged`: only `discovered_at` moves, the rows and their `seen_at` stay. A trigger of the table refuses
+more than 1000 rows per agent whoever writes them (counted after the agent row lock, so it relies on READ COMMITTED, the level of every
+scope).
+
+**Bounded writes (T-252 review):** a full replace costs a lock, up to 1000 deletes and 1000 inserts, so the frame budget alone is not
+enough. At most ONE list per connection is written; at most one per agent per `discoveryMinIntervalMs` (params.ts, 60 s) per API
+process, the time kept in the registry like the budget so a reconnect does not reset it (a failed or stale write does not start it).
+Any other list is acknowledged like a stored one, not written, and counted in the once-a-minute `agents.results_dropped` line
+(`discovery_repeated`, `discovery_throttled`). The real agent sends one list per process start (apps/agent agent.ts afterOpen) and
+again only after a reconnect that lost the acknowledgement, which is then stored already. Not covered: an agent restarted within the
+interval whose new scan also ends within it; its list is acknowledged and not stored until its next start. The log has counts only (`agents.discovery_stored` / `agents.discovery_stale`:
+items, dropped), never hosts.
+
+**Order:** discover.result has no time or sequence of its own (the protocol of apps/agent is not changed here). The order of lists is
+the order of connections: `agents.discovery_connected_at` keeps the last_seen_at that connected() stored for the connection the stored
+list came over (database clock, rising under the agent row lock). A list of an older connection (a write still in flight when the
+agent reconnected) is `stale` and changes nothing; a later list of the same connection replaces it. Not covered: two connections in the
+same millisecond, or a database clock that steps back; the agent sends its list again after every reconnect until a pong acknowledges
+it, and a new agent process scans again.
+
+**Reading over REST:** `GET /api/v1/agents/{id}/discoveries` (`agents.discoveries`, action `view` like `agents.list`: a viewer of the
+whole company; a member limited to some environments gets 403 `env_scope_denied`, whichever environments, archived or not; API tokens
+have no access) answers `{agent_id, discovered_at, items[{kind, host, port}]}` from one statement, so the time and the items are of the
+same list; 404 for an agent that is not one of this company. The agent's rows go with it (ON DELETE CASCADE).
+
+**For T-244 and anything that turns a discovered item into a check or a service address:** a discovered host is what an agent (or a
+stolen agent token) said, checked here only for its form. Such code must validate the host itself, like any address a user types (the
+SSRF rule of the backend rules: the resolved address, also after redirects), and never trust it because it came from the company's own
+agent.
 
 ## Removing an agent
 

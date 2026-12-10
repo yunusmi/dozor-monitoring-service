@@ -5,10 +5,28 @@
 //   kind notify, source round_invalid  a round whose input is invalid (engine log incident.round_invalid): pages the company admins
 //   kind notify, source delivery       one email to one address (a child of a fan-out)
 //   kind webhook, source delivery      one webhook request to one channel (a child of a fan-out)
+//   kind notify, source oncall_swap    a notice of an on-call swap to one person (T-260, delivered by T-340: notifier/oncall)
+//   kind notify, source digest | shift_reminder | slo_burn
+//                                      the scheduled sends of T-328 (schemas in ../digest/payload.ts, delivered by T-340: notifier/oncall)
+//   kind notify, source notice         one notice to one address or contact (a child of a swap notice or a scheduled send, T-340)
 //
 // Payloads hold keys; a child of an email channel also holds the address (the channel may change later, the message was meant for the
 // address it had). No payload is ever logged.
 import { z } from 'zod';
+// DECISION_AT_* are defined in ../oncall/instants.ts, which ../digest/payload.ts imports too: that module never imports this one, so
+// there is no import cycle and the schemas below are built from set bindings whichever module is loaded first (payload.cycle.test.ts).
+import { DECISION_AT_MAX, DECISION_AT_MIN } from '../oncall/instants.ts';
+/** T-212: the plausible range of a decision instant (epoch ms), 2020-01-01 .. 2100-01-01; the writer uses the same bound (isDecisionAt). */
+export { DECISION_AT_MAX, DECISION_AT_MIN } from '../oncall/instants.ts';
+import {
+  type DigestNotify,
+  DigestNotifySchema,
+  readScheduledMessage,
+  type ShiftReminder,
+  ShiftReminderSchema,
+  type SloBurn,
+  SloBurnSchema,
+} from '../digest/payload.ts';
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 const epochMs = z.number().int().min(0).max(8.64e15);
@@ -19,9 +37,6 @@ const outboxId = z.string().regex(/^[1-9][0-9]{0,18}$/);
 export const AUDIENCES = ['step0', 'repeat', 'escalation', 'incident', 'recovery', 'admins'] as const;
 export type Audience = (typeof AUDIENCES)[number];
 
-/** T-212: the plausible range of a decision instant (epoch ms), 2020-01-01 .. 2100-01-01; the writer uses the same bound (isDecisionAt). */
-export const DECISION_AT_MIN = Date.UTC(2020, 0, 1);
-export const DECISION_AT_MAX = Date.UTC(2100, 0, 1);
 export const isDecisionAt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= DECISION_AT_MIN && v <= DECISION_AT_MAX;
 export const PLAN_BASE_MAX = 1_000_000;
 export const isPlanBase = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= PLAN_BASE_MAX;
@@ -114,12 +129,96 @@ export const DeliverySchema = z.strictObject({
 });
 export type Delivery = z.infer<typeof DeliverySchema>;
 
+/**
+ * The notices of on-call swaps (core/oncall swap.ts SwapNotification): one row of kind notify per person, written by the API (request,
+ * accept; apps/api/src/modules/oncall/swaps.ts) and by the expiry sweep of the worker (src/oncall). Ids and instants only.
+ * Who is told is core's rule, checked here so a row never addresses somebody outside the swap: requested and cancelled go to the person
+ * asked, declined and expired to the person who asked, accepted to both (one row each).
+ * Delivered by notifier/oncall (T-340): the person's channels by their personal rules, texts from core/render.ts swapNoticeTexts.
+ */
+export const SWAP_EVENTS = ['oncall.swap.requested', 'oncall.swap.accepted', 'oncall.swap.declined', 'oncall.swap.cancelled', 'oncall.swap.expired'] as const;
+export type SwapEvent = (typeof SWAP_EVENTS)[number];
+
+/** The person of the swap a notice of `event` goes to; `accepted` goes to both. */
+const SWAP_ADDRESSEE: Readonly<Record<SwapEvent, 'from' | 'to' | 'both'>> = {
+  'oncall.swap.requested': 'to',
+  'oncall.swap.accepted': 'both',
+  'oncall.swap.declined': 'from',
+  'oncall.swap.cancelled': 'to',
+  'oncall.swap.expired': 'from',
+};
+
+export const OncallSwapSchema = z
+  .strictObject({
+    v: z.literal(1),
+    source: z.literal('oncall_swap'),
+    event: z.enum(SWAP_EVENTS),
+    /** The person told. */
+    userId: uuid,
+    requestId: uuid,
+    scheduleId: uuid,
+    fromUserId: uuid,
+    toUserId: uuid,
+    startsAt: epochMs,
+    endsAt: epochMs,
+  })
+  .refine((p) => p.endsAt > p.startsAt && p.fromUserId !== p.toUserId, { message: 'not a swap' })
+  .refine(
+    (p) => {
+      const to = SWAP_ADDRESSEE[p.event];
+      return (to !== 'to' && p.userId === p.fromUserId) || (to !== 'from' && p.userId === p.toUserId);
+    },
+    { message: 'the notice is not for this person' },
+  );
+export type OncallSwap = z.infer<typeof OncallSwapSchema>;
+
+/** The payload of one swap notice, built through the schema the notifier will read (writer and reader cannot drift apart). */
+export function oncallSwapPayload(input: Omit<OncallSwap, 'v' | 'source'>): OncallSwap {
+  return OncallSwapSchema.parse({ v: 1, source: 'oncall_swap', ...input });
+}
+
+// ---- notices: the children of a swap notice or a scheduled send (T-340) ----
+
+/**
+ * Channels a notice goes through. A webhook (a company channel with a JSON contract of its own) and a push to a company channel take
+ * no notice: the webhook sender knows incident and round bodies only (outside the owns of T-340, reported as
+ * notifier.channel_unsupported.webhook by the planner).
+ */
+export const NOTICE_CHANNELS = ['email', 'push', 'telegram'] as const;
+export type NoticeChannel = (typeof NOTICE_CHANNELS)[number];
+
+/** What a notice is about: the payload of its parent, as the parent was read (ids, codes, numbers and the digest content only). */
+export const NoticeAboutSchema = z.union([OncallSwapSchema, DigestNotifySchema, ShiftReminderSchema, SloBurnSchema]);
+export type NoticeAbout = OncallSwap | DigestNotify | ShiftReminder | SloBurn;
+
+export const NoticeSchema = z.strictObject({
+  v: z.literal(1),
+  source: z.literal('notice'),
+  /** The outbox row of the parent (the swap notice or the scheduled send). */
+  parent: outboxId,
+  /** Unique among the children of one parent (notifier/oncall noticeKey). */
+  key: z.string().min(1).max(1_000),
+  channel: z.enum(NOTICE_CHANNELS),
+  about: NoticeAboutSchema,
+  /** A contact of a person (swap, reminder, a burn alert to the admins) or an address of an email channel (digest, burn alert). */
+  target: TargetSchema,
+});
+export type Notice = z.infer<typeof NoticeSchema>;
+
 export type Message =
   | { readonly kind: 'incident'; readonly payload: IncidentNotify }
   | { readonly kind: 'round_invalid'; readonly payload: RoundInvalid }
-  | { readonly kind: 'delivery'; readonly payload: Delivery };
+  | { readonly kind: 'delivery'; readonly payload: Delivery }
+  | { readonly kind: 'oncall_swap'; readonly payload: OncallSwap }
+  | { readonly kind: 'digest'; readonly payload: DigestNotify }
+  | { readonly kind: 'shift_reminder'; readonly payload: ShiftReminder }
+  | { readonly kind: 'slo_burn'; readonly payload: SloBurn }
+  | { readonly kind: 'notice'; readonly payload: Notice };
 
-/** The message of a row, or null when kind and payload do not fit together. */
+/** The kinds of message a person-addressed planner (notifier/oncall) turns into notices. */
+export type PersonMessage = Extract<Message, { kind: 'oncall_swap' | 'digest' | 'shift_reminder' | 'slo_burn' }>;
+
+/** The message of a row, or null when kind and payload do not fit together (an unknown source too: it fails closed). */
 export function readMessage(kind: string, payload: unknown): Message | null {
   const source: unknown = typeof payload === 'object' && payload !== null ? Reflect.get(payload, 'source') : undefined;
   if (kind === 'notify' && source === 'incident') {
@@ -136,7 +235,16 @@ export function readMessage(kind: string, payload: unknown): Message | null {
     if (!parsed.success || (parsed.data.channel === 'webhook') !== (kind === 'webhook')) return null;
     return { kind: 'delivery', payload: parsed.data };
   }
-  return null;
+  if (kind === 'notify' && source === 'oncall_swap') {
+    const parsed = OncallSwapSchema.safeParse(payload);
+    return parsed.success ? { kind: 'oncall_swap', payload: parsed.data } : null;
+  }
+  if (kind === 'notify' && source === 'notice') {
+    const parsed = NoticeSchema.safeParse(payload);
+    return parsed.success ? { kind: 'notice', payload: parsed.data } : null;
+  }
+  // digest, shift_reminder, slo_burn: the reader of their writer (T-328), null for anything else
+  return readScheduledMessage(kind, payload);
 }
 
 /** The outbox kind of a child. */

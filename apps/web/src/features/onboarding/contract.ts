@@ -38,13 +38,24 @@ export interface CreateCheckBody {
   readonly run_from: readonly ['fra', 'hel'];
 }
 
-/** Body of `POST /checks/test` for a reachability probe of host and port. */
-export interface ProbeBody {
+/** Body of `POST /checks/test` for a reachability probe of host and port: the only probe the API runs before the service exists. */
+export interface TcpProbeBody {
   readonly kind: 'tcp';
   readonly config: { readonly host: string; readonly port: number };
   readonly env_id: string;
   readonly run_from: 'fra';
 }
+
+/** Body of `POST /checks/test` for the http check of a SAVED service: the server joins `path` to the service's address in `env_id`. */
+export interface HttpProbeBody {
+  readonly kind: 'http';
+  readonly config: { readonly method: 'GET'; readonly path: string; readonly expect: { readonly status: '2xx' } };
+  readonly env_id: string;
+  readonly run_from: 'fra';
+  readonly service_id: string;
+}
+
+export type ProbeBody = TcpProbeBody | HttpProbeBody;
 
 export interface CreateAgentBody {
   readonly name: string;
@@ -69,12 +80,28 @@ export const serviceIdOf = (raw: unknown): string | null => {
 
 export interface ProbeAnswer {
   readonly ok: boolean;
+  /** The http status of an http probe; null for a tcp probe or when no answer came (timeout, refused connection). */
+  readonly status: number | null;
   readonly latencyMs: number | null;
 }
 
+// The client schemas keep no bounds (a newer server may widen them), so what the screen prints is checked here: never NaN, a fraction
+// or a negative number shown as a status or a time.
+const isHttpStatus = (v: number | null): boolean => v === null || (Number.isInteger(v) && v >= 100 && v <= 599);
+const isTime = (v: number | null): boolean => v === null || (Number.isFinite(v) && v >= 0);
+
 export function parseProbe(raw: unknown): ProbeAnswer | null {
   const parsed = CLIENT_PROBE.safeParse(raw);
-  return parsed.success ? { ok: parsed.data.ok, latencyMs: parsed.data.latency_ms } : null;
+  if (!parsed.success) return null;
+  const { ok, status, latency_ms: latencyMs } = parsed.data;
+  return isHttpStatus(status) && isTime(latencyMs) ? { ok, status, latencyMs } : null;
+}
+
+/** One host:port the agent found in its network (as the agent protocol's `discover.result` item; the REST shape is T-252's). */
+export interface DiscoveredEntry {
+  readonly kind: string;
+  readonly host: string;
+  readonly port: number;
 }
 
 /** A registered agent as the wizard needs it. The token and the commands are shown once and kept only in the memory of the screen. */

@@ -4,7 +4,15 @@
 // (the outcome of a domain look-up in the short transaction that writes it).
 import { Controller, Inject } from '@nestjs/common';
 import { DbError } from '@dozor/database/client';
-import { statusPagesVerifyDomain } from '@dozor/contracts/status-pages';
+import {
+  StatusPageServerOptions,
+  type StatusPageView,
+  statusPagesCreate,
+  statusPagesList,
+  statusPagesPreview,
+  statusPagesUpdate,
+  statusPagesVerifyDomain,
+} from '@dozor/contracts/status-pages';
 import type { z } from 'zod';
 import {
   ApiError,
@@ -25,17 +33,20 @@ import {
   tokenViewScope,
   viewScope,
 } from '../../app/index.ts';
+import { type Claim, confirmedOf, lockCoveredClaims, releaseClaims, uncoveredClaims } from '../domains/claims.ts';
+import { DOMAIN_RULES, isHostVerified, type VerifiedDomain } from '../domains/name.ts';
 import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from '../domains/policy.ts';
-import { loadDomain, type StoredDomain } from '../domains/store.ts';
+import { loadDomain, lockDomains, type StoredDomain } from '../domains/store.ts';
 import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from '../domains/verifier.ts';
 import { PROBE_GATE, type ProbeGate } from '../domains/gate.ts';
 import { domainAudit } from '../domains/view.ts';
 import { companyEnvIds } from '../services/store.ts';
 import { PUBLIC_FEED, type PublicFeed } from '../public/feed.ts';
+import { evictDomains } from '../public/domains.ts';
 import { evictSnapshots } from '../public/pages.ts';
-import { type StatusPageAnswer, statusPagesCreateAnswer, statusPagesListAnswer, statusPagesPreview, statusPagesUpdateAnswer } from './descriptors.ts';
 import { challengeOf, coveredByConfirmed, domainsByName, ensureDomainRow, readCustomDomain } from './domain.ts';
 import {
+  assertComponentIds,
   assertServicesExist,
   type ComponentWrite,
   insertPage,
@@ -56,7 +67,7 @@ import {
 /** The action of the audit entry of step 3 of a look (step 1 records the endpoint id: the stamp). */
 const OUTCOME_ACTION = 'statusPages.verifyDomain.outcome';
 
-type PageAnswer = z.input<typeof StatusPageAnswer>;
+type PageAnswer = z.input<typeof StatusPageView>;
 
 export function pageView(page: StoredPage, domains: ReadonlyMap<string, StoredDomain>): PageAnswer {
   const row = page.customDomain === null ? undefined : domains.get(page.customDomain);
@@ -97,15 +108,81 @@ async function guarded<T>(tenant: Tenant, write: () => Promise<T>): Promise<T> {
   }
 }
 
-function readOptions(options: unknown): Record<string, unknown> {
+export function readOptions(options: unknown): Record<string, unknown> {
   if (typeof options !== 'object' || options === null || Array.isArray(options)) {
     throw new ApiError('validation_failed', 'options must be an object', { field: 'body.options' });
+  }
+  // The keys the server reads (T-268: the automatic update on a Critical incident) must have their types; every other key is kept.
+  const known = StatusPageServerOptions.safeParse(options);
+  if (!known.success) {
+    const key = known.error.issues[0]?.path[0];
+    throw new ApiError('validation_failed', 'an option has the wrong type or length', { field: typeof key === 'string' ? `body.options.${key}` : 'body.options' });
   }
   return { ...(options as Record<string, unknown>) };
 }
 
-const componentsOf = (input: readonly { name: string; service_ids: readonly string[] }[]): ComponentWrite[] =>
-  input.map((component) => ({ name: component.name, serviceIds: [...new Set(component.service_ids)] }));
+const pageMoved = (): ApiError => new ApiError('conflict', 'the domain of the page changed meanwhile, see the page');
+const domainNotFound = (): ApiError => new ApiError('not_found', 'no such domain');
+
+/** What step 3 of a look holds: the page, its domain row, and for a look that may revoke the covered pages and the other domain rows. */
+interface SettleLocks {
+  readonly page: StoredPage;
+  readonly stored: StoredDomain;
+  readonly claims: readonly Claim[];
+  readonly others: readonly StoredDomain[];
+}
+
+/** Locks of a look that cannot revoke (`verified`, `unreachable`, or `onProofGone: keep`): the page, then its row. */
+async function lockPageAndRow(tenant: Tenant, pageId: string, domain: string, rowId: string): Promise<SettleLocks> {
+  const page = await loadPage(tenant, pageId, 'change');
+  if (page === null) throw pageNotFound();
+  if (page.customDomain !== domain) throw pageMoved();
+  const stored = await loadDomain(tenant, rowId, 'check');
+  if (stored === null || stored.domain !== domain) throw domainNotFound();
+  return { page, stored, claims: [], others: [] };
+}
+
+/**
+ * Locks of a look that may revoke its row (T-357), the order of T-277 and of the domains screen (domains/claims.ts): every page the
+ * row covers, confirmed or not, in id order (the page of the look among them, never locked ahead of the others: a page with a smaller
+ * id taken after it would close a cycle with a revoke or a DELETE of the domains screen, which lock the same pages in id order), then
+ * every domain row of the company in id order. Step 3 runs in a transaction of its own: nothing of step 1 is held here.
+ */
+async function lockForRevoke(tenant: Tenant, pageId: string, domain: string, rowId: string): Promise<SettleLocks> {
+  // The name and the method of a row never change: the pages it covers are known before its lock.
+  const named = await loadDomain(tenant, rowId, 'none');
+  const claims = named === null || named.domain !== domain ? [] : await lockCoveredClaims(tenant, named, DOMAIN_RULES);
+  const own = claims.find((claim) => claim.id === pageId);
+  if (own === undefined || own.customDomain !== domain) {
+    // Not locked as a page under the row: deleted, or its domain changed. A refusal writes nothing, so it needs no lock.
+    const page = await loadPage(tenant, pageId, 'none');
+    if (page === null) throw pageNotFound();
+    if (page.customDomain !== domain) throw pageMoved();
+    if (named === null || named.domain !== domain) throw domainNotFound();
+    // The page took the name back after the covered pages were read: not among the locked ones.
+    throw pageMoved();
+  }
+  // Locked above (NO KEY UPDATE as a page under the row): this read is the latest committed version.
+  const page = await loadPage(tenant, pageId, 'none');
+  if (page === null) throw new FoundationError('a locked status page is missing');
+  const rows = await lockDomains(tenant);
+  const stored = rows.find((row) => row.id === rowId);
+  if (stored === undefined) throw domainNotFound();
+  return { page, stored, claims, others: rows.filter((row) => row.id !== rowId) };
+}
+
+/** The confirmed domains of the company other than the row `rowId`: from the locked `rows` when given, else read now. */
+async function otherConfirmed(tenant: Tenant, rowId: string, rows: readonly StoredDomain[] | null): Promise<VerifiedDomain[]> {
+  const all = rows ?? [...(await domainsByName(tenant)).values()];
+  return confirmedOf(all.filter((row) => row.id !== rowId));
+}
+
+const componentsOf = (input: readonly { id?: string | undefined; name: string; service_ids: readonly string[] }[]): ComponentWrite[] =>
+  input.map((component) => ({
+    ...(component.id === undefined ? {} : { id: component.id.toLowerCase() }),
+    name: component.name,
+    serviceIds: [...new Set(component.service_ids)],
+  }));
 
 @Controller()
 export class StatusPagesController {
@@ -117,8 +194,8 @@ export class StatusPagesController {
     @Inject(VERIFY_CAPS_OF) private readonly caps: ProbeCaps,
   ) {}
 
-  @Route(statusPagesListAnswer)
-  async list(@Ctx() ctx: RequestContext<typeof statusPagesListAnswer>): Promise<unknown> {
+  @Route(statusPagesList)
+  async list(@Ctx() ctx: RequestContext<typeof statusPagesList>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     await askViewScope(ctx, tenant);
     const limit = ctx.query.limit;
@@ -127,12 +204,14 @@ export class StatusPagesController {
     return toPage(rows, limit, (row) => ({ at: row.createdAt, id: row.id }), (row) => pageView(row, domains));
   }
 
-  @Route(statusPagesCreateAnswer)
-  async create(@Ctx() ctx: RequestContext<typeof statusPagesCreateAnswer>): Promise<unknown> {
+  @Route(statusPagesCreate)
+  async create(@Ctx() ctx: RequestContext<typeof statusPagesCreate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const customDomain = readCustomDomain(ctx.body.custom_domain ?? null);
     const options = readOptions(ctx.body.options ?? {});
     const components = componentsOf(ctx.body.components);
+    // A new page has no components: an entry that names an id is refused (400) before anything is written.
+    assertComponentIds([], components);
     await shareCompany(tenant);
     await assertServicesExist(tenant, components);
     const domain = customDomain === null ? null : await this.claimDomain(ctx, tenant, customDomain);
@@ -144,8 +223,8 @@ export class StatusPagesController {
     return pageView(created, await domainsByName(tenant));
   }
 
-  @Route(statusPagesUpdateAnswer)
-  async update(@Ctx() ctx: RequestContext<typeof statusPagesUpdateAnswer>): Promise<unknown> {
+  @Route(statusPagesUpdate)
+  async update(@Ctx() ctx: RequestContext<typeof statusPagesUpdate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const body = ctx.body;
     const customDomain = body.custom_domain === undefined ? undefined : readCustomDomain(body.custom_domain);
@@ -154,7 +233,10 @@ export class StatusPagesController {
     await shareCompany(tenant);
     const before = await loadPage(tenant, ctx.params.id, 'change');
     if (before === null) throw pageNotFound();
-    if (components !== undefined) await assertServicesExist(tenant, components);
+    if (components !== undefined) {
+      assertComponentIds(before.components, components);
+      await assertServicesExist(tenant, components);
+    }
     const patch: { -readonly [K in keyof PageWrite]?: PageWrite[K] } = {};
     if (body.name !== undefined) patch.name = body.name;
     if (body.slug !== undefined) patch.slug = body.slug;
@@ -169,8 +251,12 @@ export class StatusPagesController {
     if (components !== undefined) await writeComponents(tenant, before.id, before.components, components);
     const after = await reloadPage(tenant, before.id);
     await ctx.audit.record({ objectType: 'status_page', objectId: after.id, before: pageAudit(before), after: pageAudit(after) });
-    // The public snapshot of this process shows the change at once (other processes within their 30 s).
-    ctx.afterCommit(() => evictSnapshots([before.slug, after.slug]));
+    // The public snapshot and the domain look-up of this process show the change at once (other processes within their 30 s). Both
+    // names are dropped whenever set, not only when the domain changed: the look-up maps a name to the slug, which may have changed.
+    ctx.afterCommit(() => {
+      evictSnapshots([before.slug, after.slug]);
+      evictDomains([before.customDomain, after.customDomain]);
+    });
     return pageView(after, await domainsByName(tenant));
   }
 
@@ -196,11 +282,12 @@ export class StatusPagesController {
       // A page saved before its domain row existed (or whose row was deleted in the domains screen) gets one now.
       const ensured = await ensureDomainRow(tenant, domain);
       if (ensured.created) await ctx.audit.record({ objectType: 'domain', objectId: ensured.row.id, after: domainAudit(ensured.row) });
-      // Locked (company, page, then the row: the order of step 3), so the cooldown is read after any stamp another request committed.
+      // Locked (company, page, then the row: pages before domain rows, as in step 3), so the cooldown is read after any stamp another
+      // request committed.
       const row = await loadDomain(tenant, ensured.row.id, 'check');
       // The unlocked read of ensureDomainRow can lose to a DELETE of the domains screen committed before the lock is granted.
       if (row === null) throw new ApiError('conflict', 'the domain was removed meanwhile, see the domains screen');
-      if (coveredByConfirmed(await domainsByName(tenant), domain)) return this.#movePage(tenant, ctx.audit, before, row, true, 'covered', ctx.now);
+      if (coveredByConfirmed(await domainsByName(tenant), domain)) return this.#movePage(tenant, ctx, before, row, true, 'covered', ctx.now);
       const wait = cooldownLeft(row, ctx.now, VERIFY_POLICY);
       if (wait > 0) throw new ApiError('rate_limited', `the domain was looked at a moment ago, try again in ${String(wait)} seconds`, { headers: { 'retry-after': String(wait) } });
       // A look the caps would refuse at the end of this step is refused before the cooldown of its name is counted.
@@ -220,16 +307,17 @@ export class StatusPagesController {
     });
   }
 
-  /** Step 3 of a look (see verifyDomain): compare-and-set on the page's domain and the stamp of step 1; a look-up out of time is `unreachable`. */
+  /**
+   * Step 3 of a look (see verifyDomain): compare-and-set on the page's domain and the stamp of step 1; a look-up out of time is
+   * `unreachable`. A look that revokes a confirmed row releases the pages it covered as the domains screen does (T-357, domains/claims.ts).
+   */
   async #settleLook(pageId: string, domain: string, rowId: string, stamp: Date, end: ProbeEnd<VerifyOutcome>, step: SettleStep): Promise<unknown> {
     const look: VerifyOutcome = end.kind === 'done' ? end.value : 'unreachable';
     const { tenant } = step;
     await shareCompany(tenant);
-    const page = await loadPage(tenant, pageId, 'change');
-    if (page === null) throw pageNotFound();
-    if (page.customDomain !== domain) throw new ApiError('conflict', 'the domain of the page changed meanwhile, see the page');
-    const stored = await loadDomain(tenant, rowId, 'check');
-    if (stored === null || stored.domain !== domain) throw new ApiError('not_found', 'no such domain');
+    // An outcome that would end a confirmation takes the lock order of T-277 (lockForRevoke); any other locks the page and its row.
+    const mayRevoke = afterLook({ verifiedAt: stamp }, look, stamp, VERIFY_POLICY).verifiedAt === null;
+    const { page, stored, claims, others } = mayRevoke ? await lockForRevoke(tenant, pageId, domain, rowId) : await lockPageAndRow(tenant, pageId, domain, rowId);
     if (stored.lastCheckedAt === null || stored.lastCheckedAt.getTime() !== stamp.getTime()) {
       throw new ApiError('conflict', 'the domain was looked at again meanwhile, see its latest look');
     }
@@ -240,14 +328,45 @@ export class StatusPagesController {
     const changed = await loadDomain(tenant, rowId, 'none');
     if (changed === null) throw new FoundationError('a domain written in this transaction is missing');
     await step.audit.record({ action: OUTCOME_ACTION, objectType: 'domain', objectId: rowId, before: domainAudit(stored), after: { ...domainAudit(changed), outcome: look } });
-    return this.#movePage(tenant, step.audit, page, changed, changed.verifiedAt !== null, look, stamp);
+    if (stored.verifiedAt !== null && changed.verifiedAt === null) {
+      if (!mayRevoke) throw new FoundationError('a look revoked a domain without the locks of its pages');
+      // The row is revoked (T-357, as the domains screen's settleLook): every page it covered that no other confirmed domain of the
+      // company covers is released, this page too (audited `statusPages.domain.released`); its names leave the look-up after the COMMIT.
+      const released = await releaseClaims(tenant, step.audit, uncoveredClaims(claims, stored, confirmedOf(others), DOMAIN_RULES), { domainId: rowId, reason: 'proof_gone' });
+      if (released.length > 0) step.afterCommit(() => evictDomains(released));
+      // The page keeps what the release left it: a page another confirmed domain covers stays confirmed.
+      const current = await reloadPage(tenant, pageId);
+      return this.#movePage(tenant, step, current, changed, current.domainVerifiedAt !== null, look, stamp);
+    }
+    // A look that leaves its row unconfirmed (it was not confirmed, or `onProofGone: keep`) keeps the page's claim when another
+    // confirmed domain of the company covers its name, as the revoke above does: e.g. a parent confirmed meanwhile, the page confirmed
+    // through it by a second verify-domain (the covered answer of step 1) while this look-up ran. On a look that may revoke every
+    // domain row is locked; otherwise the rows are read unlocked, which is safe under the lock of this page: every change that ends a
+    // confirmation (a revoke or DELETE of the domains screen, this settle, the worker's sweep) locks the pages it covers, this one
+    // among them, before it writes its row, so it either committed before this page was locked or re-reads the page after this COMMIT.
+    const kept = changed.verifiedAt === null && page.domainVerifiedAt !== null && isHostVerified(await otherConfirmed(tenant, rowId, mayRevoke ? others : null), domain, DOMAIN_RULES);
+    return this.#movePage(tenant, step, page, changed, changed.verifiedAt !== null || kept, look, stamp);
   }
 
-  /** `unreachable` keeps what the page had; a proof found or gone moves the page with its domain row. Writes, audits and answers. */
-  async #movePage(tenant: Tenant, audit: AuditRecorder, before: StoredPage, row: StoredDomain, verified: boolean, outcome: string, now: Date): Promise<unknown> {
+  /**
+   * `unreachable` keeps what the page had; a proof found or gone moves the page with its domain row. Writes, audits and answers. A
+   * move drops the name from the domain look-up of this process after the COMMIT of `on` (step 1, or step 3 of a look): a lost proof
+   * is 404 on the next look-up here, not after 30 s (other processes within their 30 s).
+   */
+  async #movePage(
+    tenant: Tenant,
+    on: { readonly audit: AuditRecorder; afterCommit(callback: () => void): void },
+    before: StoredPage,
+    row: StoredDomain,
+    verified: boolean,
+    outcome: string,
+    now: Date,
+  ): Promise<unknown> {
+    const { audit } = on;
     const pageVerifiedAt = outcome === 'unreachable' ? before.domainVerifiedAt : verified ? (before.domainVerifiedAt ?? now) : null;
     if (pageVerifiedAt !== before.domainVerifiedAt) {
       await guarded(tenant, () => updatePage(tenant, before.id, { domainVerifiedAt: pageVerifiedAt }));
+      on.afterCommit(() => evictDomains([before.customDomain]));
     }
     const after = await reloadPage(tenant, before.id);
     await audit.record({ objectType: 'status_page', objectId: after.id, before: pageAudit(before), after: { ...pageAudit(after), outcome } });

@@ -104,6 +104,7 @@ export const en: Record<MessageKey, string> = {
   'subscribe.error.rateLimited': 'Too many attempts. Try again in an hour.',
   'subscribe.error.unavailable': 'Email subscriptions are not available yet.',
   'subscribe.error.unsupported': 'This page does not take subscriptions.',
+  'subscribe.error.full': 'This page has as many subscribers as it can take. New subscriptions are not accepted for now.',
   'subscribe.error.componentsUnavailable': 'The component list is unavailable right now. Try subscribing again in a bit.',
   'subscribe.error.generic': 'Could not subscribe. Try again in a bit.',
 

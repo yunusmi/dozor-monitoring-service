@@ -1,8 +1,9 @@
 // The page of a custom domain (T-294): the Host a browser sends, normalised to the stored name, and the per-process cache.
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../app/index.ts';
-import { DomainAnswer, DomainParams, publicSet } from './descriptors.ts';
-import { DomainCache, type DomainReader, MAX_HOST_INPUT, normaliseHost } from './domains.ts';
+import { DomainAnswer, DomainParams, MAX_HOST_PARAM, publicDomain } from '@dozor/contracts/public';
+import { publicSet } from './descriptors.ts';
+import { DomainCache, type DomainReader, evictDomains, MAX_HOST_INPUT, normaliseHost } from './domains.ts';
 
 const NOW = new Date(Date.UTC(2026, 11, 5, 12, 0, 0));
 
@@ -74,6 +75,12 @@ describe('domain descriptor', () => {
     expect(DomainParams.safeParse({ host: 'a\u0000b.com' }).success).toBe(false);
     expect(DomainAnswer.safeParse({ page: 'acme' }).success).toBe(true);
     expect(DomainAnswer.safeParse({ page: 'Acme Inc' }).success).toBe(false);
+  });
+
+  it('is the contract descriptor (T-295): the local TODO-contract is gone, the bound of {host} is the one the handler reads', () => {
+    expect(publicSet('/public/v1').domain).toBe(publicDomain);
+    expect(publicSet('/api/public/v1').domain).toMatchObject({ params: DomainParams, response: DomainAnswer, auth: publicDomain.auth });
+    expect(MAX_HOST_INPUT).toBe(MAX_HOST_PARAM);
   });
 });
 
@@ -147,5 +154,33 @@ describe('domain cache', () => {
     open();
     expect(await pending).toBe('ddd');
     expect(fresh.size).toBe(0);
+  });
+
+  it('evictDomains (T-309): the named hosts leave every cache of the process, others and null stay as they are', async () => {
+    const r = reader({ 'a.acme.com': 'aaa', 'b.acme.com': 'bbb' });
+    const first = new DomainCache();
+    const second = new DomainCache();
+    for (const cache of [first, second]) for (const host of ['a.acme.com', 'b.acme.com']) await cache.get(r, host, NOW);
+    expect(r.reads).toHaveLength(4);
+    evictDomains(['a.acme.com', null]);
+    expect([first.size, second.size]).toEqual([1, 1]);
+    // b is still a hit in both; a is read again in both.
+    for (const cache of [first, second]) for (const host of ['a.acme.com', 'b.acme.com']) await cache.get(r, host, NOW);
+    expect(r.reads.slice(4)).toEqual(['a.acme.com', 'a.acme.com']);
+    evictDomains([]);
+    expect([first.size, second.size]).toEqual([2, 2]);
+  });
+
+  it('evictDomains during a read: the waiters get the read, the cache does not keep it', async () => {
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const slow = reader({ 'e.acme.com': 'eee' }, gate);
+    const cache = new DomainCache();
+    const pending = cache.get(slow, 'e.acme.com', NOW);
+    evictDomains(['e.acme.com']);
+    expect(cache.reading).toBe(0);
+    open();
+    expect(await pending).toBe('eee');
+    expect(cache.size).toBe(0);
   });
 });

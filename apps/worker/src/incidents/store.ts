@@ -15,10 +15,13 @@ import {
   type Round,
   type RoundVerdict,
 } from '@dozor/core/incidents';
+import { openingRefusal, type PlaceRefusal } from './access.ts';
 import { EngineConflict } from './conflict.ts';
+import type { RoundInvalid } from '../notifier/core/payload.ts';
 import type { NotifyPayload } from './notifications.ts';
 import type { BindingRow, OpeningPolicy, PolicyRows } from './policy.ts';
-import { changeStatement, eventsStatement, INCIDENT_COLUMNS, ms, toIncident, toRound } from './rows.ts';
+import type { KnownStamps, RulesRead, StoredRulesDoc } from './rules-cache.ts';
+import { changeStatement, eventsStatement, INCIDENT_COLUMNS, INCIDENT_NULLS, ms, toIncident, toRound } from './rows.ts';
 
 export type Query = (sql: string, values?: readonly unknown[]) => Promise<Row[]>;
 
@@ -173,6 +176,8 @@ export interface SettleLoad {
   readonly undecided: { at: number; deadlineAt: number }[];
   /** IncidentStore.history up to the first undecided round with the limit asked for; empty when nothing is undecided. */
   readonly history: Round[];
+  /** The alert rules of the company and the environment with their row versions (rules-cache.ts). */
+  readonly rules: RulesRead;
 }
 
 /** What a decided round reads besides its history (IncidentStore.decisionContext). */
@@ -189,12 +194,14 @@ export interface DecisionContext {
   readonly admins: string[];
 }
 
-/** The result of an opening (IncidentStore.openIncident). */
-export interface Opened {
-  readonly number: number;
-  /** IncidentStore.fedBy of the check after the opening, the new incident included. */
-  readonly fed: Incident[];
-}
+/**
+ * The result of an opening (IncidentStore.openIncident). `fed` is IncidentStore.fedBy of the check after the statement, the new incident
+ * included. Not opened: the place of the environment, read again after the company row was granted, refuses it (T-279, `refusal`);
+ * nothing of the incident was written.
+ */
+export type Opened =
+  | { readonly opened: true; readonly number: number; readonly fed: Incident[] }
+  | { readonly opened: false; readonly refusal: PlaceRefusal; readonly fed: Incident[] };
 
 const byId = (a: Incident, b: Incident): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const orNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
@@ -252,14 +259,24 @@ const adminsSql = (env: string): string =>
  * The one INSERT of an incident (IncidentStore.insertIncident, openIncident): $1 the company, then incidentValues from $2. The number is
  * max + 1 of the company; the caller holds the company row FOR NO KEY UPDATE, in an EARLIER statement than this one.
  */
-const INCIDENT_INSERT = `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, agent_id, severity, status,
+const INCIDENT_INTO = `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, agent_id, severity, status,
    title, started_at, acked_at, acked_by, resolved_at, escalated, escalation_level, escalation_plan_base, last_notified_at, last_step_at,
    last_alert_at, policy_id, escalate_at, escalation_waits, maintenance, grouped_into, opened_round_at, closed_round_at,
-   escalation_policy_snapshot)
- VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-   $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28::jsonb)`;
+   escalation_policy_snapshot)`;
+const INCIDENT_ROW = `$1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), $3, $4, $5, $6, $7, $8, $9, $10, $11,
+   $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28::jsonb`;
+/** Whether the environment of incidentValues ($4) is a live (not archived) environment of the company ($1): insertIncident's condition. */
+const LIVE_ENV = 'SELECT 1 FROM environments e WHERE e.org_id = $1 AND e.id = $4 AND e.archived_at IS NULL';
 
-/** The values $1..$28 of INCIDENT_INSERT. */
+/**
+ * The place of the incident of incidentValues ($4 the environment, $6 the root service), as decisionContext reads it, for an opening
+ * (openIncident): read by the statement of the insert, so after the company row was granted (T-279).
+ */
+const OPENING_PLACE = `SELECT e.archived_at IS NOT NULL AS archived,
+         EXISTS (SELECT 1 FROM service_envs se WHERE se.org_id = e.org_id AND se.service_id = $6 AND se.env_id = e.id) AS in_service
+    FROM environments e WHERE e.org_id = $1 AND e.id = $4`;
+
+/** The values $1..$28 of an incident insert (INCIDENT_INTO ... INCIDENT_ROW). */
 function incidentValues(orgId: string, n: NewIncident): unknown[] {
   const i = n.incident;
   const t = (v: number | null): Date | null => (v === null ? null : date(v));
@@ -306,6 +323,16 @@ function graceOf(kind: unknown, config: unknown): number | null {
   const parsed = HeartbeatConfig('req').safeParse(config);
   return parsed.success ? parsed.data.grace_min : null;
 }
+
+/**
+ * The place of an environment as decisionContext and openIncident read it: {archived, in_service}, or null when it is not there. Anything
+ * but the booleans that allow an opening refuses it.
+ */
+function placeOf(value: unknown): EnvPlace {
+  return typeof value === 'object' && value !== null
+    ? { exists: true, archived: Reflect.get(value, 'archived') !== false, inService: Reflect.get(value, 'in_service') === true }
+    : { exists: false, archived: false, inService: false };
+}
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : []);
 
 export class IncidentStore {
@@ -340,8 +367,11 @@ export class IncidentStore {
   /**
    * undecided(limit) and history(first undecided, historyLimit) in one round trip (T-222). The results of the rounds that are not
    * decided are bounded like history() bounds them: from the oldest open round minus the lookback to the newest plus its span.
+   * The same statement reads the alert rules (T-339, part 'r'): the company defaults and the override of the environment (T-310 tables,
+   * SELECT of dozor_app) with their row versions (`xmin`, a new one for every committed INSERT or UPDATE, so for every change of the
+   * rules); a document is sent only when its version is not the `known` one (rules-cache.ts). No round trip of its own.
    */
-  async settleLoad(checkId: string, envId: string, limit: number, historyLimit: number): Promise<SettleLoad> {
+  async settleLoad(checkId: string, envId: string, limit: number, historyLimit: number, known: KnownStamps | null): Promise<SettleLoad> {
     const rows = await this.#query(
       `WITH u AS (SELECT at, deadline_at FROM check_rounds
                    WHERE org_id = $1 AND check_id = $2 AND env_id = $3 AND verdict IS NULL ORDER BY at LIMIT $4),
@@ -353,17 +383,38 @@ export class IncidentStore {
               CASE WHEN h.verdict IS NULL THEN
                 (SELECT json_agg(json_build_object('location', r.location, 'outcome', r.outcome))
                    FROM check_results_of_org r, b
-                  WHERE r.check_id = $2 AND r.env_id = $3 AND r.round_at = h.at AND r.time >= b.lo AND r.time <= b.hi) END AS results
+                  WHERE r.check_id = $2 AND r.env_id = $3 AND r.round_at = h.at AND r.time >= b.lo AND r.time <= b.hi) END AS results,
+              NULL::text AS d_stamp, NULL::jsonb AS d_doc, NULL::text AS o_stamp, NULL::jsonb AS o_doc
          FROM h
        UNION ALL
-       SELECT 'u', u.at, u.deadline_at, NULL, NULL, NULL FROM u
+       SELECT 'r', NULL, NULL, NULL, NULL, NULL,
+              d.xmin::text, CASE WHEN d.xmin::text IS DISTINCT FROM $8::text THEN d.defaults END,
+              o.xmin::text, CASE WHEN o.xmin::text IS DISTINCT FROM $9::text THEN o.rules END
+         FROM (SELECT 1 AS one) AS one
+         LEFT JOIN alert_rules d ON d.org_id = $1
+         LEFT JOIN alert_rule_overrides o ON o.org_id = $1 AND o.env_id = $3
+       UNION ALL
+       SELECT 'u', u.at, u.deadline_at, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM u
        ORDER BY 1, 2`,
-      [this.#orgId, checkId, envId, limit, historyLimit, RESULT_LOOKBACK_MS, MAX_ROUND_SPAN_MS + RESULT_LOOKBACK_MS],
+      [
+        this.#orgId,
+        checkId,
+        envId,
+        limit,
+        historyLimit,
+        RESULT_LOOKBACK_MS,
+        MAX_ROUND_SPAN_MS + RESULT_LOOKBACK_MS,
+        known?.defaults ?? null,
+        known?.override ?? null,
+      ],
     );
     const undecided: SettleLoad['undecided'] = [];
     const history: Round[] = [];
+    const doc = (stamp: unknown, value: unknown): StoredRulesDoc => ({ stamp: typeof stamp === 'string' ? stamp : null, doc: value ?? undefined });
+    let rules: RulesRead = { defaults: { stamp: null, doc: undefined }, override: { stamp: null, doc: undefined } };
     for (const row of rows) {
       if (row['part'] === 'u') undecided.push({ at: ms(row['at']) ?? Number.NaN, deadlineAt: ms(row['deadline_at']) ?? Number.NaN });
+      else if (row['part'] === 'r') rules = { defaults: doc(row['d_stamp'], row['d_doc']), override: doc(row['o_stamp'], row['o_doc']) };
       else {
         const found: unknown = row['results'];
         const results: LocationResult[] = Array.isArray(found)
@@ -372,7 +423,7 @@ export class IncidentStore {
         history.push(toRound(row, results));
       }
     }
-    return { undecided, history };
+    return { undecided, history, rules };
   }
 
   /**
@@ -382,14 +433,13 @@ export class IncidentStore {
    * The context is not repeated on the incident rows: the result has exactly one row more than there are open incidents.
    */
   async decisionContext(checkId: string, envId: string, serviceId: string, at: number): Promise<DecisionContext> {
-    const none = INCIDENT_COLUMNS.split(',').map(() => 'NULL').join(', ');
     const rows = await this.#query(
       `WITH open AS (SELECT ${INCIDENT_COLUMNS} FROM incidents WHERE org_id = $1 AND env_id = $2 AND status <> 'resolved')
        SELECT 'o' AS ctx_part, o.*, a.incident_id AS alert_incident_id, a.wake AS alert_wake, NULL::json AS ctx_windows,
               NULL::json AS ctx_deps, NULL::json AS ctx_place, NULL::json AS ctx_bindings, NULL::json AS ctx_admins
          FROM open o LEFT JOIN incident_alerts a ON a.org_id = $1 AND a.incident_id = o.id AND a.check_id = $3
        UNION ALL
-       SELECT 'c', ${none}, NULL, NULL,
+       SELECT 'c', ${INCIDENT_NULLS}, NULL, NULL,
          (SELECT json_agg(json_build_array(floor(extract(epoch FROM w.starts_at) * 1000), floor(extract(epoch FROM w.ends_at) * 1000),
                    w.service_ids) ORDER BY w.starts_at)
             FROM (${windowsSql('$4')}) w),
@@ -436,10 +486,7 @@ export class IncidentStore {
         .map((row) => ({ incidentId: String(row['alert_incident_id']), checkId, wake: row['alert_wake'] as ExistingAlert['wake'] })),
       windows,
       dependsOn,
-      place:
-        typeof place === 'object' && place !== null
-          ? { exists: true, archived: Reflect.get(place, 'archived') === true, inService: Reflect.get(place, 'in_service') === true }
-          : { exists: false, archived: false, inService: false },
+      place: placeOf(place),
       bindings: bindings.map((b) => ({
         policyId: String(b['policy_id']),
         serviceId: orNull(b['service_id']),
@@ -614,6 +661,24 @@ export class IncidentStore {
   }
 
   /**
+   * storeVerdict for a round core could not judge (T-220): the verdict and the mark `invalid` in one statement, which also reads the mark
+   * of the newest decided round before it (the primary key). True: the check was valid before (or is new), so the admins are paged now;
+   * false: it was invalid already, the page of the run was sent. `mark` false (no page can go, nobody can act in the place) leaves the check armed. A valid round keeps the default mark and re-arms the page.
+   */
+  async storeInvalidVerdict(checkId: string, envId: string, at: number, verdict: RoundVerdict, mark = true): Promise<boolean> {
+    const rows = await this.#query(
+      `WITH prev AS (SELECT invalid FROM check_rounds WHERE org_id = $1 AND check_id = $2 AND env_id = $3 AND at < $4 AND verdict IS NOT NULL
+                      ORDER BY at DESC LIMIT 1),
+            stored AS (UPDATE check_rounds SET verdict = $5, invalid = $6
+                        WHERE org_id = $1 AND check_id = $2 AND env_id = $3 AND at = $4 AND verdict IS NULL RETURNING 1 AS stored)
+       SELECT EXISTS (SELECT 1 FROM stored) AS stored, coalesce((SELECT invalid FROM prev), false) AS was_invalid`,
+      [this.#orgId, checkId, envId, date(at), verdict, mark],
+    );
+    if (rows[0]?.['stored'] !== true) throw new EngineConflict('verdict');
+    return rows[0]['was_invalid'] !== true;
+  }
+
+  /**
    * moveCursor, then storeVerdict, in one round trip (T-222); the same conflicts, the cursor's first. `lockCompany`: the company row is
    * also locked FOR NO KEY UPDATE for the opening that follows (openIncident with `locked`), after the due row and the KEY SHARE as
    * always. The two updates touch only rows of the check, which the due row lock already serialises, so waiting for the company row
@@ -651,6 +716,10 @@ export class IncidentStore {
    * older than the lock and miss the number of the opening it waited for. fedBy is read after the lock as before; the new incident comes
    * from RETURNING, the others from the snapshot of this statement (they do not see the rows this statement inserts, which belong only
    * to the new incident).
+   * T-279: the place the engine judged (decisionContext) was read BEFORE the company row was granted; an archive (or a change of the
+   * services of the environment) takes that row before it writes, so the same statement reads the place again after the lock (OPENING_PLACE)
+   * and inserts the incident only where openingRefusal would open it. The events, the alert row and the outbox rows are inserted only with
+   * the incident (they select from `inc`): a refused opening writes nothing.
    */
   async openIncident(
     n: NewIncident,
@@ -664,22 +733,30 @@ export class IncidentStore {
     if (!alert.isNew) throw new RangeError('openIncident inserts a new alert row only');
     if (!locked) await this.#query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [this.#orgId]);
     const values = incidentValues(this.#orgId, n);
-    const parts = [`inc AS (${INCIDENT_INSERT} RETURNING ${INCIDENT_COLUMNS}, number)`];
+    const parts = [
+      `place AS MATERIALIZED (${OPENING_PLACE})`,
+      `inc AS (${INCIDENT_INTO} SELECT ${INCIDENT_ROW} WHERE EXISTS (SELECT 1 FROM place WHERE NOT archived AND in_service)
+               RETURNING ${INCIDENT_COLUMNS}, number)`,
+    ];
     if (events.length > 0) {
       const tuples = events.map((event) => {
         const [id, type, actor, data] = params(values, this.#newId(), event.type, event.actorId, JSON.stringify(event.data));
-        return `($1, ${id}, $2, ${type}, ${actor}, ${data}::jsonb)`;
+        return `(${id}::uuid, ${type}::text, ${actor}::uuid, ${data}::jsonb)`;
       });
-      parts.push(`ev AS (INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ${tuples.join(', ')})`);
+      // The columns of a VALUES list keep their default names (column1, ...): the sql guard reads `v (` as a call of a function v.
+      parts.push(
+        `ev AS (INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data)
+                SELECT $1, v.column1, inc.id, v.column2, v.column3, v.column4 FROM inc, (VALUES ${tuples.join(', ')}) AS v)`,
+      );
     }
     const [incidentId, checkId, at, wake] = params(values, alert.incidentId, alert.checkId, date(alert.at), alert.wake);
     parts.push(
       `al AS (INSERT INTO incident_alerts (org_id, incident_id, check_id, first_at, last_at, count, wake)
-              VALUES ($1, ${incidentId}, ${checkId}, ${at}, ${at}, 1, ${wake}))`,
+              SELECT $1, ${incidentId}::uuid, ${checkId}::uuid, ${at}::timestamptz, ${at}::timestamptz, 1, ${wake}::text FROM inc)`,
     );
     if (payloads.length > 0) {
-      const tuples = payloads.map((payload) => `($1, 'notify', ${params(values, JSON.stringify(payload))[0] ?? ''}::jsonb)`);
-      parts.push(`ob AS (INSERT INTO outbox (org_id, kind, payload) VALUES ${tuples.join(', ')})`);
+      const tuples = payloads.map((payload) => `(${params(values, JSON.stringify(payload))[0] ?? ''}::jsonb)`);
+      parts.push(`ob AS (INSERT INTO outbox (org_id, kind, payload) SELECT $1, 'notify', v.column1 FROM inc, (VALUES ${tuples.join(', ')}) AS v)`);
     }
     const [fedCheck, fedEnv] = params(values, fed.checkId, fed.envId);
     parts.push(
@@ -690,31 +767,44 @@ export class IncidentStore {
     );
     const rows = await this.#query(
       `WITH ${parts.join(',\n')}
-       SELECT true AS created, number, ${INCIDENT_COLUMNS} FROM inc
+       SELECT 'i' AS part, number, ${INCIDENT_COLUMNS}, NULL::json AS place FROM inc
        UNION ALL
-       SELECT false, NULL, ${INCIDENT_COLUMNS} FROM fed`,
+       SELECT 'f', NULL, ${INCIDENT_COLUMNS}, NULL FROM fed
+       UNION ALL
+       SELECT 'p', NULL, ${INCIDENT_NULLS}, (SELECT json_build_object('archived', archived, 'in_service', in_service) FROM place)`,
       values,
     );
-    const created = rows.find((row) => row['created'] === true);
+    const created = rows.find((row) => row['part'] === 'i');
     // The new incident as fedBy would read it after the insert: open, in the environment, the check's own or holding its alert row.
     const feeds = (row: Row): boolean =>
       String(row['env_id']).toLowerCase() === fed.envId.toLowerCase() &&
       row['status'] !== 'resolved' &&
       ((row['kind'] === 'check' && row['root_check_id'] === fed.checkId) || (alert.checkId === fed.checkId && alert.incidentId === row['id']));
-    const found = rows.filter((row) => row['created'] !== true || feeds(row));
-    return { number: Number(created?.['number']), fed: found.map(toIncident).sort(byId) };
+    const found = rows
+      .filter((row) => row['part'] === 'f' || (row === created && feeds(row)))
+      .map(toIncident)
+      .sort(byId);
+    const refusal = openingRefusal(placeOf(rows.find((row) => row['part'] === 'p')?.['place']));
+    if (created !== undefined) return { opened: true, number: Number(created['number']), fed: found };
+    // The insert is guarded by the same place: a place that allows it with nothing inserted is a defect, never a silent non-opening.
+    if (refusal === null) throw new Error('an opening its place allows inserted no incident');
+    return { opened: false, refusal, fed: found };
   }
 
   /**
-   * Inserts a new incident (INCIDENT_INSERT) after locking the company row FOR NO KEY UPDATE in its own statement, so the next number
+   * Inserts a new incident (INCIDENT_INTO, INCIDENT_ROW) after locking the company row FOR NO KEY UPDATE in its own statement, so the next number
    * cannot be taken twice; the lock does not conflict with the KEY SHARE of foreign-key inserts. The unique index one_open_per_check
    * is the precondition of a check opening (a violation is a conflict). Used by agents/sweep.ts (T-216, agent offline incidents); the
    * engine opens with openIncident. Do not remove while sweep.ts calls it.
+   * T-238 (the race of T-279 for the sweep): the insert reads its environment again in its own statement, after the company row was
+   * granted (an archive takes that row first), and inserts nothing in an environment that is archived or gone: null, the caller writes
+   * no events and no page for it.
    */
-  async insertIncident(n: NewIncident): Promise<number> {
+  async insertIncident(n: NewIncident): Promise<number | null> {
     await this.#query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [this.#orgId]);
-    const rows = await this.#query(`${INCIDENT_INSERT} RETURNING number`, incidentValues(this.#orgId, n));
-    return Number(rows[0]?.['number']);
+    const rows = await this.#query(`${INCIDENT_INTO} SELECT ${INCIDENT_ROW} WHERE EXISTS (${LIVE_ENV}) RETURNING number`, incidentValues(this.#orgId, n));
+    const row = rows[0];
+    return row === undefined ? null : Number(row['number']);
   }
 
   /** The conditional UPDATE of one change and its events. */
@@ -754,5 +844,9 @@ export class IncidentStore {
       ]);
     }
   }
-}
 
+  /** The page of the company admins about a round with invalid input (notifier source round_invalid); one row per call. */
+  async notifyRoundInvalid(payload: RoundInvalid): Promise<void> {
+    await this.#query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", [this.#orgId, JSON.stringify(payload)]);
+  }
+}

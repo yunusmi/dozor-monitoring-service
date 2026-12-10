@@ -1,5 +1,6 @@
-// Counters of guesses that must outlive the request that makes them: a password, a second factor, an email code, and a reused refresh
-// token. An error answer rolls its own scope back (pipeline), so these writes run in transactions of their own, committed at once.
+// Counters of guesses that must outlive the request that makes them: a password, a second factor, an email code. An error answer rolls
+// its own scope back (pipeline), so these writes run in transactions of their own, committed at once. (A reused refresh token ends its
+// session in the one transaction of the refresh itself, SessionService.refresh: T-282.)
 //
 // An attempt is RESERVED before it is checked (T-030 security review): one atomic UPDATE counts it and refuses it while the account is
 // locked, so 20 parallel guesses get at most 5 evaluated, never 20 checks that all passed a "not locked yet" read. The fifth reserved
@@ -114,14 +115,6 @@ export class AttemptStore {
       const row = await models.EmailCode.findOne({ where: { id: codeId, userId }, attributes: ['attempts', 'consumedAt'], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
       if (row === null || row.consumedAt !== null || row.attempts < AUTH_LIMITS.emailCodeTries) return;
       await models.EmailCode.update({ consumedAt: now }, { where: { id: codeId, userId, consumedAt: null }, transaction });
-    });
-  }
-
-  /** A refresh token used a second time (stolen and raced): the whole session and all of its refresh tokens end. */
-  endSession(userId: string, sessionId: string, now: Date): Promise<void> {
-    return this.database.user(userId, async ({ models, transaction }) => {
-      await models.Session.update({ revokedAt: now }, { where: { id: sessionId, userId, revokedAt: null }, transaction });
-      await models.RefreshToken.update({ revokedAt: now }, { where: { sessionId, userId, revokedAt: null }, transaction });
     });
   }
 }

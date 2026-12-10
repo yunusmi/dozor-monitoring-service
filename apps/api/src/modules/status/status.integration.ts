@@ -16,10 +16,13 @@ import { createLogger } from '../../app/logger.ts';
 import { uuidv7 } from '@dozor/database/client';
 import { VERIFY_CAPS } from '../domains/policy.ts';
 import type { DomainVerifier, VerifyOutcome, VerifyRequest } from '../domains/verifier.ts';
-import type { SubscriptionMail, SubscriptionMailer } from '../public/mail.ts';
+import type { AnySubscriptionMail, ManageSubscriptionMail, SubscriptionMail, SubscriptionMailer } from '../public/mail.ts';
+import { readLink } from '../public/links.ts';
 import { publicModule } from '../public/module.ts';
-import { StatusPageAnswer } from './descriptors.ts';
+import { PreviewFeed, StatusPageView } from '@dozor/contracts/status-pages';
 import { statusModule } from './module.ts';
+import { publishStatusUpdate, statusUpdatePayload } from './updates.ts';
+import { readStatusMessage } from '../../../../worker/src/notifier/status/payload.ts';
 
 const USER_HEADER = 'x-test-user';
 
@@ -50,8 +53,10 @@ class StandInVerifier implements DomainVerifier {
 
 class Recorder implements SubscriptionMailer {
   readonly sent: SubscriptionMail[] = [];
-  send(mail: SubscriptionMail): void {
-    this.sent.push(mail);
+  readonly manage: ManageSubscriptionMail[] = [];
+  send(mail: AnySubscriptionMail): void {
+    if (mail.kind === 'manage') this.manage.push(mail);
+    else this.sent.push(mail);
   }
 }
 
@@ -82,6 +87,7 @@ let a: Company;
 let b: Company;
 let serviceId: string;
 const slug = `acme-${randomUUID().slice(0, 6)}`;
+const settingsKeys = [randomBytes(32)];
 
 async function call(path: string, options: { method?: string; body?: unknown; user?: Person | null; company?: Company; headers?: Record<string, string> } = {}): Promise<Answer> {
   const method = options.method ?? 'GET';
@@ -113,7 +119,7 @@ beforeAll(async () => {
   await addMember(db, a, engineer, 'engineer');
   await addMember(db, a, viewer, 'viewer');
   serviceId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Service.create({ orgId, name: 'Internal API svc', type: 'http' }, { transaction })).id);
-  const settings = { linkKeys: [randomBytes(32)], publicUrl: 'https://status.example.test', smtp: { host: '127.0.0.1', port: 1025, tlsMode: 'plain-loopback' as const, user: null, password: null, from: 'x@example.test' } };
+  const settings = { linkKeys: settingsKeys, publicUrl: 'https://status.example.test', smtp: { host: '127.0.0.1', port: 1025, tlsMode: 'plain-loopback' as const, user: null, password: null, from: 'x@example.test' } };
   app = await createApi({
     database: db,
     keyring: parseKeyring(KEY),
@@ -144,7 +150,7 @@ describe('status pages (editor)', () => {
     expect((await call('/api/v1/status-pages', { method: 'POST', user: engineer, body: { name: 'X', slug: 'eng-page', custom_domain: 'status.example.org', components: [] } })).body.error?.code).toBe('forbidden');
     const created = await call('/api/v1/status-pages', { method: 'POST', body: { name: 'Acme', slug, options: { subscriptions: true }, components: [{ name: 'API', service_ids: [serviceId] }] } });
     expect(created.status, created.text).toBe(201);
-    expect(StatusPageAnswer.safeParse(created.body).success).toBe(true);
+    expect(StatusPageView.safeParse(created.body).success).toBe(true);
     pageId = String(created.body['id']);
     const components = created.body['components'] as { id: string; name: string }[];
     componentId = components[0]?.id ?? '';
@@ -197,6 +203,37 @@ describe('status pages (editor)', () => {
     const components = preview.body['components'] as Record<string, { state: string; days: string[] }>;
     expect(components[componentId]?.state).toBe('operational');
     expect(components[componentId]?.days).toHaveLength(90);
+    expect(PreviewFeed.safeParse(preview.body).success).toBe(true);
+  });
+
+  it('T-269 ComponentInput.id: a named id is kept through a rename and a reorder; a foreign or repeated id is 400 validation_failed on its entry, nothing written', async () => {
+    const created = await call('/api/v1/status-pages', { method: 'POST', body: { name: 'Ids', slug: `ids-${randomUUID().slice(0, 6)}`, components: [{ name: 'One', service_ids: [] }, { name: 'Two', service_ids: [] }] } });
+    expect(created.status, created.text).toBe(201);
+    const id = String(created.body['id']);
+    const [one, two] = created.body['components'] as { id: string; name: string }[];
+    if (one === undefined || two === undefined) throw new Error('two components were created');
+    const renamed = await call(`/api/v1/status-pages/${id}`, {
+      method: 'PATCH',
+      body: { components: [{ id: two.id.toUpperCase(), name: 'Second', service_ids: [] }, { id: one.id, name: 'First', service_ids: [] }, { name: 'One', service_ids: [] }] },
+    });
+    expect(renamed.status, renamed.text).toBe(200);
+    const after = renamed.body['components'] as { id: string; name: string; position: number }[];
+    expect(after.map((c) => [c.name, c.position])).toEqual([['Second', 0], ['First', 1], ['One', 2]]);
+    expect(after[0]?.id).toBe(two.id);
+    expect(after[1]?.id).toBe(one.id);
+    // a new entry called like the old name of `one` does not take its id
+    expect([one.id, two.id]).not.toContain(after[2]?.id);
+    const foreign = await call(`/api/v1/status-pages/${id}`, { method: 'PATCH', body: { name: 'Changed', components: [{ id: componentId, name: 'Stolen', service_ids: [] }] } });
+    expect(foreign.status, foreign.text).toBe(400);
+    expect(foreign.body.error).toMatchObject({ code: 'validation_failed', field: 'body.components.0.id' });
+    const twice = await call(`/api/v1/status-pages/${id}`, { method: 'PATCH', body: { components: [{ id: one.id, name: 'A', service_ids: [] }, { id: one.id, name: 'B', service_ids: [] }] } });
+    expect(twice.body.error).toMatchObject({ code: 'validation_failed', field: 'body.components.1.id' });
+    const list = await call('/api/v1/status-pages', { user: viewer });
+    const stored = (list.body['items'] as { id: string; name: string; components: { id: string; name: string }[] }[]).find((p) => p.id === id);
+    expect(stored?.name).toBe('Ids');
+    expect(stored?.components.map((c) => c.id)).toEqual(after.map((c) => c.id));
+    const fresh = await call('/api/v1/status-pages', { method: 'POST', body: { name: 'New', slug: `new-${randomUUID().slice(0, 6)}`, components: [{ id: one.id, name: 'One', service_ids: [] }] } });
+    expect(fresh.body.error).toMatchObject({ code: 'validation_failed', field: 'body.components.0.id' });
   });
 });
 
@@ -240,6 +277,13 @@ describe('public status API', () => {
     expect(rss.text).toContain('We are looking into it');
     expect((await call('/public/v1/no-such-page/status', { user: null })).status).toBe(404);
     expect((await call('/public/v1/no-such-page/feed.rss', { user: null })).status).toBe(404);
+    // T-269: the feed is a controller route; HEAD answers the headers without a body, the cache and CORS of the edge stay
+    const head = await fetch(`${base}/public/v1/${slug}/feed.rss`, { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-type')).toBe('application/rss+xml; charset=utf-8');
+    expect(head.headers.get('cache-control')).toBe('public, max-age=30');
+    expect(head.headers.get('access-control-allow-origin')).toBe('*');
+    expect(await head.text()).toBe('');
   });
 
   it('subscribe: double opt-in by mail after the commit; confirm; unsubscribe; an old confirm link cannot subscribe again', async () => {
@@ -258,10 +302,18 @@ describe('public status API', () => {
     const confirmed = await call(`/public/v1/${slug}/subscriptions/confirm`, { method: 'POST', user: null, body: { token: confirmToken } });
     expect(confirmed.body).toEqual({ confirmed: true });
     expect((await row())?.['confirmed_at']).toBeInstanceOf(Date);
-    // already confirmed: the same answer, no mail
+    // already confirmed (T-271): the same answer, no confirmation link, the manage mail with a working unsubscribe link; the choice stays
     const count = mailer.sent.length;
-    expect((await call(`/public/v1/${slug}/subscribe`, { method: 'POST', user: null, body: { type: 'email', value: email, component_ids: [] } })).status).toBe(202);
+    const again = await call(`/public/v1/${slug}/subscribe`, { method: 'POST', user: null, body: { type: 'email', value: email, component_ids: [] } });
+    expect(again.status).toBe(asked.status);
+    expect(again.text).toBe(asked.text);
     expect(mailer.sent.length).toBe(count);
+    const manage = mailer.manage.at(-1);
+    expect(manage?.to).toBe(email.toLowerCase());
+    expect(manage?.pageUrl).toBe(`https://status.example.test/${slug}`);
+    const manageToken = new URL(manage?.unsubscribeUrl ?? 'https://x').searchParams.get('unsubscribe');
+    expect(readLink(settingsKeys, manageToken, 'unsubscribe')).toMatchObject({ pageId: pageId });
+    expect((await row())?.['component_ids']).toEqual([componentId]);
     now = new Date(now.getTime() + 2000);
     expect((await call(`/public/v1/${slug}/subscriptions/unsubscribe`, { method: 'POST', user: null, body: { token: stopToken } })).body).toEqual({ unsubscribed: true });
     expect((await row())?.['unsubscribed_at']).toBeInstanceOf(Date);
@@ -551,5 +603,147 @@ describe('verify-domain outside the transaction (T-291)', () => {
     expect(verifier.seen.length).toBe(seenBefore);
     expect(await actions('status_page', id)).toEqual(['statusPages.create']);
     expect(probes.running(VERIFY_CAPS.name)).toBe(0);
+  });
+});
+
+describe('publishing an update (T-271)', () => {
+  it('the update and its status_email row in one transaction, read by the worker as it is written; a rollback leaves neither', async () => {
+    const published = await db.tenant(a.orgId, (tenant) => publishStatusUpdate(tenant, { pageId, incidentId: null, state: 'monitoring', message: 'Watching' }));
+    const rows = await db.tenant(a.orgId, ({ query, orgId }) => query("SELECT payload FROM outbox WHERE org_id = $1 AND kind = 'status_email' AND payload->>'updateId' = $2", [orgId, published.id]));
+    expect(rows).toHaveLength(1);
+    expect(readStatusMessage(rows[0]?.['payload'])).toEqual({ kind: 'status_update', payload: statusUpdatePayload(pageId, published.id) });
+    const failed = await db
+      .tenant(a.orgId, async (tenant) => {
+        await publishStatusUpdate(tenant, { pageId, incidentId: null, state: 'resolved', message: 'rolled back' });
+        throw new Error('rollback');
+      })
+      .catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(Error);
+    const left = await db.tenant(a.orgId, ({ query, orgId }) => query("SELECT count(*)::int AS n FROM status_updates WHERE org_id = $1 AND message = 'rolled back'", [orgId]));
+    expect(left[0]?.['n']).toBe(0);
+    // another company's page is refused by the foreign key (no row of either kind)
+    await expect(db.tenant(b.orgId, (tenant) => publishStatusUpdate(tenant, { pageId, incidentId: null, state: 'resolved', message: 'x' }))).rejects.toThrow();
+  });
+});
+
+describe('domain look-up of the same process after an edit (T-309)', () => {
+  const lookUp = (host: string): Promise<Answer> => call(`/public/v1/domains/${host}`, { user: null });
+
+  /** A page of company a with `domain` confirmed through verify-domain (a look that finds the proof). */
+  async function verifiedPage(domain: string): Promise<{ id: string; slug: string }> {
+    const pageSlug = `dom-${randomUUID().slice(0, 8)}`;
+    const created = await call('/api/v1/status-pages', { method: 'POST', body: { name: 'Domain cache', slug: pageSlug, custom_domain: domain, components: [] } });
+    expect(created.status, created.text).toBe(201);
+    const id = String(created.body['id']);
+    now = new Date(now.getTime() + 60_000);
+    verifier.next = 'verified';
+    const found = await call(`/api/v1/status-pages/${id}/verify-domain`, { method: 'POST' });
+    expect(found.body, found.text).toMatchObject({ verified: true });
+    return { id, slug: pageSlug };
+  }
+
+  /** Renames the page in the database behind the API's back: a cached look-up still names the old slug, a fresh read the new one. */
+  const renameBehind = (id: string, to: string): Promise<unknown> =>
+    db.tenant(a.orgId, ({ query, orgId }) => query('UPDATE status_pages SET slug = $3 WHERE org_id = $1 AND id = $2', [orgId, id, to]));
+
+  /**
+   * The domain row loses its confirmation while the page keeps it (as a look of the domains screen leaves them): the next
+   * verify-domain of the page is no longer answered at once as covered, its look reaches step 3.
+   */
+  const unconfirmRow = (domain: string): Promise<unknown> =>
+    db.tenant(a.orgId, ({ query, orgId }) => query('UPDATE domain_verifications SET verified_at = NULL WHERE org_id = $1 AND domain = $2', [orgId, domain]));
+
+  it('a slug change, a domain change and a removal are seen on the next look-up; a rolled-back edit drops nothing', async () => {
+    const tag = randomUUID().slice(0, 8);
+    const first = `cache-a-${tag}.acme-test.com`;
+    const second = `cache-b-${tag}.acme-test.com`;
+    const taken = `dom-taken-${tag}`;
+    expect((await call('/api/v1/status-pages', { method: 'POST', body: { name: 'Taken', slug: taken, components: [] } })).status).toBe(201);
+    const page = await verifiedPage(first);
+    expect((await lookUp(first)).body).toEqual({ page: page.slug });
+    // The answer is cached: a change the API did not make is not seen within the 30 s (the clock stands still from here).
+    const behind = `${page.slug}-x`;
+    await renameBehind(page.id, behind);
+    expect((await lookUp(first)).body).toEqual({ page: page.slug });
+
+    // A refused edit rolls back: nothing is dropped, the cached answer stays.
+    const refused = await call(`/api/v1/status-pages/${page.id}`, { method: 'PATCH', body: { slug: taken, name: 'Refused' } });
+    expect(refused.body.error?.code).toBe('slug_taken');
+    expect((await lookUp(first)).body).toEqual({ page: page.slug });
+
+    // An edit of the name alone drops the domain too: the next look-up reads the row as it is now.
+    const renamed = await call(`/api/v1/status-pages/${page.id}`, { method: 'PATCH', body: { name: 'Renamed' } });
+    expect(renamed.status, renamed.text).toBe(200);
+    expect((await lookUp(first)).body).toEqual({ page: behind });
+
+    // A new slug through the API: seen at once.
+    const nextSlug = `${page.slug}-y`;
+    const moved = await call(`/api/v1/status-pages/${page.id}`, { method: 'PATCH', body: { slug: nextSlug } });
+    expect(moved.status, moved.text).toBe(200);
+    expect((await lookUp(first)).body).toEqual({ page: nextSlug });
+
+    // Another domain: the old name is 404 at once, the new one is unproven (404).
+    const changed = await call(`/api/v1/status-pages/${page.id}`, { method: 'PATCH', body: { custom_domain: second } });
+    expect(changed.status, changed.text).toBe(200);
+    expect(changed.body['domain_verified_at']).toBeNull();
+    expect((await lookUp(first)).status).toBe(404);
+    expect((await lookUp(second)).status).toBe(404);
+
+    // The domain removed from a confirmed page: 404 at once.
+    const third = `cache-c-${tag}.acme-test.com`;
+    const other = await verifiedPage(third);
+    expect((await lookUp(third)).body).toEqual({ page: other.slug });
+    const removed = await call(`/api/v1/status-pages/${other.id}`, { method: 'PATCH', body: { custom_domain: null } });
+    expect(removed.status, removed.text).toBe(200);
+    expect((await lookUp(third)).status).toBe(404);
+  });
+
+  it('a look that finds the proof gone (step 3) is 404 on the next look-up; a look that changes nothing keeps the answer cached', async () => {
+    const domain = `cache-gone-${randomUUID().slice(0, 8)}.acme-test.com`;
+    const page = await verifiedPage(domain);
+    await unconfirmRow(domain);
+    now = new Date(now.getTime() + 60_000);
+    expect((await lookUp(domain)).body).toEqual({ page: page.slug });
+    const behind = `${page.slug}-x`;
+    await renameBehind(page.id, behind);
+
+    // Unreachable: the page keeps its proof, nothing is dropped (the cached slug stays).
+    verifier.next = 'unreachable';
+    const unsure = await call(`/api/v1/status-pages/${page.id}/verify-domain`, { method: 'POST' });
+    expect(unsure.body, unsure.text).toMatchObject({ verified: true });
+    expect((await lookUp(domain)).body).toEqual({ page: page.slug });
+
+    // The proof is gone (revoke): 404 at once, not after 30 s. The cooldown of the name needs a later look.
+    now = new Date(now.getTime() + 30_000);
+    expect((await lookUp(domain)).body).toEqual({ page: behind });
+    verifier.next = 'not_found';
+    const gone = await call(`/api/v1/status-pages/${page.id}/verify-domain`, { method: 'POST' });
+    expect(gone.body, gone.text).toMatchObject({ verified: false, domain_verified_at: null });
+    expect((await lookUp(domain)).status).toBe(404);
+  });
+
+  it('a step 3 that is refused (the row was looked at again meanwhile: 409) drops nothing', async () => {
+    const domain = `cache-race-${randomUUID().slice(0, 8)}.acme-test.com`;
+    const page = await verifiedPage(domain);
+    await unconfirmRow(domain);
+    now = new Date(now.getTime() + 60_000);
+    expect((await lookUp(domain)).body).toEqual({ page: page.slug });
+    await renameBehind(page.id, `${page.slug}-x`);
+    verifier.next = 'not_found';
+    let open: () => void = () => undefined;
+    verifier.latches.set(domain, new Promise<void>((resolve) => (open = resolve)));
+    const looks = verifier.seen.length;
+    const look = call(`/api/v1/status-pages/${page.id}/verify-domain`, { method: 'POST' });
+    for (let i = 0; i < 250 && verifier.seen.length === looks; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(verifier.seen.at(-1)?.domain).toBe(domain);
+    // Another stamp on the row while the look-up waits: step 3 finds it and refuses (409), its transaction rolls back.
+    await db.tenant(a.orgId, ({ query, orgId }) =>
+      query('UPDATE domain_verifications SET last_checked_at = $3 WHERE org_id = $1 AND domain = $2', [orgId, domain, new Date(now.getTime() + 1)]),
+    );
+    open();
+    verifier.latches.delete(domain);
+    const answer = await look;
+    expect(answer.status, answer.text).toBe(409);
+    expect((await lookUp(domain)).body).toEqual({ page: page.slug });
   });
 });

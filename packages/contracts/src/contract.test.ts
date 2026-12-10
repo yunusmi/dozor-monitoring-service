@@ -281,6 +281,7 @@ const ONE_TIME: Readonly<Record<string, readonly string[]>> = {
   'orgs.apiTokens.create': ['token'],
   // The ping token of a heartbeat check is part of the URL the owner puts into the job (screen X5); it is present
   // only for roles that may see it.
+  'checks.get': ['token'],
   'checks.list': ['token'],
   'checks.create': ['token'],
   'checks.update': ['token'],

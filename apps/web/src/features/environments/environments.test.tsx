@@ -602,7 +602,7 @@ describe('an unknown outcome is not a refusal', () => {
 
   it('readServerProblem classifies by code and status', () => {
     expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: 'x', field: 'key' }))).toEqual({ kind: 'conflict', field: 'key' });
-    expect(readServerProblem(new ApiError({ code: 'env_scope_denied', status: 403, message: 'x' }))).toEqual({ kind: 'forbidden' });
+    expect(readServerProblem(new ApiError({ code: 'env_scope_denied', status: 403, message: 'x' }))).toEqual({ kind: 'forbidden', scopeDenied: true });
     expect(readServerProblem(new ApiError({ code: 'validation_failed', status: 400, message: 'x' }))).toEqual({ kind: 'other' });
     expect(readServerProblem(new ApiError({ code: 'internal', status: 500, message: 'x' }))).toEqual({ kind: 'unknown' });
     expect(readServerProblem(new ApiError({ code: 'invalid_response', status: 200, message: 'x', mayHaveBeenApplied: true }))).toEqual({ kind: 'unknown' });
@@ -695,6 +695,11 @@ describe('the HTTP source (assumed paths, one place to change)', () => {
   it('parseEnvironmentList: a malformed summary is "no data", not zero; a body that is not a list, or a row off the contract, is an error', () => {
     expect(parseEnvironmentList([{ ...envJson, summary: { services: -1 } }])[0]?.summary).toBeNull();
     expect(parseEnvironmentList([envJson])[0]?.summary).toBeNull();
+    // T-350: the served summary goes through the contract; a fraction, a text or a missing count is "no data" too
+    expect(parseEnvironmentList([{ ...envJson, summary: { services: 1.5, checks: 2, open_incidents: 0 } }])[0]?.summary).toBeNull();
+    expect(parseEnvironmentList([{ ...envJson, summary: { services: '1', checks: 2, open_incidents: 0 } }])[0]?.summary).toBeNull();
+    expect(parseEnvironmentList([{ ...envJson, summary: { services: 1, checks: 2 } }])[0]?.summary).toBeNull();
+    expect(parseEnvironmentList([{ ...envJson, summary: { services: 0, checks: 0, open_incidents: 3, later: true } }])[0]?.summary).toEqual({ services: 0, checks: 0, openIncidents: 3 });
     expect(() => parseEnvironmentList({ items: [] })).toThrow();
     expect(() => parseEnvironmentList([{ name: 'no id' }])).toThrow();
   });
@@ -941,7 +946,7 @@ describe('Q-65: archive, 409 reasons, restore', () => {
     fireEvent.click(button);
     await waitFor(() => { expect(screen.queryByRole('list', { name: 'Архивные окружения' })).toBeNull(); });
     expect(source.calls.restores).toEqual([SAMPLE_ARCHIVED[0]?.id]);
-    expect(screen.queryByText(/Срок восстановления истёк/)).toBeNull();
+    expect(screen.queryByText(/Этого окружения больше нет/)).toBeNull();
     expect(listArchived).toHaveBeenCalledTimes(1);
     release();
   });
@@ -1067,7 +1072,7 @@ describe('Q-65: archive, 409 reasons, restore', () => {
     expect(app.fake.loads).toBeGreaterThan(before);
   });
 
-  it('restore that meets a taken name says so and keeps the row; an expired one says the window is over', async () => {
+  it('restore that meets a taken name says so and keeps the row; a 404 says the environment is gone', async () => {
     const taken = createFakeEnvironmentsSource([...SAMPLE_ENVIRONMENTS, { ...SAMPLE_ENVIRONMENTS[2] as never as typeof DEV, id: '00000000-0000-4000-8000-000000000999', name: 'Sandbox', key: 'sandbox-2' }], {}, SAMPLE_ARCHIVED);
     await openWith(taken);
     fireEvent.click(await screen.findByRole('button', { name: 'Восстановить окружение sandbox' }));
@@ -1078,7 +1083,7 @@ describe('Q-65: archive, 409 reasons, restore', () => {
     const expired = createFakeEnvironmentsSource(SAMPLE_ENVIRONMENTS, { fail: (c) => (c === 'restore' ? new ApiError({ code: 'not_found', status: 404, message: 'x' }) : null) }, SAMPLE_ARCHIVED);
     await openWith(expired);
     fireEvent.click(await screen.findByRole('button', { name: 'Восстановить окружение sandbox' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Срок восстановления истёк');
+    expect((await screen.findByRole('alert')).textContent).toContain('Этого окружения больше нет');
   });
 
   it('the archive is loading, then fails with a retry; those who may not manage never ask for it', async () => {

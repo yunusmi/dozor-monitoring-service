@@ -1,6 +1,6 @@
 // Closed lists of the CHECK constraints of the ops area. An integration test compares them with the catalog, a unit test with @dozor/core
 // and @dozor/contracts.
-import { CHECK_KINDS, SEVERITIES } from '../core/values.ts';
+import { CHECK_KINDS, SERVICE_TYPES, SEVERITIES } from '../core/values.ts';
 
 export const RUN_OUTCOMES = ['ok', 'fail', 'no_data'] as const;
 export const ROUND_VERDICTS = ['fail', 'unconfirmed', 'ok', 'blind'] as const;
@@ -19,11 +19,14 @@ export const NOTIFY_EVENTS = ['warning', 'critical', 'escalation', 'recovery', '
 export const CHANNEL_TYPES = ['telegram', 'email', 'webhook', 'push'] as const;
 export const PERSONAL_CHANNELS = ['push', 'telegram', 'email'] as const;
 export const DEVICE_PLATFORMS = ['ios', 'android', 'web'] as const;
-export const OUTBOX_KINDS = ['notify', 'webhook', 'status_email'] as const;
+/** `realtime` (T-310): an event for open sockets, published by the relay, never delivered to a person. */
+export const OUTBOX_KINDS = ['notify', 'webhook', 'status_email', 'realtime'] as const;
 export const OUTBOX_STATUSES = ['pending', 'sent', 'failed', 'expired'] as const;
 export const STATUS_UPDATE_STATES = ['investigating', 'identified', 'monitoring', 'resolved', 'maintenance'] as const;
 export const SUBSCRIBER_TYPES = ['email', 'telegram', 'webhook', 'rss'] as const;
 export const DEPLOY_SOURCES = ['ci', 'manual'] as const;
+/** Once-only sends across workers (T-310). */
+export const SCHEDULED_SEND_KINDS = ['digest', 'shift_reminder', 'slo_burn'] as const;
 
 /** Which column takes its values from which list: `table.column`. */
 export const COLUMN_VALUES: Readonly<Record<string, readonly string[]>> = {
@@ -55,6 +58,8 @@ export const COLUMN_VALUES: Readonly<Record<string, readonly string[]>> = {
   'status_updates.state': STATUS_UPDATE_STATES,
   'subscribers.type': SUBSCRIBER_TYPES,
   'deploys.source': DEPLOY_SOURCES,
+  'scheduled_sends.kind': SCHEDULED_SEND_KINDS,
+  'agent_discoveries.kind': SERVICE_TYPES,
 };
 
 /** NOT NULL columns the database fills (`now()`): no default in the model. */

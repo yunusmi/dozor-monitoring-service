@@ -1,10 +1,11 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { clockText, hasForbiddenCharacters, secondsUntil, toLf } from './text';
 import { allowedActions, canWriteIncidents } from './rules';
-import { createFakeIncidentsSource, sampleIncidents, uuid, type FakeIncidents, type FakeOptions } from './fake';
+import { createFakeIncidentsSource, MEMBER, UNLISTED, sampleIncidents, uuid, type FakeIncidents, type FakeOptions } from './fake';
 import { IncidentsView } from './IncidentsPage';
 import { createHttpIncidentsSource, type IncidentsSource } from './source';
 import { readSummary } from './present';
@@ -105,6 +106,18 @@ describe('the HTTP source', () => {
     await source.list({ view: 'resolved', envId: null, assignee: null, from: null, cursor: null, signal });
     expect(calls[1]?.query).not.toHaveProperty('assignee');
   });
+  it('A2 context: the graph by environment, the raw results of the check (ended at the resolution), the members of the company', async () => {
+    const { calls, source } = stub([{ nodes: [], edges: [] }, { points: [] }, { points: [] }, []]);
+    await source.graph(ENV_ID, signal);
+    await source.results({ checkId: uuid(801), envId: ENV_ID, from: null, to: null, signal });
+    await source.results({ checkId: uuid(801), envId: ENV_ID, from: '2026-12-02T03:00:00.000Z', to: '2026-12-03T03:00:00.000Z', signal });
+    await source.members('org/1', signal);
+    expect(calls[0]).toEqual({ path: '/services/graph', query: { env: ENV_ID } });
+    expect(calls[1]).toEqual({ path: `/checks/${uuid(801)}/results`, query: { env: ENV_ID, limit: 100 } });
+    expect(calls[2]?.query).toEqual({ env: ENV_ID, limit: 100, from: '2026-12-02T03:00:00.000Z', to: '2026-12-03T03:00:00.000Z' });
+    // an id goes into the path encoded
+    expect(calls[3]).toEqual({ path: '/orgs/org%2F1/members' });
+  });
   it('escalate sends the level the screen saw as expect_level; without one it sends no body', async () => {
     const { calls, source } = stub([row(8), row(8)]);
     await source.escalate(uuid(8), 'k1', 2);
@@ -184,7 +197,7 @@ describe('I1: the list', () => {
     expect((within(first).getByRole('link', { name: 'gateway: /push-api/health отвечает 503' })).getAttribute('href')).toBe(`/incidents/${WAITING}`);
     expect(within(first).getByText('Ждёт подтверждения')).toBeTruthy();
     expect(within(first).getByText('INC-147')).toBeTruthy();
-    expect(within(second).getByText('Участник')).toBeTruthy();
+    expect(await within(second).findByText('Игорь Савин')).toBeTruthy();
   });
   it('switches to resolved and all, filters by severity and by "me"', async () => {
     await openList();
@@ -201,10 +214,172 @@ describe('I1: the list', () => {
     expect(await screen.findByText('Диск / на main: 91%')).toBeTruthy();
     expect(screen.getByLabelText('Период')).toBeTruthy();
   });
+  it('the owner column names people: you, a name, an e-mail; an id outside the list is "a member", never "former"', async () => {
+    const rows = sampleIncidents(T0).map((r, i) => (i === 0 ? { ...r, status: 'acknowledged', acked_by: UNLISTED, acked_at: r.started_at } : i === 1 ? { ...r, acked_by: MEMBER.oleg } : r));
+    const source = fakeOf({}, rows);
+    await openList(source);
+    const table = await screen.findByRole('table', { name: 'Инциденты' });
+    expect(await within(table).findByText('oleg@acme.test')).toBeTruthy();
+    const first = within(table).getAllByRole('row')[1] as HTMLElement;
+    expect(within(first).getByText('Участник')).toBeTruthy();
+    expect(within(table).queryByText(/бывший/i)).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'Решённые' }));
+    // INC-144 was acknowledged by the signed-in member, INC-145 by nobody
+    const own = (await screen.findByText('Диск / на main: 91%')).closest('tr') as HTMLElement;
+    expect(within(own).getByText('Вы')).toBeTruthy();
+    const nobody = screen.getByText('mailer: timeout 5000 ms').closest('tr') as HTMLElement;
+    expect(within(nobody).getByText('не назначен')).toBeTruthy();
+    expect(source.calls.members).toHaveLength(1);
+  });
+  it('the members are kept: the screen opened again does not read them again', async () => {
+    const source = fakeOf();
+    function Again() {
+      const [n, setN] = useState(0);
+      return (
+        <>
+          <button type="button" onClick={() => { setN(n + 1); }}>again</button>
+          <IncidentsView key={n} source={source} />
+        </>
+      );
+    }
+    await mount(<Again />, OWNER, manualClock());
+    const before = await screen.findByText('Игорь Савин');
+    expect(source.calls.members).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'again' }));
+    // a new screen: the old row is gone and the name is shown again, from the kept members
+    await waitFor(() => { expect(before.isConnected).toBe(false); });
+    expect(await screen.findByText('Игорь Савин')).toBeTruthy();
+    expect(source.calls.members).toHaveLength(1);
+  });
+  it('the members failed with a 5xx: owners are "a member", the list still shows', async () => {
+    const rows = sampleIncidents(T0).map((r, i) => (i === 0 ? { ...r, status: 'acknowledged', acked_by: UNLISTED, acked_at: r.started_at } : r));
+    const source = fakeOf({ fail: (call) => (call === 'members' ? new ApiError({ code: 'internal', status: 500, message: 'down' }) : null) }, rows);
+    await openList(source);
+    const table = await screen.findByRole('table', { name: 'Инциденты' });
+    // one more try for a 5xx, then the words stay neutral
+    await waitFor(() => { expect(source.calls.members.length).toBeGreaterThanOrEqual(1); });
+    await waitFor(() => { expect(within(table).getAllByText('Участник')).toHaveLength(2); });
+    expect(within(table).queryByText('Игорь Савин')).toBeNull();
+  });
+  it('a 403 of the members is final: asked once, not again when the screen opens again', async () => {
+    const source = fakeOf({ fail: (call) => (call === 'members' ? new ApiError({ code: 'env_scope_denied', status: 403, message: 'no' }) : null) });
+    function Again() {
+      const [n, setN] = useState(0);
+      return (
+        <>
+          <button type="button" onClick={() => { setN(n + 1); }}>again</button>
+          <IncidentsView key={n} source={source} />
+        </>
+      );
+    }
+    const app = await mount(<Again />, OWNER, manualClock());
+    const table = await screen.findByRole('table', { name: 'Инциденты' });
+    await waitFor(() => { expect(within(table).getAllByText('Участник')).toHaveLength(1); });
+    expect(source.calls.members).toHaveLength(1);
+    // the refusal never goes stale (not only for the 5 minutes of a list): read the staleTime as wired
+    const members = app.app.queryClient.getQueryCache().getAll().find((q) => q.queryKey[3] === 'incident-members' && q.observers.length > 0);
+    const stale = members?.observers[0]?.options.staleTime;
+    expect(typeof stale === 'function' && members !== undefined ? stale(members) : stale).toBe(Number.POSITIVE_INFINITY);
+    fireEvent.click(screen.getByRole('button', { name: 'again' }));
+    await waitFor(() => { expect(table.isConnected).toBe(false); });
+    const again = await screen.findByRole('table', { name: 'Инциденты' });
+    await waitFor(() => { expect(within(again).getAllByText('Участник')).toHaveLength(1); });
+    expect(source.calls.members).toHaveLength(1);
+  });
+  it('a limited member: the company-wide members are not asked, owners are "a member"', async () => {
+    const source = fakeOf();
+    await openList(source, { role: 'engineer', unrestricted: false });
+    const table = await screen.findByRole('table', { name: 'Инциденты' });
+    await waitFor(() => { expect(within(table).getAllByText('Участник')).toHaveLength(1); });
+    expect(source.calls.members).toHaveLength(0);
+  });
+  it('in English an owner outside the list is "A member"', async () => {
+    const rows = sampleIncidents(T0).map((r, i) => (i === 0 ? { ...r, status: 'acknowledged', acked_by: UNLISTED, acked_at: r.started_at } : r));
+    await openList(fakeOf({}, rows), { role: 'owner', locale: 'en' });
+    expect(await screen.findByText('Игорь Савин')).toBeTruthy();
+    expect(screen.getByText('A member')).toBeTruthy();
+  });
   it('an empty list says so and stays quiet', async () => {
     await openList(createFakeIncidentsSource([], { now: () => T0 }));
     expect(await screen.findByRole('heading', { name: 'Открытых инцидентов нет' })).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
+  });
+  describe('X7: nothing open', () => {
+    const DAY = 86_400_000;
+    const MIN = 60_000;
+    /** Only resolved incidents: the newest START is not the latest resolution (the list is sorted by start). */
+    function resolvedOnly(): IncidentDetailRecord[] {
+      const [a, b] = sampleIncidents(T0).filter((r) => r.status === 'resolved');
+      if (a === undefined || b === undefined) throw new Error('fixture');
+      return [
+        { ...a, started_at: new Date(T0 - 3 * DAY).toISOString(), resolved_at: new Date(T0 - 2 * DAY).toISOString() },
+        { ...b, started_at: new Date(T0 - 5 * DAY).toISOString(), resolved_at: new Date(T0 - 5 * DAY + 22 * MIN).toISOString() },
+      ];
+    }
+    const relRu = (days: number) => new Intl.RelativeTimeFormat('ru', { numeric: 'auto' }).format(-days, 'day');
+    const emptyOf = async (name: string) => {
+      const section = (await screen.findByRole('heading', { level: 2, name })).closest('section');
+      if (section === null) throw new Error('no empty state');
+      return section;
+    };
+
+    it('says "all works", when and how fast the last incident was resolved, and its one step opens the history', async () => {
+      const source = fakeOf({}, resolvedOnly());
+      await openList(source, VIEWER);
+      const empty = await emptyOf('Открытых инцидентов нет');
+      expect(empty.textContent).toContain('Всё работает.');
+      await waitFor(() => { expect(empty.textContent).toContain(`Последний инцидент закрыт ${relRu(2)} за 1 д 0 ч.`); });
+      // a resolved-view page was asked only because nothing was open
+      expect(source.calls.lists.some((r) => r.view === 'resolved')).toBe(true);
+      fireEvent.click(within(empty).getByRole('button', { name: 'История инцидентов' }));
+      expect(await screen.findByRole('table', { name: 'Инциденты' })).toBeTruthy();
+      expect(screen.getByRole('radio', { name: 'Решённые' })).toHaveProperty('checked', true);
+    });
+
+    it('the latest RESOLUTION wins over the latest start, and a broken or future time is not a candidate', async () => {
+      const rows = resolvedOnly();
+      const [a, b] = rows;
+      if (a === undefined || b === undefined) throw new Error('fixture');
+      // `a` started later (first in the list) but was resolved 2 days ago; `late` started earlier and was resolved yesterday after 3 days
+      const late = { ...b, started_at: new Date(T0 - 4 * DAY).toISOString(), resolved_at: new Date(T0 - DAY).toISOString() };
+      const broken = { ...a, id: uuid(501), number: 501, resolved_at: 'nonsense' };
+      const future = { ...a, id: uuid(502), number: 502, resolved_at: new Date(T0 + DAY).toISOString() };
+      await openList(fakeOf({}, [a, late, broken, future]));
+      const empty = await emptyOf('Открытых инцидентов нет');
+      await waitFor(() => { expect(empty.textContent).toContain(`Последний инцидент закрыт ${relRu(1)} за 3 д 0 ч.`); });
+    });
+
+    it('nothing resolved in the period: only "all works", no invented line', async () => {
+      const source = fakeOf({}, []);
+      await openList(source);
+      const empty = await emptyOf('Открытых инцидентов нет');
+      await waitFor(() => { expect(source.calls.lists.some((r) => r.view === 'resolved')).toBe(true); });
+      expect(empty.textContent).toContain('Всё работает.');
+      expect(empty.textContent).not.toContain('Последний инцидент');
+    });
+
+    it('a filter that hides everything is not X7 and asks nothing more', async () => {
+      const source = fakeOf({}, resolvedOnly());
+      await openList(source);
+      await emptyOf('Открытых инцидентов нет');
+      fireEvent.change(screen.getByRole('combobox', { name: 'Ведёт' }), { target: { value: 'me' } });
+      const before = source.calls.lists.filter((r) => r.view === 'resolved').length;
+      expect(await screen.findByText('Измените фильтры или период.')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'История инцидентов' })).toBeNull();
+      expect(source.calls.lists.filter((r) => r.view === 'resolved').length).toBe(before);
+    });
+
+    it('in English', async () => {
+      await openList(fakeOf({}, resolvedOnly()), { role: 'owner', locale: 'en' });
+      const empty = await emptyOf('No open incidents');
+      await waitFor(() => { expect(empty.textContent).toContain('The last incident was resolved 2 days ago in 1 d 0 h.'); });
+      expect(within(empty).getByRole('button', { name: 'Incident history' })).toBeTruthy();
+    });
+
+    it('the list links to the analytics (I2 is in this section of the mockups, not in the menu)', async () => {
+      await openList();
+      expect((await screen.findByRole('link', { name: 'Аналитика' })).getAttribute('href')).toBe('/analytics');
+    });
   });
   it('403 is the forbidden screen and is not retried; a refusal offers a manual retry', async () => {
     const forbidden = fakeOf({ fail: () => new ApiError({ code: 'forbidden', status: 403, message: 'no' }) });

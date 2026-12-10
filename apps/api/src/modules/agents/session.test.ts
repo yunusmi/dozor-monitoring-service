@@ -18,7 +18,10 @@ import {
   type AgentSocket,
   type SessionStore,
 } from './session.ts';
-import type { BuiltSync, WriteOutcome } from './store.ts';
+import type { BuiltSync, DiscoveryOutcome, WriteOutcome } from './store.ts';
+import type { Discovery } from './discoveries.ts';
+import { ResultsUnavailableError, type ResultSink, type Submitted } from './handoff.ts';
+import { MAX_UNCONFIRMED, MAX_UNCONFIRMED_BYTES } from './session.ts';
 
 const AGENT = { agentId: '0190a5b0-0000-7000-8000-0000000000a1', orgId: '0190a5b0-0000-7000-8000-0000000000b1' };
 const CHECK = '0190a5b0-0000-7000-8000-000000000001';
@@ -77,7 +80,12 @@ function fakeStore(log: string[], overrides: Partial<SessionStore> = {}): Sessio
       log.push(`stored ${typeof n === 'number' ? n : ''}`);
       return 'written';
     },
-    markOffline: () => Promise.resolve({ opened: 1, noData: 2, skipped: false, lastSeenAt: 0, retryInMs: null }),
+    markOffline: () => Promise.resolve({ opened: 1, noData: 2, skipped: false, lastSeenAt: 0, retryInMs: null, judgedAt: 7_000 }),
+    writeDiscoveries: async (_agent, items, connectedAt): Promise<DiscoveryOutcome> => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      log.push(`discovered ${items.length} @${connectedAt}`);
+      return 'written';
+    },
     ...overrides,
   };
 }
@@ -88,16 +96,20 @@ const resultFrame = (n: number): Buffer =>
 function start(store: SessionStore, now: () => number = Date.now, registry = new AgentRegistry(), log: string[] = [], logged: string[] = [], agent = AGENT) {
   const socket = new FakeSocket(log);
   const statuses: string[] = [];
+  const times: [string, number][] = [];
   const session = new AgentSession(socket, agent, '10.0.0.1', {
     store,
     registry,
     logger: createLogger((_level, line) => logged.push(line)),
     params: INTERIM_AGENT_PARAMS,
     now,
-    onStatus: (_agent, status) => statuses.push(status),
+    onStatus: (_agent, status, at) => {
+      statuses.push(status);
+      times.push([status, at]);
+    },
   });
   session.start();
-  return { socket, session, statuses, registry };
+  return { socket, session, statuses, times, registry };
 }
 
 afterEach(() => {
@@ -158,7 +170,7 @@ describe('an agent connection', () => {
   it('silence for 60 s drops the connection; after the threshold the agent is judged offline once, by the store', async () => {
     vi.useFakeTimers();
     let clock = 1_000_000;
-    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 0, retryInMs: null }));
+    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 0, retryInMs: null, judgedAt: 7_000 }));
     const { socket, statuses, registry } = start(fakeStore([], { markOffline }), () => clock);
     await vi.advanceTimersByTimeAsync(0);
     expect(registry.has(AGENT.agentId)).toBe(true);
@@ -174,6 +186,31 @@ describe('an agent connection', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(markOffline).toHaveBeenCalledTimes(1);
     expect(statuses).toEqual(['online', 'offline']);
+  });
+
+  it('the agent.status times are the database times the store returned, never the clock of this process (T-287)', async () => {
+    vi.useFakeTimers();
+    // the process clock is far from the database clock on purpose
+    let clock = 1_000_000;
+    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 5_000, retryInMs: null, judgedAt: 66_123 }));
+    const seen = vi.fn(() => Promise.resolve({ outcome: 'back_online' as const, lastSeenAt: 9_000 }));
+    const { socket, session, times } = start(fakeStore([], { markOffline, seen, connected: () => Promise.resolve({ wasOffline: true, closed: 0, lastSeenAt: 5_000 }) }), () => clock);
+    await vi.advanceTimersByTimeAsync(0);
+    // a frame that finds the agent judged offline by another process meanwhile: back online at the time the store wrote
+    clock += 20_000;
+    socket.emit('message', Buffer.from(JSON.stringify({ type: 'heartbeat' })), false);
+    await session.idle();
+    clock += 60_000;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(socket.terminated).toBe(true);
+    clock += 1_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(markOffline).toHaveBeenCalledTimes(1);
+    expect(times).toEqual([
+      ['online', 5_000],
+      ['online', 9_000],
+      ['offline', 66_123],
+    ]);
   });
 
   it('a second connection of the same agent replaces the first (4409)', () => {
@@ -261,10 +298,10 @@ describe('an agent connection', () => {
     let clock = 1_000_000;
     const dbWrite = clock - 3_600_000 + 7_000;
     const replies = [
-      { opened: 0, noData: 0, skipped: true, lastSeenAt: dbWrite, retryInMs: 6_000 },
-      { opened: 1, noData: 0, skipped: false, lastSeenAt: dbWrite, retryInMs: null },
+      { opened: 0, noData: 0, skipped: true, lastSeenAt: dbWrite, retryInMs: 6_000, judgedAt: null },
+      { opened: 1, noData: 0, skipped: false, lastSeenAt: dbWrite, retryInMs: null, judgedAt: 7_000 },
     ];
-    const markOffline = vi.fn(() => Promise.resolve(replies.shift() ?? { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null }));
+    const markOffline = vi.fn(() => Promise.resolve(replies.shift() ?? { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null, judgedAt: null }));
     const { socket, statuses } = start(
       fakeStore([], { markOffline, connected: () => Promise.resolve({ wasOffline: false, closed: 0, lastSeenAt: dbWrite }) }),
       () => clock,
@@ -287,7 +324,7 @@ describe('an agent connection', () => {
   it('a skipped judgement whose stored time is later than anything this session stored belongs to another connection: not judged again here', async () => {
     vi.useFakeTimers();
     let clock = 1_000_000;
-    const markOffline = vi.fn(() => Promise.resolve({ opened: 0, noData: 0, skipped: true, lastSeenAt: 6_000, retryInMs: 50_000 }));
+    const markOffline = vi.fn(() => Promise.resolve({ opened: 0, noData: 0, skipped: true, lastSeenAt: 6_000, retryInMs: 50_000, judgedAt: null }));
     const { socket } = start(fakeStore([], { markOffline }), () => clock);
     await vi.advanceTimersByTimeAsync(0);
     socket.close(1000);
@@ -401,7 +438,7 @@ describe('the budget over time (T-070 review 2 m1, T-218 review 1)', () => {
   it('silence counts while paused: a dead agent behind a paused socket is dropped at lostAfterMs, and the store is written only for real frames', async () => {
     vi.useFakeTimers();
     const seenAt: number[] = [];
-    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 0, retryInMs: null }));
+    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 0, retryInMs: null, judgedAt: 7_000 }));
     const { socket, session } = start(
       fakeStore([], {
         seen: () => {
@@ -860,5 +897,354 @@ describe('check.run_now', () => {
     expect(await commands.runNow(AGENT.orgId, OTHER.agentId, CHECK)).toBe('not_connected');
     expect(socket.sent.some((text) => text.includes('check.run_now'))).toBe(false);
     expect(await commands.runNow(AGENT.orgId.toUpperCase(), AGENT.agentId.toUpperCase(), CHECK)).toBe('sent');
+  });
+});
+
+/** A sink whose confirms the test settles; `published` in the order the session handed results over. */
+class HeldSink implements ResultSink {
+  readonly published: number[] = [];
+  readonly confirms: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  refuse: WriteOutcome | null = null;
+  bytes = 100;
+  submit(_agent: unknown, message: { payload: Record<string, unknown> | null }): Promise<Submitted> {
+    if (this.refuse !== null) return Promise.resolve({ outcome: this.refuse });
+    const n = message.payload?.['n'];
+    this.published.push(typeof n === 'number' ? n : -1);
+    let settle: { resolve: () => void; reject: (error: Error) => void } = { resolve: () => undefined, reject: () => undefined };
+    const confirmed = new Promise<void>((resolve, reject) => {
+      settle = { resolve, reject };
+    });
+    confirmed.catch(() => undefined);
+    this.confirms.push(settle);
+    return Promise.resolve({ outcome: 'queued', confirmed, bytes: this.bytes });
+  }
+}
+
+function startWithSink(sink: ResultSink, registry = new AgentRegistry(), logged: string[] = []) {
+  const log: string[] = [];
+  const socket = new FakeSocket(log);
+  const store = fakeStore(log, { writeResult: () => Promise.reject(new Error('the store must not write results with a sink')) });
+  const session = new AgentSession(socket, AGENT, '10.0.0.1', {
+    store,
+    registry,
+    logger: createLogger((_level, line) => logged.push(line)),
+    params: INTERIM_AGENT_PARAMS,
+    now: Date.now,
+    results: sink,
+  });
+  session.start();
+  return { socket, session, log, registry };
+}
+
+/** Lets the session's queue run (never idle(): a ping waiting for its confirms holds the queue on purpose). */
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+};
+
+describe('results handed to the worker through the broker (T-215)', () => {
+  it('results are published in order without waiting for confirms; the pong waits until all before the ping are confirmed', async () => {
+    const sink = new HeldSink();
+    const registry = new AgentRegistry();
+    const { socket, session, log } = startWithSink(sink, registry);
+    socket.emit('message', resultFrame(1), false);
+    socket.emit('message', resultFrame(2), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 1]));
+    socket.emit('message', resultFrame(3), false);
+    await flush();
+    // all three handed over; the ping is not answered while 1 and 2 wait for their confirm
+    expect(sink.published).toEqual([1, 2]);
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual([]);
+    expect(registry.backlogBytes).toBeGreaterThanOrEqual(200);
+    sink.confirms[1]?.resolve();
+    await flush();
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual([]);
+    sink.confirms[0]?.resolve();
+    await flush();
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual(['pong 00000001']);
+    expect(sink.published).toEqual([1, 2, 3]);
+    sink.confirms[2]?.resolve();
+    await flush();
+    expect(session.unconfirmedCount).toBe(0);
+    expect(registry.backlogBytes).toBe(0);
+    expect(session.counts.get('queued')).toBe(3);
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it('a result the broker does not confirm ends the connection with 1011 and no pong: the agent sends its window again', async () => {
+    const sink = new HeldSink();
+    const logged: string[] = [];
+    const { socket, log } = startWithSink(sink, new AgentRegistry(), logged);
+    socket.emit('message', resultFrame(1), false);
+    socket.emit('message', resultFrame(2), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 2]));
+    await flush();
+    sink.confirms[0]?.resolve();
+    sink.confirms[1]?.reject(new ResultsUnavailableError('nacked'));
+    await flush();
+    expect(socket.closedWith).toBe(AGENT_CLOSE.serverError);
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual([]);
+    // broker trouble is counted by the handoff, not logged per connection
+    expect(logged.some((line) => line.includes('agents.handoff_failed'))).toBe(false);
+  });
+
+  it('a result that is not published (out of time) is counted as dropped and does not hold the pong', async () => {
+    const sink = new HeldSink();
+    sink.refuse = 'too_old';
+    const { socket, session, log } = startWithSink(sink);
+    socket.emit('message', resultFrame(1), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 3]));
+    await flush();
+    expect(log.filter((entry) => entry.startsWith('pong'))).toEqual(['pong 00000003']);
+    expect(session.counts.get('too_old')).toBe(1);
+  });
+
+  it(`at most ${MAX_UNCONFIRMED} results wait for a confirm per connection: the next one waits until one is confirmed`, async () => {
+    const sink = new HeldSink();
+    const { socket, session } = startWithSink(sink);
+    for (let n = 0; n <= MAX_UNCONFIRMED; n += 1) socket.emit('message', resultFrame(n), false);
+    await flush();
+    expect(sink.published).toHaveLength(MAX_UNCONFIRMED);
+    expect(session.unconfirmedCount).toBe(MAX_UNCONFIRMED);
+    sink.confirms[7]?.resolve();
+    await flush();
+    expect(sink.published).toHaveLength(MAX_UNCONFIRMED + 1);
+    expect(sink.published.at(-1)).toBe(MAX_UNCONFIRMED);
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it('above the global mark, bytes waiting for their confirm count toward the fair share: such a session pauses, and reads again once its confirms drained below half of it (T-318)', async () => {
+    const sink = new HeldSink();
+    // three of them stay below MAX_UNCONFIRMED_BYTES, so no frame waits in the queue for a confirm
+    sink.bytes = 80 * 1024;
+    const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB }, 5);
+    const share = registry.fairShare;
+    const { socket, session } = startWithSink(sink, registry);
+    const quiet = start(fakeStore([]), Date.now, registry, [], [], OTHER);
+    for (let n = 0; n < 3; n += 1) socket.emit('message', resultFrame(n), false);
+    await flush();
+    // every frame handled: nothing of the agent waits in the queue, 240 KiB wait for their confirm
+    expect(session.backlogBytes).toBe(0);
+    expect(session.unconfirmedCount).toBe(3);
+    expect(3 * sink.bytes).toBeGreaterThanOrEqual(share);
+    expect(session.isPaused).toBe(false);
+    // the backlog of other sessions puts the process above its mark
+    registry.reserve(2 * MIB);
+    expect(registry.overloaded).toBe(true);
+    expect(session.isPaused).toBe(true);
+    expect(quiet.session.isPaused).toBe(false);
+    // 160 KiB still wait: not below half of the share
+    sink.confirms[0]?.resolve();
+    await flush();
+    expect(2 * sink.bytes).toBeGreaterThanOrEqual(share / 2);
+    expect(session.isPaused).toBe(true);
+    // 80 KiB: below half of the share, it reads again although the process is still above its low mark
+    sink.confirms[1]?.resolve();
+    await flush();
+    expect(sink.bytes).toBeLessThan(share / 2);
+    expect(registry.overloaded).toBe(true);
+    expect(session.isPaused).toBe(false);
+    registry.release(2 * MIB);
+    sink.confirms[2]?.resolve();
+    await flush();
+    expect(registry.backlogBytes).toBe(0);
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it(`at most ${MAX_UNCONFIRMED_BYTES} bytes wait for a confirm per connection (one message may pass it): the next waits for a confirm (review M6)`, async () => {
+    const sink = new HeldSink();
+    sink.bytes = 100 * 1024;
+    const registry = new AgentRegistry();
+    const { socket, session } = startWithSink(sink, registry);
+    for (let n = 0; n < 5; n += 1) socket.emit('message', resultFrame(n), false);
+    await flush();
+    // 100 + 100 + 100 KiB passes 256 KiB with the third: the fourth is not handed over
+    expect(sink.published).toEqual([0, 1, 2]);
+    expect(registry.backlogBytes).toBeGreaterThanOrEqual(3 * 100 * 1024);
+    sink.confirms[0]?.resolve();
+    await flush();
+    expect(sink.published).toEqual([0, 1, 2, 3]);
+    sink.confirms[1]?.resolve();
+    sink.confirms[2]?.resolve();
+    await flush();
+    expect(sink.published).toEqual([0, 1, 2, 3, 4]);
+    expect(session.unconfirmedCount).toBe(2);
+    expect(socket.closedWith).toBeNull();
+  });
+});
+
+describe('discover.result (T-252)', () => {
+  const discoverFrame = (items: unknown, extra: Record<string, unknown> = {}): Buffer => Buffer.from(JSON.stringify({ type: 'discover.result', items, ...extra }));
+
+  it('is stored before the pong, with the time of its connection; hosts in lower case, repeats merged, a bad item left out, never logged', async () => {
+    const log: string[] = [];
+    const logged: string[] = [];
+    const written: Discovery[][] = [];
+    const store = fakeStore(log, {
+      writeDiscoveries: (_agent, items, connectedAt) => {
+        written.push([...items]);
+        log.push(`discovered ${items.length} @${connectedAt}`);
+        return Promise.resolve('written' as const);
+      },
+    });
+    const { socket, session } = start(store, Date.now, new AgentRegistry(), log, logged);
+    socket.emit(
+      'message',
+      discoverFrame([
+        { kind: 'postgres', host: 'DB.Local', port: 5432 },
+        { kind: 'postgres', host: 'db.local', port: 5432 },
+        { kind: 'mysql', host: 'db.local', port: 3306 },
+        { kind: 'redis', host: 'cache one', port: 6379 },
+        { kind: 'redis', host: '10.0.0.9', port: 6379 },
+      ]),
+      false,
+    );
+    socket.emit('ping', Buffer.from([0, 0, 0, 7]));
+    await session.idle();
+    expect(log).toEqual(['sync', 'discovered 2 @5000', 'pong 00000007']);
+    expect(written).toEqual([
+      [
+        { kind: 'redis', host: '10.0.0.9', port: 6379 },
+        { kind: 'postgres', host: 'db.local', port: 5432 },
+      ],
+    ]);
+    const line = logged.find((l) => l.includes('agents.discovery_stored')) ?? '';
+    expect(line).toContain('"items":2');
+    // mysql by the contract, the repeat and "cache one" here
+    expect(line).toContain('"dropped":3');
+    expect(logged.join('\n')).not.toContain('db.local');
+    expect(logged.join('\n')).not.toContain('10.0.0.9');
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it('a list of an older connection is not stored and still acknowledged', async () => {
+    const log: string[] = [];
+    const logged: string[] = [];
+    const { socket, session } = start(fakeStore(log, { writeDiscoveries: () => Promise.resolve('stale' as const) }), Date.now, new AgentRegistry(), log, logged);
+    socket.emit('message', discoverFrame([{ kind: 'http', host: 'web', port: 80 }]), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 8]));
+    await session.idle();
+    expect(log).toEqual(['sync', 'pong 00000008']);
+    expect(logged.some((l) => l.includes('agents.discovery_stale'))).toBe(true);
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it('a list that cannot be stored ends the connection with 1011 and its ping is never answered', async () => {
+    const log: string[] = [];
+    const { socket, session } = start(fakeStore(log, { writeDiscoveries: () => Promise.reject(new Error('database down')) }), Date.now, new AgentRegistry(), log);
+    socket.emit('message', discoverFrame([]), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 9]));
+    await session.idle();
+    expect(socket.closedWith).toBe(AGENT_CLOSE.serverError);
+    expect(log.some((entry) => entry.startsWith('pong'))).toBe(false);
+  });
+
+  it('a removed agent is closed with 4401, and nothing more is written for the frame (a written list is followed by last_seen_at)', async () => {
+    let clock = 1_000_000;
+    const run = async (outcome: DiscoveryOutcome) => {
+      const seen = vi.fn(() => Promise.resolve({ outcome: 'seen' as const, lastSeenAt: 5_000 }));
+      const { socket, session } = start(fakeStore([], { seen, writeDiscoveries: () => Promise.resolve(outcome) }), () => clock);
+      await session.idle();
+      // the frame comes more than 10 s after the connection: seen() would write last_seen_at
+      clock += 20_000;
+      socket.emit('message', discoverFrame([]), false);
+      await session.idle();
+      const closedWith = socket.closedWith;
+      socket.close(1000);
+      return { seen: seen.mock.calls.length, closedWith };
+    };
+    expect(await run('written')).toEqual({ seen: 1, closedWith: null });
+    expect(await run('gone')).toEqual({ seen: 0, closedWith: AGENT_CLOSE.removed });
+  });
+
+  it('one list per connection: a second one is acknowledged and counted, not written', async () => {
+    const log: string[] = [];
+    let clock = 1_000_000;
+    const logged: string[] = [];
+    const { socket, session } = start(fakeStore(log), () => clock, new AgentRegistry(), log, logged);
+    socket.emit('message', discoverFrame([{ kind: 'http', host: 'a', port: 80 }]), false);
+    socket.emit('message', discoverFrame([{ kind: 'http', host: 'b', port: 80 }]), false);
+    socket.emit('message', discoverFrame([{ kind: 'http', host: 'c', port: 80 }]), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 10]));
+    await session.idle();
+    expect(log).toEqual(['sync', 'discovered 1 @5000', 'pong 0000000a']);
+    // long after the interval a list on the same connection is still not written
+    clock += 10 * INTERIM_AGENT_PARAMS.discoveryMinIntervalMs;
+    socket.emit('message', discoverFrame([{ kind: 'http', host: 'd', port: 80 }]), false);
+    await session.idle();
+    expect(log).toEqual(['sync', 'discovered 1 @5000', 'pong 0000000a']);
+    expect(logged.find((l) => l.includes('agents.results_dropped'))).toContain('"discovery_repeated":');
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it(`a reconnect within ${INTERIM_AGENT_PARAMS.discoveryMinIntervalMs} ms writes nothing (the registry keeps the time like the budget); after it, it writes`, async () => {
+    const log: string[] = [];
+    const logged: string[] = [];
+    let clock = 1_000_000;
+    const registry = new AgentRegistry();
+    const first = start(fakeStore(log), () => clock, registry, log, logged);
+    first.socket.emit('message', discoverFrame([{ kind: 'http', host: 'a', port: 80 }]), false);
+    await first.session.idle();
+    first.socket.close(1000);
+    clock += INTERIM_AGENT_PARAMS.discoveryMinIntervalMs - 1;
+    const second = start(fakeStore(log), () => clock, registry, log, logged);
+    second.socket.emit('message', discoverFrame([{ kind: 'http', host: 'b', port: 80 }]), false);
+    second.socket.emit('ping', Buffer.from([0, 0, 0, 11]));
+    await second.session.idle();
+    expect(log.filter((l) => l.startsWith('discovered'))).toEqual(['discovered 1 @5000']);
+    expect(log).toContain('pong 0000000b');
+    second.socket.close(1000);
+    clock += 1;
+    const third = start(fakeStore(log), () => clock, registry, log, logged);
+    third.socket.emit('message', discoverFrame([{ kind: 'http', host: 'c', port: 80 }]), false);
+    await third.session.idle();
+    expect(log.filter((l) => l.startsWith('discovered'))).toEqual(['discovered 1 @5000', 'discovered 1 @5000']);
+    third.socket.close(1000);
+  });
+
+  it('a failed write does not start the interval: the list sent again after the reconnect is written', async () => {
+    const log: string[] = [];
+    const registry = new AgentRegistry();
+    const failing = start(fakeStore(log, { writeDiscoveries: () => Promise.reject(new Error('database down')) }), Date.now, registry, log);
+    failing.socket.emit('message', discoverFrame([]), false);
+    await failing.session.idle();
+    expect(failing.socket.closedWith).toBe(AGENT_CLOSE.serverError);
+    const again = start(fakeStore(log), Date.now, registry, log);
+    again.socket.emit('message', discoverFrame([]), false);
+    await again.session.idle();
+    expect(log.filter((l) => l.startsWith('discovered'))).toEqual(['discovered 0 @5000']);
+    again.socket.close(1000);
+  });
+
+  it('a stale list does not start the interval either; an unchanged one does', async () => {
+    const registry = new AgentRegistry();
+    const outcomes: DiscoveryOutcome[] = ['stale', 'unchanged', 'written'];
+    const calls: DiscoveryOutcome[] = [];
+    const store = () =>
+      fakeStore([], {
+        writeDiscoveries: () => {
+          const outcome = outcomes.shift() ?? 'written';
+          calls.push(outcome);
+          return Promise.resolve(outcome);
+        },
+      });
+    for (let i = 0; i < 3; i += 1) {
+      const { socket, session } = start(store(), Date.now, registry);
+      socket.emit('message', discoverFrame([]), false);
+      await session.idle();
+      socket.close(1000);
+    }
+    expect(calls).toEqual(['stale', 'unchanged']);
+  });
+
+  it('an empty list is stored (the agent found nothing); a broken envelope is refused with 1008', async () => {
+    const log: string[] = [];
+    const { socket, session } = start(fakeStore(log), Date.now, new AgentRegistry(), log);
+    socket.emit('message', discoverFrame([]), false);
+    await session.idle();
+    expect(log).toEqual(['sync', 'discovered 0 @5000']);
+    socket.emit('message', discoverFrame([], { extra: 1 }), false);
+    await session.idle();
+    expect(socket.closedWith).toBe(AGENT_CLOSE.policy);
+    expect(log).toEqual(['sync', 'discovered 0 @5000']);
   });
 });

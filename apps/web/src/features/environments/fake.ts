@@ -1,3 +1,4 @@
+import { canRemoveEnvironment } from '@dozor/core/config';
 import { ApiError } from '../../app/public';
 import type { CopyPreviewRecord, CopyRequest, CreateRequest, EnvironmentRecord } from './contract';
 import type { EnvironmentRow, EnvironmentsSource } from './source';
@@ -26,6 +27,8 @@ export interface FakeOptions {
 }
 
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+/** Q-65: the restore window, as the API counts it. */
+const RESTORE_MS = 30 * 86_400_000;
 const STAMP = '2026-11-01T10:00:00.000Z';
 
 export const SAMPLE_ENVIRONMENTS: readonly EnvironmentRow[] = [
@@ -70,9 +73,15 @@ export function createFakeEnvironmentsSource(initial: readonly EnvironmentRow[] 
     if (rows.some((r) => r.id !== exceptId && normalizeName(r.name) === normalizeName(name))) throw conflict('name');
     if (exceptId === undefined && rows.some((r) => r.key === key)) throw conflict('key');
   };
-  const add = (name: string, key: string, copiedFrom: string | null): EnvironmentRecord => {
+  // what the list counts again after an archive (T-350: the archived list serves no summary; the archive resolved its incidents)
+  const kept = new Map<string, EnvironmentRow['summary']>();
+  const add = (name: string, key: string, copiedFrom: EnvironmentRow | null): EnvironmentRecord => {
     next += 1;
-    const row: EnvironmentRow = { id: uuid(next), name, key, oncall_enabled: false, copied_from: copiedFrom, created_at: STAMP, summary: copiedFrom === null ? { services: 0, checks: 0, openIncidents: 0 } : null, archivedAt: null };
+    // like the server's list (T-350): an empty environment counts zeros; a copy has the services of its source (and their checks,
+    // approximated by those of the source) and no incident yet
+    const from = copiedFrom?.summary ?? null;
+    const summary = copiedFrom === null ? { services: 0, checks: 0, openIncidents: 0 } : from === null ? null : { ...from, openIncidents: 0 };
+    const row: EnvironmentRow = { id: uuid(next), name, key, oncall_enabled: false, copied_from: copiedFrom?.id ?? null, created_at: STAMP, summary, archivedAt: null };
     rows = [...rows, row];
     return toRecord(row);
   };
@@ -119,8 +128,12 @@ export function createFakeEnvironmentsSource(initial: readonly EnvironmentRow[] 
       calls.removes.push(id);
       await gate('remove');
       const row = sourceOf(id);
+      // like the API: production is never archived (409 invalid_state, field key)
+      if (!canRemoveEnvironment(row)) throw new ApiError({ code: 'invalid_state', status: 409, message: 'the production environment cannot be deleted', field: 'key' });
       rows = rows.filter((r) => r.id !== id);
-      archived = [{ ...row, archivedAt: new Date().toISOString() }, ...archived];
+      kept.set(id, row.summary === null ? null : { ...row.summary, openIncidents: 0 });
+      const now = Date.now();
+      archived = [{ ...row, summary: null, archivedAt: new Date(now).toISOString(), restorableUntil: new Date(now + RESTORE_MS).toISOString() }, ...archived];
     },
     async listArchived() {
       await gate('archived');
@@ -130,10 +143,11 @@ export function createFakeEnvironmentsSource(initial: readonly EnvironmentRow[] 
       calls.restores.push(id);
       await gate('restore');
       const row = archived.find((r) => r.id === id);
-      if (row === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'the restore window is over' });
+      if (row === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'no such environment' });
+      // the 30-day window (409 invalid_state) is not counted here: the fixtures have fixed dates, a test brings the refusal through `fail`
       checkFree(row.name, row.key);
       archived = archived.filter((r) => r.id !== id);
-      rows = [...rows, { ...row, archivedAt: null }];
+      rows = [...rows, { ...row, summary: kept.get(id) ?? null, archivedAt: null, restorableUntil: null }];
       return toRecord(row);
     },
     async previewCopy(sourceId, request): Promise<CopyPreviewRecord> {
@@ -152,9 +166,9 @@ export function createFakeEnvironmentsSource(initial: readonly EnvironmentRow[] 
     async copy(sourceId, request, key) {
       calls.copies.push({ sourceId, request, key });
       await gate('copy');
-      sourceOf(sourceId);
+      const source = sourceOf(sourceId);
       checkFree(request.name, request.key);
-      return add(request.name, request.key, sourceId);
+      return add(request.name, request.key, source);
     },
   };
 }

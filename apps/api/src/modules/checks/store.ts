@@ -138,3 +138,31 @@ export async function loadAgents(tenant: Tenant, ids: readonly string[]): Promis
   for (const row of rows) out.set(row.id, { id: row.id, status: row.status });
   return out;
 }
+
+/** What the reasons of `not-running` read of a service: its name and, per environment, whether it is switched on. */
+export interface ReasonService {
+  readonly id: string;
+  readonly name: string;
+  readonly envs: readonly { readonly envId: string; readonly enabled: boolean }[];
+}
+
+/**
+ * The services of these ids in ONE statement, only the columns the reasons need (id, name, and env_id + enabled of service_envs):
+ * no addresses, owners or dependencies. Both tables have RLS; the `org_id` of each is named again (backend.md).
+ */
+export async function loadServicesForReasons(tenant: Tenant, ids: readonly string[]): Promise<Map<string, ReasonService>> {
+  const out = new Map<string, ReasonService>();
+  if (ids.length === 0) return out;
+  const rows = await tenant.query(
+    `SELECT s.id, s.name, coalesce(json_agg(json_build_object('env_id', e.env_id, 'enabled', e.enabled) ORDER BY e.env_id) FILTER (WHERE e.env_id IS NOT NULL), '[]'::json) AS envs
+       FROM services s LEFT JOIN service_envs e ON e.org_id = s.org_id AND e.service_id = s.id
+      WHERE s.org_id = $1 AND s.id = ANY ($2::uuid[]) GROUP BY s.id, s.name`,
+    [tenant.orgId, [...ids]],
+  );
+  for (const row of rows) {
+    const envs = Array.isArray(row['envs']) ? (row['envs'] as { env_id: string; enabled: boolean }[]) : [];
+    const id = String(row['id']);
+    out.set(id, { id, name: String(row['name']), envs: envs.map((env) => ({ envId: String(env.env_id), enabled: env.enabled === true })) });
+  }
+  return out;
+}

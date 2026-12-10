@@ -9,6 +9,14 @@ Postgres is the source of truth and RabbitMQ only carries claims. Delivery is **
 
 > This file lives in `core/`, because `apps/worker/src/notifier/` itself is outside the owns of T-052.
 
+**Built-in texts (T-334).** The words, subject and plain text of the built-in messages (sent when a company has no template for the
+event and channel, or one that cannot be rendered) live in `@dozor/core/notify` (`builtin.ts`); `core/render.ts` only binds them to the
+facts of a message. The API builds the default template of the N5 editor from the same words (core `defaultTemplate`), so the editor of
+a company that never saved a template starts from the built-in text, in the language of the caller. A saved default renders like the
+built-in text with two known differences: the start comes from the `datetime` filter in the zone of the company instead of an ISO
+instant in UTC, and a blank title stays blank instead of the fallback title. The swap notices (T-260) and the digest texts (T-328) are
+built-in only and stay in the worker.
+
 ## 1. Inserting into the outbox (engine and API contract)
 
 Producers write a row with role `dozor_app`, in the same transaction as the change that causes it. That role may write only the columns below:
@@ -54,10 +62,19 @@ INSERT INTO outbox (org_id, kind, payload [, max_attempts, due_at]) VALUES ($1, 
    - The condition is `status = 'pending' AND last_attempt_at = claimedAt AND next_retry_at = leaseUntil`.
    - The take sets `next_retry_at = now + TAKE_LEASE_MS (180 s)`.
    - Of two copies of a message, or of two instances, exactly one takes the row; the others are stale (`notifier.message_stale`).
-   - A taken row that is already past its expiry is written `expired` and is not handled.
-3. **Handler** (fan-out, email or webhook) runs with a signal that aborts `TAKE_MARGIN_MS` (30 s) before the take lapses.
-   - If this instance has no sender for the channel, the delivery waits `NO_SENDER_WAIT_MS` for another instance. No attempt is counted, and the expiry bounds the wait.
+   - A taken row that is already past its expiry is written `expired` and is not handled (`expiredAtTake`).
+   - **This check is stricter than the relay's (T-229).** The take uses core `isExpired` from the anchor (creation, or due time capped at `MAX_WAIT_MS`) and does not run `decideSend`:
+     - `decideSend` adds `restartCost` (one retry delay) to the anchor of a row whose wait was restarted after the database clock went back. The claim overwrites `next_retry_at`, the only trace of that restart, so the take cannot recompute it.
+     - On a claimed row `decideSend` would give the same expiry when `attempts > 0`, but it would answer `wait`, because the claim ends in the future. When `attempts = 0` and the claim ends before the due time, which happens only after a clock jump, it would add the whole first wait and could let an expired message out.
+     - The result: after a clock step back, a row the relay kept alive only by `restartCost` is expired at the take. A message may be dropped up to one retry delay early, but it is never sent past its expiry.
+3. **Handler** (fan-out, email or webhook) runs with a signal that aborts `TAKE_MARGIN_MS` (30 s) before the take lapses. Its result is written after that, while the take still holds.
+   - If this instance has no sender for the channel, the delivery waits `NO_SENDER_WAIT_MS` for another instance. No attempt is counted, and the expiry bounds the wait. The same applies to a `status_email` row without its status handler.
    - The fan-out therefore writes deliveries for every channel that has a delivery kind, so instances may differ in their senders.
+   - **Misconfiguration: no instance has the sender** (for example, no SMTP configured anywhere). Such rows are never sent and never fail:
+     - They cycle about once a minute: the relay claims, a consumer takes and defers 60 s, then the relay claims again.
+     - Each cycle logs `notifier.no_sender` and `notifier.deferred`, and `attempts` stays 0.
+     - The row is `expired` 60 min after its anchor, by the relay or at the take (`notifier.expired`). Recipients get nothing on that channel.
+     - Watch for repeated `notifier.no_sender` lines for the same channel: the fix is to configure the sender on at least one instance.
 4. **Result:** core `applyAttempt` decides the next state (sent, retry with backoff, failed or expired). It is written only while the take holds (conditional on the take values).
    - `cancelled` (recipient gone, or the incident acknowledged with `cancelOnAck`) is written as `expired` without counting an attempt.
    - A mail result `unknown` is never retried. It becomes `failed`, with a `delivery_unknown` note on the incident and a log line.

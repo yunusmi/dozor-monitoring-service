@@ -11,6 +11,33 @@
 //                        the webhook sender the HMAC secrets of webhook channels. Required when WORKER_LOCATIONS is set or
 //                        NOTIFIER_WEBHOOK=on; checked whenever it is set (a typo never waits for the first run).
 //
+// The cloud probe (T-203, T-355; read by cloudProbeSettings of @dozor/checkers/cloud, the same names and rules as the API, see
+// checks/README.md). Everything this worker resolves for a customer (cloud checks, the domain proof look-up, webhook deliveries) goes
+// through these resolvers and never reaches these networks.
+//   CLOUD_PROBE_DENY_CIDRS   networks of Dozor itself never reached although public (its public and load-balancer addresses, a NAT64
+//                            prefix of its network), comma separated CIDRs; REQUIRED when NODE_ENV=production (the worker does not
+//                            start without it); added to DOMAIN_REVERIFY_DENY_CIDRS and NOTIFIER_WEBHOOK_DENY_CIDRS
+//   CLOUD_PROBE_RESOLVERS    the public resolvers (`ip`, `ip:port`, `[ipv6]:port`), at most 4, tried in order; each public and outside
+//                            CLOUD_PROBE_DENY_CIDRS; unset: 1.1.1.1 and 1.0.0.1. Never the resolver of the machine
+//
+// The janitor (T-058, wired by T-260; jobs/janitor) runs with the scheduler (WORKER_SCHEDULER=on). It needs no leader: every statement
+// locks its rows (SKIP LOCKED, heartbeat_runs waits one bounded statement), so janitors on several workers, which walk the same
+// companies (they do not split the work), never do a thing twice.
+// Both are read and checked whenever they are set, also with WORKER_SCHEDULER=off (a typo never waits for the next deploy).
+//   JANITOR_HEARTBEAT_RUNS_DAYS   INTERIM Q-120 (open)  days heartbeat_runs are kept, 1..3650, default 30 (as the raw check results,
+//                                 Q-62); the newest signal of each event per check and open starts are kept whatever the window
+//   JANITOR_COMPANIES_PER_TICK    companies one list statement of the janitor reads (a page), 1..10000, default 100. How many a
+//                                 tick (60 s) visits is bounded by its time budget (30 s, jobs/janitor), not by this
+//
+// The re-verification of confirmed domains (T-277, domains/README.md) runs with the scheduler (WORKER_SCHEDULER=on); no leader (row
+// locks SKIP LOCKED, compare-and-set on the stamp). Read and checked whenever set, also with WORKER_SCHEDULER=off.
+//   DOMAIN_REVERIFY_INTERVAL_HOURS  INTERIM (open, not in the spec)  a confirmed domain is looked at again after this many hours,
+//                                   1..720, default 6
+//   DOMAIN_REVERIFY_GRACE_HOURS     INTERIM (open, not in the spec)  a proof definitely gone this many hours (still gone at a later look)
+//                                   releases the confirmation and the status page claim, 0..2160, default 72
+//   DOMAIN_REVERIFY_DENY_CIDRS      networks the file look-up never connects to, comma separated, added to the deny list of the cloud
+//                                   checks (CLOUD_POLICY) and CLOUD_PROBE_DENY_CIDRS (PROVISIONAL Q-24); public only anyway
+//
 // The notifier (T-052, wired by T-221): the outbox relay and the delivery consumer with the senders of this instance.
 //   WORKER_NOTIFIER      'on' or 'off', required (no default): this process runs the relay and the delivery consumer; at least one
 //                        worker of a deployment must run with it on, otherwise nothing is delivered
@@ -28,8 +55,20 @@
 //   NOTIFIER_WEBHOOK_SCHEMES    allowed URL schemes of webhook targets: 'https' (default) or 'https,http'; https is always included, http
 //                               only where the owner allows it (the worker logs notifier.webhook_plain_http at start)
 //   NOTIFIER_WEBHOOK_PORTS      'any' (default, as the cloud checks) or a list of ports and ranges: '443,8443,9000-9100'
-//   NOTIFIER_WEBHOOK_DENY_CIDRS networks never reached, comma separated, added to the deny list of the cloud checks (CLOUD_POLICY);
+//   NOTIFIER_WEBHOOK_DENY_CIDRS networks never reached, comma separated, added to the deny list of the cloud checks (CLOUD_POLICY)
+//                               and CLOUD_PROBE_DENY_CIDRS; target names are resolved through CLOUD_PROBE_RESOLVERS;
 //                               the addresses are public ones only in any case (the SSRF policy of the checks)
+//   WORKER_SCHEDULED_SENDS      'on' or 'off' (default off, logged as notifier.scheduled_sends_off at every start of a notifier): this
+//                               process runs the jobs of the scheduled sends (T-328, wired by T-340: the daily digest, the shift reminders
+//                               and the SLO burn alerts, notifier/digest/README.md). They run where the relay runs, so 'on' needs
+//                               WORKER_NOTIFIER=on; one instance is enough, several are safe (each send is written once). Needs the
+//                               migration of scheduled_sends (0003-93) applied.
+//
+// Status page mail (T-271, notifier/status). With NOTIFIER_EMAIL=on, never required: on when both are set, off when neither is, one
+// without the other is a start error. Off: the mails to subscribers wait for an instance that has them (they expire after 60 min).
+// The values are the API's (the API verifies the unsubscribe links the worker signs). Never in an error or a log.
+//   STATUS_LINK_KEYS     PROVISIONAL Q-24  comma separated base64 keys of at least 32 bytes (at most 4), the first one signs
+//   STATUS_PUBLIC_URL    PROVISIONAL Q-24  origin of the public status pages (apps/status): https, http only on loopback
 //
 // Push (T-304, wired from T-054; read by pushConfigFromEnv, notifier/push/config.ts). With WORKER_NOTIFIER=on, never required: a provider
 // is on when all of its variables are set, off when none is, anything in between is a start error. No provider at all: push deliveries
@@ -38,13 +77,24 @@
 //   APNS_ENVIRONMENT                                              PROVISIONAL Q-17       production (default) or sandbox
 //   FCM_SERVICE_ACCOUNT                                           PROVISIONAL Q-17/Q-24  the JSON key of a Google service account (Android)
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
-import { createNetworkPolicy, type NetworkPolicySpec, parseCidr, type PortRule } from '@dozor/checkers/cloud';
+import {
+  type CloudProbeSettings,
+  CloudProbeSettingsError,
+  cloudProbeSettings,
+  createNetworkPolicy,
+  type NetworkPolicySpec,
+  parseCidr,
+  type PortRule,
+  withCloudDenyList,
+} from '@dozor/checkers/cloud';
 import { type Keyring, KeyringError, parseKeyring } from '@dozor/crypto/keyring';
 import { type DatabaseOptions, DatabaseConfigError, parseDatabaseUrl } from '@dozor/database/client';
 import { type MailerConfig, MailerError, secret, type TlsMode, validateConfig } from '@dozor/mailer/mailer';
 import { CLOUD_POLICY } from './checks/rules.ts';
+import { INTERIM_REVERIFY_PARAMS, validParams } from './domains/params.ts';
 import { type PushConfig, PushConfigError, pushConfigFromEnv } from './notifier/push/index.ts';
 import { EMAIL_BODY_LIMIT, MAIL_TOTAL_TIMEOUT_MS } from './notifier/core/params.ts';
+import { LinkKeyError, publicOrigin, readLinkKeys, type StatusLinks } from './notifier/status/links.ts';
 import { type CloudLocation, isCloudLocation } from './schedule/slots.ts';
 
 export class ConfigError extends Error {
@@ -61,6 +111,54 @@ export interface WorkerConfig {
   readonly prefetch: number;
   /** null: WORKER_NOTIFIER=off, this process runs no relay and no delivery consumer. */
   readonly notifier: NotifierConfig | null;
+  /**
+   * The janitor of this process (T-260). null: it runs none (WORKER_SCHEDULER=off). loadConfig always sets it; absent is null
+   * (configurations built before T-260).
+   */
+  readonly janitor?: JanitorConfig | null;
+  /**
+   * The re-verification of confirmed domains of this process (T-277). null: it runs none (WORKER_SCHEDULER=off). loadConfig always
+   * sets it; absent is null (configurations built before T-277).
+   */
+  readonly domainReverify?: DomainReverifyConfig | null;
+  /**
+   * The jobs of the scheduled sends (T-328) run in this process (WORKER_SCHEDULED_SENDS=on, only with the notifier). loadConfig always
+   * sets it; absent is false (configurations built before T-340).
+   */
+  readonly scheduledSends?: boolean;
+  /**
+   * CLOUD_PROBE_RESOLVERS and CLOUD_PROBE_DENY_CIDRS (T-355). loadConfig always sets it; absent is the settings of an empty
+   * environment (configurations built before T-355): the default public resolvers, no deny list of Dozor's own addresses.
+   */
+  readonly cloudProbe?: CloudProbeSettings;
+}
+
+/** A day in milliseconds (the janitor's windows are whole days). */
+const DAY_MS = 86_400_000;
+
+/** INTERIM Q-120 (open): heartbeat_runs are kept 30 days, the window of the raw check results (Q-62), until the owner gives one. */
+export const HEARTBEAT_RUNS_DAYS_INTERIM_Q120 = 30;
+/** The janitor's own default (jobs/janitor janitor.ts): companies per tick. */
+export const JANITOR_COMPANIES_PER_TICK = 100;
+
+export interface JanitorConfig {
+  /** JANITOR_HEARTBEAT_RUNS_DAYS in milliseconds (JanitorParams.heartbeatRunsRetentionMs). */
+  readonly heartbeatRunsRetentionMs: number;
+  readonly companiesPerTick: number;
+}
+
+const HOUR_MS = 3_600_000;
+
+/** The INTERIM defaults of domains/params.ts in whole hours (6 and 72). */
+export const DOMAIN_REVERIFY_INTERVAL_HOURS = INTERIM_REVERIFY_PARAMS.intervalMs / HOUR_MS;
+export const DOMAIN_REVERIFY_GRACE_HOURS = INTERIM_REVERIFY_PARAMS.graceMs / HOUR_MS;
+
+export interface DomainReverifyConfig {
+  /** ReverifyParams of domains/params.ts. */
+  readonly intervalMs: number;
+  readonly graceMs: number;
+  /** CLOUD_POLICY.denyCidrs, CLOUD_PROBE_DENY_CIDRS and DOMAIN_REVERIFY_DENY_CIDRS: never connected to by the file look-up. */
+  readonly denyCidrs: readonly string[];
 }
 
 export interface EmailConfig {
@@ -84,6 +182,12 @@ export interface NotifierConfig {
   readonly webhook: WebhookConfig | null;
   /** Both providers null: this deployment has no push (worker.ts cancels push deliveries at once). PROVISIONAL Q-17/Q-24. */
   readonly push: PushConfig;
+  /**
+   * The links of the status page mails (STATUS_LINK_KEYS, STATUS_PUBLIC_URL; PROVISIONAL Q-24). null: this instance sends no status
+   * page mail (also whenever NOTIFIER_EMAIL=off); those rows wait for an instance that does. loadConfig always sets it; absent is
+   * null (configurations built before T-271).
+   */
+  readonly statusLinks?: StatusLinks | null;
 }
 
 /**
@@ -286,16 +390,42 @@ function ports(value: string | undefined): NetworkPolicySpec['ports'] {
   });
 }
 
-function denyCidrs(value: string | undefined): string[] {
-  const extra = value === undefined || value.trim() === '' ? [] : list('NOTIFIER_WEBHOOK_DENY_CIDRS', value);
-  if (extra.some((cidr) => parseCidr(cidr) === null)) throw new ConfigError('NOTIFIER_WEBHOOK_DENY_CIDRS: not a CIDR (address/prefix)');
-  return [...new Set([...CLOUD_POLICY.denyCidrs, ...extra])];
+/** The list of `name` with CLOUD_POLICY.denyCidrs and CLOUD_PROBE_DENY_CIDRS (`cloud`), without repeats. */
+function denyCidrs(value: string | undefined, cloud: CloudProbeSettings, name = 'NOTIFIER_WEBHOOK_DENY_CIDRS'): string[] {
+  const extra = value === undefined || value.trim() === '' ? [] : list(name, value);
+  if (extra.some((cidr) => parseCidr(cidr) === null)) throw new ConfigError(`${name}: not a CIDR (address/prefix)`);
+  return [...withCloudDenyList([...CLOUD_POLICY.denyCidrs, ...extra], cloud)];
 }
 
-function webhook(env: Readonly<Record<string, string | undefined>>, keyring: Keyring): WebhookConfig {
+/** CLOUD_PROBE_*: the errors of the checkers name the variable and the rule, never the value. */
+function cloudProbe(env: Readonly<Record<string, string | undefined>>): CloudProbeSettings {
+  try {
+    return cloudProbeSettings(env);
+  } catch (error) {
+    if (error instanceof CloudProbeSettingsError) throw new ConfigError(error.message);
+    throw new ConfigError('CLOUD_PROBE_*: invalid');
+  }
+}
+
+function domainReverify(env: Readonly<Record<string, string | undefined>>, cloud: CloudProbeSettings): DomainReverifyConfig {
+  const intervalHours = integer('DOMAIN_REVERIFY_INTERVAL_HOURS', env['DOMAIN_REVERIFY_INTERVAL_HOURS'], DOMAIN_REVERIFY_INTERVAL_HOURS, 1, 720);
+  const graceHours = integer('DOMAIN_REVERIFY_GRACE_HOURS', env['DOMAIN_REVERIFY_GRACE_HOURS'], DOMAIN_REVERIFY_GRACE_HOURS, 0, 2160);
+  const cidrs = denyCidrs(env['DOMAIN_REVERIFY_DENY_CIDRS'], cloud, 'DOMAIN_REVERIFY_DENY_CIDRS');
+  // A second line, as for the webhooks: the policy of the checkers parses the list again (the look-up builds the same policy).
+  try {
+    createNetworkPolicy({ addresses: { kind: 'public_only' }, denyCidrs: cidrs, ports: [443] });
+  } catch {
+    throw new ConfigError('DOMAIN_REVERIFY_DENY_CIDRS: the network policy refuses this value');
+  }
+  // validParams checks the bounds of the sweep itself (the hours above are inside them).
+  const params = validParams({ intervalMs: intervalHours * HOUR_MS, graceMs: graceHours * HOUR_MS });
+  return { ...params, denyCidrs: cidrs };
+}
+
+function webhook(env: Readonly<Record<string, string | undefined>>, keyring: Keyring, cloud: CloudProbeSettings): WebhookConfig {
   const policy: NetworkPolicySpec = {
     addresses: CLOUD_POLICY.addresses,
-    denyCidrs: denyCidrs(env['NOTIFIER_WEBHOOK_DENY_CIDRS']),
+    denyCidrs: denyCidrs(env['NOTIFIER_WEBHOOK_DENY_CIDRS'], cloud),
     ports: ports(env['NOTIFIER_WEBHOOK_PORTS']),
   };
   // A second line behind the checks above: the policy of the checkers parses each part again. Each part on its own, so the error
@@ -313,6 +443,27 @@ function webhook(env: Readonly<Record<string, string | undefined>>, keyring: Key
   return { schemes: schemes(env['NOTIFIER_WEBHOOK_SCHEMES']), policy, keyring };
 }
 
+/** Both or neither (see the header). Read only with NOTIFIER_EMAIL=on: the status page mail is a mail. */
+function statusLinks(env: Readonly<Record<string, string | undefined>>): StatusLinks | null {
+  const rawKeys = env['STATUS_LINK_KEYS'] ?? '';
+  const rawUrl = env['STATUS_PUBLIC_URL'] ?? '';
+  if (rawKeys.trim() === '' && rawUrl.trim() === '') return null;
+  if (rawKeys.trim() === '') throw new ConfigError('STATUS_LINK_KEYS: not set (set together with STATUS_PUBLIC_URL, or neither)');
+  if (rawUrl.trim() === '') throw new ConfigError('STATUS_PUBLIC_URL: not set (set together with STATUS_LINK_KEYS, or neither)');
+  let keys: Buffer[] | null;
+  try {
+    keys = readLinkKeys(rawKeys);
+  } catch (error) {
+    // LinkKeyError names the variable and the rule, never a value.
+    if (error instanceof LinkKeyError) throw new ConfigError(error.message);
+    throw new ConfigError('STATUS_LINK_KEYS: invalid');
+  }
+  if (keys === null) throw new ConfigError('STATUS_LINK_KEYS: invalid');
+  const publicUrl = publicOrigin(rawUrl);
+  if (publicUrl === null) throw new ConfigError('STATUS_PUBLIC_URL: must be an https URL (http only on a loopback host)');
+  return { keys, publicUrl };
+}
+
 /** PushConfigError names the variable and never the value: its message is kept as it is. */
 function push(env: Readonly<Record<string, string | undefined>>): PushConfig {
   try {
@@ -323,6 +474,14 @@ function push(env: Readonly<Record<string, string | undefined>>): PushConfig {
   }
 }
 
+function janitor(env: Readonly<Record<string, string | undefined>>): JanitorConfig {
+  const days = integer('JANITOR_HEARTBEAT_RUNS_DAYS', env['JANITOR_HEARTBEAT_RUNS_DAYS'], HEARTBEAT_RUNS_DAYS_INTERIM_Q120, 1, 3650);
+  return {
+    heartbeatRunsRetentionMs: days * DAY_MS,
+    companiesPerTick: integer('JANITOR_COMPANIES_PER_TICK', env['JANITOR_COMPANIES_PER_TICK'], JANITOR_COMPANIES_PER_TICK, 1, 10_000),
+  };
+}
+
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): WorkerConfig {
   const runs = locations(env['WORKER_LOCATIONS']);
   // No default: a worker that silently delivers nothing must not be possible (DECISIONS, T-221).
@@ -330,6 +489,14 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
   const emailOn = notifierOn && requiredFlag('NOTIFIER_EMAIL', env['NOTIFIER_EMAIL'], 'WORKER_NOTIFIER=on');
   const webhookOn = notifierOn && requiredFlag('NOTIFIER_WEBHOOK', env['NOTIFIER_WEBHOOK'], 'WORKER_NOTIFIER=on');
   const needsKey = [runs.length > 0 ? 'WORKER_LOCATIONS' : null, webhookOn ? 'NOTIFIER_WEBHOOK=on' : null].filter((name) => name !== null);
+  const scheduler = flag('WORKER_SCHEDULER', env['WORKER_SCHEDULER'], true);
+  const cleaning = janitor(env);
+  // read first: the deny lists of the domain look-up and the webhooks add Dozor's own addresses
+  const cloud = cloudProbe(env);
+  const reverify = domainReverify(env, cloud);
+  const scheduledSends = flag('WORKER_SCHEDULED_SENDS', env['WORKER_SCHEDULED_SENDS'], false);
+  // the jobs run where the relay runs (notifier/digest/README.md): a switch that would write rows nobody here relays is refused
+  if (scheduledSends && !notifierOn) throw new ConfigError('WORKER_SCHEDULED_SENDS: on needs WORKER_NOTIFIER=on');
   const config: WorkerConfig = {
     appDatabase: database('DATABASE_URL', env['DATABASE_URL'], 'dozor-worker'),
     systemDatabase: database('DATABASE_SYSTEM_URL', env['DATABASE_SYSTEM_URL'], 'dozor-scheduler'),
@@ -337,9 +504,13 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
     amqpUrl: brokerUrl('AMQP_URL', env['AMQP_URL'], ['amqp:', 'amqps:']),
     redisUrl: brokerUrl('REDIS_URL', env['REDIS_URL'], ['redis:', 'rediss:']),
     locations: runs,
-    scheduler: flag('WORKER_SCHEDULER', env['WORKER_SCHEDULER'], true),
+    scheduler,
     prefetch: integer('WORKER_PREFETCH', env['WORKER_PREFETCH'], 16, 1, 256),
     notifier: null,
+    janitor: scheduler ? cleaning : null,
+    domainReverify: scheduler ? reverify : null,
+    scheduledSends,
+    cloudProbe: cloud,
   };
   const keyring = readKeyring(env['ENCRYPTION_KEY'], needsKey.length === 0 ? null : needsKey.join(' or '));
   if (!notifierOn) return config;
@@ -348,8 +519,9 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
     notifier: {
       email: emailOn ? email(env) : null,
       // readKeyring refused a missing key above when the webhook sender is on
-      webhook: webhookOn && keyring !== null ? webhook(env, keyring) : null,
+      webhook: webhookOn && keyring !== null ? webhook(env, keyring, cloud) : null,
       push: push(env),
+      statusLinks: emailOn ? statusLinks(env) : null,
     },
   };
 }

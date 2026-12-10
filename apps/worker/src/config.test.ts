@@ -5,7 +5,7 @@ import { inspect } from 'node:util';
 import { createNetworkPolicy, NetworkPolicy, parseIp } from '@dozor/checkers/cloud';
 import { describe, expect, it } from 'vitest';
 import { CLOUD_POLICY } from './checks/rules.ts';
-import { ConfigError, loadConfig } from './config.ts';
+import { ConfigError, DOMAIN_REVERIFY_GRACE_HOURS, DOMAIN_REVERIFY_INTERVAL_HOURS, HEARTBEAT_RUNS_DAYS_INTERIM_Q120, loadConfig } from './config.ts';
 
 const base = {
   DATABASE_URL: 'postgresql://dozor_app:secret-app@127.0.0.1:54329/dozor',
@@ -162,7 +162,7 @@ describe('WORKER_NOTIFIER', () => {
 
   it('on with both senders off: the relay and the fan-out run, no sender, no SMTP and no key needed', () => {
     const config = loadConfig({ ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' });
-    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null } });
+    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null }, statusLinks: null });
   });
 });
 
@@ -335,7 +335,7 @@ describe('the root .env.example', () => {
     expect(values).toMatchObject({ WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' });
     // the key of the file is a placeholder: a real one stands in for it
     const config = loadConfig({ ...base, ...values, ENCRYPTION_KEY: KEY });
-    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null } });
+    expect(config.notifier).toEqual({ email: null, webhook: null, push: { apns: null, fcm: null }, statusLinks: null });
   });
 });
 
@@ -362,5 +362,137 @@ describe('push (T-304, PROVISIONAL Q-17/Q-24)', () => {
       expect(message).toContain(name);
       expect(message).not.toContain(secret);
     }
+  });
+});
+
+describe('status page mail (T-271)', () => {
+  const keyA = randomBytes(32).toString('base64');
+  const keyB = randomBytes(40).toString('base64');
+
+  it('both set with email on: the keys and the origin; neither: off; email off: never read', () => {
+    const on = loadConfig({ ...emailOnly, STATUS_LINK_KEYS: `${keyA}, ${keyB}`, STATUS_PUBLIC_URL: 'https://status.example.com/x/' });
+    expect(on.notifier?.statusLinks?.publicUrl).toBe('https://status.example.com');
+    expect(on.notifier?.statusLinks?.keys.map((key) => key.length)).toEqual([32, 40]);
+    expect(loadConfig(emailOnly).notifier?.statusLinks).toBeNull();
+    expect(loadConfig({ ...webhookOnly, STATUS_LINK_KEYS: 'short', STATUS_PUBLIC_URL: 'ftp://x' }).notifier?.statusLinks).toBeNull();
+  });
+
+  it('one without the other, a short key, a plain http host: start errors that never show the value', () => {
+    expect(failure({ ...emailOnly, STATUS_LINK_KEYS: keyA })).toMatch(/^STATUS_PUBLIC_URL: not set/);
+    expect(failure({ ...emailOnly, STATUS_PUBLIC_URL: 'https://status.example.com' })).toMatch(/^STATUS_LINK_KEYS: not set/);
+    const short = randomBytes(16).toString('base64');
+    const shortError = failure({ ...emailOnly, STATUS_LINK_KEYS: short, STATUS_PUBLIC_URL: 'https://status.example.com' });
+    expect(shortError).toMatch(/^STATUS_LINK_KEYS: /);
+    expect(shortError).not.toContain(short);
+    const plain = failure({ ...emailOnly, STATUS_LINK_KEYS: keyA, STATUS_PUBLIC_URL: 'http://status.secret-host.example' });
+    expect(plain).toMatch(/^STATUS_PUBLIC_URL: /);
+    expect(plain).not.toContain('secret-host');
+    expect(loadConfig({ ...emailOnly, STATUS_LINK_KEYS: keyA, STATUS_PUBLIC_URL: 'http://127.0.0.1:4321' }).notifier?.statusLinks?.publicUrl).toBe('http://127.0.0.1:4321');
+  });
+});
+
+describe('janitor (T-260)', () => {
+  const DAY = 86_400_000;
+
+  it('runs with the scheduler; the heartbeat window is the Q-120 interim 30 days and the companies per tick 100 unless set', () => {
+    expect(loadConfig(base).janitor).toEqual({ heartbeatRunsRetentionMs: 30 * DAY, companiesPerTick: 100 });
+    expect(HEARTBEAT_RUNS_DAYS_INTERIM_Q120).toBe(30);
+    expect(loadConfig({ ...base, WORKER_SCHEDULER: 'off' }).janitor).toBeNull();
+  });
+
+  it('reads both settings, bounds included', () => {
+    const config = loadConfig({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: '7', JANITOR_COMPANIES_PER_TICK: '2500' });
+    expect(config.janitor).toEqual({ heartbeatRunsRetentionMs: 7 * DAY, companiesPerTick: 2500 });
+    expect(loadConfig({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: '1', JANITOR_COMPANIES_PER_TICK: '1' }).janitor).toEqual({ heartbeatRunsRetentionMs: DAY, companiesPerTick: 1 });
+    expect(loadConfig({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: '3650', JANITOR_COMPANIES_PER_TICK: '10000' }).janitor).toEqual({
+      heartbeatRunsRetentionMs: 3650 * DAY,
+      companiesPerTick: 10_000,
+    });
+  });
+
+  it('refuses a malformed or out of range value, also with the scheduler off (a typo never waits for the next deploy)', () => {
+    for (const value of ['0', '3651', '-1', '1.5', '30d', ' 30', 'NaN', '1e3', '0x10']) {
+      expect(failure({ ...base, JANITOR_HEARTBEAT_RUNS_DAYS: value })).toBe('JANITOR_HEARTBEAT_RUNS_DAYS: must be 1..3650');
+      expect(failure({ ...base, WORKER_SCHEDULER: 'off', JANITOR_HEARTBEAT_RUNS_DAYS: value })).toBe('JANITOR_HEARTBEAT_RUNS_DAYS: must be 1..3650');
+    }
+    for (const value of ['0', '10001', 'all']) expect(failure({ ...base, JANITOR_COMPANIES_PER_TICK: value })).toBe('JANITOR_COMPANIES_PER_TICK: must be 1..10000');
+  });
+});
+
+describe('domain re-verification (T-277)', () => {
+  const HOUR = 3_600_000;
+
+  it('runs with the scheduler; the interim 6 hours and 72 hours and the deny list of the cloud checks unless set', () => {
+    expect(loadConfig(base).domainReverify).toEqual({ intervalMs: 6 * HOUR, graceMs: 72 * HOUR, denyCidrs: [...CLOUD_POLICY.denyCidrs] });
+    expect([DOMAIN_REVERIFY_INTERVAL_HOURS, DOMAIN_REVERIFY_GRACE_HOURS]).toEqual([6, 72]);
+    expect(loadConfig({ ...base, WORKER_SCHEDULER: 'off' }).domainReverify).toBeNull();
+  });
+
+  it('reads the settings, bounds included; the deny list is added to the cloud one', () => {
+    const config = loadConfig({ ...base, DOMAIN_REVERIFY_INTERVAL_HOURS: '24', DOMAIN_REVERIFY_GRACE_HOURS: '168', DOMAIN_REVERIFY_DENY_CIDRS: '203.0.113.0/24, 2001:db8::/32' });
+    expect(config.domainReverify).toEqual({ intervalMs: 24 * HOUR, graceMs: 168 * HOUR, denyCidrs: [...CLOUD_POLICY.denyCidrs, '203.0.113.0/24', '2001:db8::/32'] });
+    expect(loadConfig({ ...base, DOMAIN_REVERIFY_INTERVAL_HOURS: '1', DOMAIN_REVERIFY_GRACE_HOURS: '0' }).domainReverify).toMatchObject({ intervalMs: HOUR, graceMs: 0 });
+    expect(loadConfig({ ...base, DOMAIN_REVERIFY_INTERVAL_HOURS: '720', DOMAIN_REVERIFY_GRACE_HOURS: '2160' }).domainReverify).toMatchObject({ intervalMs: 720 * HOUR, graceMs: 2160 * HOUR });
+  });
+
+  it('refuses a malformed or out of range value, also with the scheduler off', () => {
+    for (const value of ['0', '721', '-1', '1.5', '6h', ' 6', 'NaN', '1e2']) {
+      expect(failure({ ...base, DOMAIN_REVERIFY_INTERVAL_HOURS: value })).toBe('DOMAIN_REVERIFY_INTERVAL_HOURS: must be 1..720');
+      expect(failure({ ...base, WORKER_SCHEDULER: 'off', DOMAIN_REVERIFY_INTERVAL_HOURS: value })).toBe('DOMAIN_REVERIFY_INTERVAL_HOURS: must be 1..720');
+    }
+    for (const value of ['2161', '-1', '72h', 'x']) expect(failure({ ...base, DOMAIN_REVERIFY_GRACE_HOURS: value })).toBe('DOMAIN_REVERIFY_GRACE_HOURS: must be 0..2160');
+    for (const value of ['10.0.0.1', 'dozor.example', '203.0.113.0/33', '203.0.113.0/24,']) {
+      expect(failure({ ...base, WORKER_SCHEDULER: 'off', DOMAIN_REVERIFY_DENY_CIDRS: value })).toMatch(/^DOMAIN_REVERIFY_DENY_CIDRS: /);
+    }
+  });
+});
+
+describe('the cloud probe (CLOUD_PROBE_*, T-355)', () => {
+  it('defaults: the public resolvers, no deny list of Dozor own addresses outside production', () => {
+    expect(loadConfig(base).cloudProbe).toEqual({
+      denyCidrs: [],
+      resolvers: [
+        { address: '1.1.1.1', port: 53 },
+        { address: '1.0.0.1', port: 53 },
+      ],
+    });
+  });
+
+  it('reads the resolvers and the deny list as the API does', () => {
+    const config = loadConfig({ ...base, CLOUD_PROBE_DENY_CIDRS: '203.0.113.0/24', CLOUD_PROBE_RESOLVERS: '9.9.9.9, [2620:fe::fe]:5353' });
+    expect(config.cloudProbe).toEqual({
+      denyCidrs: ['203.0.113.0/24'],
+      resolvers: [
+        { address: '9.9.9.9', port: 53 },
+        { address: '2620:fe::fe', port: 5353 },
+      ],
+    });
+  });
+
+  it('does not start in production without CLOUD_PROBE_DENY_CIDRS, also without locations', () => {
+    expect(failure({ ...base, NODE_ENV: 'production' })).toMatch(/^CLOUD_PROBE_DENY_CIDRS is required in production/);
+    expect(failure({ ...base, NODE_ENV: 'production', WORKER_SCHEDULER: 'off', WORKER_LOCATIONS: '' })).toMatch(/required in production/);
+    expect(loadConfig({ ...base, NODE_ENV: 'production', CLOUD_PROBE_DENY_CIDRS: '203.0.113.0/24' }).cloudProbe?.denyCidrs).toEqual(['203.0.113.0/24']);
+  });
+
+  it.each([
+    [{ CLOUD_PROBE_DENY_CIDRS: '10.0.0.0' }, /^CLOUD_PROBE_DENY_CIDRS: /],
+    [{ CLOUD_PROBE_RESOLVERS: '10.0.0.1' }, /^CLOUD_PROBE_RESOLVERS: /],
+    [{ CLOUD_PROBE_RESOLVERS: 'dns.google' }, /^CLOUD_PROBE_RESOLVERS: /],
+    [{ CLOUD_PROBE_RESOLVERS: '8.8.8.8', CLOUD_PROBE_DENY_CIDRS: '8.8.8.0/24' }, /^CLOUD_PROBE_RESOLVERS: /],
+  ])('refuses %j with a typed error that names the variable, never the value', (extra, message) => {
+    const text = failure({ ...base, ...extra });
+    expect(text).toMatch(message);
+    expect(text).not.toContain('dns.google');
+  });
+
+  it('Dozor own addresses join the deny lists of the domain look-up and the webhooks', () => {
+    const env = { ...webhookOnly, CLOUD_PROBE_DENY_CIDRS: '93.184.216.0/24', DOMAIN_REVERIFY_DENY_CIDRS: '198.51.100.0/24', NOTIFIER_WEBHOOK_DENY_CIDRS: '93.184.216.0/24' };
+    const config = loadConfig(env);
+    expect(config.domainReverify?.denyCidrs).toEqual(['198.51.100.0/24', '93.184.216.0/24']);
+    expect(config.notifier?.webhook?.policy.denyCidrs).toEqual(['93.184.216.0/24']);
+    const policy = createNetworkPolicy(config.notifier!.webhook!.policy);
+    expect(NetworkPolicy.allowsAddress(policy, parseIp('93.184.216.9')!)).toBe(false);
+    expect(NetworkPolicy.allowsAddress(policy, parseIp('93.184.215.14')!)).toBe(true);
   });
 });

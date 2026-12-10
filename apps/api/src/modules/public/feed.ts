@@ -4,13 +4,14 @@
 // detail, only what the page publishes: its components, their state and daily uptime, the updates written for this page, and the
 // maintenance of its services. Every open product rule is a parameter of FEED_PARAMS (one place), see README.
 import { createHash } from 'node:crypto';
-import type { PublicComponent, PublicIncident, PublicMaintenance, PublicState, PublicStatus } from '@dozor/contracts/public';
+import { MAX_UPTIME_DAYS, type PublicComponent, type PublicIncident, type PublicMaintenance, PublicPageName, type PublicState, type PublicStatus } from '@dozor/contracts/public';
 import { isProductionEnvironment } from '@dozor/core/config';
 import type { TenantScope } from '@dozor/database/client';
 import type { z } from 'zod';
 import { type ApiModels, FoundationError } from '../../app/index.ts';
 import { StatusUpdateState } from '@dozor/contracts/common';
-import { bool, date, fit, ids, str, strOrNull } from './rows.ts';
+import { type Calendar, calendarOf, zoneOrNull } from './days.ts';
+import { bool, date, fit, ids, int, str, strOrNull } from './rows.ts';
 
 type Tenant = TenantScope<ApiModels>;
 type State = z.infer<typeof PublicState>;
@@ -30,8 +31,13 @@ export interface FeedParams {
   readonly dayThresholds: Readonly<{ degraded: number; partial_outage: number; major_outage: number }>;
   /** Open: maintenance shown this many days ahead (and while it runs). BUSINESS_LOGIC 7 mails it 24 h ahead. */
   readonly maintenanceAheadDays: number;
-  /** Days of history (contract MAX_UPTIME_DAYS) and of published updates. */
+  /** Days of history (contract MAX_UPTIME_DAYS, 1..90) and of published updates. */
   readonly historyDays: number;
+  /**
+   * Open (T-274; a page has no time zone of its own, DATA_MODEL status_pages): the zone whose days the daily bars follow. `company`: the
+   * time zone of the page's company (orgs.timezone, BUSINESS_LOGIC 1), UTC when it is missing or unknown to Intl; `utc`: UTC days.
+   */
+  readonly dayZone: 'company' | 'utc';
   /** Bounds of one read: updates of a page, incidents shown, aggregate rows. */
   readonly maxUpdates: number;
   readonly maxIncidents: number;
@@ -44,6 +50,7 @@ export const FEED_PARAMS: FeedParams = Object.freeze({
   dayThresholds: Object.freeze({ degraded: 99.9, partial_outage: 99, major_outage: 95 }),
   maintenanceAheadDays: 14,
   historyDays: 90,
+  dayZone: 'company',
   maxUpdates: 2000,
   maxIncidents: 100,
 });
@@ -70,8 +77,8 @@ export interface FeedPage {
 }
 
 export interface DayCount {
-  /** UTC midnight of the day. */
-  readonly day: number;
+  /** The calendar date of the page's zone (one of `FeedRows.calendar.dates`). */
+  readonly date: string;
   readonly valid: number;
   readonly failed: number;
   readonly latencySum: number;
@@ -87,7 +94,9 @@ export interface FeedRows {
   readonly updates: readonly { readonly id: string; readonly incidentId: string | null; readonly state: z.infer<typeof PublicIncident>['state']; readonly message: string; readonly at: Date }[];
   /** The incidents the updates name. */
   readonly incidents: ReadonlyMap<string, { readonly title: string; readonly startedAt: Date; readonly rootServiceId: string | null }>;
-  /** Daily counts per service (all its checks in the public environments). */
+  /** The days the counts are cut by (the page's zone, `FeedParams.dayZone`); the last one is today. */
+  readonly calendar: Calendar;
+  /** Daily counts per service (all its checks in the public environments), from the hourly aggregates. */
   readonly days: ReadonlyMap<string, readonly DayCount[]>;
 }
 
@@ -118,8 +127,6 @@ export function componentState(serviceIds: readonly string[], rows: Pick<FeedRow
   return inMaintenance ? 'maintenance' : 'operational';
 }
 
-const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
-
 interface ComponentDays {
   readonly state: State;
   readonly uptime: number | null;
@@ -127,20 +134,22 @@ interface ComponentDays {
   readonly days: readonly { readonly date: string; readonly uptime: number | null; readonly state: PreviewState }[];
 }
 
+/** The days of `rows.calendar` (oldest first, today last); counts of other dates are not shown. */
 export function componentDays(serviceIds: readonly string[], rows: FeedRows, now: Date, params: FeedParams): ComponentDays {
-  const today = Math.floor(now.getTime() / DAY_MS) * DAY_MS;
-  const first = today - (params.historyDays - 1) * DAY_MS;
-  const byDay = new Map<number, { valid: number; failed: number }>();
+  const dates = rows.calendar.dates;
+  const today = dates.at(-1);
+  const shown = new Set(dates);
+  const byDay = new Map<string, { valid: number; failed: number }>();
   let latencySum = 0;
   let latencyCount = 0;
   for (const id of new Set(serviceIds)) {
     for (const count of rows.days.get(id) ?? []) {
-      if (count.day < first || count.day > today) continue;
-      const sum = byDay.get(count.day) ?? { valid: 0, failed: 0 };
+      if (!shown.has(count.date)) continue;
+      const sum = byDay.get(count.date) ?? { valid: 0, failed: 0 };
       sum.valid += count.valid;
       sum.failed += count.failed;
-      byDay.set(count.day, sum);
-      if (count.day === today) {
+      byDay.set(count.date, sum);
+      if (count.date === today) {
         latencySum += count.latencySum;
         latencyCount += count.latencyCount;
       }
@@ -149,10 +158,10 @@ export function componentDays(serviceIds: readonly string[], rows: FeedRows, now
   const days: { date: string; uptime: number | null; state: PreviewState }[] = [];
   let valid = 0;
   let failed = 0;
-  for (let day = first; day <= today; day += DAY_MS) {
+  for (const day of dates) {
     const sum = byDay.get(day);
     const uptime = sum === undefined ? null : uptimeOf(sum.valid, sum.failed);
-    days.push({ date: isoDay(day), uptime, state: dayState(uptime, params) });
+    days.push({ date: day, uptime, state: dayState(uptime, params) });
     valid += sum?.valid ?? 0;
     failed += sum?.failed ?? 0;
   }
@@ -218,6 +227,16 @@ export function buildComponents(page: FeedPage, rows: FeedRows, now: Date, param
   });
 }
 
+/**
+ * The page name the status answer publishes (T-295): the stored name cut to the contract's 120 UTF-16 units (Postgres bounds it by
+ * code points), or undefined (the field is left out; the client shows the slug) when what is left cannot pass the contract: blank
+ * after the cut, or blank to JavaScript though not to the column check (`btrim` trims spaces only, e.g. a no-break space).
+ */
+export function publicPageName(name: string): string | undefined {
+  const shown = fit(name, 120);
+  return PublicPageName.safeParse(shown).success ? shown : undefined;
+}
+
 export function buildStatus(page: FeedPage, rows: FeedRows, now: Date, params: FeedParams): z.input<typeof PublicStatus> {
   const states = page.components.map((component) => componentState(component.serviceIds, rows, now, params));
   const open = publishedIncidents(page, rows, params).filter((i) => i.state !== 'resolved');
@@ -228,7 +247,9 @@ export function buildStatus(page: FeedPage, rows: FeedRows, now: Date, params: F
     ends_at: m.endsAt.toISOString(),
     message: fit(m.message, 4000),
   }));
-  return { state: worst(states), incidents: open.map(toPublicIncident), maintenance: maintenance.slice(0, 100) };
+  const name = publicPageName(page.name);
+  const answer = { state: worst(states), incidents: open.map(toPublicIncident), maintenance: maintenance.slice(0, 100) };
+  return name === undefined ? answer : { name, ...answer };
 }
 
 export function buildIncidents(page: FeedPage, rows: FeedRows, params: FeedParams): z.input<typeof PublicIncident>[] {
@@ -262,7 +283,10 @@ export async function readFeedRows(tenant: Tenant, page: FeedPage, now: Date, pa
   const serviceIds = [...new Set(page.components.flatMap((c) => c.serviceIds))];
   const envs = await tenant.query('SELECT id, name, key FROM environments WHERE org_id = $1 AND archived_at IS NULL', [orgId]);
   const envIds = envs.filter((env) => isProductionEnvironment({ name: str(env, 'name'), key: str(env, 'key') })).map((env) => str(env, 'id'));
-  const since = new Date(Math.floor(now.getTime() / DAY_MS) * DAY_MS - (params.historyDays - 1) * DAY_MS);
+  const calendar = calendarOf(now, await dayZoneOf(tenant, params), params.historyDays);
+  const since = calendar.bounds[0];
+  const until = calendar.bounds.at(-1);
+  if (since === undefined || until === undefined) throw new FoundationError('a calendar has bounds');
 
   const updates = await tenant.query(
     `SELECT id, incident_id, state, message, at FROM status_updates WHERE org_id = $1 AND page_id = $2 AND at >= $3 ORDER BY at DESC, id DESC LIMIT $4`,
@@ -290,18 +314,23 @@ export async function readFeedRows(tenant: Tenant, page: FeedPage, now: Date, pa
 
   const days = new Map<string, DayCount[]>();
   if (!none) {
+    // The hourly aggregates cut by the days of the zone: width_bucket gives the day an hour starts in (1 = the first date; the WHERE
+    // keeps 0 and dates.length + 1 out). At most historyDays rows per service.
     const rows = await tenant.query(
-      `SELECT c.service_id AS service, r.bucket AS day, sum(r.total - r.no_data)::bigint AS valid, sum(r.failed)::bigint AS failed,
-              coalesce(sum(r.latency_sum), 0)::float8 AS latency_sum, coalesce(sum(r.latency_count), 0)::bigint AS latency_count
-         FROM uptime_daily_of_org AS r JOIN checks AS c ON c.org_id = r.org_id AND c.id = r.check_id
-        WHERE c.org_id = $1 AND c.service_id = ANY ($2::uuid[]) AND r.env_id = ANY ($3::uuid[]) AND r.bucket >= $4
-        GROUP BY c.service_id, r.bucket`,
-      [orgId, serviceIds, envIds, since],
+      `SELECT c.service_id AS service, width_bucket(r.bucket, $4::timestamptz[]) AS slot, sum(r.total - r.no_data)::bigint AS valid,
+              sum(r.failed)::bigint AS failed, coalesce(sum(r.latency_sum), 0)::float8 AS latency_sum,
+              coalesce(sum(r.latency_count), 0)::bigint AS latency_count
+         FROM check_results_1h_of_org AS r JOIN checks AS c ON c.org_id = r.org_id AND c.id = r.check_id
+        WHERE c.org_id = $1 AND c.service_id = ANY ($2::uuid[]) AND r.env_id = ANY ($3::uuid[]) AND r.bucket >= $5 AND r.bucket < $6
+        GROUP BY 1, 2`,
+      [orgId, serviceIds, envIds, calendar.bounds.map((bound) => bound.toISOString()), since, until],
     );
     for (const row of rows) {
       const service = str(row, 'service');
+      const day = calendar.dates[int(row, 'slot') - 1];
+      if (day === undefined) throw new FoundationError('an hour outside the days of the page');
       const list = days.get(service) ?? [];
-      list.push({ day: date(row, 'day').getTime(), valid: num(row['valid']), failed: num(row['failed']), latencySum: num(row['latency_sum']), latencyCount: num(row['latency_count']) });
+      list.push({ date: day, valid: num(row['valid']), failed: num(row['failed']), latencySum: num(row['latency_sum']), latencyCount: num(row['latency_count']) });
       days.set(service, list);
     }
   }
@@ -313,8 +342,16 @@ export async function readFeedRows(tenant: Tenant, page: FeedPage, now: Date, pa
     maintenance: maintenance.map((m) => ({ id: str(m, 'id'), title: fit(str(m, 'title'), 200), message: fit(str(m, 'message'), 4000), startsAt: date(m, 'starts_at'), endsAt: date(m, 'ends_at'), serviceIds: ids(m, 'service_ids') })),
     updates: [...updates].reverse().map((u) => ({ id: str(u, 'id'), incidentId: strOrNull(u, 'incident_id'), state: updateState(str(u, 'state')), message: fit(str(u, 'message'), 4000), at: date(u, 'at') })),
     incidents: new Map(named.map((i) => [str(i, 'id'), { title: fit(str(i, 'title'), 300), startedAt: date(i, 'started_at'), rootServiceId: strOrNull(i, 'root_service_id') }])),
+    calendar,
     days,
   };
+}
+
+/** The zone of the page's days (`FeedParams.dayZone`): the company's, UTC when it has none Intl knows. */
+async function dayZoneOf(tenant: Tenant, params: FeedParams): Promise<string> {
+  if (params.dayZone === 'utc') return 'UTC';
+  const [row] = await tenant.query('SELECT timezone FROM orgs WHERE id = $1', [tenant.orgId]);
+  return zoneOrNull(row?.['timezone']) ?? 'UTC';
 }
 
 function severityOf(value: string): 'warning' | 'critical' {
@@ -331,8 +368,26 @@ function updateState(value: string): FeedRows['updates'][number]['state'] {
 /** Injection token of the feed (the preview of the status module and the public routes). */
 export const PUBLIC_FEED = Symbol('dozor.public.feed');
 
+/**
+ * Checks the bounds of the parameters once, when a feed is built (review T-274 M-7): days of history 1..MAX_UPTIME_DAYS, a known day
+ * zone source, whole positive read bounds. A wrong value is a start error, never a failing request.
+ */
+export function checkFeedParams(params: FeedParams): FeedParams {
+  const whole = (value: number, min: number, max: number): boolean => Number.isSafeInteger(value) && value >= min && value <= max;
+  if (!whole(params.historyDays, 1, MAX_UPTIME_DAYS)) throw new TypeError(`feed: historyDays is a whole number of 1..${String(MAX_UPTIME_DAYS)}`);
+  if (params.dayZone !== 'company' && params.dayZone !== 'utc') throw new TypeError('feed: dayZone is company or utc');
+  if (!whole(params.maxUpdates, 1, 100_000) || !whole(params.maxIncidents, 1, 10_000) || !whole(params.maintenanceAheadDays, 0, 366)) {
+    throw new TypeError('feed: read bounds are whole positive numbers');
+  }
+  return params;
+}
+
 export class PublicFeed {
-  constructor(readonly params: FeedParams = FEED_PARAMS) {}
+  readonly params: FeedParams;
+
+  constructor(params: FeedParams = FEED_PARAMS) {
+    this.params = checkFeedParams(params);
+  }
 
   async preview(tenant: Tenant, page: FeedPage & { readonly options: Readonly<Record<string, unknown>> }, now: Date): Promise<Record<string, unknown>> {
     const rows = await readFeedRows(tenant, page, now, this.params);

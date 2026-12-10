@@ -15,6 +15,13 @@ when always comes from `@dozor/core/oncall`; this module reads and writes rows a
 | `POST /schedules/{id}/swap-requests`, `POST /swap-requests/{id}/accept` | schedules.manage | contracts | yes |
 | `GET/POST/PATCH /escalation-policies` | policies.view / .manage | contracts | yes |
 | `POST /escalation-policies/{id}/simulate` (+ recipients, warnings, `severity`) | policies.view | descriptors.ts | yes |
+| `GET /me/shift` (T-311) | schedules.view | contracts oncall `meShift` | yes |
+
+`GET /me/shift` (shift.ts, shift.controller.ts): `{on_shift, until}` of the caller only. On call = in a layer (primary or reserve) of
+any schedule of the company at the request instant, overrides applied (core `effectiveTimeline`), as the notifier's only_on_shift
+counts it; a member who left is on vacation as in the timeline, and the notifier's only_on_shift agrees since T-335 (a person covering for a
+departed member is on shift in both). `until` joins the caller's stretches over every schedule and layer; null when the stretch reaches
+past SHIFT_HORIZON_MS (35 days, a parameter) or when off call. Overrides truncated at MAX_OVERRIDES are logged like the timeline.
 
 `descriptors.ts` holds TODO-contracts descriptors: they belong in packages/contracts and are additive.
 
@@ -36,12 +43,17 @@ when always comes from `@dozor/core/oncall`; this module reads and writes rows a
 - Instants: every time of a request (override and swap ranges, timeline/overrides/vacations ranges, `start_at` of simulate) must lie in
   1970..9999 UTC, the instants core computes; outside it is `validation_failed` at its field.
 - Truncation: at most 2000 overrides per schedule are read for a question (the newest). When there are more, the timeline and every
-  simulated step naming that schedule carry `overrides_truncated` (logged as `oncall.overrides_truncated`).
-- Restrictions are read from the database as the worker reads them (other keys of a stored element are not looked at); a request must
-  send exactly `{type, from, to}`.
-- Restrictions: the contract has one record per layer, stored as a list of `{type: 'critical_only', from, to}` (what the worker reads).
-  A stored element of another shape is skipped by core and reported: `ignored_entries` is logged (`oncall.ignored_entries`, paths only)
-  and returned in `warnings` of the timeline and the simulation.
+  simulated step naming that schedule carry `overrides_truncated` (logged as `oncall.overrides_truncated`). A write is never judged on a
+  cut window (T-284): an override, a swap request or a swap accept whose range touches more than 2000 overrides, and a new rotation
+  order with more than 2000 overrides in the next 120 days (Q-40), is refused with 409 `invalid_state` (field `body.ends_at` for the
+  override and the swap request, `body.members` for the order) before anything is written. A swap request or accept gets core's own
+  refusal first (not the recipient, handled already, a swap with oneself, ...); only one core takes is refused for the cut.
+- `GET .../overrides` lists in winning order: the newest `created_at` first, of the same instant the greater id (core's order; the
+  store reads `created_at DESC, id` as the worker, so the controller sorts the ties).
+- Restrictions: the contract has one record per layer, stored as a list of `{type: 'critical_only', from, to}` (what the worker reads); a
+  request must send exactly `{type, from, to}`. They are read from the database as the worker reads them (other keys of a stored element
+  are not looked at); a stored element of another shape is skipped by core and reported: `ignored_entries` is logged
+  (`oncall.ignored_entries`, paths only) and returned in `warnings` of the timeline and the simulation.
 - Policies: every PATCH bumps `version`, also an empty one. Bindings come in no particular order. Unchanged steps that name people or schedules which went since are not re-checked.
 - Swaps: both people of an accepted swap get an outbox row (`source: 'oncall_swap'`, see swaps.ts). The notifier does not read that
   source yet.

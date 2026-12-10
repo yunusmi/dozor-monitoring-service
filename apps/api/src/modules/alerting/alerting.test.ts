@@ -5,7 +5,7 @@ import { Secret } from '@dozor/crypto/redact';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../app/index.ts';
 import { splitUrl, testHeaders, TEST_ERRORS, webhookResult } from './channel-test.ts';
-import { channelAnswer, channelAudit, secretRefsOf, testPlace } from './channels.ts';
+import { channelAnswer, channelAudit, maskedUrl, secretRefsOf, testPlace } from './channels.ts';
 import { normaliseTemplate, PERSONAL_LIMITS, requestedRoutes, routesAnswer, routesDiff, templateToStore, userRulesAnswer, userRulesToStore } from './documents.ts';
 import { HttpTelegramBots, httpsOrigin, pendingTelegramBots, TELEGRAM_ALLOWED_UPDATES, telegramBotsFromEnv, telegramWebhookPath } from './telegram.ts';
 import { webhookSecretFor } from '../telegram/secret.ts';
@@ -84,11 +84,27 @@ describe('channels', () => {
   const row = { id: C1, name: 'Hooks', type: 'webhook', enabled: true, createdAt: new Date(0), config: { url: 'https://hooks.example.com/T/B/token', hmac_secret: { secret: 'hook-key' } } };
 
   it('the answer carries the config (references only); the audit snapshot carries neither the URL nor addresses', () => {
-    expect(channelAnswer(row)).toMatchObject({ id: C1, config: row.config, created_at: '1970-01-01T00:00:00.000Z' });
+    expect(channelAnswer(row, true)).toMatchObject({ id: C1, config: row.config, created_at: '1970-01-01T00:00:00.000Z' });
     const audit = channelAudit(row);
     expect(JSON.stringify(audit)).not.toContain('hooks.example.com');
     expect(audit).toMatchObject({ secret_refs: { hmac_secret: 'hook-key' }, config_keys: ['hmac_secret', 'url'] });
     expect(JSON.stringify(channelAudit({ ...row, type: 'email', config: { addresses: ['person@example.com'] } }))).not.toContain('person@');
+  });
+
+  it('a caller who may not manage channels reads scheme and host of the URL only; the rest of the config is whole', () => {
+    const masked = channelAnswer(row, false);
+    expect(masked).toMatchObject({ config: { url: 'https://hooks.example.com/…', hmac_secret: { secret: 'hook-key' } } });
+    expect(JSON.stringify(masked)).not.toContain('token');
+    expect(JSON.stringify(masked)).not.toContain('/T/B');
+    expect(channelAnswer({ ...row, type: 'email', config: { addresses: ['a@example.com'] } }, false)).toMatchObject({ config: { addresses: ['a@example.com'] } });
+  });
+
+  it('maskedUrl: user info, port, path, query and fragment never survive; what is not a URL shows nothing', () => {
+    expect(maskedUrl('https://user:pw@hooks.slack.com:8443/services/T/B/x?k=v#f')).toBe('https://hooks.slack.com:8443/…');
+    expect(maskedUrl('https://discord.com/api/webhooks/1/abc')).toBe('https://discord.com/…');
+    expect(maskedUrl('not a url with a-token')).toBe('…');
+    expect(maskedUrl('mailto:x@example.com')).toBe('…');
+    expect(maskedUrl('')).toBe('…');
   });
 
   it('references: hmac_secret and bot_token at the top level only', () => {

@@ -21,9 +21,24 @@ import {
 } from '@dozor/core/incidents';
 import { lookupStep, OnCallError } from '@dozor/core/oncall';
 import { isUuid } from '@dozor/database/client';
-import { changeStatement, eventsStatement, INCIDENT_COLUMNS, ms, notificationsOf, outboxStatement, type Row, toIncident } from './rows.ts';
+import { changeStatement, eventsStatement, INCIDENT_COLUMNS, ms, notificationsOf, type NotifyStamp, outboxStatement, type Row, toIncident } from './rows.ts';
 
 export type Query = (sql: string, values?: readonly unknown[]) => Promise<Row[]>;
+
+/** The clock of the database, in the decision's transaction (the worker's CLOCK_SQL: agents/sweep.ts, the API's agents/incidents.ts). */
+export const CLOCK_SQL = "SELECT date_trunc('milliseconds', statement_timestamp()) AS now_at";
+
+/**
+ * T-299: the decision instant of a person's escalation or opening is the database clock, read in the decision's transaction after the
+ * locks it waited for (as the worker's agent offline sweep): escalate_at, the events and the `at` stamp of its messages use this ONE
+ * clock, never the API process's. A database that answers no time is a defect: the request rolls back.
+ */
+export async function decisionClock(query: Query): Promise<number> {
+  const [clock] = await query(CLOCK_SQL);
+  const now = ms(clock?.['now_at']);
+  if (now === null || !Number.isFinite(now)) throw new RangeError('the database returned no clock');
+  return now;
+}
 
 /** Q-85 (4): see apps/worker/src/escalation/params.ts ManualNeverTold. */
 export type ManualNeverTold = 'step_only' | 'first_notice_and_step';
@@ -159,7 +174,11 @@ export interface ManualEscalation {
   readonly orgId: string;
   readonly incidentId: string;
   readonly actorId: string;
-  readonly now: number;
+  /**
+   * The request's clock. NOT used since T-299: the decision instant is the database clock (decisionClock). Optional only so the
+   * controller, which still passes it, compiles; dropping it there is a follow-up outside T-299.
+   */
+  readonly now?: number;
   readonly params: ManualParams;
   readonly newId: () => string;
   /** The escalation level the person saw; another level by now answers unchanged/already_applied. */
@@ -167,9 +186,12 @@ export interface ManualEscalation {
   readonly warn?: (event: string, fields: Readonly<Record<string, unknown>>) => void;
 }
 
-/** Escalator.manual of the worker, statement for statement. The caller writes the audit entry in the same transaction. */
+/**
+ * Escalator.manual of the worker, statement for statement, decided at the database clock (decisionClock, read under the incident lock);
+ * its messages carry that instant and the plan base (T-299). The caller writes the audit entry in the same transaction.
+ */
 export async function manualEscalate(m: ManualEscalation): Promise<ManualOutcome> {
-  const { query, orgId, incidentId, expectLevel, now } = m;
+  const { query, orgId, incidentId, expectLevel } = m;
   const problem = manualParamsProblem(m.params);
   if (problem !== null) return { kind: 'invalid', field: `params.${problem}` };
   if (expectLevel !== undefined && !(Number.isSafeInteger(expectLevel) && expectLevel >= 0)) return { kind: 'invalid', field: 'expectLevel' };
@@ -181,6 +203,7 @@ export async function manualEscalate(m: ManualEscalation): Promise<ManualOutcome
   if (broken !== null) return { kind: 'invalid', field: broken };
   if (incident.status === 'resolved') return { kind: 'refused', code: 'illegal_transition' };
   if (expectLevel !== undefined && incident.escalationLevel !== expectLevel) return { kind: 'unchanged', reason: 'already_applied' };
+  const now = await decisionClock(query);
   let looked = lookupFor(locked.snapshot, incident.escalationLevel + 1, incident.planBase);
   const restart = !('field' in looked) && looked.step === null;
   if (restart) looked = lookupFor(locked.snapshot, incident.escalationLevel + 1, incident.escalationLevel + 1);
@@ -214,13 +237,18 @@ export async function manualEscalate(m: ManualEscalation): Promise<ManualOutcome
       const firstNotice = neverTold && m.params.manualNeverTold === 'first_notice_and_step';
       const step0: IncidentEventDraft = { type: 'notified', at: now, actorId: null, data: { reason: 'first_notice' } };
       const change = firstNotice ? { ...result, events: [step0, ...result.events] } : result;
-      const messages = await writeChange(query, orgId, change, m.newId, true, m.warn);
+      // The plan base after the decision (a restart stores a new one), as the worker's escalator stamps change.incident.planBase.
+      const messages = await writeChange(query, orgId, change, m.newId, true, m.warn, { planBase: result.incident.planBase, at: true });
       return { kind: 'escalated', index: result.incident.escalationLevel, restart, firstNotice, messages };
     }
   }
 }
 
-/** The conditional UPDATE with its events, then (when `send`) one outbox row per "notified" event. Returns the outbox rows written. */
+/**
+ * The conditional UPDATE with its events, then (when `send`) one outbox row per "notified" event. Returns the outbox rows written.
+ * `stamp` (rows.ts NotifyStamp): only a caller that decided at the database clock passes `at: true` (manualEscalate); a caller without
+ * one (release.ts) writes unstamped rows and the fan-out reads their created_at and the stored plan base.
+ */
 export async function writeChange(
   query: Query,
   orgId: string,
@@ -228,6 +256,7 @@ export async function writeChange(
   newId: () => string,
   send: boolean,
   warn?: (event: string, fields: Readonly<Record<string, unknown>>) => void,
+  stamp?: NotifyStamp,
 ): Promise<number> {
   const problem = timerProblem(change);
   if (problem !== null) throw new Error(`escalation timer defect: ${problem}`);
@@ -237,7 +266,7 @@ export async function writeChange(
   if (events !== null) await query(events.sql, events.values);
   if (!send) return 0;
   const payloads = notificationsOf(
-    { incidentId: change.incidentId, envId: change.incident.envId, severity: change.incident.severity, events: change.events },
+    { incidentId: change.incidentId, envId: change.incident.envId, severity: change.incident.severity, events: change.events, ...(stamp === undefined ? {} : { stamp }) },
     (reason) => warn?.('escalation.unknown_notify_reason', { reason }),
   );
   for (const payload of payloads) {

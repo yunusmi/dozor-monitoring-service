@@ -2,11 +2,12 @@ import { useMemo } from 'react';
 import { useFormat } from '../../app/public';
 import type { IncidentRecord } from './contract';
 import { messages } from './messages';
+import { sameId } from './people';
 import { cleanForDisplay, durationParts } from './text';
 
 export type TagKind = 'accent' | 'outline' | 'neutral';
 
-/** Words for statuses, severities, owners and durations, shared by the list and the incident. `userId` is the signed-in member. */
+/** Words for statuses, severities and durations, shared by the list and the incident (owners: people.ts). `userId` is the signed-in member. */
 export function useIncidentWords(userId: string) {
   const t = messages.useT();
   const f = useFormat();
@@ -23,16 +24,12 @@ export function useIncidentWords(userId: string) {
       status(i: Pick<IncidentRecord, 'status' | 'acked_by'>): { text: string; kind: TagKind } {
         switch (i.status) {
           case 'triggered': return { text: t('stTriggered'), kind: 'accent' };
-          case 'acknowledged': return { text: i.acked_by === userId ? t('stAckedByMe') : t('stAcknowledged'), kind: 'accent' };
+          case 'acknowledged': return { text: sameId(i.acked_by, userId) ? t('stAckedByMe') : t('stAcknowledged'), kind: 'accent' };
           case 'resolved': return { text: t('stResolved'), kind: 'neutral' };
           default: return { text: cleanForDisplay(i.status, 40), kind: 'neutral' };
         }
       },
       severity: (severity: string): string => (severity === 'critical' ? t('sevCritical') : severity === 'warning' ? t('sevWarning') : cleanForDisplay(severity, 40)),
-      owner(ackedBy: string | null): string {
-        if (ackedBy === null) return t('ownerNone');
-        return ackedBy === userId ? t('ownerMe') : t('ownerMember');
-      },
       duration,
       /** How long an incident lasted (resolved) or lasts (open, against `now`). null when the times do not parse. */
       lasted(i: Pick<IncidentRecord, 'started_at' | 'resolved_at'>, now: number): string | null {

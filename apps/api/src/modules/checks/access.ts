@@ -4,7 +4,6 @@
 import { canChange, type ChangedObject, type ObjectChange, type ObjectView, objectView, tokenCanChange } from '@dozor/core/config';
 import { ApiError, type RequestContext } from '../../app/index.ts';
 import { loadTokenAccess } from '../tokens/access.ts';
-import type { StoredService } from '../services/store.ts';
 import type { Tenant } from './store.ts';
 
 const TOKEN_SCOPE = 'checks:write';
@@ -14,7 +13,7 @@ export const serviceNotFound = (): ApiError => new ApiError('not_found', 'no suc
 const scopeDenied = (): ApiError => new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
 
 /** The environments of a service as core sees them: every row of service_envs, also a switched off one. Never null. */
-export const serviceEnvIdsOf = (service: StoredService): string[] => service.envs.map((env) => env.envId);
+export const serviceEnvIdsOf = (service: { readonly envs: readonly { readonly envId: string }[] }): string[] => service.envs.map((env) => env.envId);
 
 /**
  * A check as core takes it. Environments that no longer exist or are archived (Q-65) grant nothing and are left out of both lists
@@ -34,10 +33,12 @@ export function checkObject(envIds: readonly string[] | null, serviceEnvIds: rea
  * What the caller sees of a check (Q-51): `envIds` are the only environments whose data may be shown. A token: core shows nothing to
  * `checks:write` (`tokenObjectView`, writes do not imply reads, Q-58 open), yet the contract lets such a token list checks; as for
  * services (DECISIONS 2026-12-04, interim until T-178) the token sees what a viewer with its environments (as the pipeline read them
- * again in this transaction) would see.
+ * again in this transaction) would see. `companyEnvIds` are the live environments of the company (services/store.ts companyEnvIds):
+ * the object goes through `checkObject`, so an archived or gone environment of the check or its service shows nothing and makes
+ * nothing visible, whatever the caller's scope names (Q-65, T-238).
  */
 export function checkView(ctx: RequestContext, envIds: readonly string[] | null, serviceEnvIds: readonly string[], companyEnvIds: readonly string[]): ObjectView {
-  const object = { kind: 'check', envIds, serviceEnvIds } as const;
+  const object = checkObject(envIds, serviceEnvIds, companyEnvIds);
   if (ctx.member !== null) return objectView(ctx.member, object, companyEnvIds);
   if (ctx.principal.kind === 'token') return objectView({ role: 'viewer', envScope: ctx.principal.envScope }, object, companyEnvIds);
   return { visible: false, envIds: [] };

@@ -4,6 +4,8 @@
 //    digits into the address they mean, and a host that is an IP literal is judged as an address;
 //  - the policy refuses private, loopback, link-local, CGNAT (shared), multicast, unspecified (0.0.0.0/8, ::), reserved and cloud
 //    metadata addresses, and IPv6 that embeds an IPv4 address (IPv4-mapped ::ffff:0:0/96, NAT64, 6to4, Teredo, ISATAP);
+//  - names are resolved through configured PUBLIC resolvers, never the resolver of the API machine (it knows internal names, answers
+//    split horizon and its timing tells which internal names exist), and Dozor's own addresses are refused (CLOUD_PROBE_ENV, T-203);
 //  - a name is resolved ONCE, every answer is checked (one forbidden address refuses the whole name) and only a checked address is
 //    dialled (the dialer refuses a second resolution and a peer that is not the address it dialled): no DNS rebinding;
 //  - every redirect of an HTTP check goes through the same gate again (the checker), its headers are dropped on another origin;
@@ -12,13 +14,20 @@
 // of the checkers for names, `toTestResponse` for the rest (an IP literal, a redirect to one, a data checker that was refused).
 import {
   type Clock,
+  type CloudProbeSettings,
+  CloudProbeSettingsError,
+  cloudPolicySpec,
+  cloudProbeSettings as sharedSettings,
   createNetworkPolicy,
+  denyCidrsFrom as sharedDenyCidrs,
+  publicResolverTransport,
+  resolversFrom as sharedResolvers,
   type Dialer,
+  type DnsServer,
   type DnsTransport,
   type NetworkPolicy,
   NetworkPolicy as Policy,
   nodeDialer,
-  nodeDnsTransport,
   parseHost,
   parseIp,
   type ProbeEnv,
@@ -42,14 +51,13 @@ import { runPostgres } from '@dozor/checkers/postgres';
 import { runRabbit } from '@dozor/checkers/rabbitmq';
 import { runRedis } from '@dozor/checkers/redis';
 import type { z } from 'zod';
-import type { TestCheckResponse } from '@dozor/contracts/checks';
+import type { TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
 import type { Secret as Hidden } from '@dozor/crypto/redact';
-import { type Detached, detached, type ProbeCaps } from '../../app/index.ts';
+import { type Detached, detached, FoundationError, type ProbeCaps } from '../../app/index.ts';
 import { SECRET_IN_HEADER } from '../secrets/header-rule.ts';
-import type { TestCheckRequestWithService } from './descriptors.ts';
 import { TEST_RUN_LIMITS } from './gate.ts';
 
-export type TestDraft = z.output<typeof TestCheckRequestWithService>;
+export type TestDraft = z.output<typeof TestCheckRequest>;
 
 export type TestAnswer = z.output<typeof TestCheckResponse>;
 
@@ -64,19 +72,55 @@ export interface ProbeTools {
 
 export const PROBE_TOOLS = Symbol('dozor.checks.probe-tools');
 
-/**
- * Addresses Dozor itself must never be asked to reach although they are public (its own public addresses, a NAT64 prefix of its
- * network). An operator setting; none is known in this repository yet (report of T-166).
- */
-export const DENY_CIDRS: readonly string[] = [];
+type Env = Readonly<Record<string, string | undefined>>;
 
-/** The cloud: public addresses only, any port. */
-export function cloudPolicy(): NetworkPolicy {
-  return createNetworkPolicy({ addresses: { kind: 'public_only' }, denyCidrs: [...DENY_CIDRS], ports: 'any' });
+/**
+ * The operator settings of everything the API reaches under the cloud policy (test runs, URL imports, channel tests, the domains
+ * verifier): CLOUD_PROBE_DENY_CIDRS (required when NODE_ENV=production) and CLOUD_PROBE_RESOLVERS. One implementation, shared with
+ * the worker: @dozor/checkers/cloud public-resolvers.ts (T-203, T-355), which documents both. Here its errors become the
+ * FoundationError of the API start; the messages name the variable, never the value.
+ */
+export { CLOUD_PROBE_ENV, type CloudProbeSettings, DEFAULT_PROBE_RESOLVERS, MAX_PROBE_RESOLVERS, publicResolverTransport } from '@dozor/checkers/cloud';
+
+const started = <T>(read: () => T): T => {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof CloudProbeSettingsError) throw new FoundationError(error.message);
+    throw error;
+  }
+};
+
+/** CLOUD_PROBE_DENY_CIDRS as a list the network policy accepts (production requirement: cloudProbeSettings). */
+export const denyCidrsFrom = (env: Env): readonly string[] => started(() => sharedDenyCidrs(env));
+
+/** CLOUD_PROBE_RESOLVERS, each one judged by the cloud policy with `denyCidrs`; DEFAULT_PROBE_RESOLVERS when unset or empty. */
+export const resolversFrom = (env: Env, denyCidrs: readonly string[]): readonly DnsServer[] => started(() => sharedResolvers(env, denyCidrs));
+
+/** The settings of the environment; NODE_ENV=production without CLOUD_PROBE_DENY_CIDRS does not start (fail closed). */
+export const cloudProbeSettings = (env: Env): CloudProbeSettings => started(() => sharedSettings(env));
+
+/**
+ * Addresses Dozor itself must never be asked to reach although they are public: CLOUD_PROBE_DENY_CIDRS of the environment, read
+ * once when the module loads.
+ */
+export const DENY_CIDRS: readonly string[] = denyCidrsFrom(process.env);
+
+/** The cloud: public addresses only, any port, never `denyCidrs`. */
+export function cloudPolicy(denyCidrs: readonly string[] = DENY_CIDRS): NetworkPolicy {
+  return createNetworkPolicy(cloudPolicySpec(denyCidrs));
 }
 
-export function cloudProbeTools(): ProbeTools {
-  return { dns: nodeDnsTransport, dialer: nodeDialer, clock: systemClock, policy: cloudPolicy(), families: [4, 6] };
+/** What the API reaches the outside with: the public resolvers and the deny list of `env` (cloudProbeSettings). */
+export function cloudProbeTools(env: Env = process.env): ProbeTools {
+  const settings = cloudProbeSettings(env);
+  return {
+    dns: publicResolverTransport(settings.resolvers),
+    dialer: nodeDialer,
+    clock: systemClock,
+    policy: cloudPolicy(settings.denyCidrs),
+    families: [4, 6],
+  };
 }
 
 /** The contract default of timeout_ms. */

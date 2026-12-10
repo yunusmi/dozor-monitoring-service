@@ -2,7 +2,8 @@
 // check-config.ts), at any depth of its config (password, ca, auth, token, headers[*]). `used_by` is DERIVED from these references
 // on every read, so it is right whoever wrote the check; the column secrets.used_by of DATA_MODEL is not read (T-033 report).
 import type { TenantScope } from '@dozor/database/client';
-import type { ApiModels } from '../../app/index.ts';
+import { type ApiModels, FoundationError } from '../../app/index.ts';
+import { webhookChannelsSigningWith } from '../alerting/store.ts';
 import type { CheckUse } from './access.ts';
 import type { HeaderUse } from './values.ts';
 
@@ -54,13 +55,16 @@ export async function headerUses(tenant: Tenant, name: string): Promise<HeaderUs
 }
 
 /**
- * Webhook channels that sign with the secret of this name (`hmac_secret: {secret}` of a channel config). There is no table of
- * notification channels yet (DATA_MODEL notification_channels): until the channels task adds it, nothing signs with a secret and the
- * answer is 0. REQUEST (T-033 report): the channels API calls webhookSecretProblem when it saves the reference, and this function
- * counts the channels, so that a replaced value is checked too.
+ * Webhook channels that sign with the secret of this name (`hmac_secret: {secret}` of a channel config; the alerting module, T-310).
+ * The channels API checks every value with webhookSecretProblem when it saves the reference; this count makes a value written later
+ * (create, rotation, rename onto the name) pass the same rule, and keeps a deletion, a rename or a new type from breaking the channel.
  */
-export function webhookUses(tenant: Tenant, name: string): Promise<number> {
-  void tenant;
-  void name;
-  return Promise.resolve(0);
+export async function webhookUses(tenant: Tenant, name: string): Promise<number> {
+  return channelCount(await webhookChannelsSigningWith(tenant, name));
+}
+
+/** A count that is not a count (NaN, negative, fractional) would read as "no channel" and let any value through: fail closed. */
+export function channelCount(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 0) throw new FoundationError('the webhook channels of a secret cannot be counted');
+  return value;
 }

@@ -5,7 +5,8 @@ import { Secret } from '@dozor/crypto/redact';
 import { describe, expect, it } from 'vitest';
 import type { TakenRow } from '../core/consumer.ts';
 import { fakeQuery, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
-import type { Delivery } from '../core/payload.ts';
+import { type Delivery, type Notice, oncallSwapPayload } from '../core/payload.ts';
+import { digestPayload } from '../digest/payload.ts';
 import type { TelegramFetch } from './api.ts';
 import { decodeCallback, verifyCallback } from './callback.ts';
 import { CHAT_REFUSED_RETRY_MS, TelegramSender } from './sender.ts';
@@ -25,6 +26,7 @@ const KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => i + 11));
 const KEYRING = `k1:active:${randomBytes(32).toString('base64')}`;
 const CHAT = '-1001234567890';
 const PERSON_CHAT = '555000111';
+const FROM = '01890000-0000-7000-8000-0000000000b2';
 
 interface Setup {
   readonly config?: Record<string, unknown>;
@@ -32,6 +34,7 @@ interface Setup {
   readonly contactVerified?: boolean;
   readonly answer?: { status: number; body: unknown };
   readonly sharedBot?: string | null;
+  readonly locale?: unknown;
 }
 
 function setup(options: Setup = {}) {
@@ -42,6 +45,9 @@ function setup(options: Setup = {}) {
     (sql) => {
       if (sql.includes('FROM notification_channels')) return [{ id: CHANNEL, type: 'telegram', enabled: true, config: options.config ?? { chat_id: CHAT, topic_id: 42 } }];
       if (sql.includes('FROM user_contacts')) return [{ id: CONTACT, type: 'telegram', value: PERSON_CHAT, verified_at: options.contactVerified === false ? null : new Date(NOW) }];
+      if (sql.includes('SELECT u.id, u.name')) return [{ id: FROM, name: 'Anna <b>' }];
+      if (sql.includes('FROM users u')) return [{ locale: options.locale }];
+      if (sql.includes('FROM schedules')) return [{ name: 'Backend & Ops' }];
       if (sql.includes('FROM secrets')) return [{ secret_id: SECRET_ID, env_id: null, value_enc: envelope }];
       if (sql.includes('SELECT timezone FROM orgs')) return [{ timezone: 'Europe/Moscow' }];
       if (sql.includes('FROM incidents i'))
@@ -152,6 +158,25 @@ describe('TelegramSender', () => {
     expect(claim !== null && verifyCallback([KEY], claim, '01890000-0000-7000-8000-0000000000b2')).toBe(false);
   });
 
+  it('a person gets the text in their language: en is English, ru and anything else Russian', async () => {
+    const english = setup({ locale: 'en' });
+    await english.sender.handle(row(toContact), signal);
+    expect(String(english.calls[0]?.body['text'])).toBe('<b>Critical incident #12: API down</b>\nService: API\nEnvironment: Prod\nStarted: 2026-12-05T12:00:00.000Z');
+    expect(english.statements.filter((s) => s.sql.includes('FROM users u'))).toHaveLength(1);
+    for (const locale of ['ru', null, undefined, 'de', 5, 'EN']) {
+      const t = setup({ locale });
+      await t.sender.handle(row(toContact), signal);
+      expect(String(t.calls[0]?.body['text'])).toContain('<b>Критический инцидент #12: API down</b>\nСервис: API');
+    }
+  });
+
+  it('a company chat has no language: Russian, and no user locale is read', async () => {
+    const t = setup({ locale: 'en' });
+    await t.sender.handle(row(toChannel), signal);
+    expect(String(t.calls[0]?.body['text'])).toContain('<b>Критический инцидент #12: API down</b>');
+    expect(t.statements.some((s) => s.sql.includes('FROM users u'))).toBe(false);
+  });
+
   it('INTERIM Q-11: a channel naming a bot secret sends with that company bot', async () => {
     const t = setup({ config: { chat_id: CHAT, bot_token: { secret: 'telegram-bot-token' } } });
     expect(await t.sender.handle(row(toChannel), signal)).toEqual({ kind: 'sent' });
@@ -209,5 +234,57 @@ describe('TelegramSender', () => {
     const logged = JSON.stringify(t.logger.lines);
     for (const secret of [SHARED, CHAT, PERSON_CHAT, 'Ivan', 'API down']) expect(logged).not.toContain(secret);
     expect(t.logger.events()).toContain('notifier.telegram_chat_refused');
+  });
+});
+
+// ---- notices (T-340): the same chats, the built-in text of the notice, no keyboard ----
+
+describe('TelegramSender notices', () => {
+  const swap = oncallSwapPayload({ event: 'oncall.swap.requested', userId: USER, requestId: INCIDENT, scheduleId: ENV, fromUserId: FROM, toUserId: USER, startsAt: NOW + 3_600_000, endsAt: NOW + 7_200_000 });
+  const digest = digestPayload({ date: '2026-12-05', slotAt: NOW, timezone: 'Europe/Moscow', sections: [], envs: [], moreEnvs: 0, sloWarnings: [], moreSloWarnings: 0, sloSkipped: 0, sloUnavailable: false });
+  const noticeRow = (about: Notice['about'], target: Notice['target']): TakenRow => ({
+    orgId: ORG,
+    id: '78',
+    kind: 'notify',
+    attempts: 0,
+    maxAttempts: 5,
+    createdAtMs: NOW,
+    dueAtMs: null,
+    nowMs: NOW,
+    message: { kind: 'notice', payload: { v: 1, source: 'notice', parent: '70', key: 'k', channel: 'telegram', about, target } },
+  });
+
+  it('sends a swap notice to the private chat of the person: escaped HTML, the subject in bold, in their language, no keyboard', async () => {
+    const t = setup({ locale: 'en' });
+    expect(await t.sender.handle(noticeRow(swap, toContact), signal)).toEqual({ kind: 'sent' });
+    const body = t.calls[0]?.body ?? {};
+    expect(body).toMatchObject({ chat_id: PERSON_CHAT, parse_mode: 'HTML' });
+    expect(body).not.toHaveProperty('reply_markup');
+    const text = String(body['text']);
+    expect(text.split('\n')[0]).toBe('<b>Shift swap request from Anna &lt;b&gt;</b>');
+    expect(text).toContain('Schedule: Backend &amp; Ops');
+    expect(t.statements.some((s) => s.sql.includes('FROM incidents'))).toBe(false);
+  });
+
+  it('sends the digest to a chat of the company in Russian; a company bot is read with the common value of its secret', async () => {
+    const t = setup({ config: { chat_id: CHAT, bot_token: { secret: 'telegram-bot-token' } } });
+    expect(await t.sender.handle(noticeRow(digest, toChannel), signal)).toEqual({ kind: 'sent' });
+    expect(t.calls[0]?.url).toBe(`https://api.telegram.org/bot${COMPANY}/sendMessage`);
+    expect(String(t.calls[0]?.body['text'])).toMatch(/^<b>Дайджест Dozor за 05\.12\.2026<\/b>/);
+    expect(t.statements.find((s) => s.sql.includes('FROM secrets'))?.values[2]).toBeNull();
+    expect(t.marks).toEqual([{ kind: 'clear', channelId: CHANNEL }]);
+  });
+
+  it('a refusal is handled as for any message: a chat of the company waits, a private chat fails; a gone contact cancels', async () => {
+    const refused = { status: 403, body: { ok: false, error_code: 403, description: 'Forbidden: bot was kicked from the supergroup chat' } };
+    const chat = setup({ answer: refused });
+    expect(await chat.sender.handle(noticeRow(digest, toChannel), signal)).toEqual({ kind: 'retry', reason: 'telegram.bot_removed', retryAfterMs: CHAT_REFUSED_RETRY_MS });
+    const person = setup({ answer: { status: 403, body: { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' } } });
+    expect((await person.sender.handle(noticeRow(swap, toContact), signal)).kind).toBe('failed');
+    const gone = setup({ contactVerified: false });
+    expect(await gone.sender.handle(noticeRow(swap, toContact), signal)).toEqual({ kind: 'cancelled', reason: 'recipient_gone' });
+    expect(gone.calls).toEqual([]);
+    const noBot = setup({ sharedBot: null });
+    expect(await noBot.sender.handle(noticeRow(swap, toContact), signal)).toEqual({ kind: 'failed', reason: 'telegram.no_shared_bot' });
   });
 });

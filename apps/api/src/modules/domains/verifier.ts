@@ -1,12 +1,15 @@
 // Looks for the proof of a domain: the TXT record or the file of challenge.ts. Both ways go out from the API server to a name the
 // customer typed, so both are SSRF-safe:
-// - DNS: a TXT query of a public name (special-use names are refused before, name.ts) through a fresh c-ares resolver of the
-//   checkers; nothing is connected to, and the answer is only compared, never returned.
+// - DNS: a TXT query of a public name (special-use names are refused before, name.ts) through the PUBLIC resolvers of the cloud
+//   (CLOUD_PROBE_RESOLVERS, never the resolver of the API machine: T-203, T-355); nothing is connected to, and the answer is only
+//   compared, never returned.
 // - file: the HTTP checker of @dozor/checkers with a public-only address policy on port 443, https only, no redirects. Every address
 //   the name resolves to is checked before a connection; a name that resolves to a private, loopback, link-local or metadata address
 //   looks exactly like a name that does not exist (`hideForbiddenNames`), so the answer never tells which internal names exist.
+//   The name is resolved through the same public resolvers; Dozor's own addresses (CLOUD_PROBE_DENY_CIDRS) are refused too.
 // The outcome is one of three words: no error text, address, status or body of the target reaches the caller or the log.
 import {
+  cloudDnsTransport,
   createNetworkPolicy,
   type Dialer,
   type DnsTransport,
@@ -18,7 +21,9 @@ import {
   type ProbeEnv,
   runHttpCheck,
   systemClock,
+  withCloudDenyList,
 } from '@dozor/checkers/cloud';
+import { cloudProbeSettings } from '../checks/probe.ts';
 import { expectedValue, FILE_PATH, TXT_PREFIX } from './challenge.ts';
 
 /** `verified`: the proof is there. `not_found`: the name answered, the proof is not there. `unreachable`: no usable answer. */
@@ -140,7 +145,21 @@ export class ProbeDomainVerifier implements DomainVerifier {
   }
 }
 
-/** The verifier of the running API: the resolvers of the machine, real sockets. */
+/**
+ * The settings of the running API's look-up: `settings` with the cloud probe settings of `env` (cloudProbeSettings of checks/probe.ts,
+ * which refuses NODE_ENV=production without CLOUD_PROBE_DENY_CIDRS): names go to the public resolvers over `direct`, never to the
+ * resolver of the machine, and Dozor's own addresses join the deny list. Real sockets, the system CAs.
+ */
+export function productionProbeSettings(
+  settings: Pick<ProbeSettings, 'timeoutMs' | 'denyCidrs'>,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  direct: DnsTransport = nodeDnsTransport,
+): ProbeSettings {
+  const cloud = cloudProbeSettings(env);
+  return { timeoutMs: settings.timeoutMs, denyCidrs: withCloudDenyList(settings.denyCidrs, cloud), dns: cloudDnsTransport(cloud, direct), dialer: nodeDialer, trust: { kind: 'system' } };
+}
+
+/** The verifier of the running API (productionProbeSettings of the process environment). */
 export function productionVerifier(settings: Pick<ProbeSettings, 'timeoutMs' | 'denyCidrs'>): DomainVerifier {
-  return new ProbeDomainVerifier({ ...settings, dns: nodeDnsTransport, dialer: nodeDialer, trust: { kind: 'system' } });
+  return new ProbeDomainVerifier(productionProbeSettings(settings));
 }

@@ -10,9 +10,10 @@ notification rules, alert rules and the daily digest. Contracts: `@dozor/contrac
 | `POST /channels/{id}/test` | integrations.manage (admin) | channels.controller.ts, channel-test.ts |
 | `GET/PUT /routes` | view / integrations.manage (admin, Q-54) | documents.controller.ts |
 | `GET/PUT /templates/{event}/{channel}` | view / integrations.manage (admin, Q-54) | documents.controller.ts |
-| `GET/PUT /me/notification-rules` | view (viewer) | documents.controller.ts |
-| `GET/PUT /alert-rules` | view / rules.manage (engineer, environments) | rules.controller.ts, **not registered** |
-| `GET/PUT /digest` | view / org.settings (admin, Q-54) | rules.controller.ts, **not registered** |
+| `GET/PUT /me/notification-rules` | org.leave (viewer, reach `self`, INTERIM: T-311) | documents.controller.ts |
+| `GET/PUT /integrations` | view / integrations.manage (admin) | contract only, **no server** (T-311: needs a table and an owner answer) |
+| `GET/PUT /alert-rules` | view / rules.manage (engineer, environments) | rules.controller.ts |
+| `GET/PUT /digest` | view / org.settings (admin, Q-54) | rules.controller.ts |
 
 Every write locks the company row FOR NO KEY UPDATE first (store.ts), is audited, and runs in the transaction of the request.
 
@@ -23,9 +24,19 @@ Every write locks the company row FOR NO KEY UPDATE first (store.ts), is audited
 | channels, routes, templates, personal rules | live (registered, integration tests) |
 | channel test of a webhook | live (real POST, SSRF-safe) |
 | setWebhook of a company Telegram bot on create, config change and test | live when TELEGRAM_WEBHOOK_SECRET and an https PUBLIC_URL are set |
-| alert rules, digest | written and HTTP-tested, NOT registered: tables, registration and integration tests are **T-310** |
-| secrets usage.ts `webhookUses` counting channels | **T-310** (snippet at the end) |
-| `/integrations`, `/me/shift`, personal rules of env-limited members, test of telegram/email/push channels, default template text | **T-311** |
+| alert rules, digest | live (T-339): tables of T-310, SQL store, integration tests (rules.integration.ts); the engine applies the rules |
+| secrets usage.ts `webhookUses` counting channels | **open**: the file belongs to the secrets module (T-177); snippet at the end |
+| personal rules of env-limited members | live (T-311): the routes name the `self` action of core, see below |
+| `/me/shift` | live in the oncall module (T-311) |
+| `/integrations` | contract only (T-311): no table to keep the switches (a migration) and no integration exists yet (owner question) |
+| test of a shared-bot telegram channel | refused without sending (INTERIM Q-114, T-311) |
+| test of a company-bot telegram, email and push channel | not sent yet: `{ok: false}` (T-311 report: how to send them) |
+| default template text | live (T-334): a never-saved template answers the built-in default of core in the caller's language |
+
+Personal rules (T-311): `user_rules` rows are the caller's own and name nothing of the company, so a member limited to some environments
+keeps them too. The contract names `org.leave`, the one action of reach `self` in core (any valid scope passes, nothing of the company is
+shown or changed); a dedicated core action for personal settings should replace it (follow-up). The handler reads and writes only
+`user_id` = the caller, as before.
 
 ## Channels
 
@@ -35,7 +46,16 @@ Every write locks the company row FOR NO KEY UPDATE first (store.ts), is audited
   sees the channel (once usage.ts counts it, below).
 - The audit log keeps id, name, type, enabled, the names of the referenced secrets and the keys of the config: no URL (it may carry a
   token), no chat id, no address.
-- The answer carries the whole config as the contract says, the webhook URL included (risk: a viewer reads it).
+- A webhook URL (Slack, Discord, Teams incoming webhooks) is a bearer credential. The answer keeps the contract shape, but `config.url`
+  is whole only for a caller who has `integrations.manage` (`can` of core RBAC on the member; a token or any non-member never does).
+  Everyone else (viewer, engineer) reads `scheme://host/…` (`maskedUrl`, channels.ts; user info, path, query and
+  fragment cut; anything that is not a URL shows `…`). Same rule in the list and in the answer of PATCH/POST (`channelAnswer(row, reveal)`);
+  the audit log never holds the URL. Other members of the config (chat id, addresses) are not masked (not asked; personal data, open).
+- A `bot_token` secret is refused on create and PATCH (`validation_failed`, field `body.config.bot_token.secret`) unless EVERY stored
+  value has the BotFather form (`BOT_TOKEN` of telegram.ts): otherwise setWebhook would fail silently after the commit.
+- The test of a webhook uses the cloud probe settings of the checks module (`cloudProbeSettings`, checks/probe.ts, not a copy):
+  the host is resolved through `CLOUD_PROBE_RESOLVERS` (never the resolver of the API machine; egress UDP/TCP 53 to them) and
+  `CLOUD_PROBE_DENY_CIDRS` is refused; production does not start without that deny list (checks/README.md, T-355).
 
 ### Test (INTERIM)
 
@@ -46,7 +66,9 @@ nothing is written (the contract: not audited, not idempotent).
 - webhook: one POST through the HTTP checker of `@dozor/checkers` (public addresses only, https on port 443, no redirects), headers
   `X-Dozor-Event: test`, `X-Dozor-Delivery: dozor-test-<uuid>`, `X-Dozor-Signature` over an EMPTY body (the checker sends no body).
   A webhook the worker may reach (other port, http allowed by NOTIFIER_WEBHOOK_SCHEMES) can fail the test.
-- telegram, email, push: `{ok: false, error: "a test of this channel type is not available yet"}` (T-311). A company bot gets its
+- telegram of the shared Dozor bot (no `bot_token`): `{ok: false, error: TEST_ERRORS.sharedBot}`, nothing is sent (INTERIM Q-114: no
+  proof that the chat belongs to the company; a test must never reach a target the caller could not rightly save).
+- telegram of a company bot, email, push: `{ok: false, error: "a test of this channel type is not available yet"}` (T-311 open). A company bot gets its
   webhook registered first. The senders live in the worker; a test there needs an outbox source of its own.
 
 ### Telegram company bots (telegram.ts)
@@ -67,16 +89,31 @@ change of telegramBotsFromEnv only.
 
 - Routes: the whole matrix, channels of the company only, a repeated pair refused; only the difference is written.
 - Templates: `normaliseTemplate` (CRLF/CR to LF, the same function as the worker's) then core `validateTemplate`; a webhook takes no
-  template (`params.channel` refused). A template never saved answers `body: ""`, `updated_at: null` (the worker sends its built-in text).
+  template (`params.channel` refused).
+- A template never saved (T-334, templates.ts) answers `updated_at: null` and, as `body`, core `defaultTemplate(event, channel, locale)`:
+  the built-in words the worker sends (core notify/builtin.ts, one source) as an N5 template, in the language of the caller
+  (`users.locale`, exactly `en` is English, anything else Russian; DECISIONS T-264). The editor therefore starts from the built-in
+  text. Webhook and digest have no default: `body: ""`. A saved template is answered as stored, with its `updated_at`.
+- A saved default renders like the built-in text with two known differences the template language cannot express: the start is
+  given by the `datetime` filter in the zone of the company (`2026-12-05 11:00`) instead of an ISO instant in UTC, and a blank title
+  stays blank instead of the fallback title ("без названия" / "untitled"). The email subject and the push title are never templated.
 - Personal rules: core `validateUserRule` with the Q-52 limits (10 steps, 3600 s; `PERSONAL_LIMITS`, the worker's values), one rule
   per severity. Stored as the worker reads them: `steps [{channel, delay_s}]`, `quiet_hours {from, to[, timezone]}`. The worker
   ignores `quiet_hours.timezone` (it uses the zone of the person).
 
-## Alert rules and digest: tables needed (T-310)
+## Alert rules and digest (T-310 tables, T-339)
 
 rules.ts holds the logic (threshold validation, overrides, canChange over before and after); rules.http.test.ts runs it with an
-in-memory store. settings-store.ts is written against this migration; once it is in `packages/database`, register `RulesController`
-with `{ provide: SETTINGS_STORE, useValue: sqlSettingsStore() }` in module.ts and add the integration tests.
+in-memory store, rules.integration.ts against the database. `RulesController` is registered with `sqlSettingsStore()`.
+
+- An override's `env_id` is lower-cased before anything compares it (`normaliseRules`, as `requestedRoutes` does with channel ids):
+  the contract takes a uuid in either case, the database answers lower case. Two overrides of one environment that differ only by case
+  are refused (`body.overrides.<i>.env_id`).
+- The incident engine reads `alert_rules` and `alert_rule_overrides` itself (apps/worker/src/incidents/alert-rules.ts): flap_n,
+  flap_m, min_locations and the cooldowns are in effect per environment from the next round; the lifecycle fields and the thresholds
+  are stored and answered but not read by the janitor and the result evaluation yet (see the worker README).
+
+The migration as T-310 was asked to write it (the shape is fixed):
 
 ```js
 // packages/database/migrations/0003-NN-alert-rules-digest.cjs
@@ -114,12 +151,11 @@ module.exports = migration(__filename, {
 });
 ```
 
-Nothing reads the alert rules yet: the incident engine uses check columns and its interim parameters (apps/worker/src/incidents/params.ts);
-the digest has no sender. Both are follow-ups of the worker.
+The digest has no sender yet (a follow-up of the worker).
 
-## Secrets module (T-033), T-310
+## Secrets module (T-033): still open
 
-`apps/api/src/modules/secrets/usage.ts` must count the webhook channels that sign with a secret, so a replaced value is checked with
+Not done by T-339 (the file is owned by the secrets module, T-177). `apps/api/src/modules/secrets/usage.ts` must count the webhook channels that sign with a secret, so a replaced value is checked with
 `webhookSecretProblem` too:
 
 ```ts

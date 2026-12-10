@@ -1,4 +1,4 @@
-# public: the public status API (T-090, custom domains T-294)
+# public: the public status API (T-090, custom domains T-294, page name T-295)
 
 No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descriptors.ts): `/public/v1` (the contract, API.md) and
 `/api/public/v1` (landing, mockup Q2) until Q-68 is answered.
@@ -6,25 +6,36 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
 | Path (after the prefix) | What |
 |---|---|
 | `GET /{page}/status`, `/components`, `/incidents`, `/badge.svg` | contract `@dozor/contracts/public` |
-| `GET /{page}/feed.rss` | RSS 2.0 of the published updates (edge.ts; TODO-contract: no RSS content type in the contracts) |
+| `GET /{page}/feed.rss` | RSS 2.0 of the published updates (`public.feed`, `application/rss+xml`; a controller route since T-269) |
 | `POST /{page}/subscribe` | 202; email: double opt-in mail; rss: nothing stored; telegram and webhook: 422 `unsupported` for now |
-| `POST /{page}/subscriptions/confirm {token}` | TODO-contract; confirms (link of the mail, expires after `CONFIRM_TTL_SECONDS`) |
-| `POST /{page}/subscriptions/unsubscribe {token}` | TODO-contract; stops, any number of times |
-| `GET /domains/{host}` | TODO-contract (T-294); `{page: <slug>}` of a verified custom domain, for apps/status to route by Host |
+| `POST /{page}/subscriptions/confirm {token}` | `public.subscription.confirm`; confirms (link of the mail, expires after `CONFIRM_TTL_SECONDS`) |
+| `POST /{page}/subscriptions/unsubscribe {token}` | `public.subscription.unsubscribe`; stops, any number of times |
+| `GET /domains/{host}` | `public.domain` (contract since T-295); `{page: <slug>}` of a verified custom domain, for apps/status to route by Host |
 
-- What leaves (feed.ts): components (their page ids, names, state, daily uptime), updates written for the page, maintenance of the
-  page's services. Incidents and maintenance get opaque ids (`publicId`); titles are the names of the touched components
+- What leaves (feed.ts): the page name in the status answer (T-295, `publicPageName`: cut to 120 UTF-16 units, left out when what is left
+  is blank to the contract, e.g. a no-break space the column check lets through; the client then shows the slug), components (their page ids, names, state, daily uptime), updates written for the page, maintenance of the
+  page's services. Incidents and maintenance get opaque ids (`publicId`; `PublicId` of the contract says so); titles are the names of the touched components
   (`FEED_PARAMS.incidentTitle`); no check, service, member or company id, no check detail. There is no database role limited to
   published data: the page is found through the `lookup_public` RLS policy, the rest is read in a tenant scope and projected here.
 - Cache: one snapshot per page for 30 s per process (pages.ts), `Cache-Control: public, max-age=30` for the CDN. Parallel misses
-  of one slug share one read; a failed read is not kept; the editor's PATCH drops the page's snapshot in its own process.
-- RSS is answered before Nest routing, so the foundation's in-flight gate never sees it: the edge applies an InFlightLimiter of the
-  same class, key (`anon:<address>`) and cap (CALLER_MAX_IN_FLIGHT). The foundation does not export its own instance to modules.
+  of one slug share one read; a failed read is not kept; the editor's PATCH drops the page's snapshot in its own process (a renamed
+  page answers its new name at once there, elsewhere within 30 s, like the rest of the answer). No ETag (Express etag is off).
+- RSS is a route of the controller (T-269; before, the edge answered it with its own in-flight cap): the foundation's gates and the
+  request scopes apply as to the other reads, the edge only adds CORS and the cache header.
 - Text fields are cut by characters to the contract's UTF-16 bounds (`fit`, rows.ts): Postgres bounds text by code points. CORS: any origin,
   no credentials, preflight answered (edge.ts). `Cross-Origin-Resource-Policy: cross-origin` on these paths only.
 - Subscriptions: the mail goes after the COMMIT (`ctx.afterCommit`). Links are signed, not stored (links.ts; the subscribers table
-  has no token column). A confirmed subscriber asking again gets the same 202 and no mail. A stop voids older confirm links.
+  has no token column). A confirmed subscriber asking again gets the same 202 and the manage mail (T-271: its unsubscribe link and the
+  page; the choice of components does not change), so the answer and the number of mails are the same for every address. A stop voids
+  older confirm links. Update and maintenance mails are the worker's (apps/worker/src/notifier/status, signing the same unsubscribe links).
   Limits (`SUBSCRIBE_LIMITS`): POSTs per address (IPv6 /64) at the edge, subscriptions per email address (hashed) in the handler.
+- Subscribers per page (T-274, `SUBSCRIBERS_PER_PAGE`, PLACEHOLDER 10 000; module option `subscribersPerPage`): only a confirmed,
+  not stopped row holds a place. A full page answers 409 `limit_reached` to EVERY email subscribe request, also from a subscribed
+  address; nothing is written and no mail goes. Unconfirmed requests are not counted, so whether an address has a row never changes
+  the answer to it or to the next request (no enumeration), and requests nobody confirms cannot fill a page. The place is taken at
+  the confirm: a confirm of an unconfirmed or stopped row is refused the same way when the page is full (a confirmed row confirms
+  again freely). Subscribe and confirm lock the page row NO KEY UPDATE before counting (order: company KEY SHARE, page, subscriber,
+  as the worker's fan-out), so parallel confirms at the cap never pass it. RSS stores nothing and takes no place.
 - Settings (PROVISIONAL names, Q-24): `STATUS_LINK_KEYS` (base64 keys >= 32 bytes, comma separated, the first signs),
   `STATUS_PUBLIC_URL` (origin of apps/status; links are `<origin>/<slug>/subscription?confirm=` / `?unsubscribe=`, the page there POSTs
   the token), SMTP of the auth settings. Without any of them an email subscription answers 503 `unavailable`.
@@ -36,10 +47,19 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   Cache: an answer per host for 30 s per process, misses not kept, parallel misses share one read; a domain changed in the editor
   can answer for up to 30 s more in a process that has it (no eviction hook yet). `Cache-Control: public, max-age=30` like the others.
   The path shares its shape with `/{page}/badge.svg` and `/{page}/feed.rss` of a page named `domains`: those stay the page's (the
-  RSS edge answers first, the controller binds this route last; a database test pins it). Routing (the CNAME) is not checked (Q-67).
+  controller binds this route last; a database test pins it for the badge and the feed). Routing (the CNAME) is not checked (Q-67).
+
+- Days (T-274, days.ts): the daily bars are calendar dates of `FEED_PARAMS.dayZone`. A page has no time zone of its own (DATA_MODEL),
+  so `company` (interim) takes the company's (`orgs.timezone`, set at sign-up, BUSINESS_LOGIC 1), UTC when it is missing or unknown
+  to Intl; `utc` gives UTC days. The bounds (the first instant of each date, so 23 and 25 hour days at the clock changes, and a
+  midnight the clock jumps over starts the day when it is first shown) are computed with Intl and handed to the database as instants;
+  the hourly aggregates `check_results_1h` are cut by them with `width_bucket` (an hour counts to the day its start falls in: in a
+  zone with a half-hour offset the hour across midnight is the day before's). `historyDays` days (1..90, MAX_UPTIME_DAYS), today last;
+  published updates are read from the start of the first day.
 
 Open parameters (one place each): Q-68 `PUBLIC_API_PREFIXES`; Q-33 `FEED_PARAMS.severityState`; `FEED_PARAMS.environments`
-(production only), `incidentTitle`, `dayThresholds`, `maintenanceAheadDays`; `SUBSCRIBE_LIMITS`; `CONFIRM_TTL_SECONDS`; `BADGE_LOOK`.
+(production only), `incidentTitle`, `dayThresholds`, `maintenanceAheadDays`, `dayZone`; `SUBSCRIBE_LIMITS`; `CONFIRM_TTL_SECONDS`;
+`SUBSCRIBERS_PER_PAGE`; `BADGE_LOOK`.
 
-Known gaps: days are UTC (`uptime_daily`), not the page time zone; the cache and the limits are per process; the RSS route reads the
-database from a middleware (no pipeline transaction), read only.
+Known gaps: the cache and the limits are per process; unconfirmed subscriber rows stay in the table (they hold no place; only the
+subscribe limits bound them).

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   LIMITS,
   NONE,
+  Name,
   NoContent,
   RunFrom,
   Severity,
@@ -107,7 +108,16 @@ const storedHeartbeatFields = {
 export const Check = checkVariants('res', storedFields, storedHeartbeatFields);
 
 // ---- test run (POST /checks/test) ----
-export const TestCheckRequest = checkVariants('req', { env_id: Uuid, run_from: RunFrom }, { env_id: Uuid });
+/**
+ * An HTTP check is `base_url` of its service in `env_id` + `path` (DATA_MODEL), so a run needs the service: `service_id` is optional
+ * (required by the server for `http`, and for the stored environments of the service in the rights check). `timeout_ms` is optional
+ * too: 5000 ms when absent, at most what the server allows for a test. Both are additive: a body without them keeps working.
+ */
+export const TestCheckRequest = checkVariants(
+  'req',
+  { env_id: Uuid, run_from: RunFrom, service_id: Uuid.optional(), timeout_ms: TimeoutMs.optional() },
+  { env_id: Uuid, service_id: Uuid.optional() },
+);
 export const TestPhases = z.object({
   dns: z.number().min(0).nullable(),
   tcp: z.number().min(0).nullable(),
@@ -135,14 +145,36 @@ export const ResultsQuery = z.strictObject({
   to: Timestamp.optional(),
   step: ResultStep.optional(),
 });
+/** At most this many subject alternative names of one certificate (the stored lists of the worker hold at most 50 items). */
+export const MAX_CERT_SAN = 50;
+/**
+ * K4 (T-350): the server's certificate as one SSL result stored it (`details.chain[0]` and `details.tls_version` of the worker's
+ * payload). `days_left` is counted by the API at the time of the request (whole days, rounded down, negative once expired: core
+ * sslDaysLeft), not the days the worker counted when it ran. `san` is null when the result does not store the names (the worker
+ * does not store them yet); `tls` is the protocol as the TLS library names it (`TLSv1.3`), null when the handshake did not say.
+ */
+export const CertificateReading = z.object({
+  issuer: text(1000).nullable(),
+  valid_to: Timestamp,
+  days_left: z.int(),
+  san: list(text(256, 1), MAX_CERT_SAN).nullable(),
+  tls: text(32, 1).nullable(),
+});
 export const RawResultPoint = z.object({
   time: Timestamp,
   env_id: Uuid,
   location: text(64),
   ok: z.boolean(),
+  /** `no_data`: the probe produced nothing (an agent offline); it is not a failure of the target, and `ok` is false for it. */
+  outcome: z.enum(['ok', 'fail', 'no_data']),
   latency_ms: z.int().min(0).nullable(),
   status: z.int().nullable(),
   error: text(1000).nullable(),
+  /**
+   * Only on the results of an SSL check (absent for every other kind): the certificate this result saw; null when it saw none or
+   * its stored details cannot be read (a failure before the handshake, no_data, an older or broken payload). Never guessed.
+   */
+  cert: CertificateReading.nullable().optional(),
 });
 export const AggregatedResultPoint = z.object({
   time: Timestamp,
@@ -158,6 +190,23 @@ export const ResultsResponse = z.object({
   next_cursor: text(512, 1).nullable(),
   points: list(z.union([AggregatedResultPoint, RawResultPoint]), MAX_RESULT_POINTS),
 });
+
+// ---- checks that run nowhere (GET /checks/not-running, Q-62) ----
+/** Why a check runs nowhere: it is kept and shown, never deleted. */
+export const NOT_RUNNING_REASONS = ['no_environments', 'agent_removed', 'agent_offline'] as const;
+export const NotRunningReason = z.enum(NOT_RUNNING_REASONS);
+/** At most this many rows; `truncated` says there are more. */
+export const MAX_NOT_RUNNING = 1000;
+export const NotRunningCheck = z.object({
+  id: Uuid,
+  kind: z.string().max(20),
+  /** A label made from the kind and the config (a check has no name of its own): `GET /health`, `db.example.com:5432`. */
+  name: text(200),
+  service_id: Uuid,
+  service_name: Name,
+  reason: NotRunningReason,
+});
+export const NotRunningResponse = z.object({ items: list(NotRunningCheck, MAX_NOT_RUNNING), truncated: z.boolean() });
 
 const CHECKS = userOrToken('checks:write');
 const CheckIdParams = z.strictObject({ id: Uuid });
@@ -190,5 +239,11 @@ export const checksTest = defineEndpoint({ ...NONE, id: 'checks.test', action: '
 /** Results: raw or aggregated by step */
 export const checksResults = defineEndpoint({ ...NONE, id: 'checks.results', action: 'checks.view', method: 'GET', path: '/api/v1/checks/{id}/results', auth: USER, params: CheckIdParams, query: ResultsQuery, response: ResultsResponse, summary: 'Results: raw or aggregated by step' });
 
-export const endpoints = [checksList, checksCreate, checksUpdate, checksDelete, checksTest, checksResults] as const;
+/** One check (the form of a check cannot edit without it). Visible as in the list of its service. */
+export const checksGet = defineEndpoint({ ...NONE, id: 'checks.get', action: 'checks.view', method: 'GET', path: '/api/v1/checks/{id}', auth: CHECKS, params: CheckIdParams, response: Check, summary: 'One check' });
+
+/** Checks that run nowhere, with the reason (Q-62). Routed before `/checks/{id}`. */
+export const checksNotRunning = defineEndpoint({ ...NONE, id: 'checks.notRunning', action: 'checks.view', method: 'GET', path: '/api/v1/checks/not-running', auth: USER, response: NotRunningResponse, summary: 'Checks that run nowhere, with the reason' });
+
+export const endpoints = [checksList, checksCreate, checksUpdate, checksDelete, checksTest, checksResults, checksNotRunning, checksGet] as const;
 

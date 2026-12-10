@@ -34,6 +34,8 @@ interface MemberRow {
 
 let rows: Row[];
 let members: MemberRow[];
+/** Ids of the archived environments of the company (environments.archived_at IS NOT NULL). */
+let archived: string[];
 let touched: Date[];
 let updatedRows: number;
 
@@ -59,6 +61,15 @@ const models = {
   Membership: {
     findOne: (options: unknown) => Promise.resolve(members.find((m) => m.userId === where(options)['userId']) ?? null),
   },
+  Environment: {
+    // Only the query of tokens/access.ts is answered: the archived ones. Any other condition is a mistake of the code under test.
+    findAll: (options: unknown) => {
+      const condition = where(options)['archivedAt'] as Record<symbol, unknown> | undefined;
+      const symbols = condition === undefined ? [] : Object.getOwnPropertySymbols(condition);
+      if (symbols.length !== 1 || condition?.[symbols[0]!] !== null || symbols[0]!.description !== 'ne') throw new Error('unexpected environment query');
+      return Promise.resolve(archived.map((id) => ({ id, archivedAt: new Date(0) })));
+    },
+  },
 };
 
 const database = {
@@ -79,6 +90,7 @@ async function principal(authorization = `Bearer ${value}`): Promise<Principal |
 beforeEach(() => {
   rows = [{ id: TOKEN_ID, tokenHash: issued.hash, scopes: [...ALL], scopeKind: 'all', envScope: [], createdBy: CREATOR, expiresAt: null, lastUsedAt: null }];
   members = [{ userId: CREATOR, role: 'admin', scopeKind: 'all', envScope: [], teams: [] }];
+  archived = [];
   touched = [];
   updatedRows = 1;
 });
@@ -127,6 +139,25 @@ describe('ApiTokenAuthenticator', () => {
     members[0] = { ...members[0]!, role: 'engineer', scopeKind: 'list', envScope: [DEV] };
     expect(await principal()).toMatchObject({ envScope: [DEV] });
     members[0] = { ...members[0], scopeKind: 'list', envScope: [] };
+    expect(await principal()).toMatchObject({ envScope: [] });
+  });
+
+  it('archived environments grant nothing: they leave the token and the creator scope, a list never widens (T-177)', async () => {
+    rows[0]!.scopeKind = 'list';
+    rows[0]!.envScope = [DEV, PROD];
+    archived = [PROD.toUpperCase()];
+    expect(await principal()).toMatchObject({ envScope: [DEV] });
+    // Every environment of the token archived: nothing, never every environment.
+    archived = [DEV, PROD];
+    expect(await principal()).toMatchObject({ envScope: [] });
+    // A token of every environment stays so (the readers skip archived environments themselves); a creator limited to an archived one
+    // gives the token nothing there.
+    rows[0] = { ...rows[0]!, scopeKind: 'all', envScope: [] };
+    archived = [PROD];
+    expect(await principal()).toMatchObject({ envScope: null });
+    members[0] = { ...members[0]!, role: 'engineer', scopeKind: 'list', envScope: [DEV, PROD] };
+    expect(await principal()).toMatchObject({ envScope: [DEV] });
+    members[0] = { ...members[0], scopeKind: 'list', envScope: [PROD] };
     expect(await principal()).toMatchObject({ envScope: [] });
   });
 
@@ -183,6 +214,13 @@ describe('ApiTokenAuthenticator', () => {
       expect(await authenticator.reread(scope, was, 'share')).toMatchObject({ scopes: [], envScope: [] });
       rows = [];
       await expect(authenticator.reread(scope, was, 'share')).rejects.toMatchObject({ code: 'token_invalid' });
+    });
+
+    it('archived environments leave the scope also in the transaction of the request', async () => {
+      rows[0]!.scopeKind = 'list';
+      rows[0]!.envScope = [DEV, PROD];
+      archived = [DEV];
+      for (const lock of ['share', 'none'] as const) expect(await authenticator.reread(scope, was, lock)).toMatchObject({ envScope: [PROD] });
     });
 
     it('refuses a principal that is not a token', async () => {

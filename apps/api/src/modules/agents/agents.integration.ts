@@ -2,8 +2,9 @@
 // (the client is the `ws` package of apps/agent, the library the agent itself connects with), isolation between agents and companies,
 // results with de-duplication and the engine in their transaction, and the offline incident.
 import 'reflect-metadata';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { CreatedAgent } from '@dozor/contracts/agents';
 import { parseKeyring } from '@dozor/crypto/keyring';
@@ -13,10 +14,14 @@ import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { AGENT_COMMANDS, type AgentCommands } from './commands.ts';
+import { markOffline } from './incidents.ts';
+import { DATABASE_PACKAGE, url } from '../../../test/slots.ts';
 import { defineAgentsModule } from './module.ts';
 import { INTERIM_AGENT_PARAMS } from './params.ts';
 import { roundOf } from './results.ts';
 import { AgentStore, type ResultEngine } from './store.ts';
+import { ApiError } from '../../app/errors.ts';
+import { insertAgent } from './agents.controller.ts';
 
 // The WebSocket client of the agent (apps/agent depends on ws; the API does not need it outside this test).
 interface WsClient {
@@ -62,6 +67,12 @@ let viewer: Person;
 let a: Company;
 let b: Company;
 let secondEnv: string;
+
+interface PgClient {
+  connect(): Promise<void>;
+  query(sql: string): Promise<{ rows: { n: number }[] }>;
+  end(): Promise<void>;
+}
 const engine = new RecordingEngine();
 
 async function call(path: string, options: { method?: string; user?: string; org?: string; body?: unknown } = {}) {
@@ -140,7 +151,7 @@ beforeAll(async () => {
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
     modules: [
-      { name: 'agents', module: defineAgentsModule({ engine }) },
+      { name: 'agents', module: defineAgentsModule({ engine, results: null }) },
       { name: 'test-auth', module: TestAuthModule, authenticators: [HeaderAuthenticator] },
     ],
   });
@@ -372,12 +383,15 @@ describe('agent unavailable', () => {
     expect(await store.markOffline(agent)).toMatchObject({ opened: 0, noData: 0, skipped: true });
     await silentFor(agent, 60_100);
     const stored = await lastSeenOf(agent);
-    expect(await store.markOffline(agent)).toEqual({ opened: 2, noData: 1, skipped: false, lastSeenAt: stored, retryInMs: null });
+    const report = await store.markOffline(agent);
+    expect(report).toEqual({ opened: 2, noData: 1, skipped: false, lastSeenAt: stored, retryInMs: null, judgedAt: expect.any(Number) as unknown });
     expect((await store.markOffline(agent)).skipped).toBe(true);
     const incidents = await db.tenant(a.orgId, ({ query }) =>
-      query("SELECT id, number, env_id, status, severity FROM incidents WHERE agent_id = $1 AND kind = 'agent_offline' ORDER BY env_id", [created.agent.id]),
+      query("SELECT id, number, env_id, status, severity, started_at FROM incidents WHERE agent_id = $1 AND kind = 'agent_offline' ORDER BY env_id", [created.agent.id]),
     );
     expect(incidents).toHaveLength(2);
+    // T-287: the judgement time the session sends in agent.status offline is the time stored in the incidents
+    expect(incidents.map((i) => (i['started_at'] instanceof Date ? i['started_at'].getTime() : null))).toEqual([report.judgedAt, report.judgedAt]);
     expect(new Set(incidents.map((i) => i['number'])).size).toBe(2);
     expect(incidents.every((i) => i['status'] === 'triggered')).toBe(true);
     const outbox = await db.tenant(a.orgId, ({ query }) => query("SELECT payload FROM outbox WHERE kind = 'notify' AND payload->>'incidentId' = ANY ($1::text[])", [incidents.map((i) => String(i['id']))]));
@@ -390,6 +404,115 @@ describe('agent unavailable', () => {
     expect(state).toMatchObject({ wasOffline: true, closed: 2 });
     const after = await db.tenant(a.orgId, ({ query }) => query("SELECT status FROM incidents WHERE agent_id = $1", [created.agent.id]));
     expect(after.map((r) => r['status'])).toEqual(['resolved', 'resolved']);
+  });
+
+  it('T-238: an archived environment gets no offline incident (the live one does); an agent of archived environments only goes offline quietly', async () => {
+    const archivedEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) =>
+      (await models.Environment.create({ orgId, name: 'Old', key: `old-${randomUUID().slice(0, 6)}`, oncallEnabled: false }, { transaction })).id,
+    );
+    const both = await register(a, [a.envId, archivedEnv], 'half-archived');
+    const only = await register(a, [archivedEnv], 'all-archived');
+    await db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt: new Date() }, { where: { id: archivedEnv }, transaction }));
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
+    for (const created of [both, only]) {
+      const agent = { agentId: created.agent.id, orgId: a.orgId };
+      await store.connected(agent, null);
+      await silentFor(agent, 61_000);
+    }
+    expect(await store.markOffline({ agentId: both.agent.id, orgId: a.orgId })).toMatchObject({ opened: 1, skipped: false });
+    expect(await store.markOffline({ agentId: only.agent.id, orgId: a.orgId })).toMatchObject({ opened: 0, skipped: false });
+    const rows = await db.tenant(a.orgId, ({ query }) =>
+      query('SELECT agent_id, env_id FROM incidents WHERE agent_id = ANY ($1::uuid[])', [[both.agent.id, only.agent.id]]),
+    );
+    expect(rows).toEqual([{ agent_id: both.agent.id, env_id: a.envId }]);
+    const statuses = await db.tenant(a.orgId, ({ query }) => query('SELECT status FROM agents WHERE id = ANY ($1::uuid[])', [[both.agent.id, only.agent.id]]));
+    expect(statuses.map((r) => r['status'])).toEqual(['offline', 'offline']);
+    // Registering with the archived environment is refused like an unknown one (400 on env_ids), never the 409 of the trigger.
+    const refused = await call('/api/v1/agents', { method: 'POST', user: owner.userId, org: a.orgId, body: { name: 'late', env_ids: [a.envId, archivedEnv] } });
+    expect(refused.status).toBe(400);
+    expect(refused.body).toMatchObject({ error: { code: 'validation_failed', field: 'env_ids' } });
+  });
+
+  it('T-238: a judgement that waited for the company row of an archive opens nothing in the environment archived meanwhile, and says so', async () => {
+    const created = await register(a, [a.envId, secondEnv], 'raced-offline');
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    await store.connected(agent, null);
+    await silentFor(agent, 61_000);
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let held = (): void => undefined;
+    const holding = new Promise<void>((resolve) => {
+      held = resolve;
+    });
+    // pg_stat_activity is not a statement of a scope (the guard refuses it): a plain client of the app role on the slot database.
+    const { Client } = createRequire(join(DATABASE_PACKAGE, 'package.json'))('pg') as { Client: new (options: { connectionString: string }) => PgClient };
+    const watcher = new Client({ connectionString: url('dozor_app') });
+    await watcher.connect();
+    try {
+      // The archive as the environments module does it: the company row first, then the environment; committed only when released.
+      const side = db.tenant(a.orgId, async ({ query }) => {
+        await query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [a.orgId]);
+        await query('UPDATE environments SET archived_at = now() WHERE org_id = $1 AND id = $2', [a.orgId, secondEnv]);
+        held();
+        await released;
+      });
+      await holding;
+      const refused: unknown[] = [];
+      const judged = db.tenant(a.orgId, ({ query }) =>
+        markOffline(query, a.orgId, created.agent.id, INTERIM_AGENT_PARAMS, { info: (event, fields) => refused.push([event, fields?.['envId']]) }),
+      );
+      try {
+        // The judgement read both environments as live and now waits for the company row (its first opening).
+        const until = Date.now() + 15_000;
+        for (;;) {
+          const { rows } = await watcher.query(
+            "SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND application_name = 'dozor-api-it' AND datname = current_database()",
+          );
+          if ((rows[0]?.n ?? 0) > 0) break;
+          if (Date.now() > until) throw new Error('the judgement never waited for the company row');
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      } finally {
+        release();
+        await side;
+      }
+      expect(await judged).toMatchObject({ opened: 1, skipped: false });
+      expect(refused).toEqual([['incident.open_refused', secondEnv]]);
+      const rows = await db.tenant(a.orgId, ({ query }) => query('SELECT env_id FROM incidents WHERE agent_id = $1', [created.agent.id]));
+      expect(rows).toEqual([{ env_id: a.envId }]);
+    } finally {
+      await watcher.end();
+      // secondEnv is shared by the other tests of the file.
+      await db.tenant(a.orgId, ({ query }) => query('UPDATE environments SET archived_at = NULL WHERE org_id = $1 AND id = $2', [a.orgId, secondEnv]));
+    }
+  });
+
+  it('T-238: the 23503 of the trigger (agents_env_refs) on the insert of an agent with an archived environment is the 400 of the API', async () => {
+    const archivedEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+      const env = await models.Environment.create({ orgId, name: 'Gone', key: `gone-${randomUUID().slice(0, 6)}`, oncallEnabled: false }, { transaction });
+      await models.Environment.update({ archivedAt: new Date() }, { where: { id: env.id }, transaction });
+      return env.id;
+    });
+    // The insert of the controller (insertAgent, in a savepoint) without the check before it, as a race with an archive would reach it:
+    // the trigger refuses inside the request's scope, and the answer is the 400 of the check, never the generic 409.
+    const name = `raced-${randomUUID().slice(0, 6)}`;
+    const answer = await db
+      .tenant(a.orgId, async (scope) => {
+        await insertAgent(scope, { orgId: a.orgId, name, tokenHash: randomBytes(32), envIds: [a.envId, archivedEnv] });
+        return null;
+      })
+      .then(
+        () => null,
+        (reason: unknown) => reason,
+      );
+    expect(answer).toBeInstanceOf(ApiError);
+    expect(answer).toMatchObject({ code: 'validation_failed', status: 400, field: 'env_ids' });
+    // A live environment goes through the same form.
+    const made = await db.tenant(a.orgId, async (scope) => (await insertAgent(scope, { orgId: a.orgId, name, tokenHash: randomBytes(32), envIds: [a.envId] })).id);
+    expect(typeof made).toBe('string');
   });
 
   it('a late heartbeat of a connection that another process judged offline brings the agent back and closes its incidents', async () => {
@@ -522,5 +645,144 @@ describe('T-218 follow-ups over a real WebSocket', () => {
     expect(syncWithOwn).toBeLessThan(types.indexOf('check.run_now'));
     expect(client.messages.filter((m) => (m as { type: string }).type === 'check.run_now')).toEqual([{ type: 'check.run_now', check_id: own }]);
     client.socket.close();
+  });
+});
+
+describe('discovered services (T-252)', () => {
+  type Listed = { agent_id: string; discovered_at: string | null; items: { kind: string; host: string; port: number }[] };
+  const discoveries = async (agentId: string, user = viewer.userId, org = a.orgId) => call(`/api/v1/agents/${agentId}/discoveries`, { user, org });
+  const listed = async (agentId: string): Promise<Listed> => {
+    const answer = await discoveries(agentId);
+    expect(answer.status).toBe(200);
+    return answer.body as unknown as Listed;
+  };
+  const rowsOf = (company: Company, agentId: string) =>
+    db.tenant(company.orgId, ({ query }) => query('SELECT kind, host, port, seen_at FROM agent_discoveries WHERE agent_id = $1 ORDER BY host, port', [agentId]));
+  const many = (n: number, prefix = 'h') => Array.from({ length: n }, (_, i) => ({ kind: 'http' as const, host: `${prefix}${String(i).padStart(4, '0')}`, port: 80 }));
+
+  it('a discover.result over the socket is stored before its pong and a viewer reads it; a second list on the connection or after a quick reconnect is acknowledged, not stored', async () => {
+    const created = await register(a, [a.envId], 'discovering');
+    expect(await listed(created.agent.id)).toEqual({ agent_id: created.agent.id, discovered_at: null, items: [] });
+    const client = await connect(created.token);
+    await waitFor(() => client.messages.length > 0);
+    const pongs: string[] = [];
+    client.socket.on('pong', (data) => pongs.push(Buffer.from(data as Buffer).toString('hex')));
+    const send = async (items: unknown[], n: number) => {
+      client.socket.send(JSON.stringify({ type: 'discover.result', items }));
+      client.socket.ping(Buffer.from([0, 0, 0, n]));
+      await waitFor(() => pongs.length === n);
+    };
+    await send(
+      [
+        { kind: 'postgres', host: 'DB.internal', port: 5432 },
+        { kind: 'mysql', host: 'db.internal', port: 3306 },
+        { kind: 'redis', host: '10.0.0.9', port: 6379 },
+      ],
+      1,
+    );
+    // when the pong arrived the list was committed
+    const first = await listed(created.agent.id);
+    expect(first.items).toEqual([
+      { kind: 'redis', host: '10.0.0.9', port: 6379 },
+      { kind: 'postgres', host: 'db.internal', port: 5432 },
+    ]);
+    expect(first.discovered_at).not.toBeNull();
+    const stored = await rowsOf(a, created.agent.id);
+    expect(stored.map((row) => (row['seen_at'] as Date).toISOString())).toEqual([first.discovered_at, first.discovered_at]);
+    // T-252 review: one list per connection, and per agent at most one write per discoveryMinIntervalMs (also across a reconnect)
+    await send([{ kind: 'kafka', host: 'kafka-1', port: 9092 }], 2);
+    expect(await listed(created.agent.id)).toEqual(first);
+    expect(client.socket.readyState).toBe(1);
+    client.socket.close();
+    await client.closed;
+    const again = await connect(created.token);
+    await waitFor(() => again.messages.length > 0);
+    const againPongs: number[] = [];
+    again.socket.on('pong', () => againPongs.push(1));
+    again.socket.send(JSON.stringify({ type: 'discover.result', items: [] }));
+    again.socket.ping(Buffer.from([0, 0, 0, 9]));
+    await waitFor(() => againPongs.length === 1);
+    expect(await listed(created.agent.id)).toEqual(first);
+    again.socket.close();
+  });
+
+  it('the store replaces a list, keeps an equal one (only its time moves) and stores an empty one with its time', async () => {
+    const created = await register(a, [a.envId], 'discover-replace');
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, engine);
+    const at = (await store.connected(agent, null))?.lastSeenAt ?? 0;
+    const pg = { kind: 'postgres' as const, host: 'db', port: 5432 };
+    const kafka = { kind: 'kafka' as const, host: 'kafka-1', port: 9092 };
+    expect(await store.writeDiscoveries(agent, [pg, kafka], at)).toBe('written');
+    const first = await listed(created.agent.id);
+    const seenAt = (await rowsOf(a, created.agent.id)).map((row) => (row['seen_at'] as Date).toISOString());
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await store.writeDiscoveries(agent, [kafka, pg], at)).toBe('unchanged');
+    const same = await listed(created.agent.id);
+    expect(same.items).toEqual(first.items);
+    expect(Date.parse(same.discovered_at ?? '')).toBeGreaterThan(Date.parse(first.discovered_at ?? ''));
+    expect((await rowsOf(a, created.agent.id)).map((row) => (row['seen_at'] as Date).toISOString())).toEqual(seenAt);
+    expect(await store.writeDiscoveries(agent, [kafka], at)).toBe('written');
+    expect((await listed(created.agent.id)).items).toEqual([kafka]);
+    expect(await store.writeDiscoveries(agent, [], at)).toBe('written');
+    const empty = await listed(created.agent.id);
+    expect(empty.items).toEqual([]);
+    expect(empty.discovered_at).not.toBeNull();
+    expect(await store.writeDiscoveries(agent, [], at)).toBe('unchanged');
+  });
+
+  it('a list of an older connection never replaces one of a newer connection; a later list of the same connection does', async () => {
+    const created = await register(a, [a.envId], 'discover-order');
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, engine);
+    const older = await store.connected(agent, null);
+    await new Promise((r) => setTimeout(r, 5));
+    const newer = await store.connected(agent, null);
+    expect(older).not.toBeNull();
+    expect(newer).not.toBeNull();
+    const olderAt = older?.lastSeenAt ?? 0;
+    const newerAt = newer?.lastSeenAt ?? 0;
+    expect(newerAt).toBeGreaterThan(olderAt);
+    expect(await store.writeDiscoveries(agent, [{ kind: 'http', host: 'new', port: 80 }], newerAt)).toBe('written');
+    expect(await store.writeDiscoveries(agent, [{ kind: 'http', host: 'old', port: 80 }], olderAt)).toBe('stale');
+    expect((await listed(created.agent.id)).items).toEqual([{ kind: 'http', host: 'new', port: 80 }]);
+    expect(await store.writeDiscoveries(agent, [{ kind: 'http', host: 'newer', port: 80 }], newerAt)).toBe('written');
+    expect((await listed(created.agent.id)).items).toEqual([{ kind: 'http', host: 'newer', port: 80 }]);
+    expect(await store.writeDiscoveries({ agentId: randomUUID(), orgId: a.orgId }, [], newerAt)).toBe('gone');
+  });
+
+  it('two writers of one agent at once: the stored list is one of the two whole, never a mix; 1000 at most, and they go with the agent', async () => {
+    const created = await register(a, [a.envId], 'discover-race');
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, engine);
+    const at = (await store.connected(agent, null))?.lastSeenAt ?? 0;
+    const left = many(1000, 'l');
+    const right = many(700, 'r');
+    expect(await Promise.all([store.writeDiscoveries(agent, left, at), store.writeDiscoveries(agent, right, at)])).toEqual(['written', 'written']);
+    const hosts = (await rowsOf(a, created.agent.id)).map((row) => String(row['host']));
+    expect([1000, 700]).toContain(hosts.length);
+    expect(hosts.every((host) => host.startsWith(hosts.length === 1000 ? 'l' : 'r'))).toBe(true);
+    // the table refuses a 1001st row whoever writes it
+    await expect(store.writeDiscoveries(agent, many(1001), at)).rejects.toThrow();
+    expect((await rowsOf(a, created.agent.id)).length).toBe(hosts.length);
+    expect((await listed(created.agent.id)).items).toHaveLength(hosts.length);
+    expect((await call(`/api/v1/agents/${created.agent.id}`, { method: 'DELETE', user: owner.userId, org: a.orgId })).status).toBe(204);
+    expect(await rowsOf(a, created.agent.id)).toEqual([]);
+  });
+
+  it('who: a viewer of the company reads; a member limited to environments is refused; another company, a non-member and unknown ids are 404', async () => {
+    const created = await register(a, [a.envId], 'discover-access');
+    const limited = await createPerson(db);
+    await addMember(db, a, limited, 'admin', [a.envId]);
+    const refused = await discoveries(created.agent.id, limited.userId);
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ error: { code: 'env_scope_denied' } });
+    expect((await discoveries(created.agent.id, owner.userId, b.orgId)).status).toBe(404);
+    expect((await discoveries(randomUUID())).status).toBe(404);
+    expect((await discoveries('not-a-uuid')).status).toBe(400);
+    const stranger = await createPerson(db);
+    // not a member: the pipeline does not reveal the company (404)
+    expect((await discoveries(created.agent.id, stranger.userId)).status).toBe(404);
+    expect((await discoveries(created.agent.id, viewer.userId)).status).toBe(200);
   });
 });

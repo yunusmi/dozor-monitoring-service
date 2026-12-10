@@ -10,7 +10,7 @@ import PageHeader from '../../components/PageHeader.astro';
 import { t, type MessageKey } from '../../i18n';
 import { getComponents, isSlug, pagePath, pageUrl, subscribeEmail } from '../../lib/api';
 import { publicOrigin } from '../../lib/config';
-import { pageName } from '../../lib/page-name';
+import { headerName } from '../../lib/page-name';
 import { readSubscribeForm, subscribeFailure } from '../../lib/subscribe';
 import { href, viewStateOf } from '../../lib/view-state';
 
@@ -76,7 +76,8 @@ if (notFound) {
   Astro.response.headers.set('cache-control', showSent || components === null ? 'no-store' : `public, max-age=${PUBLIC_CACHE_SECONDS}`);
 }
 
-const name = isSlug(slug) ? pageName(slug) : '';
+// The page name of the status answer (shared read cache; the slug without one). Customer text: Astro escapes it.
+const name = isSlug(slug) && !notFound ? await headerName(slug, Astro.clientAddress) : '';
 const path = isSlug(slug) ? pagePath(Astro.locals, slug, '/subscribe') : '/';
 const emailError = error === 'subscribe.error.emailRequired' || error === 'subscribe.error.emailInvalid' ? error : null;
 const componentsError = error === 'subscribe.error.componentsRequired' || error === 'subscribe.error.componentsChanged' ? error : null;

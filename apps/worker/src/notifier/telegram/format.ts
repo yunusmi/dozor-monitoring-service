@@ -24,6 +24,12 @@ export function builtInHtml(facts: MessageFacts): string {
   return truncateRenderedHtml(html, TELEGRAM_MAX_LENGTH).text;
 }
 
+/** The HTML of a notice (T-340) from its plain built-in texts: the subject in bold, the body below, every line escaped, cut to the limit. */
+export function noticeHtml(subject: string, body: string): string {
+  const html = [`<b>${escapeHtml(subject)}</b>`, ...(body === '' ? [] : body.split('\n').map(escapeHtml))].join('\n');
+  return truncateRenderedHtml(html, TELEGRAM_MAX_LENGTH).text;
+}
+
 export function telegramText(facts: MessageFacts, template: string | null): TelegramText {
   if (template === null) return { text: builtInHtml(facts), problems: [] };
   const result = renderTemplate(normaliseTemplate(template), templateContext(facts), {

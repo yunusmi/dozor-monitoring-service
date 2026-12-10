@@ -4,7 +4,7 @@
 import { DecryptError, decrypt, encrypt } from '@dozor/crypto/envelope';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { Secret as Hidden } from '@dozor/crypto/redact';
-import type { TenantScope } from '@dozor/database/client';
+import { Op, type Row, type TenantScope } from '@dozor/database/client';
 import type { ApiModels, Logger } from '../../app/index.ts';
 import { earliestExpiry, readCaBundle } from './ca.ts';
 import type { StoredSecret } from './view.ts';
@@ -53,11 +53,21 @@ export async function loadSecrets(tenant: Tenant, id?: string, lock: Lock = 'non
   return rows.map((row) => ({ id: row.id, name: row.name, type: row.type, updatedAt: row.updatedAt, values: bySecret.get(row.id) ?? [] }));
 }
 
-/** The environments of the company; `lock`: FOR KEY SHARE, so none is deleted while a value for one of them is written. */
+/**
+ * The environments of the company that are not archived (Q-65: an archived one grants nothing, so no value is written for it and a
+ * reader limited to it sees nothing there); `lock`: FOR KEY SHARE, so none is deleted while a value for one of them is written.
+ */
 export async function companyEnvIds(tenant: Tenant, lock: boolean): Promise<string[]> {
   const { models, transaction } = tenant;
-  const rows = await models.Environment.findAll({ attributes: ['id'], transaction, ...(lock ? { lock: transaction.LOCK.KEY_SHARE } : {}) });
+  const rows = await models.Environment.findAll({ attributes: ['id'], where: { archivedAt: null }, transaction, ...(lock ? { lock: transaction.LOCK.KEY_SHARE } : {}) });
   return rows.map((row) => row.id);
+}
+
+/** The archived environments of the company (lower case). */
+export async function archivedEnvIds(tenant: Tenant): Promise<ReadonlySet<string>> {
+  const { models, transaction } = tenant;
+  const rows = await models.Environment.findAll({ attributes: ['id'], where: { archivedAt: { [Op.ne]: null } }, transaction });
+  return new Set(rows.map((row) => row.id.toLowerCase()));
 }
 
 export async function secretNameTaken(tenant: Tenant, name: string, exceptId?: string): Promise<boolean> {
@@ -144,19 +154,69 @@ function readStoredExpiry(tenant: Tenant, keyring: Keyring, logger: Logger, row:
   return null;
 }
 
+/** A value row as the lazy fill reads it again. */
+interface Stored extends Missing {
+  readonly valueEnc: Buffer;
+  readonly notAfter: Date | null;
+}
+
+/** A row of the raw re-read; anything else than the columns of secret_values is a fault of the database, not a value to guess at. */
+function storedRow(row: Row): Stored {
+  const { id, secret_id: secretId, env_id: envId, value_enc: valueEnc, not_after: notAfter } = row;
+  if (typeof id !== 'string' || typeof secretId !== 'string' || (envId !== null && typeof envId !== 'string') || !Buffer.isBuffer(valueEnc) || (notAfter !== null && !(notAfter instanceof Date))) {
+    throw new TypeError('secrets: unexpected row of secret_values');
+  }
+  return { id, secretId, envId, valueEnc, notAfter };
+}
+
+/**
+ * The value rows of these ids whose secret is `ca_cert` now, without a lock, in ONE statement: a secret retyped since the first read (a
+ * PATCH that committed in between) drops out here, so its value is not decrypted and read as certificates (no false not_a_ca_bundle).
+ */
+async function readStillCa(tenant: Tenant, ids: readonly string[]): Promise<Stored[]> {
+  const rows = await tenant.query(
+    `SELECT v.id, v.secret_id, v.env_id, v.value_enc, v.not_after
+       FROM secret_values v
+       JOIN secrets s ON s.org_id = v.org_id AND s.id = v.secret_id
+      WHERE v.org_id = $1 AND v.id = ANY ($2::uuid[]) AND s.type = 'ca_cert'`,
+    [tenant.orgId, [...ids]],
+  );
+  return rows.map(storedRow);
+}
+
+/** Rows per UPDATE of the lazy fill: 2 parameters each, far below the 65535 of the protocol (1000 secrets x 101 places at the most). */
+const FILL_BATCH = 1000;
+
+/**
+ * The read expiries written back: one UPDATE ... FROM (VALUES ...) per FILL_BATCH rows, so a list that meets many legacy rows makes one
+ * round trip, not one per row. It names only not_after (the touch trigger of 0003-03 keeps updated_at) and never replaces a date.
+ */
+async function writeExpiries(tenant: Tenant, rows: readonly { readonly id: string; readonly notAfter: Date }[]): Promise<void> {
+  for (let start = 0; start < rows.length; start += FILL_BATCH) {
+    const batch = rows.slice(start, start + FILL_BATCH);
+    const tuples = batch.map((_, i) => `($${String(2 * i + 2)}::uuid, $${String(2 * i + 3)}::timestamptz)`).join(', ');
+    await tenant.query(
+      `UPDATE secret_values AS v SET not_after = u.column2
+         FROM (VALUES ${tuples}) AS u
+        WHERE v.org_id = $1 AND v.id = u.column1 AND v.not_after IS NULL`,
+      [tenant.orgId, ...batch.flatMap((row) => [row.id, row.notAfter])],
+    );
+  }
+}
+
 /**
  * The expiries of CA values saved before secret_values.not_after (T-169), read once and written back in the transaction of the request.
  * The request never waits for a lock here: FOR SHARE SKIP LOCKED on the secrets that are still `ca_cert` (a writer of the secret holds
  * FOR NO KEY UPDATE until it commits, and a later one waits for this request, so the type cannot change under the write), then FOR NO KEY
- * UPDATE SKIP LOCKED on the value rows (a rotation in flight is skipped). A row that could not be locked is read and answered, not
- * written; the next list writes it. The write names only not_after, so the touch trigger keeps updated_at (migration 0003-03).
+ * UPDATE SKIP LOCKED on the value rows (a rotation in flight is skipped). A row that could not be locked is read again without a lock,
+ * only while its secret is still `ca_cert` (readStillCa), answered and not written; the next list writes it. A row whose secret is no
+ * longer `ca_cert` gives no date (the caller asked for a CA that is gone). The writes go out in one batch (writeExpiries).
  */
 async function fillMissingExpiries(tenant: Tenant, keyring: Keyring, logger: Logger, missing: readonly Missing[]): Promise<Map<string, Date | null>> {
   const out = new Map<string, Date | null>();
   if (missing.length === 0) return out;
   const { models, transaction } = tenant;
   const { LOCK } = transaction;
-  const attributes = ['id', 'secretId', 'envId', 'valueEnc', 'notAfter'] as const;
   const steady = await models.Secret.findAll({
     attributes: ['id'],
     where: { id: [...new Set(missing.map((row) => row.secretId))], type: 'ca_cert' },
@@ -166,10 +226,14 @@ async function fillMissingExpiries(tenant: Tenant, keyring: Keyring, logger: Log
   });
   const steadyIds = new Set(steady.map((row) => row.id));
   const lockable = missing.filter((row) => steadyIds.has(row.secretId)).map((row) => row.id);
-  const locked = lockable.length === 0 ? [] : await models.SecretValue.findAll({ attributes: [...attributes], where: { id: lockable }, transaction, lock: LOCK.NO_KEY_UPDATE, skipLocked: true });
+  const locked: Stored[] =
+    lockable.length === 0
+      ? []
+      : await models.SecretValue.findAll({ attributes: ['id', 'secretId', 'envId', 'valueEnc', 'notAfter'], where: { id: lockable }, transaction, lock: LOCK.NO_KEY_UPDATE, skipLocked: true });
   const lockedIds = new Set(locked.map((row) => row.id));
   const rest = missing.filter((row) => !lockedIds.has(row.id)).map((row) => row.id);
-  const unlocked = rest.length === 0 ? [] : await models.SecretValue.findAll({ attributes: [...attributes], where: { id: rest }, transaction });
+  const unlocked = rest.length === 0 ? [] : await readStillCa(tenant, rest);
+  const writes: { id: string; notAfter: Date }[] = [];
   for (const [rows, write] of [[locked, true], [unlocked, false]] as const) {
     for (const row of rows) {
       // Written by another request since the first read.
@@ -179,9 +243,10 @@ async function fillMissingExpiries(tenant: Tenant, keyring: Keyring, logger: Log
       }
       const expiry = readStoredExpiry(tenant, keyring, logger, row);
       out.set(row.id, expiry);
-      if (write && expiry !== null) await models.SecretValue.update({ notAfter: expiry }, { where: { id: row.id }, transaction });
+      if (write && expiry !== null) writes.push({ id: row.id, notAfter: expiry });
     }
   }
+  await writeExpiries(tenant, writes);
   return out;
 }
 

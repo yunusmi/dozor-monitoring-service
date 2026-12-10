@@ -1,12 +1,25 @@
 // The only file of this feature that imports @dozor/contracts (services, checks, common). Everything else imports from here.
-import { Page, SERVICE_TYPES, list, toClient } from '@dozor/contracts/common';
+import { CHECK_KINDS, MAX_PAGE_LIMIT, Page, SERVICE_TYPES, isKnown, list, toClient } from '@dozor/contracts/common';
 import { Check, TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
-import { BaseUrl, CreateServiceRequest, Service, UpdateServiceRequest } from '@dozor/contracts/services';
+import { BaseUrl, CreateServiceRequest, HistoryItem, MAX_HISTORY_DAYS, Service, ServiceHistory, UpdateServiceRequest } from '@dozor/contracts/services';
 
 const CLIENT_SERVICE = toClient(Service);
 const CLIENT_SERVICE_PAGE = toClient(Page(Service));
 const CLIENT_CHECKS = toClient(list(Check, 1000));
 const CLIENT_PROBE = toClient(TestCheckResponse);
+const CLIENT_HISTORY = toClient(ServiceHistory);
+
+/** GET /services/{id}/history (S3/K6, T-342) as the tolerant client schema reads it; null when the answer does not match. */
+export function parseHistoryAnswer(raw: unknown) {
+  const parsed = CLIENT_HISTORY.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+export type HistoryAnswer = NonNullable<ReturnType<typeof parseHistoryAnswer>>;
+/** A timeline item of a kind this client knows (incident, deploy, maintenance, check change); a newer server may send others. */
+export const isKnownHistoryItem = isKnown(HistoryItem);
+/** Day cells of the longest window and items of one page: the bounds of the contract, which the open client schema does not repeat. */
+export const HISTORY_MAX_DAYS: number = MAX_HISTORY_DAYS;
+export const HISTORY_MAX_PAGE_ITEMS: number = MAX_PAGE_LIMIT;
 
 /** A service as the tolerant client schema reads it (typed by the contract). An unknown enum value stays a string. */
 export type ServiceRecord = NonNullable<ReturnType<typeof parseService>>;
@@ -17,6 +30,9 @@ export type ProbeAnswer = NonNullable<ReturnType<typeof parseProbe>>;
 
 /** Service types in the order of the wizard of the mockup (S5). */
 export const KNOWN_SERVICE_TYPES: readonly string[] = SERVICE_TYPES;
+
+/** A kind of check the form of features/checks (K1) can edit: a kind of a newer server is shown, never offered for editing. */
+export const isEditableCheckKind = (kind: string): boolean => (CHECK_KINDS as readonly string[]).includes(kind);
 
 export function parseService(raw: unknown) {
   const parsed = CLIENT_SERVICE.safeParse(raw);
@@ -49,6 +65,8 @@ export interface CheckRecord {
   readonly intervalS: number | null;
   /** null: the check runs in every environment of the service. */
   readonly envIds: readonly string[] | null;
+  /** Where it runs from now (`fra`, `agent:<id>`); only these locations speak for K4. Empty when the row does not say (no reading). */
+  readonly runFrom: readonly string[];
   readonly http: HttpView | null;
   readonly ssl: SslView | null;
 }
@@ -118,6 +136,7 @@ export function parseChecks(raw: unknown): CheckRecord[] {
       severity: text(row['severity']) ?? 'critical',
       intervalS: whole(row['interval_s']),
       envIds,
+      runFrom: Array.isArray(row['run_from']) && row['run_from'].every((x): x is string => typeof x === 'string') ? row['run_from'] : [],
       http: kind === 'http' ? readHttp(config) : null,
       ssl: kind === 'ssl' ? readSsl(config) : null,
     };

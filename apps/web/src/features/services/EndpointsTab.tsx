@@ -2,9 +2,11 @@ import { EmptyState } from '@dozor/ui/empty-state';
 import { Table, Td, Th } from '@dozor/ui/table';
 import { Tag } from '@dozor/ui/tag';
 import { UptimeBars } from '@dozor/ui/uptime-bars';
+import { PencilSimple } from '@phosphor-icons/react/dist/ssr/PencilSimple';
 import { Pulse } from '@phosphor-icons/react/dist/ssr/Pulse';
 import { Link } from '@tanstack/react-router';
 import { useMemo } from 'react';
+import { isEditableCheckKind } from './contract';
 import { belongsTo, isNotRunning } from './logic';
 import { messages } from './messages';
 import { kindLabelKey } from './present';
@@ -56,6 +58,7 @@ export function EndpointsTab({ source, serviceId, envId, mayAdd }: { source: Ser
             <Th>{t('colRecent')}</Th>
             <Th numeric>{t('colLatency')}</Th>
             <Th numeric>{t('colEvery')}</Th>
+            {mayAdd && <Th><span className="dz-sr-only">{t('colActions')}</span></Th>}
           </tr>
         </thead>
         <tbody>
@@ -86,6 +89,17 @@ export function EndpointsTab({ source, serviceId, envId, mayAdd }: { source: Ser
                 </Td>
                 <Td numeric className={failing ? 'svc-bad' : 'svc-meta'}>{row.stats?.p95Ms == null ? t('latencyNone') : t('latencyMs', { ms: Math.round(row.stats.p95Ms) })}</Td>
                 <Td numeric className="svc-meta">{everyText(t, row.intervalS)}</Td>
+                {mayAdd && (
+                  <Td>
+                    {/* K1 for a saved check: route of features/checks, minRole engineer (the path is hardcoded: app/public does not export it);
+                        a kind of a newer server has no form here, so no link */}
+                    {isEditableCheckKind(row.kind) && (
+                      <Link to="/services/$serviceId/checks/$checkId/edit" params={{ serviceId, checkId: row.id }} className="svc-edit-link" aria-label={t('editCheck', { name: row.http === null ? t(kindLabelKey(row.kind)) : `${row.http.method} ${row.http.path}` })}>
+                        <PencilSimple size={16} aria-hidden="true" />
+                      </Link>
+                    )}
+                  </Td>
+                )}
               </tr>
             );
           })}

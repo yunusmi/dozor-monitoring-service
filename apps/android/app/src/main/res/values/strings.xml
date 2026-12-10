@@ -284,4 +284,48 @@
         <item quantity="many">%d минут</item>
         <item quantity="other">%d минуты</item>
     </plurals>
+
+    <!-- Critical alerts (T-112): channels D5, full-screen alert D1, notification D2 -->
+    <string name="alert_channel_critical">Критичные</string>
+    <string name="alert_channel_critical_desc">Полноэкранный алерт, звук в «Не беспокоить»</string>
+    <string name="alert_channel_escalations">Эскалации</string>
+    <string name="alert_channel_escalations_desc">Когда инцидент переходит к вам</string>
+    <string name="alert_channel_warnings">Предупреждения</string>
+    <string name="alert_channel_warnings_desc">Обычные уведомления</string>
+    <string name="alert_channel_recovery">Восстановление</string>
+    <string name="alert_channel_recovery_desc">Сервис снова работает</string>
+    <string name="alert_channel_shift">Напоминания о смене</string>
+    <string name="alert_channel_shift_desc">За 24 ч до начала</string>
+    <string name="alert_kicker_critical">КРИТИЧНО · INC-%1$d</string>
+    <string name="alert_kicker_warning">ПРЕДУПРЕЖДЕНИЕ · INC-%1$d</string>
+    <string name="alert_action_ack">Беру</string>
+    <string name="alert_action_ack_swipe">Беру · свайп вверх</string>
+    <string name="alert_action_escalate">Эскалировать</string>
+    <string name="alert_action_snooze">Отложить на %1$d мин</string>
+    <string name="alert_open_incident">Открыть инцидент</string>
+    <string name="alert_sending">Отправляем…</string>
+    <string name="alert_sending_slow">Ответ ещё не пришёл. Если инцидент не обновится, откройте его в приложении</string>
+    <string name="alert_done_ack">Вы взяли INC-%1$d</string>
+    <string name="alert_done_escalate">INC-%1$d передан следующему уровню</string>
+    <string name="alert_done_snooze">Повторы по INC-%1$d отложены на %2$d мин</string>
+    <string name="alert_queued">Нет связи: действие сохранено и уйдёт само</string>
+    <string name="alert_already_resolved">INC-%1$d уже решён</string>
+    <string name="alert_refused">Не выполнено: инцидент мог быть уже взят или решён</string>
+    <string name="alert_refused_role">Не выполнено: у вашей роли нет такого права</string>
+    <string name="alert_sign_in">Войдите в приложение, чтобы ответить на алерт</string>
+    <string name="alert_offline">Нет связи. Откройте приложение, когда сеть появится</string>
+    <string name="alert_open_app">Не получилось отсюда. Откройте инцидент в приложении</string>
+    <string name="alert_setup_title">Критичные алерты</string>
+    <string name="alert_setup_ready">Всё настроено: критичный алерт разбудит вас и в «Не беспокоить».</string>
+    <string name="alert_setup_notifications_title">Уведомления выключены</string>
+    <string name="alert_setup_notifications_body">Без них алерты не придут совсем.</string>
+    <string name="alert_setup_channel_title">Канал «Критичные» выключен</string>
+    <string name="alert_setup_channel_body">Включите его, иначе критичный алерт будет беззвучным.</string>
+    <string name="alert_setup_dnd_title">Разрешите обход «Не беспокоить»</string>
+    <string name="alert_setup_dnd_body">В настройках канала «Критичные» включите «Переопределять режим Не беспокоить».</string>
+    <string name="alert_setup_full_screen_title">Разрешите полноэкранные алерты</string>
+    <string name="alert_setup_full_screen_body">Иначе на заблокированном экране будет только всплывающее уведомление.</string>
+    <string name="alert_setup_battery_title">Отключите оптимизацию батареи</string>
+    <string name="alert_setup_battery_body">Иначе некоторые прошивки задерживают push на минуты.</string>
+    <string name="alert_setup_open_settings">Открыть настройки</string>
 </resources>

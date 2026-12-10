@@ -1,3 +1,4 @@
+import { canRemoveEnvironment } from '@dozor/core/config';
 import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { EmptyState } from '@dozor/ui/empty-state';
@@ -26,8 +27,8 @@ type Dialogs =
   | { kind: 'delete'; env: EnvironmentRow }
   | { kind: 'copy'; sourceId: string };
 
-/** `production` is mandatory (BUSINESS_LOGIC 1): it is not offered for deletion. */
-const isProduction = (env: EnvironmentRow): boolean => env.key === 'production';
+/** Production is mandatory (BUSINESS_LOGIC 1): it is not offered for deletion. Core recognises it by the key (`prod`, `production`). */
+const isProduction = (env: EnvironmentRow): boolean => !canRemoveEnvironment(env);
 
 /** S1. `source` is the explicit parameter of the API: tests and previews bring a fake, the app brings the HTTP one. */
 export function EnvironmentsView({ source }: { source: EnvironmentsSource }) {

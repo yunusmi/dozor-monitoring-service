@@ -40,12 +40,31 @@ describe('banners (top of C1)', () => {
 });
 
 describe('components and the 90-day bar', () => {
-  it('always draws 90 bars ending today, missing days as "none"', () => {
-    const bars = barsOf([{ date: '2026-11-19', uptime: 100, state: 'operational' }], NOW, 'ru');
+  it('always draws 90 bars ending at the last day of the API, missing days as "none"', () => {
+    const bars = barsOf([{ date: '2026-11-19', uptime: 100, state: 'operational' }, { date: '2026-11-20', uptime: null, state: 'operational' }], NOW, 'ru');
     expect(bars).toHaveLength(90);
     expect(bars.at(-1)).toMatchObject({ date: '2026-11-20', kind: 'none' });
     expect(bars.at(-2)).toMatchObject({ date: '2026-11-19', kind: 'up', label: '19 нояб: Работает, 100%' });
     expect(bars[0]?.date).toBe('2026-08-23');
+    // no days at all: today in UTC
+    expect(barsOf([], NOW, 'ru').at(-1)?.date).toBe(NOW.toISOString().slice(0, 10));
+  });
+
+  it('T-274: the days of a page west of UTC end at its own today, with no gray "tomorrow" and the oldest day kept', () => {
+    // 02:00 UTC on 21 Nov is still 20 Nov in New York: the API's 90 days run 23 Aug .. 20 Nov
+    const lateUtc = new Date('2026-11-21T02:00:00Z');
+    const days = Array.from({ length: 90 }, (_, i) => {
+      const date = new Date(Date.UTC(2026, 7, 23 + i)).toISOString().slice(0, 10);
+      return { date, uptime: 100, state: 'operational' as const };
+    });
+    const bars = barsOf(days, lateUtc, 'en');
+    expect(bars).toHaveLength(90);
+    expect(bars[0]?.date).toBe('2026-08-23');
+    expect(bars.at(-1)?.date).toBe('2026-11-20');
+    expect(bars.every((bar) => bar.kind === 'up')).toBe(true);
+    // and east of UTC (Tokyo already on 21 Nov at 20:00 UTC on the 20th)
+    const east = barsOf([{ date: '2026-11-21', uptime: 100, state: 'operational' }], new Date('2026-11-20T20:00:00Z'), 'en');
+    expect(east.at(-1)?.date).toBe('2026-11-21');
   });
 
   it('maps day states: outages are down, degraded is degraded, no uptime is none', () => {

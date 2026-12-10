@@ -58,6 +58,8 @@ const answer: Answer = (sql, values) => {
     const o = { id: '0190a1b2-c3d4-7e5f-8a9b-0000000000e1', schedule_id: SCHEDULE, kind: 'manual', user_id: AFTER, starts_at: new Date(HANDOFF), ends_at: new Date(HANDOFF + 3_600_000), created_by: null, created_at: new Date(DECISION - 3_600_000) };
     return o.starts_at.getTime() <= when && when < o.ends_at.getTime() ? [o] : [];
   }
+  // the members among the ids asked (load.ts membersAmong: BEFORE and AFTER are members), else the admins of the environment (loadAdmins)
+  if (sql.includes('FROM memberships') && sql.includes('user_id = ANY')) return [BEFORE, AFTER, ADMIN].filter((id) => asked(values[1]).includes(id)).map((user_id) => ({ user_id }));
   if (sql.includes('FROM memberships')) return [{ user_id: ADMIN }];
   if (sql.includes('FROM users u')) return [BEFORE, AFTER].filter((id) => asked(values[1]).includes(id)).map((id) => ({ id, timezone: 'UTC' }));
   if (sql.includes('FROM user_contacts')) {
@@ -142,5 +144,28 @@ describe('T-212 plan base', () => {
     const incident = { ...base, reason: 'severity_raised', audience: 'incident' } as const;
     // level 1 of a plan based at 1 is its first level (BEFORE); the payload base 0 would have given level 1 (AFTER)
     expect(await pagedWith(planned({ planBase: 1, level: 1 }), incidentNotifyPayload({ ...incident, planBase: 0, at: DECISION }))).toEqual([BEFORE]);
+  });
+
+  // T-306: for step0 the index IS the plan base, so any two sound bases page the same first level; what the branch decides is which
+  // base is read at all. A stored base no plan accepts (here -1) makes the difference visible: it reaches the lookup only if the payload
+  // base is ignored, and the lookup refuses it (the admins are paged instead of the first level, a policy_unreadable problem).
+  it('step0 with a payload plan base never reads the stored one', async () => {
+    const run = async (payload: IncidentNotify): Promise<{ paged: string[]; problems: unknown }> => {
+      const { query, statements } = fakeQuery(() => RELAY, planned({ planBase: -1, level: 0 }));
+      const logger = memoryLogger();
+      await new FanoutHandler({ app: fakeTenant(query), logger, policy, senders: new Set(['email']) }).handle(row(payload));
+      return {
+        paged: statements
+          .filter((s) => s.sql.startsWith('INSERT INTO outbox'))
+          .map((s) => (JSON.parse(String(s.values[2])) as { target: { userId: string } }).target.userId),
+        problems: logger.lines.find((line) => line.event === 'notifier.fanout_problems')?.fields['problems'],
+      };
+    };
+    const stamped = await run(incidentNotifyPayload({ ...base, planBase: 0, at: DECISION }));
+    expect(stamped).toEqual({ paged: [BEFORE], problems: undefined });
+    // control: the same row without a payload base reads the stored one, which the lookup refuses
+    const old = await run(incidentNotifyPayload({ ...base, at: DECISION }));
+    expect(old.paged).not.toContain(BEFORE);
+    expect(old.problems).toEqual(expect.arrayContaining([expect.stringMatching(/^notifier\.policy_unreadable\./)]));
   });
 });

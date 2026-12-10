@@ -1,7 +1,11 @@
-import { safeSubject } from '@dozor/core/notify';
+import { BUILT_IN_EVENTS, BUILT_IN_WORDS, builtInSubject, builtInText as coreBuiltInText, safeSubject } from '@dozor/core/notify';
 import { checkSubject } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
-import { builtInText, emailTexts, FALLBACK_TITLE, type MessageFacts, normaliseTemplate, subjectOf, templateContext } from './render.ts';
+import { pushTexts } from '../push/sender.ts';
+import { builtInHtml } from '../telegram/format.ts';
+import { loadUserLocale } from './load.ts';
+import { MESSAGE_EVENTS, SWAP_EVENTS } from './payload.ts';
+import { builtInText, emailTexts, fallbackTitleOf, FALLBACK_TITLE, type MessageFacts, normaliseTemplate, subjectOf, templateContext, textLocaleOf, type SwapNoticeFacts, swapNoticeTexts } from './render.ts';
 
 const facts = (over: Partial<MessageFacts> = {}): MessageFacts => ({
   event: 'critical',
@@ -114,5 +118,614 @@ describe('templates', () => {
   it('the built-in text has no control characters of the title', () => {
     expect(builtInText(facts({ serviceName: 'a\u0000b‮c' }))).not.toMatch(/[\u0000‮]/);
     expect(builtInText(facts())).toContain('Сервис: gateway');
+  });
+});
+
+describe('locale of the built-in texts', () => {
+  const EVENTS = ['warning', 'critical', 'escalation', 'recovery', 'round_invalid', 'escalation_invalid'] as const;
+
+  it('en gives English for every event and ru gives Russian; the two differ', () => {
+    for (const event of EVENTS) {
+      const ru = subjectOf(facts({ event, locale: 'ru' }));
+      const en = subjectOf(facts({ event, locale: 'en' }));
+      expect(ru).toMatch(/[А-Яа-я]/u);
+      expect(en).not.toMatch(/[А-Яа-я]/u);
+      expect(en).toContain('API down');
+      expect(en).not.toBe(ru);
+    }
+  });
+
+  it('exact English subjects', () => {
+    expect(subjectOf(facts({ locale: 'en' }))).toBe('Critical incident #12: API down');
+    expect(subjectOf(facts({ event: 'recovery', locale: 'en' }))).toBe('Recovered #12: API down');
+    expect(subjectOf(facts({ event: 'escalation_invalid', locale: 'en' }))).toBe(
+      'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: API down',
+    );
+  });
+
+  it('missing, null, unknown or malformed locale gives the Russian text, unchanged', () => {
+    const russian = subjectOf(facts());
+    expect(russian).toBe('Критический инцидент #12: API down');
+    for (const locale of [undefined, null, '', 'ru', 'EN', 'en ', 'en-US', 'de', 'english', '\u0000']) {
+      expect(subjectOf(facts({ locale }))).toBe(russian);
+      expect(builtInText(facts({ locale }))).toBe(builtInText(facts()));
+    }
+  });
+
+  it('textLocaleOf accepts only the exact en', () => {
+    expect(textLocaleOf('en')).toBe('en');
+    for (const value of ['ru', 'EN', undefined, null, 5, {}, ['en']]) expect(textLocaleOf(value)).toBe('ru');
+  });
+
+  it('English plain text has English labels, Russian keeps the old ones', () => {
+    expect(builtInText(facts({ locale: 'en' }))).toBe(
+      ['Critical incident #12: API down', 'Service: gateway', 'Environment: Production', 'Started: 2026-12-05T10:00:00.000Z'].join('\n'),
+    );
+    expect(builtInText(facts())).toBe(
+      ['Критический инцидент #12: API down', 'Сервис: gateway', 'Окружение: Production', 'Начало: 2026-12-05T10:00:00.000Z'].join('\n'),
+    );
+  });
+
+  it('the fallback title follows the locale and the English subject is never empty or unsafe', () => {
+    expect(subjectOf(facts({ title: ' ', locale: 'en' }))).toBe(`Critical incident #12: ${fallbackTitleOf('en')}`);
+    expect(fallbackTitleOf('ru')).toBe(FALLBACK_TITLE);
+    for (const title of NASTY) for (const event of EVENTS) expect(checkSubject(subjectOf(facts({ title, event, locale: 'en' })))).toBeNull();
+  });
+
+  it('a tenant template renders the same whatever the locale', () => {
+    const template = '<p>{{check.title}} in {{env.name}}</p>';
+    const ru = emailTexts(facts({ locale: 'ru' }), template);
+    const en = emailTexts(facts({ locale: 'en' }), template);
+    expect(en.html).toBe(ru.html);
+    expect(en.problems).toEqual(ru.problems);
+    expect(en.subject).toBe('Critical incident #12: API down');
+  });
+});
+
+// T-334: the built-in texts moved to core (notify/builtin.ts). This snapshot was taken from the worker BEFORE the move, for every
+// event and locale and for the facts that change the text (no number, no service/environment/start, a blank, a hostile and a long
+// title); every channel's built-in output (email subject and text, the Telegram HTML, the push title and body) must stay as it was.
+interface BuiltInOutput {
+  readonly subject: string;
+  readonly text: string;
+  readonly telegram: string;
+  readonly pushBody: string;
+}
+
+const S40 = 's'.repeat(40);
+
+const EXPECTED_BUILT_IN: Readonly<Record<'ru' | 'en', Readonly<Record<string, BuiltInOutput>>>> = {
+  ru: {
+    'warning/full': {
+      subject: 'Предупреждение #12: API down',
+      text: 'Предупреждение #12: API down\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Предупреждение #12: API down</b>\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'warning/sparse': {
+      subject: 'Предупреждение: API down',
+      text: 'Предупреждение: API down',
+      telegram: '<b>Предупреждение: API down</b>',
+      pushBody: '',
+    },
+    'warning/blank': {
+      subject: 'Предупреждение #12: без названия',
+      text: 'Предупреждение #12: без названия\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Предупреждение #12: без названия</b>\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'warning/hostile': {
+      subject: 'Предупреждение #7: api Bcc: x@y <b>&"\'',
+      text: 'Предупреждение #7: api Bcc: x@y <b>&"\'\nСервис: a b c<i>\nОкружение: P&Q\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Предупреждение #7: api Bcc: x@y &lt;b&gt;&amp;&quot;&#39;</b>\nСервис: a b c&lt;i&gt;\nОкружение: P&amp;Q\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: a b c<i>\nОкружение: P&Q\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'warning/long': {
+      subject: 'Предупреждение #12: ' + 'Ж'.repeat(179) + '…',
+      text: 'Предупреждение #12: ' + 'Ж'.repeat(179) + '…\nСервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Предупреждение #12: ' + 'Ж'.repeat(179) + '…</b>\nСервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'critical/full': {
+      subject: 'Критический инцидент #12: API down',
+      text: 'Критический инцидент #12: API down\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Критический инцидент #12: API down</b>\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'critical/sparse': {
+      subject: 'Критический инцидент: API down',
+      text: 'Критический инцидент: API down',
+      telegram: '<b>Критический инцидент: API down</b>',
+      pushBody: '',
+    },
+    'critical/blank': {
+      subject: 'Критический инцидент #12: без названия',
+      text: 'Критический инцидент #12: без названия\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Критический инцидент #12: без названия</b>\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'critical/hostile': {
+      subject: 'Критический инцидент #7: api Bcc: x@y <b>&"\'',
+      text: 'Критический инцидент #7: api Bcc: x@y <b>&"\'\nСервис: a b c<i>\nОкружение: P&Q\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Критический инцидент #7: api Bcc: x@y &lt;b&gt;&amp;&quot;&#39;</b>\nСервис: a b c&lt;i&gt;\nОкружение: P&amp;Q\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: a b c<i>\nОкружение: P&Q\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'critical/long': {
+      subject: 'Критический инцидент #12: ' + 'Ж'.repeat(173) + '…',
+      text: 'Критический инцидент #12: ' + 'Ж'.repeat(173) + '…\nСервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Критический инцидент #12: ' + 'Ж'.repeat(173) + '…</b>\nСервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation/full': {
+      subject: 'Эскалация #12: API down',
+      text: 'Эскалация #12: API down\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Эскалация #12: API down</b>\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation/sparse': {
+      subject: 'Эскалация: API down',
+      text: 'Эскалация: API down',
+      telegram: '<b>Эскалация: API down</b>',
+      pushBody: '',
+    },
+    'escalation/blank': {
+      subject: 'Эскалация #12: без названия',
+      text: 'Эскалация #12: без названия\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Эскалация #12: без названия</b>\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation/hostile': {
+      subject: 'Эскалация #7: api Bcc: x@y <b>&"\'',
+      text: 'Эскалация #7: api Bcc: x@y <b>&"\'\nСервис: a b c<i>\nОкружение: P&Q\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Эскалация #7: api Bcc: x@y &lt;b&gt;&amp;&quot;&#39;</b>\nСервис: a b c&lt;i&gt;\nОкружение: P&amp;Q\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: a b c<i>\nОкружение: P&Q\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation/long': {
+      subject: 'Эскалация #12: ' + 'Ж'.repeat(184) + '…',
+      text: 'Эскалация #12: ' + 'Ж'.repeat(184) + '…\nСервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Эскалация #12: ' + 'Ж'.repeat(184) + '…</b>\nСервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'recovery/full': {
+      subject: 'Восстановлено #12: API down',
+      text: 'Восстановлено #12: API down\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Восстановлено #12: API down</b>\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'recovery/sparse': {
+      subject: 'Восстановлено: API down',
+      text: 'Восстановлено: API down',
+      telegram: '<b>Восстановлено: API down</b>',
+      pushBody: '',
+    },
+    'recovery/blank': {
+      subject: 'Восстановлено #12: без названия',
+      text: 'Восстановлено #12: без названия\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Восстановлено #12: без названия</b>\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'recovery/hostile': {
+      subject: 'Восстановлено #7: api Bcc: x@y <b>&"\'',
+      text: 'Восстановлено #7: api Bcc: x@y <b>&"\'\nСервис: a b c<i>\nОкружение: P&Q\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Восстановлено #7: api Bcc: x@y &lt;b&gt;&amp;&quot;&#39;</b>\nСервис: a b c&lt;i&gt;\nОкружение: P&amp;Q\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: a b c<i>\nОкружение: P&Q\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'recovery/long': {
+      subject: 'Восстановлено #12: ' + 'Ж'.repeat(180) + '…',
+      text: 'Восстановлено #12: ' + 'Ж'.repeat(180) + '…\nСервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Восстановлено #12: ' + 'Ж'.repeat(180) + '…</b>\nСервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'round_invalid/full': {
+      subject: 'Проверка не работает: неверные данные раунда #12: API down',
+      text: 'Проверка не работает: неверные данные раунда #12: API down\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Проверка не работает: неверные данные раунда #12: API down</b>\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'round_invalid/sparse': {
+      subject: 'Проверка не работает: неверные данные раунда: API down',
+      text: 'Проверка не работает: неверные данные раунда: API down',
+      telegram: '<b>Проверка не работает: неверные данные раунда: API down</b>',
+      pushBody: '',
+    },
+    'round_invalid/blank': {
+      subject: 'Проверка не работает: неверные данные раунда #12: без названия',
+      text: 'Проверка не работает: неверные данные раунда #12: без названия\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Проверка не работает: неверные данные раунда #12: без названия</b>\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'round_invalid/hostile': {
+      subject: 'Проверка не работает: неверные данные раунда #7: api Bcc: x@y <b>&"\'',
+      text: 'Проверка не работает: неверные данные раунда #7: api Bcc: x@y <b>&"\'\nСервис: a b c<i>\nОкружение: P&Q\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Проверка не работает: неверные данные раунда #7: api Bcc: x@y &lt;b&gt;&amp;&quot;&#39;</b>\nСервис: a b c&lt;i&gt;\nОкружение: P&amp;Q\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: a b c<i>\nОкружение: P&Q\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'round_invalid/long': {
+      subject: 'Проверка не работает: неверные данные раунда #12: ' + 'Ж'.repeat(149) + '…',
+      text: 'Проверка не работает: неверные данные раунда #12: ' + 'Ж'.repeat(149) + '…\nСервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Проверка не работает: неверные данные раунда #12: ' + 'Ж'.repeat(149) + '…</b>\nСервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation_invalid/full': {
+      subject: 'Копия политики эскалации инцидента #12 повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: API down',
+      text: 'Копия политики эскалации инцидента #12 повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: API down\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Копия политики эскалации инцидента #12 повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: API down</b>\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation_invalid/sparse': {
+      subject: 'Копия политики эскалации инцидента повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: API down',
+      text: 'Копия политики эскалации инцидента повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: API down',
+      telegram: '<b>Копия политики эскалации инцидента повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: API down</b>',
+      pushBody: '',
+    },
+    'escalation_invalid/blank': {
+      subject: 'Копия политики эскалации инцидента #12 повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: без названия',
+      text: 'Копия политики эскалации инцидента #12 повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: без названия\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Копия политики эскалации инцидента #12 повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: без названия</b>\nСервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: gateway\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation_invalid/hostile': {
+      subject: 'Копия политики эскалации инцидента #7 повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: api Bcc: x@y <b>&"\'',
+      text: 'Копия политики эскалации инцидента #7 повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: api Bcc: x@y <b>&"\'\nСервис: a b c<i>\nОкружение: P&Q\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Копия политики эскалации инцидента #7 повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: api Bcc: x@y &lt;b&gt;&amp;&quot;&#39;</b>\nСервис: a b c&lt;i&gt;\nОкружение: P&amp;Q\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: a b c<i>\nОкружение: P&Q\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation_invalid/long': {
+      subject: 'Копия политики эскалации инцидента #12 повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: ' + 'Ж'.repeat(89) + '…',
+      text: 'Копия политики эскалации инцидента #12 повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: ' + 'Ж'.repeat(89) + '…\nСервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Копия политики эскалации инцидента #12 повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: ' + 'Ж'.repeat(89) + '…</b>\nСервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Сервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
+    },
+  },
+  en: {
+    'warning/full': {
+      subject: 'Warning #12: API down',
+      text: 'Warning #12: API down\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Warning #12: API down</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'warning/sparse': {
+      subject: 'Warning: API down',
+      text: 'Warning: API down',
+      telegram: '<b>Warning: API down</b>',
+      pushBody: '',
+    },
+    'warning/blank': {
+      subject: 'Warning #12: untitled',
+      text: 'Warning #12: untitled\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Warning #12: untitled</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'warning/hostile': {
+      subject: 'Warning #7: api Bcc: x@y <b>&"\'',
+      text: 'Warning #7: api Bcc: x@y <b>&"\'\nService: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Warning #7: api Bcc: x@y &lt;b&gt;&amp;&quot;&#39;</b>\nService: a b c&lt;i&gt;\nEnvironment: P&amp;Q\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'warning/long': {
+      subject: 'Warning #12: ' + 'Ж'.repeat(186) + '…',
+      text: 'Warning #12: ' + 'Ж'.repeat(186) + '…\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Warning #12: ' + 'Ж'.repeat(186) + '…</b>\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'critical/full': {
+      subject: 'Critical incident #12: API down',
+      text: 'Critical incident #12: API down\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Critical incident #12: API down</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'critical/sparse': {
+      subject: 'Critical incident: API down',
+      text: 'Critical incident: API down',
+      telegram: '<b>Critical incident: API down</b>',
+      pushBody: '',
+    },
+    'critical/blank': {
+      subject: 'Critical incident #12: untitled',
+      text: 'Critical incident #12: untitled\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Critical incident #12: untitled</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'critical/hostile': {
+      subject: 'Critical incident #7: api Bcc: x@y <b>&"\'',
+      text: 'Critical incident #7: api Bcc: x@y <b>&"\'\nService: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Critical incident #7: api Bcc: x@y &lt;b&gt;&amp;&quot;&#39;</b>\nService: a b c&lt;i&gt;\nEnvironment: P&amp;Q\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'critical/long': {
+      subject: 'Critical incident #12: ' + 'Ж'.repeat(176) + '…',
+      text: 'Critical incident #12: ' + 'Ж'.repeat(176) + '…\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Critical incident #12: ' + 'Ж'.repeat(176) + '…</b>\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation/full': {
+      subject: 'Escalation #12: API down',
+      text: 'Escalation #12: API down\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Escalation #12: API down</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation/sparse': {
+      subject: 'Escalation: API down',
+      text: 'Escalation: API down',
+      telegram: '<b>Escalation: API down</b>',
+      pushBody: '',
+    },
+    'escalation/blank': {
+      subject: 'Escalation #12: untitled',
+      text: 'Escalation #12: untitled\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Escalation #12: untitled</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation/hostile': {
+      subject: 'Escalation #7: api Bcc: x@y <b>&"\'',
+      text: 'Escalation #7: api Bcc: x@y <b>&"\'\nService: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Escalation #7: api Bcc: x@y &lt;b&gt;&amp;&quot;&#39;</b>\nService: a b c&lt;i&gt;\nEnvironment: P&amp;Q\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation/long': {
+      subject: 'Escalation #12: ' + 'Ж'.repeat(183) + '…',
+      text: 'Escalation #12: ' + 'Ж'.repeat(183) + '…\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Escalation #12: ' + 'Ж'.repeat(183) + '…</b>\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'recovery/full': {
+      subject: 'Recovered #12: API down',
+      text: 'Recovered #12: API down\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Recovered #12: API down</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'recovery/sparse': {
+      subject: 'Recovered: API down',
+      text: 'Recovered: API down',
+      telegram: '<b>Recovered: API down</b>',
+      pushBody: '',
+    },
+    'recovery/blank': {
+      subject: 'Recovered #12: untitled',
+      text: 'Recovered #12: untitled\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Recovered #12: untitled</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'recovery/hostile': {
+      subject: 'Recovered #7: api Bcc: x@y <b>&"\'',
+      text: 'Recovered #7: api Bcc: x@y <b>&"\'\nService: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Recovered #7: api Bcc: x@y &lt;b&gt;&amp;&quot;&#39;</b>\nService: a b c&lt;i&gt;\nEnvironment: P&amp;Q\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'recovery/long': {
+      subject: 'Recovered #12: ' + 'Ж'.repeat(184) + '…',
+      text: 'Recovered #12: ' + 'Ж'.repeat(184) + '…\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Recovered #12: ' + 'Ж'.repeat(184) + '…</b>\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'round_invalid/full': {
+      subject: 'Check is not working: invalid round data #12: API down',
+      text: 'Check is not working: invalid round data #12: API down\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Check is not working: invalid round data #12: API down</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'round_invalid/sparse': {
+      subject: 'Check is not working: invalid round data: API down',
+      text: 'Check is not working: invalid round data: API down',
+      telegram: '<b>Check is not working: invalid round data: API down</b>',
+      pushBody: '',
+    },
+    'round_invalid/blank': {
+      subject: 'Check is not working: invalid round data #12: untitled',
+      text: 'Check is not working: invalid round data #12: untitled\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Check is not working: invalid round data #12: untitled</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'round_invalid/hostile': {
+      subject: 'Check is not working: invalid round data #7: api Bcc: x@y <b>&"\'',
+      text: 'Check is not working: invalid round data #7: api Bcc: x@y <b>&"\'\nService: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Check is not working: invalid round data #7: api Bcc: x@y &lt;b&gt;&amp;&quot;&#39;</b>\nService: a b c&lt;i&gt;\nEnvironment: P&amp;Q\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'round_invalid/long': {
+      subject: 'Check is not working: invalid round data #12: ' + 'Ж'.repeat(153) + '…',
+      text: 'Check is not working: invalid round data #12: ' + 'Ж'.repeat(153) + '…\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Check is not working: invalid round data #12: ' + 'Ж'.repeat(153) + '…</b>\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation_invalid/full': {
+      subject: 'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: API down',
+      text: 'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: API down\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: API down</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation_invalid/sparse': {
+      subject: 'Escalation policy copy of incident is damaged, the escalation timer is stopped, handle the incident manually: API down',
+      text: 'Escalation policy copy of incident is damaged, the escalation timer is stopped, handle the incident manually: API down',
+      telegram: '<b>Escalation policy copy of incident is damaged, the escalation timer is stopped, handle the incident manually: API down</b>',
+      pushBody: '',
+    },
+    'escalation_invalid/blank': {
+      subject: 'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: untitled',
+      text: 'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: untitled\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: untitled</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation_invalid/hostile': {
+      subject: 'Escalation policy copy of incident #7 is damaged, the escalation timer is stopped, handle the incident manually: api Bcc: x@y <b>&"\'',
+      text: 'Escalation policy copy of incident #7 is damaged, the escalation timer is stopped, handle the incident manually: api Bcc: x@y <b>&"\'\nService: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Escalation policy copy of incident #7 is damaged, the escalation timer is stopped, handle the incident manually: api Bcc: x@y &lt;b&gt;&amp;&quot;&#39;</b>\nService: a b c&lt;i&gt;\nEnvironment: P&amp;Q\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+    'escalation_invalid/long': {
+      subject: 'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: ' + 'Ж'.repeat(85) + '…',
+      text: 'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: ' + 'Ж'.repeat(85) + '…\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: ' + 'Ж'.repeat(85) + '…</b>\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      pushBody: 'Service: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+    },
+  },
+};
+
+describe('built-in output is unchanged by the move to core (T-334 snapshot)', () => {
+  const VARIANTS: Readonly<Record<string, Partial<MessageFacts>>> = {
+    full: {},
+    sparse: { incidentNumber: null, serviceName: null, envName: null, startedAtMs: null },
+    blank: { title: ' \u0000\r\n' },
+    hostile: { title: 'api\r\nBcc: x@y <b>&"\'', serviceName: 'a\u0000b\u202ec<i>', envName: 'P&Q', incidentNumber: 7 },
+    long: { title: 'Ж'.repeat(250), serviceName: 's'.repeat(40) },
+  };
+  const outputs = (locale: 'ru' | 'en'): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    for (const event of MESSAGE_EVENTS) {
+      for (const [variant, over] of Object.entries(VARIANTS)) {
+        const f = facts({ event, locale, ...over });
+        const subject = subjectOf(f);
+        const text = builtInText(f);
+        const push = pushTexts(f, null);
+        expect(emailTexts(f, null)).toEqual({ subject, text, problems: [] });
+        expect(push.title).toBe(subject);
+        out[`${event}/${variant}`] = { subject, text, telegram: builtInHtml(f), pushBody: push.body };
+      }
+    }
+    return out;
+  };
+
+  it.each(['ru', 'en'] as const)('%s: every event and variant gives the recorded output', (locale) => {
+    expect(outputs(locale)).toEqual(EXPECTED_BUILT_IN[locale]);
+  });
+
+  it('a missing or unknown locale gives exactly the Russian output', () => {
+    const ru = outputs('ru');
+    for (const locale of [undefined, null, 'de', 'EN']) {
+      for (const event of MESSAGE_EVENTS) {
+        const f = facts({ event, locale });
+        expect({ subject: subjectOf(f), text: builtInText(f), telegram: builtInHtml(f), pushBody: pushTexts(f, null).body }).toEqual(ru[`${event}/full`]);
+      }
+    }
+  });
+
+  it('an unrenderable template falls back to exactly the built-in output in every channel', () => {
+    for (const locale of ['ru', 'en'] as const) {
+      const f = facts({ locale });
+      const email = emailTexts(f, '{{tenant.secret_variable}}');
+      expect([email.subject, email.text]).toEqual([subjectOf(f), builtInText(f)]);
+      expect(pushTexts(f, '{{tenant.secret_variable}}').body).toBe(pushTexts(f, null).body);
+    }
+  });
+
+  it('the texts are those of core: the same events, the same functions (one source, T-334)', () => {
+    expect([...BUILT_IN_EVENTS]).toEqual([...MESSAGE_EVENTS]);
+    for (const locale of ['ru', 'en'] as const) {
+      for (const event of MESSAGE_EVENTS) {
+        const f = facts({ event, locale });
+        expect(subjectOf(f)).toBe(builtInSubject(f));
+        expect(builtInText(f)).toBe(coreBuiltInText(f));
+      }
+      expect(fallbackTitleOf(locale)).toBe(BUILT_IN_WORDS[locale].fallbackTitle);
+    }
+  });
+});
+
+describe('loadUserLocale', () => {
+  const asking = (rows: Record<string, unknown>[]) => {
+    const seen: unknown[][] = [];
+    return { seen, query: (_sql: string, values?: readonly unknown[]) => {
+        seen.push([...(values ?? [])]);
+        return Promise.resolve(rows);
+      },
+    };
+  };
+
+  it('reads the locale of a member of the company', async () => {
+    const q = asking([{ locale: 'en' }]);
+    expect(await loadUserLocale(q.query, 'org-1', 'user-1')).toBe('en');
+    expect(q.seen).toEqual([['org-1', 'user-1']]);
+  });
+
+  it('no row, a null or a non-string value gives null (the texts then stay Russian)', async () => {
+    expect(await loadUserLocale(asking([]).query, 'o', 'u')).toBeNull();
+    expect(await loadUserLocale(asking([{ locale: null }]).query, 'o', 'u')).toBeNull();
+    expect(await loadUserLocale(asking([{ locale: 5 }]).query, 'o', 'u')).toBeNull();
+  });
+});
+
+// T-260: the built-in texts of on-call swap notices, ru and en, in the recipient's zone.
+const swapFacts = (over: Partial<SwapNoticeFacts> = {}): SwapNoticeFacts => ({
+  event: 'oncall.swap.requested',
+  toRequester: false,
+  scheduleName: 'Primary',
+  fromName: 'Anna',
+  toName: 'Boris',
+  startsAtMs: Date.UTC(2026, 11, 10, 9, 0),
+  endsAtMs: Date.UTC(2026, 11, 11, 9, 0),
+  timeZone: 'Europe/Moscow',
+  ...over,
+});
+
+describe('swapNoticeTexts', () => {
+  it('Russian by default: who asks, who takes over, the schedule and the shift in the zone of the recipient', () => {
+    const t = swapNoticeTexts(swapFacts());
+    expect(t.subject).toBe('Запрос на обмен сменой от Anna');
+    expect(t.text.split('\n')).toEqual([
+      'Запрос на обмен сменой от Anna',
+      'Расписание: Primary',
+      expect.stringMatching(/^Смена: 10 дек\. 2026 г\., 12:00 \(Europe\/Moscow\) — 11 дек\. 2026 г\., 12:00 \(Europe\/Moscow\)$/),
+    ]);
+  });
+
+  it('English for locale en only; anything else is Russian', () => {
+    expect(swapNoticeTexts(swapFacts({ locale: 'en' })).subject).toBe('Shift swap request from Anna');
+    expect(swapNoticeTexts(swapFacts({ locale: 'en', timeZone: 'UTC' })).text).toContain('Shift: 10 Dec 2026, 09:00 (UTC)');
+    for (const locale of ['EN', 'de', '', null, undefined]) expect(swapNoticeTexts(swapFacts({ locale })).subject).toMatch(/^Запрос/);
+  });
+
+  it('an accepted swap reads differently for the person who asked and the person who took it', () => {
+    expect(swapNoticeTexts(swapFacts({ event: 'oncall.swap.accepted', toRequester: true })).subject).toBe('Обмен сменой принят: Boris дежурит вместо вас');
+    expect(swapNoticeTexts(swapFacts({ event: 'oncall.swap.accepted', toRequester: false })).subject).toBe('Обмен сменой принят: вы дежурите вместо Anna');
+    expect(swapNoticeTexts(swapFacts({ event: 'oncall.swap.accepted', toRequester: true, locale: 'en' })).subject).toBe(
+      'Shift swap accepted: Boris is on call instead of you',
+    );
+  });
+
+  it('every event has a distinct text in both languages, and every subject is one the mailer accepts', () => {
+    for (const locale of ['ru', 'en']) {
+      const subjects = SWAP_EVENTS.map((event) => swapNoticeTexts(swapFacts({ event, locale, toRequester: event !== 'oncall.swap.requested' })).subject);
+      expect(new Set(subjects).size).toBe(SWAP_EVENTS.length);
+      for (const subject of subjects) expect(() => checkSubject(subject)).not.toThrow();
+    }
+    expect(swapNoticeTexts(swapFacts({ event: 'oncall.swap.expired', toRequester: true })).subject).toBe('Запрос на обмен сменой истёк: смена началась, Boris не ответил(а)');
+  });
+
+  it('names: missing or blank becomes "участник"/"a member"; controls, bidi and line breaks never reach a line', () => {
+    expect(swapNoticeTexts(swapFacts({ fromName: null })).subject).toBe('Запрос на обмен сменой от участник');
+    expect(swapNoticeTexts(swapFacts({ fromName: ' \u0000 ', locale: 'en' })).subject).toBe('Shift swap request from a member');
+    const nasty = swapNoticeTexts(swapFacts({ fromName: 'Eve\r\nBcc: x@y\u202e', scheduleName: 'P\nQ' }));
+    expect(nasty.text.split('\n')).toHaveLength(3);
+    expect(nasty.text).not.toMatch(/[\r\u202e]/);
+    expect(() => checkSubject(nasty.subject)).not.toThrow();
+    expect(swapNoticeTexts(swapFacts({ scheduleName: null })).text).toContain('Расписание: без названия');
+    expect(swapNoticeTexts(swapFacts({ fromName: 'x'.repeat(5_000) })).subject.length).toBeLessThan(1_000);
+  });
+
+  it('a zone the runtime does not know falls back to UTC and says so', () => {
+    expect(swapNoticeTexts(swapFacts({ timeZone: 'Mars/Olympus', locale: 'en' })).text).toContain('10 Dec 2026, 09:00 (UTC)');
+  });
+});
+
+describe('swapNoticeTexts: one safe line per value (T-260 review m6)', () => {
+  const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+  it('line and paragraph separators never start a new line', () => {
+    const t = swapNoticeTexts(swapFacts({ fromName: 'Eve\u2028Bcc: x@y', scheduleName: 'P\u2029Q' }));
+    expect(t.text.split(/\r\n|[\n\r\u2028\u2029]/)).toHaveLength(3);
+    expect(t.text).not.toMatch(/[\u2028\u2029]/);
+    expect(t.text).toContain('Расписание: P Q');
+    expect(swapNoticeTexts(swapFacts({ fromName: '\u2028\u2029', locale: 'en' })).subject).toBe('Shift swap request from a member');
+  });
+
+  it('the cut counts code points: an emoji at the limit stays whole, a lone surrogate never appears', () => {
+    const name = `${'a'.repeat(999)}\u{1F600}tail`;
+    const line = swapNoticeTexts(swapFacts({ scheduleName: name })).text.split('\n')[1] ?? '';
+    expect(line).toBe(`Расписание: ${'a'.repeat(999)}\u{1F600}`);
+    expect(line).not.toMatch(LONE);
+    // a lone surrogate in the stored value itself is replaced, not passed on
+    const lone = swapNoticeTexts(swapFacts({ scheduleName: 'x\uD83Dy', fromName: '\uDE00z' }));
+    expect(lone.text).not.toMatch(LONE);
+    expect(lone.subject).not.toMatch(LONE);
   });
 });

@@ -107,7 +107,8 @@ migrations, both without a grant for anybody.
 
 `src/models/core/access.ts` is the declared matrix, the catalog test compares it with pg_catalog in both directions. S and D are for the whole
 table. I and U are for named columns: never `created_at`, `updated_at`, `at`; U also never ids, `org_id`, `kind`, `type`, region, slug, the
-scope of an invite or a token.
+`scope_kind` of an invite or a token. Their `env_scope` has U since 0003-95 (T-177) for the scope janitor of the worker, and the trigger
+`check_env_refs` lets an UPDATE only narrow it (`NEW <@ OLD`, else check_violation `<table>_env_scope_narrow`).
 
 | Table | dozor_app | dozor_system |
 |---|---|---|
@@ -117,7 +118,8 @@ scope of an invite or a token.
 | orgs | S I U | S (id) |
 | org_settings | S I U, not `sign_in_only` | S (org_id, retention) |
 | environments | S I U D (U also archived_at, 0002-06) | S (org_id, id, archived_at) |
-| memberships, invites, api_tokens, domain_verifications, secrets, secret_values, service_deps, idempotency_keys | S I U D | |
+| memberships, invites, api_tokens, domain_verifications, secrets, service_deps, idempotency_keys | S I U D (invites, api_tokens: U env_scope narrow-only, 0003-95) | |
+| secret_values | S I (org_id, id, secret_id, env_id, value_enc, not_after) U (value_enc, not_after) D; not_after since 0003-03 | |
 | services | S I U D | S (org_id, id, type) |
 | service_envs | S I U D | S |
 | checks | S I U D | S (schedule columns; no config, no heartbeat token) |
@@ -156,8 +158,10 @@ nullable as in DATA_MODEL (NULL = the environments of the service): read it from
 
 **After a deletion.** An array has no foreign key: triggers check every element that is NEW against the rows of the same company (`env_ids` of a
 check against the environments of its service), under row locks like a foreign key. An element that was there before stays: it grants
-nothing and runs nothing, and it does not block other edits. The scope of an invite and of a token cannot be changed, so whoever uses it
-reads it through `intersectEnvScope`, which drops deleted environments and only ever narrows. A check cannot be left without any environment or
+nothing and runs nothing, and it does not block other edits. A NEW element must also not be archived (0003-95). The scope of an invite and
+of a token can only be narrowed, by the janitor (it strips environments archived more than 31 days ago; the database refuses any UPDATE that
+is not `NEW <@ OLD`), so whoever uses it reads it through `intersectEnvScope`, which drops deleted and archived environments and only ever
+narrows. A check cannot be left without any environment or
 location by the database; what the API does then, and with an invite that lost an environment, is open (Q-62).
 
 ### Idempotency-Key
@@ -324,6 +328,12 @@ janitor (T-058) finds the environments archived more than 30 days ago by `enviro
 deletes their results, aggregates, per-environment secret values, deploys and maintenance windows; the audit stays. The DELETE rights it needs
 for that (and the way to delete rows of the hypertable and of the aggregates of one environment) come with T-058, when its role is chosen.
 
+Migration `0003-95` (T-177): `check_env_refs` refuses an archived environment as a NEW element of a scope or of `agents.env_ids`
+(foreign_key_violation `<table>_env_refs`), and `dozor_app` gets UPDATE (env_scope) on invites and api_tokens, narrow-only (see Grants), for
+the scope janitor of the worker (`apps/worker/src/janitor/scopes.ts`): 31 days after the archive (as the purge of T-058: a restore inside 30 days never races it), on the database clock, it removes the id
+from the scopes of memberships, api_tokens and invites, one statement per table and company, rows held by a request skipped (SKIP LOCKED) and
+taken on the next pass, an audit row per changed row.
+
 ### Incidents and escalation
 
 `one_open_per_check` (one open incident per check and environment) and `one_open_per_agent` (per agent and environment) are the preconditions
@@ -394,6 +404,7 @@ database: the API takes the next one, a collision fails on `incidents_number_key
 | created_at of memberships, invites, agents, service_deps, secrets; updated_at of users, orgs, org_settings, secret_values | added | lists and audit |
 | audit_log | env_id; account_audit_log | API filter by environment; actions without a company |
 | service_envs, service_deps, secret_values without org_id or id | org_id; secret_values.id, created_at, updated_at | RLS; a NULL env_id cannot be part of a primary key |
+| secret_values | not_after (0003-03): earliest expiry of a `ca_cert` bundle, NULL for every other type and for rows written before 0003-03 (the API fills those lazily, T-169); `updated_at` moves only on `value_enc`, by an UPDATE that sets it (trigger `secret_values_touch` is `BEFORE UPDATE OF value_enc` since 0003-03) | lists show the CA expiry without decrypting; writing the expiry back is not a rotation |
 | service_envs | address_via; closed forms of base_url | Q-39, Q-51 |
 | service_deps | confirmed_at | Q-39 |
 | checks.config.token | heartbeat_token_hash, heartbeat_token_enc | Q-42 |

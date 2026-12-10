@@ -6,8 +6,8 @@ import type { PolicySnapshot } from '@dozor/core/oncall';
 import { acknowledge, resolve } from '@dozor/core/incidents';
 import { describe, expect, it } from 'vitest';
 import { applyAck, applyDecision, applyResolve, INTERIM_ACK_ON_RESOLVE } from './actions.ts';
-import { INTERIM_MANUAL_PARAMS, type ManualParams, manualEscalate, manualParamsProblem, type Query } from './escalate.ts';
-import { changeStatement, incidentView, notificationsOf, type Row, toIncident } from './rows.ts';
+import { CLOCK_SQL, INTERIM_MANUAL_PARAMS, type ManualParams, manualEscalate, manualParamsProblem, type Query } from './escalate.ts';
+import { changeStatement, DECISION_AT_MAX, DECISION_AT_MIN, incidentView, notificationsOf, PLAN_BASE_MAX, type Row, toIncident } from './rows.ts';
 
 // ---- the fixtures of apps/worker/src/escalation/testing.ts, value for value ----
 const ORG = '0190a1b2-c3d4-7e5f-8a9b-0000000000f1';
@@ -86,11 +86,16 @@ interface Db {
   readonly updated?: number;
   readonly windows?: Row[];
   readonly company?: boolean;
+  /** What the clock statement answers (T-299); by default the instant `run` asks for. */
+  readonly clock?: Row[];
 }
 
 function db(o: Db = {}) {
   const row = o.row === undefined ? incidentRow() : o.row;
-  return scriptedQuery([
+  // The database clock of the decision: run() sets it to the instant of the case.
+  let clockAt = T0 + MIN;
+  const scripted = scriptedQuery([
+    [/^SELECT date_trunc\('milliseconds', statement_timestamp\(\)\) AS now_at$/, () => o.clock ?? [{ now_at: new Date(clockAt) }]],
     [/FROM orgs WHERE id = \$1 FOR KEY SHARE/, () => (o.company === false ? [] : [{ found: 1 }])],
     [/FOR NO KEY UPDATE/, () => (row === null ? [] : [row])],
     [/FROM incidents WHERE org_id = \$1 AND id = \$2$/, () => []],
@@ -101,21 +106,25 @@ function db(o: Db = {}) {
     [/^INSERT INTO incident_events/, () => []],
     [/^INSERT INTO outbox/, () => []],
   ]);
+  return { ...scripted, setClock: (at: number) => (clockAt = at) };
 }
 
 const outboxOf = (calls: readonly Call[]) => calls.filter((c) => c.sql.startsWith('INSERT INTO outbox')).map((c) => JSON.parse(String(c.values[1])) as Record<string, unknown>);
 const updateOf = (calls: readonly Call[]) => calls.find((c) => c.sql.startsWith('UPDATE incidents'));
-const run = (d: ReturnType<typeof db>, actorId = ACTOR, now = T0 + MIN, extra: { expectLevel?: number; params?: ManualParams } = {}) =>
-  manualEscalate({
+/** `now` is the database clock of the decision (T-299); the caller's `now` is passed a day off to show it is never read. */
+const run = (d: ReturnType<typeof db>, actorId = ACTOR, now = T0 + MIN, extra: { expectLevel?: number; params?: ManualParams } = {}) => {
+  d.setClock(now);
+  return manualEscalate({
     query: d.query,
     orgId: ORG,
     incidentId: INCIDENT,
     actorId,
-    now,
+    now: now + 24 * 60 * MIN,
     params: extra.params ?? INTERIM_MANUAL_PARAMS,
     newId: () => '0190a1b2-c3d4-7e5f-8a9b-00000000ee01',
     ...(extra.expectLevel === undefined ? {} : { expectLevel: extra.expectLevel }),
   });
+};
 
 describe('interim parameters equal the worker (params.test "interim escalation parameters")', () => {
   it('are the INTERIM_ESCALATION_PARAMS values of T-051, field by field (DECISIONS 2026-12-05)', () => {
@@ -154,12 +163,15 @@ describe('manual escalation, vectors of the worker "Escalator.manual (a person)"
     expect(d.calls.find((c) => c.sql.includes('FOR NO KEY UPDATE'))?.sql).not.toMatch(/SKIP LOCKED/);
     const events = d.calls.find((c) => c.sql.startsWith('INSERT INTO incident_events'));
     expect(events?.values).toEqual(expect.arrayContaining(['escalated', ACTOR]));
-    // The lock order of backend.md: the company (KEY SHARE) before the incident (NO KEY UPDATE), then the UPDATE, events, outbox.
-    const order = ['FROM orgs WHERE id = $1 FOR KEY SHARE', 'FOR NO KEY UPDATE', 'UPDATE incidents', 'INSERT INTO incident_events', 'INSERT INTO outbox'].map((part) =>
+    // The lock order of backend.md: the company (KEY SHARE) before the incident (NO KEY UPDATE), then the UPDATE, events, outbox. The
+    // database clock (T-299) is read under the incident lock, before anything is decided.
+    const order = ['FROM orgs WHERE id = $1 FOR KEY SHARE', 'FOR NO KEY UPDATE', CLOCK_SQL, 'UPDATE incidents', 'INSERT INTO incident_events', 'INSERT INTO outbox'].map((part) =>
       d.calls.findIndex((c) => c.sql.includes(part)),
     );
     expect(order.every((at, i) => at >= 0 && (i === 0 || at > (order[i - 1] ?? -1)))).toBe(true);
-    expect(outboxOf(d.calls)).toEqual([{ v: 1, source: 'incident', incidentId: INCIDENT, envId: ENV, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 1 }]);
+    expect(outboxOf(d.calls)).toEqual([
+      { v: 1, source: 'incident', incidentId: INCIDENT, envId: ENV, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 1, at: T0 + MIN, planBase: 0 },
+    ]);
   });
 
   it('"expectLevel makes a press idempotent: another level by now sends nothing (already_applied)"', async () => {
@@ -179,7 +191,9 @@ describe('manual escalation, vectors of the worker "Escalator.manual (a person)"
     const d = db({ row: incidentRow({ escalation_level: 2, escalate_at: null, last_step_at: new Date(T0 + 10 * MIN) }) });
     expect(await run(d, ACTOR, T0 + 30 * MIN)).toMatchObject({ kind: 'escalated', index: 3, restart: true });
     expect(updateOf(d.calls)?.sql).toMatch(/escalation_plan_base = \$\d+/);
-    expect(outboxOf(d.calls)).toEqual([expect.objectContaining({ audience: 'escalation', index: 3 })]);
+    // The stamp carries the plan base after the decision (the restarted plan), the one stored by the same UPDATE.
+    expect(updateOf(d.calls)?.values).toContain(3);
+    expect(outboxOf(d.calls)).toEqual([expect.objectContaining({ audience: 'escalation', index: 3, planBase: 3, at: T0 + 30 * MIN })]);
   });
 
   it('"Q-85 (4) interim step_only: an incident nobody was told about gets the step only"', async () => {
@@ -192,9 +206,9 @@ describe('manual escalation, vectors of the worker "Escalator.manual (a person)"
     const params: ManualParams = { ...INTERIM_MANUAL_PARAMS, manualNeverTold: 'first_notice_and_step' };
     const d = db({ row: incidentRow({ last_step_at: null, last_notified_at: null, escalate_at: null, maintenance: true }) });
     expect(await run(d, ACTOR, T0 + MIN, { params })).toMatchObject({ kind: 'escalated', firstNotice: true, messages: 2 });
-    expect(outboxOf(d.calls).map((m) => [m['reason'], m['audience']])).toEqual([
-      ['first_notice', 'step0'],
-      ['escalation', 'escalation'],
+    expect(outboxOf(d.calls).map((m) => [m['reason'], m['audience'], m['index'], m['planBase'], m['at']])).toEqual([
+      ['first_notice', 'step0', undefined, 0, T0 + MIN],
+      ['escalation', 'escalation', 1, 0, T0 + MIN],
     ]);
     expect(await run(db(), ACTOR, T0 + MIN, { params })).toMatchObject({ firstNotice: false, messages: 1 });
   });
@@ -217,6 +231,51 @@ describe('manual escalation, vectors of the worker "Escalator.manual (a person)"
     const copy = db({ row: incidentRow({ escalation_policy_snapshot: null }) });
     expect(await run(copy, ACTOR, T0)).toMatchObject({ kind: 'invalid' });
     expect([...actor.calls, ...copy.calls].some((c) => c.sql.startsWith('UPDATE'))).toBe(false);
+  });
+
+  it('T-299: the database clock decides (events, last_step_at, the next timer and the stamp), never the caller\'s now', async () => {
+    const d = db();
+    const at = T0 + 2 * MIN;
+    expect(await run(d, ACTOR, at)).toMatchObject({ kind: 'escalated', index: 1 });
+    const update = updateOf(d.calls);
+    // last_step_at and the timer of level 2 (5 min after the step) at the clock of the database; the caller's now (a day later) nowhere.
+    expect(update?.values).toEqual(expect.arrayContaining([new Date(at), new Date(at + 5 * MIN)]));
+    const callerNow = at + 24 * 60 * MIN;
+    expect(d.calls.flatMap((c) => c.values).some((v) => v instanceof Date && v.getTime() >= callerNow)).toBe(false);
+    expect(outboxOf(d.calls)).toEqual([expect.objectContaining({ at, planBase: 0, index: 1 })]);
+    expect(d.calls.filter((c) => c.sql === CLOCK_SQL)).toHaveLength(1);
+  });
+
+  it('T-299: a database without a clock rolls the request back before anything is written; an early answer reads no clock', async () => {
+    for (const clock of [[], [{ now_at: null }], [{ now_at: '2026-12-05' }], [{ now_at: new Date(Number.NaN) }]]) {
+      const d = db({ clock });
+      await expect(run(d)).rejects.toThrow(/no clock/);
+      expect(d.calls.some((c) => /^(UPDATE|INSERT)/.test(c.sql))).toBe(false);
+    }
+    const moved = db({ row: incidentRow({ escalation_level: 1 }) });
+    expect(await run(moved, ACTOR, T0, { expectLevel: 0 })).toMatchObject({ kind: 'unchanged' });
+    expect(moved.calls.some((c) => c.sql === CLOCK_SQL)).toBe(false);
+  });
+
+  it('T-299: a clock outside 2020..2100 still decides; the message goes without at (readable) and the drop is reported', async () => {
+    const at = DECISION_AT_MAX + MIN;
+    const d = db();
+    d.setClock(at);
+    const warned: unknown[] = [];
+    const outcome = await manualEscalate({
+      query: d.query,
+      orgId: ORG,
+      incidentId: INCIDENT,
+      actorId: ACTOR,
+      params: INTERIM_MANUAL_PARAMS,
+      newId: () => '0190a1b2-c3d4-7e5f-8a9b-00000000ee05',
+      warn: (event, fields) => warned.push([event, fields]),
+    });
+    expect(outcome).toMatchObject({ kind: 'escalated', messages: 1 });
+    const [message] = outboxOf(d.calls);
+    expect(message).toMatchObject({ audience: 'escalation', index: 1, planBase: 0 });
+    expect(message).not.toHaveProperty('at');
+    expect(warned).toContainEqual(['escalation.unknown_notify_reason', { reason: `dropped at=${String(at)}` }]);
   });
 
   it('zero rows updated under the lock is a defect that rolls the request back, never "escalated"', async () => {
@@ -278,6 +337,77 @@ describe('rows', () => {
     );
     expect(out.map((p) => [p.audience, p.index])).toEqual([['escalation', 2], ['incident', undefined]]);
     expect(unknown).toEqual(['mystery']);
+  });
+
+  const notified = (reason: string, data: Readonly<Record<string, unknown>> = {}, at = T0) => ({ type: 'notified' as const, at, actorId: null, data: { reason, ...data } });
+
+  it('T-299: with a stamp, every message carries at; only step0 and an escalation with its index carry planBase', () => {
+    const unknown: string[] = [];
+    const out = notificationsOf(
+      { incidentId: INCIDENT, envId: ENV, severity: 'critical', stamp: { planBase: 2, at: true }, events: [
+        notified('opened'),
+        notified('first_notice'),
+        notified('maintenance_ended'),
+        notified('escalation', { index: 3 }),
+        notified('escalation'),
+        notified('escalation', { index: '3' }),
+        notified('repeat'),
+        notified('severity_raised'),
+        notified('critical_in_quiet_root'),
+        notified('mystery'),
+      ] },
+      (r) => unknown.push(r),
+    );
+    expect(out.map((p) => [p.reason, p.audience, p.index, p.planBase, p.at])).toEqual([
+      ['opened', 'step0', undefined, 2, T0],
+      ['first_notice', 'step0', undefined, 2, T0],
+      ['maintenance_ended', 'step0', undefined, 2, T0],
+      ['escalation', 'escalation', 3, 2, T0],
+      ['escalation', 'escalation', undefined, undefined, T0],
+      ['escalation', 'escalation', undefined, undefined, T0],
+      ['repeat', 'repeat', undefined, undefined, T0],
+      ['severity_raised', 'incident', undefined, undefined, T0],
+      ['critical_in_quiet_root', 'incident', undefined, undefined, T0],
+      ['mystery', 'incident', undefined, undefined, T0],
+    ]);
+    expect(out.filter((p) => p.audience !== 'step0' && p.index === undefined).every((p) => !('planBase' in p))).toBe(true);
+    expect(unknown).toEqual(['mystery']);
+  });
+
+  it('T-299: without a stamp (release.ts) or without at: true, nothing of the decision instant is written', () => {
+    const events = [notified('first_notice'), notified('escalation', { index: 1 })];
+    for (const p of notificationsOf({ incidentId: INCIDENT, envId: ENV, severity: 'critical', events })) {
+      expect(p).not.toHaveProperty('at');
+      expect(p).not.toHaveProperty('planBase');
+    }
+    const based = notificationsOf({ incidentId: INCIDENT, envId: ENV, severity: 'critical', events, stamp: { planBase: 1 } });
+    expect(based.map((p) => [p.planBase, 'at' in p])).toEqual([[1, false], [1, false]]);
+  });
+
+  it('T-299: stamp values at the bounds are kept; outside them they are left out and reported (plan base once per change)', () => {
+    const edge = notificationsOf({
+      incidentId: INCIDENT,
+      envId: ENV,
+      severity: 'warning',
+      stamp: { planBase: PLAN_BASE_MAX, at: true },
+      events: [notified('opened', {}, DECISION_AT_MIN), notified('escalation', { index: 1 }, DECISION_AT_MAX)],
+    });
+    expect(edge.map((p) => [p.planBase, p.at])).toEqual([[PLAN_BASE_MAX, DECISION_AT_MIN], [PLAN_BASE_MAX, DECISION_AT_MAX]]);
+    for (const planBase of [-1, PLAN_BASE_MAX + 1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      for (const at of [DECISION_AT_MIN - 1, DECISION_AT_MAX + 1, T0 + 0.5, Number.NaN]) {
+        const reported: string[] = [];
+        const out = notificationsOf(
+          { incidentId: INCIDENT, envId: ENV, severity: 'warning', stamp: { planBase, at: true }, events: [notified('opened', {}, at), notified('escalation', { index: 1 }, at), notified('repeat', {}, at)] },
+          (r) => reported.push(r),
+        );
+        expect(out.some((p) => 'planBase' in p || 'at' in p)).toBe(false);
+        expect(reported).toEqual([`dropped planBase=${String(planBase)}`, `dropped at=${String(at)}`, `dropped at=${String(at)}`, `dropped at=${String(at)}`]);
+      }
+    }
+    // A plan base nobody reads (no step0, no indexed escalation) is not reported: it was never going to be written.
+    const quiet: string[] = [];
+    notificationsOf({ incidentId: INCIDENT, envId: ENV, severity: 'warning', stamp: { planBase: -1 }, events: [notified('repeat')] }, (r) => quiet.push(r));
+    expect(quiet).toEqual([]);
   });
 
   it('incidentView answers the contract fields, instants as ISO, never the policy copy', () => {

@@ -1,16 +1,23 @@
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { QueryClient } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resourcesForEvent } from '../../app/api/invalidation';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
-import { createFakeIncidentsSource, sampleIncidents, uuid, type FakeIncidents, type FakeOptions } from './fake';
+import { ACTOR, createFakeIncidentsSource, sampleIncidents, uuid, type FakeIncidents, type FakeOptions } from './fake';
 import { IncidentView } from './IncidentPage';
-import type { IncidentsSource } from './source';
+import { POLL_MS, type IncidentsSource } from './source';
 import { advance, manualClock, mount, T0, type ManualClock, type Who } from './harness.test-utils';
 import { preferred, readServerProblem } from './useIncidents';
 import { readBadgePage, useOpenBadge } from './badge';
 import { renderApp, snapshotWithRole } from '../../app/test/helpers';
 import { probe, probeLoaders } from '../search/probe.test-utils';
 import type { IncidentDetailRecord, IncidentRecord } from './contract';
+import { loadDemoIncidents } from './useSource';
+import { loadDemoPostmortem } from '../postmortem/useSource';
+import { SAMPLE_CONTEXT, SAMPLE_INCIDENT_ID, SAMPLE_POSTMORTEM } from '../postmortem/fake';
+import { EMPTY_SECTIONS } from '../postmortem/source';
 
 const OWNER: Who = { role: 'owner' };
 const ENGINEER: Who = { role: 'engineer' };
@@ -53,7 +60,7 @@ describe('A2: the incident', () => {
     expect(within(timeline).getByText('Создан инцидент INC-147')).toBeTruthy();
     expect(within(timeline).getByText('Уведомлён: дежурный')).toBeTruthy();
     expect(screen.getByText('Не обновлялась')).toBeTruthy();
-    expect(screen.getByText(/13 срабатываний/)).toBeTruthy();
+    expect(screen.getByText(/15 срабатываний/)).toBeTruthy();
     expect((screen.getByRole('link', { name: 'Инциденты' })).getAttribute('href')).toBe('/incidents');
   });
   it('N2: the summary has the sections, the sources and the note; the status page text is prefilled and editable', async () => {
@@ -159,6 +166,36 @@ describe('who sees which actions', () => {
     cleanup();
     await openIncident(RESOLVED, ENGINEER, source);
     expect(await screen.findByRole('link', { name: 'Постмортем' })).toBeTruthy();
+  });
+  it('INC-143 of the postmortem sample is in the incidents sample: the same id, number, title, environment and times, with its postmortem', async () => {
+    const row = sampleIncidents(T0).find((r) => r.id === SAMPLE_INCIDENT_ID);
+    expect(SAMPLE_POSTMORTEM.incidentId).toBe(SAMPLE_INCIDENT_ID);
+    expect(row).toMatchObject({
+      number: 143, title: SAMPLE_CONTEXT.title, env_id: SAMPLE_CONTEXT.envId, status: 'resolved',
+      started_at: SAMPLE_CONTEXT.startedAt, acked_at: SAMPLE_CONTEXT.ackedAt, resolved_at: SAMPLE_CONTEXT.resolvedAt,
+    });
+    // the postmortem fake starts with a draft of INC-143, so by default the incident says so; `postmortems: []` still means none
+    expect(fakeOf().rows().find((r) => r.id === SAMPLE_INCIDENT_ID)?.has_postmortem).toBe(true);
+    expect(fakeOf({ postmortems: [] }).rows().some((r) => r.has_postmortem)).toBe(false);
+    await openIncident(SAMPLE_INCIDENT_ID, VIEWER);
+    await screen.findByRole('heading', { level: 1, name: SAMPLE_CONTEXT.title });
+    expect(screen.getByRole('link', { name: 'Постмортем' }).getAttribute('href')).toBe(`/incidents/${SAMPLE_INCIDENT_ID}/postmortem`);
+  });
+  it('demo mode: the postmortem fake is given the incidents demo fake, so a saved postmortem shows the link on the incident page', async () => {
+    const incidents = await loadDemoIncidents();
+    const postmortem = await loadDemoPostmortem();
+    // one fake per demo session for both features
+    expect(await loadDemoIncidents()).toBe(incidents);
+    expect(await loadDemoPostmortem()).toBe(postmortem);
+    const disk = uuid(4);
+    await openIncident(disk, ENGINEER, incidents);
+    await screen.findByRole('heading', { level: 1, name: /Диск/ });
+    expect(screen.queryByRole('link', { name: 'Постмортем' })).toBeNull();
+    await postmortem.save(disk, { status: 'draft', sections: EMPTY_SECTIONS, tasks: [] });
+    cleanup();
+    await openIncident(disk, ENGINEER, incidents);
+    const link = await screen.findByRole('link', { name: 'Постмортем' });
+    expect(link.getAttribute('href')).toBe(`/incidents/${disk}/postmortem`);
   });
   it('a viewer sees the postmortem link of an incident that has one', async () => {
     await openIncident(RESOLVED, VIEWER);
@@ -324,12 +361,207 @@ describe('acting on an incident', () => {
     const source = fakeOf({ eventsPerPage: 1 });
     await openIncident(ACKED, OWNER, source);
     await screen.findByText('Создан инцидент INC-146');
-    expect(screen.queryByText('Участник подтвердил')).toBeNull();
+    expect(screen.queryByText('Подтверждено: Игорь Савин')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Показать ещё события' }));
-    expect(await screen.findByText('Участник подтвердил')).toBeTruthy();
+    expect(await screen.findByText('Подтверждено: Игорь Савин')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Показать ещё события' }));
     expect(await screen.findByText(/certbot не обновил сертификат/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Показать ещё события' })).toBeNull();
+  });
+});
+
+/** What the live channel does on a `check.result`: the resources it names are made stale (and the ones on screen re-read). */
+async function liveCheckResult(client: QueryClient): Promise<void> {
+  const resources = new Set(resourcesForEvent('check.result'));
+  await act(async () => {
+    await client.invalidateQueries({ predicate: (q) => typeof q.queryKey[3] === 'string' && resources.has(q.queryKey[3]) });
+  });
+}
+
+describe('A2: the chain, the last error, the names', () => {
+  it('the root-cause incident: the chain of the grouped services down to the root, the last failure of its check', async () => {
+    const source = fakeOf();
+    await openIncident(WAITING, OWNER, source);
+    const chain = await screen.findByRole('region', { name: 'Цепочка зависимостей' });
+    // the card is there before the graph: wait for the chain itself
+    const list = await within(chain).findByRole('list', { name: 'Цепочка от зависимых сервисов к первопричине' });
+    expect(within(list).getByText('checkout-web')).toBeTruthy();
+    expect(within(list).getAllByRole('listitem').map((li) => li.querySelector('.inc-node-name')?.textContent)).toEqual(['checkout-web', 'push-worker', 'gateway']);
+    expect(within(chain).getByText('первопричина')).toBeTruthy();
+    // the unconfirmed traffic edge of mailer takes no part, and postgres-main (a dependency of the root) is not a dependent
+    expect(within(chain).queryByText('mailer')).toBeNull();
+    expect(within(chain).queryByText('postgres-main')).toBeNull();
+    const last = screen.getByRole('region', { name: 'Последняя ошибка' });
+    expect(await within(last).findByText('HTTP 503: fcm: quota exceeded')).toBeTruthy();
+    expect(within(last).getByText(/точка: fra/)).toBeTruthy();
+    expect(within(last).getByText('код 503 · 182 мс')).toBeTruthy();
+    // the timeline names the grouped service by the graph
+    expect(within(screen.getByRole('list', { name: 'Хронология' })).getByText(/^push-worker/)).toBeTruthy();
+    expect(source.calls.graphs).toEqual([uuid(900)]);
+    // the window starts at the incident's start and ends now (open)
+    expect(source.calls.results[0]).toMatchObject({ checkId: uuid(801), envId: uuid(900), from: new Date(T0 - 14 * 60_000).toISOString(), to: null });
+    // as the API serves it: no node state, so no state words
+    for (const word of ['сбой', 'деградация', 'в норме']) expect(within(chain).queryByText(word)).toBeNull();
+  });
+  it('acknowledged by a colleague: the owner line and the timeline name them; no grouped alerts, so no root cause', async () => {
+    await openIncident(ACKED);
+    expect(await screen.findByText('Ведёт: Игорь Савин')).toBeTruthy();
+    expect(await screen.findByText('Подтверждено: Игорь Савин')).toBeTruthy();
+    const chain = screen.getByRole('region', { name: 'Цепочка зависимостей' });
+    expect(await within(chain).findByText('auth')).toBeTruthy();
+    expect(within(chain).queryByText('первопричина')).toBeNull();
+  });
+  it('a resolved incident: the window is its start to its resolution; notes of an API token and of an id outside the list are neutral', async () => {
+    const source = fakeOf();
+    await openIncident(RESOLVED, OWNER, source);
+    // an API token acts under its own id (and the list stops at 1000): never "former member"
+    expect(await screen.findAllByText('Заметка · участник или API-токен')).toHaveLength(2);
+    expect(screen.queryByText(/бывший/i)).toBeNull();
+    const last = screen.getByRole('region', { name: 'Последняя ошибка' });
+    expect(await within(last).findByText('timeout 5000 ms')).toBeTruthy();
+    const startedAt = new Date(T0 - 30 * 60 * 60_000).toISOString();
+    const resolvedAt = new Date(T0 - 30 * 60 * 60_000 + 2 * 60_000).toISOString();
+    expect(source.calls.results).toHaveLength(1);
+    expect(source.calls.results[0]).toMatchObject({ from: startedAt, to: resolvedAt });
+  });
+  it('in English an API token actor is "a member or an API token"', async () => {
+    await openIncident(RESOLVED, { role: 'owner', locale: 'en' });
+    expect(await screen.findAllByText('Note · a member or an API token')).toHaveLength(2);
+  });
+  it('no service and no failure in the window: both cards say so, nothing breaks', async () => {
+    await openIncident(uuid(4));
+    const chain = await screen.findByRole('region', { name: 'Цепочка зависимостей' });
+    expect(within(chain).getByText('Инцидент не привязан к сервису: цепочку не из чего построить.')).toBeTruthy();
+    const last = screen.getByRole('region', { name: 'Последняя ошибка' });
+    expect(await within(last).findByText('Среди последних результатов проверки ошибок нет.')).toBeTruthy();
+  });
+  it('the graph, the results and the members failed: placeholders with a retry, the timeline falls back to "a member"', async () => {
+    let failing = true;
+    const source = fakeOf({ fail: (call) => (failing && (call === 'graph' || call === 'results' || call === 'members') ? new ApiError({ code: 'validation_failed', status: 422, message: 'bad' }) : null) });
+    await openIncident(ACKED, OWNER, source);
+    const chain = await screen.findByRole('region', { name: 'Цепочка зависимостей' });
+    expect(await within(chain).findByText('Не удалось загрузить граф зависимостей.')).toBeTruthy();
+    const last = screen.getByRole('region', { name: 'Последняя ошибка' });
+    expect(await within(last).findByText('Не удалось загрузить результаты проверки.')).toBeTruthy();
+    expect(await screen.findByText('Участник подтвердил')).toBeTruthy();
+    expect(screen.getByText('Ведёт: Участник')).toBeTruthy();
+    expect(screen.queryByText(/бывший участник/i)).toBeNull();
+    failing = false;
+    fireEvent.click(within(chain).getByRole('button', { name: 'Повторить' }));
+    expect(await within(chain).findByText('auth')).toBeTruthy();
+    fireEvent.click(within(last).getByRole('button', { name: 'Повторить' }));
+    expect(await within(last).findByText('сертификат истекает через 9 дней')).toBeTruthy();
+  });
+  it('a limited member: the company-wide graph and members are not asked; the chain says so, no retry; the last error still shows', async () => {
+    const source = fakeOf();
+    await openIncident(ACKED, { role: 'engineer', unrestricted: false }, source);
+    const chain = await screen.findByRole('region', { name: 'Цепочка зависимостей' });
+    expect(within(chain).getByText('Цепочка зависимостей недоступна при вашем доступе.')).toBeTruthy();
+    expect(within(chain).queryByRole('button')).toBeNull();
+    const last = screen.getByRole('region', { name: 'Последняя ошибка' });
+    expect(await within(last).findByText('сертификат истекает через 9 дней')).toBeTruthy();
+    expect(await screen.findByText('Участник подтвердил')).toBeTruthy();
+    expect(screen.getByText('Ведёт: Участник')).toBeTruthy();
+    expect(source.calls.graphs).toHaveLength(0);
+    expect(source.calls.members).toHaveLength(0);
+  });
+  it('a 403 of the graph and of the results is final: a placeholder without a retry, asked once, not re-read by a check.result', async () => {
+    const denied = (): ApiError => new ApiError({ code: 'forbidden', status: 403, message: 'env_scope_denied' });
+    const source = fakeOf({ fail: (call) => (call === 'graph' || call === 'results' ? denied() : null) });
+    const { app } = await openIncident(WAITING, OWNER, source);
+    const chain = await screen.findByRole('region', { name: 'Цепочка зависимостей' });
+    expect(await within(chain).findByText('Цепочка зависимостей недоступна при вашем доступе.')).toBeTruthy();
+    expect(within(chain).queryByRole('button')).toBeNull();
+    const last = screen.getByRole('region', { name: 'Последняя ошибка' });
+    expect(await within(last).findByText('Результаты проверки недоступны при вашем доступе.')).toBeTruthy();
+    expect(within(last).queryByRole('button')).toBeNull();
+    await liveCheckResult(app.app.queryClient);
+    expect(source.calls.graphs).toHaveLength(1);
+    expect(source.calls.results).toHaveLength(1);
+    // both refusals never go stale (no re-read on the next mount): the staleTime as wired
+    for (const resource of ['incident-graph', 'incident-last-error']) {
+      const query = app.app.queryClient.getQueryCache().getAll().find((q) => q.queryKey[3] === resource && q.observers.length > 0);
+      const stale = query?.observers[0]?.options.staleTime;
+      expect(typeof stale === 'function' && query !== undefined ? stale(query) : stale, resource).toBe(Number.POSITIVE_INFINITY);
+    }
+  });
+  it('a check.result does not re-read the graph or the 100 results (their own resources)', async () => {
+    const source = fakeOf();
+    const { app } = await openIncident(WAITING, OWNER, source);
+    const last = await screen.findByRole('region', { name: 'Последняя ошибка' });
+    expect(await within(last).findByText('HTTP 503: fcm: quota exceeded')).toBeTruthy();
+    await screen.findByText('push-worker', { selector: '.inc-node-name' });
+    await liveCheckResult(app.app.queryClient);
+    expect(source.calls.graphs).toHaveLength(1);
+    expect(source.calls.results).toHaveLength(1);
+  });
+  it('the results of an open incident are polled; after a 403 they are not (the poll as wired, read from the cache)', async () => {
+    const pollOf = (client: QueryClient): unknown => {
+      const query = client.getQueryCache().getAll().find((q) => q.queryKey[3] === 'incident-last-error' && q.observers.length > 0);
+      const interval = query?.observers[0]?.options.refetchInterval;
+      return typeof interval === 'function' && query !== undefined ? interval(query) : interval;
+    };
+    const { app } = await openIncident(WAITING, OWNER, fakeOf());
+    await screen.findByText('HTTP 503: fcm: quota exceeded');
+    expect(pollOf(app.app.queryClient)).toBe(POLL_MS);
+    cleanup();
+    expect(takeUnexpectedErrors()).toEqual([]);
+    const denied = fakeOf({ fail: (call) => (call === 'results' ? new ApiError({ code: 'forbidden', status: 403, message: 'no' }) : null) });
+    const second = await openIncident(WAITING, OWNER, denied);
+    await screen.findByText('Результаты проверки недоступны при вашем доступе.');
+    expect(pollOf(second.app.app.queryClient)).toBe(false);
+  });
+  it('an open incident older than 30 days: the window fits the server\'s 30 days even with its clock 5 minutes later', async () => {
+    const rows = sampleIncidents(T0).map((r) => (r.id === WAITING ? { ...r, started_at: new Date(T0 - 40 * 86_400_000).toISOString() } : r));
+    const fail = { time: new Date(T0 - 86_400_000).toISOString(), env_id: uuid(900), location: 'fra', ok: false, outcome: 'fail', status: 503, latency_ms: 90, error: 'old but in the window' } as const;
+    const source = fakeOf({ serverLagMs: 5 * 60_000, results: { [uuid(801)]: [fail] } }, rows);
+    await openIncident(WAITING, OWNER, source);
+    const last = await screen.findByRole('region', { name: 'Последняя ошибка' });
+    expect(await within(last).findByText('old but in the window')).toBeTruthy();
+    expect(within(last).queryByText('Не удалось загрузить результаты проверки.')).toBeNull();
+    expect(source.calls.results[0]).toMatchObject({ from: new Date(T0 - 30 * 86_400_000 + 60 * 60_000).toISOString(), to: null });
+  });
+  it('a resolved incident opened again does not re-read its results: the window is fixed', async () => {
+    const source = fakeOf();
+    function Again() {
+      const [n, setN] = useState(0);
+      return (
+        <>
+          <button type="button" onClick={() => { setN(n + 1); }}>again</button>
+          <IncidentView key={n} source={source} incidentId={RESOLVED} />
+        </>
+      );
+    }
+    await mount(<Again />, OWNER, manualClock());
+    const before = await screen.findByText('timeout 5000 ms');
+    fireEvent.click(screen.getByRole('button', { name: 'again' }));
+    await waitFor(() => { expect(before.isConnected).toBe(false); });
+    expect(await screen.findByText('timeout 5000 ms')).toBeTruthy();
+    expect(source.calls.results).toHaveLength(1);
+  });
+  it('the owner id in another case is still the signed-in member: no owner line, "Вы ведёте"', async () => {
+    const rows = sampleIncidents(T0).map((r) => (r.id === ACKED ? { ...r, acked_by: ACTOR.toUpperCase() } : r));
+    await openIncident(ACKED, OWNER, fakeOf({}, rows));
+    expect(await screen.findByText('Вы ведёте')).toBeTruthy();
+    // wait for the names, so a wrong comparison would have shown the line by now
+    expect(await screen.findByText('Подтверждено: Игорь Савин')).toBeTruthy();
+    expect(screen.queryByText(/^Ведёт:/)).toBeNull();
+  });
+  it('while the graph and the results load, both cards say so', async () => {
+    const hold = new Promise<never>(() => undefined);
+    const base = fakeOf();
+    const source: IncidentsSource = { ...base, graph: () => hold, results: () => hold };
+    await openIncident(WAITING, OWNER, source);
+    const chain = await screen.findByRole('region', { name: 'Цепочка зависимостей' });
+    expect(within(chain).getByRole('status').textContent).toBe('Загружаем цепочку…');
+    const last = screen.getByRole('region', { name: 'Последняя ошибка' });
+    expect(within(last).getByRole('status').textContent).toBe('Загружаем результаты проверки…');
+  });
+  it('in English', async () => {
+    await openIncident(WAITING, { role: 'owner', locale: 'en' });
+    const chain = await screen.findByRole('region', { name: 'Dependency chain' });
+    expect(await within(chain).findByText('root cause')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Last error' })).toBeTruthy();
   });
 });
 
@@ -428,6 +660,11 @@ describe('edge cases of the countdown and the actions', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(source.rows().find((r) => r.id === WAITING)).toMatchObject({ escalation_level: 1 });
     expect(source.rows().find((r) => r.id === WAITING)?.events.length).toBe(eventsBefore);
+    // the screen still showed level 0, so that is the level it sent (the other escalation is the one keyed 'other')
+    expect(source.calls.writes.filter((w) => w.call === 'escalate').map((w) => ({ key: w.key === 'other' ? 'other' : 'screen', body: w.body }))).toEqual([
+      { key: 'other', body: { expect_level: 0 } },
+      { key: 'screen', body: { expect_level: 0 } },
+    ]);
     expect(await screen.findByText('Уровень эскалации: 1')).toBeTruthy();
   });
   it('the escalated sample incident has a level above zero and shows it', async () => {

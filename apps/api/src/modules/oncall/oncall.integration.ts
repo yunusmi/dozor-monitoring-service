@@ -10,6 +10,7 @@ import { addMember, appDatabase, type Company, createCompany, createPerson, KEY,
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
+import { companyEnvIdsOf } from '../../app/pipeline.ts';
 import { toClient } from '@dozor/contracts/common';
 import { Policy, SimulateResponse } from '@dozor/contracts/policies';
 import { apiModule } from './module.ts';
@@ -439,6 +440,34 @@ describe('escalation policies and simulate', () => {
     expect(narrowed.map(ids)).toEqual([sorted([prodService, null])]);
   });
 
+  it('T-238: an archived environment grants nothing: its bindings are hidden, a scope of it alone is refused by the pipeline', async () => {
+    const ids = (p: PolicyBody): (string | null)[] => p.bindings.map((x) => x.service_id).sort((x, y) => String(x).localeCompare(String(y)));
+    const sorted = (list: (string | null)[]): (string | null)[] => [...list].sort((x, y) => String(x).localeCompare(String(y)));
+    const mixed = await createPerson(db);
+    const archivedOnly = await createPerson(db);
+    await addMember(db, a, mixed, 'viewer', [a.envId, devEnv]);
+    await addMember(db, a, archivedOnly, 'viewer', [devEnv]);
+    // Before the archive the development environment shows its binding.
+    expect(((await call('/api/v1/escalation-policies', mixed)).body as PolicyBody[]).map(ids)).toEqual([sorted([prodService, devService, null])]);
+    const archive = (archivedAt: Date | null) => db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt }, { where: { id: devEnv }, transaction }));
+    await archive(new Date());
+    try {
+      // The pipeline reads the live environments only (companyEnvIdsOf), in SQL.
+      expect(await db.tenant(a.orgId, (t) => companyEnvIdsOf(t))).not.toContain(devEnv);
+      expect(await db.tenant(a.orgId, (t) => companyEnvIdsOf(t))).toContain(a.envId);
+      for (const path of ['/api/v1/escalation-policies', '/api/v1/schedules']) {
+        const refused = await call(path, archivedOnly);
+        expect(refused.status, path).toBe(403);
+        expect(errorOf(refused)['code']).toBe('env_scope_denied');
+      }
+      // A scope of an archived and a live environment is a scope of the live one: the binding of the archived one is hidden.
+      expect(((await call('/api/v1/escalation-policies', mixed)).body as PolicyBody[]).map(ids)).toEqual([sorted([prodService, null])]);
+    } finally {
+      await archive(null);
+    }
+    expect((await call('/api/v1/escalation-policies', archivedOnly)).status).toBe(200);
+  });
+
   it('PATCH: the version grows by one every time; steps and bindings are replaced only when given; another company gets 404', async () => {
     const renamed = await call(`/api/v1/escalation-policies/${policyId}`, e1, { method: 'PATCH', body: { name: 'Renamed' } });
     expect(renamed).toMatchObject({ status: 200, body: { name: 'Renamed', version: 2 } });
@@ -632,5 +661,41 @@ describe('races, refusals and limits', () => {
     }[];
     expect(steps[0]?.warnings).toContainEqual({ code: 'overrides_truncated', schedule_id: crowded, limit: 2000 });
     expect(steps[0]?.warnings.filter((w) => w['code'] === 'overrides_truncated')).toHaveLength(1);
+  });
+});
+
+describe('GET /me/shift (T-311)', () => {
+  it('the caller alone: on call by the rotation, replaced by an override, a limited member covering; other companies see nothing', async () => {
+    const cOwner = await createPerson(db);
+    const c = await createCompany(db, cOwner);
+    const [p1, p2, lim] = await Promise.all([createPerson(db), createPerson(db), createPerson(db)]);
+    await addMember(db, c, p1, 'engineer');
+    await addMember(db, c, p2, 'viewer');
+    await addMember(db, c, lim, 'viewer', [c.envId]);
+    const shift = async (who: Person, org = c.orgId): Promise<{ status: number; body: unknown }> => call('/api/v1/me/shift', who, { org });
+    // no schedule yet: nobody is on call
+    expect(await shift(p1)).toEqual({ status: 200, body: { on_shift: false, until: null } });
+    const now = Date.now();
+    const day = Math.floor(now / DAY);
+    const lastMonday = (day - ((day - 4 + 7) % 7)) * DAY; // 1970-01-01 was a Thursday
+    const created = await call('/api/v1/schedules', cOwner, { method: 'POST', org: c.orgId, body: scheduleBody([p1.userId], { anchor_date: iso(lastMonday).slice(0, 10) }) });
+    expect(created.status).toBe(201);
+    // one person in the rotation: one stretch past the horizon, its end unknown
+    expect(await shift(p1)).toEqual({ status: 200, body: { on_shift: true, until: null } });
+    expect((await shift(p2)).body).toEqual({ on_shift: false, until: null });
+    // a limited member may ask (schedules are company-wide objects it may view, Q-51), and is off call
+    expect(await shift(lim)).toEqual({ status: 200, body: { on_shift: false, until: null } });
+    const ends = Math.ceil((now + 2 * 3_600_000) / 1000) * 1000;
+    const override = await call(`/api/v1/schedules/${(created.body as { id: string }).id}/overrides`, cOwner, {
+      method: 'POST',
+      org: c.orgId,
+      body: { user_id: lim.userId, starts_at: iso(now - 3_600_000), ends_at: iso(ends) },
+    });
+    expect(override.status).toBe(201);
+    expect(await shift(lim)).toEqual({ status: 200, body: { on_shift: true, until: iso(ends) } });
+    expect((await shift(p1)).body).toEqual({ on_shift: false, until: null });
+    // a person of another company is no member of this one
+    expect((await shift(bOwner)).status).toBe(404);
+    expect((await shift(bOwner, b.orgId)).body).toEqual({ on_shift: false, until: null });
   });
 });

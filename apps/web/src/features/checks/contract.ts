@@ -1,6 +1,21 @@
 // The only file of this feature that imports @dozor/contracts (checks, services, agents, secrets, common). Everything else imports from here.
-import { toClient, list, CLOUD_REGIONS, CHECK_KINDS } from '@dozor/contracts/common';
-import { Check, CreateCheckRequest, TestCheckRequest, TestCheckResponse, SENSITIVE_HEADERS, DNS_TYPES, KAFKA_SASL, HTTP_CHECK_METHODS, MIN_INTERVAL_S, MAX_INTERVAL_S } from '@dozor/contracts/checks';
+import { toClient, list, isPlainObject, CLOUD_REGIONS, CHECK_KINDS } from '@dozor/contracts/common';
+import {
+  Check,
+  CreateCheckRequest,
+  UpdateCheckRequest,
+  TestCheckRequest,
+  TestCheckResponse,
+  SENSITIVE_HEADERS,
+  DNS_TYPES,
+  KAFKA_SASL,
+  HTTP_CHECK_METHODS,
+  MIN_INTERVAL_S,
+  MAX_INTERVAL_S,
+  ResultsResponse,
+  CertificateReading,
+  MAX_CERT_SAN,
+} from '@dozor/contracts/checks';
 import { Agent } from '@dozor/contracts/agents';
 import { Secret, SECRET_TYPES } from '@dozor/contracts/secrets';
 import { Service } from '@dozor/contracts/services';
@@ -11,7 +26,10 @@ const CLIENT_SERVICE = toClient(Service);
 const CLIENT_AGENTS = toClient(list(Agent, 1000));
 const CLIENT_SECRETS = toClient(list(Secret, 1000));
 const CLIENT_CHECK = toClient(Check);
+const CLIENT_CHECK_LIST = toClient(list(Check, 1000));
 const CLIENT_TEST = toClient(TestCheckResponse);
+const CLIENT_RESULTS = toClient(ResultsResponse);
+const CLIENT_CERT = toClient(CertificateReading);
 
 export type CheckKind = (typeof CHECK_KINDS)[number];
 export type SecretType = (typeof SECRET_TYPES)[number];
@@ -33,6 +51,103 @@ export function createBodyIsValid(body: unknown): boolean {
 
 export function testBodyIsValid(body: unknown): boolean {
   return TestCheckRequest.safeParse(body).success;
+}
+
+/** Body of `PATCH /checks/{id}`: `kind` is required and never changes, an omitted field stays as it is, `config` replaces the whole config. */
+export function updateBodyIsValid(body: unknown): boolean {
+  return UpdateCheckRequest.safeParse(body).success;
+}
+
+/** A saved check as the form and the list read it. `kind` is a string: a kind of a newer server is kept and shown, never guessed. */
+export interface StoredCheck {
+  readonly id: string;
+  readonly serviceId: string;
+  readonly kind: string;
+  /** The config as the contract reads it (secrets only as `{secret: name}`); the heartbeat token, when sent, is never written back. */
+  readonly config: Readonly<Record<string, unknown>>;
+  readonly severity: string;
+  /** null for a heartbeat (it runs by cron) and for a kind this client does not know. */
+  readonly intervalS: number | null;
+  readonly timeoutMs: number | null;
+  /** `fra`, `hel`, `msk` or `agent:<id>`; empty for a heartbeat. */
+  readonly runFrom: readonly string[];
+  /** null: every environment of the service. */
+  readonly envIds: readonly string[] | null;
+  readonly minLocations: number | null;
+  /**
+   * The config the server sent holds keys this client does not know (the client schema drops them, `toClient`): `config` above lacks
+   * them, so a PATCH that replaces the config would delete them on the server. Absent: none (a check made by the client itself).
+   */
+  readonly foreignConfig?: boolean;
+}
+
+/** A config is a few levels deep; anything deeper than this is "not equal" (fails closed: nothing is taken as unchanged). */
+const MAX_JSON_DEPTH = 32;
+
+/** Two JSON values are equal: the same keys (in any order) with equal values, arrays in the same order. */
+export function jsonEqual(a: unknown, b: unknown, depth = 0): boolean {
+  if (a === b) return true;
+  if (depth >= MAX_JSON_DEPTH) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => jsonEqual(x, b[i], depth + 1));
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  const ka = Object.keys(a).filter((k) => a[k] !== undefined);
+  const kb = Object.keys(b).filter((k) => b[k] !== undefined);
+  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && jsonEqual(a[k], b[k], depth + 1));
+}
+
+const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const whole = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : null);
+const strings = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x): x is string => typeof x === 'string') ? v : null);
+
+/**
+ * One row read by the open schema of the contract; null when it lacks what every check has. `raw` is the row as the server sent it: a
+ * config key the open schema dropped makes the check `foreignConfig`.
+ */
+function readStored(row: unknown, raw: unknown): StoredCheck | null {
+  if (!isPlainObject(row)) return null;
+  const id = str(row['id']);
+  const serviceId = str(row['service_id']);
+  const kind = str(row['kind']);
+  const config = row['config'];
+  if (id === null || serviceId === null || kind === null || !isPlainObject(config)) return null;
+  const envIds = row['env_ids'] === null || row['env_ids'] === undefined ? null : strings(row['env_ids']);
+  // a list of environments that cannot be read must not turn into "every environment"
+  if (envIds === null && row['env_ids'] !== null && row['env_ids'] !== undefined) return null;
+  return {
+    id,
+    serviceId,
+    kind,
+    config,
+    severity: str(row['severity']) ?? 'critical',
+    intervalS: whole(row['interval_s']),
+    timeoutMs: whole(row['timeout_ms']),
+    runFrom: strings(row['run_from']) ?? [],
+    envIds,
+    minLocations: whole(row['min_locations']),
+    foreignConfig: !jsonEqual(isPlainObject(raw) ? raw['config'] : undefined, config),
+  };
+}
+
+/** `GET /checks/{id}` and the answer of `PATCH /checks/{id}`: a check the contract cannot read is an error, never a blank form. */
+export function parseStoredCheck(raw: unknown): StoredCheck {
+  const parsed = CLIENT_CHECK.safeParse(raw);
+  const check = parsed.success ? readStored(parsed.data, raw) : null;
+  if (check === null) throw new TypeError('checks: the check does not match the contract');
+  return check;
+}
+
+/** `GET /services/{id}/checks`: a row that does not match is an error (a half list would hide a check). */
+export function parseStoredChecks(raw: unknown): StoredCheck[] {
+  const parsed = CLIENT_CHECK_LIST.safeParse(raw);
+  if (!parsed.success) throw new TypeError('checks: the list of checks does not match the contract');
+  const rows: unknown[] = Array.isArray(raw) ? raw : [];
+  return parsed.data.map((row, i) => {
+    const check = readStored(row, rows[i]);
+    if (check === null) throw new TypeError('checks: a check of the list does not match the contract');
+    return check;
+  });
 }
 
 /** The first problem of a body: the path of the field (`config.port`) or null when it is fine. */
@@ -107,6 +222,105 @@ export interface TestOutcome {
   readonly bodyPreview: string | null;
   readonly assertions: readonly { readonly name: string; readonly ok: boolean }[];
   readonly error: string | null;
+}
+
+/**
+ * K4 (T-350): the certificate one SSL result saw, as the API serves it (contract `CertificateReading`): the server's own certificate
+ * from the stored details, `daysLeft` counted by the API when the page was read. `san` null: the result does not store the names.
+ */
+export interface ServedCert {
+  /** The issuer as the certificate names it (`CN=R11, O=Let's Encrypt, C=US`): data, never translated; null when not said. */
+  readonly issuer: string | null;
+  /** ISO time the certificate ends. */
+  readonly validTo: string;
+  /** Whole days left (negative: expired). */
+  readonly daysLeft: number;
+  readonly san: readonly string[] | null;
+  /** `TLSv1.3` as the TLS library names it; null when not said. */
+  readonly tls: string | null;
+}
+
+/** One raw result of a check (`GET /checks/{id}/results`, newest first). */
+export interface RawResult {
+  readonly time: string;
+  /** Where it ran from (`fra`, `agent:<id>`): one point per location and round. */
+  readonly location: string;
+  readonly outcome: 'ok' | 'fail' | 'no_data';
+  readonly error: string | null;
+  /** The certificate this result saw (SSL checks only); null when none was served or it cannot be read. */
+  readonly cert: ServedCert | null;
+}
+
+const nameList = (v: unknown): string[] | null =>
+  Array.isArray(v) && v.length <= MAX_CERT_SAN && v.every((x): x is string => typeof x === 'string' && x !== '') ? v : null;
+
+/**
+ * The `cert` of a raw point, or null. Fails closed: a reading the client cannot fully read (an unreadable date, days that are not a
+ * whole number, names that are not a list of texts, a field of the wrong type) is no reading, never a partial one; the point itself
+ * still counts (parseRawResults reads the certificates apart from the page).
+ */
+export function readServedCert(raw: unknown): ServedCert | null {
+  if (raw === null || raw === undefined) return null;
+  const parsed = CLIENT_CERT.safeParse(raw);
+  if (!parsed.success) return null;
+  const c: unknown = parsed.data;
+  if (!isPlainObject(c)) return null;
+  const validTo = c['valid_to'];
+  const daysLeft = c['days_left'];
+  const issuer = c['issuer'];
+  const tls = c['tls'];
+  const san = c['san'];
+  if (typeof validTo !== 'string' || Number.isNaN(Date.parse(validTo))) return null;
+  if (typeof daysLeft !== 'number' || !Number.isSafeInteger(daysLeft)) return null;
+  if (issuer !== null && typeof issuer !== 'string') return null;
+  if (tls !== null && typeof tls !== 'string') return null;
+  const names = san === null ? null : nameList(san);
+  if (san !== null && names === null) return null;
+  return {
+    issuer: issuer === null || issuer.trim() === '' ? null : issuer,
+    validTo,
+    daysLeft,
+    san: names,
+    tls: tls === null || tls === '' ? null : tls,
+  };
+}
+
+/**
+ * The `cert` of each point is taken out before the page is read against the contract and read by itself (`readServedCert`): a
+ * certificate this client cannot read is that point's "no certificate", never a failure of the whole page (the verdicts stay).
+ */
+function withoutCerts(raw: unknown): { readonly page: unknown; readonly certs: readonly unknown[] } {
+  if (!isPlainObject(raw) || !Array.isArray(raw['points'])) return { page: raw, certs: [] };
+  const points: unknown[] = raw['points'];
+  const certs = points.map((point) => (isPlainObject(point) ? point['cert'] : undefined));
+  const stripped = points.map((point) => {
+    if (!isPlainObject(point)) return point;
+    return Object.fromEntries(Object.entries(point).filter(([key]) => key !== 'cert'));
+  });
+  return { page: { ...raw, points: stripped }, certs };
+}
+
+/**
+ * The points of a page of raw results, newest first; empty when the window holds none. An answer off the contract, or a page of
+ * aggregates (asked for raw points, so it is not what was asked), is an error: it must never read as "nothing wrong".
+ */
+export function parseRawResults(raw: unknown): RawResult[] {
+  const { page, certs } = withoutCerts(raw);
+  const parsed = CLIENT_RESULTS.safeParse(page);
+  if (!parsed.success || parsed.data.step !== null) throw new TypeError('checks: the results do not match the contract');
+  return parsed.data.points.map((point: unknown, index: number) => {
+    if (!isPlainObject(point)) throw new TypeError('checks: a raw result was expected');
+    const time = point['time'];
+    const location = point['location'];
+    const outcome = point['outcome'];
+    const error = point['error'];
+    if (typeof time !== 'string' || Number.isNaN(Date.parse(time)) || typeof location !== 'string' || typeof outcome !== 'string') {
+      throw new TypeError('checks: a raw result was expected');
+    }
+    // an outcome of a newer server says nothing this client understands: no reading, never "ok"
+    const known = outcome === 'ok' || outcome === 'fail' ? outcome : 'no_data';
+    return { time, location, outcome: known, error: typeof error === 'string' ? error : null, cert: readServedCert(certs[index]) };
+  });
 }
 
 export function parseTestOutcome(raw: unknown): TestOutcome {

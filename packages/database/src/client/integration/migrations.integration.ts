@@ -1,11 +1,14 @@
 // Migrations and seeders through the real sequelize-cli. Runs before nothing and leaves both slots migrated and without data.
+// The step tests compare dumpCatalog (src/client/catalog.ts), normalised. What that dump does NOT show, so a migration that changes only
+// this is not caught here: sequence options (start, increment, owner column), comments, storage and statistics settings of tables and
+// columns, extended statistics, casts, operators, aggregates, collations, domains' details, publications, row data. Extending the dump is T-257.
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import pg from 'pg';
 import { Sequelize } from 'sequelize';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dumpCatalog } from '../catalog.ts';
 import { ACCESS, AREAS, migrationHash } from './areas.ts';
 import { asContext, cli, undoAll, cliOk, connect, DATABASES, failure, MAIN, migrationFiles, PACKAGE, params, type Role, withClient } from './support.ts';
@@ -44,6 +47,44 @@ function queryInterface(role: Role = 'dozor_owner', database: string = MAIN) {
   return sequelize.getQueryInterface();
 }
 const dump = (database: string = MAIN): Promise<string[]> => withClient('dozor_owner', dumpCatalog, database);
+/**
+ * The catalog as a step test compares it: sorted, without the placeholders of dropped columns (Postgres keeps them in pg_attribute for good)
+ * and with the number of a column replaced by its place among the live ones. Names, never OIDs: dumpCatalog prints names only.
+ */
+function normalise(lines: readonly string[]): string[] {
+  const kept = lines.filter((line) => !/^column .*\.pg\.dropped\.\d+\./.test(line));
+  // The number of a column becomes its place among the columns that live: the order stays visible, a column added again at the end equals
+  // the original one, a column that moved does not.
+  const columns = new Map<string, number[]>();
+  for (const line of kept) {
+    const match = /^column (\S+ \S+) (\d+) /.exec(line);
+    if (match?.[1] !== undefined && match[2] !== undefined) columns.set(match[1], [...(columns.get(match[1]) ?? []), Number(match[2])].sort((a, b) => a - b));
+  }
+  return kept
+    .map((line) => {
+      const match = /^column (\S+ \S+) (\d+) /.exec(line);
+      if (match?.[1] === undefined || match[2] === undefined) return line;
+      const place = (columns.get(match[1]) ?? []).indexOf(Number(match[2])) + 1;
+      return `${line.slice(0, match[0].length - match[2].length - 1)}${place.toString().padStart(4, '0')} ${line.slice(match[0].length)}`;
+    })
+    .sort();
+}
+const catalog = async (database: string = MAIN): Promise<string[]> => normalise(await dump(database));
+/** What is wrong with one migration: it changes nothing, its down does not restore the catalog, its second up differs from the first. */
+async function stepProblems(migration: ReturnType<Frame['migration']>): Promise<string[]> {
+  const problems: string[] = [];
+  const before = await catalog();
+  const qi = queryInterface();
+  await migration.up(qi);
+  const first = await catalog();
+  if (JSON.stringify(first) === JSON.stringify(before)) problems.push('up changes nothing');
+  await migration.down(qi);
+  if (JSON.stringify(await catalog()) !== JSON.stringify(before)) return [...problems, 'down leaves another catalog'];
+  await migration.up(qi);
+  if (JSON.stringify(await catalog()) !== JSON.stringify(first)) problems.push('second up differs from the first');
+  await migration.down(qi);
+  return problems;
+}
 const applied = (database: string = MAIN): Promise<string[]> =>
   withClient(
     'dozor_owner',
@@ -78,15 +119,51 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
   });
 
   it('one step back and forward at a time', async () => {
-    const full = await dump(database);
+    const full = await catalog(database);
     const levels = [full];
     while (levels.length <= migrationFiles().length) {
       cliOk(database, 'db:migrate:undo');
-      levels.push(await dump(database));
+      levels.push(await catalog(database));
     }
-    expect(new Set(levels.map((level) => level.length)).size).toBe(levels.length);
+    // Every step changes the contents of the catalog, not just the number of its lines.
+    expect(new Set(levels.map((level) => JSON.stringify(level))).size).toBe(levels.length);
     cliOk(database, 'db:migrate');
-    expect(await dump(database)).toEqual(full);
+    expect(await catalog(database)).toEqual(full);
+  });
+
+  it('every migration: down restores the catalog of the step before, up again gives the same catalog', async () => {
+    const files = migrationFiles();
+    undoAll(database);
+    const fresh = [await catalog(database)];
+    const migrations = files.map((file) => frame.migration(file, stepsOf(file)));
+    const qi = queryInterface('dozor_owner', database);
+    // How many of the migrations are up now (the first ones): a failure of an expectation must not leave the slot half migrated.
+    let top = 0;
+    try {
+      for (const migration of migrations) {
+        await migration.up(qi);
+        top += 1;
+        fresh.push(await catalog(database));
+      }
+      for (let step = files.length; step >= 1; step -= 1) {
+        const migration = migrations[step - 1];
+        if (migration === undefined) throw new Error('no migration');
+        for (const round of [1, 2]) {
+          await migration.down(qi);
+          top = step - 1;
+          expect(await catalog(database), `${files[step - 1]} down, round ${round}`).toEqual(fresh[step - 1]);
+          if (round === 1) {
+            await migration.up(qi);
+            top = step;
+            expect(await catalog(database), `${files[step - 1]} up again`).toEqual(fresh[step]);
+          }
+        }
+      }
+    } finally {
+      for (; top >= 1; top -= 1) await migrations[top - 1]?.down(qi);
+      cliOk(database, 'db:migrate');
+    }
+    expect(await catalog(database)).toEqual(fresh[files.length]);
   });
 
   it('every file is a .cjs migration and is applied', async () => {
@@ -94,6 +171,85 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
     expect(files.length).toBeGreaterThanOrEqual(3);
     for (const file of files) expect(file).toMatch(/^\d{4}[a-z0-9-]*\.cjs$/);
     expect(await applied(database)).toEqual(files);
+  });
+});
+
+describe('the step test itself', () => {
+  const GOOD: Record<string, { up: string; down: string }> = {
+    column: { up: `ALTER TABLE public.zz_step ADD COLUMN extra text NOT NULL DEFAULT 'x'`, down: 'ALTER TABLE public.zz_step DROP COLUMN extra' },
+    default: { up: 'ALTER TABLE public.zz_step ALTER COLUMN id SET DEFAULT 5', down: 'ALTER TABLE public.zz_step ALTER COLUMN id DROP DEFAULT' },
+    nullability: { up: 'ALTER TABLE public.zz_step ALTER COLUMN id SET NOT NULL', down: 'ALTER TABLE public.zz_step ALTER COLUMN id DROP NOT NULL' },
+    type: { up: 'ALTER TABLE public.zz_step ALTER COLUMN id TYPE bigint', down: 'ALTER TABLE public.zz_step ALTER COLUMN id TYPE int' },
+    constraint: { up: 'ALTER TABLE public.zz_step ADD CONSTRAINT zz_c CHECK (id > 0)', down: 'ALTER TABLE public.zz_step DROP CONSTRAINT zz_c' },
+    index: { up: 'CREATE INDEX zz_i ON public.zz_step (id)', down: 'DROP INDEX public.zz_i' },
+    trigger: {
+      up: 'CREATE TRIGGER zz_t BEFORE INSERT ON public.zz_step FOR EACH ROW EXECUTE FUNCTION public.zz_trg()',
+      down: 'DROP TRIGGER zz_t ON public.zz_step',
+    },
+    function: { up: `CREATE FUNCTION public.zz_f() RETURNS int LANGUAGE sql AS 'SELECT 1'`, down: 'DROP FUNCTION public.zz_f()' },
+    grant: { up: 'GRANT SELECT ON public.zz_step TO dozor_app', down: 'REVOKE SELECT ON public.zz_step FROM dozor_app' },
+    'column grant': { up: 'GRANT UPDATE (id) ON public.zz_step TO dozor_app', down: 'REVOKE UPDATE (id) ON public.zz_step FROM dozor_app' },
+    policy: { up: 'CREATE POLICY zz_p ON public.zz_step USING (true)', down: 'DROP POLICY zz_p ON public.zz_step' },
+    rls: { up: 'ALTER TABLE public.zz_step ENABLE ROW LEVEL SECURITY', down: 'ALTER TABLE public.zz_step DISABLE ROW LEVEL SECURITY' },
+    'force rls': { up: 'ALTER TABLE public.zz_step FORCE ROW LEVEL SECURITY', down: 'ALTER TABLE public.zz_step NO FORCE ROW LEVEL SECURITY' },
+    sequence: { up: 'CREATE SEQUENCE public.zz_seq', down: 'DROP SEQUENCE public.zz_seq' },
+    view: { up: 'CREATE VIEW public.zz_v AS SELECT id FROM public.zz_step', down: 'DROP VIEW public.zz_v' },
+  };
+  const cleanup = (): Promise<unknown> =>
+    withClient('dozor_owner', (owner) =>
+      owner.query('DROP TABLE IF EXISTS public.zz_step CASCADE; DROP SEQUENCE IF EXISTS public.zz_seq; DROP FUNCTION IF EXISTS public.zz_f(), public.zz_trg()'),
+    );
+  beforeEach(async () => {
+    await cleanup();
+    await withClient('dozor_owner', (owner) =>
+      owner.query(
+        `CREATE TABLE public.zz_step (id int, a text, b text); REVOKE ALL ON public.zz_step FROM PUBLIC, dozor_app, dozor_system;
+         CREATE FUNCTION public.zz_trg() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'`,
+      ),
+    );
+  });
+  afterEach(cleanup);
+
+  const names = Object.keys(GOOD);
+  it.each(names)('%s: a correct down passes', async (name) => {
+    const { up, down } = GOOD[name] ?? { up: '', down: '' };
+    expect(await stepProblems(named({ up: [up], down: [down] }))).toEqual([]);
+  });
+
+  it.each(names)('%s: a down that forgets to undo it fails', async (name) => {
+    const { up } = GOOD[name] ?? { up: '' };
+    expect(await stepProblems(named({ up: [up], down: ['SELECT 1'] }))).toContain('down leaves another catalog');
+  });
+
+  it('a column that is added and dropped leaves a placeholder in the raw dump and none in the normalised one', async () => {
+    const { up, down } = GOOD.column ?? { up: '', down: '' };
+    const raw = await dump();
+    const before = await catalog();
+    await named({ up: [up], down: [down] }).up(queryInterface());
+    await named({ up: [up], down: [down] }).down(queryInterface());
+    expect(await dump()).not.toEqual(raw);
+    expect(await catalog()).toEqual(before);
+  });
+
+  it('a column added again at the end is the same column; one that moved is not', async () => {
+    const table = 'ALTER TABLE public.zz_step';
+    expect(await stepProblems(named({ up: [`${table} DROP COLUMN b`], down: [`${table} ADD COLUMN b text`] }))).toEqual([]);
+    const moved = named({ up: [`${table} ADD COLUMN extra int`], down: [`${table} DROP COLUMN extra, DROP COLUMN a; ${table} ADD COLUMN a text`] });
+    expect(await stepProblems(moved)).toEqual(['down leaves another catalog']);
+  });
+
+  it('a second up that differs from the first is reported', async () => {
+    let runs = 0;
+    const change = (q: Run): Promise<void> => {
+      runs += 1;
+      return q(`ALTER TABLE public.zz_step ADD COLUMN c${runs} text`).then(() => undefined);
+    };
+    const list = named({ up: [change], down: ['ALTER TABLE public.zz_step DROP COLUMN IF EXISTS c1, DROP COLUMN IF EXISTS c2'] });
+    expect(await stepProblems(list)).toEqual(['second up differs from the first']);
+  });
+
+  it('a step that changes nothing is reported', async () => {
+    expect(await stepProblems(named({ up: ['SELECT 1'], down: ['SELECT 1'] }))).toContain('up changes nothing');
   });
 });
 
@@ -361,6 +517,188 @@ describe('backfills under FORCE ROW LEVEL SECURITY', () => {
     for (const table of ['"x"', 'orgs; DROP TABLE users', 'Orgs']) {
       await expect(named({ up: [(q) => frame.withoutForce(q, [table], () => Promise.resolve())], down: [] }).up(queryInterface())).rejects.toThrow(/invalid table name/);
     }
+  });
+});
+
+describe('0003-94: outbox_pending_idx holds only what the notify poll of T-287 reads', () => {
+  const FILE = '0003-94-outbox-pending-narrow.cjs';
+  const KEY = 'CREATE INDEX outbox_pending_idx ON public.outbox USING btree (COALESCE(next_retry_at, due_at, created_at))';
+  const NARROW = `${KEY} WHERE ((status = 'pending'::text) AND (kind <> 'realtime'::text))`;
+  // The index of 0002-04, exactly.
+  const WIDE = `${KEY} WHERE (status = 'pending'::text)`;
+  const KIND = " AND kind <> 'realtime'";
+  /**
+   * The poll of the worker as it is in its source: a change of its predicate makes this red instead of testing a copy. The repository is
+   * found through node_modules of the package: in the copy of extension.integration.ts (which has no apps/) that is a junction to the real one.
+   */
+  function notifyPoll(): string {
+    const repository = path.resolve(realpathSync(path.join(PACKAGE, 'node_modules')), '..', '..', '..');
+    const source = readFileSync(path.join(repository, 'apps', 'worker', 'src', 'notifier', 'core', 'rows.ts'), 'utf8');
+    const sql = /export const POLL_SQL = `([^`]+)`;/.exec(source)?.[1];
+    if (sql === undefined) throw new Error('POLL_SQL not found in apps/worker/src/notifier/core/rows.ts');
+    return sql.replace(/\$\{ROW_COLUMNS\}/, 'id');
+  }
+  const POLL = notifyPoll();
+  /** The poll of before T-287: the same statement without the kind. */
+  const OLD_POLL = POLL.replace(KIND, '');
+  const USES = /\b(?:using|Bitmap Index Scan on) outbox_pending_idx\b/;
+  const migration = () => frame.migration(FILE, stepsOf(FILE));
+  /** Every index of the outbox whose name starts like the pending index or its temporary names. */
+  const pendingIndexes = (): Promise<{ name: string; def: string }[]> =>
+    withClient('dozor_owner', async (owner) =>
+      (
+        await owner.query<{ name: string; def: string }>(
+          `SELECT c.relname AS name, pg_get_indexdef(i.indexrelid) AS def FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+            WHERE i.indrelid = 'public.outbox'::regclass AND c.relname LIKE 'outbox\\_pending%' ORDER BY 1`,
+        )
+      ).rows,
+    );
+  /** The plan of a poll as the relay (dozor_system) runs it, without sequential scans: an index is chosen whenever one can serve it. */
+  const plan = (sql: string): Promise<string> =>
+    withClient('dozor_system', async (relay) => {
+      await relay.query('BEGIN');
+      try {
+        await relay.query('SET LOCAL enable_seqscan = off');
+        const now = new Date();
+        const { rows } = await relay.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, [now, now, 100]);
+        return rows.map((row) => row['QUERY PLAN']).join('\n');
+      } finally {
+        await relay.query('ROLLBACK');
+      }
+    });
+  /** Runs `work` with 0003-94 taken back, and applies it again whatever happens. */
+  async function whileDown(work: () => Promise<void>): Promise<void> {
+    const qi = queryInterface();
+    await migration().down(qi);
+    try {
+      await work();
+    } finally {
+      await migration().up(qi);
+    }
+  }
+
+  it('the poll of the worker says the predicate literally, the old one does not', () => {
+    expect(POLL).toMatch(/\bWHERE status = 'pending' AND kind <> 'realtime'\s+AND \(/);
+    expect(POLL).not.toContain('${');
+    expect(OLD_POLL).not.toContain('realtime');
+    expect(OLD_POLL).not.toBe(POLL);
+  });
+
+  it('after up the index is narrowed under its own name; no temporary index is left', async () => {
+    expect(await pendingIndexes()).toEqual([{ name: 'outbox_pending_idx', def: NARROW }]);
+  });
+
+  it('the notify poll uses it; the poll of before T-287 cannot (deploy order: the worker first)', async () => {
+    expect(await plan(POLL)).toMatch(USES);
+    expect(await plan(OLD_POLL)).not.toMatch(/outbox_pending_idx/);
+  });
+
+  it('down restores the index of 0002-04 exactly, both polls use it, and up narrows it again', async () => {
+    await whileDown(async () => {
+      expect(await pendingIndexes()).toEqual([{ name: 'outbox_pending_idx', def: WIDE }]);
+      expect(await plan(POLL)).toMatch(USES);
+      expect(await plan(OLD_POLL)).toMatch(USES);
+    });
+    expect(await pendingIndexes()).toEqual([{ name: 'outbox_pending_idx', def: NARROW }]);
+    expect(await applied()).toContain(FILE);
+  });
+
+  it('a leftover index under the temporary name of up fails it and changes nothing', async () => {
+    await whileDown(async () => {
+      const leftover = `CREATE INDEX outbox_pending_narrow_idx ON public.outbox (created_at)`;
+      await withClient('dozor_owner', (owner) => owner.query(leftover));
+      try {
+        const before = await dump();
+        await expect(migration().up(queryInterface())).rejects.toThrow(/42P07/);
+        expect(await dump()).toEqual(before);
+      } finally {
+        await withClient('dozor_owner', (owner) => owner.query('DROP INDEX IF EXISTS public.outbox_pending_narrow_idx'));
+      }
+    });
+    expect(await pendingIndexes()).toEqual([{ name: 'outbox_pending_idx', def: NARROW }]);
+  });
+
+  it('a leftover index under the temporary name of down fails it and changes nothing', async () => {
+    await withClient('dozor_owner', (owner) => owner.query(`CREATE INDEX outbox_pending_wide_idx ON public.outbox (created_at)`));
+    try {
+      const before = await dump();
+      await expect(migration().down(queryInterface())).rejects.toThrow(/42P07/);
+      expect(await dump()).toEqual(before);
+    } finally {
+      await withClient('dozor_owner', (owner) => owner.query('DROP INDEX IF EXISTS public.outbox_pending_wide_idx'));
+    }
+    expect(await pendingIndexes()).toEqual([{ name: 'outbox_pending_idx', def: NARROW }]);
+  });
+});
+
+describe('0003-98: the latency histograms of hours and days without the results that have no latency (T-323)', () => {
+  const FILE = '0003-98-latency-histogram-nulls.cjs';
+  const migration = () => frame.migration(FILE, stepsOf(FILE));
+  const org = '00000000-0000-4000-8000-000000000323';
+  /**
+   * One hour of one check in two environments: one has an answer at 5000 ms and 10 timeouts, the other 9 timeouts and a no_data row and
+   * no answer at all. Written as the owner straight into the hypertable (it has no foreign key) and deleted afterwards: the slot stays empty.
+   */
+  async function withResults(work: () => Promise<void>): Promise<void> {
+    await withClient('dozor_owner', (owner) =>
+      owner.query(
+        `INSERT INTO public.check_results (time, org_id, check_id, env_id, location, outcome, latency_ms)
+         SELECT date_trunc('hour', now()) - interval '1 day' + make_interval(secs => n), $1, $1,
+                CASE WHEN n < 11 THEN '00000000-0000-4000-8000-000000000001'::uuid ELSE '00000000-0000-4000-8000-000000000002'::uuid END,
+                'fra', CASE WHEN n = 0 THEN 'ok' WHEN n = 20 THEN 'no_data' ELSE 'fail' END, CASE WHEN n = 0 THEN 5000 END
+           FROM generate_series(0, 20) n`,
+        [org],
+      ),
+    );
+    try {
+      await work();
+    } finally {
+      await withClient('dozor_owner', (owner) => owner.query('DELETE FROM public.check_results WHERE org_id = $1', [org]));
+    }
+  }
+  /** Per aggregate: the rows of the test as [results, results with a latency, cells of the histogram] (real time: nothing is materialised). */
+  const buckets = (): Promise<Record<string, number[][]>> =>
+    withClient('dozor_owner', async (owner) => {
+      const out: Record<string, number[][]> = {};
+      for (const view of ['check_results_1h', 'uptime_daily']) {
+        const { rows } = await owner.query<{ total: number; count: number; cells: number | null }>(
+          `SELECT total::int AS total, latency_count::int AS count, (SELECT sum(c)::int FROM unnest(latency_histogram) c) AS cells
+             FROM public.${view} WHERE org_id = $1 ORDER BY env_id`,
+          [org],
+        );
+        out[view] = rows.map((r) => [r.total, r.count, r.cells ?? 0]);
+      }
+      return out;
+    });
+  const CLEAN = { check_results_1h: [[11, 1, 1], [10, 0, 0]], uptime_daily: [[11, 1, 1], [10, 0, 0]] };
+
+  it('after up every histogram holds the answers only; down brings back the definition of 0002-01, which counts the timeouts; up again', async () => {
+    await withResults(async () => {
+      expect(await buckets()).toEqual(CLEAN);
+      const qi = queryInterface();
+      await migration().down(qi);
+      try {
+        // 0002-01: every result is in the histogram, also the 19 timeouts and the no_data row, wherever histogram() put them.
+        expect(await buckets()).toEqual({ check_results_1h: [[11, 1, 11], [10, 0, 10]], uptime_daily: [[11, 1, 11], [10, 0, 10]] });
+      } finally {
+        await migration().up(qi);
+      }
+      expect(await buckets()).toEqual(CLEAN);
+    });
+    expect(await applied()).toContain(FILE);
+  });
+
+  it('the app reads the views by app.org_id again, with the histogram', async () => {
+    const columns = await withClient('dozor_app', async (app) =>
+      (
+        await app.query<{ view: string; n: number }>(
+          `SELECT table_name AS view, count(*)::int AS n FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name IN ('check_results_1h_of_org', 'uptime_daily_of_org') AND column_name = 'latency_histogram'
+            GROUP BY 1 ORDER BY 1`,
+        )
+      ).rows,
+    );
+    expect(columns).toEqual([{ view: 'check_results_1h_of_org', n: 1 }, { view: 'uptime_daily_of_org', n: 1 }]);
   });
 });
 

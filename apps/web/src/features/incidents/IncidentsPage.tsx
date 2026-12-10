@@ -10,15 +10,16 @@ import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Siren } from '@phosphor-icons/react/dist/ssr/Siren';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
-import { ErrorScreen, OfflineBanner, isApiError, useSession } from '../../app/public';
+import { ErrorScreen, ListEmpty, OfflineBanner, isApiError, useFormat, useSession } from '../../app/public';
 import { useNow } from './clock';
 import { CreateDialog } from './Dialogs';
 import { useIncidentWords } from './labels';
 import { messages } from './messages';
+import { usePeople } from './people';
 import { incidentLabel } from './present';
 import { canWriteIncidents, isOpen } from './rules';
 import { OPEN_LIMIT, type IncidentsSource, type ListView } from './source';
-import { useIncidentList, useRefreshIncidents } from './useIncidents';
+import { latestResolved, useIncidentList, useLastResolved, useRefreshIncidents } from './useIncidents';
 import { useIncidentsSource } from './useSource';
 import './incidents.css';
 
@@ -38,6 +39,7 @@ export function IncidentsView({ source }: { source: IncidentsSource }) {
   const { company, environment, snapshot } = useSession();
   const userId = snapshot.user.id;
   const words = useIncidentWords(userId);
+  const people = usePeople(source, userId);
   const refresh = useRefreshIncidents();
   const [view, setView] = useState<ListView>('open');
   const [severity, setSeverity] = useState<SeverityFilter>('any');
@@ -54,6 +56,10 @@ export function IncidentsView({ source }: { source: IncidentsSource }) {
   const rows = severity === 'any' ? items : items.filter((i) => i.severity === severity);
   const openCount = view === 'open' ? items.length : null;
   const filtered = severity !== 'any' || mineOnly;
+  // X7: nothing open and nothing filtered away. Only then is the last resolved incident asked for (the line under "Всё работает.").
+  const quiet = view === 'open' && !filtered && result.isSuccess && items.length === 0 && !result.hasNextPage;
+  const last = useLastResolved(source, from, quiet);
+  const f = useFormat();
 
   let body;
   if (result.isError && isApiError(result.error) && (result.error.status === 403 || result.error.code === 'forbidden')) body = <ErrorScreen kind="forbidden" />;
@@ -67,13 +73,20 @@ export function IncidentsView({ source }: { source: IncidentsSource }) {
         <Button variant="secondary" loading={result.isFetchingNextPage} onClick={() => { void result.fetchNextPage(); }}>{t('loadMore')}</Button>
       </div>
     );
+  } else if (quiet) {
+    const lastOne = latestResolved(last.data ?? [], now);
+    const lasted = lastOne === null ? null : words.lasted(lastOne, now);
+    const note = lastOne === null || lastOne.resolved_at === null || lasted === null
+      ? undefined
+      : t('lastResolved', { ago: f.relative(Math.min(Date.parse(lastOne.resolved_at), now), new Date(now)), lasted });
+    body = <ListEmpty kind="incidents" onAction={() => { setView('resolved'); }} {...(note === undefined ? {} : { note })} />;
   } else if (rows.length === 0) {
     body = (
       <EmptyState
         icon={<Siren size={30} />}
         titleLevel={2}
         title={t(view === 'open' ? 'emptyOpenTitle' : view === 'resolved' ? 'emptyResolvedTitle' : 'emptyAllTitle')}
-        description={filtered || view !== 'open' ? t('emptyFilteredText') : t('emptyOpenText')}
+        description={t('emptyFilteredText')}
       />
     );
   } else {
@@ -108,7 +121,7 @@ export function IncidentsView({ source }: { source: IncidentsSource }) {
                     </span>
                   </Td>
                   <Td><Tag variant={status.kind}>{status.text}</Tag></Td>
-                  <Td className="inc-col-owner">{words.owner(i.acked_by)}</Td>
+                  <Td className="inc-col-owner">{people.owner(i.acked_by)}</Td>
                   <Td className="inc-col-start">{words.started(i.started_at)}</Td>
                   <Td className="inc-col-dur">{lasted ?? ''}</Td>
                 </tr>
@@ -138,6 +151,8 @@ export function IncidentsView({ source }: { source: IncidentsSource }) {
       <div className="inc-list-head">
         <h1 className="inc-heading">{t('title')}</h1>
         <Segmented label={t('viewLabel')} options={viewOptions} value={view} onChange={setView} className="inc-view" />
+        {/* I2 belongs to this section of the mockups; it has no entry of its own in the menu */}
+        <Link to="/analytics" className="inc-link inc-analytics">{t('analyticsLink')}</Link>
         {canWrite && envs.length > 0 && (
           <Button variant="secondary" className="inc-create" icon={<Plus size={16} aria-hidden="true" />} onClick={() => { setCreating(true); }}>{t('createManual')}</Button>
         )}

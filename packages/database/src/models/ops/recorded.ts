@@ -3,11 +3,23 @@ import type { Recorded } from '../../client/area.ts';
 
 export const recorded: Recorded = {
   "policies": {
+    "agent_discoveries.tenant": {
+      "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
+      "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
+    },
     "ack_tokens.lookup_hash": {
       "using": "(token_hash = ( SELECT decode(NULLIF(current_setting('app.lookup_hash'::text, true), ''::text), 'hex'::text) AS decode))",
       "check": null
     },
     "ack_tokens.tenant": {
+      "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
+      "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
+    },
+    "alert_rule_overrides.tenant": {
+      "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
+      "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
+    },
+    "alert_rules.tenant": {
       "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
     },
@@ -31,6 +43,10 @@ export const recorded: Recorded = {
       "using": "(user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\"))"
     },
+    "digest_settings.tenant": {
+      "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
+      "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
+    },
     "escalation_policies.tenant": {
       "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
@@ -44,6 +60,10 @@ export const recorded: Recorded = {
       "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
     },
     "incident_events.tenant": {
+      "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
+      "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
+    },
+    "incident_snoozes.tenant": {
       "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
     },
@@ -95,6 +115,10 @@ export const recorded: Recorded = {
       "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
     },
+    "scheduled_sends.tenant": {
+      "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
+      "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
+    },
     "schedules.tenant": {
       "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
@@ -141,20 +165,27 @@ export const recorded: Recorded = {
     }
   },
   "functions": {
+    "public.check_agent_discoveries_bound()": "88be63348f210e901d3d6234f1d96c1ca9d245fff5a9a573758ac1434ee9fb42",
     "public.check_layer_members()": "b925203d1ce6a99dbfb683c4808541ce4d940d1ea6ca2ee14bf9cc10b5eaf24b",
     "public.check_round_verdict_once()": "b13504a13087dc20b280a1c772abd41462e12dfdd10b09759e690178b09fade7",
     "public.check_service_ids()": "69c090ec3863483d8b7492b61ce69ab598867fe2816328e499b7e132b8026212",
     "public.check_subscriber_components()": "026fc759f2d0ce96368c0ff7c970fde58b50911e795d5bc15b820d2d08d2b9a8",
+    "public.outbox_delete_realtime_only()": "c52dc8cbac3353c30f90e21c6f5f18dcbda9344d09b75a60c8c3dadee45d62a8",
     "public.reset_domain_verification()": "f08de7f756c2c21a4894bbae505e2656b8ad6847b01fb34aef2ba44b26a98cdf"
   },
   "triggers": {
+    "agent_discoveries.agent_discoveries_bound": "CREATE TRIGGER agent_discoveries_bound AFTER INSERT ON public.agent_discoveries REFERENCING NEW TABLE AS added FOR EACH STATEMENT EXECUTE FUNCTION check_agent_discoveries_bound()",
+    "alert_rule_overrides.alert_rule_overrides_touch": "CREATE TRIGGER alert_rule_overrides_touch BEFORE UPDATE ON public.alert_rule_overrides FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
+    "alert_rules.alert_rules_touch": "CREATE TRIGGER alert_rules_touch BEFORE UPDATE ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "check_results.ts_cagg_invalidation_trigger": "CREATE TRIGGER ts_cagg_invalidation_trigger AFTER INSERT OR DELETE OR UPDATE ON public.check_results FOR EACH ROW EXECUTE FUNCTION _timescaledb_functions.continuous_agg_invalidation_trigger(N)",
     "check_results.ts_insert_blocker": "CREATE TRIGGER ts_insert_blocker BEFORE INSERT ON public.check_results FOR EACH ROW EXECUTE FUNCTION _timescaledb_functions.insert_blocker()",
     "check_rounds.check_rounds_verdict_once": "CREATE TRIGGER check_rounds_verdict_once BEFORE UPDATE OF verdict ON public.check_rounds FOR EACH ROW EXECUTE FUNCTION check_round_verdict_once()",
+    "digest_settings.digest_settings_touch": "CREATE TRIGGER digest_settings_touch BEFORE UPDATE ON public.digest_settings FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "escalation_policies.escalation_policies_touch": "CREATE TRIGGER escalation_policies_touch BEFORE UPDATE ON public.escalation_policies FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "maintenance_windows.maintenance_windows_refs": "CREATE TRIGGER maintenance_windows_refs BEFORE INSERT OR UPDATE OF org_id, service_ids ON public.maintenance_windows FOR EACH ROW EXECUTE FUNCTION check_service_ids()",
     "message_templates.message_templates_touch": "CREATE TRIGGER message_templates_touch BEFORE UPDATE ON public.message_templates FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "notification_channels.notification_channels_touch": "CREATE TRIGGER notification_channels_touch BEFORE UPDATE ON public.notification_channels FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
+    "outbox.outbox_delete_realtime_only": "CREATE TRIGGER outbox_delete_realtime_only BEFORE DELETE ON public.outbox FOR EACH ROW WHEN ((old.kind <> 'realtime'::text)) EXECUTE FUNCTION outbox_delete_realtime_only()",
     "postmortems.postmortems_touch": "CREATE TRIGGER postmortems_touch BEFORE UPDATE ON public.postmortems FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "schedule_layers.schedule_layers_refs": "CREATE TRIGGER schedule_layers_refs BEFORE INSERT OR UPDATE OF org_id, members ON public.schedule_layers FOR EACH ROW EXECUTE FUNCTION check_layer_members()",
     "schedules.schedules_touch": "CREATE TRIGGER schedules_touch BEFORE UPDATE ON public.schedules FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
@@ -167,12 +198,12 @@ export const recorded: Recorded = {
     "user_rules.user_rules_touch": "CREATE TRIGGER user_rules_touch BEFORE UPDATE ON public.user_rules FOR EACH ROW EXECUTE FUNCTION touch_updated_at()"
   },
   "views": {
-    "check_results_1h": "  SELECT _materialized_hypertable_N.bucket,\n    _materialized_hypertable_N.org_id,\n    _materialized_hypertable_N.check_id,\n    _materialized_hypertable_N.env_id,\n    _materialized_hypertable_N.total,\n    _materialized_hypertable_N.failed,\n    _materialized_hypertable_N.no_data,\n    _materialized_hypertable_N.latency_sum,\n    _materialized_hypertable_N.latency_count,\n    _materialized_hypertable_N.latency_max,\n    _materialized_hypertable_N.latency_histogram\n   FROM _timescaledb_internal._materialized_hypertable_N\n  WHERE (_materialized_hypertable_N.bucket < COALESCE(_timescaledb_functions.to_timestamp(_timescaledb_functions.cagg_watermark(N)), '-infinity'::timestamp with time zone))\nUNION ALL\n SELECT time_bucket('01:00:00'::interval, check_results.\"time\") AS bucket,\n    check_results.org_id,\n    check_results.check_id,\n    check_results.env_id,\n    count(*) AS total,\n    count(*) FILTER (WHERE (check_results.outcome = 'fail'::text)) AS failed,\n    count(*) FILTER (WHERE (check_results.outcome = 'no_data'::text)) AS no_data,\n    sum(check_results.latency_ms) AS latency_sum,\n    count(check_results.latency_ms) AS latency_count,\n    max(check_results.latency_ms) AS latency_max,\n    histogram((check_results.latency_ms)::double precision, (0)::double precision, (10000)::double precision, 100) AS latency_histogram\n   FROM check_results\n  WHERE (check_results.\"time\" >= COALESCE(_timescaledb_functions.to_timestamp(_timescaledb_functions.cagg_watermark(N)), '-infinity'::timestamp with time zone))\n  GROUP BY (time_bucket('01:00:00'::interval, check_results.\"time\")), check_results.org_id, check_results.check_id, check_results.env_id;",
+    "check_results_1h": "  SELECT _materialized_hypertable_N.bucket,\n    _materialized_hypertable_N.org_id,\n    _materialized_hypertable_N.check_id,\n    _materialized_hypertable_N.env_id,\n    _materialized_hypertable_N.total,\n    _materialized_hypertable_N.failed,\n    _materialized_hypertable_N.no_data,\n    _materialized_hypertable_N.latency_sum,\n    _materialized_hypertable_N.latency_count,\n    _materialized_hypertable_N.latency_max,\n    _materialized_hypertable_N.latency_histogram\n   FROM _timescaledb_internal._materialized_hypertable_N\n  WHERE (_materialized_hypertable_N.bucket < COALESCE(_timescaledb_functions.to_timestamp(_timescaledb_functions.cagg_watermark(N)), '-infinity'::timestamp with time zone))\nUNION ALL\n SELECT time_bucket('01:00:00'::interval, check_results.\"time\") AS bucket,\n    check_results.org_id,\n    check_results.check_id,\n    check_results.env_id,\n    count(*) AS total,\n    count(*) FILTER (WHERE (check_results.outcome = 'fail'::text)) AS failed,\n    count(*) FILTER (WHERE (check_results.outcome = 'no_data'::text)) AS no_data,\n    sum(check_results.latency_ms) AS latency_sum,\n    count(check_results.latency_ms) AS latency_count,\n    max(check_results.latency_ms) AS latency_max,\n    histogram((check_results.latency_ms)::double precision, (0)::double precision, (10000)::double precision, 100) FILTER (WHERE (check_results.latency_ms IS NOT NULL)) AS latency_histogram\n   FROM check_results\n  WHERE (check_results.\"time\" >= COALESCE(_timescaledb_functions.to_timestamp(_timescaledb_functions.cagg_watermark(N)), '-infinity'::timestamp with time zone))\n  GROUP BY (time_bucket('01:00:00'::interval, check_results.\"time\")), check_results.org_id, check_results.check_id, check_results.env_id;",
     "check_results_1h_of_org": "{security_barrier=true}  SELECT bucket,\n    org_id,\n    check_id,\n    env_id,\n    total,\n    failed,\n    no_data,\n    latency_sum,\n    latency_count,\n    latency_max,\n    latency_histogram\n   FROM check_results_1h\n  WHERE (org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"));",
     "check_results_1m": "  SELECT _materialized_hypertable_N.bucket,\n    _materialized_hypertable_N.org_id,\n    _materialized_hypertable_N.check_id,\n    _materialized_hypertable_N.env_id,\n    _materialized_hypertable_N.total,\n    _materialized_hypertable_N.failed,\n    _materialized_hypertable_N.no_data,\n    _materialized_hypertable_N.latency_sum,\n    _materialized_hypertable_N.latency_count,\n    _materialized_hypertable_N.latency_max\n   FROM _timescaledb_internal._materialized_hypertable_N\n  WHERE (_materialized_hypertable_N.bucket < COALESCE(_timescaledb_functions.to_timestamp(_timescaledb_functions.cagg_watermark(N)), '-infinity'::timestamp with time zone))\nUNION ALL\n SELECT time_bucket('00:01:00'::interval, check_results.\"time\") AS bucket,\n    check_results.org_id,\n    check_results.check_id,\n    check_results.env_id,\n    count(*) AS total,\n    count(*) FILTER (WHERE (check_results.outcome = 'fail'::text)) AS failed,\n    count(*) FILTER (WHERE (check_results.outcome = 'no_data'::text)) AS no_data,\n    sum(check_results.latency_ms) AS latency_sum,\n    count(check_results.latency_ms) AS latency_count,\n    max(check_results.latency_ms) AS latency_max\n   FROM check_results\n  WHERE (check_results.\"time\" >= COALESCE(_timescaledb_functions.to_timestamp(_timescaledb_functions.cagg_watermark(N)), '-infinity'::timestamp with time zone))\n  GROUP BY (time_bucket('00:01:00'::interval, check_results.\"time\")), check_results.org_id, check_results.check_id, check_results.env_id;",
     "check_results_1m_of_org": "{security_barrier=true}  SELECT bucket,\n    org_id,\n    check_id,\n    env_id,\n    total,\n    failed,\n    no_data,\n    latency_sum,\n    latency_count,\n    latency_max\n   FROM check_results_1m\n  WHERE (org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"));",
     "check_results_of_org": "{security_barrier=true,check_option=cascaded}  SELECT \"time\",\n    org_id,\n    check_id,\n    env_id,\n    location,\n    round_at,\n    outcome,\n    latency_ms,\n    status,\n    error,\n    payload\n   FROM check_results\n  WHERE (org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"));",
-    "uptime_daily": "  SELECT _materialized_hypertable_N.bucket,\n    _materialized_hypertable_N.org_id,\n    _materialized_hypertable_N.check_id,\n    _materialized_hypertable_N.env_id,\n    _materialized_hypertable_N.total,\n    _materialized_hypertable_N.failed,\n    _materialized_hypertable_N.no_data,\n    _materialized_hypertable_N.latency_sum,\n    _materialized_hypertable_N.latency_count,\n    _materialized_hypertable_N.latency_max,\n    _materialized_hypertable_N.latency_histogram\n   FROM _timescaledb_internal._materialized_hypertable_N\n  WHERE (_materialized_hypertable_N.bucket < COALESCE(_timescaledb_functions.to_timestamp(_timescaledb_functions.cagg_watermark(N)), '-infinity'::timestamp with time zone))\nUNION ALL\n SELECT time_bucket('1 day'::interval, check_results.\"time\") AS bucket,\n    check_results.org_id,\n    check_results.check_id,\n    check_results.env_id,\n    count(*) AS total,\n    count(*) FILTER (WHERE (check_results.outcome = 'fail'::text)) AS failed,\n    count(*) FILTER (WHERE (check_results.outcome = 'no_data'::text)) AS no_data,\n    sum(check_results.latency_ms) AS latency_sum,\n    count(check_results.latency_ms) AS latency_count,\n    max(check_results.latency_ms) AS latency_max,\n    histogram((check_results.latency_ms)::double precision, (0)::double precision, (10000)::double precision, 100) AS latency_histogram\n   FROM check_results\n  WHERE (check_results.\"time\" >= COALESCE(_timescaledb_functions.to_timestamp(_timescaledb_functions.cagg_watermark(N)), '-infinity'::timestamp with time zone))\n  GROUP BY (time_bucket('1 day'::interval, check_results.\"time\")), check_results.org_id, check_results.check_id, check_results.env_id;",
+    "uptime_daily": "  SELECT _materialized_hypertable_N.bucket,\n    _materialized_hypertable_N.org_id,\n    _materialized_hypertable_N.check_id,\n    _materialized_hypertable_N.env_id,\n    _materialized_hypertable_N.total,\n    _materialized_hypertable_N.failed,\n    _materialized_hypertable_N.no_data,\n    _materialized_hypertable_N.latency_sum,\n    _materialized_hypertable_N.latency_count,\n    _materialized_hypertable_N.latency_max,\n    _materialized_hypertable_N.latency_histogram\n   FROM _timescaledb_internal._materialized_hypertable_N\n  WHERE (_materialized_hypertable_N.bucket < COALESCE(_timescaledb_functions.to_timestamp(_timescaledb_functions.cagg_watermark(N)), '-infinity'::timestamp with time zone))\nUNION ALL\n SELECT time_bucket('1 day'::interval, check_results.\"time\") AS bucket,\n    check_results.org_id,\n    check_results.check_id,\n    check_results.env_id,\n    count(*) AS total,\n    count(*) FILTER (WHERE (check_results.outcome = 'fail'::text)) AS failed,\n    count(*) FILTER (WHERE (check_results.outcome = 'no_data'::text)) AS no_data,\n    sum(check_results.latency_ms) AS latency_sum,\n    count(check_results.latency_ms) AS latency_count,\n    max(check_results.latency_ms) AS latency_max,\n    histogram((check_results.latency_ms)::double precision, (0)::double precision, (10000)::double precision, 100) FILTER (WHERE (check_results.latency_ms IS NOT NULL)) AS latency_histogram\n   FROM check_results\n  WHERE (check_results.\"time\" >= COALESCE(_timescaledb_functions.to_timestamp(_timescaledb_functions.cagg_watermark(N)), '-infinity'::timestamp with time zone))\n  GROUP BY (time_bucket('1 day'::interval, check_results.\"time\")), check_results.org_id, check_results.check_id, check_results.env_id;",
     "uptime_daily_of_org": "{security_barrier=true}  SELECT bucket,\n    org_id,\n    check_id,\n    env_id,\n    total,\n    failed,\n    no_data,\n    latency_sum,\n    latency_count,\n    latency_max,\n    latency_histogram\n   FROM uptime_daily\n  WHERE (org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"));"
   }
 };
@@ -185,5 +216,14 @@ export const migrations: Readonly<Record<string, string>> = {
   "0002-05-pages.cjs": "c3a63329ff7aa555c561fd167be35ddf57d67eb1d0755941dc6a4826366a1800",
   "0002-06-environments.cjs": "3f5d8f0973f8c0f87a511052ff45df49c14692c2b4727a9bd7b525ffddf08d76",
   "0003-02-deploy-note-unique.cjs": "506f5108f4294ecb2e76960965b971ee8db2844b1755229f7aae5d54644cd3e1",
-  "0003-21-outbox-children.cjs": "81fc9aa43fcdc22f400f68abc574c08f2274b084605d1bf3332c0df74bcf63e3"
+  "0003-21-outbox-children.cjs": "81fc9aa43fcdc22f400f68abc574c08f2274b084605d1bf3332c0df74bcf63e3",
+  "0003-70-incidents-resolved-idx.cjs": "8c395606419eb68ddec362dd5b0419f65281984d5b4dc05bf1fd415591d193bc",
+  "0003-80-check-rounds-invalid.cjs": "22038f8ca743c77360c45085af3b20140e196b04422e7de5ad5257f42396190f",
+  "0003-90-alert-rules-digest.cjs": "5e24ded3fd94be9cf78a1469b69bcf32687e43102c8be73782ba17472526de38",
+  "0003-91-incident-snoozes.cjs": "e22e345315a0ec28e461beb50dbfb32e550e08faffe5e881ea647b9c4383d0b9",
+  "0003-92-outbox-realtime.cjs": "676c8dacb442348a0c8deea5a25d1c3130a0b2ddc531225ec21fc2501fa95458",
+  "0003-93-scheduled-sends.cjs": "9dac60cad9532f981e69626956dc9e3386d8c2c86ae763c49823865236455ae0",
+  "0003-94-outbox-pending-narrow.cjs": "07396fd28908f162701693fe598902084de8e1257576ac766f6727863bb4b593",
+  "0003-96-agent-discoveries.cjs": "a3ef6f4fed6d9e7a04081b80e51aaab124c44b58fadcc926586a340744eda5f5",
+  "0003-98-latency-histogram-nulls.cjs": "8162179b8e1aa13486745cff60c69aff3c9cc510ffd9f1fbc5878955c4d09906"
 };

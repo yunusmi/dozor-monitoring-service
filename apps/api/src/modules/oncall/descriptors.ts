@@ -49,7 +49,8 @@ export const schedulesTimeline = defineEndpoint({
 export const MAX_LISTED_OVERRIDES = 2000;
 /**
  * TODO-contracts: an override as stored. `kind` swap: made by an accepted swap request (`swap_request_id`). `created_by` is null when
- * the person who made it left the company. Of two overlapping overrides the one with the later `created_at` wins (Q-44).
+ * the person who made it left the company. Of two overlapping overrides the one with the later `created_at` wins (Q-44); of the same
+ * `created_at` the greater `id`. The list is in that order: the winner of two overlapping overrides comes first.
  */
 export const OverrideItem = Override.extend({
   kind: z.enum(['manual', 'swap']),
@@ -67,7 +68,7 @@ export const schedulesOverridesList = defineEndpoint({
   params: IdParams,
   query: TimelineQuery,
   response: list(OverrideItem, MAX_LISTED_OVERRIDES),
-  summary: 'Overrides that touch a range, newest first',
+  summary: 'Overrides that touch a range, in winning order: newest created_at first, of the same instant the greater id',
 });
 
 export const VACATION_REASONS = ['left_company'] as const;

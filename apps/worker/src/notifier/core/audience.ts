@@ -106,6 +106,12 @@ export interface IncidentPlanInput {
   /** Channels this notifier can deliver to. */
   readonly senders: ReadonlySet<DeliveryChannel>;
   readonly policy: NotifierPolicy;
+  /**
+   * T-268: users who snoozed the incident, still snoozed now, when the audience of the message is one a snooze mutes (fan-out
+   * SnoozePolicy); empty or missing otherwise. They are left out of the people (reported as `notifier.person_snoozed`); company channels
+   * and every other person are paged as before.
+   */
+  readonly snoozed?: ReadonlySet<string>;
 }
 
 const isDeliveryChannel = (value: string): value is DeliveryChannel => DELIVERY_CHANNELS.some((channel) => channel === value);
@@ -194,7 +200,8 @@ function addChannel(c: Common, out: Collector, channel: ChannelRow): void {
 
 const isPersonal = (type: string): type is PersonalChannel => type === 'push' || type === 'telegram' || type === 'email';
 
-function coreContacts(person: Person): { readonly list: UserContact[]; readonly ids: Map<UserContact, string> } {
+/** The personal contacts of a person in the shape of core, with the id of each (the target of a delivery). */
+export function coreContacts(person: Person): { readonly list: UserContact[]; readonly ids: Map<UserContact, string> } {
   const ids = new Map<UserContact, string>();
   const list: UserContact[] = [];
   for (const row of person.contacts) {
@@ -212,7 +219,8 @@ interface PersonSteps {
   readonly ids: ReadonlyMap<UserContact, string>;
 }
 
-const verifiedContact = (contact: { readonly verifiedAtMs: number | null }): boolean =>
+/** A contact verified at a readable instant. */
+export const verifiedContact = (contact: { readonly verifiedAtMs: number | null }): boolean =>
   contact.verifiedAtMs !== null && Number.isFinite(contact.verifiedAtMs);
 
 /** The personal steps of one paged person, or null with the problem why there are none. */
@@ -251,7 +259,8 @@ function personSteps(input: IncidentPlanInput, recipient: Extract<Recipient, { t
   return null;
 }
 
-function toCoreChannels(rows: readonly ChannelRow[]): Channel[] {
+/** The company channels in the shape of core; a row of an unknown type is left out (core reports nothing for it). */
+export function toCoreChannels(rows: readonly ChannelRow[]): Channel[] {
   const out: Channel[] = [];
   for (const row of rows) {
     const type = channelType(row.type);
@@ -279,6 +288,10 @@ export function planIncident(input: IncidentPlanInput): Plan {
   for (const recipient of input.recipients) {
     if (recipient.type === 'nobody') out.problems.add(`notifier.nobody.${recipient.reason}`);
     if (recipient.type !== 'user' || recipient.muted) continue;
+    if (input.snoozed?.has(recipient.userId) === true) {
+      out.problems.add('notifier.person_snoozed');
+      continue;
+    }
     const steps = personSteps(input, recipient, out);
     if (steps !== null) paged.push(steps);
   }

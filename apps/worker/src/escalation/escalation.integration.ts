@@ -33,13 +33,8 @@ beforeAll(() => {
   app = appDatabase();
   system = systemDatabase();
 });
-afterAll(async () => {
-  await app.close();
-  await system.close();
-});
-
 /** Every open incident of the slot is closed: a pass of the timer sees only the incidents of its test. */
-beforeEach(async () => {
+async function resolveOpenIncidents(): Promise<void> {
   const open = await system.system(async ({ query }) => query("SELECT DISTINCT org_id FROM incidents WHERE status <> 'resolved'"));
   for (const row of open) {
     const orgId = String(row['org_id']);
@@ -47,7 +42,16 @@ beforeEach(async () => {
       await query("UPDATE incidents SET status = 'resolved', resolved_at = now(), escalate_at = NULL WHERE org_id = $1 AND status <> 'resolved'", [orgId]);
     });
   }
+}
+
+afterAll(async () => {
+  // The incidents this file leaves open (one is due with a copy the timer refuses) are not swept by the timer of a later file (T-278).
+  await resolveOpenIncidents();
+  await app.close();
+  await system.close();
 });
+
+beforeEach(resolveOpenIncidents);
 
 const MIN = 60_000;
 const T = Math.floor(Date.now() / MIN) * MIN - 3 * 60 * MIN;
@@ -636,5 +640,42 @@ describe('escalation and the notifier', () => {
       await consumer.stop(2_000);
       await b.close();
     }
+  });
+});
+
+// ---- T-268: a snooze mutes the repeats to one person; the escalation goes on (BUSINESS_LOGIC 4) ----
+
+describe('escalation and a snooze', () => {
+  /** The timer's step of `id`, then its outbox row fanned out by the real fan-out (no broker): the people of the children. */
+  async function stepAndFanout(c: Company, id: string): Promise<string[]> {
+    await timer(() => T + 5 * MIN).tick();
+    const [parent] = await q(c, "SELECT id, payload, created_at FROM outbox WHERE kind = 'notify' AND payload->>'incidentId' = $1 AND payload->>'audience' = 'escalation'", [id]);
+    const message = readMessage('notify', parent?.['payload']);
+    const created = parent?.['created_at'];
+    if (message === null || message.kind !== 'incident' || !(created instanceof Date)) throw new Error('the timer wrote an escalation row');
+    const handler = new FanoutHandler({ app, logger: memoryLogger(), policy: notifierPolicy, senders: new Set(['email']), statusAuto: null });
+    const taken = { orgId: c.orgId, id: String(parent?.['id']), kind: 'notify', message, attempts: 0, maxAttempts: 5, createdAtMs: created.getTime(), dueAtMs: null, nowMs: Date.now() };
+    expect(await handler.handle(taken)).toEqual({ kind: 'sent' });
+    const children = await q(c, "SELECT payload FROM outbox WHERE payload->>'source' = 'delivery' AND payload->>'parent' = $1", [taken.id]);
+    return children.map((row) => String((row['payload'] as { target: { userId?: string } }).target.userId)).sort();
+  }
+
+  it('the next step names the snoozed person again: he is skipped, the other person is paged, the level moves on', async () => {
+    const c = await createCompany(app, 1);
+    const a = await memberWithEmail(c, 'engineer');
+    const b = await memberWithEmail(c, 'engineer');
+    const id = await insertIncident(c, { checkId: c.checkIds[0]!, snapshot: copy([[{ type: 'user', userId: a.userId }], [{ type: 'user', userId: a.userId }, { type: 'user', userId: b.userId }]]) });
+    await q(c, "INSERT INTO incident_snoozes (org_id, incident_id, user_id, until) VALUES ($1, $2, $3, now() + interval '30 minutes')", [c.orgId, id, a.userId]);
+    expect(await stepAndFanout(c, id)).toEqual([b.userId]);
+    expect((await stateOf(c, id)).level).toBe(1);
+  });
+
+  it('control: a snooze that has ended mutes nothing', async () => {
+    const c = await createCompany(app, 1);
+    const a = await memberWithEmail(c, 'engineer');
+    const b = await memberWithEmail(c, 'engineer');
+    const id = await insertIncident(c, { checkId: c.checkIds[0]!, snapshot: copy([[{ type: 'user', userId: a.userId }], [{ type: 'user', userId: a.userId }, { type: 'user', userId: b.userId }]]) });
+    await q(c, "INSERT INTO incident_snoozes (org_id, incident_id, user_id, until) VALUES ($1, $2, $3, now() - interval '1 minute')", [c.orgId, id, a.userId]);
+    expect(await stepAndFanout(c, id)).toEqual([a.userId, b.userId].sort());
   });
 });

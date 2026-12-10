@@ -1,5 +1,6 @@
-// Alert rules (G2) and the daily digest (G3). NOT REGISTERED in module.ts until their tables are migrated (settings-store.ts,
-// README.md); the HTTP tests run them against an in-memory store.
+// Alert rules (G2) and the daily digest (G3), registered in module.ts with the SQL store (settings-store.ts, tables of T-310); the HTTP
+// tests run them against an in-memory store, rules.integration.ts against the database. The incident engine reads the same documents
+// (apps/worker/src/incidents/alert-rules.ts).
 //
 // Alert rules: viewing is `view` (company reach: a limited member is refused by the foundation). A change is `rules.manage`
 // (engineer, reach `environments`, T-144): the handler asks core canChange for every part the PUT changes, over the union of the
@@ -13,7 +14,7 @@ import { canChange, type ChangedObject } from '@dozor/core/config';
 import { DIGEST_SECTIONS, normalizeDigestSections, validateDigestSettings } from '@dozor/core/notify';
 import { ApiError, Ctx, type RequestContext, Route } from '../../app/index.ts';
 import { memberOf, tenantOf } from './access.ts';
-import { canonical, checkRules, type RulesDocument, rulesAnswer, rulesChange, storedRules } from './rules.ts';
+import { canonical, checkRules, normaliseRules, type RulesDocument, rulesAnswer, rulesChange, storedRules } from './rules.ts';
 import type { SettingsStore, StoredDigest } from './settings-store.ts';
 import type { AlertingStore } from './store.ts';
 import { ALERTING_STORE, SETTINGS_STORE } from './tokens.ts';
@@ -41,7 +42,7 @@ export class RulesController {
   async putRules(@Ctx() ctx: RequestContext<typeof alertRulesPut>): Promise<unknown> {
     const t = tenantOf(ctx);
     const member = memberOf(ctx);
-    const next = JSON.parse(JSON.stringify(ctx.body)) as RulesDocument;
+    const next = normaliseRules(JSON.parse(JSON.stringify(ctx.body)) as RulesDocument);
     await this.store.lockCompany(t);
     const read = await this.settings.readRules(t);
     const before = storedRules(read.defaults, read.overrides);

@@ -1,4 +1,4 @@
-import type { OverviewIncident, OverviewService, ServiceState } from './source';
+import type { DayState, OverviewIncident, OverviewService, ServiceState } from './source';
 
 export type DotStatus = 'healthy' | 'degraded' | 'problem' | 'unknown';
 
@@ -35,6 +35,48 @@ export function floorPct(value: number): number {
 
 export function countDays(days: readonly string[], state: string): number {
   return days.filter((d) => d === state).length;
+}
+
+const DAY_RANK: Readonly<Record<DayState, number>> = { none: 0, up: 1, degraded: 2, down: 3 };
+
+/**
+ * The strip of A1 draws 45 bars for 90 days (the mockup; the API leaves the grouping to the client): two days to a bar, counted from
+ * today backwards so today is in the last bar, an odd day left over is the first bar alone. A bar is the worse of its days, so a down
+ * day is never hidden by a good neighbour.
+ */
+export function pairDays(days: readonly DayState[]): DayState[] {
+  const bars: DayState[] = [];
+  for (let end = days.length; end > 0; end -= 2) {
+    const a = days[end - 1] ?? 'none';
+    const b = end >= 2 ? (days[end - 2] ?? 'none') : 'none';
+    bars.push(DAY_RANK[a] >= DAY_RANK[b] ? a : b);
+  }
+  return bars.reverse();
+}
+
+/** Where a service is checked from, as the parts of the quiet second line of A1 ("агент acme-dc-1", "3 региона"); empty: nothing known. */
+export type WherePart = { readonly kind: 'agent'; readonly name: string } | { readonly kind: 'agents'; readonly count: number } | { readonly kind: 'regions'; readonly count: number };
+
+export function whereParts(s: Pick<OverviewService, 'agents' | 'regions'>): WherePart[] {
+  const parts: WherePart[] = [];
+  const only = s.agents.length === 1 ? s.agents[0] : undefined;
+  // one agent the member may see by name is named; otherwise (several, or names hidden by Q-57) they are counted
+  if (only !== undefined && only.name !== null) parts.push({ kind: 'agent', name: only.name });
+  else if (s.agents.length > 0) parts.push({ kind: 'agents', count: s.agents.length });
+  if (s.regions.length > 0) parts.push({ kind: 'regions', count: s.regions.length });
+  return parts;
+}
+
+const KIND_LABEL = {
+  http: 'kindHttp', ssl: 'kindSsl', dns: 'kindDns', tcp: 'kindTcp', postgres: 'kindPostgres', redis: 'kindRedis',
+  rabbitmq: 'kindRabbitmq', kafka: 'kindKafka', k8s: 'kindK8s', node: 'kindNode', heartbeat: 'kindHeartbeat',
+} as const;
+export type KindLabelKey = (typeof KIND_LABEL)[keyof typeof KIND_LABEL];
+const KIND_LABELS: ReadonlyMap<string, KindLabelKey> = new Map(Object.entries(KIND_LABEL));
+
+/** The tag text of a check kind; a kind of a newer server is shown as it came (null here). */
+export function kindLabel(kind: string): KindLabelKey | null {
+  return KIND_LABELS.get(kind) ?? null;
 }
 
 export function incidentPath(i: OverviewIncident): string {

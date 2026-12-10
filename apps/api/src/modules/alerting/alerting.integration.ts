@@ -5,6 +5,7 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
+import { defaultTemplate } from '@dozor/core/notify';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
@@ -12,7 +13,7 @@ import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { apiModule as secretsModule } from '../secrets/module.ts';
-import type { ChannelTester, TestRequest } from './channel-test.ts';
+import { type ChannelTester, TEST_ERRORS, type TestRequest } from './channel-test.ts';
 import { alertingModule } from './module.ts';
 import { webhookChannelsSigningWith } from './store.ts';
 import { webhookAllowed } from '../telegram/secret.ts';
@@ -56,6 +57,8 @@ let base = '';
 let owner: Person;
 let viewer: Person;
 let limited: Person;
+let admin: Person;
+let engineer: Person;
 let a: Company;
 let b: Company;
 let bOwner: Person;
@@ -87,11 +90,13 @@ beforeAll(async () => {
   telegram = new HttpTelegramBots({ master: MASTER, publicOrigin: PUBLIC, apiOrigin: `http://127.0.0.1:${String(address.port)}` });
   db = appDatabase();
   owner = await createPerson(db);
-  [viewer, limited, bOwner] = await Promise.all([createPerson(db), createPerson(db), createPerson(db)]);
+  [viewer, limited, bOwner, admin, engineer] = await Promise.all([createPerson(db), createPerson(db), createPerson(db), createPerson(db), createPerson(db)]);
   a = await createCompany(db, owner);
   b = await createCompany(db, bOwner);
   await addMember(db, a, viewer, 'viewer');
   await addMember(db, a, limited, 'admin', [a.envId]);
+  await addMember(db, a, admin, 'admin');
+  await addMember(db, a, engineer, 'engineer');
   app = await createApi({
     database: db,
     keyring: parseKeyring(KEY),
@@ -163,6 +168,50 @@ describe('channels', () => {
     expect(errorOf(byLimited)['code']).toBe('env_scope_denied');
   });
 
+  it('a webhook URL is a bearer credential: owner and admin read it whole, an engineer and a viewer read scheme and host only', async () => {
+    const urlOf = (list: { body: Record<string, unknown> }): unknown => {
+      const row = (list.body as unknown as { id: string; config: { url?: string } }[]).find((c) => c.id === hookId);
+      return row?.config.url;
+    };
+    expect(urlOf(await call('/api/v1/channels', owner))).toBe('https://hooks.example.com/x');
+    expect(urlOf(await call('/api/v1/channels', admin))).toBe('https://hooks.example.com/x');
+    for (const person of [engineer, viewer]) {
+      const list = await call('/api/v1/channels', person);
+      expect(list.status).toBe(200);
+      expect(urlOf(list)).toBe('https://hooks.example.com/…');
+      expect(JSON.stringify(list.body)).not.toContain('/x"');
+    }
+    // the answer of a change goes by the same rule: an admin gets it whole, and the secret reference is still a name
+    const patched = await call(`/api/v1/channels/${hookId}`, admin, { method: 'PATCH', body: { type: 'webhook', config: { url: 'https://hooks.example.com/y', hmac_secret: { secret: 'hook-key' } } } });
+    expect(patched.status).toBe(200);
+    expect(patched.body).toMatchObject({ config: { url: 'https://hooks.example.com/y' } });
+    expect(urlOf(await call('/api/v1/channels', viewer))).toBe('https://hooks.example.com/…');
+    const byEngineer = await call(`/api/v1/channels/${hookId}`, engineer, { method: 'PATCH', body: { type: 'webhook', name: 'x' } });
+    expect(byEngineer.status).toBe(403);
+    expect(JSON.stringify(byEngineer.body)).not.toContain('hooks.example.com/y');
+    // the audit log never holds the URL, whoever changed
+    const rows = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findAll({ where: { objectId: hookId }, transaction }));
+    expect(JSON.stringify(rows.map((r) => r.diff))).not.toContain('hooks.example.com');
+    await call(`/api/v1/channels/${hookId}`, owner, { method: 'PATCH', body: { type: 'webhook', config: { url: 'https://hooks.example.com/x', hmac_secret: { secret: 'hook-key' } } } });
+  });
+
+  it('a bot token that is not of the BotFather form is refused on create and on change, with the field; nothing is saved', async () => {
+    await secret('bad-bot', 'token', 'not-a-bot-token');
+    const before = await db.tenant(a.orgId, (s) => s.query('SELECT id FROM notification_channels'));
+    const created = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Bad bot', config: { chat_id: '-100400', bot_token: { secret: 'bad-bot' } } } });
+    expect(created.status).toBe(400);
+    expect(errorOf(created)).toMatchObject({ code: 'validation_failed', field: 'body.config.bot_token.secret' });
+    expect(JSON.stringify(created.body)).not.toContain('not-a-bot-token');
+    expect(await db.tenant(a.orgId, (s) => s.query('SELECT id FROM notification_channels'))).toHaveLength(before.length);
+    const good = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Good bot', config: { chat_id: '-100401', bot_token: { secret: 'bot' } } } });
+    expect(good.status).toBe(201);
+    const patched = await call(`/api/v1/channels/${good.body['id'] as string}`, owner, { method: 'PATCH', body: { type: 'telegram', config: { chat_id: '-100401', bot_token: { secret: 'bad-bot' } } } });
+    expect(patched.status).toBe(400);
+    expect(errorOf(patched)).toMatchObject({ code: 'validation_failed', field: 'body.config.bot_token.secret' });
+    const kept = await call('/api/v1/channels', owner);
+    expect((kept.body as unknown as { id: string; config: { bot_token: { secret: string } } }[]).find((c) => c.id === good.body['id'])?.config.bot_token).toEqual({ secret: 'bot' });
+  });
+
   it('a test sends with the stored secret outside the transaction and answers {ok}; an unknown channel is 404', async () => {
     tests.length = 0;
     const answer = await call(`/api/v1/channels/${hookId}/test`, owner, { method: 'POST' });
@@ -191,6 +240,12 @@ describe('channels', () => {
     // a channel of the shared bot registers nothing
     const shared = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Shared', config: { chat_id: '-100300' } } });
     expect(shared.status).toBe(201);
+    expect(registered).toHaveLength(2);
+    // Q-114 interim (T-311): a test of a shared-bot channel sends nothing anywhere
+    tests.length = 0;
+    const sharedTest = await call(`/api/v1/channels/${shared.body['id'] as string}/test`, owner, { method: 'POST' });
+    expect(sharedTest.body).toEqual({ ok: false, error: TEST_ERRORS.sharedBot });
+    expect(tests).toEqual([]);
     expect(registered).toHaveLength(2);
     const lines = logs.join('\n');
     expect(lines).not.toContain(BOT_TOKEN);
@@ -227,9 +282,30 @@ describe('routes', () => {
 });
 
 describe('templates', () => {
-  it('GET of a template never saved: empty body, updated_at null', async () => {
-    const read = await call('/api/v1/templates/critical/telegram', viewer);
-    expect(read.body).toEqual({ event: 'critical', channel: 'telegram', body: '', updated_at: null });
+  let english: Person;
+  beforeAll(async () => {
+    english = await createPerson(db);
+    await addMember(db, a, english, 'viewer');
+    await db.user(english.userId, ({ models, transaction }) => models.User.update({ locale: 'en' }, { where: { id: english.userId }, transaction }));
+  });
+
+  it('GET of a template never saved: the built-in default in the language of the caller (users.locale), updated_at null (T-334)', async () => {
+    const ru = await call('/api/v1/templates/critical/telegram', viewer);
+    expect(ru.status).toBe(200);
+    expect(ru.body).toEqual({ event: 'critical', channel: 'telegram', body: defaultTemplate('critical', 'telegram', 'ru'), updated_at: null });
+    expect(ru.body['body']).toMatch(/^<b>Критический инцидент/);
+    const en = await call('/api/v1/templates/critical/telegram', english);
+    expect(en.body).toEqual({ event: 'critical', channel: 'telegram', body: defaultTemplate('critical', 'telegram', 'en'), updated_at: null });
+    expect(en.body['body']).toMatch(/^<b>Critical incident/);
+    const push = await call('/api/v1/templates/recovery/push', english);
+    expect(push.body).toEqual({ event: 'recovery', channel: 'push', body: defaultTemplate('recovery', 'push', 'en'), updated_at: null });
+  });
+
+  it('GET of a webhook or digest template never saved: an empty body (no default exists), updated_at null', async () => {
+    for (const who of [viewer, english]) {
+      expect((await call('/api/v1/templates/warning/webhook', who)).body).toEqual({ event: 'warning', channel: 'webhook', body: '', updated_at: null });
+      expect((await call('/api/v1/templates/digest/email', who)).body).toEqual({ event: 'digest', channel: 'email', body: '', updated_at: null });
+    }
   });
 
   it('saved through normaliseTemplate: CRLF and CR become LF; stored as answered', async () => {
@@ -249,6 +325,17 @@ describe('templates', () => {
     expect(errorOf(unknown)).toMatchObject({ code: 'validation_failed', field: 'body.body' });
     const webhook = await call('/api/v1/templates/warning/webhook', owner, { method: 'PUT', body: { body: 'x {{env.name}}' } });
     expect(errorOf(webhook)).toMatchObject({ code: 'validation_failed', field: 'params.channel' });
+  });
+
+  it('a saved template is answered unchanged with its updated_at, to every caller; another company still sees the default', async () => {
+    const put = await call('/api/v1/templates/warning/email', owner, { method: 'PUT', body: { body: '<p>{{check.title}}</p>' } });
+    expect(put.status).toBe(200);
+    const expected = { event: 'warning', channel: 'email', body: '<p>{{check.title}}</p>', updated_at: put.body['updated_at'] };
+    expect(typeof expected.updated_at).toBe('string');
+    expect((await call('/api/v1/templates/warning/email', viewer)).body).toEqual(expected);
+    expect((await call('/api/v1/templates/warning/email', english)).body).toEqual(expected);
+    const other = await call('/api/v1/templates/warning/email', bOwner, { org: b.orgId });
+    expect(other.body).toEqual({ event: 'warning', channel: 'email', body: defaultTemplate('warning', 'email', 'ru'), updated_at: null });
   });
 });
 
@@ -278,5 +365,23 @@ describe('personal notification rules', () => {
     const cleared = await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [] } });
     expect(cleared.body).toEqual({ rules: [] });
     expect(await audits('user_rules')).toBe(2);
+  });
+
+  it('a member limited to some environments keeps personal rules too (T-311), and reads only their own', async () => {
+    const put = await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [rule(30)] } });
+    expect(put.status).toBe(200);
+    const empty = await call('/api/v1/me/notification-rules', limited);
+    expect(empty).toEqual({ status: 200, body: { rules: [] } });
+    const mine = await call('/api/v1/me/notification-rules', limited, { method: 'PUT', body: { rules: [rule(120, 'warning')] } });
+    expect(mine).toEqual({ status: 200, body: { rules: [rule(120, 'warning')] } });
+    expect((await call('/api/v1/me/notification-rules', limited)).body).toEqual({ rules: [rule(120, 'warning')] });
+    // the rules of the viewer are untouched and never shown to the limited member
+    expect((await call('/api/v1/me/notification-rules', viewer)).body).toEqual({ rules: [rule(30)] });
+    const rows = await db.tenant(a.orgId, (s) => s.query('SELECT user_id FROM user_rules WHERE user_id = $1', [limited.userId]));
+    expect(rows).toHaveLength(1);
+    const audit = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { objectType: 'user_rules', objectId: limited.userId }, transaction }));
+    expect(audit).toBe(1);
+    // company-wide reading is still closed to them
+    expect(errorOf(await call('/api/v1/routes', limited))['code']).toBe('env_scope_denied');
   });
 });

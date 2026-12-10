@@ -1,8 +1,10 @@
-// T3 agents: list, register (the token is answered once, only its SHA-256 is stored), remove. Who: `agents.list` is `view` (company
-// reach: a member limited to some environments is refused centrally), register and remove are `agents.manage` (admin).
+// T3 agents: list, register (the token is answered once, only its SHA-256 is stored), remove, and what an agent found in its networks
+// (T-252, onboarding O4). Who: `agents.list` and `agents.discoveries` are `view` (company reach: a member limited to some environments is
+// refused centrally, whatever its environments, archived or not; an API token has no access), register and remove are `agents.manage`.
 import { Controller, Inject } from '@nestjs/common';
-import { agentsCreate, agentsDelete, agentsList } from '@dozor/contracts/agents';
+import { agentsCreate, agentsDelete, agentsDiscoveries, agentsList, MAX_AGENT_DISCOVERIES } from '@dozor/contracts/agents';
 import { issueToken } from '@dozor/crypto/tokens';
+import { DbError } from '@dozor/database/client';
 import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
 import { AGENT_PARAMS } from './gateway.ts';
 import { AgentIncidentConflict, closeRemoved, type RemovedReport } from './incidents.ts';
@@ -40,7 +42,38 @@ export function agentView(row: AgentRow) {
 
 const auditOf = (row: Pick<AgentRow, 'id' | 'name' | 'envIds'>) => ({ id: row.id, name: row.name, env_ids: [...row.envIds] });
 
-function tenantOf(ctx: RequestContext): NonNullable<RequestContext['tenant']> {
+/** The constraint of the trigger check_env_refs on agents (migration 0003-95): an added environment unknown, repeated or archived. */
+export const AGENT_ENV_REFS = 'agents_env_refs';
+
+/**
+ * A write of env_ids that the database refused because an environment is unknown or archived (23503 agents_env_refs, T-238) is the
+ * same client error as the check before it (400 validation_failed on env_ids), never the generic 409 of a foreign key: the check reads
+ * the environments under a share lock, so this is the guard behind it. Any other error goes through unchanged.
+ */
+export function unknownEnvOf(error: unknown): unknown {
+  if (error instanceof DbError && error.code === 'foreign_key_violation' && error.constraint === AGENT_ENV_REFS) {
+    return new ApiError('validation_failed', 'an environment does not exist', { field: 'env_ids' });
+  }
+  return error;
+}
+
+type Tenant = NonNullable<RequestContext['tenant']>;
+
+/**
+ * Inserts the agent row in a savepoint: inside the scope a model call rejects with the error of Sequelize, which becomes a DbError only
+ * at the boundary of the scope or of a savepoint (as deploys/link.ts). A refusal of the trigger (agents_env_refs) is then the 400 of
+ * the check before it (unknownEnvOf); any other error goes through.
+ */
+export async function insertAgent(
+  tenant: Pick<Tenant, 'models' | 'transaction' | 'savepoint'>,
+  values: { readonly orgId: string; readonly name: string; readonly tokenHash: Buffer; readonly envIds: string[] },
+): Promise<InstanceType<Tenant['models']['Agent']>> {
+  return tenant.savepoint(() => tenant.models.Agent.create({ ...values }, { transaction: tenant.transaction })).catch((error: unknown) => {
+    throw unknownEnvOf(error);
+  });
+}
+
+function tenantOf(ctx: RequestContext): Tenant {
   if (ctx.tenant === null) throw new FoundationError('a company route runs in a tenant scope');
   return ctx.tenant;
 }
@@ -61,6 +94,30 @@ export class AgentsController {
     return rows.map((row) => agentView(row));
   }
 
+  /**
+   * The agent's last list of discovered services, in one statement (one snapshot: the time and the items of the same list). 404 for an
+   * agent that is not one of this company.
+   */
+  @Route(agentsDiscoveries)
+  async discoveries(@Ctx() ctx: RequestContext<typeof agentsDiscoveries>): Promise<unknown> {
+    const { query, orgId } = tenantOf(ctx);
+    const rows = await query(
+      `SELECT a.id, a.discovered_at, d.kind, d.host, d.port FROM agents a
+         LEFT JOIN agent_discoveries d ON d.org_id = a.org_id AND d.agent_id = a.id
+        WHERE a.org_id = $1 AND a.id = $2
+        ORDER BY d.host, d.port, d.kind LIMIT $3`,
+      [orgId, ctx.params.id, MAX_AGENT_DISCOVERIES],
+    );
+    const [first] = rows;
+    if (first === undefined) throw new ApiError('not_found', 'no such agent');
+    const at = first['discovered_at'];
+    const items = rows.flatMap((row) => {
+      const { kind, host, port } = row;
+      return typeof kind === 'string' && typeof host === 'string' && typeof port === 'number' ? [{ kind, host, port }] : [];
+    });
+    return { agent_id: String(first['id']), discovered_at: at instanceof Date ? at.toISOString() : null, items };
+  }
+
   @Route(agentsCreate)
   async create(@Ctx() ctx: RequestContext<typeof agentsCreate>): Promise<unknown> {
     const { models, transaction, orgId } = tenantOf(ctx);
@@ -75,7 +132,7 @@ export class AgentsController {
       throw new ApiError('validation_failed', 'an environment does not exist', { field: 'env_ids' });
     }
     const issued = issueToken('agent');
-    const row = await models.Agent.create({ orgId, name: ctx.body.name, tokenHash: issued.hash, envIds }, { transaction });
+    const row = await insertAgent(tenantOf(ctx), { orgId, name: ctx.body.name, tokenHash: issued.hash, envIds });
     const stored: AgentRow = { id: row.id, name: row.name, version: null, envIds, lastSeenAt: null, ip: null, status: 'offline' };
     await ctx.audit.record({ objectType: 'agent', objectId: row.id, after: auditOf(stored) });
     // The only answer with the token (storeResponse false in the contract).

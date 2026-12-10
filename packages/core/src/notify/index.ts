@@ -8,3 +8,4 @@ export * from './webhook.ts';
 export * from './dedup.ts';
 export * from './digest.ts';
 export * from './email.ts';
+export * from './builtin.ts';

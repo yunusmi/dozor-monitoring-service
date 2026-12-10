@@ -84,6 +84,7 @@ describe('pre-registration takeover (round 2, item 1)', () => {
     await post('/api/v1/auth/signup', { email, password: PASSWORD });
     const verified = await post('/api/v1/auth/verify-email', { email, code: await codeOf(email), password: PASSWORD });
     expect(verified.status).toBe(200);
+    expect(verified.body['password_kept']).toBe(true);
     expect(cookieOf(verified, 'dozor_session')).toBeDefined();
     expect(api.mails.some((m) => m.to === email && m.kind === 'password_reset')).toBe(false);
     expect((await post('/api/v1/auth/login', { email, password: PASSWORD })).status).toBe(200);
@@ -94,9 +95,68 @@ describe('pre-registration takeover (round 2, item 1)', () => {
     await post('/api/v1/auth/signup', { email, password: PASSWORD });
     const verified = await post('/api/v1/auth/verify-email', { email, code: await codeOf(email) });
     expect(verified.status).toBe(200);
+    expect(verified.body['password_kept']).toBe(false);
     const reset = await waitForMail(api, email, 'password_reset');
     expect(reset.kind === 'password_reset' ? reset.resetUrl : '').toContain('#token=');
     expect((await post('/api/v1/auth/login', { email, password: PASSWORD })).body.error?.code).toBe('invalid_credentials');
+  });
+
+  it('verify with a password that is not the stored one answers password_kept: false, clears it and mails a reset link (T-205)', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: PASSWORD });
+    const verified = await post('/api/v1/auth/verify-email', { email, code: await codeOf(email), password: 'another long password 2' });
+    expect(verified.status).toBe(200);
+    expect(verified.body['password_kept']).toBe(false);
+    expect(cookieOf(verified, 'dozor_session')).toBeDefined();
+    expect((await waitForMail(api, email, 'password_reset')).kind).toBe('password_reset');
+    expect((await post('/api/v1/auth/login', { email, password: PASSWORD })).body.error?.code).toBe('invalid_credentials');
+    expect((await post('/api/v1/auth/login', { email, password: 'another long password 2' })).body.error?.code).toBe('invalid_credentials');
+  });
+
+  it('the answer of an app carries password_kept next to its tokens (T-205)', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: PASSWORD });
+    const verified = await post('/api/v1/auth/verify-email', { email, code: await codeOf(email), password: PASSWORD }, { client: 'ios', site: 'none' });
+    expect(verified.status).toBe(200);
+    expect(verified.body['password_kept']).toBe(true);
+    const tokens = verified.body['tokens'] as { access_token?: unknown; refresh_token?: unknown } | undefined;
+    expect(String(tokens?.access_token)).toMatch(/^dz_at_/);
+    expect(typeof tokens?.refresh_token).toBe('string');
+    expect(verified.cookies).toEqual([]);
+  });
+
+  it('a caller who did not prove the code learns nothing of the password: the same errors, no password_kept, nothing changes (T-205)', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: PASSWORD });
+    const code = await codeOf(email);
+    const wrong = [{ password: PASSWORD }, { password: 'not the stored password' }, {}];
+    const answers = [];
+    for (const extra of wrong) answers.push(await post('/api/v1/auth/verify-email', { email, code: otherThan(code), ...extra }));
+    for (const answer of answers) {
+      expect(answer.status).toBe(400);
+      expect(answer.body).toEqual({ error: answers[2]?.body.error });
+      expect(answer.body.error?.code).toBe('invalid_code');
+      expect('password_kept' in answer.body).toBe(false);
+      expect(answer.cookies).toEqual([]);
+    }
+    // An expired code (known to the caller) answers the same whatever password comes with it, and keeps the stored one.
+    const late = newEmail();
+    await post('/api/v1/auth/signup', { email: late, password: PASSWORD });
+    const lateCode = await codeOf(late);
+    api.advance(16 * 60_000);
+    const expired = [
+      await post('/api/v1/auth/verify-email', { email: late, code: lateCode, password: PASSWORD }),
+      await post('/api/v1/auth/verify-email', { email: late, code: lateCode, password: 'not the stored password' }),
+    ];
+    for (const answer of expired) {
+      expect(answer.status).toBe(expired[0]?.status);
+      expect(answer.body).toEqual({ error: expired[0]?.body.error });
+      expect(answer.body.error?.code).toBe('code_expired');
+      expect('password_kept' in answer.body).toBe(false);
+    }
+    // Neither address lost its password or was confirmed by those tries.
+    for (const address of [email, late]) expect((await post('/api/v1/auth/login', { email: address, password: PASSWORD })).body.error?.code).toBe('email_not_verified');
+    expect(api.mails.some((m) => (m.to === email || m.to === late) && m.kind === 'password_reset')).toBe(false);
   });
 
   it('attacker first, then the victim with resend and verify: the password of the attacker never logs in', async () => {
@@ -114,7 +174,10 @@ describe('pre-registration takeover (round 2, item 1)', () => {
     expect((await post('/api/v1/auth/verify-email/resend', { email })).status).toBe(202);
     const code = [...api.mails].reverse().find((m) => m.to === email && m.kind === 'verify_code');
     if (code?.kind !== 'verify_code') throw new Error('no code');
-    expect((await post('/api/v1/auth/verify-email', { email, code: code.code, password: victim })).status).toBe(200);
+    const verified = await post('/api/v1/auth/verify-email', { email, code: code.code, password: victim });
+    expect(verified.status).toBe(200);
+    // T-205: the victim typed a password that is not the stored one; the answer says so, the web shows "set a new password".
+    expect(verified.body['password_kept']).toBe(false);
     expect((await post('/api/v1/auth/login', { email, password: attacker })).body.error?.code).toBe('invalid_credentials');
     const link = await waitForMail(api, email, 'password_reset');
     if (link.kind !== 'password_reset') throw new Error('kind');
@@ -150,7 +213,9 @@ describe('pre-registration takeover (round 2, item 1)', () => {
     await waitForMail(api, email, 'signup_existing');
     // The second sign-up made no new code: the first one still works.
     expect([...api.mails].reverse().find((m) => m.to === email && m.kind === 'verify_code')).toMatchObject({ code });
-    expect((await post('/api/v1/auth/verify-email', { email, code, password: victim })).status).toBe(200);
+    const verified = await post('/api/v1/auth/verify-email', { email, code, password: victim });
+    expect(verified.status).toBe(200);
+    expect(verified.body['password_kept']).toBe(true);
     expect((await post('/api/v1/auth/login', { email, password: victim })).status).toBe(200);
     expect((await post('/api/v1/auth/login', { email, password: attacker })).body.error?.code).toBe('invalid_credentials');
   });
@@ -266,36 +331,84 @@ describe('parallel guesses (4)', () => {
   });
 });
 
-describe('refresh under load (T-231)', () => {
-  // KNOWN DEFECT (follow-up task in the T-231 report): three or more parallel refreshes of ONE token do not end in 200/401/401 any more
-  // (30 s lock timeout, 500/503), and the loser of a refresh on a pool of one connection answers 503: the loser keeps the connection of
-  // its request scope (public scopes commit at the end of the request) and endSession takes a second one. The race of two (test 9)
-  // is fine. No test of the broken behaviour is kept here; it belongs to the fix.
-  // A request that waits longer than acquireTimeoutMs for a connection gets 503 `unavailable` (DbError timeout, errors.ts): load, not a
-  // race of the rotation. The 503 has no Retry-After (only 429 has one) and does not consume the token.
-  it('a refresh that finds no free connection answers 503 unavailable, keeps the token, and the same token works once there is room', async () => {
-    const tight = createAppDatabase(
-      { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 1, acquireTimeoutMs: 1_500, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: 'dozor-api-it-t231' },
-      defineCoreModels,
-    );
+/** An API on a pool of ONE connection; the pool is closed even when the API does not start. */
+async function withTightPool<T>(acquireTimeoutMs: number, fn: (small: TestAuthApi, tight: ApiDatabase) => Promise<T>): Promise<T> {
+  const tight = createAppDatabase(
+    { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 1, acquireTimeoutMs, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: 'dozor-api-it-t231' },
+    defineCoreModels,
+  );
+  try {
     const small = await startAuthApi(tight);
     try {
-      const { email, userId } = await signedUp(small);
-      const login = await call(small, '/api/v1/auth/login', { method: 'POST', body: { email, password: PASSWORD }, client: 'ios', site: 'none' });
-      const token = (login.body['tokens'] as { refresh_token: string }).refresh_token;
-      const refresh = () => call(small, '/api/v1/auth/refresh', { method: 'POST', body: { refresh_token: token }, site: 'none' });
-      // The only connection of the pool is held, so the lookup of the refresh cannot get one within the acquire time-out (1.5 s; long enough for the trailing work of the previous request to release the connection to the hold).
-      const starved = await tight.user(userId, () => refresh());
-      expect(starved.status).toBe(503);
-      expect(starved.body.error?.code).toBe('unavailable');
-      expect(starved.headers.get('retry-after')).toBeNull();
-      // The token was not used: a retry on a free pool rotates it, and only then it is spent.
-      const retry = await refresh();
-      expect(retry.status).toBe(200);
+      return await fn(small, tight);
     } finally {
       await small.close();
-      await tight.close();
     }
+  } finally {
+    await tight.close();
+  }
+}
+
+async function mobileLogin(on: TestAuthApi): Promise<string> {
+  const { email } = await signedUp(on);
+  const login = await call(on, '/api/v1/auth/login', { method: 'POST', body: { email, password: PASSWORD }, client: 'ios', site: 'none' });
+  return (login.body['tokens'] as { refresh_token: string }).refresh_token;
+}
+
+const refreshOn = (on: TestAuthApi, token: string) => call(on, '/api/v1/auth/refresh', { method: 'POST', body: { refresh_token: token }, site: 'none' });
+
+/** Exactly one 200; every other answer 401 token_invalid; the session of the winner ended with them. */
+async function expectOneWinner(on: TestAuthApi, answers: readonly Awaited<ReturnType<typeof call>>[]): Promise<void> {
+  const won = answers.filter((a) => a.status === 200);
+  expect(won.length).toBe(1);
+  expect(answers.filter((a) => a.status !== 200).map((a) => [a.status, a.body.error?.code])).toEqual(answers.slice(1).map(() => [401, 'token_invalid']));
+  const winner = won[0]?.body['tokens'] as { access_token: string; refresh_token: string };
+  expect((await call(on, '/api/v1/me', { bearer: winner.access_token, site: 'none' })).status).toBe(401);
+  expect((await refreshOn(on, winner.refresh_token)).body.error?.code).toBe('token_invalid');
+}
+
+describe('refresh under load (T-231, T-282)', () => {
+  // The loser of a refresh race ends the session in the one transaction of its refresh (SessionService.refresh): a request never holds
+  // two connections, so neither a full pool nor the lock of another racer makes it wait for itself (it used to: 30 s, then 503/500).
+  it('12 parallel refreshes of one token on the pool of 8: exactly one 200, eleven 401 token_invalid, and the session ends', async () => {
+    const token = await mobileLogin(api);
+    const started = Date.now();
+    const answers = await Promise.all(Array.from({ length: 12 }, () => refreshOn(api, token)));
+    await expectOneWinner(api, answers);
+    // Nobody waited for a lock or scope timeout (30 s) nor for a connection (15 s).
+    expect(Date.now() - started).toBeLessThan(10_000);
+  });
+
+  it('on a pool of ONE connection: two racers give 200 and 401 token_invalid, and a later reuse is 401 too (never 503)', async () => {
+    await withTightPool(5_000, async (small) => {
+      const token = await mobileLogin(small);
+      await expectOneWinner(small, await Promise.all([0, 1].map(() => refreshOn(small, token))));
+      expect((await refreshOn(small, token)).body.error?.code).toBe('token_invalid');
+    });
+  });
+
+  it('on a pool of ONE connection: a used token presented again answers 401 token_invalid and ends the session', async () => {
+    await withTightPool(5_000, async (small) => {
+      const token = await mobileLogin(small);
+      const first = await refreshOn(small, token);
+      expect(first.status).toBe(200);
+      await expectOneWinner(small, [first, await refreshOn(small, token)]);
+    });
+  });
+
+  // A request that waits longer than acquireTimeoutMs for a connection gets 503 `unavailable` (DbError timeout, errors.ts): load, not a
+  // race of the rotation. It does not consume the token. (Whether a 503 carries Retry-After is the foundation's, not asserted here.)
+  it('a refresh that finds no free connection answers 503 unavailable, keeps the token, and the same token works once there is room', async () => {
+    await withTightPool(1_500, async (small, tight) => {
+      const token = await mobileLogin(small);
+      const { userId } = await signedUp(small);
+      // The only connection of the pool is held, so the lookup of the refresh cannot get one within the acquire time-out (1.5 s; long enough for the trailing work of the previous request to release the connection to the hold).
+      const starved = await tight.user(userId, () => refreshOn(small, token));
+      expect(starved.status).toBe(503);
+      expect(starved.body.error?.code).toBe('unavailable');
+      // The token was not used: a retry on a free pool rotates it, and only then it is spent.
+      expect((await refreshOn(small, token)).status).toBe(200);
+    });
   });
 });
 

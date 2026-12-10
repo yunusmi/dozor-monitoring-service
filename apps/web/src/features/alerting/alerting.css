@@ -34,6 +34,18 @@
 .al-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .al-list-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--color-neutral-800); }
 .al-list-row:first-child { border-top: 0; }
+.al-channel { flex-wrap: nowrap; }
+.al-channel-icon { flex: 0 0 auto; color: var(--color-neutral-300); }
+.al-ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.al-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.al-reason { display: block; }
+.al-head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.al-test-all { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--color-neutral-300); }
+.al-test-all p { margin: 0; }
+.al-test-all-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-left: 18px; }
+.al-counters-total { display: flex; flex-direction: column; gap: 4px; }
+.al-counters-total p { margin: 0; font-size: 13px; }
+.al-dialog-form { display: flex; flex-direction: column; gap: 12px; }
 .al-scroll { overflow-x: auto; }
 .al-matrix { width: 100%; border-collapse: collapse; font-size: 13px; }
 .al-matrix th, .al-matrix td { padding: 8px 10px; text-align: left; border-top: 1px solid var(--color-neutral-800); }
@@ -70,6 +82,8 @@
   .al-grid.al-row > .al-row-text { grid-column: 1 / -1; }
   .al-cell { max-width: none; }
   .al-savebar { width: 100%; justify-content: flex-start; }
+  .al-channel { flex-wrap: wrap; }
+  .al-actions { width: 100%; justify-content: flex-start; }
 }
 
 .al-preview { display: flex; flex-direction: column; gap: 8px; padding: 12px; max-height: 360px; overflow: auto; border-radius: var(--radius-lg); background: var(--color-bg); color: var(--color-text); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }

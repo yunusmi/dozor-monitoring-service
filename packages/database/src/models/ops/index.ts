@@ -1,9 +1,12 @@
 import type { Sequelize } from 'sequelize';
+import { defineAlertRule, defineAlertRuleOverride, defineDigestSetting, defineScheduledSend } from './alerting.ts';
+import { defineAgentDiscovery } from './discoveries.ts';
 import {
   defineAckToken,
   defineIncident,
   defineIncidentAlert,
   defineIncidentEvent,
+  defineIncidentSnooze,
   defineMaintenanceWindow,
   definePostmortem,
 } from './incidents.ts';
@@ -65,6 +68,14 @@ export function defineOpsModels(sequelize: Sequelize) {
     Subscriber: defineSubscriber(sequelize),
     Slo: defineSlo(sequelize),
     Deploy: defineDeploy(sequelize),
+    // T-310
+    AlertRule: defineAlertRule(sequelize),
+    AlertRuleOverride: defineAlertRuleOverride(sequelize),
+    DigestSetting: defineDigestSetting(sequelize),
+    IncidentSnooze: defineIncidentSnooze(sequelize),
+    ScheduledSend: defineScheduledSend(sequelize),
+    // T-252
+    AgentDiscovery: defineAgentDiscovery(sequelize),
   };
 }
 export type OpsModels = ReturnType<typeof defineOpsModels>;
@@ -73,4 +84,5 @@ export { insertResults, MAX_RESULTS_PER_INSERT, type NewResult, resultsInsert } 
 export { type OverrideRow, type SwapRow, toCoreOverride, toCoreSwap } from './oncall.ts';
 export { toCoreOutboxMessage } from './notifications.ts';
 export { RESULT_VIEWS } from './access.ts';
+export { MAX_AGENT_DISCOVERIES } from './discoveries.ts';
 export * from './values.ts';

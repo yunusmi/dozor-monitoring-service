@@ -2,12 +2,16 @@
 // on dozor_system and the RabbitMQ vhost of the slot. Two instances never send a row twice, an expired row is never sent, the wait
 // after a clock step back ends, a message the broker lost is published again, and an incident of the engine becomes one mail per
 // address. The senders are fakes (no SMTP, no HTTP); everything else is real.
+// T-340: the person-addressed messages (swap notices, among them the expiry rows of the T-260 sweep, the digest, the shift reminder and the
+// SLO burn alert) go through the router to the planner and become one mail each, in the recipient's language; a stale swap notice and an
+// unknown source send nothing.
 import type { MailMessage } from '@dozor/mailer/mailer';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { Broker, OutgoingMessage } from '../../amqp/broker.ts';
+import { Broker, type OutgoingMessage } from '../../amqp/broker.ts';
 import { IncidentEngine } from '../../incidents/engine.ts';
 import {
+  AMQP_URL,
   type App,
   appDatabase,
   broker,
@@ -20,15 +24,21 @@ import {
   withAmqp,
 } from '../../integration/support.ts';
 import type { RunJob } from '../../jobs/job.ts';
-import { silentLogger } from '../../logger.ts';
+import { describeError, silentLogger } from '../../logger.ts';
 import { ResultWriter } from '../../results/writer.ts';
 import type { RunResult } from '../../runner/runner.ts';
 import { runKey } from '../../schedule/slots.ts';
+import { expireDue } from '../../oncall/expiry.ts';
+import { digestPayload, shiftReminderPayload, sloBurnPayload } from '../digest/payload.ts';
 import { EmailSender } from '../email/email.ts';
+import { INTERIM_PERSON_NOTICE_POLICY } from '../oncall/params.ts';
+import { PersonNoticePlanner } from '../oncall/planner.ts';
 import type { NotifierPolicy } from './audience.ts';
 import { DeliveryConsumer, type MessageHandler } from './consumer.ts';
 import { memoryLogger } from './fakes.test-support.ts';
 import { FanoutHandler } from './fanout.ts';
+import { MessageRouter } from './index.ts';
+import { oncallSwapPayload } from './payload.ts';
 import { OutboxRelay } from './relay.ts';
 import type { Query, SystemRunner } from './rows.ts';
 import { assertNotifierTopology, DELIVER_QUEUE } from './topology.ts';
@@ -109,11 +119,22 @@ interface InstanceOptions {
   readonly publish?: (real: (messages: readonly OutgoingMessage[]) => Promise<void>, messages: readonly OutgoingMessage[]) => Promise<void>;
   readonly system?: SystemRunner;
   readonly start?: boolean;
+  /** How long a publish waits for its confirms (the production default 5 s when not given). */
+  readonly confirmTimeoutMs?: number;
+}
+
+/** The memory logger with the code of each logged error among the fields: a failure assertion says what failed. */
+function codedLogger(): ReturnType<typeof memoryLogger> {
+  const inner = memoryLogger();
+  return { ...inner, error: (event, error, fields = {}) => inner.error(event, error, { ...fields, code: describeError(error)['code'] }) };
 }
 
 async function instance(name: string, options: InstanceOptions): Promise<Instance> {
-  const b = broker(name);
-  const logger = memoryLogger();
+  const b =
+    options.confirmTimeoutMs === undefined
+      ? broker(name)
+      : new Broker({ url: AMQP_URL, logger: silentLogger, connectionName: name, backoff: { initialMs: 50, maxMs: 500, factor: 2 }, confirmTimeoutMs: options.confirmTimeoutMs });
+  const logger = codedLogger();
   const fail: MessageHandler = { handle: () => Promise.resolve({ kind: 'failed', reason: 'no_handler' }) };
   const consumer = new DeliveryConsumer({
     system,
@@ -192,9 +213,16 @@ async function diagnose(c: Company, ids: readonly string[], instances: readonly 
   return JSON.stringify({ statuses: [...statuses], events: [...events], first, pending });
 }
 
-async function settle(what: string, condition: () => Promise<boolean>, c: Company, ids: readonly string[], instances: readonly Instance[]): Promise<void> {
+async function settle(
+  what: string,
+  condition: () => Promise<boolean>,
+  c: Company,
+  ids: readonly string[],
+  instances: readonly Instance[],
+  timeoutMs = 20_000,
+): Promise<void> {
   try {
-    await waitFor(condition, 20_000, what);
+    await waitFor(condition, timeoutMs, what);
   } catch (error) {
     throw new Error(`${error instanceof Error ? error.message : 'timeout'}: ${await diagnose(c, ids, instances)}`);
   }
@@ -213,15 +241,18 @@ describe('notifier', () => {
     // than in production (60 s) but longer than a pass of the relay on the dev stand (100 claims take about 1.5 s): a claim shorter
     // than the pass lapses before its publish (logged as notifier.claims_lapsed, claimed again later).
     const twice = (real: (messages: readonly OutgoingMessage[]) => Promise<void>, messages: readonly OutgoingMessage[]) => real([...messages, ...messages]);
-    const a = await instance('notifier-it-a', { email: sender, claimLeaseMs: 10_000, publish: twice });
-    const b = await instance('notifier-it-b', { email: sender, claimLeaseMs: 10_000, publish: twice });
+    // 240 persistent messages per pass: a loaded machine can hold their confirms for seconds (T-278), so the publish waits up to 15 s
+    // (claims that lapse meanwhile are claimed again, which this test allows) and the rows get 45 s to settle.
+    const a = await instance('notifier-it-a', { email: sender, claimLeaseMs: 10_000, publish: twice, confirmTimeoutMs: 15_000 });
+    const b = await instance('notifier-it-b', { email: sender, claimLeaseMs: 10_000, publish: twice, confirmTimeoutMs: 15_000 });
     try {
       const ids = await insertDeliveries(c, 120);
-      await settle('every row to be sent', () => allIn(c, ids, 'sent'), c, ids, [a, b]);
+      await settle('every row to be sent', () => allIn(c, ids, 'sent'), c, ids, [a, b], 45_000);
       expect([...sender.sends.keys()].sort()).toEqual([...ids].sort());
-      expect([...sender.sends.values()].every((count) => count === 1)).toBe(true);
+      expect([...sender.sends.entries()].filter(([, count]) => count !== 1)).toEqual([]);
+      const failures = ['notifier.relay_failed', 'notifier.handler_failed', 'notifier.take_failed'];
       for (const logger of [a.logger, b.logger]) {
-        expect(logger.events().filter((event) => ['notifier.relay_failed', 'notifier.handler_failed', 'notifier.take_failed'].includes(event))).toEqual([]);
+        expect(logger.lines.filter((line) => failures.includes(line.event)).map((line) => `${line.event}:${String(line.fields['code'])}`)).toEqual([]);
       }
     } finally {
       await a.stop();
@@ -369,7 +400,8 @@ describe('notifier and the incident engine', () => {
     });
     const n = await instance('notifier-it-fanout', { email, fanout: new FanoutHandler({ app, logger, policy, senders: new Set(['email']) }) });
     try {
-      const rows = async () => app.tenant(c.orgId, async ({ query }) => query('SELECT id, status, payload FROM outbox ORDER BY id'));
+      // not the realtime rows of the results: a worker's realtime relay drains them, never this OutboxRelay (T-287)
+      const rows = async () => app.tenant(c.orgId, async ({ query }) => query("SELECT id, status, payload FROM outbox WHERE kind <> 'realtime' ORDER BY id"));
       await waitFor(async () => {
         const all = await rows();
         return all.length === 3 && all.every((row) => row['status'] === 'sent');
@@ -393,5 +425,226 @@ describe('notifier and the incident engine', () => {
     } finally {
       await n.stop();
     }
+  });
+});
+
+// ---- person-addressed deliveries (T-340) ----
+
+describe('notifier and the person-addressed messages (T-340)', () => {
+  beforeEach(reset);
+
+  const HOUR = 3_600_000;
+
+  async function person(c: Company, name: string, locale: 'ru' | 'en', timeZone: string, address: string): Promise<string> {
+    const userId = uuidv7();
+    await app.tenant(c.orgId, { userId }, async ({ query }) => {
+      await query('INSERT INTO users (id, email, name, locale, timezone) VALUES ($1, $2, $3, $4, $5)', [userId, `${userId}@example.invalid`, name, locale, timeZone]);
+      await query("INSERT INTO memberships (org_id, user_id, role, scope_kind, env_scope) VALUES ($1, $2, 'engineer', 'all', '{}')", [c.orgId, userId]);
+      await query("INSERT INTO user_contacts (user_id, id, type, value, verified_at) VALUES ($1, $2, 'email', $3, now())", [userId, uuidv7(), address]);
+    });
+    return userId;
+  }
+
+  it('swap notices (with the expiry rows of the sweep), digest, reminder and burn alert: one mail each, by recipient and language', async () => {
+    const c = await createCompany(app, 0);
+    const anna = await person(c, 'Anna', 'ru', 'Europe/Moscow', 'anna@example.test');
+    const boris = await person(c, 'Boris', 'en', 'UTC', 'boris@example.test');
+    const scheduleId = uuidv7();
+    const sloId = uuidv7();
+    const channelId = uuidv7();
+    const now = Date.now();
+    await app.tenant(c.orgId, async ({ query }) => {
+      await query(
+        `INSERT INTO schedules (org_id, id, name, timezone, handoff_dow, handoff_time, anchor_date, same_person_both_layers)
+         VALUES ($1, $2, 'Backend', 'Europe/Berlin', 1, '10:00', '2026-11-30', false)`,
+        [c.orgId, scheduleId],
+      );
+      await query(
+        `INSERT INTO schedule_layers (org_id, id, schedule_id, kind, rotation_days, members, offset_days, restrictions)
+         VALUES ($1, $2, $3, 'primary', 7, $4, 0, '[]'::jsonb)`,
+        [c.orgId, uuidv7(), scheduleId, [anna, boris]],
+      );
+      await query("INSERT INTO slos (org_id, id, name, service_ids, sli, target, window_days) VALUES ($1, $2, 'API availability', $3::uuid[], $4::jsonb, 99.5, 30)", [
+        c.orgId,
+        sloId,
+        [c.serviceId],
+        JSON.stringify({ kind: 'availability', check_ids: [uuidv7()] }),
+      ]);
+      await query("INSERT INTO notification_channels (org_id, id, type, name, config) VALUES ($1, $2, 'email', 'Ops', $3::jsonb)", [
+        c.orgId,
+        channelId,
+        JSON.stringify({ addresses: ['ops@example.test'] }),
+      ]);
+      await query("INSERT INTO routes (org_id, event, channel_id) VALUES ($1, 'digest', $2), ($1, 'critical', $2)", [c.orgId, channelId]);
+      // two requests of Anna to Boris whose shift has started: one a minute ago, one two hours ago (a worker that was down)
+      await query(
+        `INSERT INTO swap_requests (org_id, id, schedule_id, from_user_id, to_user_id, starts_at, ends_at)
+         VALUES ($1, $2, $3, $4, $5, now() - interval '1 minute', now() + interval '1 day'),
+                ($1, $6, $3, $4, $5, now() - interval '2 hours', now() + interval '1 hour')`,
+        [c.orgId, uuidv7(), scheduleId, anna, boris, uuidv7()],
+      );
+    });
+    // the sweep of T-260 expires both and writes one notice each (to Anna, who asked)
+    const swept = await app.tenant(c.orgId, ({ query }) => expireDue(query, c.orgId, 10, silentLogger));
+    expect(swept).toMatchObject({ expired: 2, notices: 2 });
+    const parents = [
+      oncallSwapPayload({ event: 'oncall.swap.requested', userId: boris, requestId: uuidv7(), scheduleId, fromUserId: anna, toUserId: boris, startsAt: now + 24 * HOUR, endsAt: now + 48 * HOUR }),
+      digestPayload({ date: '2026-12-09', slotAt: now, timezone: 'Europe/Berlin', sections: [], envs: [], moreEnvs: 0, sloWarnings: [], moreSloWarnings: 0, sloSkipped: 0, sloUnavailable: false }),
+      shiftReminderPayload({ userId: boris, scheduleId, layer: 'primary', shiftStart: now + 24 * HOUR, remindAt: now }),
+      sloBurnPayload({ audience: 'critical_route', sloId, ruleId: 'x14-1h', windowMs: HOUR, factor: 14, rate: 20, bad: 30, total: 100, bucketStart: Math.floor(now / HOUR) * HOUR, at: Math.floor(now / 60_000) * 60_000 }),
+      // a source nobody knows: fails closed
+      { v: 1, source: 'oncall_swap_v2', userId: boris },
+    ];
+    await app.tenant(c.orgId, async ({ query }) => {
+      for (const payload of parents) await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", [c.orgId, JSON.stringify(payload)]);
+    });
+
+    const sent: MailMessage[] = [];
+    const logger = memoryLogger();
+    const email = new EmailSender({
+      app,
+      logger,
+      messageIdDomain: 'notify.dozor.example',
+      mailer: {
+        send: (message) => {
+          sent.push(message);
+          return Promise.resolve({ status: 'sent', messageId: message.messageId ?? '', kind: 'notification' });
+        },
+      },
+    });
+    const router = new MessageRouter({
+      fanout: new FanoutHandler({ app, logger, policy, senders: new Set(['email']) }),
+      planner: new PersonNoticePlanner({ app, logger, policy, notices: INTERIM_PERSON_NOTICE_POLICY, channels: new Set(['email']) }),
+    });
+    const n = await instance('notifier-it-person', { email, fanout: router });
+    const rows = async () => app.tenant(c.orgId, async ({ query }) => query("SELECT id, status, payload FROM outbox WHERE kind <> 'realtime' ORDER BY id"));
+    try {
+      // 7 parents and 5 notices, none pending
+      await waitFor(async () => {
+        const all = await rows();
+        return all.length === 12 && all.every((row) => row['status'] !== 'pending');
+      }, 20_000, 'the person-addressed rows and their notices to be done').catch(async (error: unknown) => {
+        const seen = (await rows()).map((row): unknown[] => [row['status'], row['payload'] !== null && typeof row['payload'] === 'object' ? (Reflect.get(row['payload'], 'source') as unknown) : null]);
+        throw new Error(`${error instanceof Error ? error.message : 'timeout'}: ${JSON.stringify({ seen, events: [...logger.events(), ...n.logger.events()] })}`);
+      });
+      const by = (to: string) => sent.filter((m) => m.to === to).map((m) => m.subject).sort();
+      expect(by('boris@example.test')).toEqual([expect.stringMatching(/^Reminder: your on-call shift starts /), 'Shift swap request from Anna']);
+      // only the request of a minute ago: the one of two hours ago is past the window of owner question m3
+      expect(by('anna@example.test')).toEqual(['Запрос на обмен сменой истёк: смена началась, Boris не ответил(а)']);
+      expect(by('ops@example.test')).toEqual([expect.stringMatching(/^Critical: SLO «API availability» — бюджет ошибок сгорает ×20 за 1 ч$/), 'Дайджест Dozor за 09.12.2026']);
+      expect(sent).toHaveLength(5);
+      expect(new Set(sent.map((m) => m.messageId)).size).toBe(5);
+
+      const all = await rows();
+      const status = (source: string) => all.filter((row) => row['payload'] !== null && typeof row['payload'] === 'object' && Reflect.get(row['payload'], 'source') === source).map((row) => row['status']);
+      expect(status('notice')).toEqual(['sent', 'sent', 'sent', 'sent', 'sent']);
+      expect(status('oncall_swap').sort()).toEqual(['expired', 'sent', 'sent']);
+      expect(status('oncall_swap_v2')).toEqual(['failed']);
+      expect([...status('digest'), ...status('shift_reminder'), ...status('slo_burn')]).toEqual(['sent', 'sent', 'sent']);
+      expect(logger.events()).toContain('notifier.swap_notice_stale');
+      expect(n.logger.events()).toContain('notifier.message_unreadable');
+      // the log carries keys and codes only: no address, no name
+      expect(JSON.stringify([...logger.lines, ...n.logger.lines])).not.toMatch(/example\.test|Anna|Boris|Backend/);
+    } finally {
+      await n.stop();
+    }
+  });
+});
+
+// ---- T-335: a layer member who left the company is on vacation and the next member covers, as in the escalation and GET /me/shift ----
+
+describe('notifier and members who left (T-335)', () => {
+  beforeEach(reset);
+
+  /** A member with a verified email and an only-on-shift rule for warnings (the scope of the user who joins and writes his rules). */
+  async function onShiftMember(c: Company, role: string): Promise<string> {
+    const userId = uuidv7();
+    await app.tenant(c.orgId, { userId }, async ({ query }) => {
+      await query("INSERT INTO users (id, email, locale, timezone) VALUES ($1, $2, 'en', 'UTC')", [userId, `${userId}@example.invalid`]);
+      await query("INSERT INTO memberships (org_id, user_id, role, scope_kind, env_scope) VALUES ($1, $2, $3, 'all', '{}')", [c.orgId, userId, role]);
+      await query("INSERT INTO user_contacts (user_id, id, type, value, verified_at) VALUES ($1, $2, 'email', $3, now())", [userId, uuidv7(), `${role}-${userId}@example.test`]);
+      await query(
+        "INSERT INTO user_rules (org_id, user_id, severity, steps, quiet_hours, only_on_shift) VALUES ($1, $2, 'warning', $3::jsonb, NULL, true)",
+        [c.orgId, userId, JSON.stringify([{ channel: 'email', delay_s: 0 }])],
+      );
+    });
+    return userId;
+  }
+
+  async function warningIncident(c: Company, targets: readonly unknown[]): Promise<string> {
+    const id = uuidv7();
+    const snapshot = { policyId: 'p-it', version: 1, repeatTimes: 0, repeatPauseMin: 15, levels: [{ delayMin: 0, targets }] };
+    await app.tenant(c.orgId, async ({ query }) =>
+      query(
+        `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, status, title, started_at,
+           escalation_level, escalation_policy_snapshot, opened_round_at)
+         VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'check', $3, $4, $5, 'warning', 'triggered', 'gateway',
+           now(), 0, $6, now())`,
+        [c.orgId, id, c.envId, c.checkIds[0], c.serviceId, JSON.stringify(snapshot)],
+      ),
+    );
+    return id;
+  }
+
+  /** The step0 notify row of the incident, fanned out by the real fan-out (no broker): the people of its children and the problems. */
+  async function fanout(c: Company, incidentId: string): Promise<{ users: string[]; problems: unknown }> {
+    const payload = { v: 1, source: 'incident', incidentId, envId: c.envId, severity: 'warning', reason: 'opened', audience: 'step0' };
+    const [parent] = await app.tenant(c.orgId, async ({ query }) =>
+      query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb) RETURNING id, created_at", [c.orgId, JSON.stringify(payload)]),
+    );
+    const created = parent?.['created_at'];
+    if (!(created instanceof Date)) throw new Error('the parent row has a created_at');
+    const logger = memoryLogger();
+    const handler = new FanoutHandler({ app, logger, policy, senders: new Set(['email']), statusAuto: null });
+    const id = String(parent?.['id']);
+    const message = { kind: 'incident' as const, payload: { v: 1 as const, source: 'incident' as const, incidentId, envId: c.envId, severity: 'warning' as const, reason: 'opened', audience: 'step0' as const } };
+    expect(await handler.handle({ orgId: c.orgId, id, kind: 'notify', message, attempts: 0, maxAttempts: 5, createdAtMs: created.getTime(), dueAtMs: null, nowMs: Date.now() })).toEqual({ kind: 'sent' });
+    const children = await app.tenant(c.orgId, async ({ query }) => query("SELECT payload FROM outbox WHERE payload->>'source' = 'delivery' AND payload->>'parent' = $1", [id]));
+    return {
+      users: children.map((row) => String((row['payload'] as { target: { userId?: string } }).target.userId)).sort(),
+      problems: logger.lines.find((line) => line.event === 'notifier.fanout_problems')?.fields['problems'] ?? [],
+    };
+  }
+
+  it('the one on call leaves: the next member covers, is paged through the schedule and is on shift for the only-on-shift rule', async () => {
+    const c = await createCompany(app, 1);
+    const a = await onShiftMember(c, 'engineer');
+    const b = await onShiftMember(c, 'engineer');
+    const scheduleId = uuidv7();
+    await app.tenant(c.orgId, async ({ query }) => {
+      await query(
+        `INSERT INTO schedules (org_id, id, name, timezone, handoff_dow, handoff_time, anchor_date, same_person_both_layers)
+         VALUES ($1, $2, 'Backend', 'Europe/Berlin', 1, '10:00', '2026-11-30', false)`,
+        [c.orgId, scheduleId],
+      );
+      await query(
+        `INSERT INTO schedule_layers (org_id, id, schedule_id, kind, rotation_days, members, offset_days, restrictions)
+         VALUES ($1, $2, $3, 'primary', 7, $4, 0, '[]'::jsonb)`,
+        [c.orgId, uuidv7(), scheduleId, [a, b]],
+      );
+    });
+    const incidentId = await warningIncident(c, [{ type: 'schedule', scheduleId, layer: 'primary' }]);
+    // control: both are members, the rotation pages whoever has this week
+    const before = await fanout(c, incidentId);
+    expect(before.users).toHaveLength(1);
+    const onCall = before.users[0]!;
+    const cover = onCall === a ? b : a;
+    await app.tenant(c.orgId, async ({ query }) => query('DELETE FROM memberships WHERE org_id = $1 AND user_id = $2', [c.orgId, onCall]));
+    const after = await fanout(c, incidentId);
+    expect(after.users).toEqual([cover]);
+    expect(after.problems).not.toContain('notifier.person_not_on_shift');
+    expect(after.problems).not.toContain('notifier.person_unknown');
+  });
+
+  it('a step whose only direct user left pages the admins in their place, as the escalation resolver', async () => {
+    const c = await createCompany(app, 1);
+    const owner = await onShiftMember(c, 'owner');
+    const leaves = await onShiftMember(c, 'engineer');
+    // the owner's only-on-shift rule would mute the fallback (off shift): the owner pages with every verified contact instead
+    await app.tenant(c.orgId, async ({ query }) => query('DELETE FROM user_rules WHERE org_id = $1 AND user_id = $2', [c.orgId, owner]));
+    await app.tenant(c.orgId, async ({ query }) => query('DELETE FROM memberships WHERE org_id = $1 AND user_id = $2', [c.orgId, leaves]));
+    const { users, problems } = await fanout(c, await warningIncident(c, [{ type: 'user', userId: leaves }]));
+    expect(users).toEqual([owner]);
+    expect(problems).toContain('notifier.departed_targets');
   });
 });

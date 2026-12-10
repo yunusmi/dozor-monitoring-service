@@ -27,6 +27,30 @@ import {
 } from './validation';
 import './auth.css';
 
+/**
+ * What the person is told after the address is confirmed, when the password typed at sign-up does not (certainly) sign in (T-205):
+ * - `cleared`: none was sent (a reload drops it), so the server cleared the stored one and mailed a link to choose a new one;
+ * - `mismatch`: one was sent but it was not the stored one (someone else signed up with the address first): cleared the same way;
+ * - `unknown`: one was sent but the answer was lost (or did not say), so the page cannot tell whether it was kept.
+ */
+type PasswordNotice = 'cleared' | 'mismatch' | 'unknown';
+
+const NOTICE_TEXT = {
+  cleared: 'verifyPasswordResetText',
+  mismatch: 'verifyPasswordMismatchText',
+  unknown: 'verifyPasswordUnknownText',
+} as const satisfies Record<PasswordNotice, string>;
+
+/**
+ * From the answer of the server (`passwordKept`, null when there is none to read); null = the password still signs in, the person
+ * goes on. Without a password sent the server always clears it, so that case needs no answer.
+ */
+function noticeOf(sentPassword: boolean, passwordKept: boolean | null): PasswordNotice | null {
+  if (passwordKept === true) return null;
+  if (!sentPassword) return 'cleared';
+  return passwordKept === false ? 'mismatch' : 'unknown';
+}
+
 export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOWN_SECONDS }: { readonly source: AuthSource; readonly resendCooldownSeconds?: number }) {
   const t = messages.useT();
   const navigate = useNavigate();
@@ -57,10 +81,11 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
   const [resendNotice, setResendNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
-  // After an unknown outcome the session is read again: if the server did confirm the address, the user is signed in and goes on.
+  // After an unknown outcome the session is read again: if the server did confirm the address, the user is signed in and told about
+  // the password (the notice below), since the answer that would say whether it was kept is lost.
   const [recheck, setRecheck] = useState(false);
-  // The address is confirmed but the server cleared the password (none was sent): the person is told to set a new one.
-  const [passwordReset, setPasswordReset] = useState(false);
+  // The address is confirmed but the password of the sign-up does not (certainly) sign in: the person is told to set a new one.
+  const [passwordNotice, setPasswordNotice] = useState<PasswordNotice | null>(null);
   const sentPassword = useRef(false);
   const [cooldown, setCooldown] = useState(resendCooldownSeconds);
 
@@ -71,10 +96,10 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
     if (recheck && sessionState.status === 'authenticated') {
       clearPendingEmail();
       clearPendingSignupPassword();
-      if (sentPassword.current) void navigate({ href: safeNext ?? '/' });
-      else setPasswordReset(true);
+      // The answer was lost: whether a password that was sent is kept is not known (T-205), so it is not passed over in silence.
+      setPasswordNotice(noticeOf(sentPassword.current, null));
     }
-  }, [recheck, sessionState.status, navigate, safeNext]);
+  }, [recheck, sessionState.status]);
 
   useEffect(() => {
     if (cooldown <= 0) return undefined;
@@ -110,14 +135,16 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
       // only with the address it was typed for
       const password = signupPassword !== null && cleanEmail.toLowerCase() === initialEmail.toLowerCase() ? signupPassword : null;
       sentPassword.current = password !== null;
-      await source.verifyEmail(password === null ? { email: cleanEmail, code: digits } : { email: cleanEmail, code: digits, password }, verifyKey.key());
+      const outcome = await source.verifyEmail(password === null ? { email: cleanEmail, code: digits } : { email: cleanEmail, code: digits, password }, verifyKey.key());
       verifyKey.settle();
       setCode('');
       clearPendingEmail();
       clearPendingSignupPassword();
-      if (password === null) setPasswordReset(true);
+      // The server says whether the password was kept (T-205); the page no longer infers it from what it sent.
+      const notice = noticeOf(password !== null, outcome.passwordKept);
+      if (notice !== null) setPasswordNotice(notice);
       await sessionActions.signedIn();
-      if (password !== null) void navigate({ href: safeNext ?? '/' });
+      if (notice === null) void navigate({ href: safeNext ?? '/' });
     } catch (error) {
       verifyKey.settle(error);
       if (isUnknownOutcome(error)) {
@@ -181,14 +208,14 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
     }
   };
 
-  if (passwordReset) {
+  if (passwordNotice !== null) {
     return (
       <div className="auth-bare-wrap">
         <section className="auth-card-shell" aria-labelledby="verify-heading">
           <EnvelopeOpen size={36} className="auth-icon-accent" aria-hidden="true" />
           <div className="auth-header">
             <h1 id="verify-heading" className="auth-title">{t('verifyPasswordResetTitle')}</h1>
-            <p className="auth-subtitle">{t('verifyPasswordResetText')}</p>
+            <p className="auth-subtitle">{t(NOTICE_TEXT[passwordNotice])}</p>
           </div>
           <div className="auth-actions">
             <Button variant="primary" onClick={() => { void navigate({ href: safeNext ?? '/' }); }}>

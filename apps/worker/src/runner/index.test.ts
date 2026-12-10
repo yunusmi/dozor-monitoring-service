@@ -26,6 +26,32 @@ describe('checkRunner', () => {
     await runner?.close?.();
   });
 
+  it('runs every task under the deny list and the public resolvers of CLOUD_PROBE_* (T-355)', async () => {
+    const runner = checkRunner(
+      { ...ENV, WORKER_LOCATIONS: 'fra', CLOUD_PROBE_DENY_CIDRS: '203.0.113.0/24', CLOUD_PROBE_RESOLVERS: '9.9.9.9, 8.8.8.8:5353' },
+      { logger: silentLogger, entry: ENTRY },
+    );
+    expect(runner?.network.policy).toMatchObject({ addresses: { kind: 'public_only' }, denyCidrs: ['203.0.113.0/24'] });
+    expect(runner?.network.resolvers).toEqual([
+      { address: '9.9.9.9', port: 53 },
+      { address: '8.8.8.8', port: 5353 },
+    ]);
+    expect(runner?.network).toMatchObject({ urlVia: 'cloud', hideForbiddenNames: true, dnsResolver: '1.1.1.1' });
+    await runner?.close?.();
+    const plain = checkRunner({ ...ENV, WORKER_LOCATIONS: 'fra' }, { logger: silentLogger, entry: ENTRY });
+    expect(plain?.network.resolvers).toEqual([
+      { address: '1.1.1.1', port: 53 },
+      { address: '1.0.0.1', port: 53 },
+    ]);
+    await plain?.close?.();
+  });
+
+  it('refuses to start in production without CLOUD_PROBE_DENY_CIDRS', () => {
+    expect(() => checkRunner({ ...ENV, WORKER_LOCATIONS: 'fra', NODE_ENV: 'production' }, { logger: silentLogger, entry: ENTRY })).toThrow(
+      /CLOUD_PROBE_DENY_CIDRS is required in production/,
+    );
+  });
+
   it('refuses to start without a valid ENCRYPTION_KEY, and never shows the key', () => {
     expect(() => checkRunner({ ...ENV, WORKER_LOCATIONS: 'fra', ENCRYPTION_KEY: undefined }, { entry: ENTRY })).toThrow(/missing/);
     const wrong = 'k1:active:c2hvcnQ=';

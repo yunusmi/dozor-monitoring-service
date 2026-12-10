@@ -24,7 +24,7 @@ the run queues of the slot's vhost: a slot belongs to one run at a time.
 ## Variables
 
 `DATABASE_URL` (dozor_app), `DATABASE_SYSTEM_URL` (dozor_system), `AMQP_URL`, `REDIS_URL`, `WORKER_LOCATIONS` (`fra,hel,msk`, empty = no
-runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_KEY`. A remote broker or Redis needs TLS (`amqps:`,
+runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_KEY`, `JANITOR_HEARTBEAT_RUNS_DAYS` (1..3650, INTERIM Q-120 30) and `JANITOR_COMPANIES_PER_TICK` (1..10000, 100, a page; see "On-call swaps and the janitor"). A remote broker or Redis needs TLS (`amqps:`,
 `rediss:`). Template: [.env.example](.env.example).
 
 - `ENCRYPTION_KEY`: the keyring of the API (same value, `<id>:active:<base64 of 32 bytes>[,<id>:decrypt:...]`). The check runner
@@ -69,6 +69,11 @@ with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new varia
 - **Topology** (`src/amqp/topology.ts`): `dozor.run` direct -> quorum queue per cloud location; `dozor.run.retry` (headers) -> one quorum queue per
   delay tier (1 s, 5 s, 15 s, 60 s, queue-level TTL, so a long delay never blocks a short one), dead-lettered back to `dozor.run`; `dozor.run.dead` dead-letter queue (invalid jobs, out of retries, delivery limit 5, overflow). Queue arguments are
   fixed: changing one needs a new queue name.
+- **Agent results** (`src/jobs/agent-result.ts`, `src/jobs/agent-consumer.ts`, T-215): `dozor.agent.results` (quorum, single
+  active consumer, delivery limit 20, reject-publish when full) dead-lettered to `dozor.agent.results.dead` (quorum, 7 days, at most
+  100,000 messages, oldest dropped first). The wire format (v 1), the queue names and arguments and the 64 KiB bound are shared with the
+  API in `@dozor/contracts/agents` (`result-queue.ts`, T-318). Every worker declares both queues and subscribes on every connect; the
+  broker delivers to one of them at a time. See "Agent results: rollout, dead letters, failover" below.
 - **Consumer** (`src/jobs/consumer.ts`): a failed settle requeues (nack); a consumer channel that closes or is cancelled is
   subscribed again (after 3 failures the connection is closed for a full reconnect); manual ack, prefetch per location; stale -> drop; result exists -> ack; Redis claim `SET NX PX`
   (run limit + write timeout) so two copies never run at once; a claimed copy is deferred by the largest delay tier not longer than the claim's remainder and the job's time left (at least 1 s; it may return early and defer again, because of the 1 s floor it may land up to 1 s after `expiresAt` and is then dropped as stale); a failed run releases the claim and
@@ -100,7 +105,7 @@ with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new varia
   (`os.totalmem()`), whatever else runs on it: set a memory limit on the container, or a `WORKER_PREFETCH` small enough that
   `prefetch x locations x 64 MB + 512 MB` fits what the worker may really use.
 - **Shutdown**: SIGTERM/SIGINT stop claiming and consuming, in this order: all producers at once (scheduler, round sweep, heartbeat sweep,
-  agent offline sweep, escalation timer, outbox relay: told to stop together and settled together, so the longest counts, not the sum),
+  agent offline sweep, escalation timer, swap expiry sweep, janitor, outbox relay: told to stop together and settled together, so the longest counts, not the sum),
   then the run consumers and the delivery consumer together (one grace of 12 s for runs and deliveries, not two), then
   close the check runner (`runner.close()`: its threads and its database), the mailer, the broker and the databases. Every step runs
   even when an earlier one fails (each failure is logged under its own event, the first is thrown at the end as it is, also an
@@ -121,6 +126,122 @@ with at least one worker `WORKER_NOTIFIER=on`. Old replicas ignore the new varia
   **Deploy note:** the index is built inside the migration's transaction (plain `CREATE INDEX`), so it blocks writes to the outbox
   (new notifications, delivery results) while it builds. The outbox keeps its final rows and has no retention yet: on a large
   production outbox, run this migration in a quiet window.
+
+## On-call swaps and the janitor (T-260)
+
+- **Swap expiry sweep** (`src/oncall/expiry.ts`, former T-262): starts and stops with the scheduler (`WORKER_SCHEDULER=on`), no leader. In
+  the scope of one company it locks the pending swap requests whose shift has started (`FOR NO KEY UPDATE SKIP LOCKED`, database clock),
+  core `expireSwapRequests` decides, each is written `expired` (with `decided_at`) only while it is still pending, and one outbox row
+  `{v: 1, source: 'oncall_swap', event: 'oncall.swap.expired', userId: <the person who asked>, ...}` is written per request in the same
+  transaction. A request starting exactly now is not expired (the API may still accept it). Two workers never expire a request twice;
+  an accept of the API racing it changes nothing once the sweep wrote first (and the other way round). A tick walks the companies after
+  a cursor, page by page (500 per list statement), until its time budget (10 s) is spent, so many companies take more ticks, not longer ones; tick 30 s. A stop ends the pass
+  after the company in flight. No audit row (like the janitor: `audit_log.source` has no worker value, Q-62 item 5).
+- **Swap notices are not delivered yet.** The payload of `source: 'oncall_swap'` (requested, accepted, declined, cancelled, expired) is a
+  strict schema in `src/notifier/core/payload.ts` (`OncallSwapSchema`, `oncallSwapPayload`; it checks that the person told is the one
+  core names), but `readMessage` does not read it: the notifier fails such a row at once as unreadable, like any unknown source. The
+  delivery needs a swap subject in the fan-out and in the email, push and Telegram senders (outside T-260's owns; see its report).
+- **Janitor** (`src/jobs/janitor`, T-058, wired by T-260): starts and stops with the scheduler (`WORKER_SCHEDULER=on`). It is safe on every
+  such worker at once, but it does not split the work: each janitor walks the same companies with its own cursor. Every statement
+  locks its rows (`SKIP LOCKED`; `heartbeat_runs` waits for one bounded statement) and evaluates its rule again, so two janitors never
+  do a thing twice; the second mostly finds nothing left to do. Settings: `JANITOR_HEARTBEAT_RUNS_DAYS` (INTERIM Q-120, default 30 days, said in
+  `worker.started`) and `JANITOR_COMPANIES_PER_TICK` (a page of the company list, default 100; tick 60 s).
+  **Throughput (T-058 review m2, T-260):** a tick visits companies page by page after a cursor until its time budget (30 s) is spent, so
+  a pass over many companies takes more ticks, not a fixed 100 companies per tick; the first company of a tick is always visited. In a
+  company, `rounds` goes on past the 10 steps of 500 rows while it comes back full and the budget lasts (at most 1000 steps), so a company
+  with many check environments cannot grow `check_rounds` without bound. **Stop:** after the statement in flight no step, company list or
+  archived environments list starts, and the cursor stays at the last company visited; every statement has a scope timeout of 20 s
+  (`JANITOR_SCOPE_TIMEOUT_MS`), inside the 25 s of the producers.
+
+## Re-verification of confirmed domains (T-277)
+
+`ReverifySweep` ([src/domains/README.md](src/domains/README.md)) runs with the scheduler (`WORKER_SCHEDULER=on`), next to the scope
+janitor; no leader (the stamp locks the row `SKIP LOCKED`, the outcome is a compare-and-set on it). It looks at every confirmed domain
+again and releases a confirmation (and the status page claims it covered) whose proof stayed definitely gone; page claims no
+confirmed domain of the company covers any more are released at once. DNS and HTTP failures never count as gone.
+
+| Variable | Value |
+|---|---|
+| `DOMAIN_REVERIFY_INTERVAL_HOURS` | 1..720, **INTERIM 6** (not in the spec, open): a confirmed domain is looked at again after this long. |
+| `DOMAIN_REVERIFY_GRACE_HOURS` | 0..2160, **INTERIM 72** (not in the spec, open): a proof gone this long (still gone at a later look) releases. |
+| `DOMAIN_REVERIFY_DENY_CIDRS` | CIDRs the file look-up never connects to, added to the deny list of `CLOUD_POLICY`; PROVISIONAL Q-24 (e.g. the public addresses of Dozor itself). |
+
+All three are read and checked whenever set, also with `WORKER_SCHEDULER=off`. The interval and grace are logged in `worker.started`
+(`domainReverify`). The first tick comes a tick (60 s) after the start, then one tick a minute: at most 100 companies and 20 look-ups
+(5 per company) per tick, look-ups one after another with a 5 s time-out. **Stop:** the statement and the look-up in flight are
+cancelled (the transaction rolls back; a row already stamped is looked at again after the interval), well inside the 25 s of the
+producers. Open: a file-confirmed host that resolves only to denied addresses is never released (Q-24); the audit source `api` of
+worker jobs.
+
+## Agent results: rollout, dead letters, failover (T-215, T-318)
+
+The API reads a result of an agent, publishes it to `dozor.agent.results` with a publisher confirm and answers the agent's ping
+(pong) only after the confirm; this worker stores it once and runs the incident engine on it in the same transaction
+(`src/results/agent-writer.ts`). A pong means the broker has the result on disk, so a message the worker later loses is lost for good:
+the agent does not send it again.
+
+**Rollout: the worker goes first.** Only the worker declares the queues; the API publishes `mandatory` through the default exchange,
+so before the queue exists every result comes back to the API as returned, its agents get 1011 and keep their results (buffered up to
+24 h) until it does. Deploy (or start) a worker of this version, check that `dozor.agent.results` and `dozor.agent.results.dead` exist
+in the vhost, then roll out the API. The queue arguments are fixed: a declaration with other arguments closes the channel
+(PRECONDITION_FAILED), so changing one needs a new queue name and a migration of the broker.
+
+**A long database outage dead-letters results that were already acknowledged.** While the database cannot be reached, the consumer
+holds each message (unacknowledged, tries not counted) for at most 10 minutes (`MAX_HOLD_MS`), then treats its failures as ordinary
+ones: 6 more tries with backoff (about a minute) and back to the queue. Every return to the queue (and every lost channel) counts toward
+the delivery limit of 20, so one message lives through about 20 x (10 min + about 1 min) of outage: **a database outage of about
+3.5-4 h dead-letters results whose agents already got the pong.** They are kept in `dozor.agent.results.dead` for 7 days (at most
+100,000 messages, the oldest dropped first) and must be replayed by hand after the outage, as below.
+
+### Replaying dozor.agent.results.dead
+
+1. **Fix the cause first.** The database answers again, at least one worker of this version runs and consumes `dozor.agent.results`
+   (the queue has a consumer, its backlog drains). A replay into a broken database only dead-letters the messages again after 20 more
+   deliveries.
+2. **Inspect.** Management UI: Queues -> `dozor.agent.results.dead` (vhost of the deployment) -> Get messages, with Ack mode
+   "Nack message requeue true" (the messages stay). Or `rabbitmqadmin -V <vhost> get queue=dozor.agent.results.dead count=20
+   ackmode=ack_requeue_true`. RabbitMQ 4 counts every return of a quorum-queue message, and a quorum queue without its own limit (as
+   this one) drops a message after 20 returns: look a few times only, never in a loop. The header `x-first-death-reason` tells why: `delivery_limit` (failed writes, e.g. the outage) is what
+   a replay is for; `rejected` is a message the worker could not read (above 64 KiB, not JSON, not the v 1 schema): a replay dead-letters
+   it again at once, so look for the producer's defect instead. The `message-id` is `agent/check/env/at`. The body is customer data
+   (company, agent and check ids, the result and its error text): never copy it into tickets or logs.
+3. **Move back.** With the shovel plugins (`rabbitmq_shovel`, `rabbitmq_shovel_management`): Management UI -> Queues ->
+   `dozor.agent.results.dead` -> Move messages -> destination queue `dozor.agent.results`. Or a dynamic shovel that moves the messages
+   present now and then deletes itself, acknowledging each source message only after the destination confirmed it:
+
+   ```sh
+   rabbitmqctl set_parameter -p <vhost> shovel agent-results-replay \
+     '{"src-protocol":"amqp091","src-uri":"amqp:///<vhost>","src-queue":"dozor.agent.results.dead",
+       "dest-protocol":"amqp091","dest-uri":"amqp:///<vhost>","dest-queue":"dozor.agent.results",
+       "ack-mode":"on-confirm","src-delete-after":"queue-length"}'
+   ```
+
+   (`amqp:///<vhost>`: the local broker, the vhost of the deployment URL-encoded; a bare `amqp://` is the default vhost `/`.)
+   Moved messages start a new life in the main queue (delivery count 0). Replay in one go and do not run two moves at once: the
+   order of the dead-letter queue is roughly the order of failure, not of the results.
+4. **Check.** The dead-letter queue is empty (or only `rejected` ones are left), the main queue drains, and the worker's
+   `agent_result.counts` log shows the outcomes.
+
+**Why a replay is safe.** The writer de-duplicates every message on the run (check, environment, agent location, time = `at`) under
+the check's due-row lock, whatever its round: a message that was written before (its acknowledgement was lost, or it was replayed
+twice) is acknowledged as `duplicate` and changes nothing; a second run in the same round is stored without a round (`extra_run`); a
+message whose agent or check was removed, disabled or archived meanwhile is dropped as `not_assigned`; the company is re-checked against
+the agent row, never taken from the message alone. A replayed result is older than results stored since: its row is stored (history,
+uptime), but the incident engine ignores its round when a later round of the check was already decided (the usual case: the agents'
+later results were stored meanwhile), so such a replay does not reopen or page for an outage that is over. A check with no later
+decided round is judged on the replayed result as it would have been when it arrived.
+
+### Failover between workers and the order of results
+
+The queue has a single active consumer: the broker delivers to one worker and moves to the next when its channel closes **or when it
+cancels its subscription**. A worker that cannot reach the database pauses by cancelling, while it still holds its unacknowledged
+messages (up to the prefetch, 32). The broker then hands the queue to another worker at once, which takes later results of the same
+checks while the first one still holds earlier ones. Results of one check are therefore written in queue order only within one worker:
+across such a handover (and after any requeue or lost channel) an earlier result can be written after a later one, by either worker. The
+due-row lock keeps the two writers of a check from interleaving, the de-duplication keeps each run once, and the engine ignores a round
+older than one it decided, so the only effect is that a late result is stored without moving the incident state. If the database is down
+for every worker, each of them in turn takes up to a prefetch of messages and pauses; they are held, never counted, for the 10 minutes
+above.
 
 ## Check runner (T-171)
 

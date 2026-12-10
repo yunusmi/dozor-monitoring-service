@@ -1,58 +1,41 @@
+import { Button } from '@dozor/ui/button';
+import { EmptyState } from '@dozor/ui/empty-state';
 import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
-import { At } from '@phosphor-icons/react/dist/ssr/At';
-import { Cube } from '@phosphor-icons/react/dist/ssr/Cube';
-import { Database } from '@phosphor-icons/react/dist/ssr/Database';
-import { Globe } from '@phosphor-icons/react/dist/ssr/Globe';
-import { HardDrives } from '@phosphor-icons/react/dist/ssr/HardDrives';
-import { Heartbeat } from '@phosphor-icons/react/dist/ssr/Heartbeat';
-import { Lightning } from '@phosphor-icons/react/dist/ssr/Lightning';
-import { Lock } from '@phosphor-icons/react/dist/ssr/Lock';
-import { Plug } from '@phosphor-icons/react/dist/ssr/Plug';
-import { Stack } from '@phosphor-icons/react/dist/ssr/Stack';
-import { Tray } from '@phosphor-icons/react/dist/ssr/Tray';
-import { Link, useNavigate, useParams } from '@tanstack/react-router';
+import { Link, useNavigate, useParams, useRouterState } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
+import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useActionKey, useApi, useSession } from '../../app/public';
+import { isForbidden } from '../services/useServices';
+import { daysFromTest, levelOfDays, thresholdsOf } from './cert';
+import { CertPanel } from './CertInfo';
 import { CommonFields, type AgentsState, type EnvOption } from './CommonFields';
-import { CHECK_KINDS, type CheckKind, type TestOutcome } from './contract';
+import { CHECK_KINDS, isKnownKind, type CheckKind, type StoredCheck, type TestOutcome } from './contract';
 import { KindFields, type SecretsState } from './Fields';
 import { HttpFields } from './HttpFields';
+import { KIND_ICON, KIND_LABEL, REGION_LABEL } from './kinds';
 import { messages } from './messages';
-import { build, fieldFromApi, newDraft, signature, SPECS, testBody, type Draft, type Errors, type MessageKey } from './model';
+import {
+  build,
+  draftFromCheck,
+  draftSignature,
+  fieldFromApi,
+  newDraft,
+  probeSignature,
+  signature,
+  SPECS,
+  testBody,
+  updateBody,
+  type Draft,
+  type Errors,
+  type MessageKey,
+} from './model';
 import { createHttpCheckFormSource, type CheckFormSource } from './source';
 import { TestPanel, type FromOption, type TestState } from './TestPanel';
 import './checks.css';
 
-const KIND_ICON: Readonly<Record<CheckKind, ComponentType<{ size?: number; 'aria-hidden'?: boolean }>>> = {
-  http: Globe,
-  ssl: Lock,
-  dns: At,
-  tcp: Plug,
-  postgres: Database,
-  redis: Lightning,
-  rabbitmq: Tray,
-  kafka: Stack,
-  k8s: Cube,
-  node: HardDrives,
-  heartbeat: Heartbeat,
-};
-const KIND_LABEL: Readonly<Record<CheckKind, MessageKey>> = {
-  http: 'kindHttp',
-  ssl: 'kindSsl',
-  dns: 'kindDns',
-  tcp: 'kindTcp',
-  postgres: 'kindPostgres',
-  redis: 'kindRedis',
-  rabbitmq: 'kindRabbitmq',
-  kafka: 'kindKafka',
-  k8s: 'kindK8s',
-  node: 'kindNode',
-  heartbeat: 'kindHeartbeat',
-};
-const REGION_LABEL: Readonly<Record<string, MessageKey>> = { fra: 'regionFra', hel: 'regionHel', msk: 'regionMsk' };
-
 const serviceKey = (orgId: string, serviceId: string): readonly unknown[] => queryKey({ orgId, envId: null }, 'services', 'check-form', serviceId);
+const checkKey = (orgId: string, checkId: string): readonly unknown[] => queryKey({ orgId, envId: null }, 'checks', 'one', checkId);
 
 /**
  * Is the outcome of an unsafe request unknown? The same rule as the Idempotency-Key of the app layer (`keyIsSettled`, not exported through
@@ -67,28 +50,49 @@ export function outcomeUnknown(error: unknown): boolean {
 /** A refusal (4xx) is final; only a flaky network or a 5xx is worth one more try of a read. */
 const retryRead = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
 
+/** A new check of a service, or a saved check (`GET /checks/{id}`, saved with `PATCH /checks/{id}`). */
+export type FormMode = { readonly kind: 'create' } | { readonly kind: 'edit'; readonly checkId: string };
+
 export interface CheckFormProps {
   readonly source: CheckFormSource;
   readonly serviceId: string;
+  /** Default: a new check. */
+  readonly mode?: FormMode;
+  /** Where Cancel and a successful save lead (default: the service). */
+  readonly backTo?: string;
   /** The clock (tests inject it): the schedule of a heartbeat is judged against it. */
   readonly now?: () => number;
 }
 
 type Done = { readonly outcome: TestOutcome; readonly sig: string };
 
-/** S4 / G1 / K1: a new check of a service. Save is possible only after a successful test of exactly these settings. */
-export function CheckFormView({ source, serviceId, now = Date.now }: CheckFormProps) {
+const CREATE: FormMode = { kind: 'create' };
+
+/** S4 / G1 / K1: a new or a saved check of a service. A new check is saved only after a successful test of exactly these settings. */
+export function CheckFormView({ source, serviceId, mode = CREATE, backTo, now = Date.now }: CheckFormProps) {
   const t = messages.useT();
   const { company } = useSession();
   const orgId = company?.id ?? '';
   const scope = { orgId, envId: null } as const;
   const allowed = hasRole(company?.role, 'engineer');
+  const editId = mode.kind === 'edit' ? mode.checkId : null;
+  const back = backTo ?? `/services/${encodeURIComponent(serviceId)}`;
+  // a reload after a conflict starts the form again from what is saved now
+  const [generation, setGeneration] = useState(0);
 
   const service = useQuery({
     queryKey: serviceKey(orgId, serviceId),
     queryFn: ({ signal }) => source.service(serviceId, signal),
     enabled: allowed,
     retry: retryRead,
+  });
+  const saved = useQuery({
+    queryKey: checkKey(orgId, editId ?? ''),
+    queryFn: ({ signal }) => source.check(editId ?? '', signal),
+    enabled: allowed && editId !== null,
+    retry: retryRead,
+    // the draft is made once from the check; a refresh in the background must not look like a newer version under the person's hands
+    refetchOnWindowFocus: false,
   });
   const agents = useQuery({
     queryKey: queryKey(scope, 'agents', 'for-check-form'),
@@ -105,9 +109,20 @@ export function CheckFormView({ source, serviceId, now = Date.now }: CheckFormPr
 
   if (!allowed) return <ErrorScreen kind="forbidden" />;
   // the blocking screens are for a service that was never read; once there is data, a failed refresh keeps the form (and its draft) and says so
-  if (service.data === undefined && service.isError && isApiError(service.error, 'forbidden')) return <ErrorScreen kind="forbidden" />;
+  if (service.data === undefined && service.isError && isForbidden(service.error)) return <ErrorScreen kind="forbidden" />;
   if (service.data === undefined && service.isError && isApiError(service.error, 'not_found')) return <ErrorScreen kind="notFound" />;
   if (service.data === undefined && service.isError) return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void service.refetch(); }} />;
+
+  let check: StoredCheck | null = null;
+  if (editId !== null) {
+    if (saved.data === undefined && saved.isError && isForbidden(saved.error)) return <ErrorScreen kind="forbidden" />;
+    if (saved.data === undefined && saved.isError && isApiError(saved.error, 'not_found')) return <CheckGone back={back} />;
+    if (saved.data === undefined && saved.isError) return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void saved.refetch(); }} />;
+    if (saved.data === undefined) return <p role="status" className="chk-quiet chk-page">{t('loadingCheck')}</p>;
+    // a check of another service under this address is not this check (fails closed)
+    if (saved.data.serviceId !== serviceId) return <CheckGone back={back} />;
+    check = saved.data;
+  }
   if (service.data === undefined) return <p role="status" className="chk-quiet chk-page">{t('loading')}</p>;
 
   // Q-51 item 6: a member limited to some environments may change a service only when ALL its environments are theirs
@@ -115,27 +130,81 @@ export function CheckFormView({ source, serviceId, now = Date.now }: CheckFormPr
   const inScope = company?.unrestrictedScope === true || (service.data.envs.length > 0 && service.data.envs.every((e) => own.has(e.envId)));
   if (!inScope) return <ErrorScreen kind="forbidden" />;
 
+  if (check !== null && !isKnownKind(check.kind)) {
+    return (
+      <div className="chk-page">
+        <h1 className="chk-title">{t('headingEdit')}</h1>
+        <EmptyState icon={<MagnifyingGlass size={30} />} titleLevel={2} title={t('unknownKindTitle')} description={t('unknownKindText', { kind: check.kind })} action={<Link to={back}>{t('backLink')}</Link>} />
+      </div>
+    );
+  }
+
   const secretsState: SecretsState = {
-    status: secrets.isPending ? 'loading' : secrets.isError ? (isApiError(secrets.error, 'forbidden') ? 'forbidden' : 'error') : 'ready',
+    status: secrets.isPending ? 'loading' : secrets.isError ? (isForbidden(secrets.error) ? 'forbidden' : 'error') : 'ready',
     list: secrets.data ?? [],
     retry: () => { void secrets.refetch(); },
   };
   const agentsState: AgentsState = { status: agents.isPending ? 'loading' : agents.isError ? 'error' : 'ready', list: agents.data ?? [] };
-  return <CheckForm source={source} serviceId={serviceId} service={service.data} stale={service.isError} secrets={secretsState} agents={agentsState} now={now} />;
+  const reload = async (): Promise<void> => {
+    const fresh = await saved.refetch();
+    if (fresh.data !== undefined) setGeneration((g) => g + 1);
+  };
+  return (
+    <CheckForm
+      key={`${check?.id ?? 'new'}:${String(generation)}`}
+      source={source}
+      serviceId={serviceId}
+      service={service.data}
+      check={check}
+      back={back}
+      stale={service.isError}
+      secrets={secretsState}
+      agents={agentsState}
+      now={now}
+      onReload={() => { void reload(); }}
+    />
+  );
+}
+
+/** A saved check that is not there any more (deleted, or never of this service). */
+function CheckGone({ back }: { back: string }) {
+  const t = messages.useT();
+  return (
+    <div className="chk-page">
+      <h1 className="chk-title">{t('headingEdit')}</h1>
+      <EmptyState icon={<span className="chk-code">404</span>} titleLevel={2} title={t('checkGoneTitle')} description={t('checkGoneText')} action={<Link to={back}>{t('backLink')}</Link>} />
+    </div>
+  );
 }
 
 interface FormProps {
   readonly source: CheckFormSource;
   readonly serviceId: string;
   readonly service: Awaited<ReturnType<CheckFormSource['service']>>;
+  /** The saved check being edited; null for a new one. Its kind is a known one (checked by the caller). */
+  readonly check: StoredCheck | null;
+  readonly back: string;
   readonly secrets: SecretsState;
   readonly agents: AgentsState;
   readonly now: () => number;
   /** The last refresh of the service failed; the data on screen is the last good one. */
   readonly stale: boolean;
+  readonly onReload: () => void;
 }
 
-function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: FormProps) {
+/** The host of a saved SSL check as K4 writes it: the bare host on 443, `host:port` otherwise (data, never translated). */
+export function sslTarget(config: Readonly<Record<string, unknown>>): string {
+  const host = typeof config['host'] === 'string' ? config['host'] : '';
+  const port = config['port'];
+  return typeof port === 'number' && port !== 443 ? `${host}:${String(port)}` : host;
+}
+
+function firstDraft(check: StoredCheck | null, service: FormProps['service'], timezone: string): Draft {
+  if (check !== null && isKnownKind(check.kind)) return draftFromCheck(check, check.kind, service, { timezone });
+  return newDraft('http', service, { timezone }, ['fra', 'hel']);
+}
+
+function CheckForm({ source, serviceId, service, check, back, secrets, agents, now, stale, onReload }: FormProps) {
   const t = messages.useT();
   const { company } = useSession();
   const navigate = useNavigate();
@@ -148,13 +217,17 @@ function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: 
   const orgId = company?.id ?? '';
   const [nowMs] = useState(() => now());
   const ctx = useMemo(() => ({ nowMs, timezone }), [nowMs, timezone]);
+  const editing = check !== null;
 
   const envs = useMemo<readonly EnvOption[]>(() => {
     const names = new Map((company?.environments ?? []).map((e) => [e.id, e.name]));
     return service.envs.filter((e) => e.enabled).map((e) => ({ id: e.envId, name: names.get(e.envId) ?? e.label ?? t('envUnknown') }));
   }, [service, company, t]);
 
-  const [draft, setDraft] = useState<Draft>(() => newDraft('http', service, { timezone }, ['fra', 'hel']));
+  const [initial] = useState<Draft>(() => firstDraft(check, service, timezone));
+  const [initialProbe] = useState(() => probeSignature(initial));
+  const [initialAll] = useState(() => draftSignature(initial));
+  const [draft, setDraft] = useState<Draft>(initial);
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const [attempted, setAttempted] = useState(0);
   const [testEnvPick, setTestEnvPick] = useState('');
@@ -162,10 +235,21 @@ function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: 
   const [testState, setTestState] = useState<TestState>({ phase: 'idle' });
   const [done, setDone] = useState<Done | null>(null);
   const [saveProblem, setSaveProblem] = useState<MessageKey | null>(null);
+  // the check was deleted while the form was open: nothing can be saved any more
+  const [gone, setGone] = useState(false);
   // fields the SERVER blamed (cleared by any edit)
   const [serverErrors, setServerErrors] = useState<Errors>({});
 
-  const testEnv = draft.envIds.includes(testEnvPick) ? testEnvPick : (draft.envIds[0] ?? '');
+  // the test runs in an environment the form shows (a saved list may hold one that is switched off)
+  const testEnvs = envs.filter((e) => draft.envIds.includes(e.id));
+  // a saved environment the service has switched off (or no longer has) stays visible in the form, so it is never kept or dropped unseen
+  const formEnvs = useMemo<readonly EnvOption[]>(() => {
+    const names = new Map((company?.environments ?? []).map((e) => [e.id, e.name]));
+    const shown = new Set(envs.map((e) => e.id));
+    const extra = initial.envIds.filter((id) => !shown.has(id)).map((id) => ({ id, name: t('envUnlisted', { name: names.get(id) ?? t('envUnknown') }) }));
+    return [...envs, ...extra];
+  }, [envs, initial, company, t]);
+  const testEnv = testEnvs.some((e) => e.id === testEnvPick) ? testEnvPick : (testEnvs[0]?.id ?? '');
   const fromList = draft.runFrom;
   const testFrom = fromList.includes(testFromPick) ? testFromPick : (fromList[0] ?? '');
   const built = useMemo(() => build(draft, service, ctx), [draft, service, ctx]);
@@ -173,6 +257,13 @@ function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: 
   const fresh = done !== null && done.sig === sig;
   const passed = fresh && done.outcome.ok;
   const heartbeat = draft.kind === 'heartbeat';
+  // a saved check: nothing to save until something changed; how loud and how often may change without a new test
+  const unchanged = editing && draftSignature(draft) === initialAll;
+  const probeKept = editing && probeSignature(draft) === initialProbe;
+  // what a save of a saved check would send (null: a new check, or nothing valid yet)
+  const plan = useMemo(() => (check === null || built.body === null ? null : updateBody(built.body, check, draft.envIds)), [check, built.body, draft.envIds]);
+  const foreign = plan?.kind === 'foreign';
+  const mayStore = !gone && !unchanged && !foreign && (passed || probeKept);
 
   const mark = (id: string): void => { setTouched((s) => (s.has(id) ? s : new Set(s).add(id))); };
   const shownErrors = useMemo<Errors>(() => {
@@ -188,6 +279,7 @@ function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: 
     setDraft((d) => ({ ...d, values: { ...d.values, [id]: v } }));
   };
   const onKind = (kind: CheckKind): void => {
+    if (editing) return;
     setSaveProblem(null);
     setServerErrors({});
     setTouched(new Set());
@@ -246,7 +338,7 @@ function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: 
       setDone(null);
       let message: MessageKey = 'testErrorTransport';
       if (isApiError(error) && !outcomeUnknown(error)) {
-        if (error.code === 'forbidden') message = 'testErrorForbidden';
+        if (isForbidden(error)) message = 'testErrorForbidden';
         else if (error.status === 429) message = 'testErrorRateLimited';
         else if (error.status === 404) message = 'testErrorNotFound';
         else {
@@ -259,15 +351,18 @@ function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: 
     }
   };
 
-  const save = useMutation({
+  const refreshLists = (): Promise<void> =>
+    client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && (q.queryKey[3] === 'checks' || q.queryKey[3] === 'services') });
+
+  const create = useMutation({
     mutationFn: () => {
       if (built.body === null) throw new TypeError('checks: nothing valid to save');
       return source.create(serviceId, built.body, action.key());
     },
     onSuccess: async () => {
       action.settle();
-      await client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && (q.queryKey[3] === 'checks' || q.queryKey[3] === 'services') });
-      void navigate({ to: `/services/${encodeURIComponent(serviceId)}` });
+      await refreshLists();
+      void navigate({ to: back });
     },
     onError: async (error) => {
       action.settle(error);
@@ -278,7 +373,7 @@ function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: 
           client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && q.queryKey[3] === 'checks' }),
           client.invalidateQueries({ queryKey: serviceKey(orgId, serviceId) }),
         ]);
-      } else if (isApiError(error, 'forbidden')) setSaveProblem('saveErrorForbidden');
+      } else if (isForbidden(error)) setSaveProblem('saveErrorForbidden');
       else {
         setSaveProblem('saveErrorRejected');
         if (isApiError(error)) blame(error);
@@ -287,10 +382,47 @@ function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: 
     },
   });
 
+  const update = useMutation({
+    mutationFn: (body: Readonly<Record<string, unknown>>) => source.update(check?.id ?? '', body),
+    onSuccess: async () => {
+      await refreshLists();
+      void navigate({ to: back });
+    },
+    onError: async (error) => {
+      if (outcomeUnknown(error)) {
+        // PATCH is idempotent: sending the same body again is safe; the lists may already show the change
+        setSaveProblem('saveErrorUnknownEdit');
+        await refreshLists();
+      } else if (isApiError(error, 'not_found')) {
+        setGone(true);
+        setSaveProblem('saveErrorGone');
+      } else if (isApiError(error, 'conflict')) setSaveProblem('saveErrorConflict');
+      else if (isForbidden(error)) setSaveProblem('saveErrorForbiddenEdit');
+      else {
+        setSaveProblem('saveErrorRejectedEdit');
+        if (isApiError(error)) blame(error);
+        focusFirstInvalid();
+      }
+    },
+  });
+  const saving = create.isPending || update.isPending;
+
   const onSave = (): void => {
-    if (!passed || save.isPending) return;
+    if (saving) return;
+    if (check === null) {
+      if (!passed) return;
+      setSaveProblem(null);
+      create.mutate();
+      return;
+    }
+    if (!mayStore || plan === null) return;
+    if (plan.kind !== 'send') {
+      // a valid form whose change the contract would refuse is a client error: nothing is sent, and it is said
+      setSaveProblem('saveErrorRejectedEdit');
+      return;
+    }
     setSaveProblem(null);
-    save.mutate();
+    update.mutate(plan.body);
   };
 
   const baseUrl = service.envs.find((e) => e.envId === testEnv)?.baseUrl ?? null;
@@ -298,25 +430,54 @@ function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: 
   const preview = draft.kind === 'http' && baseUrl !== null ? t('testPreview', { method, url: `${baseUrl.replace(/\/+$/, '')}${(draft.values['path'] ?? '').trim()}` }) : null;
   const noAddress = draft.kind === 'http' && testEnv !== '' && baseUrl === null;
   const invalid = built.body === null;
+  // K4 of a test run: the days left come only inside an assertion name of the API (cert.ts); the level by the thresholds being edited
+  const testDays = draft.kind === 'ssl' && done !== null ? daysFromTest(done.outcome.assertions) : null;
+  const certDays = testDays === null ? null : { days: testDays, level: levelOfDays(testDays, built.body === null ? null : thresholdsOf(built.body.config)) };
   const panelState: TestState = testState.phase === 'done' && done !== null ? { phase: 'done', outcome: done.outcome, fresh } : testState.phase === 'done' ? { phase: 'idle' } : testState;
-  const saveHint = passed ? null : invalid && attempted > 0 ? t('saveBlockedInvalid') : t('saveBlocked');
-  const unknownOutcome = saveProblem === 'saveErrorUnknown';
+  let saveHint: string | null;
+  if (editing) {
+    if (gone) saveHint = null;
+    else if (invalid && attempted > 0) saveHint = t('saveBlockedInvalid');
+    else if (unchanged) saveHint = t('saveNothingChanged');
+    else if (foreign) saveHint = t('saveBlockedForeign');
+    else saveHint = mayStore ? null : t('saveBlockedEdit');
+  } else saveHint = passed ? null : invalid && attempted > 0 ? t('saveBlockedInvalid') : t('saveBlocked');
+  const quietProblem = saveProblem === 'saveErrorUnknown' || saveProblem === 'saveErrorUnknownEdit';
   const spec = SPECS[draft.kind];
+  const KindIcon = KIND_ICON[draft.kind];
+  const notice =
+    saveProblem === null ? null : (
+      <span className="chk-inline">
+        <span className={quietProblem ? 'chk-warn' : 'chk-failure'}>{t(saveProblem)}</span>
+        {saveProblem === 'saveErrorConflict' && <Button variant="ghost" onClick={onReload}>{t('reloadCheck')}</Button>}
+        {saveProblem === 'saveErrorGone' && <Link to={back}>{t('backLink')}</Link>}
+      </span>
+    );
 
   return (
     <div className="chk-page">
-      <nav className="chk-crumbs" aria-label={t('title')}>
-        <Link to={`/services/${encodeURIComponent(serviceId)}`} className="chk-back">
+      <nav className="chk-crumbs" aria-label={t(editing ? 'titleEdit' : 'title')}>
+        <Link to={back} className="chk-back">
           <ArrowLeft size={16} aria-hidden="true" />
-          <span>{t('crumbService', { name: service.name })}</span>
+          <span>{back.startsWith('/services/') ? t('crumbService', { name: service.name }) : t('crumbAll')}</span>
         </Link>
       </nav>
       <div className="chk-head">
-        <h1 className="chk-title">{t('heading')}</h1>
+        <h1 className="chk-title">{t(editing ? 'headingEdit' : 'heading')}</h1>
         <span className="chk-sub">{t('headingFor', { name: service.name })}</span>
       </div>
 
       {stale && <p className="chk-warn" role="status">{t('serviceStale')}</p>}
+      {check !== null && check.kind === 'ssl' && (
+        <CertPanel
+          source={source}
+          checkId={check.id}
+          target={sslTarget(check.config)}
+          envs={check.envIds === null ? envs : envs.filter((e) => check.envIds?.includes(e.id) === true)}
+          runFrom={check.runFrom}
+          thresholds={thresholdsOf(check.config)}
+        />
+      )}
       {envs.length === 0 ? (
         <p className="chk-quiet" role="note">{t('noEnvs')}</p>
       ) : (
@@ -330,21 +491,32 @@ function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: 
               onSave();
             }}
           >
-            <fieldset className="chk-kinds">
-              <legend>{t('kindsLabel')}</legend>
-              <div className="chk-kind-grid">
-                {CHECK_KINDS.map((k) => {
-                  const Icon = KIND_ICON[k];
-                  return (
-                    <label key={k} className="chk-kind">
-                      <input type="radio" name="kind" value={k} checked={draft.kind === k} onChange={() => { onKind(k); }} />
-                      <Icon size={18} aria-hidden={true} />
-                      <span>{t(KIND_LABEL[k])}</span>
-                    </label>
-                  );
-                })}
+            {editing ? (
+              <div className="chk-kind-fixed">
+                <span className="chk-kicker">{t('kindsLabel')}</span>
+                <span className="chk-kind-fixed-value">
+                  <KindIcon size={18} aria-hidden={true} />
+                  <span>{t(KIND_LABEL[draft.kind])}</span>
+                </span>
+                <span className="chk-quiet">{t('kindFixed')}</span>
               </div>
-            </fieldset>
+            ) : (
+              <fieldset className="chk-kinds">
+                <legend>{t('kindsLabel')}</legend>
+                <div className="chk-kind-grid">
+                  {CHECK_KINDS.map((k) => {
+                    const Icon = KIND_ICON[k];
+                    return (
+                      <label key={k} className="chk-kind">
+                        <input type="radio" name="kind" value={k} checked={draft.kind === k} onChange={() => { onKind(k); }} />
+                        <Icon size={18} aria-hidden={true} />
+                        <span>{t(KIND_LABEL[k])}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            )}
             {spec.agentHint === true && <p className="chk-quiet" role="note">{t('agentHint')}</p>}
 
             {draft.kind === 'http' ? (
@@ -354,7 +526,7 @@ function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: 
                 errors={shownErrors}
                 secrets={secrets}
                 onValue={onValue}
-                onHeaders={(rows) => { mark('headers'); setServerErrors({}); setDraft((d) => ({ ...d, headers: rows })); }}
+                onHeaders={(rows) => { mark('headers'); setServerErrors({}); setSaveProblem(null); setDraft((d) => ({ ...d, headers: rows })); }}
                 newId={() => { idCounter.current += 1; return `h${String(idCounter.current)}`; }}
               />
             ) : (
@@ -367,15 +539,21 @@ function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: 
               heartbeat={heartbeat}
               runFrom={draft.runFrom}
               envIds={draft.envIds}
-              envs={envs}
+              envs={formEnvs}
               agents={agents}
               onValue={onValue}
-              onRunFrom={(next) => { mark('runFrom'); setServerErrors({}); setDraft((d) => ({ ...d, runFrom: next })); }}
+              onRunFrom={(next) => { mark('runFrom'); setServerErrors({}); setSaveProblem(null); setDraft((d) => ({ ...d, runFrom: next })); }}
               onEnvIds={(next) => {
                 mark('envIds');
                 setServerErrors({});
-                // an agent that serves none of the chosen environments is no longer offered, so it is no longer chosen
-                const serving = (id: string): boolean => !id.startsWith('agent:') || agents.status !== 'ready' || agents.list.some((a) => `agent:${a.id}` === id && a.envIds.some((e) => next.includes(e)));
+                setSaveProblem(null);
+                // a listed agent that serves none of the chosen environments is no longer offered, so it is no longer chosen; a location
+                // the client does not know (an agent missing from the list) stays: only an explicit untick of its box removes it
+                const serving = (id: string): boolean => {
+                  if (!id.startsWith('agent:') || agents.status !== 'ready') return true;
+                  const agent = agents.list.find((a) => `agent:${a.id}` === id);
+                  return agent === undefined || agent.envIds.some((e) => next.includes(e));
+                };
                 setDraft((d) => ({ ...d, envIds: next, runFrom: d.runFrom.filter(serving) }));
               }}
             />
@@ -384,7 +562,7 @@ function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: 
 
           <TestPanel
             state={panelState}
-            envs={envs.filter((e) => draft.envIds.includes(e.id))}
+            envs={testEnvs}
             env={testEnv}
             onEnv={setTestEnvPick}
             froms={fromOptions}
@@ -394,13 +572,16 @@ function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: 
             preview={preview}
             noAddress={noAddress}
             invalid={invalid && attempted > 0}
-            canSave={passed && !invalid && !save.isPending}
-            saving={save.isPending}
+            idleText={editing ? t('testIdleEdit') : t('testIdle')}
+            canSave={editing ? mayStore && !invalid && !saving : passed && !invalid && !saving}
+            saving={saving}
             saveHint={saveHint}
+            saveLabel={editing ? t('saveEdit') : t('save')}
             onRun={() => { void runTest(); }}
             onSave={onSave}
-            onCancel={() => { void navigate({ to: `/services/${encodeURIComponent(serviceId)}` }); }}
-            notice={saveProblem === null ? null : <span className={unknownOutcome ? 'chk-warn' : 'chk-failure'}>{t(saveProblem)}</span>}
+            onCancel={() => { void navigate({ to: back }); }}
+            notice={notice}
+            certDays={certDays}
           />
         </div>
       )}
@@ -419,13 +600,30 @@ function useDemoSource(): CheckFormSource | null {
   return source;
 }
 
+function stringParam(params: unknown, name: string): string | undefined {
+  if (typeof params !== 'object' || params === null || !(name in params)) return undefined;
+  const value: unknown = Reflect.get(params, name);
+  return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+/** `?from=all`: the form was opened from G1 and goes back there; anything else goes back to the service. */
+export const ALL_CHECKS_PATH = '/settings/checks';
+export function backPath(serviceId: string, searchStr: string): string {
+  // the router may write a string search value JSON-quoted
+  const from = new URLSearchParams(searchStr).get('from');
+  return from === 'all' || from === '"all"' ? ALL_CHECKS_PATH : `/services/${encodeURIComponent(serviceId)}`;
+}
+
 export default function CheckFormPage() {
   const api = useApi();
   const http = useMemo(() => createHttpCheckFormSource(api), [api]);
   const demo = useDemoSource();
   const demoMode = import.meta.env.DEV && import.meta.env.MODE === 'demo';
   const params: unknown = useParams({ strict: false });
-  const serviceId = typeof params === 'object' && params !== null && 'serviceId' in params && typeof params.serviceId === 'string' ? params.serviceId : undefined;
+  const searchStr = useRouterState({ select: (s) => s.location.searchStr });
+  const serviceId = stringParam(params, 'serviceId');
+  const checkId = stringParam(params, 'checkId');
+  const mode = useMemo<FormMode>(() => (checkId === undefined ? CREATE : { kind: 'edit', checkId }), [checkId]);
   if (serviceId === undefined || (demoMode && demo === null)) return null;
-  return <CheckFormView source={demo ?? http} serviceId={serviceId} />;
+  return <CheckFormView source={demo ?? http} serviceId={serviceId} mode={mode} backTo={backPath(serviceId, searchStr)} />;
 }

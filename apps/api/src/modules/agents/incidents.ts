@@ -35,6 +35,7 @@ import {
 } from '@dozor/core/agents';
 import { DEFAULT_REPEAT_PAUSE_MIN, lookupStep, MAX_TARGETS_PER_LEVEL, OnCallError, snapshotPolicy, type Target } from '@dozor/core/oncall';
 import { uuidv7 } from '@dozor/database/client';
+import type { Logger } from '../../app/index.ts';
 import type { AgentParams } from './params.ts';
 
 export type Query = (sql: string, values?: readonly unknown[]) => Promise<readonly Readonly<Record<string, unknown>>[]>;
@@ -158,6 +159,20 @@ async function openAgentIncidents(query: Query, orgId: string, agentId: string, 
   return rows.map(toIncident);
 }
 
+/** Whether $3 is a live (not archived) environment of company $1; the condition of an agent offline insert. */
+const LIVE_ENV_SQL = 'SELECT 1 FROM environments e WHERE e.org_id = $1 AND e.id = $3 AND e.archived_at IS NULL';
+
+/**
+ * The ids of `envIds` that are live environments of the company, in their order (Q-65, T-238: an archived environment grants nothing,
+ * so an agent gets no offline incident there). Filtered in SQL; an id that is not there is left out, never kept.
+ */
+export async function liveEnvIdsOf(query: Query, orgId: string, envIds: readonly string[]): Promise<string[]> {
+  if (envIds.length === 0) return [];
+  const rows = await query('SELECT id FROM environments WHERE org_id = $1 AND id = ANY ($2::uuid[]) AND archived_at IS NULL', [orgId, envIds]);
+  const live = new Set(rows.map((row) => str(row['id']).toLowerCase()));
+  return envIds.filter((id) => live.has(id.toLowerCase()));
+}
+
 /** The copy of the admins (Q-40): owners first, those who may see the environment, one level, no repeat. */
 async function adminsCopy(query: Query, orgId: string, envId: string): Promise<ReturnType<typeof snapshotPolicy>> {
   const rows = await query(
@@ -192,25 +207,33 @@ export interface OfflineReport {
   readonly lastSeenAt: number | null;
   /** On a skip with a lastSeenAt: ms until the threshold passes, by the clock of the database (when to judge again); else null. */
   readonly retryInMs: number | null;
+  /**
+   * The time of the judgement (epoch ms, the database clock read after the lock; the started_at of the incidents and the time of the
+   * no_data results) when the agent was marked offline; null on a skip. The realtime agent.status event carries it (T-287).
+   */
+  readonly judgedAt: number | null;
 }
 
 /**
  * Called when an agent may have been silent for longer than the threshold. In the caller's transaction: the agent row locked, judged by
  * its stored last_seen_at (against the database clock) (another API instance that holds its connection keeps it fresh), then marked offline, one incident per
- * environment that has none open, and one no_data result per check and environment of the agent.
+ * environment that has none open (a live one, T-238), and one no_data result per check and environment of the agent. `logger` hears of an
+ * opening refused because its environment was archived meanwhile (incident.open_refused); AgentStore does not pass one yet (store.ts).
  */
-export async function markOffline(query: Query, orgId: string, agentId: string, params: AgentParams): Promise<OfflineReport> {
+export async function markOffline(query: Query, orgId: string, agentId: string, params: AgentParams, logger?: Pick<Logger, 'info'>): Promise<OfflineReport> {
   const [agent] = await query(AGENT_LOCK_SQL, [orgId, agentId]);
-  if (agent === undefined || agent['status'] !== 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null };
+  if (agent === undefined || agent['status'] !== 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null, judgedAt: null };
   const lastSeenAt = ms(agent['last_seen_at']);
-  if (lastSeenAt === null || !Number.isFinite(lastSeenAt)) return { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null };
+  if (lastSeenAt === null || !Number.isFinite(lastSeenAt)) return { opened: 0, noData: 0, skipped: true, lastSeenAt: null, retryInMs: null, judgedAt: null };
   // The time of the judgement is the clock of the database that wrote last_seen_at, read after the lock (as the worker sweep does): a
   // write that was waiting for the lock is older than this and counts.
   const [clock] = await query("SELECT date_trunc('milliseconds', statement_timestamp()) AS now_at");
   const now = ms(clock?.['now_at']);
   if (now === null || !Number.isFinite(now)) throw new RangeError('the database returned no clock');
-  if (now - lastSeenAt <= params.lostAfterMs) return { opened: 0, noData: 0, skipped: true, lastSeenAt, retryInMs: Math.max(0, params.lostAfterMs - (now - lastSeenAt)) };
-  const envIds = (Array.isArray(agent['env_ids']) ? agent['env_ids'] : []).map(str);
+  if (now - lastSeenAt <= params.lostAfterMs) return { opened: 0, noData: 0, skipped: true, lastSeenAt, retryInMs: Math.max(0, params.lostAfterMs - (now - lastSeenAt)), judgedAt: null };
+  // Only the live environments of the agent (Q-65, T-238): an archived one gets no offline incident (and no admins copy); the agent is
+  // still judged offline. Filtered in SQL; the insert below checks the place again after the company row lock.
+  const envIds = await liveEnvIdsOf(query, orgId, (Array.isArray(agent['env_ids']) ? agent['env_ids'] : []).map(str));
   const location = agentLocation(agentId);
   // Checks of this agent with the environments they cover here (env_ids NULL: every environment of the service).
   const checks = await query(
@@ -246,18 +269,22 @@ export async function markOffline(query: Query, orgId: string, agentId: string, 
     params: { severity: params.offlineSeverity, suppressWhen: params.suppressWhen },
   });
   if (decision.status === 'invalid') throw new RangeError(`agent offline input refused by core: ${decision.field}`);
-  if (decision.status === 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt, retryInMs: null };
+  if (decision.status === 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt, retryInMs: null, judgedAt: null };
   await query(AGENT_MARK_OFFLINE_SQL, [orgId, agentId]);
   let opened = 0;
   for (const env of decision.envs) {
     if (env.action !== 'open') continue;
     const i = env.incident;
     await query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [orgId]);
-    await query(
+    // The place is read again by the insert itself, after the company row was granted (an archive takes that row first, T-279): an
+    // environment archived since the read above gets nothing, no incident, no events, no page.
+    const inserted = await query(
       `INSERT INTO incidents (org_id, id, number, kind, env_id, agent_id, severity, status, title, started_at, last_notified_at, last_step_at,
          last_alert_at, escalate_at, maintenance, escalation_policy_snapshot)
-       VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'agent_offline', $3, $4, $5, $6, $7, $8, $9, $10,
-         $11, $12, $13, $14::jsonb)`,
+       SELECT $1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'agent_offline', $3, $4, $5, $6, $7, $8, $9, $10,
+         $11, $12, $13, $14::jsonb
+        WHERE EXISTS (${LIVE_ENV_SQL})
+       RETURNING 1 AS inserted`,
       [
         orgId,
         i.id,
@@ -275,6 +302,11 @@ export async function markOffline(query: Query, orgId: string, agentId: string, 
         JSON.stringify(copies.get(i.envId) ?? {}),
       ],
     );
+    if (inserted.length === 0) {
+      // As the worker sweep logs it: the environment was archived after the read above (the insert read it again under the lock).
+      logger?.info('incident.open_refused', { orgId, agentId, envId: i.envId, reason: 'archived' });
+      continue;
+    }
     await appendEvents(query, orgId, i.id, env.events);
     if (env.notify) await notify(query, orgId, { incidentId: i.id, envId: i.envId, severity: i.severity, reason: 'opened', audience: 'step0' });
     opened += 1;
@@ -290,7 +322,7 @@ export async function markOffline(query: Query, orgId: string, agentId: string, 
     );
     noData += 1;
   }
-  return { opened, noData, skipped: false, lastSeenAt, retryInMs: null };
+  return { opened, noData, skipped: false, lastSeenAt, retryInMs: null, judgedAt: now };
 }
 
 /** The agent is back (a connection was accepted at `seenAt`): its open offline incidents close, with recovery messages per core. */

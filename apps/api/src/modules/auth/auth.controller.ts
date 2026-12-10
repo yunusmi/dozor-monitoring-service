@@ -1,5 +1,6 @@
 // Sign-in endpoints (API.md "Аутентификация"). All of them are public routes: the request owns its scopes (ctx.scopes), a lookup
 // first (email, token hash or OAuth identity), then ONE scope of the account that commits only after the answer passed its checks.
+// The exception is /auth/refresh: one transaction of its own (SessionService.refresh, T-282).
 //
 // No account enumeration (Q-73, T-036 review): sign-up, resend and forgot answer the same for every address; login answers
 // invalid_credentials for a wrong password and for an unknown address alike, after the same argon2 work; email_not_verified only
@@ -185,7 +186,7 @@ export class AuthController {
       await ctx.audit.recordIn(scope, { action: 'auth.verifyEmail', objectType: 'user', objectId: userId, after: { email_verified: true, session_id: started.sessionId, password_kept: kept } });
       const contact = await models.User.findOne({ where: { id: userId }, attributes: ['email', 'locale'], transaction });
       const reset = resetToken === null || contact === null ? null : { to: contact.email, locale: contact.locale, token: resetToken };
-      return { kind: 'ok' as const, started, user: await sessionUser(scope, userId), reset };
+      return { kind: 'ok' as const, started, user: await sessionUser(scope, userId), reset, kept };
     });
     if (outcome.kind === 'wrong') {
       await this.attempts.emailCodeFailed(userId, outcome.codeId, now);
@@ -200,7 +201,9 @@ export class AuthController {
       const resetUrl = this.#link(`/reset-password#token=${encodeURIComponent(reset.token)}`);
       afterSuccess(response, () => this.mail.send({ kind: 'password_reset', to: reset.to, locale: reset.locale, resetUrl, token: reset.token }));
     }
-    return deliverSession(response, this.settings, outcome.started, outcome.user);
+    // T-205: the client is told, not left to guess, whether the password typed at sign-up still signs in. Only someone who proved
+    // the code gets here, and a password that did not match is gone either way, so this reveals nothing about the stored one.
+    return { ...deliverSession(response, this.settings, outcome.started, outcome.user), password_kept: outcome.kept };
   }
 
   // ---- login and the second factor ----
@@ -381,15 +384,12 @@ export class AuthController {
     if (parsed === null) throw tokenInvalid('body.refresh_token');
     const hit = await findRefreshTokenByHash(scopes, parsed.hash);
     if (hit === null) throw tokenInvalid('body.refresh_token');
-    const outcome = await scopes.user(hit.userId, async (scope) => {
-      const rotated = await this.sessions.refresh(scope, hit.refreshTokenId, parsed.hash, now);
-      if (rotated.kind !== 'ok') return rotated;
-      return { ...rotated, user: await sessionUser(scope, hit.userId) };
-    });
+    // No request-owned scope here: the rotation is one transaction of its own, which also ends the session of a reused token (the
+    // answer is an error, the end must stay). One connection at a time per request (T-282, see SessionService.refresh).
+    const outcome = await this.sessions.refresh(hit.userId, hit.refreshTokenId, parsed.hash, now);
     switch (outcome.kind) {
       case 'reused':
-        // A used refresh token again: it was copied. The session ends for both copies (its own transaction: the answer is an error).
-        await this.attempts.endSession(hit.userId, outcome.sessionId, now);
+        // A used refresh token again: it was copied. The session ended (committed) for both copies.
         this.events.sessionEnded(committedNow, hit.userId);
         throw tokenInvalid('body.refresh_token');
       case 'expired':

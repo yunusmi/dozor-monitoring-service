@@ -1,23 +1,45 @@
-// Notification channels (G4, API.md): list, create, change, test. Company-wide objects: viewing is `view` and changing is
-// `integrations.manage` (admin, Q-54 provisional), both of reach `company`, so a member limited to some environments is refused by the
-// foundation before a handler runs. Every route is for a signed-in person (USER auth of the contract).
+// Notification channels (G4, API.md): list, create, change, delete, test, test of every channel, delivery counters. Company-wide
+// objects: viewing is `view` and changing is `integrations.manage` (admin, Q-54 provisional), both of reach `company`, so a member
+// limited to some environments is refused by the foundation before a handler runs. Every route is for a signed-in person (USER auth of
+// the contract).
 import { Controller, Inject } from '@nestjs/common';
-import { channelsCreate, channelsList, channelsTest, channelsUpdate } from '@dozor/contracts/channels';
+import { can } from '@dozor/core/config';
+import { channelsCreate, channelsDelete, channelsDeliveryStats, channelsList, channelsTest, channelsTestAll, channelsUpdate } from '@dozor/contracts/channels';
 import type { Secret as Hidden } from '@dozor/crypto/redact';
 import { uuidv7 } from '@dozor/database/client';
 import { ApiError, Ctx, callerOf, detached, LOGGER, type Logger, PROBE_SLOTS, type ProbeSlots, type RequestContext, Route } from '../../app/index.ts';
 import { type ChannelTester, TEST_CAPS, TEST_ERRORS, type TestRequest, type TestResult } from './channel-test.ts';
-import { assertSecretsUsable, channelAnswer, channelAudit, MAX_CHANNELS, secretRefsOf, testPlace } from './channels.ts';
+import { assertSecretsUsable, channelAnswer, channelAudit, CHANNELS_MANAGE, MAX_CHANNELS, secretRefsOf, testPlace } from './channels.ts';
+import {
+  CHANNEL_DELETE,
+  DELIVERY_STATS,
+  deleteChannelRow,
+  deliveryStatsAnswer,
+  lockChannelToDelete,
+  MAX_NAMED_POLICIES,
+  policiesNaming,
+  policiesRefusal,
+  readDeliveryCounts,
+  routedEvents,
+  routesRefusal,
+} from './channels-store.ts';
+import { type ChannelProbe, runChannelTests, TEST_ALL, TEST_ALL_CAPS, testAllAnswer } from './channels-test-all.ts';
 import { tenantOf } from './access.ts';
 import type { AlertingStore, ChannelRecord, ReferencedSecret, Tenant } from './store.ts';
 import type { TelegramBots } from './telegram.ts';
 import { ALERTING_STORE, CHANNEL_TESTER, TELEGRAM_BOTS } from './tokens.ts';
 
+/** Whether the caller may manage channels and so reads webhook URLs whole. A caller who is not a member of the company (a token) does not. */
+const mayManage = (ctx: RequestContext): boolean => ctx.member !== null && can(ctx.member, CHANNELS_MANAGE);
 const notFound = (): ApiError => new ApiError('not_found', 'no such channel');
 /** The config as stored: the parsed contract value without undefined members. */
 const plain = (config: unknown): Record<string, unknown> => JSON.parse(JSON.stringify(config ?? {})) as Record<string, unknown>;
 /** How long the registration of a company bot's webhook after a create may take. */
 const REGISTER_TIMEOUT_MS = 10_000;
+const fixed =
+  (result: TestResult): ((signal: AbortSignal) => Promise<TestResult>) =>
+  () =>
+    Promise.resolve(result);
 
 @Controller()
 export class ChannelsController {
@@ -32,7 +54,8 @@ export class ChannelsController {
   @Route(channelsList)
   async list(@Ctx() ctx: RequestContext<typeof channelsList>): Promise<unknown> {
     const t = tenantOf(ctx);
-    return (await this.store.listChannels(t, MAX_CHANNELS)).map(channelAnswer);
+    const reveal = mayManage(ctx);
+    return (await this.store.listChannels(t, MAX_CHANNELS)).map((row) => channelAnswer(row, reveal));
   }
 
   @Route(channelsCreate)
@@ -47,7 +70,7 @@ export class ChannelsController {
     const row = await this.store.insertChannel(t, id, body.type, { name: body.name, config, enabled: body.enabled });
     await ctx.audit.record({ objectType: 'notification_channel', objectId: id, after: channelAudit(row) });
     await this.#registerBotAfterCommit(ctx, t, row, secrets);
-    return channelAnswer(row);
+    return channelAnswer(row, mayManage(ctx));
   }
 
   @Route(channelsUpdate)
@@ -63,7 +86,39 @@ export class ChannelsController {
     const row = await this.store.updateChannel(t, before.id, { name: body.name ?? before.name, config, enabled: body.enabled ?? before.enabled });
     await ctx.audit.record({ objectType: 'notification_channel', objectId: before.id, before: channelAudit(before), after: channelAudit(row) });
     if (body.config !== undefined) await this.#registerBotAfterCommit(ctx, t, row, secrets);
-    return channelAnswer(row);
+    return channelAnswer(row, mayManage(ctx));
+  }
+
+  /**
+   * T-345. Locks: the company row FOR NO KEY UPDATE (writers of routes and new channels wait), the channel FOR UPDATE (it is deleted),
+   * the policies FOR SHARE (channels-store.ts policiesNaming). A channel an escalation policy names is refused (CHANNEL_DELETE.policies,
+   * INTERIM); its routes go with it (foreign key ON DELETE CASCADE) and the audit entry keeps their events. Pending deliveries to it are
+   * cancelled by the notifier, which no longer finds the channel.
+   */
+  @Route(channelsDelete)
+  async remove(@Ctx() ctx: RequestContext<typeof channelsDelete>): Promise<undefined> {
+    const t = tenantOf(ctx);
+    await this.store.lockCompany(t);
+    const row = await lockChannelToDelete(t, ctx.params.id);
+    if (row === null) throw notFound();
+    const policies = await policiesNaming(t, row.id, MAX_NAMED_POLICIES);
+    if (policies.total > 0 && CHANNEL_DELETE.policies === 'refuse') {
+      throw new ApiError('conflict', policiesRefusal(policies.named, policies.total), { field: 'escalation_policies' });
+    }
+    const events = await routedEvents(t, row.id);
+    if (events.length > 0 && CHANNEL_DELETE.routes === 'refuse') throw new ApiError('conflict', routesRefusal(events), { field: 'routes' });
+    await deleteChannelRow(t, row.id);
+    await ctx.audit.record({ objectType: 'notification_channel', objectId: row.id, before: { ...channelAudit(row), routes: events } });
+    return undefined;
+  }
+
+  /** T-345: the counters of the G3 delivery card, from the outbox, one bounded statement (channels-store.ts). */
+  @Route(channelsDeliveryStats)
+  async deliveryStats(@Ctx() ctx: RequestContext<typeof channelsDeliveryStats>): Promise<unknown> {
+    const t = tenantOf(ctx);
+    const read = await readDeliveryCounts(t, DELIVERY_STATS.windowHours, DELIVERY_STATS.scanRows);
+    const channels = await this.store.listChannels(t, MAX_CHANNELS);
+    return deliveryStatsAnswer(read, channels.map((c) => c.id), DELIVERY_STATS.windowHours);
   }
 
   /**
@@ -76,9 +131,52 @@ export class ChannelsController {
     const row = await this.store.findChannel(t, ctx.params.id, 'none');
     if (row === null) throw notFound();
     this.slots.check(TEST_CAPS, t.orgId, callerOf(ctx.principal));
+    const refs = secretRefsOf(plain(row.config));
+    const secrets = refs.length === 0 ? new Map<string, ReferencedSecret>() : await this.store.lockSecrets(t, refs.map((r) => r.name));
+    const probe = await this.#probeOf(t, row, secrets);
+    return detached<TestResult>({
+      caps: TEST_CAPS,
+      probe,
+      settle: { kind: 'none', run: (end) => (end.kind === 'done' ? end.value : { ok: false, error: TEST_ERRORS.timedOut }) },
+    });
+  }
+
+  /**
+   * T-345, the G3 header button: the test of every enabled channel (channels-test-all.ts). Step 1 reads the first TEST_ALL.maxChannels
+   * enabled channels and locks every secret they name at once; step 2 runs the tests in ONE slot of the single test's kind.
+   */
+  @Route(channelsTestAll)
+  async testAll(@Ctx() ctx: RequestContext<typeof channelsTestAll>): Promise<unknown> {
+    const t = tenantOf(ctx);
+    this.slots.check(TEST_ALL_CAPS, t.orgId, callerOf(ctx.principal));
+    const enabled = (await this.store.listChannels(t, MAX_CHANNELS)).filter((row) => row.enabled);
+    const chosen = enabled.slice(0, TEST_ALL.maxChannels);
+    const notTested = enabled.length - chosen.length;
+    if (chosen.length === 0) return testAllAnswer([], notTested);
+    const names = chosen.flatMap((row) => secretRefsOf(plain(row.config)).map((r) => r.name));
+    const secrets = names.length === 0 ? new Map<string, ReferencedSecret>() : await this.store.lockSecrets(t, names);
+    const probes: ChannelProbe[] = [];
+    for (const row of chosen) probes.push({ channelId: row.id, run: await this.#probeOf(t, row, secrets) });
+    const { orgId } = t;
+    const onFault = (channelId: string, errorClass: string): void => this.logger.warn('alerting.channel_test_failed', { orgId, channelId, errorClass });
+    return detached({
+      caps: TEST_ALL_CAPS,
+      probe: (signal) => runChannelTests(probes, signal, { concurrency: TEST_ALL.concurrency, deadlineMs: TEST_ALL.deadlineMs, onFault }),
+      settle: {
+        kind: 'none',
+        run: (end) =>
+          testAllAnswer(end.kind === 'done' ? end.value : probes.map((p) => ({ channel_id: p.channelId, ok: false, error: TEST_ERRORS.timedOut })), notTested),
+      },
+    });
+  }
+
+  /**
+   * The test of one channel, built in step 1 (inside the transaction: the values of its secrets are read here) and run in step 2.
+   * `secrets` holds the secrets its config names, already locked FOR SHARE.
+   */
+  async #probeOf(t: Tenant, row: ChannelRecord, secrets: ReadonlyMap<string, ReferencedSecret>): Promise<(signal: AbortSignal) => Promise<TestResult>> {
     const config = plain(row.config);
     const refs = secretRefsOf(config);
-    const secrets = refs.length === 0 ? new Map<string, ReferencedSecret>() : await this.store.lockSecrets(t, refs.map((r) => r.name));
     const valueOf = async (field: 'hmac_secret' | 'bot_token'): Promise<Hidden<string> | null | 'unusable'> => {
       const ref = refs.find((r) => r.field === field);
       if (ref === undefined) return null;
@@ -87,36 +185,29 @@ export class ChannelsController {
       if (secret === undefined || place === undefined) return 'unusable';
       return (await this.store.readSecretValues(t, secret.id, [place])).get(place) ?? 'unusable';
     };
-    let probe: (signal: AbortSignal) => Promise<TestResult>;
     if (row.type === 'webhook') {
       const secret = await valueOf('hmac_secret');
       const url = config['url'];
-      if (secret === 'unusable' || typeof url !== 'string') probe = () => Promise.resolve({ ok: false, error: TEST_ERRORS.secret });
-      else {
-        const request: TestRequest = { type: 'webhook', url, secret };
-        probe = (signal) => this.tester.test(request, signal);
-      }
-    } else if (row.type === 'telegram') {
+      if (secret === 'unusable' || typeof url !== 'string') return fixed({ ok: false, error: TEST_ERRORS.secret });
+      const request: TestRequest = { type: 'webhook', url, secret };
+      return (signal) => this.tester.test(request, signal);
+    }
+    if (row.type === 'telegram') {
       const token = await valueOf('bot_token');
       const request: TestRequest = { type: 'telegram', channelId: row.id };
-      if (token === 'unusable') probe = () => Promise.resolve({ ok: false, error: TEST_ERRORS.secret });
-      else if (token !== null && this.telegram.enabled) {
-        // A company bot: its webhook is registered again on every test (T-053), then the test message itself.
-        probe = async (signal) => {
-          const registered = await this.telegram.register(row.id, token, signal);
-          if (!registered.ok) return { ok: false, error: TEST_ERRORS.unsupported };
-          return this.tester.test(request, signal);
-        };
-      } else probe = (signal) => this.tester.test(request, signal);
-    } else {
-      const request: TestRequest = { type: row.type === 'email' ? 'email' : 'push', channelId: row.id };
-      probe = (signal) => this.tester.test(request, signal);
+      if (token === 'unusable') return fixed({ ok: false, error: TEST_ERRORS.secret });
+      // INTERIM Q-114 (T-311): the shared bot never posts a test into a chat nobody proved the company owns; nothing is sent.
+      if (token === null) return fixed({ ok: false, error: TEST_ERRORS.sharedBot });
+      if (!this.telegram.enabled) return (signal) => this.tester.test(request, signal);
+      // A company bot: its webhook is registered again on every test (T-053), then the test message itself.
+      return async (signal) => {
+        const registered = await this.telegram.register(row.id, token, signal);
+        if (!registered.ok) return { ok: false, error: TEST_ERRORS.unsupported };
+        return this.tester.test(request, signal);
+      };
     }
-    return detached<TestResult>({
-      caps: TEST_CAPS,
-      probe,
-      settle: { kind: 'none', run: (end) => (end.kind === 'done' ? end.value : { ok: false, error: TEST_ERRORS.timedOut }) },
-    });
+    const request: TestRequest = { type: row.type === 'email' ? 'email' : 'push', channelId: row.id };
+    return (signal) => this.tester.test(request, signal);
   }
 
   /**

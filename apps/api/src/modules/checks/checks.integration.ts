@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { type Dialer, type DnsQuery, systemClock } from '@dozor/checkers/cloud';
 import { parseKeyring } from '@dozor/crypto/keyring';
+import { insertResults, type NewResult } from '@dozor/database/models/ops';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
@@ -20,6 +21,7 @@ import { checksModule } from './module.ts';
 import { cloudPolicy, TEST_PROBE_CAPS } from './probe.ts';
 
 const USER_HEADER = 'x-test-user';
+const HOUR = 3_600_000;
 
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
@@ -220,6 +222,30 @@ describe('limited members (Q-51)', () => {
     const own = await call(`/services/${svc}/checks`, { method: 'POST', user: devOnly, body: http({ env_ids: [devEnv], config: { method: 'GET', path: '/dev', expect: { status: 200 } } }) });
     expect(own.status, JSON.stringify(own.body)).toBe(201);
     expect((await call(`/services/${svc}/checks?env=${a.envId}`, { user: devOnly })).body).toEqual([]);
+  });
+
+  it('T-238: a member whose environments are all archived is refused, reading (pipeline) and writing (handler); a restore gives it back', async () => {
+    const svc = await newService('archived-scope', [
+      { env_id: a.envId, base_url: 'https://arch.example.com', enabled: true },
+      { env_id: devEnv, base_url: 'https://dev.arch.example.com', enabled: true },
+    ]);
+    const devCheck = (await call(`/services/${svc}/checks`, { method: 'POST', body: http({ env_ids: [devEnv] }) })).body['id'] as string;
+    const archive = (archivedAt: Date | null) => db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt }, { where: { id: devEnv }, transaction }));
+    const stored = (await listOf(svc)).map((c) => c.id);
+    await archive(new Date());
+    try {
+      // viewing routes (a list and a page): the pipeline refuses, never every environment
+      expect((await call(`/services/${svc}/checks`, { user: devOnly })).body.error?.code).toBe('env_scope_denied');
+      expect((await call(`/checks/${devCheck}`, { user: devOnly })).body.error?.code).toBe('env_scope_denied');
+      // a change and a creation: the handler, with the live environments, finds nothing the member may touch
+      expect((await call(`/checks/${devCheck}`, { method: 'PATCH', user: devOnly, body: { kind: 'http', interval_s: 120, timeout_ms: 5000 } })).body.error?.code).toBe('not_found');
+      const created = await call(`/services/${svc}/checks`, { method: 'POST', user: devOnly, body: http({ env_ids: [devEnv], config: { method: 'GET', path: '/a', expect: { status: 200 } } }) });
+      expect(created.body.error?.code, JSON.stringify(created.body)).toBe('not_found');
+      expect((await listOf(svc)).map((c) => c.id)).toEqual(stored);
+    } finally {
+      await archive(null);
+    }
+    expect((await call(`/checks/${devCheck}`, { user: devOnly })).status).toBe(200);
   });
 });
 
@@ -494,6 +520,343 @@ describe('GET /checks/not-running (Q-62)', () => {
     expect(limited.find((c) => c.id === agentCheck)).toMatchObject({ reason: 'agent_offline' });
     expect(limited.some((c) => c.id === prodAgentCheck)).toBe(false);
     expect(items.find((c) => c.id === prodAgentCheck)).toMatchObject({ reason: 'agent_offline' });
+  });
+  it('many services at once: each one gets its reason, and a service without any environment row counts as no environments', async () => {
+    const names = ['nr-a', 'nr-b', 'nr-c'];
+    const ids: string[] = [];
+    for (const name of names) ids.push(await newService(name, name === 'nr-c' ? [] : [{ env_id: a.envId, base_url: null, enabled: name === 'nr-a' }]));
+    const checks: string[] = [];
+    for (const svcId of ids) checks.push((await call(`/services/${svcId}/checks`, { method: 'POST', body: { kind: 'tcp', config: { host: 'many.example.com', port: 1 }, run_from: ['fra'], min_locations: 1 } })).body['id'] as string);
+    const body = (await call('/checks/not-running')).body as { items: { id: string; reason: string; service_id: string; service_name: string; kind: string }[]; truncated: boolean };
+    expect(body.truncated).toBe(false);
+    expect(body.items.some((c) => c.id === checks[0])).toBe(false);
+    expect(body.items.find((c) => c.id === checks[1])).toMatchObject({ reason: 'no_environments', service_name: 'nr-b', service_id: ids[1], kind: 'tcp' });
+    expect(body.items.find((c) => c.id === checks[2])).toMatchObject({ reason: 'no_environments', service_name: 'nr-c' });
+    // A viewer reads it as any list.
+    expect(((await call('/checks/not-running', { user: viewer })).body['items'] as { id: string }[]).some((c) => c.id === checks[1])).toBe(true);
+  });
+});
+
+describe('GET /checks/{id}/results (environment filtering)', () => {
+  type Point = { time: string; env_id: string; location: string; ok: boolean; outcome: string; latency_ms: number | null; total?: number; failed?: number; p95_latency_ms?: number | null; avg_latency_ms?: number | null };
+  type Page = { step: string | null; next_cursor: string | null; points: Point[] };
+  let svc: string;
+  let both: string;
+  let prodOnly: string;
+  const T0 = Date.now() - 30 * 60_000;
+  const row = (checkId: string, envId: string, minute: number, outcome: NewResult['outcome'], latencyMs: number | null): NewResult => ({
+    time: new Date(T0 + minute * 60_000), checkId, envId, location: 'fra', roundAt: null, outcome, latencyMs, status: outcome === 'ok' ? 200 : null, error: outcome === 'fail' ? 'timeout' : null, payload: null,
+  });
+  const results = async (id: string, query = '', user: Person = owner): Promise<{ status: number; body: Page & { error?: { code: string; field?: string } } }> => {
+    const answer = await call(`/checks/${id}/results${query}`, { user });
+    return { status: answer.status, body: answer.body as unknown as Page & { error?: { code: string; field?: string } } };
+  };
+
+  beforeAll(async () => {
+    svc = await newService('results', [{ env_id: a.envId, base_url: null, enabled: true }, { env_id: devEnv, base_url: null, enabled: true }]);
+    const tcp = async (extra: Record<string, unknown>): Promise<string> =>
+      (await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'tcp', config: { host: 'res.example.com', port: 1 }, run_from: ['fra'], min_locations: 1, ...extra } })).body['id'] as string;
+    both = await tcp({});
+    prodOnly = await tcp({ env_ids: [a.envId] });
+    await db.tenant(a.orgId, ({ query, orgId }) =>
+      insertResults(query, orgId, [
+        row(both, a.envId, 0, 'ok', 100),
+        row(both, a.envId, 1, 'ok', 300),
+        row(both, devEnv, 2, 'fail', null),
+        row(both, devEnv, 3, 'ok', 200),
+        row(both, a.envId, 4, 'no_data', null),
+        row(prodOnly, a.envId, 5, 'ok', 50),
+        row(prodOnly, devEnv, 6, 'ok', 60), // a result of an environment the check no longer lists: never shown
+      ]),
+    );
+  });
+
+  it('raw points newest first, with the outcome; env narrows; an environment outside the caller scope gives nothing', async () => {
+    const all = await results(both);
+    expect(all.status, JSON.stringify(all.body)).toBe(200);
+    expect(all.body.step).toBeNull();
+    expect(all.body.next_cursor).toBeNull();
+    expect(all.body.points.map((p) => [p.env_id, p.outcome, p.ok])).toEqual([
+      [a.envId, 'no_data', false],
+      [devEnv, 'ok', true],
+      [devEnv, 'fail', false],
+      [a.envId, 'ok', true],
+      [a.envId, 'ok', true],
+    ]);
+    expect(all.body.points[2]).toMatchObject({ latency_ms: null, location: 'fra' });
+    expect((await results(both, `?env=${devEnv}`)).body.points.map((p) => p.env_id)).toEqual([devEnv, devEnv]);
+    expect((await results(both, `?env=${a.envId.toUpperCase()}`)).body.points).toHaveLength(3);
+    expect((await results(both, `?env=${randomUUID()}`)).body.points).toEqual([]);
+    // A viewer of every environment sees all; a dev-only member only dev, and nothing when it asks for prod.
+    expect((await results(both, '', viewer)).body.points).toHaveLength(5);
+    expect((await results(both, '', devOnly)).body.points.map((p) => p.env_id)).toEqual([devEnv, devEnv]);
+    expect((await results(both, `?env=${a.envId}`, devOnly)).body.points).toEqual([]);
+  });
+
+  it('K4 (T-350): raw points of an SSL check carry the certificate of their stored details, scoped as the points; other kinds have none', async () => {
+    const created = await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'ssl', config: { host: 'cert.example.com', port: 443, warn_days: 14, crit_days: 3 }, run_from: ['fra', 'hel'], min_locations: 1 } });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const ssl = created.body['id'] as string;
+    // valid_to half a day past a whole day count: the days left stay 20 for the next 12 hours of the run
+    const validTo = new Date(Date.now() + 20.5 * 86_400_000);
+    validTo.setUTCMilliseconds(0);
+    // the payload exactly as the worker writes a certificate reading (apps/worker/src/checks/result.ts toRunResult, `certificate`)
+    const certificate = (tls: string | null, leaf: Record<string, unknown> = {}) => ({
+      v: 1, kind: 'ssl', outcome: 'ok', judges_target: true, subject: null, code: null, params: {}, level: 'ok',
+      phases: { dns: 1, tcp: 2, tls: 3, ttfb: null },
+      assertions: [{ name: 'days_left', ok: true, level: 'ok', actual: 2 }],
+      details: {
+        days_left: 2, host_matches: true, trusted: true, tls_version: tls,
+        chain: [
+          { subject: 'CN=cert.example.com', issuer: "CN=R11, O=Let's Encrypt, C=US", valid_to: validTo.toISOString(), days_left: 2, self_signed: false, ...leaf },
+          { subject: "CN=R11, O=Let's Encrypt, C=US", issuer: 'CN=ISRG Root X1', valid_to: '2027-03-12T23:59:59.000Z', days_left: 90, self_signed: false },
+        ],
+      },
+    });
+    const at = (minute: number, envId: string, location: string, outcome: NewResult['outcome'], error: string | null, payload: NewResult['payload']): NewResult => ({
+      time: new Date(T0 + minute * 60_000), checkId: ssl, envId, location, roundAt: null, outcome, latencyMs: outcome === 'ok' ? 30 : null, status: null, error, payload,
+    });
+    await write([
+      at(20, a.envId, 'fra', 'ok', null, certificate('TLSv1.3')),
+      // a failure before the handshake stores no details: no certificate, never the one of an older point
+      at(21, a.envId, 'hel', 'fail', 'ECONNREFUSED', { v: 1, kind: 'ssl', outcome: 'fail', judges_target: true, subject: 'target', code: 'ECONNREFUSED', params: {} }),
+      // broken details: no reading at all, never a partial one
+      at(22, a.envId, 'fra', 'ok', null, certificate('TLSv1.3', { valid_to: 'soon' })),
+      // a runner no_data row: no payload details
+      at(23, a.envId, 'fra', 'no_data', 'agent offline', null),
+      at(24, devEnv, 'fra', 'fail', 'checks.ssl.warning', certificate(null, { issuer: '' })),
+    ]);
+    const page = await results(ssl);
+    expect(page.status, JSON.stringify(page.body)).toBe(200);
+    const certs = (page.body.points as (Point & { cert?: unknown })[]).map((p) => [p.env_id, p.location, p.cert]);
+    expect(certs).toEqual([
+      [devEnv, 'fra', { issuer: null, valid_to: validTo.toISOString(), days_left: 20, san: null, tls: null }],
+      [a.envId, 'fra', null],
+      [a.envId, 'fra', null],
+      [a.envId, 'hel', null],
+      [a.envId, 'fra', { issuer: "CN=R11, O=Let's Encrypt, C=US", valid_to: validTo.toISOString(), days_left: 20, san: null, tls: 'TLSv1.3' }],
+    ]);
+    // the stored days (2) never show: they were counted when the check ran
+    expect(JSON.stringify(page.body)).not.toMatch(/"days_left":2[,}]/);
+    // scoped exactly as the points: a dev-only member sees only the dev point and its certificate; env narrows
+    const limited = await results(ssl, '', devOnly);
+    expect((limited.body.points as (Point & { cert?: unknown })[]).map((p) => [p.env_id, (p.cert as { tls: unknown } | null)?.tls])).toEqual([[devEnv, null]]);
+    expect((await results(ssl, `?env=${a.envId}`, devOnly)).body.points).toEqual([]);
+    expect((await results(ssl, `?env=${devEnv}`)).body.points).toHaveLength(1);
+    // aggregates carry no certificate; a check of another kind has no cert key on its points
+    expect((await results(ssl, '?step=1h')).body.points.every((p) => !('cert' in p))).toBe(true);
+    expect((await results(both)).body.points.every((p) => !('cert' in p))).toBe(true);
+  });
+
+  it('K4 (T-350 review): a stored certificate the contract would refuse (a year before 1970, a name of spaces) is cert null, the page still 200', async () => {
+    const created = await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'ssl', config: { host: 'old.example.com', port: 443 }, run_from: ['fra'], min_locations: 1 } });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const ssl = created.body['id'] as string;
+    const payload = (leaf: Record<string, unknown>): NewResult['payload'] => ({
+      v: 1, kind: 'ssl', outcome: 'ok', judges_target: true, subject: null, code: null, params: {},
+      details: { days_left: 1, host_matches: true, trusted: true, tls_version: 'TLSv1.2', chain: [{ subject: 'CN=old', issuer: 'CN=Old CA', valid_to: '2030-01-01T00:00:00.000Z', days_left: 1, self_signed: false, ...leaf }] },
+    });
+    const point = (minute: number, leaf: Record<string, unknown>): NewResult => ({ ...row(ssl, a.envId, minute, 'ok', 10), payload: payload(leaf) });
+    await write([point(25, { valid_to: '1969-12-31T23:59:59.000Z' }), point(26, { alt_names: ['  '] }), point(27, {})]);
+    const page = await results(ssl);
+    expect(page.status, JSON.stringify(page.body)).toBe(200);
+    expect((page.body.points as (Point & { cert?: { issuer: string } | null })[]).map((p) => p.cert?.issuer ?? null)).toEqual(['CN=Old CA', null, null]);
+  });
+
+  it('a check only shows the environments it has: a result of another one stays hidden; a check outside the scope is a 404', async () => {
+    expect((await results(prodOnly)).body.points.map((p) => p.env_id)).toEqual([a.envId]);
+    expect((await results(prodOnly, `?env=${devEnv}`)).body.points).toEqual([]);
+    expect((await results(prodOnly, '', devOnly)).status).toBe(404);
+    expect((await results(randomUUID())).body.error?.code).toBe('not_found');
+  });
+
+  it('an archived environment grants nothing, and gives its data back when restored', async () => {
+    const archive = (archivedAt: Date | null) => db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt }, { where: { id: devEnv }, transaction }));
+    await archive(new Date());
+    try {
+      expect((await results(both)).body.points.map((p) => p.env_id)).toEqual([a.envId, a.envId, a.envId]);
+      expect((await results(both, `?env=${devEnv}`)).body.points).toEqual([]);
+      expect((await results(both, '', devOnly)).body.error?.code).toBe('env_scope_denied'); // nothing of its scope is left
+    } finally {
+      await archive(null);
+    }
+    expect((await results(both)).body.points).toHaveLength(5);
+  });
+
+  it('keyset pages: every point once, in order, whatever the page size', async () => {
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const page: { status: number; body: Page } = await results(both, `?limit=2${cursor === null ? '' : `&cursor=${cursor}`}`);
+      expect(page.status).toBe(200);
+      seen.push(...page.body.points.map((p) => `${p.time}|${p.env_id}`));
+      cursor = page.body.next_cursor;
+      pages += 1;
+    } while (cursor !== null && pages < 10);
+    expect(pages).toBe(3);
+    expect(new Set(seen).size).toBe(5);
+    expect([...seen].sort().reverse()).toEqual(seen);
+  });
+
+  it('aggregates add up the environments in view: counts, average, p95 of hours; the minute has no p95', async () => {
+    const hours = await results(both, '?step=1h');
+    expect(hours.status, JSON.stringify(hours.body)).toBe(200);
+    expect(hours.body.step).toBe('1h');
+    const sum = (points: Point[], key: 'total' | 'failed'): number => points.reduce((n, p) => n + (p[key] ?? 0), 0);
+    // total leaves out no_data as every reader does (T-191): 4 of the 5 rows.
+    expect(sum(hours.body.points, 'total')).toBe(4);
+    expect(sum(hours.body.points, 'failed')).toBe(1);
+    const dev = await results(both, `?step=1h&env=${devEnv}`);
+    expect([sum(dev.body.points, 'total'), sum(dev.body.points, 'failed')]).toEqual([2, 1]);
+    expect(dev.body.points[0]).toMatchObject({ avg_latency_ms: 200 });
+    expect(dev.body.points.some((p) => typeof p.p95_latency_ms === 'number')).toBe(true);
+    const limited = await results(both, '?step=1h', devOnly);
+    expect(sum(limited.body.points, 'total')).toBe(2);
+    const minutes = await results(both, '?step=1m');
+    expect(minutes.body.step).toBe('1m');
+    expect(sum(minutes.body.points, 'total')).toBe(4);
+    expect(minutes.body.points.every((p) => p.p95_latency_ms === null)).toBe(true);
+    const days = await results(both, '?step=1d');
+    expect(days.status, JSON.stringify(days.body)).toBe(200);
+    expect(days.body.points.reduce((n, p) => n + (p.total ?? 0), 0)).toBe(4);
+    const first = await results(both, '?step=1m&limit=2');
+    expect(first.body.points).toHaveLength(2);
+    expect(first.body.next_cursor).not.toBeNull();
+    const second = await results(both, `?step=1m&limit=2&cursor=${first.body.next_cursor ?? ''}`);
+    expect(Date.parse(second.body.points[0]?.time ?? '')).toBeLessThan(Date.parse(first.body.points[1]?.time ?? ''));
+  });
+
+  const newCheck = async (user: Person = owner, org: Company = a, service: string = svc): Promise<string> => {
+    const answer = await call(`/services/${service}/checks`, { method: 'POST', user, org, body: { kind: 'tcp', config: { host: 'res.example.com', port: 1 }, run_from: ['fra'], min_locations: 1, interval_s: 300 } });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+    return answer.body['id'] as string;
+  };
+  const write = (rows: NewResult[]) => db.tenant(a.orgId, ({ query, orgId }) => insertResults(query, orgId, rows));
+
+  it('a bucket of no_data only stays, with total 0 and no latency; failed never counted it', async () => {
+    const dark = await newCheck();
+    await write([row(dark, a.envId, 7, 'no_data', null), row(dark, a.envId, 8, 'no_data', null)]);
+    for (const step of ['1m', '1h', '1d']) {
+      const answer = await results(dark, `?step=${step}`);
+      expect(answer.status, `${step} ${JSON.stringify(answer.body)}`).toBe(200);
+      expect(answer.body.points.length, step).toBeGreaterThan(0);
+      for (const p of answer.body.points) expect(p, step).toMatchObject({ total: 0, failed: 0, avg_latency_ms: null, p95_latency_ms: null });
+    }
+  });
+
+  /**
+   * Migration 0003-98: the hourly and daily histograms of a check hold its answers only, as many cells as latency_count, row by row (one
+   * per environment and bucket; `counts` are the latency_counts of the hours). Before it, histogram() counted every result, timeouts and
+   * no_data rows at whatever latency it had seen before them, so the cells were the results.
+   */
+  const expectAnswersOnly = async (checkId: string, counts: number[]): Promise<void> => {
+    for (const view of ['check_results_1h_of_org', 'uptime_daily_of_org']) {
+      const stored = await db.tenant(a.orgId, ({ query }) => query(`SELECT latency_count, latency_histogram FROM ${view} WHERE check_id = $1`, [checkId]));
+      const pairs = stored.map((r) => {
+        const histogram: unknown = r['latency_histogram'];
+        return [Number(r['latency_count']), Array.isArray(histogram) ? histogram.reduce((n: number, c: unknown) => n + Number(c), 0) : 0];
+      });
+      expect(pairs.map(([count]) => count).sort((x = 0, y = 0) => x - y), view).toEqual(counts);
+      for (const [count, cells] of pairs) expect(cells, view).toBe(count);
+    }
+  };
+
+  it('T-323: a mixed bucket (19 timeouts over two environments + 1 answer at 5000 ms in one hour) has a p95 of the answer, not of the timeouts', async () => {
+    const mixed = await newCheck();
+    const hour = new Date();
+    hour.setUTCMinutes(0, 0, 0);
+    const start = hour.getTime() - 2 * HOUR;
+    const at = (envId: string, second: number, outcome: NewResult['outcome'], latency: number | null): NewResult => ({ ...row(mixed, envId, 0, outcome, latency), time: new Date(start + second * 1000) });
+    await write([
+      ...Array.from({ length: 10 }, (_, i) => at(a.envId, i, 'fail', null)),
+      ...Array.from({ length: 9 }, (_, i) => at(devEnv, 100 + i, 'fail', null)),
+      at(a.envId, 200, 'ok', 5000),
+    ]);
+    await expectAnswersOnly(mixed, [0, 1]);
+    for (const step of ['1h', '1d']) {
+      const answer = await results(mixed, `?step=${step}`);
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+      expect(answer.body.points, step).toHaveLength(1);
+      expect(answer.body.points[0], step).toMatchObject({ total: 20, failed: 19, avg_latency_ms: 5000, p95_latency_ms: 5000 });
+      // one environment of timeouts only: nothing answered there, no p95; the other one has the answer alone
+      expect((await results(mixed, `?step=${step}&env=${devEnv}`)).body.points[0], step).toMatchObject({ total: 9, p95_latency_ms: null });
+      expect((await results(mixed, `?step=${step}&env=${a.envId}`)).body.points[0], step).toMatchObject({ total: 11, p95_latency_ms: 5000 });
+    }
+  });
+
+  it('T-323: mostly timeouts with a few slow answers: the p95 is of the answers (800 ms), never ~95 ms', async () => {
+    const slow = await newCheck();
+    const hour = new Date();
+    hour.setUTCMinutes(0, 0, 0);
+    const start = hour.getTime() - 3 * HOUR;
+    const at = (second: number, outcome: NewResult['outcome'], latency: number | null): NewResult => ({ ...row(slow, a.envId, 0, outcome, latency), time: new Date(start + second * 1000) });
+    await write([...Array.from({ length: 40 }, (_, i) => at(i, 'fail', null)), at(50, 'ok', 780), at(51, 'ok', 790), at(52, 'no_data', null)]);
+    await expectAnswersOnly(slow, [2]);
+    const point = (await results(slow, '?step=1h')).body.points[0];
+    expect(point).toMatchObject({ total: 42, failed: 40, avg_latency_ms: 785 });
+    expect(point?.p95_latency_ms).toBeGreaterThanOrEqual(780);
+    expect(point?.p95_latency_ms).toBeLessThanOrEqual(790);
+  });
+
+  it('results sharing an instant (a judged row, a no_data row of the same location, other locations and environments) are each served once across page boundaries', async () => {
+    const tie = await newCheck();
+    const at = new Date(T0 + 10 * 60_000);
+    const same = (envId: string, location: string, outcome: NewResult['outcome']): NewResult => ({ ...row(tie, envId, 10, outcome, outcome === 'ok' ? 5 : null), time: at, location });
+    await write([same(a.envId, 'fra', 'fail'), same(a.envId, 'fra', 'no_data'), same(a.envId, 'hel', 'ok'), same(devEnv, 'fra', 'ok'), row(tie, a.envId, 9, 'ok', 1)]);
+    const key = (p: Point): string => `${p.env_id}|${p.location}|${p.outcome}`;
+    const everything = (await results(tie)).body.points;
+    expect(everything).toHaveLength(5);
+    for (const limit of [1, 2, 3]) {
+      const seen: Point[] = [];
+      let cursor: string | null = null;
+      for (let pages = 0; pages < 10; pages++) {
+        const page: { status: number; body: Page } = await results(tie, `?limit=${String(limit)}${cursor === null ? '' : `&cursor=${cursor}`}`);
+        expect(page.status, JSON.stringify(page.body)).toBe(200);
+        seen.push(...page.body.points);
+        cursor = page.body.next_cursor;
+        if (cursor === null) break;
+      }
+      expect(seen.map(key), `limit ${String(limit)}`).toEqual(everything.map(key));
+    }
+    expect(everything.slice(0, 4).map((p) => p.time)).toEqual(Array(4).fill(at.toISOString()));
+  });
+
+  it('1d: the bucket of `from` is whole (from is rounded down to the UTC day), the days are midnight-aligned, newest first', async () => {
+    const day = new Date();
+    day.setUTCHours(0, 0, 0, 0);
+    const d3 = day.getTime() - 3 * 24 * 3_600_000;
+    const aligned = await newCheck();
+    const at = (ms: number, outcome: NewResult['outcome'], latency: number | null): NewResult => ({ ...row(aligned, a.envId, 0, outcome, latency), time: new Date(ms) });
+    await write([at(d3 + 3_600_000, 'ok', 10), at(d3 + 23 * 3_600_000, 'fail', null), at(d3 + 36 * 3_600_000, 'ok', 20)]);
+    // From the middle of the first day: its two rows are in the first bucket all the same.
+    const answer = await results(aligned, `?step=1d&from=${new Date(d3 + 12 * 3_600_000).toISOString()}`);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(answer.body.points.map((p) => [p.time, p.total, p.failed])).toEqual([
+      [new Date(d3 + 24 * 3_600_000).toISOString(), 1, 0],
+      [new Date(d3).toISOString(), 2, 1],
+    ]);
+    // A window that starts after the first day has begun but before its end still sees it; one that starts the next day does not.
+    expect((await results(aligned, `?step=1d&from=${new Date(d3 + 24 * 3_600_000).toISOString()}`)).body.points.map((p) => p.time)).toEqual([new Date(d3 + 24 * 3_600_000).toISOString()]);
+  });
+
+  it('the check of another company is a 404, whoever asks', async () => {
+    const other = await createPerson(db);
+    const company = await createCompany(db, other);
+    const otherSvc = (await call('/services', { method: 'POST', user: other, org: company, body: { name: 'theirs', type: 'http', envs: [{ env_id: company.envId, base_url: null, enabled: true }] } })).body['id'] as string;
+    const theirs = await newCheck(other, company, otherSvc);
+    expect((await results(theirs)).body.error?.code).toBe('not_found');
+    expect((await results(theirs, '?step=1h')).status).toBe(404);
+    expect((await call(`/checks/${theirs}/results`, { user: other, org: company })).status).toBe(200);
+  });
+
+  it('refuses a window that is empty or too long, a step or cursor that is not valid; a time window narrows', async () => {
+    expect((await results(both, `?from=${new Date(T0 + 3_600_000).toISOString()}&to=${new Date(T0).toISOString()}`)).body.error).toMatchObject({ code: 'validation_failed', field: 'query.from' });
+    expect((await results(both, `?from=${new Date(T0 - 40 * 24 * 3_600_000).toISOString()}`)).body.error?.code).toBe('validation_failed');
+    expect((await results(both, '?step=5m')).status).toBe(400);
+    expect((await results(both, '?cursor=garbage')).body.error).toMatchObject({ code: 'validation_failed', field: 'query.cursor' });
+    const narrow = await results(both, `?from=${new Date(T0 + 2 * 60_000).toISOString()}&to=${new Date(T0 + 4 * 60_000).toISOString()}`);
+    expect(narrow.body.points.map((p) => p.outcome)).toEqual(['ok', 'fail']);
   });
 });
 

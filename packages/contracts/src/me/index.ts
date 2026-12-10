@@ -129,10 +129,15 @@ export const meMfaDisable = defineEndpoint({ ...NONE, id: 'me.mfa.disable', minR
 /**
  * Personal notification rules. They are rules of a MEMBER (`user_rules` has `org_id`, BUSINESS_LOGIC 6), so the
  * level is `viewer` (a membership is checked), not `user`.
+ *
+ * The action is one of reach `self` of core (T-311): the rows are the member's own (the handler reads and writes only
+ * `user_id` = the caller) and name no object of the company, so a member limited to some environments may keep them too;
+ * nothing of another person is shown. INTERIM: core has one `self` action, `org.leave` (viewer, "about the subject's own
+ * membership"), so both routes name it until core gets an action of its own for personal settings (follow-up of T-311).
  */
-export const meNotificationRulesGet = defineEndpoint({ ...NONE, id: 'me.notificationRules.get', action: 'view', minRole: 'viewer', method: 'GET', path: '/api/v1/me/notification-rules', auth: USER, response: UserRulesResponse, summary: 'Personal notification rules' });
+export const meNotificationRulesGet = defineEndpoint({ ...NONE, id: 'me.notificationRules.get', action: 'org.leave', minRole: 'viewer', method: 'GET', path: '/api/v1/me/notification-rules', auth: USER, response: UserRulesResponse, summary: 'Personal notification rules' });
 
 /** Replace personal notification rules */
-export const meNotificationRulesPut = defineEndpoint({ ...NONE, id: 'me.notificationRules.put', action: 'view', minRole: 'viewer', method: 'PUT', path: '/api/v1/me/notification-rules', auth: USER, body: UserRulesBody, response: UserRulesResponse, summary: 'Replace personal notification rules' });
+export const meNotificationRulesPut = defineEndpoint({ ...NONE, id: 'me.notificationRules.put', action: 'org.leave', minRole: 'viewer', method: 'PUT', path: '/api/v1/me/notification-rules', auth: USER, body: UserRulesBody, response: UserRulesResponse, summary: 'Replace personal notification rules' });
 
 export const endpoints = [meGet, meUpdate, meSessionsList, meSessionsRevoke, meMfaSetup, meMfaEnable, meDevicesRegister, mePairingCode, meNotificationRulesGet, meNotificationRulesPut, meSessionsRevokeOthers, mePasswordChange, meMfaBackupCodes, meMfaDisable] as const;

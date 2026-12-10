@@ -5,9 +5,15 @@ import { createHttpIncidentsSource, type IncidentsSource } from './source';
 /** Demo mode (`vite --mode demo`) has no API: it brings the fake source. Both conditions start with DEV, so a production build drops the branch and the import. */
 const DEMO = import.meta.env.DEV && import.meta.env.MODE === 'demo';
 
-let demoSource: Promise<IncidentsSource> | null = null;
-function loadDemo(): Promise<IncidentsSource> {
-  // one fake for the whole demo session, so the list and every incident page see the same data (the badge is off in demo mode)
+/** What the demo needs of the fake (fake.ts FakeIncidents); no static import of fake.ts here, so a production build never carries it. */
+type DemoIncidents = IncidentsSource & { savePostmortem(id: string): void };
+
+let demoSource: Promise<DemoIncidents> | null = null;
+/**
+ * The fake of the demo: one for the whole demo session, so the list and every incident page see the same data (the badge is off in
+ * demo mode). The postmortem demo gets it too (postmortem/useSource.ts): a saved postmortem sets `has_postmortem` here, so the link shows.
+ */
+export function loadDemoIncidents(): Promise<DemoIncidents> {
   demoSource ??= import('./fake').then((m) => m.createFakeIncidentsSource());
   return demoSource;
 }
@@ -20,7 +26,7 @@ export function useIncidentsSource(): IncidentsSource | null {
   useEffect(() => {
     if (!DEMO) return undefined;
     let alive = true;
-    void loadDemo().then((source) => { if (alive) setDemo(source); });
+    void loadDemoIncidents().then((source) => { if (alive) setDemo(source); });
     return () => { alive = false; };
   }, []);
   return DEMO ? demo : http;

@@ -2,26 +2,31 @@ import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { Field } from '@dozor/ui/field';
 import { Input } from '@dozor/ui/input';
+import { Textarea } from '@dozor/ui/textarea';
 import { Toggle } from '@dozor/ui/toggle';
 import { ArrowDown } from '@phosphor-icons/react/dist/ssr/ArrowDown';
 import { ArrowUp } from '@phosphor-icons/react/dist/ssr/ArrowUp';
+import { DotsSixVertical } from '@phosphor-icons/react/dist/ssr/DotsSixVertical';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
-import { useEffect, useRef, useState } from 'react';
+import { Wrench } from '@phosphor-icons/react/dist/ssr/Wrench';
+import { Link } from '@tanstack/react-router';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { isApiError } from '../../app/public';
 import { ServicesDialog, type ServicesLoad } from './Dialogs';
-import { DomainPanel } from './DomainPanel';
+import { DomainField, DomainStatus } from './DomainPanel';
 import { domainState } from './domain';
 import { isDirty, isValid, move, patchOf, validate, type ConflictField, type Draft, type DraftComponent } from './draft';
 import { messages } from './messages';
-import type { OptionToggles, PageRow, StatusPagesSource } from './source';
+import { takenField, type OptionToggles, type PageRow, type StatusPagesSource } from './source';
 import { MAX_COMPONENTS } from '@dozor/contracts/status-pages';
 
 export type SaveFailure = 'saveFail' | 'saveMaybe' | 'saveSlug' | 'saveDomainTaken' | 'saveForbidden' | 'saveValidation' | null;
 
 export function saveFailureOf(error: unknown): Exclude<SaveFailure, null> {
+  const taken = takenField(error);
+  if (taken !== null) return taken === 'domain' ? 'saveDomainTaken' : 'saveSlug';
   if (isApiError(error)) {
-    if (error.code === 'conflict') return error.field === 'custom_domain' ? 'saveDomainTaken' : 'saveSlug';
     if (error.code === 'forbidden') return 'saveForbidden';
     if (error.code === 'validation_failed') return 'saveValidation';
     if (error.status >= 500 || error.status === 408 || error.mayHaveBeenApplied || error.code === 'invalid_response') return 'saveMaybe';
@@ -60,6 +65,9 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
 }) {
   const t = messages.useT();
   const [shown, setShown] = useState(false);
+  // drag and drop of a component by its grip (the mouse); the arrow buttons do the same from the keyboard, touch and a screen reader
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [overKey, setOverKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<SaveFailure>(null);
   const [notice, setNotice] = useState('');
@@ -94,6 +102,27 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
     const key = `new-${String(localKey)}`;
     setComps((cur) => [...cur, { key, name: '', serviceIds: [] }]);
     setFocusKey(key);
+  };
+
+  const dragStart = (key: string) => (e: DragEvent<HTMLElement>): void => {
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', key);
+    const row = e.currentTarget.closest('li');
+    if (row !== null) e.dataTransfer.setDragImage(row, 16, 16);
+    setDragKey(key);
+  };
+  const dragEnd = (): void => { setDragKey(null); setOverKey(null); };
+  const drop = (key: string) => (e: DragEvent<HTMLElement>): void => {
+    e.preventDefault();
+    const from = dragKey;
+    dragEnd();
+    if (from === null || from === key) return;
+    // indices are found at drop time in the latest list: a row removed meanwhile moves nothing
+    setComps((cur) => {
+      const a = cur.findIndex((x) => x.key === from);
+      const b = cur.findIndex((x) => x.key === key);
+      return a < 0 || b < 0 ? [...cur] : move(cur, a, b);
+    });
   };
 
   const publish = (): void => {
@@ -152,23 +181,27 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
         <Field label={t('fieldName')} required {...(showErrors && errors.name !== undefined ? { error: t(errors.name) } : {})}>
           {(c) => <Input {...c} value={draft.name} disabled={!canEdit} maxLength={120} autoComplete="off" onChange={(e) => { setDraft((d) => ({ ...d, name: e.target.value })); }} />}
         </Field>
-        <Field label={t('fieldSlug')} hint={t('hintSlug')} required {...(showErrors && errors.slug !== undefined ? { error: t(errors.slug) } : {})}>
-          {(c) => <Input {...c} value={draft.slug} disabled={!canEdit} maxLength={40} autoComplete="off" spellCheck={false} onChange={(e) => { setDraft((d) => ({ ...d, slug: e.target.value })); }} />}
-        </Field>
+        <DomainField
+          value={draft.domain}
+          onChange={(v) => { setDraft((d) => ({ ...d, domain: v })); }}
+          error={showErrors || draft.domain !== '' ? errors.domain : undefined}
+          canEdit={canEdit}
+          canDomain={canDomain}
+        />
       </div>
-      <DomainPanel
+      <DomainStatus
         source={source}
         page={page}
         value={draft.domain}
-        onChange={(v) => { setDraft((d) => ({ ...d, domain: v })); }}
-        error={showErrors || draft.domain !== '' ? errors.domain : undefined}
         state={state}
-        canEdit={canEdit}
         canVerify={canDomain}
         onVerified={onVerified}
         onFailedChange={(failed) => { setFailedFor(failed ? page.customDomain : null); }}
         onStale={onStale}
       />
+      <Field label={t('fieldSlug')} hint={t('hintSlug')} required {...(showErrors && errors.slug !== undefined ? { error: t(errors.slug) } : {})}>
+        {(c) => <Input {...c} value={draft.slug} disabled={!canEdit} maxLength={40} autoComplete="off" spellCheck={false} onChange={(e) => { setDraft((d) => ({ ...d, slug: e.target.value })); }} />}
+      </Field>
 
       <section className="status-block" aria-labelledby="status-comps-title">
         <h2 id="status-comps-title" className="status-kicker">{t('componentsTitle')}</h2>
@@ -179,7 +212,23 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
             {draft.components.map((c, i) => {
               const label = c.name.trim() === '' ? t('componentUnnamed') : c.name.trim();
               return (
-                <li key={c.key} className="status-row">
+                <li
+                  key={c.key}
+                  className={`status-row${dragKey === c.key ? ' is-drag' : ''}${overKey === c.key && dragKey !== c.key ? ' is-over' : ''}`}
+                  data-testid={`status-row-${c.key}`}
+                  {...(canEdit && dragKey !== null
+                    ? {
+                        onDragOver: (e: DragEvent<HTMLElement>) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOverKey(c.key); },
+                        onDragLeave: () => { setOverKey((k) => (k === c.key ? null : k)); },
+                        onDrop: drop(c.key),
+                      }
+                    : {})}
+                >
+                  {canEdit && (
+                    <span className="status-grip" draggable onDragStart={dragStart(c.key)} onDragEnd={dragEnd} aria-hidden="true" title={t('dragHandle', { name: label })} data-testid={`status-grip-${c.key}`}>
+                      <DotsSixVertical size={16} />
+                    </span>
+                  )}
                   <div className="status-row-main">
                     <Field label={<span className="dz-sr-only">{t('componentName')}</span>} {...(errors.components[c.key] !== undefined ? { error: t(errors.components[c.key] ?? 'errorComponentName') } : {})}>
                       {(ctl) => (
@@ -226,16 +275,26 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
             <Toggle key={r.key} label={t(r.label)} checked={draft.toggles[r.key]} disabled={!canEdit} onChange={(next) => { setDraft((d) => ({ ...d, toggles: { ...d.toggles, [r.key]: next } })); }} />
           ))}
         </div>
+        {(draft.toggles.criticalTemplate || errors.template !== undefined) && (
+          <Field label={t('fieldTemplate')} hint={t('hintTemplate')} required={draft.toggles.criticalTemplate} {...(showErrors && errors.template !== undefined ? { error: t(errors.template) } : {})}>
+            {(c) => <Textarea {...c} rows={4} value={draft.template} disabled={!canEdit} onChange={(e) => { setDraft((d) => ({ ...d, template: e.target.value })); }} />}
+          </Field>
+        )}
       </section>
 
       <p role="status" className="status-saved dz-text-muted">{saving ? t('saving') : dirty ? t('unsaved') : notice}</p>
       {blocked !== null && <p id="status-blocked" className="status-error">{t(blocked)}</p>}
-      {canEdit && (
-        <div className="status-foot">
-          <Button variant="primary" type="submit" loading={saving} disabled={!dirty || blocked !== null} aria-describedby={blocked === null ? undefined : 'status-blocked'}>{t('publish')}</Button>
-          {dirty && !saving && <Button variant="ghost" onClick={() => { setShown(false); setFailure(null); onDiscard(); }}>{t('discard')}</Button>}
-        </div>
-      )}
+      <div className="status-foot">
+        {/* mockup P1: maintenance windows are planned on their own screen. A real link (middle click, a new tab) in the look of a ghost
+            button; the router's leave guard asks first when the draft is dirty */}
+        <Link to="/maintenance" className="dz-btn dz-btn-ghost"><Wrench size={16} aria-hidden="true" />{t('maintenance')}</Link>
+        {canEdit && (
+          <div className="status-foot-main">
+            {dirty && !saving && <Button variant="ghost" onClick={() => { setShown(false); setFailure(null); onDiscard(); }}>{t('discard')}</Button>}
+            <Button variant="primary" type="submit" loading={saving} disabled={!dirty || blocked !== null} aria-describedby={blocked === null ? undefined : 'status-blocked'}>{t('publish')}</Button>
+          </div>
+        )}
+      </div>
 
       {picked !== undefined && (
         <ServicesDialog

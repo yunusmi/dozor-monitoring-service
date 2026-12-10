@@ -1,5 +1,5 @@
 // The way of every request after the guard, in this order:
-//   1. body read with its limits, then params, query and body validated by the contract (ContractPipe);
+//   1. body read with its limits (a route without a body: a few bytes, body-policy.ts), then params, query and body validated by the contract (ContractPipe);
 //   2. the company of the request: `{org}` of the path, the company of the token, agent or path secret, or the X-Dozor-Org header;
 //   3. ONE transaction with app.org_id (db.tenant), or app.user_id for `minRole: 'user'` (db.user), or a tenant scope of a fresh
 //      company id with app.user_id (`newOrg` routes), or none for public routes (they get request-owned scopes, public-scopes.ts);
@@ -13,7 +13,7 @@
 // A handler that returns `detached(...)` (probe-steps.ts, T-202) takes a slot of its probe caps last in step 5 (a refusal rolls back);
 // after the COMMIT and the callbacks its probe runs with no transaction, then a second short transaction of the same company settles
 // it: the rights of the caller are read again first (#recheck), then the answer is checked against the contract and the
-// Idempotency-Key completed there. A route without a company scope cannot.
+// Idempotency-Key completed there; its own `afterCommit` callbacks (SettleStep) run after that COMMIT. A route without a company scope cannot.
 // The answer leaves as a web `Response`: Nest sends its status and headers as they are (they win over @HttpCode), so a `Reply` with
 // another status of the descriptor, and the replay of a stored answer, keep their own status.
 import type { IncomingMessage } from 'node:http';
@@ -31,9 +31,9 @@ import { summaryOf } from './error-filter.ts';
 import { ApiError, FoundationError } from './errors.ts';
 import { IdempotentCall, type IdempotencyOwner, notRepeatable, readIdempotencyKey, requestHash, type StoredAnswer } from './idempotency.ts';
 import { ContractPipe, parseQuery, type RawInput, type ValidInput } from './input.ts';
-import { DEFAULT_BODY_LIMITS, readJsonBody } from './json-body.ts';
+import { readJsonBody, readNoBody } from './json-body.ts';
 import type { Logger } from './logger.ts';
-import { Detached, type Finish, type FirstStep, type Hold, probeInSteps, type ProbeSlots } from './probe-steps.ts';
+import { Detached, type Finish, type FirstStep, type Hold, probeInSteps, type ProbeSlots, settleCommitted } from './probe-steps.ts';
 import { PublicScopes } from './public-scopes.ts';
 import { stateOf } from './request-state.ts';
 import type { RouteDefinition } from './route.ts';
@@ -120,9 +120,13 @@ function readOrgRef(value: unknown): string {
 /** Rows of the rights of the caller are read with a share lock for a change, so they cannot be taken while it runs. */
 const lockOf = (endpoint: Endpoint): RowLock => (endpoint.method === 'GET' ? 'none' : 'share');
 
-/** The existing environments of the company of the scope, in its transaction. */
-async function companyEnvIdsOf(tenant: TenantScope<ApiModels>): Promise<readonly string[]> {
-  const rows = await tenant.models.Environment.findAll({ attributes: ['id'], transaction: tenant.transaction });
+/**
+ * The existing environments of the company of the scope that are not archived, in its transaction. An archived environment grants
+ * nothing (Q-65, T-177): it is left out in SQL, so a member whose scope names only archived environments is refused like one whose
+ * environments are all gone, never widened.
+ */
+export async function companyEnvIdsOf(tenant: Pick<TenantScope<ApiModels>, 'models' | 'transaction'>): Promise<readonly string[]> {
+  const rows = await tenant.models.Environment.findAll({ attributes: ['id'], where: { archivedAt: null }, transaction: tenant.transaction });
   return rows.map((row) => row.id);
 }
 
@@ -242,7 +246,8 @@ export class RequestPipeline implements NestInterceptor {
     const raw: RawInput = {
       params: authRequestOf(request).params,
       query: parseQuery(request.url),
-      body: await readJsonBody(request, DEFAULT_BODY_LIMITS),
+      // A route without a body reads a few bytes at most (T-211); the others JSON up to 1 MiB.
+      body: route.body.kind === 'none' ? await readNoBody(request, route.body) : await readJsonBody(request, route.body.limits),
     };
     const input = new ContractPipe(route.endpoint).transform(raw);
     const key = route.endpoint.idempotent ? readIdempotencyKey(request.headers['idempotency-key']) : undefined;
@@ -279,7 +284,8 @@ export class RequestPipeline implements NestInterceptor {
       commits.committed((error) => this.logger.error('request.after_commit_failed', error, summaryOf(request)));
       return begun;
     };
-    const outcome = await probeInSteps(this.probes, first, (finish, probe, carry) => this.#settle(route, finish, probe, carry), {
+    const afterSettle = (error: unknown): void => this.logger.error('request.after_commit_failed', error, summaryOf(request));
+    const outcome = await probeInSteps(this.probes, first, (finish, probe, carry) => this.#settle(route, finish, probe, carry, afterSettle), {
       abandon: (carry) => this.#abandonKey(route, carry, (error) => this.logger.error('request.idempotency_abandon_failed', error, summaryOf(request))),
     });
     return toResponse(outcome, principal.kind !== 'anonymous');
@@ -304,8 +310,11 @@ export class RequestPipeline implements NestInterceptor {
     }
   }
 
-  /** Step 3 of a detached probe: a second short transaction of the company (or none), the answer checked, the key completed. */
-  async #settle(route: RouteDefinition, finish: Finish, probe: Detached, carry: Carry): Promise<Outcome> {
+  /**
+   * Step 3 of a detached probe: a second short transaction of the company (or none), the answer checked, the key completed. The
+   * `afterCommit` callbacks of the settle run after that COMMIT (failures to `onAfterCommitError`), never after its rollback.
+   */
+  async #settle(route: RouteDefinition, finish: Finish, probe: Detached, carry: Carry, onAfterCommitError: (error: unknown) => void): Promise<Outcome> {
     const { endpoint } = route;
     const options = carry.person !== null ? { userId: carry.person } : {};
     if (probe.settleIn === 'none') {
@@ -313,17 +322,22 @@ export class RequestPipeline implements NestInterceptor {
       await this.database.tenant(carry.orgId, options, (scope) => this.#recheck(scope, route, carry.principal));
       return toOutcome(endpoint, await finish(null));
     }
-    return this.database.tenant(carry.orgId, options, async (scope) => {
-      await this.#recheck(scope, route, carry.principal);
-      const audit = new AuditRecorder(endpoint.id, actorOf(carry.principal), scope);
-      const outcome = toOutcome(endpoint, await finish({ tenant: scope, audit, now: this.clock() }));
-      if (carry.key !== undefined && carry.hash !== null) {
-        const owner = this.#owner(route, carry.principal, scope, null);
-        if (owner === null) throw new FoundationError('the key of a detached probe has no owner');
-        await new IdempotentCall(owner, carry.key, endpoint.id, carry.hash, carry.now).complete(outcome.status, outcome.json, endpoint.storeResponse);
-      }
-      return outcome;
-    });
+    return settleCommitted(
+      (commits) =>
+        this.database.tenant(carry.orgId, options, async (scope) => {
+          await this.#recheck(scope, route, carry.principal);
+          const audit = new AuditRecorder(endpoint.id, actorOf(carry.principal), scope);
+          const step = { tenant: withCommitSavepoints(scope, commits), audit, now: this.clock(), afterCommit: (callback: () => void | Promise<void>) => commits.add(callback) };
+          const outcome = toOutcome(endpoint, await finish(step));
+          if (carry.key !== undefined && carry.hash !== null) {
+            const owner = this.#owner(route, carry.principal, scope, null);
+            if (owner === null) throw new FoundationError('the key of a detached probe has no owner');
+            await new IdempotentCall(owner, carry.key, endpoint.id, carry.hash, carry.now).complete(outcome.status, outcome.json, endpoint.storeResponse);
+          }
+          return outcome;
+        }),
+      onAfterCommitError,
+    );
   }
 
   /**
@@ -468,7 +482,7 @@ export class RequestPipeline implements NestInterceptor {
     }
     if (action !== null) {
       if (member !== null) {
-        // A limited member on a viewing route needs one of its environments to still exist: core decides with the real ones.
+        // A limited member on a viewing route needs one of its environments to still exist and not be archived: core decides with the live ones.
         const companyEnvIds = tenant !== null && needsCompanyEnvs(member, action) ? await companyEnvIdsOf(tenant) : undefined;
         checkMember(member, action, companyEnvIds);
       } else if (principal.kind === 'token') {

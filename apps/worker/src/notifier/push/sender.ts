@@ -11,17 +11,22 @@
 // 4. The outcome of the row: sent when one device took it; otherwise retry when one device may take it later; otherwise failed.
 //    No device at all: cancelled (nothing to send to). No provider here for any device of the member: retry (another instance may). The devices that took it are not sent to again: a sent row is never retried.
 //
+// Notices (T-340: swap notices, digests, shift reminders, SLO burn alerts; source notice) go to the devices of the contact's member the
+// same way, without an action token (nothing to act on) and with the plain built-in text of notifier/oncall texts.ts in the member's
+// language; they expire after NOTICE_TTL_MS like a recovery.
+//
 // Logged: ids, platforms and reason codes. Never a device token, an action token, a key or a text of the message.
 import { N5_VARIABLES, renderTemplate } from '@dozor/core/notify';
 import { issueToken } from '@dozor/crypto/tokens';
 import { uuidv7 } from '@dozor/database/client';
 import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
-import { loadContact, loadRoundPlace, loadTemplate } from '../core/load.ts';
+import { loadContact, loadRoundPlace, loadTemplate, loadUserLocale } from '../core/load.ts';
 import { MAX_VALUE_LENGTH, SCOPE_TIMEOUT_MS } from '../core/params.ts';
-import type { Delivery } from '../core/payload.ts';
+import type { Delivery, Notice, Target } from '../core/payload.ts';
 import { builtInText, type MessageFacts, normaliseTemplate, subjectOf, templateContext } from '../core/render.ts';
 import type { Query } from '../core/rows.ts';
+import { noticeTexts } from '../oncall/texts.ts';
 import type { ApnsClient } from './apns.ts';
 import type { FcmClient } from './fcm.ts';
 import { apnsMessage, fcmMessage, type PushContent, type PushIncident } from './payload.ts';
@@ -115,11 +120,13 @@ export class PushSender implements MessageHandler {
   async handle(row: TakenRow, signal: AbortSignal): Promise<DeliveryOutcome> {
     const { message } = row;
     // `push` joins the delivery channels of core/payload.ts with the composition of T-054 (see README.md here).
-    const channel: string = message.kind === 'delivery' ? message.payload.channel : '';
-    if (message.kind !== 'delivery' || channel !== 'push') return { kind: 'failed', reason: 'not_a_push' };
-    const delivery = message.payload;
+    const channel: string = message.kind === 'delivery' || message.kind === 'notice' ? message.payload.channel : '';
+    if ((message.kind !== 'delivery' && message.kind !== 'notice') || channel !== 'push') return { kind: 'failed', reason: 'not_a_push' };
     const where = { orgId: row.orgId, outboxId: row.id };
-    const prepared = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => this.#prepare(query, row.orgId, delivery));
+    const payload = message.payload;
+    const prepared = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) =>
+      payload.source === 'notice' ? this.#prepareNotice(query, row.orgId, payload) : this.#prepare(query, row.orgId, payload),
+    );
     if (prepared.status === 'cancel') return { kind: 'cancelled', reason: prepared.reason };
     if (prepared.status === 'fail') return { kind: 'failed', reason: prepared.reason };
     if (prepared.status === 'retry') return { kind: 'retry', reason: prepared.reason };
@@ -157,8 +164,8 @@ export class PushSender implements MessageHandler {
     }
   }
 
-  async #prepare(query: Query, orgId: string, delivery: Delivery): Promise<Prepared> {
-    const { target, subject } = delivery;
+  /** The member of a push contact and their devices this instance can reach, or why there is nothing to send. */
+  async #devices(query: Query, orgId: string, target: Target): Promise<{ readonly userId: string; readonly reachable: readonly DeviceRow[] } | Exclude<Prepared, Ready>> {
     // A company channel of type push has no address; pushes go to the devices of members.
     if (target.type !== 'contact') return { status: 'fail', reason: 'push.channel_target' };
     const contact = await loadContact(query, target.userId, target.contactId);
@@ -172,8 +179,35 @@ export class PushSender implements MessageHandler {
     // This instance lacks the provider of every device of the member (APNs only, FCM only): another instance with other credentials
     // may have it, so the row is retried (bounded by its attempts and its expiry), no token is made. Instances may differ in providers.
     if (reachable.length === 0) return { status: 'retry', reason: 'push.no_provider_for_devices' };
+    return { userId: target.userId, reachable };
+  }
+
+  /** A notice: the built-in text in the member's language, no action token, no incident. */
+  async #prepareNotice(query: Query, orgId: string, notice: Notice): Promise<Prepared> {
+    const found = await this.#devices(query, orgId, notice.target);
+    if ('status' in found) return found;
+    const now = await databaseNow(query);
+    const texts = await noticeTexts(query, orgId, notice);
+    if (texts.status === 'cancel') return texts;
+    const content: PushContent = {
+      event: texts.event,
+      severity: texts.severity,
+      alertTitle: texts.subject,
+      alertBody: texts.body,
+      incident: null,
+      actionToken: null,
+    };
+    return { status: 'send', userId: found.userId, devices: found.reachable, content, expiresAtMs: now + NOTICE_TTL_MS, nowMs: now, problems: [] };
+  }
+
+  async #prepare(query: Query, orgId: string, delivery: Delivery): Promise<Prepared> {
+    const { subject } = delivery;
+    const found = await this.#devices(query, orgId, delivery.target);
+    if ('status' in found) return found;
+    const { userId, reachable } = found;
     const now = await databaseNow(query);
     const timeZone = await orgTimeZone(query, orgId);
+    const locale = await loadUserLocale(query, orgId, userId);
     let facts: MessageFacts;
     let incident: PushIncidentRow | null = null;
     if (subject.type === 'incident') {
@@ -189,6 +223,7 @@ export class PushSender implements MessageHandler {
         serviceName: incident.serviceName,
         startedAtMs: incident.startedAtMs,
         timeZone,
+        locale,
       };
     } else {
       const place = await loadRoundPlace(query, orgId, subject.checkId, subject.envId);
@@ -201,6 +236,7 @@ export class PushSender implements MessageHandler {
         serviceName: place.serviceName,
         startedAtMs: subject.roundAt,
         timeZone,
+        locale,
       };
     }
     const builtIn = delivery.event === 'round_invalid' || delivery.event === 'escalation_invalid';
@@ -213,7 +249,7 @@ export class PushSender implements MessageHandler {
       const rows = await query(
         `INSERT INTO ack_tokens (org_id, id, incident_id, user_id, token_hash, actions, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6::text[], now() + $7::float8 * interval '1 millisecond') RETURNING expires_at`,
-        [orgId, uuidv7(), incident.id, target.userId, issued.hash, [...ACK_TOKEN_ACTIONS], ACK_TOKEN_TTL_MS],
+        [orgId, uuidv7(), incident.id, userId, issued.hash, [...ACK_TOKEN_ACTIONS], ACK_TOKEN_TTL_MS],
       );
       token = issued.token;
       expiresAtMs = ms(rows[0]?.['expires_at']) ?? now + ACK_TOKEN_TTL_MS;
@@ -226,7 +262,7 @@ export class PushSender implements MessageHandler {
       incident: incident === null ? null : { id: incident.id, number: incident.number, severity: incident.severity, title: incident.title, envId: incident.envId, escalateAtMs: incident.escalateAtMs },
       actionToken: token,
     };
-    return { status: 'send', userId: target.userId, devices: reachable, content, expiresAtMs, nowMs: now, problems: texts.problems };
+    return { status: 'send', userId, devices: reachable, content, expiresAtMs, nowMs: now, problems: texts.problems };
   }
 }
 

@@ -13,11 +13,13 @@ POST /incidents/{id}/ack {source}                  → 200 Incident             
 POST /incidents/{id}/escalate {expect_level?}      → 200 Incident                              incidents.escalate (same)
 POST /incidents/{id}/resolve                       → 200 Incident                              incidents.resolve (engineer; token)
 POST /incidents/{id}/notes {text}                  → 201 IncidentEvent                         incidents.note
+POST /incidents/{id}/snooze {minutes}              → 200 Incident                              incidents.ack (engineer; token; action token)
+POST /incidents/{id}/status-page {state, message}  → 201 IncidentEvent                         status_page.manage (unlimited engineer; token)
 GET  /incidents/{id}/postmortem                    → Postmortem (404 while none)               incidents.view (objects)
 PUT  /incidents/{id}/postmortem {status, body, tasks} → 200 Postmortem                        postmortems.manage
 ```
 
-Not built here: `/snooze`, `/status-page`, `/postmortem/draft` (see "Not done").
+Not built here: `/postmortem/draft` (see "Not done").
 
 ## Rules
 
@@ -77,7 +79,22 @@ Not built here: `/snooze`, `/status-page`, `/postmortem/draft` (see "Not done").
   `possible_deploy` notes of an incident (T-154) only the newest by (at, id) is shown.
 - **Idempotency.** Every POST takes `Idempotency-Key` (pipeline); a repeat without one changes nothing (core no-change).
 
+- **Snooze (T-268, snooze.ts).** Per person and incident (incident_snoozes of T-310): upsert, `until = now() + minutes` on the
+  database clock (the clock the worker's fan-out compares with), a new snooze replaces the end. Bounds of the contract (1..1440). The same
+  locks and access as ack (action `incidents.ack`): a push action token (`dz_ack_`, iOS SNOOZE) acts as its member, an API token for its
+  creator (Q-100 interim). A resolved incident is 409. Nothing about the incident changes: the escalation goes on (BUSINESS_LOGIC 4); the
+  fan-out leaves the person out of repeats and escalation steps (apps/worker/src/notifier/core/fanout.ts SNOOZE_INTERIM). Audited.
+- **Status page update (T-268, status-page.ts).** The body names no page: the pages whose components show the root service of the
+  incident (KEY SHARE, id order, at most `maxPages`) each get publishStatusUpdate (row + status_email outbox row), then ONE `status_page`
+  event `{state, message, page_ids, update_ids, auto: false}`, audited with the length of the text; realtime `incident.event` and the
+  public snapshot of the pages dropped after COMMIT. A member needs `status_page.manage` (company reach: a limited member or token is
+  refused by the pipeline); a token also needs its creator to have it. Every status of the incident may publish (a `resolved` update
+  after the fix). Editing = the next update (status_updates is append only). Open: `INCIDENT_PAGE_PARAMS` below.
+
 ## Interim values and open questions
+
+- `INCIDENT_PAGE_PARAMS` (T-268, open): `whenNoPage: 'refuse'` (409 when no page shows the service or there is none; other answer
+  `all_pages`), `environments: 'production'` (the public feed's rule; a staging incident is 409; other answer `any`), `maxPages: 50`.
 
 - `assignee` of the list = `acked_by` (the contract does not define it).
 - API token actor (orchestrator interim until Q-100): acked_by = the creator of the token (refused `forbidden` when the creator left); incident_events.actor_id = the token id.
@@ -85,9 +102,15 @@ Not built here: `/snooze`, `/status-page`, `/postmortem/draft` (see "Not done").
 - Manual opening, `INTERIM_MANUAL_OPEN_PARAMS` (open, reported with T-233): `whileMuted: 'notify'` (a person opening an incident of a
   service in a suppressing window pages step 0 at once, as Q-89 `allow`; `label` would follow the engine, but no round ever lifts the
   label of an incident without a check); `checkKind: null` (a binding that names a check kind never binds a manual incident).
-- Action tokens: no authenticator exists yet (T-239). The integration test uses a test authenticator that produces the pipeline's
-  `action_token` principal; ack and escalate accept it, the other routes answer 401.
+- Action tokens (T-054 authenticator in modules/push, T-239 binding): ack, escalate and snooze accept a push/Telegram `dz_ack_` token
+  (contract WRITE_OR_ACTION), the other routes answer 401. The principal carries the incident of the token: a route of another incident
+  answers 404 (`assertOwnIncident`, before anything is read or locked; also called by the routes that never accept the way). The token
+  is used up in the transaction of the request (`useActionToken` in `lockedForChange`, after the incident lock and the access check;
+  the route's push action ACK / ESCALATE / SNOOZE must be in the token's `actions`, other routes refuse the token `token_invalid`):
+  a refused action (403 role, 404, 409 resolved, any fault) rolls the use back, so a press that changed nothing never burns it; a
+  success or a no-change repeat uses it. Of two requests with the same token the second waits for the incident row and then is
+  `token_invalid` (401). The integration tests use the real authenticator and token rows as the worker writes them.
 
 ## Not done
 
-- `/snooze` (no table for a per-person mute yet), `/status-page` (which page of the company), `/postmortem/draft` (AI, T-0xx).
+- `/postmortem/draft` (AI, T-0xx).

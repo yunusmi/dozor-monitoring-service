@@ -15,6 +15,8 @@ import {
   incidentsPostmortemGet,
   incidentsPostmortemPut,
   incidentsResolve,
+  incidentsSnooze,
+  incidentsStatusPage,
   MAX_ALERTS,
 } from '@dozor/contracts/incidents';
 import { IncidentStatus, Severity } from '@dozor/contracts/common';
@@ -23,14 +25,18 @@ import { uuidv7 } from '@dozor/database/client';
 import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
 import { tenantOf } from '../services/access.ts';
 import { companyEnvIds } from '../services/store.ts';
+import { evictSnapshots } from '../public/pages.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
-import { type Actor, assertMayChange, assertMayCreate, assertScopeAlive, type IncidentAction, incidentNotFound, incidentView as seeIncident, listScope, placeOf, userOf } from './access.ts';
+import { invalidActionToken, type PushAction, useActionToken } from '../push/authenticator.ts';
+import { type Actor, assertMayChange, assertMayCreate, assertMayPublish, assertOwnIncident, assertScopeAlive, type IncidentAction, incidentNotFound, incidentView as seeIncident, listScope, placeOf, userOf } from './access.ts';
 import { applyAck, applyResolve, type ActionOutcome } from './actions.ts';
 import { INTERIM_MANUAL_PARAMS, lockIncident, type ManualOutcome, manualEscalate, type Query, shareCompany } from './escalate.ts';
 import { INTERIM_MANUAL_OPEN_PARAMS, openManual, readNewPlace, serialiseOpenings } from './open.ts';
 import { listIncidents, readAlerts, readEvents, readIncident } from './reads.ts';
 import { releaseAbsorbed } from './release.ts';
 import { eventView, incidentAudit, incidentView, type Row } from './rows.ts';
+import { snoozeIncident } from './snooze.ts';
+import { assertPublishable, INCIDENT_PAGE_PARAMS, publishIncidentUpdate, targetPages } from './status-page.ts';
 
 type Tenant = ReturnType<typeof tenantOf>;
 
@@ -150,7 +156,7 @@ export class IncidentsController {
   @Route(incidentsEscalate)
   async escalate(@Ctx() ctx: RequestContext<typeof incidentsEscalate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const { before, actor } = await this.lockedForChange(ctx, tenant, 'incidents.escalate');
+    const { before, actor } = await this.lockedForChange(ctx, tenant, 'incidents.escalate', 'ESCALATE');
     const outcome: ManualOutcome = await manualEscalate({
       query: tenant.query,
       orgId: tenant.orgId,
@@ -194,6 +200,65 @@ export class IncidentsController {
     await ctx.audit.record({ objectType: 'incident', objectId: String(before['id']), envId: String(before['env_id']), after: { note_id: id, length: ctx.body.text.length } });
     this.realtime.publish(ctx, tenant, { type: 'incident.event', org_id: tenant.orgId, env_id: String(before['env_id']), at: ctx.now.toISOString(), data: { incident_id: String(before['id']), event_id: id, event_type: 'note' } });
     return eventView(row);
+  }
+
+  /**
+   * Snooze (T-268): mutes the repeats of this incident to the caller for N minutes (BUSINESS_LOGIC 4); the escalation goes on. The
+   * person of a push action token (`dz_ack_`, the iOS SNOOZE action) acts like the signed-in member, as for ack; an API token acts for
+   * its creator (Q-100 interim, as acked_by). A resolved incident is 409. Audited; nothing is published (nobody else sees a snooze).
+   */
+  @Route(incidentsSnooze)
+  async snooze(@Ctx() ctx: RequestContext<typeof incidentsSnooze>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const { incident, before, actor } = await this.lockedForChange(ctx, tenant, 'incidents.ack', 'SNOOZE');
+    if (incident.status === 'resolved') throw new ApiError('invalid_state', 'a resolved incident cannot be snoozed');
+    const userId = userOf(actor);
+    const { until } = await snoozeIncident(tenant.query, tenant.orgId, incident.id, userId, ctx.body.minutes);
+    await ctx.audit.record({
+      objectType: 'incident',
+      objectId: incident.id,
+      envId: incident.envId,
+      after: { snoozed_by: userId, minutes: ctx.body.minutes, snoozed_until: until.toISOString() },
+    });
+    return incidentView(before);
+  }
+
+  /**
+   * Publish an update on the status pages (T-268): the pages that show the root service of the incident (INCIDENT_PAGE_PARAMS), each
+   * through publishStatusUpdate (its row and its subscriber mail in this transaction), and one `status_page` event, audited. The public
+   * snapshot of this process drops the pages after COMMIT (others show it within their 30 s); clients refresh on `incident.event`.
+   */
+  @Route(incidentsStatusPage)
+  async statusPage(@Ctx() ctx: RequestContext<typeof incidentsStatusPage>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    // A blank text would be published and mailed to every subscriber (the contract bounds only the length).
+    if (ctx.body.message.trim() === '') throw new ApiError('validation_failed', 'the message of a status page update must not be blank', { field: 'body.message' });
+    const id = ctx.params.id.toLowerCase();
+    assertOwnIncident(ctx, id);
+    if (!(await shareCompany(tenant.query, tenant.orgId))) throw incidentNotFound();
+    const envIds = await companyEnvIds(tenant);
+    const locked = await lockIncident(tenant.query, tenant.orgId, id);
+    if (locked === null) throw incidentNotFound();
+    const place = await placeOf(tenant.query, tenant.orgId, locked.incident.envId, locked.incident.rootServiceId);
+    if (!seeIncident(ctx, place, envIds).visible) throw incidentNotFound();
+    const actorId = await assertMayPublish(ctx, place, envIds);
+    await assertPublishable(tenant.query, tenant.orgId, locked.incident.envId, INCIDENT_PAGE_PARAMS);
+    const targets = await targetPages(tenant.query, tenant.orgId, locked.incident.rootServiceId, INCIDENT_PAGE_PARAMS);
+    if (targets.pages.length === 0) throw new ApiError('invalid_state', 'no status page shows the service of this incident');
+    if (targets.cut) this.logger.warn('incident.status_pages_cut', { orgId: tenant.orgId, incidentId: id, max: INCIDENT_PAGE_PARAMS.maxPages });
+    const published = await publishIncidentUpdate(tenant, targets.pages, { incidentId: id, actorId, state: ctx.body.state, message: ctx.body.message }, uuidv7);
+    const eventId = String(published.event['id']);
+    // The message is the member's text: the audit keeps its length, not the text (as notes).
+    await ctx.audit.record({
+      objectType: 'incident',
+      objectId: id,
+      envId: locked.incident.envId,
+      after: { status_event_id: eventId, state: ctx.body.state, length: ctx.body.message.length, page_ids: published.pages.map((p) => p.id), update_ids: published.updateIds },
+    });
+    const slugs = published.pages.map((p) => p.slug);
+    ctx.afterCommit(() => evictSnapshots(slugs));
+    this.realtime.publish(ctx, tenant, { type: 'incident.event', org_id: tenant.orgId, env_id: locked.incident.envId, at: ctx.now.toISOString(), data: { incident_id: id, event_id: eventId, event_type: 'status_page' } });
+    return eventView(published.event);
   }
 
   @Route(incidentsPostmortemGet)
@@ -253,6 +318,7 @@ export class IncidentsController {
 
   /** A stored incident the caller sees, else a 404 (as if it did not exist); `shown`: objectView().envIds. */
   private async seen(ctx: RequestContext, tenant: Tenant, id: string, envIds: readonly string[]): Promise<{ row: Row; shown: readonly string[] }> {
+    assertOwnIncident(ctx, id);
     const row = await readIncident(tenant.query, tenant.orgId, id);
     if (row === null) throw incidentNotFound();
     const place = await placeOf(tenant.query, tenant.orgId, String(row['env_id']), typeof row['root_service_id'] === 'string' ? row['root_service_id'] : null);
@@ -262,8 +328,16 @@ export class IncidentsController {
   }
 
   /** Locks (company KEY SHARE, incident FOR NO KEY UPDATE), then seeing (404) and changing (canChange) the stored incident. */
-  private async lockedForChange(ctx: RequestContext<typeof incidentsAck | typeof incidentsResolve | typeof incidentsEscalate | typeof incidentsNote | typeof incidentsPostmortemPut>, tenant: Tenant, action: IncidentAction): Promise<Locked> {
+  private async lockedForChange(
+    ctx: RequestContext<typeof incidentsAck | typeof incidentsResolve | typeof incidentsEscalate | typeof incidentsNote | typeof incidentsPostmortemPut | typeof incidentsSnooze>,
+    tenant: Tenant,
+    action: IncidentAction,
+    /** The action a push/Telegram token must be made for on this route; null: the route never takes one (refused, fail closed). */
+    pushAction: PushAction | null = null,
+  ): Promise<Locked> {
     const id = ctx.params.id.toLowerCase();
+    assertOwnIncident(ctx, id);
+    if (ctx.principal.kind === 'action_token' && pushAction === null) throw invalidActionToken();
     if (!(await shareCompany(tenant.query, tenant.orgId))) throw incidentNotFound();
     const envIds = await companyEnvIds(tenant);
     assertScopeAlive(ctx, envIds);
@@ -274,6 +348,9 @@ export class IncidentsController {
     const place = await placeOf(tenant.query, tenant.orgId, locked.incident.envId, locked.incident.rootServiceId);
     if (!seeIncident(ctx, place, envIds).visible) throw incidentNotFound();
     const actor = await assertMayChange(ctx, action, place, envIds);
+    // A push/Telegram action token is used up here, in this transaction, after the incident lock (a second request with the same token
+    // waits for it, then finds the token used): a refusal after this point (409, a fault) rolls it back with the action (T-239).
+    if (ctx.principal.kind === 'action_token' && pushAction !== null) await useActionToken(tenant.query, tenant.orgId, ctx.principal, pushAction);
     return { incident: locked.incident, before, actor };
   }
 
@@ -283,7 +360,7 @@ export class IncidentsController {
     decide: (q: Query, orgId: string, incident: Incident, actor: Actor, now: number) => Promise<ActionOutcome>,
   ): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const { incident, before, actor } = await this.lockedForChange(ctx, tenant, action);
+    const { incident, before, actor } = await this.lockedForChange(ctx, tenant, action, action === 'incidents.ack' ? 'ACK' : null);
     const outcome = await decide(tenant.query, tenant.orgId, incident, actor, ctx.now.getTime());
     switch (outcome.kind) {
       case 'changed':

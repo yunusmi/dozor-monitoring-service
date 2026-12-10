@@ -9511,13 +9511,14 @@
         "apps/worker/src/results/writer.ts",
         "apps/worker/src/results/writer.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a unit test or module assert fails on a comma expression in INCIDENT_COLUMNS",
         "writer unit test pins engine_gave_up on this path"
       ],
       "evidence": [
-        "worker lint/typecheck ok; unit 1137 ok; incidents + writer.statements integration 20 ok; check-diff ok"
+        "worker lint/typecheck ok; unit 1137 ok; incidents + writer.statements integration 20 ok; check-diff ok",
+        "reviewer APPROVED r1; orchestrator rerun after merging main: worker typecheck ok, incidents/results/escalation/jobs/agents unit 363 ok, incidents+writer.statements+escalation integration 38 ok"
       ],
       "review": null,
       "blockers": [],

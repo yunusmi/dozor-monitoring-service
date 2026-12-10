@@ -4,7 +4,7 @@
 // not be read shows its slug, as before. An unknown page never gets a name: its answer is a 404 without one.
 import { type ApiResult, getStatus, peekStatus, type PublicStatus } from './api';
 
-/** The name before the status answer is known: the slug (page titles still use it; the header shows `headerName`). */
+/** The name without a status answer: the slug (the fallback of `nameOf` and `headerName`). */
 export function pageName(slug: string): string {
   return slug;
 }
@@ -15,9 +15,9 @@ export function nameOf(status: ApiResult<PublicStatus> | null, fallback: string)
 }
 
 /**
- * The name the header of page `slug` shows. The status answer is shared with the page through the read cache: on the status page it
- * was read just before (no second request), on the subscribe and subscription pages it is read here, at most once per cache time.
- * A status read that failed a moment ago is not tried again for the header. `fallback`: what the page passed (its slug).
+ * The name of page `slug` for a page that does not read the status itself (subscribe, subscription): the status answer through the
+ * read cache, so a fresh one (also the status page's) costs no request and a miss at most one per cache time. A status read that
+ * failed a moment ago is not tried again. The status page uses `nameOf` on its own read. `fallback`: the slug.
  */
 export async function headerName(slug: string, clientAddress: string | null, fallback: string = pageName(slug)): Promise<string> {
   const known = peekStatus(slug);

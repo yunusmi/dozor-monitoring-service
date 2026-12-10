@@ -1,24 +1,23 @@
 ---
 // C1 header: the page's mark (first letter on neutral-800, 32px), its name, and "Подписаться" (secondary button with a bell).
-// The name is the one of the public status answer (T-295, lib/page-name.ts), else `name` (the slug). It is customer text: shown only
-// through `{}` (escaped by Astro), never set:html.
+// `name` is the page name of the public status answer, or the slug (T-295, lib/page-name.ts; the page passes the one its title uses).
+// It is customer text: shown only through `{}` (escaped by Astro), never set:html.
 import { t } from '../i18n';
 import { pagePath } from '../lib/api';
-import { headerName, markOf } from '../lib/page-name';
+import { markOf } from '../lib/page-name';
 import { href, type ViewState } from '../lib/view-state';
 import Icon from './Icon.astro';
 
 interface Props {
   view: ViewState;
   slug: string;
-  /** The name the page knows (its slug); shown when the status answer has no name or cannot be read. */
+  /** The page name (`nameOf` / `headerName`): the status answer's, or the slug. */
   name: string;
   /** Show the subscribe button (not on the subscribe page itself). */
   subscribe?: boolean;
 }
 
-const { view, slug, name: fallback, subscribe = true } = Astro.props;
-const name = await headerName(slug, Astro.clientAddress, fallback);
+const { view, slug, name, subscribe = true } = Astro.props;
 const letter = markOf(name);
 ---
 

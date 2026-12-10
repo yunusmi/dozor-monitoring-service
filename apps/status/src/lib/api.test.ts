@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cacheTtlMs, MAX_FEED_BYTES, ReadCache, isSlug, readCapped } from './api';
+import { cacheTtlMs, domainPath, MAX_FEED_BYTES, ReadCache, isSlug, readCapped } from './api';
 import { apiBaseUrl, ConfigError, DEFAULT_API_URL, publicOrigin } from './config';
 import { href, viewStateOf } from './view-state';
 
@@ -156,6 +156,89 @@ describe('read cache', () => {
     await cache.get('b', load);
     await cache.get('c', load);
     expect(cache.size).toBe(2);
+  });
+});
+
+describe('read cache: peek (T-295)', () => {
+  const failing = (status: number) => () => Promise.resolve({ ok: false as const, status, code: null, field: null });
+
+  it('nothing known: null, and peeking never loads', () => {
+    const cache = new ReadCache(30_000, 10, () => 0);
+    expect(cache.peek('x')).toBeNull();
+    expect(cache.size).toBe(0);
+  });
+
+  it('a good answer while fresh (exactly at the TTL it is gone), the same object get serves', async () => {
+    let clock = 0;
+    const cache = new ReadCache(30_000, 10, () => clock);
+    await cache.get('x', () => Promise.resolve({ ok: true as const, data: 'good' }));
+    expect(cache.peek('x')).toEqual({ ok: true, data: 'good' });
+    clock = 29_999;
+    expect(cache.peek('x')).toEqual({ ok: true, data: 'good' });
+    clock = 30_000;
+    expect(cache.peek('x')).toBeNull();
+    // a time from the past (a clock that went back) is not believed
+    clock = -1;
+    expect(cache.peek('x')).toBeNull();
+  });
+
+  it('a stale answer stays marked stale; a 404 is the 404', async () => {
+    let clock = 0;
+    const cache = new ReadCache(30_000, 10, () => clock, 600_000);
+    await cache.get('x', () => Promise.resolve({ ok: true as const, data: 'good' }));
+    clock = 30_000;
+    await cache.get('x', failing(503));
+    expect(cache.peek('x')).toEqual({ ok: true, data: 'good', stale: true });
+    await cache.get('nobody', failing(404));
+    expect(cache.peek('nobody')).toMatchObject({ ok: false, status: 404, code: 'not_found' });
+  });
+
+  it('a failure without a fallback is known for the TTL (get still retries it), and forgotten after any later answer', async () => {
+    let clock = 0;
+    let loads = 0;
+    const cache = new ReadCache(30_000, 10, () => clock);
+    const down = () => {
+      loads += 1;
+      return Promise.resolve({ ok: false as const, status: 503, code: 'unavailable', field: null });
+    };
+    await cache.get('x', down);
+    expect(cache.peek('x')).toEqual({ ok: false, status: 503, code: 'unavailable', field: null });
+    await cache.get('x', down);
+    expect(loads).toBe(2);
+    clock = 30_000;
+    expect(cache.peek('x')).toBeNull();
+    clock = 31_000;
+    await cache.get('x', down);
+    await cache.get('x', () => Promise.resolve({ ok: true as const, data: 'back' }));
+    expect(cache.peek('x')).toEqual({ ok: true, data: 'back' });
+    // a load that throws counts as unreachable
+    await cache.get('y', () => Promise.reject(new Error('boom')));
+    expect(cache.peek('y')).toMatchObject({ ok: false, status: 0 });
+  });
+
+  it('a read in flight is not known yet; clear forgets failures too', async () => {
+    const cache = new ReadCache(30_000, 10, () => 0);
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const pending = cache.get('x', async () => {
+      await gate;
+      return { ok: true as const, data: 1 };
+    });
+    expect(cache.peek('x')).toBeNull();
+    open();
+    await pending;
+    expect(cache.peek('x')).toEqual({ ok: true, data: 1 });
+    await cache.get('z', failing(500));
+    cache.clear();
+    expect(cache.peek('x')).toBeNull();
+    expect(cache.peek('z')).toBeNull();
+  });
+});
+
+describe('paths of the contract', () => {
+  it('the domain look-up: one encoded path segment under the prefix', () => {
+    expect(domainPath('status.acme.com')).toBe('/public/v1/domains/status.acme.com');
+    expect(domainPath('a/../b?x#y')).toBe('/public/v1/domains/a%2F..%2Fb%3Fx%23y');
   });
 });
 

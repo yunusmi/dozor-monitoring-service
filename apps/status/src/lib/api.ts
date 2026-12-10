@@ -9,7 +9,17 @@
 //      marked `stale` so the page can say the data may be delayed.
 //  - Reads and writes pass the visitor's address on as X-Forwarded-For (used by the API only from a trusted proxy).
 import { ErrorResponseTolerant, Slug } from '@dozor/contracts/common';
-import { PUBLIC_CACHE_SECONDS, publicComponents, publicDomain, publicIncidents, publicStatus, publicSubscribe } from '@dozor/contracts/public';
+import {
+  PUBLIC_CACHE_SECONDS,
+  publicComponents,
+  publicDomain,
+  publicFeed,
+  publicIncidents,
+  publicStatus,
+  publicSubscribe,
+  publicSubscriptionConfirm,
+  publicSubscriptionUnsubscribe,
+} from '@dozor/contracts/public';
 import { apiBaseUrl, ConfigError, PUBLIC_API_PREFIX, publicOrigin } from './config';
 
 type Out<S> = S extends { _output: infer O } ? O : never;
@@ -20,6 +30,7 @@ export type PublicIncident = Out<typeof publicIncidents.response>[number];
 export type PublicState = PublicStatus['state'];
 export type SubscribeRequest = Out<typeof publicSubscribe.body>;
 export type DomainAnswer = Out<typeof publicDomain.response>;
+type LinkTokenBody = Out<typeof publicSubscriptionConfirm.body>;
 
 /** `status` 0: the API could not be reached, timed out or answered something that is not the contract. */
 export interface ApiFailure {
@@ -339,9 +350,9 @@ export function getIncidents(slug: string, clientAddress: string | null): Promis
   return cache.get(path, () => getJson(path, publicIncidents.response, clientAddress));
 }
 
-/** The RSS feed of the API (TODO-contract in apps/api: not in @dozor/contracts/public yet). */
+/** The RSS feed of the API (`public.feed` of the contract, application/rss+xml; read as capped text). */
 export function getFeed(slug: string, clientAddress: string | null): Promise<ApiResult<{ body: string; type: string }>> {
-  const path = pathOf('/public/v1/{page}/feed.rss', slug);
+  const path = pathOf(publicFeed.path, slug);
   return feedCache.get(path, () => getText(path, 'application/rss+xml', clientAddress));
 }
 
@@ -350,14 +361,16 @@ export function subscribeEmail(slug: string, email: string, componentIds: readon
   return postJson(pathOf(publicSubscribe.path, slug), body, clientAddress);
 }
 
-/** Confirm or stop an email subscription (TODO-contract in apps/api: the paths live in its descriptors.ts, not in the contracts). */
+/** Confirm or stop an email subscription (`public.subscription.confirm` / `.unsubscribe` of the contract, body LinkTokenBody). */
 export function sendSubscriptionToken(
   slug: string,
   action: 'confirm' | 'unsubscribe',
   token: string,
   clientAddress: string | null,
 ): Promise<ApiResult<null>> {
-  return postJson(pathOf(`/public/v1/{page}/subscriptions/${action}`, slug), { token }, clientAddress);
+  const endpoint = action === 'confirm' ? publicSubscriptionConfirm : publicSubscriptionUnsubscribe;
+  const body: LinkTokenBody = { token };
+  return postJson(pathOf(endpoint.path, slug), body, clientAddress);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

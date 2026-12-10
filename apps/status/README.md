@@ -54,8 +54,9 @@ form keeps them (`src/lib/view-state.ts`). All strings are i18n keys (`src/i18n/
 
 ## GET never acts
 
-Mail scanners and link previews open the links of a mail with GET. So `GET /<slug>/subscription?...` **never calls the API**: it
-only shows a button. The button POSTs the token in the form body, and only that POST confirms or unsubscribes. The page sends
+Mail scanners and link previews open the links of a mail with GET. So `GET /<slug>/subscription?...` **never confirms or
+unsubscribes**: it only shows a button (the one API read it may make is the public status answer, for the page name, through the
+read cache). The button POSTs the token in the form body, and only that POST confirms or unsubscribes. The page sends
 `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`. A broken link never reaches the API: no
 parameter, both parameters, an empty token, or a token longer than 300 characters. Tests: `src/app.test.ts`.
 
@@ -98,6 +99,15 @@ The read cache (`ReadCache` in `src/lib/api.ts`, per process):
 - A page built from stale data, or with a part that failed (components or history), is `public, max-age=5`. A whole, fresh page is
   `max-age=30`. An API failure with no snapshot gives 503 `no-store`.
 - Feeds have their own cache of 50 entries. A feed is cut off while it streams once it passes 2 MB.
+- `peek` answers what is known without a request (a fresh answer, a 404, or a failure of the last 30 s): the subscribe and
+  subscription pages take the page name from it (`headerName`), so they never retry a status read that just failed.
+
+## Page name (T-295)
+
+The header, the `<title>`, the meta description and the hidden `<h1>` show the page name of the public status answer (`name`,
+1..120 characters of customer text). They show the slug when the answer has none (an older API, a name the API cannot show), when the
+page is not found, or when the status cannot be read (`src/lib/page-name.ts`). The name is only ever printed through `{}` and
+attribute values, which Astro escapes; never `set:html`. The header mark is the first grapheme (a whole emoji or accented letter).
 
 ## Forms, origins and proxies
 
@@ -128,11 +138,8 @@ The read cache (`ReadCache` in `src/lib/api.ts`, per process):
 - **Custom domains**: a proxy that does not pass the visitor's Host through breaks them (above); the CNAME itself is not checked and
   certificates are not issued here (Q-67); a domain changed in the editor can be served for up to 30 s more (the caches of the API and
   of this app); the `https://` of the RSS address assumes TLS on custom domains (Q-67).
-- **Page name (T-295)**: the public API publishes no page name, so the page shows its slug where C1 shows "Acme Status"
-  (`src/lib/page-name.ts`).
 - **Rate limits**: until this server is in the API's `TRUSTED_PROXIES` (Q-24), all visitors share one API bucket (see above).
 - **Old browsers behind a proxy**: form POSTs without `Sec-Fetch-Site` can get 403 (`allowedDomains` stays unset, see above).
-- **Contract gaps**: the confirm, unsubscribe and RSS paths are not in `@dozor/contracts/public` yet (TODO-contract in apps/api).
 - Inter is not loaded (system fallback), as in apps/site.
 
 ## Tests

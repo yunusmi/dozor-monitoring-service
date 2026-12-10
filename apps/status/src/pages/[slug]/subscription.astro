@@ -1,6 +1,6 @@
 ---
 // The links of the subscription mail (T-090): /<slug>/subscription?confirm=<token> and ?unsubscribe=<token>.
-// GET never calls the API: it only shows a button. Mail scanners and link previews open links with GET, so a GET must neither confirm
+// GET never confirms or unsubscribes: it only shows a button (and reads the page name from the public status answer, T-295). Mail scanners and link previews open links with GET, so a GET must neither confirm
 // nor unsubscribe. The button POSTs the token (in the body, not in the URL) and only then the API is asked.
 // The token is personal: no caching, no referrer, not indexed.
 import Base from '../../layouts/Base.astro';
@@ -8,7 +8,7 @@ import Message from '../../components/Message.astro';
 import PageHeader from '../../components/PageHeader.astro';
 import { t, type MessageKey } from '../../i18n';
 import { isSlug, pagePath, sendSubscriptionToken } from '../../lib/api';
-import { pageName } from '../../lib/page-name';
+import { headerName } from '../../lib/page-name';
 import { linkOutcome, linkRequestOf, linkRequestOfForm, OUTCOME_STATUS, type LinkOutcome, type LinkRequest } from '../../lib/subscribe';
 import { href, viewStateOf } from '../../lib/view-state';
 
@@ -47,7 +47,8 @@ if (isSlug(slug)) {
   Astro.response.status = 404;
 }
 
-const name = isSlug(slug) ? pageName(slug) : '';
+// The page name of the status answer (shared read cache; the slug without one). Customer text: Astro escapes it.
+const name = isSlug(slug) ? await headerName(slug, Astro.clientAddress) : '';
 const path = isSlug(slug) ? pagePath(Astro.locals, slug, '/subscription') : '/';
 const statusLink = isSlug(slug) ? href(pagePath(Astro.locals, slug), view) : '/';
 const subscribeLink = isSlug(slug) ? href(pagePath(Astro.locals, slug, '/subscribe'), view) : '/';

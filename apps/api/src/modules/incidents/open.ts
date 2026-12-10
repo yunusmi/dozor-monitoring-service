@@ -23,7 +23,7 @@ import {
   type TimerCommand,
 } from '@dozor/core/incidents';
 import type { NewIncidentPlace } from './access.ts';
-import { type Query, windows } from './escalate.ts';
+import { decisionClock, type Query, windows } from './escalate.ts';
 import { type BindingMatch, type OpeningPolicy, policyForOpening } from './policy.ts';
 import { eventsStatement, type NotifyPayload, notificationsOf, outboxStatement, type Statement } from './rows.ts';
 
@@ -46,6 +46,7 @@ export const INTERIM_MANUAL_OPEN_PARAMS: ManualOpenParams = Object.freeze({ whil
 
 export interface ManualOpeningInput {
   readonly id: string;
+  /** The decision instant on the database clock (openManual reads it, T-299): the messages are stamped with it. */
   readonly at: number;
   readonly envId: string;
   readonly serviceId: string | null;
@@ -64,11 +65,14 @@ export interface ManualOpening {
   readonly events: readonly IncidentEventDraft[];
   readonly timers: readonly TimerCommand[];
   readonly payloads: readonly NotifyPayload[];
-  /** A broken gap armed for now (core armAfter), to be reported. */
+  /** A broken gap armed for now (core armAfter) and stamp values left out of a message (rows.ts droppedStamp), to be reported. */
   readonly problem: string | null;
 }
 
-/** core opening.ts openNew for an incident without a check: the same columns, events and timer. Pure. */
+/**
+ * core opening.ts openNew for an incident without a check: the same columns, events and timer. Pure. The step-0 message carries the
+ * decision instant and the plan base of the new incident (T-299, as the worker's agent offline sweep stamps its openings).
+ */
 export function decideManualOpening(input: ManualOpeningInput): ManualOpening {
   const { at, params } = input;
   const muted = input.inWindow && params.whileMuted === 'label';
@@ -107,8 +111,13 @@ export function decideManualOpening(input: ManualOpeningInput): ManualOpening {
   };
   const events: IncidentEventDraft[] = muted ? [opened] : [opened, { type: 'notified', at, actorId: null, data: { reason: 'opened' } }];
   const timers = armed.escalateAt === null ? [] : [scheduleEscalation(incident, armed.escalateAt)];
-  const payloads = notificationsOf({ incidentId: incident.id, envId: incident.envId, severity: incident.severity, events });
-  return { incident, events, timers, payloads, problem: armed.problem };
+  const dropped: string[] = [];
+  const payloads = notificationsOf(
+    { incidentId: incident.id, envId: incident.envId, severity: incident.severity, events, stamp: { planBase: incident.planBase, at: true } },
+    (reason) => dropped.push(reason),
+  );
+  const problems = [armed.problem, ...dropped].filter((p): p is string => p !== null);
+  return { incident, events, timers, payloads, problem: problems.length === 0 ? null : problems.join('; ') };
 }
 
 /** The worker's IncidentStore.insertIncident: the number is max + 1 of the company, under the company lock the caller holds. */
@@ -180,7 +189,11 @@ export interface OpenManual {
   readonly query: Query;
   readonly orgId: string;
   readonly id: string;
-  readonly now: number;
+  /**
+   * The request's clock. NOT used since T-299: the opening is decided at the database clock (escalate.ts decisionClock). Optional only so
+   * the controller, which still passes it, compiles; dropping it there is a follow-up outside T-299.
+   */
+  readonly now?: number;
   readonly envId: string;
   readonly serviceId: string | null;
   readonly severity: Severity;
@@ -198,18 +211,20 @@ export interface Opened {
 }
 
 /**
- * Writes a manual opening. The caller holds the company row FOR NO KEY UPDATE (serialiseOpenings) and has checked the place and the
- * rights; the audit entry is the caller's, in the same transaction.
+ * Writes a manual opening at the database clock, read first: the caller already holds the company row FOR NO KEY UPDATE
+ * (serialiseOpenings) and has checked the place and the rights, so every lock wait is behind it. The audit entry is the caller's, in the
+ * same transaction.
  */
 export async function openManual(o: OpenManual): Promise<Opened> {
   const { query, orgId } = o;
+  const now = await decisionClock(query);
   const match: BindingMatch = { serviceId: o.serviceId, checkKind: o.params.checkKind, severity: o.severity };
   const policy = await policyForOpening(query, orgId, o.envId, match);
-  const open: readonly MaintenanceWindow[] = o.serviceId === null ? [] : await windows(query, orgId, o.now);
-  const inWindow = o.serviceId !== null && isSuppressedByMaintenance(open, o.serviceId, o.now);
+  const open: readonly MaintenanceWindow[] = o.serviceId === null ? [] : await windows(query, orgId, now);
+  const inWindow = o.serviceId !== null && isSuppressedByMaintenance(open, o.serviceId, now);
   const decided = decideManualOpening({
     id: o.id,
-    at: o.now,
+    at: now,
     envId: o.envId,
     serviceId: o.serviceId,
     severity: o.severity,

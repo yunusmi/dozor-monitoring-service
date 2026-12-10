@@ -7536,7 +7536,7 @@
         "apps/api/src/modules/auth/**",
         "apps/web/src/features/auth/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "SessionResponse of verify-email carries password_kept (or equivalent) without revealing anything to a caller who did not prove the code",
         "the web shows the set-a-new-password notice from it",
@@ -7548,8 +7548,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T02:39:24.529Z"
     },
     {
       "id": "T-206",
@@ -9049,7 +9049,7 @@
         "packages/contracts/src/agents/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reversible migration with catalog and RLS",
         "bounded (1000 per agent)",
@@ -9059,7 +9059,8 @@
       "evidence": [
         "db 546, contracts 328, api 1108, openapi 55 unit ok; migrate/rollback/migrate ok; DB integration 1712 + migrations 132 ok; agents integration 28 ok; check-diff 23 ok",
         "review r1: unbounded discover.result write rate per connection",
-        "r1 fixes c0e8cfc0: api 1142, db 546 unit ok; migrate/rollback/migrate ok; DB integration 1673 ok; agents integration 29 ok; check-diff 25 ok"
+        "r1 fixes c0e8cfc0: api 1142, db 546 unit ok; migrate/rollback/migrate ok; DB integration 1673 ok; agents integration 29 ok; check-diff 25 ok",
+        "reviewer APPROVED r2; database migrations + ops integration 4 files/206 on dozor_t252e/f, contracts 18 files/328, api unit 80 files/1180, agents integration 2 files/29"
       ],
       "review": null,
       "blockers": [],
@@ -9995,7 +9996,7 @@
         "apps/api/src/modules/public/edge.ts",
         "apps/api/src/modules/public/module.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "RSS and pipeline requests of one anonymous address share one cap",
         "tests"
@@ -10004,8 +10005,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T02:39:21.092Z"
     },
     {
       "id": "T-282",
@@ -10618,14 +10619,16 @@
         "apps/api/src/modules/incidents/escalate.test.ts",
         "apps/api/src/modules/incidents/open.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "stamps use the database clock",
         "only step0 and escalation-with-index audiences carry planBase",
         "tests",
         "the reader-first deploy rule of the T-212 DECISIONS row is respected"
       ],
-      "evidence": [],
+      "evidence": [
+        "reviewer APPROVED r1; api unit 81 files/1199, incidents/push/agents integration 5 files/82 on dozor_t299a/b; check-diff OK 6 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -11378,7 +11381,10 @@
         "apps/api/src/modules/services/overview.ts",
         "apps/api/src/modules/services/overview.integration.ts",
         "apps/api/src/modules/checks/results.ts",
-        "apps/api/src/modules/checks/checks.integration.ts"
+        "apps/api/src/modules/checks/checks.integration.ts",
+        "packages/database/migrations/0003-98-*",
+        "packages/database/src/models/ops/**",
+        "packages/database/src/client/integration/migrations.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12484,7 +12490,7 @@
       "owns": [
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "after a revoke or delete the page is no longer confirmed and the public domain look-up of the same process answers 404",
         "the new owner's page confirm is not refused by the old claim",

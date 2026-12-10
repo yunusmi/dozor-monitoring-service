@@ -147,7 +147,22 @@ export interface NotifyPayload {
   readonly reason: string;
   readonly audience: Audience;
   readonly index?: number;
+  /** T-212/T-299: the decision instant (epoch ms, the database clock); the fan-out resolves who is on call at it. */
+  readonly at?: number;
+  /** T-212/T-299: the plan base of the incident at the decision; only on the audiences whose step index comes from the payload. */
+  readonly planBase?: number;
 }
+
+/**
+ * T-212 bounds of the stamps, copied once here because the API cannot import the worker: DECISION_AT_MIN/MAX mirror
+ * apps/worker/src/notifier/oncall/instants.ts, PLAN_BASE_MAX mirrors apps/worker/src/notifier/core/payload.ts (keeping them equal is
+ * T-240; open.test.ts pins the values).
+ */
+export const DECISION_AT_MIN = Date.UTC(2020, 0, 1);
+export const DECISION_AT_MAX = Date.UTC(2100, 0, 1);
+export const PLAN_BASE_MAX = 1_000_000;
+export const isDecisionAt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= DECISION_AT_MIN && v <= DECISION_AT_MAX;
+export const isPlanBase = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= PLAN_BASE_MAX;
 
 const UUID = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 
@@ -165,6 +180,8 @@ export const IncidentNotifySchema = z.strictObject({
   reason: z.string().min(1).max(64),
   audience: z.enum(['step0', 'repeat', 'escalation', 'incident', 'recovery', 'admins']),
   index: z.number().int().min(0).max(1_000_000).optional(),
+  at: z.number().int().min(DECISION_AT_MIN).max(DECISION_AT_MAX).optional(),
+  planBase: z.number().int().min(0).max(PLAN_BASE_MAX).optional(),
 });
 
 /** The INSERT of one incident message (the worker's IncidentStore.notify), its payload checked by the notifier's schema. */
@@ -172,18 +189,52 @@ export function outboxStatement(orgId: string, payload: NotifyPayload): Statemen
   return { sql: "INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", values: [orgId, JSON.stringify(IncidentNotifySchema.parse(payload))] };
 }
 
-/** One outbox row per "notified" event; a reason this code does not know goes to the current audience and is reported. */
+/**
+ * T-299: the stamp of a writer whose decision instant is the database clock (escalate.ts manualEscalate, open.ts openManual): `planBase`
+ * is the plan base of the incident after the decision (core Incident.planBase); `at: true` stamps each message with the instant of its
+ * "notified" event, which only a writer that decided at the database clock may ask for. A writer without a stamp (release.ts) writes
+ * the payload as before: the fan-out then reads the row's created_at and the stored plan base.
+ */
+export interface NotifyStamp {
+  readonly planBase: number;
+  readonly at?: true;
+}
+
+/** What notificationsOf reports for a stamp value it left out of the payload (the worker's droppedStamp); a number, never personal data. */
+export const droppedStamp = (field: 'planBase' | 'at', value: number): string => `dropped ${field}=${String(value)}`;
+
+/**
+ * One outbox row per "notified" event; a reason this code does not know goes to the current audience and is reported. With a stamp,
+ * `at` goes on every message and `planBase` only where the fan-out takes the step index from the payload (step0, an escalation with
+ * its index; worker notifier/core/fanout.ts): every other audience follows the stored level and base. A stamp value outside the
+ * schema's bounds is left out, so the row stays readable, and reported through `unknownReason` (the plan base once per change).
+ */
 export function notificationsOf(
-  change: { readonly incidentId: string; readonly envId: string; readonly severity: Severity; readonly events: readonly IncidentEventDraft[] },
+  change: {
+    readonly incidentId: string;
+    readonly envId: string;
+    readonly severity: Severity;
+    readonly events: readonly IncidentEventDraft[];
+    readonly stamp?: NotifyStamp;
+  },
   unknownReason: (reason: string) => void = () => undefined,
 ): NotifyPayload[] {
   const out: NotifyPayload[] = [];
+  const { stamp } = change;
+  let planBaseReported = false;
   for (const event of change.events) {
     if (event.type !== 'notified') continue;
     const reason = typeof event.data['reason'] === 'string' ? event.data['reason'] : 'unknown';
     const known = AUDIENCE[reason];
     if (known === undefined) unknownReason(reason);
     const index = event.data['index'];
+    const indexed = known === 'escalation' && typeof index === 'number';
+    const wantsBase = stamp !== undefined && (known === 'step0' || indexed);
+    if (wantsBase && !isPlanBase(stamp.planBase) && !planBaseReported) {
+      planBaseReported = true;
+      unknownReason(droppedStamp('planBase', stamp.planBase));
+    }
+    if (stamp?.at === true && !isDecisionAt(event.at)) unknownReason(droppedStamp('at', event.at));
     out.push({
       v: 1,
       source: 'incident',
@@ -192,7 +243,9 @@ export function notificationsOf(
       severity: change.severity,
       reason,
       audience: known ?? 'incident',
-      ...(known === 'escalation' && typeof index === 'number' ? { index } : {}),
+      ...(indexed ? { index } : {}),
+      ...(stamp?.at === true && isDecisionAt(event.at) ? { at: event.at } : {}),
+      ...(wantsBase && isPlanBase(stamp.planBase) ? { planBase: stamp.planBase } : {}),
     });
   }
   return out;

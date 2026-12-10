@@ -38,8 +38,8 @@ describe('webhookDnsOf', () => {
 
   it('a configuration without cloud probe settings (built before T-355) uses the default public resolvers', async () => {
     const net = recording();
-    const { cloudProbe: _dropped, ...older } = loadConfig(BASE);
-    const config: WorkerConfig = older;
+    const { appDatabase, systemDatabase, amqpUrl, redisUrl, locations, scheduler, prefetch, notifier } = loadConfig(BASE);
+    const config: WorkerConfig = { appDatabase, systemDatabase, amqpUrl, redisUrl, locations, scheduler, prefetch, notifier };
     await ask(webhookDnsOf(config, net.direct));
     expect(net.asked.map((q) => q.server)).toEqual([{ address: '1.1.1.1', port: 53 }]);
   });

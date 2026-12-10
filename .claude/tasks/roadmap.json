@@ -10494,7 +10494,7 @@
         "apps/status/src/app.test.ts",
         "apps/status/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "additive contract field with a reviewed table row",
         "status page header shows the name",

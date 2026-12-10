@@ -44,8 +44,10 @@ past SHIFT_HORIZON_MS (35 days, a parameter) or when off call. Overrides truncat
   1970..9999 UTC, the instants core computes; outside it is `validation_failed` at its field.
 - Truncation: at most 2000 overrides per schedule are read for a question (the newest). When there are more, the timeline and every
   simulated step naming that schedule carry `overrides_truncated` (logged as `oncall.overrides_truncated`). A write is never judged on a
-  cut window (T-284): an override, a swap request or a swap accept whose range touches more than 2000 overrides is refused with 409
-  `invalid_state` (field `body.ends_at` for the first two), nothing is written; a shorter range is judged.
+  cut window (T-284): an override, a swap request or a swap accept whose range touches more than 2000 overrides, and a new rotation
+  order with more than 2000 overrides in the next 120 days (Q-40), is refused with 409 `invalid_state` (field `body.ends_at` for the
+  override and the swap request, `body.members` for the order) before anything is written. A swap request or accept gets core's own
+  refusal first (not the recipient, handled already, a swap with oneself, ...); only one core takes is refused for the cut.
 - `GET .../overrides` lists in winning order: the newest `created_at` first, of the same instant the greater id (core's order; the
   store reads `created_at DESC, id` as the worker, so the controller sorts the ties).
 - Restrictions: the contract has one record per layer, stored as a list of `{type: 'critical_only', from, to}` (what the worker reads); a

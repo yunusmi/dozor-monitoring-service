@@ -233,7 +233,11 @@ export class SchedulesController {
     const added = ctx.body.members.findIndex((m) => !layer.members.includes(m) && !members.has(m));
     if (added >= 0) throw new ApiError('validation_failed', 'not accepted: unknown_user', { field: `body.members[${added}]` });
     const window = { from: now, to: now + SAME_PERSON_CHECK_DAYS * DAY_MS };
-    const overrides = await this.store.overridesIn(t, before.id, new Date(window.from), new Date(window.to), MAX_OVERRIDES);
+    const read = await this.store.overridesIn(t, before.id, new Date(window.from), new Date(window.to), MAX_OVERRIDES + 1);
+    const { rows: overrides, truncated } = capped(read, MAX_OVERRIDES);
+    if (truncated) this.logger.warn('oncall.overrides_truncated', { orgId: t.orgId, scheduleId: before.id, limit: MAX_OVERRIDES });
+    // Q-40 is never judged on a cut window: more overrides in the next SAME_PERSON_CHECK_DAYS than are read is refused (409).
+    refuseTruncated(truncated, MAX_OVERRIDES, 'body.members');
     const { schedule } = coreScheduleOf(next, overrides, departedOf(next, members), window);
     refuseSamePerson(schedule, window.from, window.to, 'body.members');
     await this.store.updateLayerMembers(t, layer.id, ctx.body.members);
@@ -305,11 +309,12 @@ export class SchedulesController {
       throw new ApiError('limit_reached', `a schedule has at most ${MAX_PENDING_SWAPS} pending swap requests`);
     }
     this.#warnings(t, loaded);
-    refuseTruncated(loaded.truncated, MAX_OVERRIDES, 'body.ends_at');
     const existing = (await this.store.pendingSwaps(t, loaded.rec.id, ctx.now, new Date(startsAt), new Date(endsAt))).map(coreSwapOf);
     const id = uuidv7(now);
     const result = createSwapRequest(loaded.converted.schedule, { id, fromUserId: member.userId, toUserId, startsAt, endsAt }, existing, now);
     if (!result.ok) throw swapRefusal(result.error);
+    // Core's own refusal first (it says what is wrong with the request); a request it took is still not stored on a cut window.
+    refuseTruncated(loaded.truncated, MAX_OVERRIDES, 'body.ends_at');
     const row = await this.store.insertSwap(t, { id, scheduleId: loaded.rec.id, fromUserId: member.userId, toUserId, startsAt: new Date(startsAt), endsAt: new Date(endsAt) });
     for (const note of result.notify) await this.store.insertOutbox(t, swapOutboxPayload(note));
     const answer = swapAnswer(row);
@@ -329,9 +334,10 @@ export class SchedulesController {
     const request = await this.store.findSwap(t, ctx.params.id, 'no_key_update');
     if (request === null) throw notFound('swap request');
     this.#warnings(t, loaded);
-    refuseTruncated(loaded.truncated, MAX_OVERRIDES);
     const result = acceptSwap(loaded.converted.schedule, coreSwapOf(request), member.userId, now);
     if (!result.ok) throw swapRefusal(result.error);
+    // Core's own refusal first (not the recipient, handled already, expired); an accept it took is still not stored on a cut window.
+    refuseTruncated(loaded.truncated, MAX_OVERRIDES);
     const accepted = await this.store.acceptSwap(t, request.id, ctx.now);
     if (accepted === null) throw swapRefusal('oncall.swap.already_handled');
     const override = await this.store.insertOverride(t, {

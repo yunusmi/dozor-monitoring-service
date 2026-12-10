@@ -3,7 +3,7 @@
 import { Module, type INestApplication } from '@nestjs/common';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { FoundationError } from '../../app/index.ts';
-import { call, errorCode, fakeDatabase, startApi, type TestMember } from '../../../test/http.ts';
+import { type Answer, call, errorCode, fakeDatabase, startApi, type TestMember } from '../../../test/http.ts';
 import { PoliciesController } from './policies.controller.ts';
 import { SchedulesController } from './schedules.controller.ts';
 import type { NewOverride, NewSwap, OnCallStore, OverrideRecord, ScheduleRecord, SwapRecord } from './store.ts';
@@ -50,9 +50,10 @@ interface Scene {
   readonly inserted: NewOverride[];
   readonly outbox: unknown[];
   readonly swaps: NewSwap[];
+  readonly reordered: (readonly string[])[];
 }
 
-const scene: Scene = { stored: [], notEnded: null, insertedAt: NOW, swap: null, inserted: [], outbox: [], swaps: [] };
+const scene: Scene = { stored: [], notEnded: null, insertedAt: NOW, swap: null, inserted: [], outbox: [], swaps: [], reordered: [] };
 
 const unused = (): never => {
   throw new FoundationError('oncall http test: not used by these routes');
@@ -64,7 +65,10 @@ const store: OnCallStore = {
   listSchedules: unused,
   findSchedule: (_t, sid) => Promise.resolve(sid === SCHEDULE ? rec : null),
   insertSchedule: unused,
-  updateLayerMembers: unused,
+  updateLayerMembers: (_t, _layerId, list) => {
+    scene.reordered.push([...list]);
+    return Promise.resolve();
+  },
   overridesIn: () => Promise.resolve([...scene.stored]),
   countOverridesEndingAfter: () => Promise.resolve(scene.notEnded ?? scene.stored.length),
   insertOverride: (_t, o) => {
@@ -107,6 +111,7 @@ function override(userId: string, createdAt: number, n: number, from = MONDAY, t
 const manyOverrides = (count: number): OverrideRecord[] => Array.from({ length: count }, (_, i) => override(C, NOW - 10_000 - i, 1000 + i));
 
 const iso = (ms: number): string => new Date(ms).toISOString();
+const messageOf = (answer: Answer): string => String((answer.body['error'] as Record<string, unknown> | undefined)?.['message']);
 
 describe('on-call routes with an in-memory store', () => {
   let app: INestApplication;
@@ -131,6 +136,7 @@ describe('on-call routes with an in-memory store', () => {
     scene.inserted.length = 0;
     scene.outbox.length = 0;
     scene.swaps.length = 0;
+    scene.reordered.length = 0;
     audits.length = 0;
   });
 
@@ -234,7 +240,20 @@ describe('on-call routes with an in-memory store', () => {
     for (const answer of [await ask(), await accept()]) {
       expect(answer.status).toBe(409);
       expect(errorCode(answer)).toBe('invalid_state');
+      expect(messageOf(answer)).toContain('more than 2000 overrides');
     }
+    // core's own refusal comes first on a cut window: a swap with oneself, an accept by someone else, a request handled already
+    const self = await call(base, `/api/v1/schedules/${SCHEDULE}/swap-requests`, { method: 'POST', user: A, body: { to_user_id: A, ...wednesday } });
+    expect(self.body).toMatchObject({ error: { code: 'validation_failed', field: 'body.to_user_id' } });
+    const stranger = await call(base, `/api/v1/swap-requests/${SWAP}/accept`, { method: 'POST', user: C });
+    expect(stranger.status).toBe(403);
+    expect(errorCode(stranger)).toBe('forbidden');
+    scene.swap = { ...scene.swap, status: 'accepted', decidedAt: new Date(NOW - 1_000) };
+    const handled = await accept();
+    expect(handled.status).toBe(409);
+    expect(errorCode(handled)).toBe('invalid_state');
+    expect(messageOf(handled)).toContain('oncall.swap.already_handled');
+    scene.swap = { ...scene.swap, status: 'pending', decidedAt: null };
     expect(scene.swaps).toEqual([]);
     expect(scene.inserted).toEqual([]);
     expect(scene.outbox).toEqual([]);
@@ -257,5 +276,21 @@ describe('on-call routes with an in-memory store', () => {
     const timeline = await call(base, `/api/v1/schedules/${SCHEDULE}/timeline?${range}`, { user: A });
     const primary = (timeline.body['layers'] as { segments: { user_id: string | null }[] }[])[0];
     expect(primary?.segments[0]?.user_id).toBe(C);
+  });
+
+  it('a new rotation order whose next 120 days hold more overrides than are read is refused (409) before Q-40 is judged', async () => {
+    const reorder = () => call(base, `/api/v1/schedules/${SCHEDULE}/layers/primary`, { method: 'PATCH', user: A, body: { members: [C, B, A] } });
+    scene.stored = manyOverrides(2001);
+    const refused = await reorder();
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ error: { code: 'invalid_state', field: 'body.members' } });
+    expect(scene.reordered).toEqual([]);
+    expect(audits).toEqual([]);
+    // exactly at the limit the window is whole: judged and stored
+    scene.stored = manyOverrides(2000);
+    const changed = await reorder();
+    expect(changed.status).toBe(200);
+    expect(scene.reordered).toEqual([[C, B, A]]);
+    expect(audits).toHaveLength(1);
   });
 });

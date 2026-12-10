@@ -8616,7 +8616,9 @@
       ],
       "owns": [
         "apps/api/src/app/auth.ts",
-        "apps/api/src/modules/incidents/**"
+        "apps/api/src/modules/incidents/**",
+        "apps/api/src/modules/push/authenticator.ts",
+        "apps/api/src/modules/push/authenticator.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -9042,7 +9044,7 @@
         "packages/contracts/src/agents/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration with catalog and RLS",
         "bounded (1000 per agent)",
@@ -9051,7 +9053,8 @@
       ],
       "evidence": [
         "db 546, contracts 328, api 1108, openapi 55 unit ok; migrate/rollback/migrate ok; DB integration 1712 + migrations 132 ok; agents integration 28 ok; check-diff 23 ok",
-        "review r1: unbounded discover.result write rate per connection"
+        "review r1: unbounded discover.result write rate per connection",
+        "r1 fixes c0e8cfc0: api 1142, db 546 unit ok; migrate/rollback/migrate ok; DB integration 1673 ok; agents integration 29 ok; check-diff 25 ok"
       ],
       "review": null,
       "blockers": [],
@@ -10932,7 +10935,13 @@
       ],
       "owns": [
         "apps/api/src/modules/status/status.controller.ts",
-        "apps/api/src/modules/status/status.integration.ts"
+        "apps/api/src/modules/status/status.integration.ts",
+        "apps/api/src/modules/public/domains.ts",
+        "apps/api/src/modules/public/domains.test.ts",
+        "apps/api/src/app/probe-steps.ts",
+        "apps/api/src/app/probe-steps.test.ts",
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/modules/status/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12411,7 +12420,20 @@
         "apps/worker/src/domains/probe.ts",
         "apps/api/src/modules/domains/verifier.ts",
         "apps/api/src/modules/alerting/channel-test.ts",
-        "apps/worker/src/worker.ts"
+        "apps/worker/src/worker.ts",
+        "apps/api/src/modules/checks/probe.ts",
+        "apps/api/src/modules/checks/probe.test.ts",
+        "apps/worker/src/checks/rules.ts",
+        "apps/worker/src/runner/index.ts",
+        "apps/worker/src/runner/index.test.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/src/checks/network.test.ts",
+        "apps/worker/src/checks/execute.test.ts",
+        "apps/worker/src/domains/probe.test.ts",
+        "apps/api/src/modules/domains/verifier.test.ts",
+        "apps/api/src/modules/alerting/channel-test.test.ts",
+        "apps/worker/src/worker.webhook-dns.test.ts",
+        "apps/worker/src/worker.push.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

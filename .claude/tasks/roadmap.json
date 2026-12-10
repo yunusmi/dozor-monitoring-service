@@ -12663,7 +12663,7 @@
         "apps/worker/src/janitor/scopes.integration.ts",
         "apps/worker/src/domains/reverify.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "sweep and janitor audit rows carry source system",
         "tests",

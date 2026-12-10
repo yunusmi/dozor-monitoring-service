@@ -5,9 +5,9 @@
 // "opens after flap_n of flap_m ..."). A change of either side must change both.
 import { decideRound, type EscalationGap, type Round, type RoundParams } from '@dozor/core/incidents';
 import { describe, expect, it } from 'vitest';
-import type { Query } from './escalate.ts';
+import { CLOCK_SQL, type Query } from './escalate.ts';
 import { decideManualOpening, INTERIM_MANUAL_OPEN_PARAMS, insertStatement, type ManualOpeningInput, openManual } from './open.ts';
-import { IncidentNotifySchema, outboxStatement, type Row } from './rows.ts';
+import { DECISION_AT_MAX, DECISION_AT_MIN, IncidentNotifySchema, outboxStatement, PLAN_BASE_MAX, type Row } from './rows.ts';
 
 const ORG = '0190a1b2-c3d4-7e5f-8a9b-0000000000f1';
 const ENV = '0190a1b2-c3d4-7e5f-8a9b-0000000000e1';
@@ -89,8 +89,9 @@ describe('a manual opening is an opening of the engine', () => {
       expect(mine.events.map((e) => [e.type, e.at])).toEqual(engine.events.map((e) => [e.type, e.at]));
       expect(mine.events[1]).toEqual(engine.events[1]);
       expect(mine.events[0]).toEqual({ type: 'opened', at: T0, actorId: ACTOR, data: { manual: true, serviceId: SERVICE, severity: 'critical', maintenance: false } });
-      // The worker's integration test: one message, reason opened, the step-0 audience.
-      expect(mine.payloads).toEqual([{ v: 1, source: 'incident', incidentId: NEW_ID, envId: ENV, severity: 'critical', reason: 'opened', audience: 'step0' }]);
+      // The worker's integration test: one message, reason opened, the step-0 audience; stamped with the decision instant and the plan
+      // base of the new incident (T-299, as the worker's agent offline sweep stamps its openings).
+      expect(mine.payloads).toEqual([{ v: 1, source: 'incident', incidentId: NEW_ID, envId: ENV, severity: 'critical', reason: 'opened', audience: 'step0', at: T0, planBase: 0 }]);
       expect(mine.problem).toBeNull();
     });
   }
@@ -106,6 +107,19 @@ describe('a manual opening is an opening of the engine', () => {
     const broken = manual({ gap: { kind: 'gap', ms: Number.NaN } });
     expect(broken.incident.escalateAt).toBe(T0);
     expect(broken.problem).toBe('escalation gap');
+  });
+
+  it('T-299: a decision instant outside 2020..2100 opens the same incident; the message goes without at and the drop is reported', () => {
+    for (const at of [DECISION_AT_MIN - 1, DECISION_AT_MAX + 1]) {
+      const mine = manual({ at });
+      expect(mine.payloads).toEqual([{ v: 1, source: 'incident', incidentId: NEW_ID, envId: ENV, severity: 'critical', reason: 'opened', audience: 'step0', planBase: 0 }]);
+      expect(mine.problem).toBe(`dropped at=${String(at)}`);
+      expect(mine.incident.startedAt).toBe(at);
+    }
+    // With a broken gap too: both are reported.
+    expect(manual({ at: DECISION_AT_MAX + 1, gap: { kind: 'gap', ms: Number.NaN } }).problem).toBe(`escalation gap; dropped at=${String(DECISION_AT_MAX + 1)}`);
+    expect(manual({ at: DECISION_AT_MAX }).payloads[0]?.at).toBe(DECISION_AT_MAX);
+    expect(manual({ at: DECISION_AT_MIN }).payloads[0]?.at).toBe(DECISION_AT_MIN);
   });
 
   it('under the label (whileMuted = label) it is the engine opening in a window: nobody told, nothing armed', () => {
@@ -186,13 +200,27 @@ describe('statements', () => {
     expect(IncidentNotifySchema.safeParse({ ...payload, audience: 'escalation', index: 2 }).success).toBe(true);
     expect(IncidentNotifySchema.safeParse({ ...payload, index: -1 }).success).toBe(false);
   });
+
+  it('T-299: the stamp bounds are the worker\'s (notifier/oncall/instants.ts, notifier/core/payload.ts) and the schema holds them', () => {
+    expect([DECISION_AT_MIN, DECISION_AT_MAX, PLAN_BASE_MAX]).toEqual([Date.UTC(2020, 0, 1), Date.UTC(2100, 0, 1), 1_000_000]);
+    const payload = { v: 1, source: 'incident', incidentId: NEW_ID, envId: ENV, severity: 'critical', reason: 'opened', audience: 'step0' } as const;
+    for (const ok of [{ at: DECISION_AT_MIN }, { at: DECISION_AT_MAX }, { planBase: 0 }, { planBase: PLAN_BASE_MAX }, { at: T0, planBase: 3 }]) {
+      expect(IncidentNotifySchema.safeParse({ ...payload, ...ok }).success).toBe(true);
+      expect(JSON.parse(String(outboxStatement(ORG, { ...payload, ...ok }).values[1]))).toEqual({ ...payload, ...ok });
+    }
+    for (const bad of [{ at: DECISION_AT_MIN - 1 }, { at: DECISION_AT_MAX + 1 }, { at: T0 + 0.5 }, { at: String(T0) }, { planBase: -1 }, { planBase: PLAN_BASE_MAX + 1 }, { planBase: 1.5 }]) {
+      expect(IncidentNotifySchema.safeParse({ ...payload, ...bad }).success).toBe(false);
+    }
+  });
 });
 
 describe('openManual', () => {
-  function scripted(o: { windows?: Row[] } = {}): { query: Query; calls: { sql: string; values: readonly unknown[] }[] } {
+  /** `clock`: what the database clock answers (T-299); by default T0, while the caller's `now` is a day later and never read. */
+  function scripted(o: { windows?: Row[]; clock?: Row[] } = {}): { query: Query; calls: { sql: string; values: readonly unknown[] }[] } {
     const calls: { sql: string; values: readonly unknown[] }[] = [];
     const query: Query = (sql, values = []) => {
       calls.push({ sql, values });
+      if (sql === CLOCK_SQL) return Promise.resolve(o.clock ?? [{ now_at: new Date(T0) }]);
       if (sql.includes('FROM policy_bindings')) return Promise.resolve([]);
       if (sql.includes('FROM memberships')) return Promise.resolve([{ user_id: ACTOR }]);
       if (sql.includes('FROM maintenance_windows')) return Promise.resolve(o.windows ?? []);
@@ -208,7 +236,7 @@ describe('openManual', () => {
       query: db.query,
       orgId: ORG,
       id: NEW_ID,
-      now: T0,
+      now: T0 + 24 * 60 * MIN,
       envId: ENV,
       serviceId,
       severity: 'critical',
@@ -225,6 +253,7 @@ describe('openManual', () => {
     expect(opened).toMatchObject({ number: 7, messages: 1, problem: null, policy: { policyId: null, snapshot: { policyId: 'admins' } } });
     const kinds = db.calls.map((c) => c.sql.split(/\s+/).slice(0, 4).join(' '));
     expect(kinds).toEqual([
+      "SELECT date_trunc('milliseconds', statement_timestamp()) AS",
       'SELECT policy_id, service_id, check_kind,',
       'SELECT user_id FROM memberships',
       'SELECT starts_at, ends_at, service_ids',
@@ -235,7 +264,31 @@ describe('openManual', () => {
     const events = db.calls.find((c) => c.sql.startsWith('INSERT INTO incident_events'));
     expect(events?.values.filter((v) => v === 'opened' || v === 'notified')).toEqual(['opened', 'notified']);
     const outbox = db.calls.find((c) => c.sql.startsWith('INSERT INTO outbox'));
-    expect(JSON.parse(String(outbox?.values[1]))).toEqual({ v: 1, source: 'incident', incidentId: NEW_ID, envId: ENV, severity: 'critical', reason: 'opened', audience: 'step0' });
+    expect(JSON.parse(String(outbox?.values[1]))).toEqual({ v: 1, source: 'incident', incidentId: NEW_ID, envId: ENV, severity: 'critical', reason: 'opened', audience: 'step0', at: T0, planBase: 0 });
+  });
+
+  it('T-299: decided at the database clock, read first (after the caller\'s locks): started_at, the timer and the stamp, never the caller\'s now', async () => {
+    const at = T0 + 7 * MIN;
+    const db = scripted({ clock: [{ now_at: new Date(at) }] });
+    await open(db);
+    expect(db.calls[0]?.sql).toBe(CLOCK_SQL);
+    expect(db.calls.filter((c) => c.sql === CLOCK_SQL)).toHaveLength(1);
+    const insert = db.calls.find((c) => c.sql.startsWith('INSERT INTO incidents'));
+    // started_at ($11), last_notified_at, last_step_at and last_alert_at ($18..$20) at the clock of the database.
+    expect([10, 17, 18, 19].map((i) => insert?.values[i])).toEqual([new Date(at), new Date(at), new Date(at), new Date(at)]);
+    expect(db.calls.flatMap((c) => c.values).some((v) => v instanceof Date && v.getTime() >= T0 + 24 * 60 * MIN)).toBe(false);
+    const window = db.calls.find((c) => c.sql.includes('FROM maintenance_windows'));
+    expect(window?.values[1]).toEqual(new Date(at));
+    const outbox = db.calls.find((c) => c.sql.startsWith('INSERT INTO outbox'));
+    expect(JSON.parse(String(outbox?.values[1]))).toMatchObject({ at, planBase: 0 });
+  });
+
+  it('T-299: a database without a clock rolls the opening back before anything is read or written', async () => {
+    for (const clock of [[], [{ now_at: null }], [{ now_at: 'now' }], [{ now_at: new Date(Number.NaN) }]]) {
+      const db = scripted({ clock });
+      await expect(open(db)).rejects.toThrow(/no clock/);
+      expect(db.calls.map((c) => c.sql)).toEqual([CLOCK_SQL]);
+    }
   });
 
   it('a window over the service decides by the parameter; an incident without a service reads no window', async () => {

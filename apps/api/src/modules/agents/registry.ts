@@ -129,6 +129,8 @@ export class AgentRegistry {
   private refusals = 0;
   private lastRefusalLog = Number.NEGATIVE_INFINITY;
   private readonly budgets = new Map<string, AgentBudget>();
+  /** When this process last stored a discover.result list of each agent (T-252), for the minimum interval between writes. */
+  private readonly discoveryWrites = new Map<string, number>();
 
   constructor(
     readonly limits: RegistryLimits = limitsForHeap(),
@@ -181,6 +183,23 @@ export class AgentRegistry {
     const budget = new AgentBudget(now);
     this.budgets.set(agentId, budget);
     return budget;
+  }
+
+  /**
+   * Whether a discover.result list of the agent may be written now: none was stored by this process within `minIntervalMs` (T-252 review,
+   * kept here like the budget, so a reconnect does not reset it). Per process: an agent that moves to another process may write there once.
+   */
+  discoveryDue(agentId: string, now: number, minIntervalMs: number): boolean {
+    const last = this.discoveryWrites.get(agentId);
+    return last === undefined || !(now - last < minIntervalMs);
+  }
+
+  /** A list of the agent was stored at `now`. Entries older than `minIntervalMs` are forgotten once there are many. */
+  noteDiscovery(agentId: string, now: number, minIntervalMs: number): void {
+    if (this.discoveryWrites.size >= this.live.size + MAX_IDLE_BUDGETS) {
+      for (const [id, at] of this.discoveryWrites) if (!(now - at < minIntervalMs)) this.discoveryWrites.delete(id);
+    }
+    this.discoveryWrites.set(agentId, now);
   }
 
   has(agentId: string): boolean {

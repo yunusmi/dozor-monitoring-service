@@ -426,7 +426,7 @@ describe('the domain re-verification (T-277)', () => {
     expect(worker.domainReverify).not.toBeNull();
     expect(h.state.reverifyOptions).toHaveLength(1);
     expect(h.state.reverifyOptions[0]).toMatchObject({ params: { intervalMs: 6 * 3_600_000, graceMs: 72 * 3_600_000 } });
-    expect(h.state.probeSettings).toEqual([{ denyCidrs: ['203.0.113.0/24'] }]);
+    expect(h.state.probeSettings).toEqual([{ denyCidrs: ['203.0.113.0/24'], resolvers: [{ address: '1.1.1.1', port: 53 }, { address: '1.0.0.1', port: 53 }] }]);
     await worker.close(10);
     expect(h.state.calls).toContain('reverify.stop');
   });

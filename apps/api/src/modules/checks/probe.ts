@@ -14,15 +14,20 @@
 // of the checkers for names, `toTestResponse` for the rest (an IP literal, a redirect to one, a data checker that was refused).
 import {
   type Clock,
+  type CloudProbeSettings,
+  CloudProbeSettingsError,
+  cloudPolicySpec,
+  cloudProbeSettings as sharedSettings,
   createNetworkPolicy,
+  denyCidrsFrom as sharedDenyCidrs,
+  publicResolverTransport,
+  resolversFrom as sharedResolvers,
   type Dialer,
   type DnsServer,
   type DnsTransport,
   type NetworkPolicy,
   NetworkPolicy as Policy,
   nodeDialer,
-  nodeDnsTransport,
-  parseCidr,
   parseHost,
   parseIp,
   type ProbeEnv,
@@ -70,151 +75,40 @@ export const PROBE_TOOLS = Symbol('dozor.checks.probe-tools');
 type Env = Readonly<Record<string, string | undefined>>;
 
 /**
- * The operator settings of everything the API reaches under the cloud policy (test runs, URL imports, channel tests), T-203:
- *  - CLOUD_PROBE_DENY_CIDRS: networks Dozor itself must never be asked to reach although they are public (its own public addresses,
- *    its load balancers, a NAT64 prefix of its network), comma separated CIDRs. REQUIRED when NODE_ENV=production (the API does
- *    not start without it); elsewhere empty.
- *  - CLOUD_PROBE_RESOLVERS: the public resolvers a name is resolved through (`ip`, `ip:port`, `[ipv6]:port`; bare IPv6 means
- *    port 53), comma separated, at most MAX_PROBE_RESOLVERS, tried in order. Each must be an address the cloud policy allows
- *    (public, outside CLOUD_PROBE_DENY_CIDRS): a resolver of Dozor's own network would answer its internal names. Unset or empty:
- *    DEFAULT_PROBE_RESOLVERS, never the resolver of the API machine.
- * A malformed value stops the start; the messages name the variable, never the value.
+ * The operator settings of everything the API reaches under the cloud policy (test runs, URL imports, channel tests, the domains
+ * verifier): CLOUD_PROBE_DENY_CIDRS (required when NODE_ENV=production) and CLOUD_PROBE_RESOLVERS. One implementation, shared with
+ * the worker: @dozor/checkers/cloud public-resolvers.ts (T-203, T-355), which documents both. Here its errors become the
+ * FoundationError of the API start; the messages name the variable, never the value.
  */
-export const CLOUD_PROBE_ENV = { denyCidrs: 'CLOUD_PROBE_DENY_CIDRS', resolvers: 'CLOUD_PROBE_RESOLVERS' } as const;
+export { CLOUD_PROBE_ENV, type CloudProbeSettings, DEFAULT_PROBE_RESOLVERS, MAX_PROBE_RESOLVERS, publicResolverTransport } from '@dozor/checkers/cloud';
 
-/** The public resolvers used when CLOUD_PROBE_RESOLVERS is not set: the operator of the default resolver of DNS checks (CLOUD_RULES.dns). */
-export const DEFAULT_PROBE_RESOLVERS: readonly DnsServer[] = Object.freeze([
-  { address: '1.1.1.1', port: 53 },
-  { address: '1.0.0.1', port: 53 },
-]);
-export const MAX_PROBE_RESOLVERS = 4;
-const MAX_DENY_CIDRS = 256;
-const MAX_SETTING_CHARS = 16_384;
-
-const listOf = (name: string, value: string | undefined, max: number): string[] => {
-  if (value === undefined || value.trim() === '') return [];
-  if (value.length > MAX_SETTING_CHARS) throw new FoundationError(`${name}: the value is too long`);
-  const items = value.split(',').map((item) => item.trim());
-  if (items.some((item) => item === '')) throw new FoundationError(`${name}: an empty item in the list`);
-  if (items.length > max) throw new FoundationError(`${name}: more than ${String(max)} items`);
-  return items;
+const started = <T>(read: () => T): T => {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof CloudProbeSettingsError) throw new FoundationError(error.message);
+    throw error;
+  }
 };
 
-const publicPolicy = (denyCidrs: readonly string[]): NetworkPolicy =>
-  createNetworkPolicy({ addresses: { kind: 'public_only' }, denyCidrs: [...denyCidrs], ports: 'any' });
-
 /** CLOUD_PROBE_DENY_CIDRS as a list the network policy accepts (production requirement: cloudProbeSettings). */
-export function denyCidrsFrom(env: Env): readonly string[] {
-  const name = CLOUD_PROBE_ENV.denyCidrs;
-  const cidrs = listOf(name, env[name], MAX_DENY_CIDRS);
-  if (cidrs.some((cidr) => parseCidr(cidr) === null)) throw new FoundationError(`${name}: not a CIDR (address/prefix)`);
-  // A second line: the policy of the checkers parses the list again.
-  try {
-    publicPolicy(cidrs);
-  } catch (error) {
-    if (!(error instanceof Error)) throw error;
-    throw new FoundationError(`${name}: the network policy refuses this value`);
-  }
-  return Object.freeze([...new Set(cidrs)]);
-}
-
-const PORT = /^[0-9]{1,5}$/;
-
-function resolverOf(name: string, text: string): DnsServer {
-  const bracketed = /^\[([^\]]+)\](?::([^:]+))?$/.exec(text);
-  const v4 = /^([^:]+):([^:]+)$/.exec(text);
-  const [address, portText] = bracketed !== null ? [bracketed[1], bracketed[2]] : v4 !== null ? [v4[1], v4[2]] : [text, undefined];
-  const ip = address === undefined ? null : parseIp(address);
-  // `[1.2.3.4]` is not a spelling of an IPv4 address; a bare IPv6 address carries no port
-  if (ip === null || (bracketed !== null && ip.family === 4)) throw new FoundationError(`${name}: not an IP address with an optional port`);
-  if (portText === undefined) return { address: ip.text, port: 53 };
-  const port = PORT.test(portText) ? Number(portText) : Number.NaN;
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new FoundationError(`${name}: a port is 1-65535`);
-  return { address: ip.text, port };
-}
+export const denyCidrsFrom = (env: Env): readonly string[] => started(() => sharedDenyCidrs(env));
 
 /** CLOUD_PROBE_RESOLVERS, each one judged by the cloud policy with `denyCidrs`; DEFAULT_PROBE_RESOLVERS when unset or empty. */
-export function resolversFrom(env: Env, denyCidrs: readonly string[]): readonly DnsServer[] {
-  const name = CLOUD_PROBE_ENV.resolvers;
-  const items = listOf(name, env[name], MAX_PROBE_RESOLVERS);
-  const policy = publicPolicy(denyCidrs);
-  const servers = items.length === 0 ? DEFAULT_PROBE_RESOLVERS : items.map((item) => resolverOf(name, item));
-  for (const server of servers) {
-    const ip = parseIp(server.address);
-    if (ip === null || !Policy.allowsAddress(policy, ip)) {
-      throw new FoundationError(`${name}: a resolver must be a public address outside ${CLOUD_PROBE_ENV.denyCidrs} (not one of Dozor's own network)`);
-    }
-  }
-  const unique = new Map(servers.map((server) => [`${server.address}|${String(server.port)}`, server] as const));
-  return Object.freeze([...unique.values()]);
-}
-
-export interface CloudProbeSettings {
-  readonly denyCidrs: readonly string[];
-  readonly resolvers: readonly DnsServer[];
-}
+export const resolversFrom = (env: Env, denyCidrs: readonly string[]): readonly DnsServer[] => started(() => sharedResolvers(env, denyCidrs));
 
 /** The settings of the environment; NODE_ENV=production without CLOUD_PROBE_DENY_CIDRS does not start (fail closed). */
-export function cloudProbeSettings(env: Env): CloudProbeSettings {
-  const denyCidrs = denyCidrsFrom(env);
-  if (denyCidrs.length === 0 && env['NODE_ENV'] === 'production') {
-    throw new FoundationError(
-      `${CLOUD_PROBE_ENV.denyCidrs} is required in production: the public and load-balancer addresses of Dozor itself must be refused to test runs`,
-    );
-  }
-  return { denyCidrs, resolvers: resolversFrom(env, denyCidrs) };
-}
+export const cloudProbeSettings = (env: Env): CloudProbeSettings => started(() => sharedSettings(env));
 
 /**
  * Addresses Dozor itself must never be asked to reach although they are public: CLOUD_PROBE_DENY_CIDRS of the environment, read
- * once when the module loads (channel tests of alerting use it too).
+ * once when the module loads.
  */
 export const DENY_CIDRS: readonly string[] = denyCidrsFrom(process.env);
 
 /** The cloud: public addresses only, any port, never `denyCidrs`. */
 export function cloudPolicy(denyCidrs: readonly string[] = DENY_CIDRS): NetworkPolicy {
-  return publicPolicy(denyCidrs);
-}
-
-/** Answers that end a query: another resolver would say the same, or the run is over. Anything else tries the next resolver. */
-const FINAL_DNS_CODES: ReadonlySet<string> = new Set(['ENOTFOUND', 'ENODATA', 'ECANCELLED', 'EBADNAME']);
-
-const codeOf = (error: Error): string | null => {
-  const code: unknown = Reflect.get(error, 'code');
-  return typeof code === 'string' ? code : null;
-};
-
-const timedOut = (): Error => Object.assign(new Error('DNS query timed out'), { code: 'ETIMEOUT' });
-
-/**
- * A DNS transport that never asks the resolver of the machine: a query that names no server (the addresses of a host to dial,
- * also after a redirect, and a resolver of a DNS check given by name) goes to `servers`, in order, within the time of the query;
- * the next one is asked only when one fails (timeout, refusal, SERVFAIL), never after a "no such name". A query that names its
- * server (a DNS check with a resolver address, already judged by the policy in the checker) goes to that server.
- */
-export function publicResolverTransport(servers: readonly DnsServer[], direct: DnsTransport = nodeDnsTransport, now: () => number = () => performance.now()): DnsTransport {
-  if (servers.length === 0 || servers.length > MAX_PROBE_RESOLVERS) throw new RangeError('a public resolver transport needs 1 to 4 resolvers');
-  const list = Object.freeze(servers.map((server) => ({ address: server.address, port: server.port })));
-  return {
-    query: async (query) => {
-      if (query.server !== null) return direct.query(query);
-      const started = now();
-      let last: Error = timedOut();
-      for (const server of list) {
-        const timeoutMs = Math.floor(query.timeoutMs - (now() - started));
-        if (query.signal.aborted || !(timeoutMs >= 1)) break;
-        try {
-          return await direct.query({ ...query, server, timeoutMs });
-        } catch (error) {
-          if (!(error instanceof Error)) throw error;
-          const code = codeOf(error);
-          if (query.signal.aborted || (code !== null && FINAL_DNS_CODES.has(code))) throw error;
-          last = error;
-        }
-      }
-      throw last;
-    },
-  };
+  return createNetworkPolicy(cloudPolicySpec(denyCidrs));
 }
 
 /** What the API reaches the outside with: the public resolvers and the deny list of `env` (cloudProbeSettings). */

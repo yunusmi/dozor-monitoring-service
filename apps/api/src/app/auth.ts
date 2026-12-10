@@ -34,8 +34,12 @@ export type Principal =
   | { readonly kind: 'agent'; readonly agentId: string; readonly orgId: string }
   /** A secret in the path (heartbeat): the object it names. */
   | { readonly kind: 'path_token'; readonly orgId: string; readonly objectId: string }
-  /** A one-time token of a push or Telegram action: acts as this person in this company. */
-  | { readonly kind: 'action_token'; readonly orgId: string; readonly userId: string };
+  /**
+   * A one-time token of a push or Telegram action: acts as this person in this company, on this incident only (T-239). `incidentId`
+   * (lower case) is the incident the token was made for: a route of another incident answers 404. `tokenId` is the id of its row
+   * (never the secret): the route uses the token up in the transaction of the request, so a refused action leaves it unused.
+   */
+  | { readonly kind: 'action_token'; readonly orgId: string; readonly userId: string; readonly incidentId: string; readonly tokenId: string };
 
 type AuthKind = Exclude<AuthMethod['kind'], 'public'>;
 

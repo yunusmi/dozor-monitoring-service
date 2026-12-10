@@ -160,6 +160,9 @@ export const access: AreaAccess = {
     ),
     incident_snoozes: tenant(siud(['org_id', 'incident_id', 'user_id', 'until'], ['until'])),
     scheduled_sends: tenant(sid(['org_id', 'kind', 'key'])),
+    // ---- agents (T-252) ----
+    // The gateway replaces an agent's list: DELETE and INSERT, never UPDATE.
+    agent_discoveries: tenant(sid(['org_id', 'agent_id', 'kind', 'host', 'port', 'seen_at'])),
   },
   withoutRls: { check_results: RESULT },
   views: {
@@ -188,6 +191,7 @@ export const access: AreaAccess = {
     'public.check_subscriber_components()',
     'public.reset_domain_verification()',
     'public.outbox_delete_realtime_only()',
+    'public.check_agent_discoveries_bound()',
   ],
   // Chunks, compressed chunks, materialization tables and the partial and direct views of the aggregates. No grant at all is declared
   // there: any grant in this schema is red.

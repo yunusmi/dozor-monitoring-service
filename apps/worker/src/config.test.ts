@@ -446,3 +446,53 @@ describe('domain re-verification (T-277)', () => {
     }
   });
 });
+
+describe('the cloud probe (CLOUD_PROBE_*, T-355)', () => {
+  it('defaults: the public resolvers, no deny list of Dozor own addresses outside production', () => {
+    expect(loadConfig(base).cloudProbe).toEqual({
+      denyCidrs: [],
+      resolvers: [
+        { address: '1.1.1.1', port: 53 },
+        { address: '1.0.0.1', port: 53 },
+      ],
+    });
+  });
+
+  it('reads the resolvers and the deny list as the API does', () => {
+    const config = loadConfig({ ...base, CLOUD_PROBE_DENY_CIDRS: '203.0.113.0/24', CLOUD_PROBE_RESOLVERS: '9.9.9.9, [2620:fe::fe]:5353' });
+    expect(config.cloudProbe).toEqual({
+      denyCidrs: ['203.0.113.0/24'],
+      resolvers: [
+        { address: '9.9.9.9', port: 53 },
+        { address: '2620:fe::fe', port: 5353 },
+      ],
+    });
+  });
+
+  it('does not start in production without CLOUD_PROBE_DENY_CIDRS, also without locations', () => {
+    expect(failure({ ...base, NODE_ENV: 'production' })).toMatch(/^CLOUD_PROBE_DENY_CIDRS is required in production/);
+    expect(failure({ ...base, NODE_ENV: 'production', WORKER_SCHEDULER: 'off', WORKER_LOCATIONS: '' })).toMatch(/required in production/);
+    expect(loadConfig({ ...base, NODE_ENV: 'production', CLOUD_PROBE_DENY_CIDRS: '203.0.113.0/24' }).cloudProbe?.denyCidrs).toEqual(['203.0.113.0/24']);
+  });
+
+  it.each([
+    [{ CLOUD_PROBE_DENY_CIDRS: '10.0.0.0' }, /^CLOUD_PROBE_DENY_CIDRS: /],
+    [{ CLOUD_PROBE_RESOLVERS: '10.0.0.1' }, /^CLOUD_PROBE_RESOLVERS: /],
+    [{ CLOUD_PROBE_RESOLVERS: 'dns.google' }, /^CLOUD_PROBE_RESOLVERS: /],
+    [{ CLOUD_PROBE_RESOLVERS: '8.8.8.8', CLOUD_PROBE_DENY_CIDRS: '8.8.8.0/24' }, /^CLOUD_PROBE_RESOLVERS: /],
+  ])('refuses %j with a typed error that names the variable, never the value', (extra, message) => {
+    const text = failure({ ...base, ...extra });
+    expect(text).toMatch(message);
+    expect(text).not.toContain('dns.google');
+  });
+
+  it('Dozor own addresses join the deny lists of the domain look-up and the webhooks', () => {
+    const env = { ...webhookOnly, CLOUD_PROBE_DENY_CIDRS: '93.184.216.0/24', DOMAIN_REVERIFY_DENY_CIDRS: '198.51.100.0/24', NOTIFIER_WEBHOOK_DENY_CIDRS: '93.184.216.0/24' };
+    const config = loadConfig(env);
+    expect(config.domainReverify?.denyCidrs).toEqual(['198.51.100.0/24', '93.184.216.0/24']);
+    expect(config.notifier?.webhook?.policy.denyCidrs).toEqual(['93.184.216.0/24']);
+    const policy = createNetworkPolicy(config.notifier!.webhook!.policy);
+    expect(NetworkPolicy.allowsAddress(policy, parseIp('93.184.216.9')!)).toBe(false);
+    expect(NetworkPolicy.allowsAddress(policy, parseIp('93.184.215.14')!)).toBe(true);
+  });
+});

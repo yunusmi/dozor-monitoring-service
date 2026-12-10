@@ -224,6 +224,10 @@ export function defineAgent(sequelize: Sequelize) {
     declare ip: CreationOptional<string | null>;
     declare status: CreationOptional<(typeof AGENT_STATUSES)[number]>;
     declare createdAt: CreationOptional<Date>;
+    /** When the stored list of discovered services was received (T-252, migration 0003-96); null: none reported yet. */
+    declare discoveredAt: CreationOptional<Date | null>;
+    /** The time of the connection that sent that list: a list of an older connection never replaces it. */
+    declare discoveryConnectedAt: CreationOptional<Date | null>;
   }
   Agent.init(
     {
@@ -237,6 +241,8 @@ export function defineAgent(sequelize: Sequelize) {
       ip: inetOrNull('ip'),
       status: { ...text('status'), defaultValue: 'offline' },
       createdAt: filled('created_at'),
+      discoveredAt: timeOrNull('discovered_at'),
+      discoveryConnectedAt: timeOrNull('discovery_connected_at'),
     },
     { sequelize, tableName: 'agents' },
   );

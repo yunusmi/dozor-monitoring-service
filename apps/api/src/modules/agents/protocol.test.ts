@@ -84,7 +84,7 @@ describe('messages of an agent', () => {
       result({ v: 1, outcome: 'fail' }),
       { type: 'discover.result', items: [{ kind: 'postgres', host: 'db', port: 5432 }] },
     ]) {
-      expect(decodeAgentMessage(frame(message), false)).toEqual({ ok: true, message, droppedKeys: 0 });
+      expect(decodeAgentMessage(frame(message), false)).toEqual({ ok: true, message, droppedKeys: 0, droppedItems: 0 });
     }
   });
 
@@ -100,6 +100,29 @@ describe('messages of an agent', () => {
     expect(reason(frame({ ...result(null), check_id: 'not-a-uuid' }))).toBe('invalid');
     expect(reason(Buffer.from('{"type":"heartbeat"'))).toBe('syntax');
     expect(reason(Buffer.alloc(MAX_AGENT_MESSAGE_BYTES + 1, 0x20))).toBe('too_large');
+  });
+
+  it('discover.result (T-252): an item the contract refuses is left out and counted, the list stays; the envelope stays strict', () => {
+    const good = { kind: 'postgres', host: 'db', port: 5432 };
+    const decoded = decodeAgentMessage(
+      frame({
+        type: 'discover.result',
+        items: [good, { kind: 'mysql', host: 'db', port: 3306 }, { ...good, port: 0 }, { ...good, host: '' }, { ...good, extra: 1 }, 'x', null, { ...good, port: 65535 }],
+      }),
+      false,
+    );
+    expect(decoded).toEqual({ ok: true, message: { type: 'discover.result', items: [good, { ...good, port: 65535 }] }, droppedKeys: 0, droppedItems: 6 });
+    const reason = (value: unknown) => {
+      const d = decodeAgentMessage(frame(value), false);
+      return d.ok ? 'ok' : d.reason;
+    };
+    expect(reason({ type: 'discover.result', items: [] })).toBe('ok');
+    expect(reason({ type: 'discover.result', items: [], extra: 1 })).toBe('invalid');
+    expect(reason({ type: 'discover.result', items: {} })).toBe('invalid');
+    expect(reason({ type: 'discover.result' })).toBe('invalid');
+    // more than 1000 items: the bounded parser refuses the array before the contract sees it
+    expect(reason({ type: 'discover.result', items: Array.from({ length: 1001 }, () => good) })).not.toBe('ok');
+    expect(reason({ type: 'discover.result', items: Array.from({ length: 1000 }, () => good) })).toBe('ok');
   });
 
   it('a payload key the parser drops is counted, the result stays', () => {

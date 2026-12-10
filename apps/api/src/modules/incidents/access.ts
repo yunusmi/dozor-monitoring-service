@@ -1,7 +1,8 @@
 // Who sees and changes an incident (Q-51, T-147): a member (ctx.member, also the person of a push/Telegram action token) or an API token
 // (ctx.principal). Both go through core with the environments of the company read in the transaction of the request: viewScope /
 // tokenViewScope for a list, objectView for one incident (404 when not visible), canChange / tokenCanChange for every change with the
-// stored incident read and locked in the same transaction. The same pattern as the checks and services modules.
+// stored incident read and locked in the same transaction. The same pattern as the checks and services modules. An action token is
+// further bound to its own incident (assertOwnIncident, T-239).
 import { can, canChange, type ChangedObject, type ObjectView, objectView, type Subject, tokenCan, tokenCanChange } from '@dozor/core/config';
 import { ApiError, FoundationError, type RequestContext, tokenViewScope, viewScope } from '../../app/index.ts';
 import { loadTokenAccess } from '../tokens/access.ts';
@@ -13,6 +14,15 @@ export type IncidentAction = 'incidents.ack' | 'incidents.escalate' | 'incidents
 
 export const incidentNotFound = (): ApiError => new ApiError('not_found', 'no such incident');
 const scopeDenied = (): ApiError => new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
+
+/**
+ * A push or Telegram action token acts on its own incident only (T-239): `id` (the path, lower case) must be the incident of the token,
+ * else 404 as if it did not exist, before anything is read, locked or written (the token stays good for its own incident). Every other
+ * caller passes. Called by every incident route that takes an id, also those whose contract does not accept the action way.
+ */
+export function assertOwnIncident(ctx: RequestContext, id: string): void {
+  if (ctx.principal.kind === 'action_token' && ctx.principal.incidentId.toLowerCase() !== id.toLowerCase()) throw incidentNotFound();
+}
 
 /** What core needs to place an incident: its environment and, when it is about a service that still exists, the service's. */
 export interface IncidentPlace {

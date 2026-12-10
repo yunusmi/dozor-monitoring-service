@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
+import { issueToken } from '@dozor/crypto/tokens';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DATABASE_PACKAGE, url } from '../../../test/slots.ts';
@@ -12,6 +13,7 @@ import { addMember, appDatabase, type Company, createCompany, createPerson, KEY,
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
+import { apiModule as push } from '../push/module.ts';
 import { apiModule as services } from '../services/module.ts';
 import { apiModule as tokens } from '../tokens/module.ts';
 import { apiModule as ws } from '../ws/module.ts';
@@ -31,24 +33,7 @@ class HeaderAuthenticator implements Authenticator {
   }
 }
 
-/**
- * The one-time token of a push or Telegram action has no authenticator yet (T-239). This test authenticator produces the principal the
- * pipeline already knows (`action_token`: this person in this company), so the incident routes are tested with it as they stand.
- */
-const ACTION_HEADER = 'x-test-action-user';
-let actionOrg = '';
-
-@Injectable()
-class ActionAuthenticator implements Authenticator {
-  readonly kind = 'action_token' as const;
-  authenticate(request: AuthRequest): Promise<Principal | null> {
-    const user = request.headers[ACTION_HEADER];
-    if (typeof user !== 'string') return Promise.resolve(null);
-    return Promise.resolve({ kind: 'action_token', orgId: actionOrg, userId: user });
-  }
-}
-
-@Module({ providers: [HeaderAuthenticator, ActionAuthenticator], exports: [HeaderAuthenticator, ActionAuthenticator] })
+@Module({ providers: [HeaderAuthenticator], exports: [HeaderAuthenticator] })
 class AuthModule {}
 
 interface Answer {
@@ -81,14 +66,11 @@ let a: Company;
 let devEnv: string;
 let serviceId: string;
 
-async function call(path: string, options: { method?: string; body?: unknown; user?: Person; key?: string; token?: string; action?: Person } = {}): Promise<Answer> {
+/** `token`: an API token or a push action token (`dz_ack_`, see actionToken), sent as the Bearer. */
+async function call(path: string, options: { method?: string; body?: unknown; user?: Person; key?: string; token?: string } = {}): Promise<Answer> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> =
-    options.action !== undefined
-      ? { [ACTION_HEADER]: options.action.userId }
-      : options.token === undefined
-        ? { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId }
-        : { authorization: `Bearer ${options.token}` };
+    options.token === undefined ? { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId } : { authorization: `Bearer ${options.token}` };
   if (method !== 'GET') headers['idempotency-key'] = options.key ?? randomUUID();
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(`${base}/api/v1${path}`, { method, headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }) });
@@ -191,6 +173,21 @@ async function createToken(by: Person, scopes: string[], envScope: string[] | nu
   return { id: String(answer.body['id']), token: String(answer.body['token']) };
 }
 
+/** A push action token row as the worker writes it (only the SHA-256), bound to `incidentId` and `person`; the `dz_ack_` secret. */
+async function actionToken(incidentId: string, person: Person): Promise<string> {
+  const issued = issueToken('ack');
+  await q(
+    `INSERT INTO ack_tokens (org_id, id, incident_id, user_id, token_hash, actions, expires_at)
+     VALUES ($1, $2, $3, $4, $5, ARRAY['ACK', 'ESCALATE', 'SNOOZE'], now() + interval '30 minutes')`,
+    [a.orgId, uuidv7(), incidentId, person.userId, issued.hash],
+  );
+  return issued.token.expose();
+}
+
+/** used_at of the token of `incidentId` and `person` (null: still good). */
+const usedAt = async (incidentId: string, person: Person): Promise<unknown> =>
+  (await q('SELECT used_at FROM ack_tokens WHERE incident_id = $1 AND user_id = $2', [incidentId, person.userId]))[0]?.['used_at'];
+
 function gate(): { readonly open: () => void; readonly wait: Promise<void> } {
   let open = (): void => undefined;
   const wait = new Promise<void>((resolve) => {
@@ -206,7 +203,6 @@ beforeAll(async () => {
   viewer = await createPerson(db);
   orphan = await createPerson(db);
   a = await createCompany(db, owner);
-  actionOrg = a.orgId;
   const gone = uuidv7();
   devEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
     await models.Environment.create({ orgId, id: gone, name: 'Gone', key: 'gone', oncallEnabled: false }, { transaction });
@@ -221,7 +217,7 @@ beforeAll(async () => {
     database: db,
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
-    modules: [services, ws, tokens, incidents, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator, ActionAuthenticator] }],
+    modules: [services, ws, tokens, incidents, push, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }],
   });
   await app.listen(0, '127.0.0.1');
   base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
@@ -348,7 +344,10 @@ describe('changing', () => {
     expect(esc.status, JSON.stringify(esc.body)).toBe(200);
     expect(esc.body).toMatchObject({ escalated: true });
     expect(await stateOf(id)).toMatchObject({ level: 1, escalated: true });
-    expect(await outbox(id)).toEqual([{ v: 1, source: 'incident', incidentId: id, envId: devEnv, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 1 }]);
+    // T-299: stamped with the decision instant (the step's last_step_at, the database clock) and the plan base.
+    const [stepped] = await q('SELECT last_step_at FROM incidents WHERE id = $1', [id]);
+    const at = stepped?.['last_step_at'] instanceof Date ? stepped['last_step_at'].getTime() : null;
+    expect(await outbox(id)).toEqual([{ v: 1, source: 'incident', incidentId: id, envId: devEnv, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 1, at, planBase: 0 }]);
     expect(await eventTypes(id)).toEqual(['escalated', 'notified']);
   });
 
@@ -532,7 +531,7 @@ describe('ack against the escalation timer (T-051 "Timers are rows")', () => {
 
 // ---- T-233 ------------------------------------------------------------------------------------------------------------------
 
-const create = (body: Record<string, unknown>, options: { user?: Person; key?: string; token?: string; action?: Person } = {}) =>
+const create = (body: Record<string, unknown>, options: { user?: Person; key?: string; token?: string } = {}) =>
   call('/incidents', { method: 'POST', body: { env_id: a.envId, service_id: serviceId, severity: 'critical', title: 'Checkout down', ...body }, ...options });
 
 const rowOf = async (id: string) => {
@@ -568,7 +567,8 @@ describe('POST /incidents: a manual opening is an opening of the engine (T-233)'
     expect(events.map((e) => e['type'])).toEqual(['notified', 'opened']);
     expect(events.find((e) => e['type'] === 'opened')).toMatchObject({ actor_id: owner.userId, data: { manual: true, serviceId, severity: 'critical', maintenance: false } });
     expect(events.find((e) => e['type'] === 'notified')).toMatchObject({ actor_id: null, data: { reason: 'opened' } });
-    expect(await outbox(id)).toEqual([{ v: 1, source: 'incident', incidentId: id, envId: a.envId, severity: 'critical', reason: 'opened', audience: 'step0' }]);
+    // T-299: stamped with the decision instant (started_at, the database clock) and the plan base of the new incident.
+    expect(await outbox(id)).toEqual([{ v: 1, source: 'incident', incidentId: id, envId: a.envId, severity: 'critical', reason: 'opened', audience: 'step0', at: time(row['started_at']), planBase: 0 }]);
     const audit = await auditOf(id);
     expect(audit.map((r) => r.action)).toEqual(['incidents.create']);
     expect(JSON.stringify(audit.map((r) => r.diff))).not.toContain('Checkout down');
@@ -731,28 +731,88 @@ describe('API tokens and action tokens on the incident routes (T-233)', () => {
 
   it('an action token (the person of a push or Telegram action) acks and escalates as that person, within its environments; nothing else', async () => {
     const dev = await newIncident({ env: devEnv });
-    const acked = await call(`/incidents/${dev}/ack`, { method: 'POST', body: { source: 'ios' }, action: devOnly });
+    const acked = await call(`/incidents/${dev}/ack`, { method: 'POST', body: { source: 'ios' }, token: await actionToken(dev, devOnly) });
     expect(acked.status, JSON.stringify(acked.body)).toBe(200);
     expect(acked.body).toMatchObject({ status: 'acknowledged', acked_by: devOnly.userId });
     const other = await newIncident({ env: devEnv });
-    const esc = await call(`/incidents/${other}/escalate`, { method: 'POST', action: devOnly });
+    const esc = await call(`/incidents/${other}/escalate`, { method: 'POST', token: await actionToken(other, devOnly) });
     expect(esc.status, JSON.stringify(esc.body)).toBe(200);
     expect((await eventRows(other)).find((e) => e['type'] === 'escalated')?.['actor_id']).toBe(devOnly.userId);
-    // Outside its environments: as if it did not exist. A viewer's action token changes nothing.
-    expect((await call(`/incidents/${await newIncident()}/ack`, { method: 'POST', body: { source: 'ios' }, action: devOnly })).status).toBe(404);
-    expect((await call(`/incidents/${await newIncident()}/ack`, { method: 'POST', body: { source: 'ios' }, action: viewer })).body.error?.code).toBe('forbidden');
+    // Outside its environments: as if it did not exist. A viewer's action token changes nothing. Neither uses its token up.
+    const prod = await newIncident();
+    expect((await call(`/incidents/${prod}/ack`, { method: 'POST', body: { source: 'ios' }, token: await actionToken(prod, devOnly) })).status).toBe(404);
+    expect(await usedAt(prod, devOnly)).toBeNull();
+    const seen = await newIncident();
+    expect((await call(`/incidents/${seen}/ack`, { method: 'POST', body: { source: 'ios' }, token: await actionToken(seen, viewer) })).body.error?.code).toBe('forbidden');
+    expect(await usedAt(seen, viewer)).toBeNull();
     // Routes without the action way refuse it as unauthenticated: resolve, notes, create, reading.
     const third = await newIncident({ env: devEnv });
+    const bearer = await actionToken(third, devOnly);
     for (const answer of [
-      await call(`/incidents/${third}/resolve`, { method: 'POST', action: devOnly }),
-      await call(`/incidents/${third}/notes`, { method: 'POST', body: { text: 'x' }, action: devOnly }),
-      await create({ env_id: devEnv }, { action: devOnly }),
-      await call(`/incidents/${third}`, { action: devOnly }),
+      await call(`/incidents/${third}/resolve`, { method: 'POST', token: bearer }),
+      await call(`/incidents/${third}/notes`, { method: 'POST', body: { text: 'x' }, token: bearer }),
+      await create({ env_id: devEnv }, { token: bearer }),
+      await call(`/incidents/${third}`, { token: bearer }),
     ]) {
       expect(answer.status).toBe(401);
     }
     expect(await stateOf(third)).toMatchObject({ status: 'triggered' });
+    expect(await usedAt(third, devOnly)).toBeNull();
   });
+});
+
+describe('an action token acts on its own incident only and is used up with its action alone (T-239)', () => {
+  /** Every route whose contract accepts the action way (authenticator.test.ts pins the list). */
+  const ROUTES = [
+    { name: 'ack', body: { source: 'ios' } },
+    { name: 'escalate', body: undefined },
+    { name: 'snooze', body: { minutes: 15 } },
+  ] as const;
+  const act = (route: (typeof ROUTES)[number], id: string, bearer: string) =>
+    call(`/incidents/${id}/${route.name}`, { method: 'POST', token: bearer, ...(route.body === undefined ? {} : { body: route.body }) });
+  const snoozes = async (id: string) => (await q('SELECT user_id FROM incident_snoozes WHERE incident_id = $1', [id])).length;
+
+  for (const route of ROUTES) {
+    it(`${route.name}: the id of another incident is 404 and changes nothing; the token stays good for its own incident, once`, async () => {
+      const own = await newIncident();
+      const foreign = await newIncident();
+      const bearer = await actionToken(own, owner);
+      const before = await stateOf(foreign);
+      const wrong = await act(route, foreign, bearer);
+      expect([wrong.status, wrong.body.error?.code]).toEqual([404, 'not_found']);
+      expect(await stateOf(foreign)).toEqual(before);
+      expect(await eventTypes(foreign)).toEqual([]);
+      expect(await auditOf(foreign)).toEqual([]);
+      expect(await snoozes(foreign)).toBe(0);
+      expect(await usedAt(own, owner)).toBeNull();
+      // Its own incident, the id in upper case: acts, and the token is used.
+      const right = await act(route, own.toUpperCase(), bearer);
+      expect(right.status, JSON.stringify(right.body)).toBe(200);
+      expect(await usedAt(own, owner)).toBeInstanceOf(Date);
+      const again = await act(route, own, bearer);
+      expect([again.status, again.body.error?.code]).toEqual([401, 'token_invalid']);
+    });
+
+    it(`${route.name}: a refused action (403 role, 409 resolved) leaves the token unused`, async () => {
+      const open = await newIncident();
+      expect((await act(route, open, await actionToken(open, viewer))).body.error?.code).toBe('forbidden');
+      expect(await usedAt(open, viewer)).toBeNull();
+      const resolved = await newIncident({ status: 'resolved' });
+      const refused = await act(route, resolved, await actionToken(resolved, owner));
+      expect([refused.status, refused.body.error?.code], JSON.stringify(refused.body)).toEqual([409, 'invalid_state']);
+      // Used up inside the request transaction: the refusal rolled the use back with the action.
+      expect(await usedAt(resolved, owner)).toBeNull();
+      expect(await snoozes(resolved)).toBe(0);
+    });
+
+    it(`${route.name}: two requests at once with the same token: exactly one acts, the other is token_invalid`, async () => {
+      const id = await newIncident();
+      const bearer = await actionToken(id, owner);
+      const answers = await Promise.all([act(route, id, bearer), act(route, id, bearer)]);
+      expect(answers.map((x) => x.status).sort()).toEqual([200, 401]);
+      expect(answers.find((x) => x.status === 401)?.body.error?.code).toBe('token_invalid');
+    });
+  }
 });
 
 describe('resolving a root incident: its absorbed incidents are released, not resolved (T-233)', () => {
@@ -806,6 +866,7 @@ describe('resolving a root incident: its absorbed incidents are released, not re
     expect(time(freed['last_notified_at'])).toBe(at);
     // The wait after step 0 of its own copy (5 min).
     expect(time(freed['escalate_at'])).toBe(at + 5 * MIN);
+    // A release writes no stamp (T-299 leaves release.ts out): the fan-out reads the row's created_at and the stored plan base.
     expect(await outbox(never)).toEqual([{ v: 1, source: 'incident', incidentId: never, envId: a.envId, severity: 'critical', reason: 'first_notice', audience: 'step0' }]);
     expect(await rowOf(labelled)).toMatchObject({ grouped_into: root, maintenance: true });
     expect(await rowOf(closed)).toMatchObject({ grouped_into: root, status: 'resolved' });
@@ -859,5 +920,85 @@ describe('resolving a root incident: its absorbed incidents are released, not re
     expect(answer.status, JSON.stringify(answer.body)).toBe(200);
     expect(await rowOf(root)).toMatchObject({ status: 'resolved' });
     expect(await rowOf(child)).toMatchObject({ grouped_into: null, status: 'triggered' });
+  });
+});
+
+// ---- T-299 ------------------------------------------------------------------------------------------------------------------
+
+describe('the API writers stamp the decision instant on the database clock and the plan base (T-299, DECISIONS T-212)', () => {
+  /** The database clock, read in its own statement (the decision reads it the same way inside the request's transaction). */
+  const dbClock = async (): Promise<number> => {
+    const [row] = await q("SELECT date_trunc('milliseconds', statement_timestamp()) AS now_at");
+    const at = time(row?.['now_at']);
+    if (at === null) throw new Error('no database clock');
+    return at;
+  };
+  /** The notify rows of one incident with created_at: now() of the transaction that wrote them, i.e. its start on the database clock. */
+  const written = async (id: string) =>
+    (await q("SELECT payload, created_at FROM outbox WHERE kind = 'notify' AND payload ->> 'incidentId' = $1 ORDER BY id", [id])).map((r) => ({
+      payload: r['payload'] as Record<string, unknown>,
+      createdAt: time(r['created_at']),
+    }));
+  const plan = async (id: string) => {
+    const [row] = await q('SELECT last_step_at, escalate_at, escalation_level, escalation_plan_base FROM incidents WHERE id = $1', [id]);
+    return { lastStepAt: time(row?.['last_step_at']), escalateAt: time(row?.['escalate_at']), level: Number(row?.['escalation_level']), planBase: Number(row?.['escalation_plan_base']) };
+  };
+
+  it('escalate: at is the database time of the decision transaction (its last_step_at and timer); planBase follows a restart of the plan', async () => {
+    const id = await newIncident();
+    const seen: { index: unknown; planBase: unknown; at: number }[] = [];
+    for (const [i, expected] of [[1, 0], [2, 0], [3, 3]] as const) {
+      const before = await dbClock();
+      const esc = await call(`/incidents/${id}/escalate`, { method: 'POST' });
+      expect(esc.status, JSON.stringify(esc.body)).toBe(200);
+      const after = await dbClock();
+      const rows = await written(id);
+      expect(rows).toHaveLength(i);
+      const last = rows[i - 1];
+      const at = last?.payload['at'];
+      if (typeof at !== 'number') throw new Error(`no at in ${JSON.stringify(last?.payload)}`);
+      // Within the window of the request on the database clock, not before its transaction began (created_at), and the very instant
+      // the decision wrote into the row (last_step_at): one clock for the row, its timer and its message.
+      expect(before).toBeLessThanOrEqual(last?.createdAt ?? Number.POSITIVE_INFINITY);
+      expect(last?.createdAt ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(at);
+      expect(at).toBeLessThanOrEqual(after);
+      const state = await plan(id);
+      expect(state).toMatchObject({ lastStepAt: at, level: i, planBase: expected });
+      expect(last?.payload).toMatchObject({ audience: 'escalation', index: i, planBase: expected });
+      seen.push({ index: last?.payload['index'], planBase: last?.payload['planBase'], at });
+    }
+    // Index 3 is past the copy's last level: the plan restarts there and the message carries the new base, as the stored row does.
+    expect(seen.map((m) => [m.index, m.planBase])).toEqual([[1, 0], [2, 0], [3, 3]]);
+    expect(seen[0]?.at ?? 0).toBeLessThanOrEqual(seen[1]?.at ?? 0);
+  });
+
+  it('escalate: the first timer is armed from the same database instant as the stamp', async () => {
+    const id = await newIncident();
+    const esc = await call(`/incidents/${id}/escalate`, { method: 'POST' });
+    expect(esc.status, JSON.stringify(esc.body)).toBe(200);
+    const [message] = await written(id);
+    const at = message?.payload['at'];
+    expect(typeof at).toBe('number');
+    expect(await plan(id)).toMatchObject({ lastStepAt: at, escalateAt: Number(at) + 5 * MIN });
+  });
+
+  it('POST /incidents: at is the database time of the opening (started_at, last_step_at, the timer); planBase 0 on its step-0 message', async () => {
+    const before = await dbClock();
+    const made = await create({});
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const after = await dbClock();
+    const id = String(made.body['id']);
+    const row = await rowOf(id);
+    const rows = await written(id);
+    expect(rows.map((r) => r.payload)).toEqual([
+      { v: 1, source: 'incident', incidentId: id, envId: a.envId, severity: 'critical', reason: 'opened', audience: 'step0', at: time(row['started_at']), planBase: 0 },
+    ]);
+    const at = Number(rows[0]?.payload['at']);
+    expect(before).toBeLessThanOrEqual(rows[0]?.createdAt ?? Number.POSITIVE_INFINITY);
+    expect(rows[0]?.createdAt ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(at);
+    expect(at).toBeLessThanOrEqual(after);
+    expect([time(row['last_step_at']), time(row['last_notified_at']), time(row['last_alert_at'])]).toEqual([at, at, at]);
+    // The answer shows the instant the row holds.
+    expect(made.body['started_at']).toBe(new Date(at).toISOString());
   });
 });

@@ -102,8 +102,14 @@ Not built here: `/postmortem/draft` (see "Not done").
 - Manual opening, `INTERIM_MANUAL_OPEN_PARAMS` (open, reported with T-233): `whileMuted: 'notify'` (a person opening an incident of a
   service in a suppressing window pages step 0 at once, as Q-89 `allow`; `label` would follow the engine, but no round ever lifts the
   label of an incident without a check); `checkKind: null` (a binding that names a check kind never binds a manual incident).
-- Action tokens: no authenticator exists yet (T-239). The integration test uses a test authenticator that produces the pipeline's
-  `action_token` principal; ack, escalate and snooze accept it (contract WRITE_OR_ACTION), the other routes answer 401.
+- Action tokens (T-054 authenticator in modules/push, T-239 binding): ack, escalate and snooze accept a push/Telegram `dz_ack_` token
+  (contract WRITE_OR_ACTION), the other routes answer 401. The principal carries the incident of the token: a route of another incident
+  answers 404 (`assertOwnIncident`, before anything is read or locked; also called by the routes that never accept the way). The token
+  is used up in the transaction of the request (`useActionToken` in `lockedForChange`, after the incident lock and the access check;
+  the route's push action ACK / ESCALATE / SNOOZE must be in the token's `actions`, other routes refuse the token `token_invalid`):
+  a refused action (403 role, 404, 409 resolved, any fault) rolls the use back, so a press that changed nothing never burns it; a
+  success or a no-change repeat uses it. Of two requests with the same token the second waits for the incident row and then is
+  `token_invalid` (401). The integration tests use the real authenticator and token rows as the worker writes them.
 
 ## Not done
 

@@ -7468,7 +7468,9 @@
         "T-166"
       ],
       "owns": [
-        "apps/api/src/modules/checks/probe.ts"
+        "apps/api/src/modules/checks/probe.ts",
+        "apps/api/src/modules/checks/probe.test.ts",
+        "apps/api/src/modules/checks/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -8882,12 +8884,14 @@
       "owns": [
         "apps/api/src/app/modules.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "runs under 15 s alone or has a justified timeout",
         "no flake in a full api run under load"
       ],
-      "evidence": [],
+      "evidence": [
+        "modules.test 1.4-1.9 s alone (was 2-7 s); api unit 1129 ok; lint/typecheck ok; check-diff ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -10070,14 +10074,16 @@
         "apps/api/src/modules/slo/test-support.ts",
         "apps/api/src/modules/slo/analytics.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a write on a truncated window answers 409 with a test",
         "partial overlap 409 test",
         "tie order documented or fixed",
         "unit, tsc, eslint, oncall integration green"
       ],
-      "evidence": [],
+      "evidence": [
+        "api lint/typecheck ok; unit 1135 ok; oncall integration 28 ok; check-diff 8 ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -10822,7 +10828,7 @@
         "apps/worker/src/notifier/push/off.ts",
         "apps/worker/src/notifier/push/off.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "step0 test fails if step0 is removed from the fromPayload check",
         "a dropped value is reported",
@@ -10831,7 +10837,9 @@
         "from the T-304 review: a test where the start fails after createPushChannel and the APNs transport is closed exactly once",
         "from the T-304 review: push_off cancellations are visible - a counter metric or a periodic warn, not only an info line per delivery"
       ],
-      "evidence": [],
+      "evidence": [
+        "4 commits; check-diff 9 files ok; orchestrator runs worker unit"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -12365,6 +12373,40 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-09T23:36:03.026Z"
+    },
+    {
+      "id": "T-355",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Cloud checks of the worker, the worker domain proof probe and the api domains verifier resolve through the public resolvers and refuse Dozor's own addresses (found during T-203): move publicResolverTransport to @dozor/checkers/cloud and use CLOUD_PROBE_RESOLVERS / CLOUD_PROBE_DENY_CIDRS everywhere a user-given name is resolved",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-203"
+      ],
+      "owns": [
+        "packages/checkers/src/cloud/**",
+        "apps/worker/src/checks/execute.ts",
+        "apps/worker/src/checks/network.ts",
+        "apps/worker/src/checks/README.md",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/domains/probe.ts",
+        "apps/api/src/modules/domains/verifier.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no query with server null reaches the host resolver in worker cloud checks, the worker domain proof probe or the api TXT verifier",
+        "Dozor's own addresses refused there too",
+        "one implementation shared from @dozor/checkers/cloud",
+        "tests",
+        "deploy configuration documented"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

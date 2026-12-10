@@ -1,6 +1,6 @@
 import type { Dialer, DnsQuery, DnsTransport, HttpCheckResult } from '@dozor/checkers/cloud';
 import { describe, expect, it } from 'vitest';
-import { DomainProofProbe, expectedValue, fileOutcome, MAX_TXT_RECORDS, TXT_PREFIX, txtOutcome } from './probe.ts';
+import { DomainProofProbe, expectedValue, fileOutcome, MAX_TXT_RECORDS, productionProofSettings, TXT_PREFIX, txtOutcome } from './probe.ts';
 
 const CHALLENGE = 'A'.repeat(43);
 const TXT_NAME = `TXT ${TXT_PREFIX}.example.com`;
@@ -182,5 +182,35 @@ describe('file proof', () => {
     const denied = probeWith({ 'A example.com': ['93.184.216.34'] }, { denyCidrs: ['93.184.216.0/24'] });
     expect(await denied.probe.look(fileLook)).toBe('unreachable');
     expect(denied.seen.dials).toEqual([]);
+  });
+});
+
+describe('the probe of the running worker (T-355)', () => {
+  const RESOLVERS = [{ address: '9.9.9.9', port: 53 }, { address: '8.8.8.8', port: 5353 }];
+
+  it('asks the TXT proof of the public resolvers, never the resolver of the machine', async () => {
+    const net = fakeNet({ [TXT_NAME]: [expectedValue(CHALLENGE)] });
+    const probe = new DomainProofProbe(productionProofSettings({ denyCidrs: [], resolvers: RESOLVERS, direct: net.dns, dialer: net.dialer }));
+    expect(await probe.look({ domain: 'example.com', method: 'dns', challenge: CHALLENGE })).toBe('verified');
+    expect(net.seen.queries.map((q) => q.server)).toEqual([RESOLVERS[0]]);
+  });
+
+  it('the file of a host of Dozor own addresses is never fetched; the host look-up goes to the public resolvers too', async () => {
+    const own = fakeNet({ 'A own.example.com': ['93.184.216.7'] });
+    const probe = new DomainProofProbe(productionProofSettings({ denyCidrs: ['93.184.216.0/24'], resolvers: RESOLVERS, direct: own.dns, dialer: own.dialer }));
+    expect(await probe.look({ domain: 'own.example.com', method: 'file', challenge: CHALLENGE })).toBe('unreachable');
+    expect(own.seen.dials).toEqual([]);
+    expect(own.seen.queries.length).toBeGreaterThan(0);
+    expect(own.seen.queries.every((q) => q.server !== null)).toBe(true);
+    // the same host outside the deny list is dialled
+    const open = fakeNet({ 'A own.example.com': ['93.184.216.7'] });
+    await new DomainProofProbe(productionProofSettings({ denyCidrs: [], resolvers: RESOLVERS, direct: open.dns, dialer: open.dialer })).look({ domain: 'own.example.com', method: 'file', challenge: CHALLENGE });
+    expect(open.seen.dials.map((d) => d.address)).toEqual(['93.184.216.7']);
+  });
+
+  it('defaults: 5 s, the system CAs', () => {
+    const settings = productionProofSettings({ denyCidrs: ['93.184.216.0/24'], resolvers: RESOLVERS });
+    expect(settings).toMatchObject({ timeoutMs: 5_000, denyCidrs: ['93.184.216.0/24'], trust: { kind: 'system' } });
+    expect(() => productionProofSettings({ denyCidrs: [], resolvers: [] })).toThrow(RangeError);
   });
 });

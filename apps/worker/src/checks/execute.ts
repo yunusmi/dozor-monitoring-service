@@ -1,7 +1,10 @@
 // One run of one check, INSIDE the isolated thread (src/runner/child.ts): the task goes in, the result row and the state for the next
 // run come out. The checkers apply the network profile of the task (the cloud: public addresses only) to every address they dial,
-// also after redirects. Never throws: a fault of the runner is a result of its own (internal_error, no_data).
+// also after redirects, and resolve every name through the public resolvers of the profile, never the resolver of the machine
+// (network.ts profileDns, T-355). Never throws: a fault of the runner is a result of its own (internal_error, no_data).
 import {
+  type Dialer,
+  type DnsTransport,
   type NetworkPolicy,
   type ProbeEnv,
   createNetworkPolicy,
@@ -25,7 +28,7 @@ import { type ApproveAddress, runNode } from '@dozor/checkers/node';
 import { POSTGRES_CODE_SUBJECTS, runPostgres } from '@dozor/checkers/postgres';
 import { RABBIT_CODE_SUBJECTS, type RabbitState, runRabbit } from '@dozor/checkers/rabbitmq';
 import { REDIS_CODE_SUBJECTS, type RedisState, runRedis } from '@dozor/checkers/redis';
-import { CloudGate, type DialReason } from './network.ts';
+import { CloudGate, type DialReason, profileDns } from './network.ts';
 import { type RawRun, runnerResult, toRunResult } from './result.ts';
 import {
   dnsRules,
@@ -82,7 +85,19 @@ interface Context {
   readonly signal: AbortSignal;
   readonly recorder: DialRecorder;
   readonly policy: NetworkPolicy;
+  readonly dns: DnsTransport;
+  readonly dialer: Dialer;
 }
+
+/** The network of a run: real sockets and c-ares (under the public resolvers of the profile). Tests give fakes. */
+export interface RunNetwork {
+  /** What the public resolvers of the profile are asked over (network.ts profileDns). */
+  readonly direct: DnsTransport;
+  /** The dialer of the HTTP, SSL and TCP checkers. */
+  readonly dialer: Dialer;
+}
+
+const REAL_NETWORK: RunNetwork = Object.freeze({ direct: nodeDnsTransport, dialer: nodeDialer });
 
 interface Ran {
   readonly raw: RawRun;
@@ -92,8 +107,8 @@ interface Ran {
 function probeEnv(context: Context): ProbeEnv {
   return {
     clock: systemClock,
-    dns: nodeDnsTransport,
-    dialer: nodeDialer,
+    dns: context.dns,
+    dialer: context.dialer,
     policy: context.policy,
     families: [4, 6],
     hideForbiddenNames: context.task.network.hideForbiddenNames,
@@ -247,15 +262,16 @@ const RUNS: { readonly [K in CloudKind]: Run } = {
 };
 
 /** Runs the checker of the task's kind. Never throws. */
-export async function executeTask(task: CheckTask, signal: AbortSignal): Promise<TaskOutput> {
+export async function executeTask(task: CheckTask, signal: AbortSignal, network: RunNetwork = REAL_NETWORK): Promise<TaskOutput> {
   let recorder: DialRecorder | null = null;
   try {
     const run = RUNS[task.kind] as Run | undefined;
     if (run === undefined) return { result: runnerResult(null, 'check_not_runnable'), state: null };
-    const gate = new CloudGate(task.network);
+    const gate = new CloudGate(task.network, network.direct);
     recorder = new DialRecorder(gate);
     const policy: NetworkPolicy = createNetworkPolicy(task.network.policy);
-    const ran = await run({ task, signal, recorder, policy });
+    const dns = profileDns(task.network, network.direct);
+    const ran = await run({ task, signal, recorder, policy, dns, dialer: network.dialer });
     const result = toRunResult(ran.raw, recorder.reason);
     // cancelled by the signal: the parent stopped the run and does not use a result
     if (result === null) return { result: runnerResult(task.kind, 'internal_error', { reason: 'cancelled' }), state: null };

@@ -5,7 +5,8 @@
 //
 // What a test does per type (INTERIM, see README.md):
 //  - webhook: one POST, SSRF-safe with the HTTP checker of @dozor/checkers (public addresses only, https on 443, no redirects, the name
-//    checked on every DNS answer), headers `X-Dozor-Event: test`, `X-Dozor-Delivery: dozor-test-<uuid>` and, with a secret, the
+//    resolved through the public resolvers of the cloud, never the resolver of the API machine, and checked on every DNS answer,
+//    Dozor's own addresses refused: CLOUD_PROBE_RESOLVERS, CLOUD_PROBE_DENY_CIDRS, T-203/T-355), headers `X-Dozor-Event: test`, `X-Dozor-Delivery: dozor-test-<uuid>` and, with a secret, the
 //    signature of the worker's scheme over an EMPTY body (the checker sends no body). 2xx is ok.
 //  - telegram: a company bot gets its webhook registered (TelegramBots, telegram.ts); a test message itself waits for T-311.
 //  - email, push: the senders live in the worker (T-052, T-054); the API cannot send them yet (T-311): `ok: false` with that reason.
@@ -14,7 +15,10 @@ import { webhookCanonicalString } from '@dozor/core/notify';
 import { signWebhook } from '@dozor/crypto/hmac';
 import type { Secret as Hidden } from '@dozor/crypto/redact';
 import {
+  cloudDnsTransport,
   createNetworkPolicy,
+  type Dialer,
+  type DnsTransport,
   type HttpCheckOptions,
   MAX_HEADER_CHARS,
   nodeDialer,
@@ -24,7 +28,7 @@ import {
   systemClock,
 } from '@dozor/checkers/cloud';
 import type { ProbeCaps } from '../../app/index.ts';
-import { DENY_CIDRS } from '../checks/probe.ts';
+import { cloudProbeSettings } from '../checks/probe.ts';
 
 export type TestRequest =
   | { readonly type: 'webhook'; readonly url: string; readonly secret: Hidden<string> | null }
@@ -93,15 +97,27 @@ export function testHeaders(secret: Hidden<string> | null, nowMs: number, delive
   return headers;
 }
 
+/** What a tester reaches the outside with; the running API gives none (the cloud probe settings of the process, real sockets). */
+export interface TesterNetwork {
+  /** The environment of the cloud probe settings (cloudProbeSettings of checks/probe.ts); default process.env. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  /** What the public resolvers are asked over (default the c-ares transport of the checkers); tests give a fake. */
+  readonly direct?: DnsTransport;
+  readonly dialer?: Dialer;
+}
+
 export class ProductionChannelTester implements ChannelTester {
   readonly #env: ProbeEnv;
 
-  constructor(denyCidrs: readonly string[] = DENY_CIDRS) {
+  constructor(network: TesterNetwork = {}) {
+    // NODE_ENV=production without CLOUD_PROBE_DENY_CIDRS does not start (as the test runs of checks/probe.ts)
+    const cloud = cloudProbeSettings(network.env ?? process.env);
     this.#env = Object.freeze<ProbeEnv>({
       clock: systemClock,
-      dns: nodeDnsTransport,
-      dialer: nodeDialer,
-      policy: createNetworkPolicy({ addresses: { kind: 'public_only' }, denyCidrs: [...denyCidrs], ports: [443] }),
+      // names go to the public resolvers, never to the resolver of the API machine
+      dns: cloudDnsTransport(cloud, network.direct ?? nodeDnsTransport),
+      dialer: network.dialer ?? nodeDialer,
+      policy: createNetworkPolicy({ addresses: { kind: 'public_only' }, denyCidrs: [...cloud.denyCidrs], ports: [443] }),
       families: [4, 6],
       hideForbiddenNames: true,
       trust: { kind: 'system' },

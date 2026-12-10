@@ -27,9 +27,30 @@ export const nullsFor = (names: readonly string[]): string => names.map(() => 'N
 
 /** The columns of core Incident (the copy of the policy is read apart: it is large and only the own incident needs it). */
 export const INCIDENT_COLUMN_NAMES = columnList([
-  'id', 'kind', 'env_id', 'root_check_id', 'root_service_id', 'agent_id', 'severity', 'status', 'started_at', 'acked_at', 'acked_by',
-  'resolved_at', 'escalated', 'escalation_level', 'escalation_plan_base', 'last_notified_at', 'last_step_at', 'last_alert_at',
-  'escalate_at', 'escalation_waits', 'maintenance', 'grouped_into', 'opened_round_at', 'closed_round_at',
+  'id',
+  'kind',
+  'env_id',
+  'root_check_id',
+  'root_service_id',
+  'agent_id',
+  'severity',
+  'status',
+  'started_at',
+  'acked_at',
+  'acked_by',
+  'resolved_at',
+  'escalated',
+  'escalation_level',
+  'escalation_plan_base',
+  'last_notified_at',
+  'last_step_at',
+  'last_alert_at',
+  'escalate_at',
+  'escalation_waits',
+  'maintenance',
+  'grouped_into',
+  'opened_round_at',
+  'closed_round_at',
 ]);
 
 /** INCIDENT_COLUMN_NAMES as a select list. */

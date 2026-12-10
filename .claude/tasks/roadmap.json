@@ -12649,7 +12649,7 @@
       "priority": "P2",
       "title": "Worker audit rows use source system (found during T-152): domains sweep and janitor scopes write AUDIT_SOURCE system instead of api",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-152"
       ],
@@ -12659,7 +12659,9 @@
         "apps/worker/src/janitor/scopes.ts",
         "apps/worker/src/janitor/scopes.test.ts",
         "apps/worker/src/domains/README.md",
-        "apps/worker/src/janitor/README.md"
+        "apps/worker/src/janitor/README.md",
+        "apps/worker/src/janitor/scopes.integration.ts",
+        "apps/worker/src/domains/reverify.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

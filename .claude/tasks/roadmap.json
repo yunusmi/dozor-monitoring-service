@@ -5752,7 +5752,7 @@
         "apps/api/src/modules/telegram/README.md",
         "apps/api/src/modules/push/push.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "AUDIT_SOURCES in contracts and the database values add telegram, push and system (Q-62 answer 5), keeping web, ios, android, api",
         "a reversible migration 0003-99-audit-sources.cjs replaces audit_log_source_check and account_audit_log_source_check; up, down, up on a slot database (database-migration skill)",
@@ -5763,7 +5763,9 @@
         "PRIORITY: deploys and maintenance (T-080) answer 500 until ApiModels = CoreModels & OpsModels and bootstrap defines both (app/tokens.ts, bootstrap.ts:181); integration test through createApi",
         "from T-053: the Telegram webhook ack (apps/api/src/modules/telegram/ack.ts) records the audit row with the person as actor and source telegram instead of the interim system/api"
       ],
-      "evidence": [],
+      "evidence": [
+        "review APPROVED (reviewer: all 6 criteria, 0003-99 NOT VALID rollback safe, fail-closed action-token source); my runs: api tsc clean, api unit 1256/1256, contracts 336; API integration push+telegram+audit+api.integration 54/54 on t152a/b; implementer: database 552, openapi 55, incidents 50, security/probe-steps/status-probe 37, migrations+models integration 975 incl. up/down/up and the NOT VALID down on t152c; check-diff OK 28 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -12628,6 +12630,37 @@
         "expired idempotency_keys rows are deleted by the janitor in bounded batches, live ones never",
         "dozor_system gets only the grants it needs (reversible migration, up-down-up)",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-359",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker audit rows use source system (found during T-152): domains sweep and janitor scopes write AUDIT_SOURCE system instead of api",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-152"
+      ],
+      "owns": [
+        "apps/worker/src/domains/sweep.ts",
+        "apps/worker/src/domains/sweep.test.ts",
+        "apps/worker/src/janitor/scopes.ts",
+        "apps/worker/src/janitor/scopes.test.ts",
+        "apps/worker/src/domains/README.md",
+        "apps/worker/src/janitor/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "sweep and janitor audit rows carry source system",
+        "tests",
+        "deploy after migration 0003-99"
       ],
       "evidence": [],
       "review": null,

@@ -11398,7 +11398,7 @@
       "owns": [
         "apps/web/src/features/imports/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "parseResult refuses negative or non-integer counts, with a test for {created:{a:-1}}",
         "idempotency_in_progress / idempotency_conflict on an apply get their own wait-and-retry text (ru+en)",
@@ -12663,13 +12663,15 @@
         "apps/worker/src/janitor/scopes.integration.ts",
         "apps/worker/src/domains/reverify.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "sweep and janitor audit rows carry source system",
         "tests",
         "deploy after migration 0003-99"
       ],
-      "evidence": [],
+      "evidence": [
+        "review APPROVED; worker tsc clean, sweep+scopes unit 21/21 (reviewer rerun), eslint clean, check-diff OK 7 files; integration reverify.integration.ts and scopes.integration.ts updated but NOT run (owner moved heavy runs to the Mac; pending there)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

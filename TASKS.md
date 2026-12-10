@@ -229,7 +229,7 @@
 | T-318 | Agent results queue follow-ups (found during T-215 review): shared wire schema and queue constants in contracts, API waits for the first broker connect, bound docs, worker README deploy order and dea… | backend | T-215 | ⚙️ CONFIGURED |  |  |
 | T-319 | Imports follow-ups (found during T-084 review): token out of the idempotency request hash, PagerDuty slow-account message, step 3 member re-read, an export seam per owning module | backend | T-084 | ⚙️ CONFIGURED | security review APPROVED r1; api unit 85 files/1241, imports + api.integration 2 files/47 on dozor_t319a/b; check-diff OK 10 files; gate green (implementer) |  |
 | T-320 | Agent results minors (found during T-318 review): first-connect waiters of a session that already failed are not published; runbook precondition on the main queue length | backend | T-318 | 🟡 IN_PROGRESS |  |  |
-| T-321 | Web imports minors (found during T-085 review) | frontend | T-085 | 🟡 IN_PROGRESS |  |  |
+| T-321 | Web imports minors (found during T-085 review) | frontend | T-085 | 🔍 IN_REVIEW |  |  |
 | T-322 | Services SSL/limits test minors (found during T-200 review) | backend | T-200 | 🟡 IN_PROGRESS |  |  |
 | T-323 | p95 ignores null latencies everywhere: services overview reader + results correction tests (found during T-201 review, data correctness) | backend | T-201, T-200 | ⚙️ CONFIGURED | reviewer APPROVED (migration 0003-98 compared line by line with 0002-01); database ops integration 40, migrations 0003-98+recorded 26 on dozor_t323c/d (implementer: full migrations 136 incl. up-down-… |  |
 | T-324 | Terraform provider in Go (split from T-094; blocked by Q-119): resources from the OpenAPI x-dozor-terraform map, managed_by enforced by the API, GET /api/v1/openapi.json served | backend | T-094 | ⬜ TODO |  |  |
@@ -266,7 +266,7 @@
 | T-356 | A domain revoked or deleted on the domains screen releases the status page claims it covered at once (found during the T-309 review): settleLook's revoke and remove clear status_pages.domain_verified… | implementer | T-309 | ⚙️ CONFIGURED | reviewer CHANGES_REQUESTED r1 (deadlock vs status editor, skipped in-flight confirmations), APPROVED r2; api unit 84 files/1228, domains/status/public/services integration 12 files/117 on dozor_t356a… |  |
 | T-357 | The status module's own revoke releases the other pages under a revoked DNS row at once (found during the T-356 review, data correctness): status.controller.ts #settleLook, when a verify-domain look … | implementer | T-356 | ⚙️ CONFIGURED | reviewer APPROVED r1 + follow-up b7f37cda APPROVED; api unit 84/1234, status/domains/public integration 9 files/89 on dozor_t357a/b; check-diff OK 3 files |  |
 | T-358 | Expired idempotency keys are deleted (found during the T-319 review, data retention): nothing removes idempotency_keys rows after their 24 h TTL, so stored answers (may hold personal data) and SHA-25… | implementer | T-319 | ⬜ TODO |  |  |
-| T-359 | Worker audit rows use source system (found during T-152): domains sweep and janitor scopes write AUDIT_SOURCE system instead of api | backend | T-152 | 🟡 IN_PROGRESS |  |  |
+| T-359 | Worker audit rows use source system (found during T-152): domains sweep and janitor scopes write AUDIT_SOURCE system instead of api | backend | T-152 | ⚙️ CONFIGURED | review APPROVED; worker tsc clean, sweep+scopes unit 21/21 (reviewer rerun), eslint clean, check-diff OK 7 files; integration reverify.integration.ts and scopes.integration.ts updated but NOT run (ow… |  |
 
 ## Phase 2 — Foundation
 

@@ -9,6 +9,7 @@
 // A slow target therefore holds a slot of its kind, never a connection or a row lock: the pool stays free for every other company.
 import type { TenantScope } from '@dozor/database/client';
 import type { AuditRecorder } from './audit.ts';
+import { CommitCallbacks } from './context.ts';
 import { ApiError, FoundationError } from './errors.ts';
 import type { ApiModels } from './tokens.ts';
 
@@ -35,6 +36,31 @@ export interface SettleStep {
   readonly audit: AuditRecorder;
   /** The time step 3 runs (the request time of step 1 is `ctx.now`, kept by the handler for its stamp). */
   readonly now: Date;
+  /**
+   * Like `ctx.afterCommit` of step 1 (T-309): runs `callback` once after the COMMIT of this step-3 transaction, never after its
+   * rollback (a throw of the settle, a failed contract or key check); a callback registered inside a `tenant.savepoint(...)` that
+   * rolled back is dropped. Only for effects outside the database (a cache drop). A throw or a rejected promise is logged and
+   * changes nothing of the answer; a promise is not awaited.
+   */
+  afterCommit(callback: () => void | Promise<void>): void;
+}
+
+/**
+ * Step 3 in a transaction with its own `afterCommit` callbacks: `transact` opens the transaction, registers callbacks on `commits`
+ * and resolves only after its COMMIT; then the callbacks run in order, each failure to `onError`. When `transact` throws (a rollback)
+ * none of them runs.
+ */
+export async function settleCommitted<T>(transact: (commits: CommitCallbacks) => Promise<T>, onError: (error: unknown) => void): Promise<T> {
+  const commits = new CommitCallbacks();
+  let value: T;
+  try {
+    value = await transact(commits);
+  } catch (error) {
+    commits.discard();
+    throw error;
+  }
+  commits.committed(onError);
+  return value;
 }
 
 export interface DetachedSpec<P> {

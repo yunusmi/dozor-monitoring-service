@@ -13,7 +13,7 @@
 // A handler that returns `detached(...)` (probe-steps.ts, T-202) takes a slot of its probe caps last in step 5 (a refusal rolls back);
 // after the COMMIT and the callbacks its probe runs with no transaction, then a second short transaction of the same company settles
 // it: the rights of the caller are read again first (#recheck), then the answer is checked against the contract and the
-// Idempotency-Key completed there. A route without a company scope cannot.
+// Idempotency-Key completed there; its own `afterCommit` callbacks (SettleStep) run after that COMMIT. A route without a company scope cannot.
 // The answer leaves as a web `Response`: Nest sends its status and headers as they are (they win over @HttpCode), so a `Reply` with
 // another status of the descriptor, and the replay of a stored answer, keep their own status.
 import type { IncomingMessage } from 'node:http';
@@ -33,7 +33,7 @@ import { IdempotentCall, type IdempotencyOwner, notRepeatable, readIdempotencyKe
 import { ContractPipe, parseQuery, type RawInput, type ValidInput } from './input.ts';
 import { readJsonBody, readNoBody } from './json-body.ts';
 import type { Logger } from './logger.ts';
-import { Detached, type Finish, type FirstStep, type Hold, probeInSteps, type ProbeSlots } from './probe-steps.ts';
+import { Detached, type Finish, type FirstStep, type Hold, probeInSteps, type ProbeSlots, settleCommitted } from './probe-steps.ts';
 import { PublicScopes } from './public-scopes.ts';
 import { stateOf } from './request-state.ts';
 import type { RouteDefinition } from './route.ts';
@@ -284,7 +284,8 @@ export class RequestPipeline implements NestInterceptor {
       commits.committed((error) => this.logger.error('request.after_commit_failed', error, summaryOf(request)));
       return begun;
     };
-    const outcome = await probeInSteps(this.probes, first, (finish, probe, carry) => this.#settle(route, finish, probe, carry), {
+    const afterSettle = (error: unknown): void => this.logger.error('request.after_commit_failed', error, summaryOf(request));
+    const outcome = await probeInSteps(this.probes, first, (finish, probe, carry) => this.#settle(route, finish, probe, carry, afterSettle), {
       abandon: (carry) => this.#abandonKey(route, carry, (error) => this.logger.error('request.idempotency_abandon_failed', error, summaryOf(request))),
     });
     return toResponse(outcome, principal.kind !== 'anonymous');
@@ -309,8 +310,11 @@ export class RequestPipeline implements NestInterceptor {
     }
   }
 
-  /** Step 3 of a detached probe: a second short transaction of the company (or none), the answer checked, the key completed. */
-  async #settle(route: RouteDefinition, finish: Finish, probe: Detached, carry: Carry): Promise<Outcome> {
+  /**
+   * Step 3 of a detached probe: a second short transaction of the company (or none), the answer checked, the key completed. The
+   * `afterCommit` callbacks of the settle run after that COMMIT (failures to `onAfterCommitError`), never after its rollback.
+   */
+  async #settle(route: RouteDefinition, finish: Finish, probe: Detached, carry: Carry, onAfterCommitError: (error: unknown) => void): Promise<Outcome> {
     const { endpoint } = route;
     const options = carry.person !== null ? { userId: carry.person } : {};
     if (probe.settleIn === 'none') {
@@ -318,17 +322,22 @@ export class RequestPipeline implements NestInterceptor {
       await this.database.tenant(carry.orgId, options, (scope) => this.#recheck(scope, route, carry.principal));
       return toOutcome(endpoint, await finish(null));
     }
-    return this.database.tenant(carry.orgId, options, async (scope) => {
-      await this.#recheck(scope, route, carry.principal);
-      const audit = new AuditRecorder(endpoint.id, actorOf(carry.principal), scope);
-      const outcome = toOutcome(endpoint, await finish({ tenant: scope, audit, now: this.clock() }));
-      if (carry.key !== undefined && carry.hash !== null) {
-        const owner = this.#owner(route, carry.principal, scope, null);
-        if (owner === null) throw new FoundationError('the key of a detached probe has no owner');
-        await new IdempotentCall(owner, carry.key, endpoint.id, carry.hash, carry.now).complete(outcome.status, outcome.json, endpoint.storeResponse);
-      }
-      return outcome;
-    });
+    return settleCommitted(
+      (commits) =>
+        this.database.tenant(carry.orgId, options, async (scope) => {
+          await this.#recheck(scope, route, carry.principal);
+          const audit = new AuditRecorder(endpoint.id, actorOf(carry.principal), scope);
+          const step = { tenant: withCommitSavepoints(scope, commits), audit, now: this.clock(), afterCommit: (callback: () => void | Promise<void>) => commits.add(callback) };
+          const outcome = toOutcome(endpoint, await finish(step));
+          if (carry.key !== undefined && carry.hash !== null) {
+            const owner = this.#owner(route, carry.principal, scope, null);
+            if (owner === null) throw new FoundationError('the key of a detached probe has no owner');
+            await new IdempotentCall(owner, carry.key, endpoint.id, carry.hash, carry.now).complete(outcome.status, outcome.json, endpoint.storeResponse);
+          }
+          return outcome;
+        }),
+      onAfterCommitError,
+    );
   }
 
   /**

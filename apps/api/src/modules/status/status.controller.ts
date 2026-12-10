@@ -40,6 +40,7 @@ import { PROBE_GATE, type ProbeGate } from '../domains/gate.ts';
 import { domainAudit } from '../domains/view.ts';
 import { companyEnvIds } from '../services/store.ts';
 import { PUBLIC_FEED, type PublicFeed } from '../public/feed.ts';
+import { evictDomains } from '../public/domains.ts';
 import { evictSnapshots } from '../public/pages.ts';
 import { challengeOf, coveredByConfirmed, domainsByName, ensureDomainRow, readCustomDomain } from './domain.ts';
 import {
@@ -192,8 +193,12 @@ export class StatusPagesController {
     if (components !== undefined) await writeComponents(tenant, before.id, before.components, components);
     const after = await reloadPage(tenant, before.id);
     await ctx.audit.record({ objectType: 'status_page', objectId: after.id, before: pageAudit(before), after: pageAudit(after) });
-    // The public snapshot of this process shows the change at once (other processes within their 30 s).
-    ctx.afterCommit(() => evictSnapshots([before.slug, after.slug]));
+    // The public snapshot and the domain look-up of this process show the change at once (other processes within their 30 s). Both
+    // names are dropped whenever set, not only when the domain changed: the look-up maps a name to the slug, which may have changed.
+    ctx.afterCommit(() => {
+      evictSnapshots([before.slug, after.slug]);
+      evictDomains([before.customDomain, after.customDomain]);
+    });
     return pageView(after, await domainsByName(tenant));
   }
 
@@ -223,7 +228,7 @@ export class StatusPagesController {
       const row = await loadDomain(tenant, ensured.row.id, 'check');
       // The unlocked read of ensureDomainRow can lose to a DELETE of the domains screen committed before the lock is granted.
       if (row === null) throw new ApiError('conflict', 'the domain was removed meanwhile, see the domains screen');
-      if (coveredByConfirmed(await domainsByName(tenant), domain)) return this.#movePage(tenant, ctx.audit, before, row, true, 'covered', ctx.now);
+      if (coveredByConfirmed(await domainsByName(tenant), domain)) return this.#movePage(tenant, ctx, before, row, true, 'covered', ctx.now);
       const wait = cooldownLeft(row, ctx.now, VERIFY_POLICY);
       if (wait > 0) throw new ApiError('rate_limited', `the domain was looked at a moment ago, try again in ${String(wait)} seconds`, { headers: { 'retry-after': String(wait) } });
       // A look the caps would refuse at the end of this step is refused before the cooldown of its name is counted.
@@ -263,14 +268,28 @@ export class StatusPagesController {
     const changed = await loadDomain(tenant, rowId, 'none');
     if (changed === null) throw new FoundationError('a domain written in this transaction is missing');
     await step.audit.record({ action: OUTCOME_ACTION, objectType: 'domain', objectId: rowId, before: domainAudit(stored), after: { ...domainAudit(changed), outcome: look } });
-    return this.#movePage(tenant, step.audit, page, changed, changed.verifiedAt !== null, look, stamp);
+    return this.#movePage(tenant, step, page, changed, changed.verifiedAt !== null, look, stamp);
   }
 
-  /** `unreachable` keeps what the page had; a proof found or gone moves the page with its domain row. Writes, audits and answers. */
-  async #movePage(tenant: Tenant, audit: AuditRecorder, before: StoredPage, row: StoredDomain, verified: boolean, outcome: string, now: Date): Promise<unknown> {
+  /**
+   * `unreachable` keeps what the page had; a proof found or gone moves the page with its domain row. Writes, audits and answers. A
+   * move drops the name from the domain look-up of this process after the COMMIT of `on` (step 1, or step 3 of a look): a lost proof
+   * is 404 on the next look-up here, not after 30 s (other processes within their 30 s).
+   */
+  async #movePage(
+    tenant: Tenant,
+    on: { readonly audit: AuditRecorder; afterCommit(callback: () => void): void },
+    before: StoredPage,
+    row: StoredDomain,
+    verified: boolean,
+    outcome: string,
+    now: Date,
+  ): Promise<unknown> {
+    const { audit } = on;
     const pageVerifiedAt = outcome === 'unreachable' ? before.domainVerifiedAt : verified ? (before.domainVerifiedAt ?? now) : null;
     if (pageVerifiedAt !== before.domainVerifiedAt) {
       await guarded(tenant, () => updatePage(tenant, before.id, { domainVerifiedAt: pageVerifiedAt }));
+      on.afterCommit(() => evictDomains([before.customDomain]));
     }
     const after = await reloadPage(tenant, before.id);
     await audit.record({ objectType: 'status_page', objectId: after.id, before: pageAudit(before), after: { ...pageAudit(after), outcome } });

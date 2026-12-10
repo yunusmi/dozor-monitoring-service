@@ -39,5 +39,14 @@ the API: reads and writes are raw SQL with `org_id` (store.ts).
   `status-probe.integration.ts`: a pool of ONE connection is free while the look-up waits, no transaction of the API is open, and the
   caps and the rate hold across both routes.
 
+- Public caches (T-309): after the COMMIT of a change (PATCH) the page's snapshots (old and new slug, `evictSnapshots`) and the
+  custom-domain look-up of its old and new domain (`evictDomains`, public/domains.ts) are dropped in this process; the domain names
+  are dropped on every change, since the look-up maps a name to the slug. A verify-domain look that moves the page's confirmation
+  drops its name after the COMMIT of the step that wrote it (step 1 for a covered name, step 3 through `SettleStep.afterCommit`); a
+  rollback drops nothing. So the next look-up of the same process reads the row again. Not told: other API processes, and a release
+  by the worker's re-verification sweep (T-277, another process). There a changed or unconfirmed domain keeps answering with its
+  page for up to PUBLIC_CACHE_SECONDS (30 s); no cross-process signal for now. The eviction shortens only the API's part: the
+  status server's own read cache (apps/status, 30 s) and a CDN in front are not told either and may add up to their own 30 s.
+
 Known gaps: the gate and the caps are per process (several API processes multiply them; the row cooldown holds across them); a domain row with method `file` is looked up by DNS here and marked verified on that
 row; routing (CNAME to the pages host) is not checked (Q-67).

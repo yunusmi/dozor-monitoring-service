@@ -4,6 +4,7 @@ import { applyDecorators, HttpCode, RequestMapping, RequestMethod, type Type } f
 import type { Action } from '@dozor/core/config';
 import type { Endpoint } from '@dozor/contracts/common';
 import { checkRouteAccess, RouteDefinitionError } from './access.ts';
+import { type BodyPolicy, bodyPolicyOf } from './body-policy.ts';
 
 const ROUTE_KEY = 'dozor:route';
 // Nest's own metadata keys (`@nestjs/common` constants, stable since Nest 7).
@@ -40,6 +41,8 @@ export interface RouteDefinition {
   readonly routeAction?: Action | null;
   readonly accountRows: boolean;
   readonly newOrg: boolean;
+  /** What the route reads of a request body, derived from the descriptor (body-policy.ts). */
+  readonly body: BodyPolicy;
 }
 
 const METHODS: Readonly<Record<Endpoint['method'], RequestMethod>> = {
@@ -64,6 +67,7 @@ export function routeDefinition(endpoint: Endpoint, options: RouteOptions = {}):
     ...(options.action === undefined ? {} : { routeAction: options.action }),
     accountRows: options.accountRows ?? false,
     newOrg: options.newOrg ?? false,
+    body: bodyPolicyOf(endpoint),
   };
 }
 

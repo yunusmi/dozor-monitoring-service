@@ -75,6 +75,7 @@ Import from `app/index.ts` only, not from the files behind it.
 | address rate limit (before anything is read) | `bootstrap.ts`, `rate-limit.ts` |
 | authentication by the `auth` list of the descriptor; caller rate limit; `insufficient_scope` for tokens | `auth.ts` |
 | body: byte limit, scan of depth, keys and numeric strings before `JSON.parse` (Q-38) | `json-body.ts` |
+| a route whose descriptor has no body reads at most 64 bytes (413 above, also chunked); a heartbeat URL drops a non-JSON one (`curl -d`) | `body-policy.ts` |
 | params, query, body by the zod schemas of the descriptor (`ContractPipe`) | `input.ts` |
 | company: `{org}` (id or slug), the company of a token/agent/path secret, else the `X-Dozor-Org` header (Q-46 open) | `pipeline.ts` |
 | ONE transaction: `db.tenant` (app.org_id), `db.user` for `minRole: 'user'`, `db.tenant` of a fresh id with app.user_id for `newOrg`, none for public routes (request-owned `ctx.scopes`) | `pipeline.ts`, `public-scopes.ts` |

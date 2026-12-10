@@ -631,6 +631,77 @@ describe('0003-94: outbox_pending_idx holds only what the notify poll of T-287 r
   });
 });
 
+describe('0003-98: the latency histograms of hours and days without the results that have no latency (T-323)', () => {
+  const FILE = '0003-98-latency-histogram-nulls.cjs';
+  const migration = () => frame.migration(FILE, stepsOf(FILE));
+  const org = '00000000-0000-4000-8000-000000000323';
+  /**
+   * One hour of one check in two environments: one has an answer at 5000 ms and 10 timeouts, the other 9 timeouts and a no_data row and
+   * no answer at all. Written as the owner straight into the hypertable (it has no foreign key) and deleted afterwards: the slot stays empty.
+   */
+  async function withResults(work: () => Promise<void>): Promise<void> {
+    await withClient('dozor_owner', (owner) =>
+      owner.query(
+        `INSERT INTO public.check_results (time, org_id, check_id, env_id, location, outcome, latency_ms)
+         SELECT date_trunc('hour', now()) - interval '1 day' + make_interval(secs => n), $1, $1,
+                CASE WHEN n < 11 THEN '00000000-0000-4000-8000-000000000001'::uuid ELSE '00000000-0000-4000-8000-000000000002'::uuid END,
+                'fra', CASE WHEN n = 0 THEN 'ok' WHEN n = 20 THEN 'no_data' ELSE 'fail' END, CASE WHEN n = 0 THEN 5000 END
+           FROM generate_series(0, 20) n`,
+        [org],
+      ),
+    );
+    try {
+      await work();
+    } finally {
+      await withClient('dozor_owner', (owner) => owner.query('DELETE FROM public.check_results WHERE org_id = $1', [org]));
+    }
+  }
+  /** Per aggregate: the rows of the test as [results, results with a latency, cells of the histogram] (real time: nothing is materialised). */
+  const buckets = (): Promise<Record<string, number[][]>> =>
+    withClient('dozor_owner', async (owner) => {
+      const out: Record<string, number[][]> = {};
+      for (const view of ['check_results_1h', 'uptime_daily']) {
+        const { rows } = await owner.query<{ total: number; count: number; cells: number | null }>(
+          `SELECT total::int AS total, latency_count::int AS count, (SELECT sum(c)::int FROM unnest(latency_histogram) c) AS cells
+             FROM public.${view} WHERE org_id = $1 ORDER BY env_id`,
+          [org],
+        );
+        out[view] = rows.map((r) => [r.total, r.count, r.cells ?? 0]);
+      }
+      return out;
+    });
+  const CLEAN = { check_results_1h: [[11, 1, 1], [10, 0, 0]], uptime_daily: [[11, 1, 1], [10, 0, 0]] };
+
+  it('after up every histogram holds the answers only; down brings back the definition of 0002-01, which counts the timeouts; up again', async () => {
+    await withResults(async () => {
+      expect(await buckets()).toEqual(CLEAN);
+      const qi = queryInterface();
+      await migration().down(qi);
+      try {
+        // 0002-01: every result is in the histogram, also the 19 timeouts and the no_data row, wherever histogram() put them.
+        expect(await buckets()).toEqual({ check_results_1h: [[11, 1, 11], [10, 0, 10]], uptime_daily: [[11, 1, 11], [10, 0, 10]] });
+      } finally {
+        await migration().up(qi);
+      }
+      expect(await buckets()).toEqual(CLEAN);
+    });
+    expect(await applied()).toContain(FILE);
+  });
+
+  it('the app reads the views by app.org_id again, with the histogram', async () => {
+    const columns = await withClient('dozor_app', async (app) =>
+      (
+        await app.query<{ view: string; n: number }>(
+          `SELECT table_name AS view, count(*)::int AS n FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name IN ('check_results_1h_of_org', 'uptime_daily_of_org') AND column_name = 'latency_histogram'
+            GROUP BY 1 ORDER BY 1`,
+        )
+      ).rows,
+    );
+    expect(columns).toEqual([{ view: 'check_results_1h_of_org', n: 1 }, { view: 'uptime_daily_of_org', n: 1 }]);
+  });
+});
+
 describe('what a migration runs', () => {
   it.each(migrationFiles())('%s is what was recorded', (file) => {
     const recorded = AREAS.flatMap(({ area }) => area.migrations[file] ?? []);

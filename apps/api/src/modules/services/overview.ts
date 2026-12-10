@@ -30,7 +30,8 @@ export async function serviceFigures(tenant: Tenant, serviceIds: readonly string
     [new Date(now.getTime() - UPTIME_DAYS * DAY_MS), [...envIds], [...serviceIds]],
   );
   // p95 from the hourly aggregate (`histogram(latency_ms, 0, 10000, 100)`: one bucket below 0, 100 buckets of 100 ms, one at 10 s
-  // and above), never from the raw rows: the overview is the home page.
+  // and above), never from the raw rows: the overview is the home page. Since migration 0003-98 (T-323) the histogram counts the results
+  // with a latency only: timeouts and no_data rows are not in it, so they never pull the p95 down.
   const hours = await tenant.query(
     `SELECT c.service_id, h.total, h.no_data, h.latency_max, h.latency_histogram
        FROM public.check_results_1h_of_org h JOIN public.checks c ON c.org_id = h.org_id AND c.id = h.check_id

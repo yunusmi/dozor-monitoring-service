@@ -1,6 +1,7 @@
-// The cap on subscribers per page over HTTP against the real database of a slot (T-274): a full page refuses every address alike with
-// 409 limit_reached (no enumeration), a stop or an expired request frees a place, a confirm that would take a place is refused when
-// the page is full, and parallel requests at the cap never pass it (the page row is locked).
+// The cap on subscribers per page over HTTP against the real database of a slot (T-274): only confirmed, not stopped subscribers hold
+// a place; a full page refuses every address alike with 409 limit_reached; whether an address has a row never changes an answer (the
+// enumeration probe of review I-1); a stop frees a place; a confirm that would take a place is refused when the page is full; parallel
+// confirms at the cap never pass it (the page row is locked).
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
@@ -13,7 +14,6 @@ import type { ApiDatabase } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import type { AnySubscriptionMail, SubscriptionMailer } from './mail.ts';
 import { publicModule } from './module.ts';
-import { CONFIRM_TTL_SECONDS } from './settings.ts';
 
 interface Answer {
   readonly status: number;
@@ -28,7 +28,6 @@ const tag = randomUUID().slice(0, 8);
 let db: ApiDatabase;
 let app: INestApplication;
 let base = '';
-// Real time: the database stamps created_at with its own clock, the cap compares it with the clock of the API.
 let now = new Date();
 let company: Company;
 
@@ -49,6 +48,15 @@ function token(email: string, purpose: 'confirm' | 'unsubscribe'): string {
   return value;
 }
 
+const confirm = (slug: string, email: string): Promise<Answer> => post(`${slug}/subscriptions/confirm`, { token: token(email, 'confirm') });
+const unsubscribe = (slug: string, email: string): Promise<Answer> => post(`${slug}/subscriptions/unsubscribe`, { token: token(email, 'unsubscribe') });
+
+/** Subscribes and confirms an address. */
+async function member(slug: string, email: string): Promise<void> {
+  expect((await subscribe(slug, email)).status).toBe(202);
+  expect((await confirm(slug, email)).status).toBe(200);
+}
+
 async function addPage(): Promise<{ id: string; slug: string }> {
   const id = uuidv7();
   const slug = `cap-${randomUUID().slice(0, 8)}`;
@@ -58,10 +66,10 @@ async function addPage(): Promise<{ id: string; slug: string }> {
   return { id, slug };
 }
 
-/** Rows of a page that are not stopped (pending or confirmed). */
-async function active(pageId: string): Promise<number> {
+/** Confirmed, not stopped subscribers of a page (the places held). */
+async function held(pageId: string): Promise<number> {
   const [row] = await db.tenant(company.orgId, ({ query, orgId }) =>
-    query('SELECT count(*)::int AS n FROM subscribers WHERE org_id = $1 AND page_id = $2 AND unsubscribed_at IS NULL', [orgId, pageId]),
+    query('SELECT count(*)::int AS n FROM subscribers WHERE org_id = $1 AND page_id = $2 AND unsubscribed_at IS NULL AND confirmed_at IS NOT NULL', [orgId, pageId]),
   );
   return Number(row?.['n']);
 }
@@ -107,82 +115,83 @@ beforeEach(() => {
 });
 
 describe('subscribers per page', () => {
-  it('a full page refuses every address with the same 409, also one that is subscribed; nothing stored, no mail', async () => {
+  it('a full page refuses every address with the same 409, also a subscribed one; nothing stored, no mail', async () => {
     const page = await addPage();
-    expect((await subscribe(page.slug, address('a1'))).status).toBe(202);
-    expect((await subscribe(page.slug, address('a2'))).status).toBe(202);
+    await member(page.slug, address('a1'));
+    await member(page.slug, address('a2'));
     const mails = sent.length;
     const stranger = await subscribe(page.slug, address('a3'));
     const known = await subscribe(page.slug, address('a1'));
     expect(stranger.status, stranger.text).toBe(409);
     expect(stranger.body.error?.code).toBe('limit_reached');
-    // No enumeration: the answer does not depend on the address.
     expect(known.status).toBe(409);
     expect(known.text).toBe(stranger.text);
     expect(sent.length).toBe(mails);
-    expect(await active(page.id)).toBe(CAP);
+    expect(await held(page.id)).toBe(CAP);
     // RSS stores nothing and takes no place: it still answers.
     expect((await post(`${page.slug}/subscribe`, { type: 'rss', component_ids: [] })).status).toBe(202);
   });
 
-  it('a stop frees a place', async () => {
-    const page = await addPage();
-    await subscribe(page.slug, address('b1'));
-    await subscribe(page.slug, address('b2'));
-    expect((await subscribe(page.slug, address('b3'))).status).toBe(409);
-    expect((await post(`${page.slug}/subscriptions/unsubscribe`, { token: token(address('b1'), 'unsubscribe') })).status).toBe(200);
-    expect((await subscribe(page.slug, address('b3'))).status).toBe(202);
-    expect(await active(page.id)).toBe(CAP);
+  it('I-1 probe: whether an address has a row (none, pending, stopped) never changes the answers to it or to the next address', async () => {
+    const x = address('probe-x');
+    const transcripts: string[] = [];
+    for (const state of ['none', 'pending', 'stopped'] as const) {
+      // the same page each time: one place of two taken by somebody else
+      const page = await addPage();
+      await member(page.slug, address(`probe-m-${state}`));
+      if (state !== 'none') await subscribe(page.slug, x);
+      if (state === 'stopped') {
+        await confirm(page.slug, x);
+        await unsubscribe(page.slug, x);
+      }
+      now = new Date(Date.now() + 2000);
+      const first = await subscribe(page.slug, x);
+      const second = await subscribe(page.slug, address(`probe-f-${state}`));
+      transcripts.push(JSON.stringify([first.status, first.text, second.status, second.text]));
+    }
+    expect(transcripts[0]).toBe(JSON.stringify([202, '{"accepted":true}', 202, '{"accepted":true}']));
+    expect(new Set(transcripts).size).toBe(1);
   });
 
-  it('a request whose link has expired holds no place; one millisecond before, it still does', async () => {
+  it('unconfirmed requests hold no place: many may wait, only CAP confirm; a stop frees a place', async () => {
     const page = await addPage();
-    await subscribe(page.slug, address('c1'));
-    await subscribe(page.slug, address('c2'));
-    // created_at is the database's time of the insert (microseconds; a Date keeps the milliseconds)
-    const [row] = await db.tenant(company.orgId, ({ query, orgId }) =>
-      query('SELECT min(created_at) AS first, max(created_at) AS last FROM subscribers WHERE org_id = $1 AND page_id = $2', [orgId, page.id]),
-    );
-    const first = row?.['first'];
-    const last = row?.['last'];
-    if (!(first instanceof Date) || !(last instanceof Date)) throw new Error('no rows');
-    now = new Date(first.getTime() + CONFIRM_TTL_SECONDS * 1000 - 1);
-    expect((await subscribe(page.slug, address('c3'))).status).toBe(409);
-    now = new Date(last.getTime() + CONFIRM_TTL_SECONDS * 1000 + 1);
-    expect((await subscribe(page.slug, address('c3'))).status).toBe(202);
-    expect((await subscribe(page.slug, address('c4'))).status).toBe(202);
-    expect((await subscribe(page.slug, address('c5'))).status).toBe(409);
-  });
-
-  it('a confirm that would take a place is refused when the page is full; a request that holds one confirms at the cap', async () => {
-    const page = await addPage();
-    const x = address('x');
-    expect((await subscribe(page.slug, x)).status).toBe(202);
-    expect((await post(`${page.slug}/subscriptions/confirm`, { token: token(x, 'confirm') })).status).toBe(200);
-    expect((await post(`${page.slug}/subscriptions/unsubscribe`, { token: token(x, 'unsubscribe') })).status).toBe(200);
-    // Asked again after the stop: stopped until the new link is opened, so it holds no place yet.
-    now = new Date(Date.now() + 2000);
-    expect((await subscribe(page.slug, x)).status).toBe(202);
-    const again = token(x, 'confirm');
-    expect((await subscribe(page.slug, address('y'))).status).toBe(202);
-    expect((await subscribe(page.slug, address('z'))).status).toBe(202);
-    const refused = await post(`${page.slug}/subscriptions/confirm`, { token: again });
+    for (const name of ['u1', 'u2', 'u3', 'u4']) expect((await subscribe(page.slug, address(name))).status).toBe(202);
+    expect((await confirm(page.slug, address('u1'))).status).toBe(200);
+    expect((await confirm(page.slug, address('u2'))).status).toBe(200);
+    const refused = await confirm(page.slug, address('u3'));
     expect(refused.status, refused.text).toBe(409);
     expect(refused.body.error?.code).toBe('limit_reached');
-    expect((await post(`${page.slug}/subscriptions/confirm`, { token: token(address('y'), 'confirm') })).status).toBe(200);
-    expect(await active(page.id)).toBe(CAP);
-    // A place is freed: the old link of x now confirms.
-    expect((await post(`${page.slug}/subscriptions/unsubscribe`, { token: token(address('z'), 'unsubscribe') })).status).toBe(200);
-    expect((await post(`${page.slug}/subscriptions/confirm`, { token: again })).status).toBe(200);
-    expect(await active(page.id)).toBe(CAP);
+    // a confirmed row confirms again (same answer as before), it takes no second place
+    expect((await confirm(page.slug, address('u1'))).status).toBe(200);
+    expect((await subscribe(page.slug, address('u5'))).status).toBe(409);
+    expect((await unsubscribe(page.slug, address('u1'))).status).toBe(200);
+    expect((await confirm(page.slug, address('u3'))).status).toBe(200);
+    expect(await held(page.id)).toBe(CAP);
   });
 
-  it('parallel requests at the cap: exactly one takes the last place', async () => {
+  it('a stopped address asking again takes a place only at its confirm, when one is free', async () => {
     const page = await addPage();
-    expect((await subscribe(page.slug, address('p0'))).status).toBe(202);
-    const answers = await Promise.all(Array.from({ length: 8 }, (_, i) => subscribe(page.slug, address(`p${String(i + 1)}`))));
-    const statuses = answers.map((a) => a.status).sort();
-    expect(statuses).toEqual([202, 409, 409, 409, 409, 409, 409, 409]);
-    expect(await active(page.id)).toBe(CAP);
+    const x = address('x');
+    await member(page.slug, x);
+    expect((await unsubscribe(page.slug, x)).status).toBe(200);
+    now = new Date(Date.now() + 2000);
+    expect((await subscribe(page.slug, x)).status).toBe(202);
+    await member(page.slug, address('y'));
+    await member(page.slug, address('z'));
+    const refused = await confirm(page.slug, x);
+    expect(refused.status, refused.text).toBe(409);
+    expect((await unsubscribe(page.slug, address('z'))).status).toBe(200);
+    expect((await confirm(page.slug, x)).status).toBe(200);
+    expect(await held(page.id)).toBe(CAP);
+  });
+
+  it('parallel confirms at the cap: exactly one takes the last place', async () => {
+    const page = await addPage();
+    await member(page.slug, address('c0'));
+    const waiting = Array.from({ length: 8 }, (_, i) => address(`c${String(i + 1)}`));
+    for (const email of waiting) expect((await subscribe(page.slug, email)).status).toBe(202);
+    const answers = await Promise.all(waiting.map((email) => confirm(page.slug, email)));
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 409, 409, 409, 409, 409, 409, 409]);
+    expect(await held(page.id)).toBe(CAP);
   });
 });

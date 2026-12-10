@@ -1,6 +1,9 @@
 // The daily bars of a public page over HTTP against the real database of a slot (T-274): days of the company's time zone, cut from the
-// hourly aggregates (check_results_1h), a 25 hour autumn day and a 23 hour spring day, an hour exactly at a local midnight, UTC for a
-// company in UTC.
+// hourly aggregates (check_results_1h) at the zone's midnight, UTC for a company in UTC, the window bounded by its first day and by
+// tomorrow. The 23 and 25 hour days of the clock changes are covered by days.test.ts (the bounds) and need no database.
+// Results are written at the real time (review M-2): the aggregate answers the last hours from the raw results whatever a refresh
+// policy of a long-lived slot did before, and the raw results are well inside their retention. The company's zone is chosen so that
+// its midnight is the start of the current UTC hour (Etc/GMT±N): the previous hour is yesterday, the current one today.
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
@@ -11,6 +14,7 @@ import { appDatabase, type Company, createCompany, createPerson, KEY } from '../
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
+import { addDays, localDate } from './days.ts';
 import type { SubscriptionMailer } from './mail.ts';
 import { publicModule } from './module.ts';
 
@@ -23,17 +27,21 @@ interface Component {
   readonly days: readonly Day[];
 }
 
+const HOUR = 3_600_000;
 const silent: SubscriptionMailer = { send: () => undefined };
 const tag = randomUUID().slice(0, 8);
 let db: ApiDatabase;
 let app: INestApplication;
 let base = '';
-let now = new Date('2026-10-27T12:00:00Z');
-let berlin: Company;
+let now = new Date();
+let zoned: Company;
 let utc: Company;
+/** The start of the current UTC hour: midnight in the zone of `zoned`. */
+let midnight = 0;
+let zone = 'UTC';
 
 /** A service with one check in the company's production environment, its results, and a page showing it. Returns the page slug. */
-async function pageWithResults(company: Company, name: string, results: readonly (readonly [string, 'ok' | 'fail'])[]): Promise<string> {
+async function pageWithResults(company: Company, name: string, results: readonly (readonly [number, 'ok' | 'fail'])[]): Promise<string> {
   const service = uuidv7();
   const check = uuidv7();
   const page = uuidv7();
@@ -67,24 +75,16 @@ async function component(slug: string): Promise<Component> {
 
 const uptimeOn = (c: Component, date: string): number | null | undefined => c.days.find((d) => d.date === date)?.uptime;
 
-/** Hourly results from `from` (UTC, on the half hour) for `hours` hours, all ok. */
-const hourly = (from: string, hours: number): [string, 'ok'][] =>
-  Array.from({ length: hours }, (_, i): [string, 'ok'] => [new Date(new Date(from).getTime() + i * 3_600_000).toISOString(), 'ok']);
-
-// The autumn day of Berlin, 2026-10-25: from 2026-10-24T22:00Z (00:00 CEST) to 2026-10-25T23:00Z (00:00 CET), 25 hours.
-const AUTUMN: (readonly [string, 'ok' | 'fail'])[] = [
-  ['2026-10-24T21:30:00Z', 'ok'], // 23:30 on the 24th in Berlin
-  ...hourly('2026-10-24T22:30:00Z', 24), // 00:30 .. 22:30 local (the hour 02:00-03:00 twice)
-  ['2026-10-25T22:30:00Z', 'fail'], // 23:30 on the 25th, the 25th hour
-  ['2026-10-25T23:00:00Z', 'ok'], // exactly the local midnight: the 26th
-  ['2026-10-25T23:30:00Z', 'fail'], // 00:30 on the 26th
-];
-
 beforeAll(async () => {
+  midnight = Math.floor(Date.now() / HOUR) * HOUR;
+  const hour = new Date(midnight).getUTCHours();
+  // Etc/GMT+N is N hours behind UTC: its midnight is at N:00 UTC; Etc/GMT-N is ahead.
+  zone = hour === 0 ? 'Etc/GMT' : hour <= 12 ? `Etc/GMT+${String(hour)}` : `Etc/GMT-${String(24 - hour)}`;
   db = appDatabase();
   const owner = await createPerson(db);
-  berlin = await createCompany(db, owner); // the support's companies are in Europe/Berlin
+  zoned = await createCompany(db, owner);
   utc = await createCompany(db, owner);
+  await db.tenant(zoned.orgId, ({ query, orgId }) => query('UPDATE orgs SET timezone = $2 WHERE id = $1', [orgId, zone]));
   await db.tenant(utc.orgId, ({ query, orgId }) => query(`UPDATE orgs SET timezone = 'UTC' WHERE id = $1`, [orgId]));
   app = await createApi({
     database: db,
@@ -103,50 +103,51 @@ afterAll(async () => {
 });
 
 describe('days of a public page', () => {
-  it('Berlin: the 25 hour day holds its 25 hours; an hour at the local midnight is the next day', async () => {
-    now = new Date('2026-10-27T12:00:00Z');
-    const slug = await pageWithResults(berlin, 'autumn', AUTUMN);
+  const results = (): [number, 'ok' | 'fail'][] => [
+    [midnight - HOUR + 60_000, 'ok'], // 23:01 yesterday in the zone
+    [midnight - 30 * 60_000, 'ok'], // 23:30
+    [midnight, 'fail'], // exactly the local midnight: today
+    [midnight + 24 * HOUR, 'fail'], // tomorrow: not shown, not counted
+  ];
+
+  it('the company zone: the hour before its midnight is yesterday, the hour from it today; tomorrow is left out', async () => {
+    const today = localDate(midnight, zone);
+    expect(localDate(midnight - 1, zone)).toBe(addDays(today, -1));
+    const slug = await pageWithResults(zoned, 'zoned', results());
+    now = new Date();
     const c = await component(slug);
     expect(c.days).toHaveLength(90);
-    expect(c.days.at(-1)?.date).toBe('2026-10-27');
-    expect(uptimeOn(c, '2026-10-24')).toBe(100);
-    expect(uptimeOn(c, '2026-10-25')).toBe(96); // 24 of 25
-    expect(uptimeOn(c, '2026-10-26')).toBe(50); // the midnight hour (ok) and 00:30 (fail)
-    expect(uptimeOn(c, '2026-10-27')).toBeNull();
+    expect(c.days.at(-1)?.date).toBe(today);
+    expect(uptimeOn(c, addDays(today, -1))).toBe(100);
+    expect(uptimeOn(c, today)).toBe(0);
+    expect(c.uptime_90d).toBe(66.667);
   });
 
-  it('the same results in a UTC company are cut at UTC midnights', async () => {
-    now = new Date('2026-10-27T12:00:00Z');
-    const slug = await pageWithResults(utc, 'autumn-utc', AUTUMN);
+  it('the same results in a UTC company are cut at the UTC midnight', async () => {
+    const slug = await pageWithResults(utc, 'utc', results());
+    now = new Date();
     const c = await component(slug);
-    expect(uptimeOn(c, '2026-10-24')).toBe(100); // 21:30, 22:30, 23:30
-    expect(uptimeOn(c, '2026-10-25')).toBe(92); // 00:30 .. 21:30 ok, 22:30 fail, 23:00 ok, 23:30 fail: 23 of 25
-    expect(uptimeOn(c, '2026-10-26')).toBeNull();
+    const today = localDate(midnight, 'UTC');
+    expect(c.days.at(-1)?.date).toBe(localDate(now.getTime(), 'UTC'));
+    if (new Date(midnight).getUTCHours() === 0) {
+      expect(uptimeOn(c, today)).toBe(0);
+      expect(uptimeOn(c, addDays(today, -1))).toBe(100);
+    } else {
+      // all three hours are one UTC day
+      expect(uptimeOn(c, today)).toBe(66.667);
+    }
+    expect(c.uptime_90d).toBe(66.667);
   });
 
-  it('Berlin: the 23 hour spring day; today is the date of Berlin, not of UTC', async () => {
-    // 2026-03-29 runs from 2026-03-28T23:00Z (00:00 CET) to 2026-03-29T22:00Z (00:00 CEST)
-    now = new Date('2026-03-30T22:30:00Z'); // 00:30 on the 31st in Berlin, still the 30th in UTC
-    const slug = await pageWithResults(berlin, 'spring', [...hourly('2026-03-28T23:30:00Z', 23), ['2026-03-29T22:30:00Z', 'fail']]);
-    const c = await component(slug);
-    expect(c.days.at(-1)?.date).toBe('2026-03-31');
-    expect(c.days[0]?.date).toBe('2026-01-01');
-    expect(uptimeOn(c, '2026-03-28')).toBeNull();
-    expect(uptimeOn(c, '2026-03-29')).toBe(100); // all 23 hours
-    expect(uptimeOn(c, '2026-03-30')).toBe(0);
-    expect(c.uptime_90d).toBe(95.833); // 23 of 24
-  });
-
-  it('results before the first day or after now are left out', async () => {
-    now = new Date('2026-12-05T12:00:00Z');
-    // the first day is 2026-09-07 in Berlin, it starts at 2026-09-06T22:00Z
-    const slug = await pageWithResults(berlin, 'edges', [
-      ['2026-09-06T21:30:00Z', 'fail'],
-      ['2026-09-06T22:00:00Z', 'ok'],
-      ['2026-12-05T23:30:00Z', 'fail'], // the 6th in Berlin: tomorrow
+  it('the first day starts at its local midnight: an hour before it is left out', async () => {
+    const slug = await pageWithResults(zoned, 'first', [
+      [midnight - 30 * 60_000, 'ok'],
+      [midnight, 'fail'],
     ]);
+    // the page looked at 89 days later: the day of `midnight` is its first day
+    now = new Date(midnight + 89 * 24 * HOUR + HOUR);
     const c = await component(slug);
-    expect(c.days[0]).toEqual({ date: '2026-09-07', uptime: 100, state: 'operational' });
-    expect(c.uptime_90d).toBe(100);
+    expect(c.days[0]).toEqual({ date: localDate(midnight, zone), uptime: 0, state: 'major_outage' });
+    expect(c.uptime_90d).toBe(0);
   });
 });

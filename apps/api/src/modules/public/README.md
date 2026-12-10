@@ -27,13 +27,13 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   page; the choice of components does not change), so the answer and the number of mails are the same for every address. A stop voids
   older confirm links. Update and maintenance mails are the worker's (apps/worker/src/notifier/status, signing the same unsubscribe links).
   Limits (`SUBSCRIBE_LIMITS`): POSTs per address (IPv6 /64) at the edge, subscriptions per email address (hashed) in the handler.
-- Subscribers per page (T-274, `SUBSCRIBERS_PER_PAGE`, PLACEHOLDER 10 000; module option `subscribersPerPage`): a row holds a place
-  while it is not stopped and is confirmed or was asked for within `CONFIRM_TTL_SECONDS` (an expired request holds none). A full page
-  answers 409 `limit_reached` to EVERY email subscribe request, also from an address that holds a place, so the answer tells nothing
-  about who is subscribed; nothing is written and no mail goes. A confirm that would take a place (the row was stopped, or its request
-  expired and was asked again) is refused the same way when the page is full; a request that holds a place always confirms. Subscribe
-  and confirm lock the page row NO KEY UPDATE before counting (order: company KEY SHARE, page, subscriber, as the worker's fan-out), so
-  parallel requests at the cap never pass it. RSS stores nothing and takes no place.
+- Subscribers per page (T-274, `SUBSCRIBERS_PER_PAGE`, PLACEHOLDER 10 000; module option `subscribersPerPage`): only a confirmed,
+  not stopped row holds a place. A full page answers 409 `limit_reached` to EVERY email subscribe request, also from a subscribed
+  address; nothing is written and no mail goes. Unconfirmed requests are not counted, so whether an address has a row never changes
+  the answer to it or to the next request (no enumeration), and requests nobody confirms cannot fill a page. The place is taken at
+  the confirm: a confirm of an unconfirmed or stopped row is refused the same way when the page is full (a confirmed row confirms
+  again freely). Subscribe and confirm lock the page row NO KEY UPDATE before counting (order: company KEY SHARE, page, subscriber,
+  as the worker's fan-out), so parallel confirms at the cap never pass it. RSS stores nothing and takes no place.
 - Settings (PROVISIONAL names, Q-24): `STATUS_LINK_KEYS` (base64 keys >= 32 bytes, comma separated, the first signs),
   `STATUS_PUBLIC_URL` (origin of apps/status; links are `<origin>/<slug>/subscription?confirm=` / `?unsubscribe=`, the page there POSTs
   the token), SMTP of the auth settings. Without any of them an email subscription answers 503 `unavailable`.
@@ -59,4 +59,5 @@ Open parameters (one place each): Q-68 `PUBLIC_API_PREFIXES`; Q-33 `FEED_PARAMS.
 (production only), `incidentTitle`, `dayThresholds`, `maintenanceAheadDays`, `dayZone`; `SUBSCRIBE_LIMITS`; `CONFIRM_TTL_SECONDS`;
 `SUBSCRIBERS_PER_PAGE`; `BADGE_LOOK`.
 
-Known gaps: the cache and the limits are per process; expired unconfirmed subscriber rows stay in the table (they hold no place).
+Known gaps: the cache and the limits are per process; unconfirmed subscriber rows stay in the table (they hold no place; only the
+subscribe limits bound them).

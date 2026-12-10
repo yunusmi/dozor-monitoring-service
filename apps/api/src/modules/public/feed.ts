@@ -4,7 +4,7 @@
 // detail, only what the page publishes: its components, their state and daily uptime, the updates written for this page, and the
 // maintenance of its services. Every open product rule is a parameter of FEED_PARAMS (one place), see README.
 import { createHash } from 'node:crypto';
-import type { PublicComponent, PublicIncident, PublicMaintenance, PublicState, PublicStatus } from '@dozor/contracts/public';
+import { MAX_UPTIME_DAYS, type PublicComponent, type PublicIncident, type PublicMaintenance, type PublicState, type PublicStatus } from '@dozor/contracts/public';
 import { isProductionEnvironment } from '@dozor/core/config';
 import type { TenantScope } from '@dozor/database/client';
 import type { z } from 'zod';
@@ -356,8 +356,26 @@ function updateState(value: string): FeedRows['updates'][number]['state'] {
 /** Injection token of the feed (the preview of the status module and the public routes). */
 export const PUBLIC_FEED = Symbol('dozor.public.feed');
 
+/**
+ * Checks the bounds of the parameters once, when a feed is built (review T-274 M-7): days of history 1..MAX_UPTIME_DAYS, a known day
+ * zone source, whole positive read bounds. A wrong value is a start error, never a failing request.
+ */
+export function checkFeedParams(params: FeedParams): FeedParams {
+  const whole = (value: number, min: number, max: number): boolean => Number.isSafeInteger(value) && value >= min && value <= max;
+  if (!whole(params.historyDays, 1, MAX_UPTIME_DAYS)) throw new TypeError(`feed: historyDays is a whole number of 1..${String(MAX_UPTIME_DAYS)}`);
+  if (params.dayZone !== 'company' && params.dayZone !== 'utc') throw new TypeError('feed: dayZone is company or utc');
+  if (!whole(params.maxUpdates, 1, 100_000) || !whole(params.maxIncidents, 1, 10_000) || !whole(params.maintenanceAheadDays, 0, 366)) {
+    throw new TypeError('feed: read bounds are whole positive numbers');
+  }
+  return params;
+}
+
 export class PublicFeed {
-  constructor(readonly params: FeedParams = FEED_PARAMS) {}
+  readonly params: FeedParams;
+
+  constructor(params: FeedParams = FEED_PARAMS) {
+    this.params = checkFeedParams(params);
+  }
 
   async preview(tenant: Tenant, page: FeedPage & { readonly options: Readonly<Record<string, unknown>> }, now: Date): Promise<Record<string, unknown>> {
     const rows = await readFeedRows(tenant, page, now, this.params);

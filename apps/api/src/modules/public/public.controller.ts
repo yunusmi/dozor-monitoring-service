@@ -15,7 +15,7 @@ import { readLink, signLink } from './links.ts';
 import type { AnySubscriptionMail, SubscriptionMailer } from './mail.ts';
 import { type PageReader, pageNotFound, type SnapshotCache } from './pages.ts';
 import { renderBadge, renderRss } from './render.ts';
-import { date, dateOrNull, int, object, type Row, str } from './rows.ts';
+import { dateOrNull, int, object, type Row, str } from './rows.ts';
 import { CONFIRM_TTL_SECONDS, type PublicSettings } from './settings.ts';
 
 export const SNAPSHOTS = Symbol('dozor.public.snapshots');
@@ -34,7 +34,7 @@ function readerOf(ctx: RequestContext): PageReader {
 
 async function lockSubscriber(tenant: TenantScope<ApiModels>, pageId: string, id: string): Promise<Row | null> {
   const [row] = await tenant.query(
-    'SELECT id, confirmed_at, unsubscribed_at, created_at FROM subscribers WHERE org_id = $1 AND page_id = $2 AND id = $3 FOR NO KEY UPDATE',
+    'SELECT id, confirmed_at, unsubscribed_at FROM subscribers WHERE org_id = $1 AND page_id = $2 AND id = $3 FOR NO KEY UPDATE',
     [tenant.orgId, pageId, id],
   );
   return row ?? null;
@@ -49,22 +49,17 @@ async function lockPage(tenant: TenantScope<ApiModels>, pageId: string): Promise
   if (row === undefined) throw pageNotFound();
 }
 
-/** Asked for before this holds no place any more: its confirm link has expired (CONFIRM_TTL_SECONDS). */
-const heldSince = (now: Date): Date => new Date(now.getTime() - CONFIRM_TTL_SECONDS * 1000);
-
-/** Whether a subscriber row holds a place of the cap: not stopped, and confirmed or asked for within the link's life. */
-function holdsPlace(row: Row, since: Date): boolean {
-  if (dateOrNull(row, 'unsubscribed_at') !== null) return false;
-  return dateOrNull(row, 'confirmed_at') !== null || date(row, 'created_at').getTime() > since.getTime();
-}
-
-/** The places held on a page (counted up to `cap`: the answer is only compared with it). Call with the page locked. */
-async function placesHeld(tenant: TenantScope<ApiModels>, pageId: string, since: Date, cap: number): Promise<number> {
+/**
+ * The subscribers of a page that hold a place: confirmed and not stopped (counted up to `cap`: the answer is only compared with it).
+ * Unconfirmed requests hold none (review T-274 I-1): a pending row of an address must not change what a request of another one gets,
+ * and requests nobody confirms must not fill a page. Call with the page locked.
+ */
+async function placesHeld(tenant: TenantScope<ApiModels>, pageId: string, cap: number): Promise<number> {
   const [row] = await tenant.query(
     `SELECT count(*)::int AS held FROM (
-       SELECT 1 FROM subscribers WHERE org_id = $1 AND page_id = $2 AND unsubscribed_at IS NULL AND (confirmed_at IS NOT NULL OR created_at > $3) LIMIT $4
+       SELECT 1 FROM subscribers WHERE org_id = $1 AND page_id = $2 AND unsubscribed_at IS NULL AND confirmed_at IS NOT NULL LIMIT $3
      ) AS places`,
-    [tenant.orgId, pageId, since, cap],
+    [tenant.orgId, pageId, cap],
   );
   if (row === undefined) throw new FoundationError('a count has a row');
   return int(row, 'held');
@@ -160,9 +155,10 @@ export function publicController(set: PublicSet): Type<unknown> {
         if (wanted.some((id) => !ids.has(id))) throw new ApiError('validation_failed', 'a component is not on this page', { field: 'body.component_ids' });
         // The company row is named by the insert (backend.md): KEY SHARE first.
         await models.Org.findOne({ where: { id: orgId }, attributes: ['id'], transaction, lock: transaction.LOCK.KEY_SHARE });
-        // The cap (T-274): a full page refuses every address alike, also one that holds a place, before anything is read about it.
+        // The cap (T-274): a full page refuses every address alike, also a subscribed one, before anything is read about it. The count
+        // is of confirmed subscribers only, so whether this address has a row never changes the answer here or to the next request.
         await lockPage(tenant, page.id);
-        if ((await placesHeld(tenant, page.id, heldSince(ctx.now), this.cap)) >= this.cap) throw pageFull();
+        if ((await placesHeld(tenant, page.id, this.cap)) >= this.cap) throw pageFull();
         await tenant.query(
           `INSERT INTO subscribers (org_id, id, page_id, type, value, component_ids) VALUES ($1, $2, $3, 'email', $4, $5::uuid[])
            ON CONFLICT (org_id, page_id, type, value) DO NOTHING`,
@@ -216,9 +212,10 @@ export function publicController(set: PublicSet): Type<unknown> {
         // A stop after the link was sent voids it: an old mail cannot subscribe somebody again.
         const stopped = dateOrNull(row, 'unsubscribed_at');
         if (stopped !== null && Math.floor(stopped.getTime() / 1000) >= claims.issuedAt) throw invalidLink();
-        // A row that holds no place (stopped, or asked for so long ago that it no longer counts) takes one now: only if one is free.
-        const since = heldSince(ctx.now);
-        if (!holdsPlace(row, since) && (await placesHeld(tenant, page.id, since, this.cap)) >= this.cap) throw pageFull();
+        // A row that holds no place (unconfirmed or stopped) takes one now, only if one is free; the page lock orders parallel confirms.
+        // A confirmed, not stopped row confirms again without a check (the same answer as before).
+        const holds = dateOrNull(row, 'confirmed_at') !== null && stopped === null;
+        if (!holds && (await placesHeld(tenant, page.id, this.cap)) >= this.cap) throw pageFull();
         await tenant.query('UPDATE subscribers SET confirmed_at = coalesce(confirmed_at, $3), unsubscribed_at = NULL WHERE org_id = $1 AND id = $2', [
           tenant.orgId,
           claims.subscriberId,

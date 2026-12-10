@@ -3,7 +3,7 @@
 import { PublicComponent } from '@dozor/contracts/public';
 import { describe, expect, it } from 'vitest';
 import { addDays, calendarOf, dayStart, localDate, zoneOrNull } from './days.ts';
-import { buildComponents, FEED_PARAMS, type FeedPage, type FeedRows } from './feed.ts';
+import { buildComponents, checkFeedParams, FEED_PARAMS, type FeedPage, type FeedRows, PublicFeed } from './feed.ts';
 
 const HOUR = 3_600_000;
 const at = (iso: string): number => new Date(iso).getTime();
@@ -100,6 +100,14 @@ describe('time zone of the days', () => {
     for (const days of [0, -1, 91, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => calendarOf(now, 'UTC', days), String(days)).toThrow();
     expect(() => calendarOf(now, 'Nowhere/City', 90)).toThrow();
     expect(() => calendarOf(new Date(Number.NaN), 'UTC', 90)).toThrow();
+  });
+
+  it('a feed checks its parameters when it is built (M-7), not on a request', () => {
+    expect(new PublicFeed().params).toBe(FEED_PARAMS);
+    for (const historyDays of [0, 91, 1.5, Number.NaN]) expect(() => new PublicFeed({ ...FEED_PARAMS, historyDays }), String(historyDays)).toThrow(TypeError);
+    expect(() => checkFeedParams({ ...FEED_PARAMS, dayZone: 'page' as 'utc' })).toThrow(TypeError);
+    expect(() => checkFeedParams({ ...FEED_PARAMS, maxUpdates: Number.NaN })).toThrow(TypeError);
+    expect(checkFeedParams({ ...FEED_PARAMS, historyDays: 1, dayZone: 'utc' }).historyDays).toBe(1);
   });
 
   it('the components follow the calendar of the rows: Tokyo shows the 6th as today while UTC is still on the 5th', () => {

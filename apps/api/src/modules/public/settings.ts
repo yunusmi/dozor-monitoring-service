@@ -33,9 +33,9 @@ export const SUBSCRIBE_LIMITS: SubscribeLimits = Object.freeze({
 export const CONFIRM_TTL_SECONDS = 7 * 86_400;
 
 /**
- * PLACEHOLDER (open, T-274, not in the spec): the most subscribers a page holds. Held: not stopped, and confirmed or asked for within
- * CONFIRM_TTL_SECONDS (a request whose link has expired holds no place). A full page refuses every subscribe request with 409
- * `limit_reached`, whatever the address (so the answer tells nothing about who is subscribed), and refuses a confirm that would take a place.
+ * PLACEHOLDER (open, T-274, not in the spec): the most subscribers a page holds. Held: confirmed and not stopped; an unconfirmed request
+ * holds no place (it takes one at its confirm). A full page refuses every subscribe request with 409 `limit_reached`, whatever the
+ * address (so the answer tells nothing about who is subscribed), and refuses a confirm of a row that holds no place.
  */
 export const SUBSCRIBERS_PER_PAGE = 10_000;
 

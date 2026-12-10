@@ -9893,7 +9893,7 @@
         "apps/worker/src/agents/sweep.integration.ts",
         "apps/api/src/modules/deploys/discovery.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the full worker integration suite passes in one slot in any file order",
         "each file cleans up or scopes to its own company",
@@ -9903,7 +9903,8 @@
       "evidence": [
         "worker typecheck/lint ok; full worker integration in one slot twice, two file orders: 28 files 190/190 each; check-diff 5 ok",
         "review r1: worker files accepted; acceptance line 4 (api deploys/discovery.test.ts budget) not covered",
-        "r1 fix 15292d1e: discovery.test 1.5 s alone (was 7.2), deploys+app 208 ok, lint/typecheck ok, check-diff 6 ok"
+        "r1 fix 15292d1e: discovery.test 1.5 s alone (was 7.2), deploys+app 208 ok, lint/typecheck ok, check-diff 6 ok",
+        "reviewer APPROVED r2 (15292d1e); orchestrator after merging main: api deploys+app 208 ok, worker typecheck ok, full worker integration in one slot 28 files 190 ok"
       ],
       "review": null,
       "blockers": [],

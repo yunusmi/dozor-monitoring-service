@@ -9,7 +9,7 @@
 //      marked `stale` so the page can say the data may be delayed.
 //  - Reads and writes pass the visitor's address on as X-Forwarded-For (used by the API only from a trusted proxy).
 import { ErrorResponseTolerant, Slug } from '@dozor/contracts/common';
-import { PUBLIC_CACHE_SECONDS, publicComponents, publicIncidents, publicStatus, publicSubscribe } from '@dozor/contracts/public';
+import { PUBLIC_CACHE_SECONDS, publicComponents, publicDomain, publicIncidents, publicStatus, publicSubscribe } from '@dozor/contracts/public';
 import { apiBaseUrl, ConfigError, PUBLIC_API_PREFIX, publicOrigin } from './config';
 
 type Out<S> = S extends { _output: infer O } ? O : never;
@@ -19,6 +19,7 @@ export type PublicComponent = Out<typeof publicComponents.response>[number];
 export type PublicIncident = Out<typeof publicIncidents.response>[number];
 export type PublicState = PublicStatus['state'];
 export type SubscribeRequest = Out<typeof publicSubscribe.body>;
+export type DomainAnswer = Out<typeof publicDomain.response>;
 
 /** `status` 0: the API could not be reached, timed out or answered something that is not the contract. */
 export interface ApiFailure {
@@ -221,6 +222,8 @@ export class ReadCache {
   readonly #entries = new Map<string, Entry>();
   /** Unknown pages: key -> when the 404 was read. */
   readonly #missing = new Map<string, number>();
+  /** The last failure without a fallback (not served by `get`, which tries again): key -> when, for `peek` only. */
+  readonly #failed = new Map<string, { readonly at: number; readonly result: ApiFailure }>();
   readonly #pending = new Map<string, Promise<ApiResult<unknown>>>();
 
   constructor(
@@ -245,6 +248,7 @@ export class ReadCache {
       .then((result): ApiResult<T> => {
         this.#pending.delete(key);
         const at = this.now();
+        this.#failed.delete(key);
         if (result.ok) {
           this.#missing.delete(key);
           put(this.#entries, this.maxEntries, key, { at, checked: at, result, stale: false });
@@ -263,16 +267,35 @@ export class ReadCache {
           put(this.#entries, this.maxEntries, key, entry);
           return served<T>(entry);
         }
+        put(this.#failed, this.maxMissing, key, { at, result });
         return result;
       });
     this.#pending.set(key, read);
     return read;
   }
 
+  /**
+   * What is known about `key` now, without a request: a good (or stale) answer or a 404 that `get` would serve, or a failure read
+   * within the TTL (`get` does not serve failures, it tries again; `peek` lets a second reader in the same page view, such as the
+   * page header, skip a second attempt at a failing API). null: nothing fresh is known (never read, expired, or a read is running).
+   */
+  peek<T>(key: string): ApiResult<T> | null {
+    const now = this.now();
+    const fresh = (at: number): boolean => now - at >= 0 && now - at < this.ttlMs;
+    const missingAt = this.#missing.get(key);
+    if (missingAt !== undefined && fresh(missingAt)) return notFound;
+    const hit = this.#entries.get(key);
+    if (hit !== undefined && fresh(hit.checked)) return served<T>(hit);
+    const failed = this.#failed.get(key);
+    if (failed !== undefined && fresh(failed.at)) return failed.result;
+    return null;
+  }
+
   clear(): void {
     this.#entries.clear();
     this.#missing.clear();
     this.#pending.clear();
+    this.#failed.clear();
   }
 
   /** Good or stale entries. */
@@ -299,6 +322,11 @@ export function clearReadCache(): void {
 export function getStatus(slug: string, clientAddress: string | null): Promise<ApiResult<PublicStatus>> {
   const path = pathOf(publicStatus.path, slug);
   return cache.get(path, () => getJson(path, publicStatus.response, clientAddress));
+}
+
+/** The status answer of `slug` as far as it is known without a request (ReadCache.peek); null: not read lately. */
+export function peekStatus(slug: string): ApiResult<PublicStatus> | null {
+  return cache.peek<PublicStatus>(pathOf(publicStatus.path, slug));
 }
 
 export function getComponents(slug: string, clientAddress: string | null): Promise<ApiResult<PublicComponent[]>> {
@@ -457,14 +485,6 @@ export function pageUrl(locals: object, slug: string, rest: PageRest, ownOrigin:
   return `${ownOrigin ?? ''}/${slug}${rest}`;
 }
 
-const domainPage: Parser<{ page: string }> = {
-  // TODO-contract: the answer schema lives in apps/api (public/descriptors.ts DomainAnswer) until it moves to @dozor/contracts/public.
-  safeParse(value: unknown) {
-    const page: unknown = typeof value === 'object' && value !== null ? Reflect.get(value, 'page') : undefined;
-    return typeof page === 'string' && isSlug(page) ? { success: true, data: { page } } : { success: false };
-  },
-};
-
 /**
  * Its own cache: made-up Host values can only push out other host answers, never a page. No stale answers (staleMs 0): a domain can
  * move from one company to another (unverified by one, verified by the next), so an old answer of a failing API could show one
@@ -473,7 +493,15 @@ const domainPage: Parser<{ page: string }> = {
 const domainCache = new ReadCache(cacheTtlMs(), CACHE_ENTRIES, Date.now, 0);
 
 /** The page of a verified custom domain (`GET /public/v1/domains/{host}`); 404 for an unknown or unverified one. */
-export function getDomainPage(host: string, clientAddress: string | null): Promise<ApiResult<{ page: string }>> {
-  const path = `${PUBLIC_API_PREFIX}/domains/${encodeURIComponent(host)}`;
-  return domainCache.get(path, () => getJson(path, domainPage, clientAddress));
+export function getDomainPage(host: string, clientAddress: string | null): Promise<ApiResult<DomainAnswer>> {
+  const path = domainPath(host);
+  // The contract's schema (public.domain, T-295): an answer that is not one slug is a failure (503), never a page.
+  return domainCache.get(path, () => getJson(path, publicDomain.response, clientAddress));
+}
+
+/** `/public/v1/domains/{host}` of the contract under the configured prefix, the host encoded as one path segment. */
+export function domainPath(host: string): string {
+  const template = publicDomain.path;
+  if (!template.startsWith('/public/v1/')) throw new Error(`unexpected public path ${template}`);
+  return `${PUBLIC_API_PREFIX}${template.slice('/public/v1'.length)}`.replace('{host}', encodeURIComponent(host));
 }

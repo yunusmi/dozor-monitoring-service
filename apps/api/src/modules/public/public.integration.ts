@@ -1,9 +1,10 @@
 // The page of a custom domain (T-294) over HTTP against the real database of a slot: only a verified domain answers, through the RLS
-// policy lookup_public; unknown, unverified and malformed names are one 404.
+// policy lookup_public; unknown, unverified and malformed names are one 404. The page name of the status answer (T-295).
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
+import { PublicStatus } from '@dozor/contracts/public';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { appDatabase, type Company, createCompany, createPerson, KEY } from '../../../test/support.ts';
@@ -11,6 +12,7 @@ import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import type { SubscriptionMailer } from './mail.ts';
+import { evictSnapshots } from './pages.ts';
 import { publicModule } from './module.ts';
 
 interface Answer {
@@ -47,15 +49,16 @@ async function get(path: string): Promise<Answer> {
   return { status: response.status, headers: response.headers, text, body };
 }
 
-async function addPage(company: Company, slug: string, domain: string | null, verifiedAt: Date | null): Promise<string> {
+async function addPage(company: Company, slug: string, domain: string | null, verifiedAt: Date | null, name = 'Page'): Promise<string> {
   const id = uuidv7();
   await db.tenant(company.orgId, (tenant) =>
-    tenant.query(`INSERT INTO status_pages (org_id, id, name, slug, custom_domain, domain_verified_at, options) VALUES ($1, $2, 'Page', $3, $4, $5, '{}'::jsonb)`, [
+    tenant.query(`INSERT INTO status_pages (org_id, id, name, slug, custom_domain, domain_verified_at, options) VALUES ($1, $2, $6, $3, $4, $5, '{}'::jsonb)`, [
       company.orgId,
       id,
       slug,
       domain,
       verifiedAt,
+      name,
     ]),
   );
   return id;
@@ -160,5 +163,66 @@ describe('page of a custom domain', () => {
       expect(feed.status, feed.text).toBe(200);
       expect(feed.headers.get('content-type')).toBe('application/rss+xml; charset=utf-8');
     }
+  });
+});
+
+describe('the page name in the status answer (T-295)', () => {
+  const NAME = `<b>Acme</b> & "Status" ${tag}`;
+  const slugN = `named-${tag}`;
+  let pageN = '';
+
+  const rename = (name: string): Promise<unknown> =>
+    db.tenant(a.orgId, (tenant) => tenant.query('UPDATE status_pages SET name = $3 WHERE org_id = $1 AND id = $2', [a.orgId, pageN, name]));
+
+  it('a page answers its stored name as text under both prefixes, cacheable for 30 s like the rest of the answer', async () => {
+    pageN = await addPage(a, slugN, null, null, NAME);
+    for (const prefix of ['/public/v1', '/api/public/v1']) {
+      const status = await get(`${prefix}/${slugN}/status`);
+      expect(status.status, status.text).toBe(200);
+      expect(PublicStatus.parse(status.body).name).toBe(NAME);
+      expect(status.headers.get('cache-control')).toBe('public, max-age=30');
+      expect(status.headers.get('etag')).toBeNull();
+    }
+    // The other answers are as before: the components list and the domain look-up carry no page name.
+    expect((await get(`/public/v1/${slugN}/components`)).text).not.toContain(tag);
+  });
+
+  it('an unknown slug is the same 404 as before, with no name in it', async () => {
+    const unknown = await get(`/public/v1/nobody-${tag}/status`);
+    const other = await get(`/public/v1/nothing-${tag}/status`);
+    expect(unknown.status).toBe(404);
+    expect(unknown.body.error?.code).toBe('not_found');
+    expect(unknown.text).toBe(other.text);
+    expect(unknown.text).not.toContain('Acme');
+    expect('name' in unknown.body).toBe(false);
+  });
+
+  it('a renamed page answers the new name once its snapshot is gone: after 30 s, or at once after the editor evicts it', async () => {
+    await rename(`Renamed ${tag}`);
+    // Within the 30 s of the snapshot: the old name, like the rest of the answer.
+    expect((await get(`/public/v1/${slugN}/status`)).body['name']).toBe(NAME);
+    now = new Date(now.getTime() + 30_000);
+    expect((await get(`/public/v1/${slugN}/status`)).body['name']).toBe(`Renamed ${tag}`);
+    // The editor's PATCH drops the snapshot after its COMMIT (T-309, status.controller): the next answer has the new name.
+    await rename(`Again ${tag}`);
+    evictSnapshots([slugN]);
+    expect((await get(`/public/v1/${slugN}/status`)).body['name']).toBe(`Again ${tag}`);
+  });
+
+  it('a stored name of 120 code points over the 120 UTF-16 units of the contract is cut whole, never a 500', async () => {
+    await rename(`${'n'.repeat(119)}\u{1F525}`);
+    evictSnapshots([slugN]);
+    const status = await get(`/public/v1/${slugN}/status`);
+    expect(status.status, status.text).toBe(200);
+    expect(status.body['name']).toBe('n'.repeat(119));
+  });
+
+  it('a name the column takes but the contract does not (blank to JavaScript) is left out: the page still answers', async () => {
+    await rename('\u00A0');
+    evictSnapshots([slugN]);
+    const status = await get(`/public/v1/${slugN}/status`);
+    expect(status.status, status.text).toBe(200);
+    expect('name' in status.body).toBe(false);
+    expect(PublicStatus.safeParse(status.body).success).toBe(true);
   });
 });

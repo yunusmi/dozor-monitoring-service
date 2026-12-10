@@ -4,7 +4,7 @@
 // detail, only what the page publishes: its components, their state and daily uptime, the updates written for this page, and the
 // maintenance of its services. Every open product rule is a parameter of FEED_PARAMS (one place), see README.
 import { createHash } from 'node:crypto';
-import { MAX_UPTIME_DAYS, type PublicComponent, type PublicIncident, type PublicMaintenance, type PublicState, type PublicStatus } from '@dozor/contracts/public';
+import { MAX_UPTIME_DAYS, type PublicComponent, type PublicIncident, type PublicMaintenance, PublicPageName, type PublicState, type PublicStatus } from '@dozor/contracts/public';
 import { isProductionEnvironment } from '@dozor/core/config';
 import type { TenantScope } from '@dozor/database/client';
 import type { z } from 'zod';
@@ -227,6 +227,16 @@ export function buildComponents(page: FeedPage, rows: FeedRows, now: Date, param
   });
 }
 
+/**
+ * The page name the status answer publishes (T-295): the stored name cut to the contract's 120 UTF-16 units (Postgres bounds it by
+ * code points), or undefined (the field is left out; the client shows the slug) when what is left cannot pass the contract: blank
+ * after the cut, or blank to JavaScript though not to the column check (`btrim` trims spaces only, e.g. a no-break space).
+ */
+export function publicPageName(name: string): string | undefined {
+  const shown = fit(name, 120);
+  return PublicPageName.safeParse(shown).success ? shown : undefined;
+}
+
 export function buildStatus(page: FeedPage, rows: FeedRows, now: Date, params: FeedParams): z.input<typeof PublicStatus> {
   const states = page.components.map((component) => componentState(component.serviceIds, rows, now, params));
   const open = publishedIncidents(page, rows, params).filter((i) => i.state !== 'resolved');
@@ -237,7 +247,9 @@ export function buildStatus(page: FeedPage, rows: FeedRows, now: Date, params: F
     ends_at: m.endsAt.toISOString(),
     message: fit(m.message, 4000),
   }));
-  return { state: worst(states), incidents: open.map(toPublicIncident), maintenance: maintenance.slice(0, 100) };
+  const name = publicPageName(page.name);
+  const answer = { state: worst(states), incidents: open.map(toPublicIncident), maintenance: maintenance.slice(0, 100) };
+  return name === undefined ? answer : { name, ...answer };
 }
 
 export function buildIncidents(page: FeedPage, rows: FeedRows, params: FeedParams): z.input<typeof PublicIncident>[] {

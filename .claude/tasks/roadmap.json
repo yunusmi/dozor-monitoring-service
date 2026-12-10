@@ -11147,7 +11147,7 @@
         "apps/worker/src/notifier/push/sender.ts",
         "apps/worker/src/notifier/push/payload.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "POST /me/devices with a token already held by another user moves it to the caller (old row removed server-side, audited without the token)",
         "after A signs out and B signs in on the same phone pages for A no longer reach that phone",

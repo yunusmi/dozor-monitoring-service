@@ -10615,7 +10615,7 @@
         "apps/api/src/modules/incidents/open.ts",
         "apps/api/src/modules/incidents/incidents.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "stamps use the database clock",
         "only step0 and escalation-with-index audiences carry planBase",
@@ -10626,8 +10626,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T02:03:30.779Z"
     },
     {
       "id": "T-300",

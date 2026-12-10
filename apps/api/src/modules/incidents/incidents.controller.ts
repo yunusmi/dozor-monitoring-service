@@ -27,7 +27,8 @@ import { tenantOf } from '../services/access.ts';
 import { companyEnvIds } from '../services/store.ts';
 import { evictSnapshots } from '../public/pages.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
-import { type Actor, assertMayChange, assertMayCreate, assertMayPublish, assertScopeAlive, type IncidentAction, incidentNotFound, incidentView as seeIncident, listScope, placeOf, userOf } from './access.ts';
+import { useActionToken } from '../push/authenticator.ts';
+import { type Actor, assertMayChange, assertMayCreate, assertMayPublish, assertOwnIncident, assertScopeAlive, type IncidentAction, incidentNotFound, incidentView as seeIncident, listScope, placeOf, userOf } from './access.ts';
 import { applyAck, applyResolve, type ActionOutcome } from './actions.ts';
 import { INTERIM_MANUAL_PARAMS, lockIncident, type ManualOutcome, manualEscalate, type Query, shareCompany } from './escalate.ts';
 import { INTERIM_MANUAL_OPEN_PARAMS, openManual, readNewPlace, serialiseOpenings } from './open.ts';
@@ -233,6 +234,7 @@ export class IncidentsController {
     // A blank text would be published and mailed to every subscriber (the contract bounds only the length).
     if (ctx.body.message.trim() === '') throw new ApiError('validation_failed', 'the message of a status page update must not be blank', { field: 'body.message' });
     const id = ctx.params.id.toLowerCase();
+    assertOwnIncident(ctx, id);
     if (!(await shareCompany(tenant.query, tenant.orgId))) throw incidentNotFound();
     const envIds = await companyEnvIds(tenant);
     const locked = await lockIncident(tenant.query, tenant.orgId, id);
@@ -316,6 +318,7 @@ export class IncidentsController {
 
   /** A stored incident the caller sees, else a 404 (as if it did not exist); `shown`: objectView().envIds. */
   private async seen(ctx: RequestContext, tenant: Tenant, id: string, envIds: readonly string[]): Promise<{ row: Row; shown: readonly string[] }> {
+    assertOwnIncident(ctx, id);
     const row = await readIncident(tenant.query, tenant.orgId, id);
     if (row === null) throw incidentNotFound();
     const place = await placeOf(tenant.query, tenant.orgId, String(row['env_id']), typeof row['root_service_id'] === 'string' ? row['root_service_id'] : null);
@@ -331,6 +334,7 @@ export class IncidentsController {
     action: IncidentAction,
   ): Promise<Locked> {
     const id = ctx.params.id.toLowerCase();
+    assertOwnIncident(ctx, id);
     if (!(await shareCompany(tenant.query, tenant.orgId))) throw incidentNotFound();
     const envIds = await companyEnvIds(tenant);
     assertScopeAlive(ctx, envIds);
@@ -341,6 +345,9 @@ export class IncidentsController {
     const place = await placeOf(tenant.query, tenant.orgId, locked.incident.envId, locked.incident.rootServiceId);
     if (!seeIncident(ctx, place, envIds).visible) throw incidentNotFound();
     const actor = await assertMayChange(ctx, action, place, envIds);
+    // A push/Telegram action token is used up here, in this transaction, after the incident lock (a second request with the same token
+    // waits for it, then finds the token used): a refusal after this point (409, a fault) rolls it back with the action (T-239).
+    if (ctx.principal.kind === 'action_token') await useActionToken(tenant.query, tenant.orgId, ctx.principal);
     return { incident: locked.incident, before, actor };
   }
 

@@ -47,6 +47,23 @@ export interface FetchRequest {
   readonly headers: Readonly<Record<string, string>>;
 }
 
+/**
+ * Whether the source has answered (sent the status line of an answer) in one of the requests of a URL import. A time-out after that
+ * is a slow source, not a silent address: the address passed the policy and answered, so telling it apart reveals nothing of the
+ * network (T-319, a PagerDuty account read in many requests).
+ */
+export class FetchProgress {
+  #answered = false;
+
+  get answered(): boolean {
+    return this.#answered;
+  }
+
+  markAnswered(): void {
+    this.#answered = true;
+  }
+}
+
 /** The URL as it will be fetched, or a FetchError; no request is made. */
 export function checkedUrl(text: string, schemes: readonly FetchScheme[]): { readonly url: URL; readonly scheme: FetchScheme; readonly port: number } {
   let url: URL;
@@ -64,8 +81,8 @@ export function checkedUrl(text: string, schemes: readonly FetchScheme[]): { rea
 
 const isAbort = (signal: AbortSignal): boolean => signal.aborted;
 
-/** The body of a 2xx answer as text. Throws FetchError only. */
-export async function fetchText(settings: FetchSettings, request: FetchRequest, signal: AbortSignal): Promise<string> {
+/** The body of a 2xx answer as text; `progress` is marked when the source answers at all. Throws FetchError only. */
+export async function fetchText(settings: FetchSettings, request: FetchRequest, signal: AbortSignal, progress?: FetchProgress): Promise<string> {
   const { url, scheme, port } = checkedUrl(request.url, settings.schemes);
   const stop = AbortSignal.any([signal, AbortSignal.timeout(settings.requestTimeoutMs)]);
   const host = parseHost(url.hostname.replace(/^\[(.*)\]$/, '$1'));
@@ -102,6 +119,7 @@ export async function fetchText(settings: FetchSettings, request: FetchRequest, 
       reject(new FetchError(failure, status));
     };
     const req = (scheme === 'https:' ? https : http).request(options, (response) => {
+      progress?.markAnswered();
       const status = response.statusCode ?? 0;
       if (status >= 300 && status < 400) {
         response.destroy();

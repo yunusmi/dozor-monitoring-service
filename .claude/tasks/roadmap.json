@@ -11288,7 +11288,7 @@
         "apps/api/src/modules/imports/**",
         "apps/api/src/app/idempotency.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the idempotency request_hash of imports routes excludes the token (or the README states it is hashed)",
         "a slow PagerDuty account gets a timed-out message, not target_blocked",
@@ -11296,7 +11296,9 @@
         "README lists the schedule.changed realtime gap",
         "from the T-084 round-2 review: README states the import slot is per process (several replicas: two imports of one company may deadlock and one is rolled back whole); consider releasing the slot after commit or a DB-level per-company guard; wrapCreators marked internal or replaced by a provider override in the test; tls.test-support.ts moved to a shared test-support place when one exists"
       ],
-      "evidence": [],
+      "evidence": [
+        "security review APPROVED r1; api unit 85 files/1241, imports + api.integration 2 files/47 on dozor_t319a/b; check-diff OK 10 files; gate green (implementer)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -11734,13 +11736,15 @@
         "apps/api/src/modules/alerting/README.md",
         "apps/worker/src/notifier/core/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "one source of the built-in texts",
         "worker output unchanged for ru and en (snapshot tests)",
         "the API returns the default with updated_at null"
       ],
-      "evidence": [],
+      "evidence": [
+        "reviewer APPROVED r1 (snapshot verified on the old code); core 1174, worker 93 files/1188, api unit 85/1241, alerting integration 3 files/43 on dozor_t334a/b; check-diff OK 11 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

@@ -26,7 +26,11 @@ export interface ImportsOptions {
   readonly fetch: FetchSettings;
   /** COUNT_SCAN of the checks module (tests lower it). */
   readonly scanLimit?: number;
-  /** Tests only: wraps the create handlers (a fault in the middle of an import, a race at the unique index). */
+  /**
+   * @internal Tests only (imports.integration.ts): wraps the create handlers to inject a fault in the middle of an import, a race at
+   * the unique index, or to see the context a handler gets. Never set in production (`apiModule` below); `createApi` builds the
+   * application without a testing module, so a Nest provider override is not available there.
+   */
   readonly wrapCreators?: (creators: Creators) => Creators;
 }
 

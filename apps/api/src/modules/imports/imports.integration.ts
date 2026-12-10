@@ -10,7 +10,8 @@ import { DbError } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
-import { type ApiDatabase, type AuthRequest, type Authenticator, FoundationError, type Principal } from '../../app/index.ts';
+import { type ApiDatabase, type AuthRequest, type Authenticator, FoundationError, type Member, type Principal } from '../../app/index.ts';
+import { canonicalJson, requestHash, sha256, UNHASHED_VALUE } from '../../app/idempotency.ts';
 import { createLogger } from '../../app/logger.ts';
 import { ProbeSlots } from '../../app/probe-steps.ts';
 import type { Creators } from './engine.ts';
@@ -73,10 +74,15 @@ const probes = new ProbeSlots();
 const logs: string[] = [];
 /** A fault the services handler throws for a service name (null: none); the real handler runs otherwise. */
 let fault: (name: string) => Error | null = () => null;
+/** The member each call of the services handler got (T-319: step 3 hands the member it read again). */
+const handedMembers: (Member | null)[] = [];
+/** What the source does before it answers `/promote/...` (step 2 of a URL import). */
+let duringFetch: () => Promise<void> = () => Promise.resolve();
 const faulty = (creators: Creators): Creators => ({
   ...creators,
   services: {
     create: async (ctx) => {
+      handedMembers.push(ctx.member);
       const error = fault(ctx.body.name);
       if (error !== null) throw error;
       return creators.services.create(ctx);
@@ -118,6 +124,21 @@ async function confirm(company: Company, domain: string): Promise<void> {
 beforeAll(async () => {
   source = createServer((req, res) => {
     served.push({ path: req.url ?? '', headers: req.headers });
+    const path = req.url ?? '';
+    // PagerDuty (T-319): the services list answers, the next list never does (a slow account); the source hangs before any answer.
+    if (path.startsWith('/pd/') || path.startsWith('/quiet/')) {
+      if (req.headers['authorization'] !== `Token token=${TOKEN}` && req.headers['authorization'] !== `Bearer ${TOKEN}`) res.writeHead(401).end();
+      else if (path === '/pd/services?limit=100&offset=0') res.end(JSON.stringify({ services: [], more: false }));
+      return;
+    }
+    if (path === '/promote/api/v1/provisioning/alert-rules') {
+      // Between step 1 and step 3 of a URL import (T-319): the role of the caller changes while the source is being read.
+      void duringFetch().then(
+        () => res.end(JSON.stringify(grafanaRules)),
+        () => res.writeHead(500).end(),
+      );
+      return;
+    }
     if (req.headers['authorization'] !== `Bearer ${TOKEN}`) {
       res.writeHead(401).end();
       return;
@@ -332,6 +353,66 @@ describe('URL imports: fetched outside the transaction, SSRF-safe', () => {
     // NUL is refused already by the contract (clean text).
     expect((await call('/imports/grafana', { body: { url: url(), token: `${TOKEN}\u0000` } })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.token' });
     expect(served.length).toBe(before);
+  });
+
+  it('the Idempotency-Key request hash holds no token: a refused token leaves no key, another token replays the stored answer', async () => {
+    const key = randomUUID();
+    const body = (token: string) => ({ body: { url: url(), token }, key });
+    const before = served.length;
+    const refused = await call('/imports/grafana/apply', body('wrong-token-1'));
+    expect(refused.body.error).toMatchObject({ code: 'validation_failed', field: 'body.token' });
+    // The refusal rolled back (the key was abandoned): the same key with the right token runs and fetches.
+    const applied = await call('/imports/grafana/apply', body(TOKEN));
+    expect(applied.status, JSON.stringify(applied.body)).toBe(200);
+    expect(served.length).toBe(before + 2);
+    // Another token, the same key and request: the stored answer, no fetch, nothing new.
+    const services = await servicesOf(a);
+    const replay = await call('/imports/grafana/apply', body('another-token-2'));
+    expect(replay.status).toBe(200);
+    expect(replay.body).toEqual(applied.body);
+    expect(served.length).toBe(before + 2);
+    expect(await servicesOf(a)).toEqual(services);
+    // Whether a token was sent is part of the request: without one it is another request.
+    expect((await call('/imports/grafana/apply', { body: { url: url() }, key })).body.error?.code).toBe('idempotency_conflict');
+    // The stored hash is the one of the body with the marker: it equals no hash of a body with any of the tokens.
+    const row = await db.tenant(a.orgId, async ({ models, transaction }) => models.IdempotencyKey.findOne({ where: { keyHash: sha256(key) }, transaction }));
+    const hash = (token: string): Buffer => requestHash('imports.apply', { params: { source: 'grafana' }, query: {}, body: { url: url(), token } });
+    const stored = row?.requestHash;
+    expect(stored?.equals(hash(UNHASHED_VALUE))).toBe(true);
+    for (const token of [TOKEN, 'wrong-token-1', 'another-token-2']) {
+      const plain = sha256(canonicalJson({ endpoint: 'imports.apply', params: { source: 'grafana' }, query: {}, body: { url: url(), token } }));
+      expect(stored?.equals(plain)).toBe(false);
+    }
+  });
+
+  it('a source that answered and then ran out of time is a slow source (503), one that never answered is target_blocked', async () => {
+    // PagerDuty: the services list answers, the escalation policies never do (a request over its time-out of 3 s in this test).
+    const slow = await call('/imports/pagerduty', { body: { url: url('/pd'), token: TOKEN } });
+    expect(slow.status, JSON.stringify(slow.body)).toBe(503);
+    expect(slow.body.error).toEqual({ code: 'unavailable', message: 'the source answered too slowly: try again later, or import its export file', field: 'body.url' });
+    expect(served.at(-1)?.path).toBe('/pd/escalation_policies?limit=100&offset=0');
+    const silent = await call('/imports/grafana', { body: { url: url('/quiet'), token: TOKEN } });
+    expect(silent.status).toBe(422);
+    expect(silent.body.error).toEqual({ code: 'target_blocked', message: 'the address cannot be reached from Dozor', field: 'body.url' });
+  });
+
+  it('step 3 hands the create handlers the member read again, not the one of step 1', async () => {
+    const setRole = (role: 'owner' | 'admin') =>
+      db.tenant(a.orgId, ({ models, transaction }) => models.Membership.update({ role }, { where: { userId: admin.userId }, transaction }));
+    handedMembers.length = 0;
+    duringFetch = () => setRole('owner').then(() => undefined);
+    try {
+      const dry = await call('/imports/grafana', { body: { url: url('/promote'), token: TOKEN }, user: admin });
+      expect(dry.status, JSON.stringify(dry.body)).toBe(200);
+    } finally {
+      duringFetch = () => Promise.resolve();
+      await setRole('admin');
+    }
+    expect(handedMembers.map((m) => [m?.userId, m?.role])).toEqual([[admin.userId, 'owner']]);
+    // An uploaded file: the member of the request.
+    handedMembers.length = 0;
+    expect((await call('/imports/uptime-kuma', { body: { file: kumaFile([portMonitor('Member', 'member.example.com')]) }, user: admin })).status).toBe(200);
+    expect(handedMembers.map((m) => [m?.userId, m?.role])).toEqual([[admin.userId, 'admin']]);
   });
 });
 

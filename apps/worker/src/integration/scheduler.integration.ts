@@ -1,9 +1,10 @@
 import { jitterMs } from '@dozor/core/checks';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { BrokerUnavailableError } from '../amqp/broker.ts';
+import { Broker, BrokerUnavailableError } from '../amqp/broker.ts';
 import { silentLogger } from '../logger.ts';
 import { Scheduler } from '../schedule/scheduler.ts';
 import {
+  AMQP_URL,
   type App,
   appDatabase,
   broker,
@@ -35,6 +36,14 @@ beforeEach(async () => {
   await purgeQueues();
 });
 
+/**
+ * A broker of the slot that waits longer for publish confirms than the production default (5 s): persistent messages are confirmed
+ * after the broker's disk write, which a loaded dev machine can hold up for seconds (T-278).
+ */
+function patientBroker(name: string): Broker {
+  return new Broker({ url: AMQP_URL, logger: silentLogger, connectionName: name, backoff: { initialMs: 50, maxMs: 500, factor: 2 }, confirmTimeoutMs: 20_000 });
+}
+
 /** Slots of each check in the jobs, sorted. */
 function slotsByCheck(jobs: readonly { checkId: string; slotAt: number }[]): Map<string, number[]> {
   const map = new Map<string, number[]>();
@@ -52,13 +61,14 @@ describe('scheduler', () => {
   it('two instances claiming at the same time publish every slot exactly once', async () => {
     const company = await createCompany(app, 12);
     const clock = testClock(Date.now());
-    const brokers = [broker('it-a'), broker('it-b')];
+    const brokers = [patientBroker('it-a'), patientBroker('it-b')];
     const systems = [systemDatabase(), systemDatabase()];
     try {
       await Promise.all(brokers.map((b) => b.start()));
-      // Small batches, so the two instances interleave their claims over the same rows many times.
+      // Small batches, so the two instances interleave their claims over the same rows many times. About 40 claim transactions, each
+      // waiting for its publish confirm: the budgets hold on a loaded machine (the scope outlasts the confirm wait, T-278).
       const schedulers = brokers.map(
-        (b, i) => new Scheduler({ db: systems[i]!, broker: b, logger: silentLogger, now: clock.now, batchSize: 2 }),
+        (b, i) => new Scheduler({ db: systems[i]!, broker: b, logger: silentLogger, now: clock.now, batchSize: 2, scopeTimeoutMs: 25_000 }),
       );
       const seeded = await Promise.all(schedulers.map((s) => s.tick()));
       expect(seeded.reduce((sum, r) => sum + r.seeded, 0)).toBe(12);

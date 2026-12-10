@@ -5738,7 +5738,18 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/database/src/models/core/recorded.ts",
         "apps/api/src/modules/audit/**",
-        "apps/api/src/modules/telegram/ack.ts"
+        "apps/api/src/modules/telegram/ack.ts",
+        "apps/api/src/modules/push/authenticator.ts",
+        "apps/api/src/modules/push/authenticator.test.ts",
+        "apps/api/src/app/http.test.ts",
+        "apps/api/src/modules/telegram/telegram.integration.ts",
+        "apps/api/test/support.ts",
+        "apps/api/test/api.integration.ts",
+        "apps/api/src/modules/auth/security.integration.ts",
+        "apps/api/src/modules/domains/probe-steps.integration.ts",
+        "apps/api/src/modules/status/status-probe.integration.ts",
+        "apps/api/src/modules/push/README.md",
+        "apps/api/src/modules/telegram/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -11136,7 +11147,7 @@
         "apps/worker/src/notifier/push/sender.ts",
         "apps/worker/src/notifier/push/payload.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "POST /me/devices with a token already held by another user moves it to the caller (old row removed server-side, audited without the token)",
         "after A signs out and B signs in on the same phone pages for A no longer reach that phone",

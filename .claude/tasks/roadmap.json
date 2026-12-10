@@ -12412,7 +12412,7 @@
         "apps/api/src/modules/alerting/channel-test.ts",
         "apps/worker/src/worker.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no query with server null reaches the host resolver in worker cloud checks, the worker domain proof probe or the api TXT verifier",
         "Dozor's own addresses refused there too",
@@ -12426,8 +12426,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T01:21:42.959Z"
     }
   ]
 }

@@ -262,7 +262,7 @@
 | T-352 | K4 SAN and the services SSL tab (found during T-350): the worker (checks/result.ts) and the agent (results/map.ts) store chain[0].alt_names, so the API serves san; features/services reads the certifi… | backend | T-350, T-344 | ⚙️ CONFIGURED | review round 1 APPROVED (opus) + confirm of 7a78dcd7 APPROVED; agent: worker/agent/web lint+typecheck clean, full web 2169/2169; orchestrator after merging main: worker checks 65/65, agent 115/115, w… |  |
 | T-353 | Checks on a domain whose confirmation was revoked (found during the T-213 review): a proof-gone look (and the T-277 sweep) revokes a confirmed domain but its fast cloud checks keep running, and the r… | backend | T-213, T-277 | ⬜ TODO |  |  |
 | T-354 | Notify queue declared before the relay can publish (found during the T-277 checks): on a vhost without dozor.notify.deliver the broker sets its publisher (connected) before the delivery consumer decl… | backend |  | ⚙️ CONFIGURED | review round 1 APPROVED (opus); orchestrator after merging main on a fresh vhost t354c: notifier-wiring + notifier integration 28/28 (8 files) first run; worker amqp+notifier unit 444/444; agent: lin… |  |
-| T-355 | Cloud checks of the worker, the worker domain proof probe, the api domains verifier, alerting channel tests (api channel-test.ts) and worker webhook deliveries (worker.ts webhookDns) resolve through … | implementer | T-203 | ⬜ TODO |  |  |
+| T-355 | Cloud checks of the worker, the worker domain proof probe, the api domains verifier, alerting channel tests (api channel-test.ts) and worker webhook deliveries (worker.ts webhookDns) resolve through … | implementer | T-203 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

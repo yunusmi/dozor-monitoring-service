@@ -1,9 +1,10 @@
 // Agents (T3, T-070): the REST endpoints of agents and the agent gateway `wss://<host>/agent`. See README.md here.
-import { Module, type Type } from '@nestjs/common';
+import { Global, Module, type Type } from '@nestjs/common';
 import type { ApiDatabase, Logger } from '../../app/index.ts';
 import { DATABASE, FoundationError, LOGGER } from '../../app/index.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
 import { AgentsController, INSTALL_SETTINGS } from './agents.controller.ts';
+import { CommandRelay, type CommandRelayOptions } from './command-relay.ts';
 import { AGENT_COMMANDS, AgentCommands } from './commands.ts';
 import { AGENT_PARAMS, AGENT_RESULTS, AGENT_STATUS, AGENT_STORE, defineAgentGateway, type StatusListener } from './gateway.ts';
 import { AgentResults, type HandoffOptions, ResultHandoff } from './handoff.ts';
@@ -24,6 +25,23 @@ export interface AgentsModuleOptions {
    * store writes results itself, without rounds or incidents (logged once at start as agents.results_engine_off).
    */
   readonly results?: Pick<HandoffOptions, 'url' | 'confirmTimeoutMs' | 'backoff'> | null;
+  /**
+   * The relay of `check.run_now` to the API process that holds the agent's connection (command-relay.ts, T-253). Default: AMQP_URL of
+   * the environment. null, or no AMQP_URL: run_now reaches only the connections of this process (one API process).
+   */
+  readonly commands?: Pick<CommandRelayOptions, 'url' | 'replyTimeoutMs' | 'backoff' | 'connect'> | null;
+}
+
+/** The command relay settings: `commands` as given, or AMQP_URL of the environment, or none. */
+export function commandSettings(
+  commands: AgentsModuleOptions['commands'],
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Pick<CommandRelayOptions, 'url' | 'replyTimeoutMs' | 'backoff' | 'connect'> | null {
+  if (commands !== undefined) return commands;
+  const url = env['AMQP_URL'];
+  if (url === undefined || url === '') return null;
+  if (!/^amqps?:\/\//.test(url)) throw new FoundationError('AMQP_URL must be an amqp:// or amqps:// URL');
+  return { url };
 }
 
 /**
@@ -55,7 +73,16 @@ export function defineAgentsModule(options: AgentsModuleOptions = {}): Type<unkn
       // The environment is read when the application is created, not when this file is imported.
       { provide: INSTALL_SETTINGS, useFactory: () => installSettingsFrom(process.env) },
       { provide: AGENT_REGISTRY, useFactory: () => new AgentRegistry() },
-      { provide: AGENT_COMMANDS, useFactory: (registry: AgentRegistry) => new AgentCommands(registry), inject: [AGENT_REGISTRY] },
+      {
+        // check.run_now: this process, else (with a broker) the process holding the agent's connection. The relay starts and stops
+        // with the application (AgentCommands onModuleInit / onApplicationShutdown).
+        provide: AGENT_COMMANDS,
+        useFactory: (registry: AgentRegistry, logger: Logger): AgentCommands => {
+          const settings = commandSettings(options.commands);
+          return new AgentCommands(registry, { relay: settings === null ? null : new CommandRelay(settings, logger) });
+        },
+        inject: [AGENT_REGISTRY, LOGGER],
+      },
       { provide: AGENT_STORE, useFactory: (db: ApiDatabase) => new AgentStore(db, params, engine), inject: [DATABASE] },
       {
         // The environment is read when the application is created, not when this file is imported.
@@ -82,9 +109,11 @@ export function defineAgentsModule(options: AgentsModuleOptions = {}): Type<unkn
       },
       defineAgentGateway(),
     ],
-    // check.run_now for other modules (commands.ts).
+    // check.run_now for other modules (commands.ts): global, so POST /checks/{id}/run of the checks module reaches it without importing
+    // this module (an import would bind the routes of AgentsController twice, bootstrap.ts collectRoutes).
     exports: [AGENT_COMMANDS],
   })(AgentsModule);
+  Global()(AgentsModule);
   return AgentsModule;
 }
 

@@ -119,7 +119,7 @@ describe('publicResolverTransport', () => {
     expect(asked.map((q) => q.server)).toEqual([servers[0]]);
   });
 
-  it('tries the next resolver on a failure, within what is left of the time', async () => {
+  it('tries the next resolver on a failure, within what is left of the time (the first one gets its share)', async () => {
     let clock = 0;
     const { transport, asked } = scripted([
       () => {
@@ -131,7 +131,7 @@ describe('publicResolverTransport', () => {
     const dns = publicResolverTransport(servers, transport, () => clock);
     await expect(dns.query({ name: 'x.org', type: 'A', server: null, timeoutMs: 1000, signal: live() })).resolves.toEqual(['1.2.3.4']);
     expect(asked.map((q) => [q.server, q.timeoutMs])).toEqual([
-      [servers[0], 1000],
+      [servers[0], 500],
       [servers[1], 700],
     ]);
   });

@@ -172,5 +172,10 @@ export function publicResolverTransport(
   });
 }
 
-/** The transport of `settings` (cloudProbeSettings): the public resolvers over c-ares. */
-export const cloudDnsTransport = (settings: Pick<CloudProbeSettings, 'resolvers'>): DnsTransport => publicResolverTransport(settings.resolvers);
+/** The transport of `settings` (cloudProbeSettings): the public resolvers over c-ares (`direct`, tests give a fake). */
+export const cloudDnsTransport = (settings: Pick<CloudProbeSettings, 'resolvers'>, direct: DnsTransport = nodeDnsTransport): DnsTransport =>
+  publicResolverTransport(settings.resolvers, direct);
+
+/** `extra` and the deny list of `settings` together, without repeats: a place with a deny list of its own adds Dozor's own addresses. */
+export const withCloudDenyList = (extra: readonly string[], settings: Pick<CloudProbeSettings, 'denyCidrs'>): readonly string[] =>
+  Object.freeze([...new Set([...extra, ...settings.denyCidrs])]);

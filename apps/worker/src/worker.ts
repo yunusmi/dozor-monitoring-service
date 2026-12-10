@@ -4,7 +4,7 @@
 // reconnecting AMQP connection. The result writer runs the incident engine. startWorker owns the check runner it is given: it closes it after
 // the consumers stopped (and when the start fails). With WORKER_SCHEDULED_SENDS=on the jobs of the scheduled sends (T-328: digest, shift
 // reminders, SLO burn alerts) run next to the relay (T-340); the notifier delivers their rows and the swap notices (notifier/oncall).
-import { createNetworkPolicy, type DnsTransport, nodeDnsTransport } from '@dozor/checkers/cloud';
+import { type CloudProbeSettings, cloudDnsTransport, cloudProbeSettings, createNetworkPolicy, type DnsTransport, nodeDnsTransport } from '@dozor/checkers/cloud';
 import { type AppDatabase, createAppDatabase, createSystemDatabase, type SystemDatabase } from '@dozor/database/client';
 import { createMailer, type Mailer, type MailerConfig } from '@dozor/mailer/mailer';
 import { Redis } from 'ioredis';
@@ -88,7 +88,10 @@ export interface WorkerDeps {
   readonly realtimeTickMs?: number;
   /** Makes the mailer of the email sender from the validated SMTP config (default createMailer of @dozor/mailer). Closed by the worker. */
   readonly mailer?: (config: MailerConfig) => WorkerMailer;
-  /** Resolver of webhook target names (default the c-ares transport of the checkers: no hosts file, no search domains). */
+  /**
+   * What the public resolvers of webhook target names are asked over (default the c-ares transport of the checkers: no hosts file, no
+   * search domains). Every name goes to the resolvers of WorkerConfig.cloudProbe, never the resolver of the machine (webhookDnsOf).
+   */
   readonly webhookDns?: DnsTransport;
   /** Transports of the push providers (default: HTTP/2 to APNs, the global fetch for FCM). Tests pass fakes. Closed by the worker. */
   readonly push?: Pick<PushDeps, 'fetch' | 'apnsTransport'>;
@@ -102,7 +105,7 @@ export interface WorkerDeps {
   readonly scopeJanitorTickMs?: number;
   /** Pause between two ticks of the domain re-verification (default 60 s, domains/sweep.ts). */
   readonly domainReverifyTickMs?: number;
-  /** The look-up of a domain's proof (default productionProofProbe: the resolvers of the machine, real sockets). Tests pass fakes. */
+  /** The look-up of a domain's proof (default productionProofProbe: the public resolvers of WorkerConfig.cloudProbe, real sockets). Tests pass fakes. */
   readonly domainProofProbe?: ProofProbe;
 }
 
@@ -255,9 +258,18 @@ interface Keep {
   push(channel: PushChannel): void;
 }
 
+/** The cloud probe settings of `config`; a configuration built before T-355 has those of an empty environment. */
+const cloudProbeOf = (config: WorkerConfig): CloudProbeSettings => config.cloudProbe ?? cloudProbeSettings({});
+
+/** The resolver of webhook target names: the public resolvers of the configuration, asked over `direct` (T-355). */
+export function webhookDnsOf(config: WorkerConfig, direct: DnsTransport = nodeDnsTransport): DnsTransport {
+  return cloudDnsTransport(cloudProbeOf(config), direct);
+}
+
 /** The senders this instance has: one per channel, and the mail of status pages (T-271; only with email on and the status links set). */
 function senders(
   config: NotifierConfig,
+  webhookDns: DnsTransport,
   deps: WorkerDeps,
   app: () => AppDatabase<unknown>,
   keep: Keep,
@@ -270,7 +282,7 @@ function senders(
       logger: deps.logger,
       keyring: config.webhook.keyring,
       http: {
-        dns: deps.webhookDns ?? nodeDnsTransport,
+        dns: webhookDns,
         policy: createNetworkPolicy(config.webhook.policy),
         families: [4, 6],
         schemes: config.webhook.schemes,
@@ -400,7 +412,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
       ...(deps.now === undefined ? {} : { now: deps.now }),
     });
     if (config.notifier !== null) {
-      const handlers = senders(config.notifier, deps, app, {
+      const handlers = senders(config.notifier, webhookDnsOf(config, deps.webhookDns), deps, app, {
         mailer: (made) => {
           mailer = made;
         },
@@ -523,7 +535,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
           system: system(),
           app: app(),
           logger,
-          probe: deps.domainProofProbe ?? productionProofProbe({ denyCidrs: reverifying.denyCidrs }),
+          probe: deps.domainProofProbe ?? productionProofProbe({ denyCidrs: reverifying.denyCidrs, resolvers: cloudProbeOf(config).resolvers }),
           params: { intervalMs: reverifying.intervalMs, graceMs: reverifying.graceMs },
           ...(deps.domainReverifyTickMs === undefined ? {} : { tickMs: deps.domainReverifyTickMs }),
         });

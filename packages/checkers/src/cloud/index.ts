@@ -24,6 +24,7 @@ export {
   MAX_PROBE_RESOLVERS,
   publicResolverTransport,
   resolversFrom,
+  withCloudDenyList,
 } from './public-resolvers.ts';
 export { type IpAddress, type IpClass, classifyIp, parseCidr, parseIp } from './ip.ts';
 export { type Host, parseHost } from './host.ts';

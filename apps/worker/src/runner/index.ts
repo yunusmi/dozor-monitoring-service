@@ -17,10 +17,12 @@
 import { existsSync } from 'node:fs';
 import { totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
+import { cloudProbeSettings } from '@dozor/checkers/cloud';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { createAppDatabase } from '@dozor/database/client';
 import { Redis } from 'ioredis';
 import { CheckLoader } from '../checks/load.ts';
+import { CLOUD_NETWORK, cloudNetwork, type NetworkProfile } from '../checks/rules.ts';
 import { loadConfig } from '../config.ts';
 import { createLogger, type Logger } from '../logger.ts';
 import { IsolatedRunner, type IsolatedRunnerOptions } from './isolated.ts';
@@ -80,10 +82,13 @@ export interface CheckRunnerOptions {
 export class SizedRunner extends IsolatedRunner {
   /** Threads of the pool (poolSize), the runs the runner takes at once. */
   readonly threads: number;
+  /** The network every task of this runner runs under (the cloud of the deployment, checkRunner). */
+  readonly network: NetworkProfile;
 
   constructor(threads: number, options: IsolatedRunnerOptions) {
     super(options);
     this.threads = threads;
+    this.network = options.network ?? CLOUD_NETWORK;
   }
 }
 
@@ -138,6 +143,9 @@ export function checkRunner(env: Readonly<Record<string, string | undefined>> = 
     pool,
     logger,
     states,
+    // the deny list and the public resolvers of CLOUD_PROBE_* (loadConfig refused them above when they are invalid) cross into the
+    // thread with every task: the thread has no environment of its own
+    network: cloudNetwork(config.cloudProbe ?? cloudProbeSettings({})),
     onClose: async () => {
       try {
         await db.close();

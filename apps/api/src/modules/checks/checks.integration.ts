@@ -14,7 +14,6 @@ import { createLogger } from '../../app/logger.ts';
 import { ProbeSlots } from '../../app/probe-steps.ts';
 import { apiModule as secrets } from '../secrets/module.ts';
 import { apiModule as services } from '../services/module.ts';
-import { percentileOf } from '../services/overview.ts';
 import { apiModule as tokens } from '../tokens/module.ts';
 import { apiModule as ws } from '../ws/module.ts';
 import { TEST_RUN_RETRY_S, TestRuns } from './gate.ts';
@@ -746,6 +745,23 @@ describe('GET /checks/{id}/results (environment filtering)', () => {
     }
   });
 
+  /**
+   * Migration 0003-98: the hourly and daily histograms of a check hold its answers only, as many cells as latency_count, row by row (one
+   * per environment and bucket; `counts` are the latency_counts of the hours). Before it, histogram() counted every result, timeouts and
+   * no_data rows at whatever latency it had seen before them, so the cells were the results.
+   */
+  const expectAnswersOnly = async (checkId: string, counts: number[]): Promise<void> => {
+    for (const view of ['check_results_1h_of_org', 'uptime_daily_of_org']) {
+      const stored = await db.tenant(a.orgId, ({ query }) => query(`SELECT latency_count, latency_histogram FROM ${view} WHERE check_id = $1`, [checkId]));
+      const pairs = stored.map((r) => {
+        const histogram: unknown = r['latency_histogram'];
+        return [Number(r['latency_count']), Array.isArray(histogram) ? histogram.reduce((n: number, c: unknown) => n + Number(c), 0) : 0];
+      });
+      expect(pairs.map(([count]) => count).sort((x = 0, y = 0) => x - y), view).toEqual(counts);
+      for (const [count, cells] of pairs) expect(cells, view).toBe(count);
+    }
+  };
+
   it('T-323: a mixed bucket (19 timeouts over two environments + 1 answer at 5000 ms in one hour) has a p95 of the answer, not of the timeouts', async () => {
     const mixed = await newCheck();
     const hour = new Date();
@@ -757,16 +773,7 @@ describe('GET /checks/{id}/results (environment filtering)', () => {
       ...Array.from({ length: 9 }, (_, i) => at(devEnv, 100 + i, 'fail', null)),
       at(a.envId, 200, 'ok', 5000),
     ]);
-    // Timescale keeps the 19 timeouts at 0 ms in [0, 100) ms: read as stored, the p95 of the hour would be ~100 ms.
-    const stored = await db.tenant(a.orgId, ({ query }) => query('SELECT env_id, latency_count, latency_histogram FROM check_results_1h_of_org WHERE check_id = $1', [mixed]));
-    const raw: number[] = [];
-    for (const r of stored) {
-      const histogram: unknown = r['latency_histogram'];
-      if (Array.isArray(histogram)) histogram.forEach((c: unknown, i) => (raw[i] = (raw[i] ?? 0) + Number(c)));
-    }
-    expect(raw[1]).toBe(19);
-    expect(percentileOf(raw, 0.95, 5000)).toBeLessThanOrEqual(100);
-    expect(stored.map((r) => Number(r['latency_count'])).sort((x, y) => x - y)).toEqual([0, 1]);
+    await expectAnswersOnly(mixed, [0, 1]);
     for (const step of ['1h', '1d']) {
       const answer = await results(mixed, `?step=${step}`);
       expect(answer.status, JSON.stringify(answer.body)).toBe(200);
@@ -785,6 +792,7 @@ describe('GET /checks/{id}/results (environment filtering)', () => {
     const start = hour.getTime() - 3 * HOUR;
     const at = (second: number, outcome: NewResult['outcome'], latency: number | null): NewResult => ({ ...row(slow, a.envId, 0, outcome, latency), time: new Date(start + second * 1000) });
     await write([...Array.from({ length: 40 }, (_, i) => at(i, 'fail', null)), at(50, 'ok', 780), at(51, 'ok', 790), at(52, 'no_data', null)]);
+    await expectAnswersOnly(slow, [2]);
     const point = (await results(slow, '?step=1h')).body.points[0];
     expect(point).toMatchObject({ total: 42, failed: 40, avg_latency_ms: 785 });
     expect(point?.p95_latency_ms).toBeGreaterThanOrEqual(780);

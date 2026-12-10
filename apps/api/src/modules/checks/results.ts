@@ -6,7 +6,7 @@ import type { AggregatedResultPoint, RawResultPoint } from '@dozor/contracts/che
 import { isUuid } from '@dozor/database/client';
 import type { z } from 'zod';
 import { ApiError, FoundationError } from '../../app/index.ts';
-import { addLatencies, percentileOf } from '../services/overview.ts';
+import { percentileOf } from '../services/overview.ts';
 import { certOf } from './cert.ts';
 import type { Tenant } from './store.ts';
 
@@ -193,20 +193,19 @@ async function readAggregated(tenant: Tenant, input: ResultsInput, step: ResultS
   );
   const page = rows.slice(0, input.limit);
   const buckets = page.map((row) => asDate(row['bucket']));
-  // The minute aggregate keeps no histogram: its points have no p95 (null). Hours and days: the histograms of the environments added up,
-  // each row without its results that had no latency (a timeout, no_data: histogram() counts them as 0 ms), taken out by the
-  // latency_count of THE SAME row (addLatencies), never by the count of the statement above: the newest bucket may have grown in
-  // between. A bucket without any latency has an empty histogram, so no p95.
+  // The minute aggregate keeps no histogram: its points have no p95 (null). Hours and days: the histograms of the environments added up.
+  // Since migration 0003-98 (T-323) a histogram counts the results with a latency only (a timeout, a no_data row is not in it), so it
+  // is used as stored; a bucket without any latency has an empty one and no p95.
   const histograms = new Map<number, number[]>();
   if (step !== '1m' && buckets.length > 0) {
     const hist = await tenant.query(
-      `SELECT bucket, latency_count, latency_histogram FROM ${relation} WHERE org_id = $1 AND check_id = $2 AND env_id = ANY ($3::uuid[]) AND bucket = ANY ($4::timestamptz[])`,
+      `SELECT bucket, latency_histogram FROM ${relation} WHERE org_id = $1 AND check_id = $2 AND env_id = ANY ($3::uuid[]) AND bucket = ANY ($4::timestamptz[])`,
       [tenant.orgId, input.checkId, [...input.envIds], buckets],
     );
     for (const row of hist) {
       const at = asDate(row['bucket']).getTime();
       const sum = histograms.get(at) ?? [];
-      addLatencies(sum, row['latency_histogram'], row['latency_count']);
+      if (Array.isArray(row['latency_histogram'])) row['latency_histogram'].forEach((count, i) => (sum[i] = (sum[i] ?? 0) + num(count)));
       histograms.set(at, sum);
     }
   }

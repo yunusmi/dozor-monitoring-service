@@ -1,11 +1,11 @@
 // T-323: the figures of the overview (serviceFigures) against the real database of a slot (test/vitest.integration.config.ts): the p95
-// of 24 hours leaves out the results without a latency (timeouts, no_data) as the results of a check do, from the hourly aggregate.
+// of 24 hours counts the results with a latency only (migration 0003-98: the hourly histogram leaves out timeouts and no_data rows).
 import { randomUUID } from 'node:crypto';
 import { insertResults, type NewResult } from '@dozor/database/models/ops';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { appDatabase, type Company, createCompany, createPerson } from '../../../test/support.ts';
 import type { ApiDatabase } from '../../app/index.ts';
-import { addLatencies, percentileOf, serviceFigures } from './overview.ts';
+import { serviceFigures } from './overview.ts';
 
 const HOUR = 3_600_000;
 
@@ -49,28 +49,30 @@ const timeouts = (checkId: string, envId: string, count: number, from: number): 
 const write = (rows: NewResult[]) => db.tenant(a.orgId, ({ query, orgId }) => insertResults(query, orgId, rows));
 const figures = (ids: readonly string[], envIds: readonly string[] = [a.envId, devEnv]) => db.tenant(a.orgId, (tenant) => serviceFigures(tenant, ids, envIds, new Date()));
 
-/** The histograms of the hourly aggregate as stored (null latencies included), added up: what the overview read before T-323. */
-async function storedHistogram(checkIds: readonly string[]): Promise<number[]> {
-  const rows = await db.tenant(a.orgId, ({ query }) => query('SELECT latency_histogram FROM check_results_1h_of_org WHERE check_id = ANY ($1::uuid[])', [[...checkIds]]));
-  const sum: number[] = [];
-  for (const row of rows) {
+/**
+ * The hourly rows of the checks as stored: [results with a latency, cells of the histogram]. Before 0003-98 the histogram held every
+ * result (timeouts at the latency histogram() happened to see before them): the cells were the results, not the answers.
+ */
+async function stored(checkIds: readonly string[]): Promise<[number, number][]> {
+  const rows = await db.tenant(a.orgId, ({ query }) => query('SELECT latency_count, latency_histogram FROM check_results_1h_of_org WHERE check_id = ANY ($1::uuid[])', [[...checkIds]]));
+  return rows.map((row): [number, number] => {
     const histogram: unknown = row['latency_histogram'];
-    if (Array.isArray(histogram)) histogram.forEach((c: unknown, i) => (sum[i] = (sum[i] ?? 0) + Number(c)));
-  }
-  return sum;
+    return [Number(row['latency_count']), Array.isArray(histogram) ? histogram.reduce((n: number, c: unknown) => n + Number(c), 0) : 0];
+  });
 }
+const answersOnly = (rows: [number, number][]): void => {
+  expect(rows.length).toBeGreaterThan(0);
+  for (const [answers, cells] of rows) expect(cells).toBe(answers);
+};
 
 describe('serviceFigures: p95 without the results that had no latency (T-323)', () => {
-  it('a mixed bucket: 19 timeouts + 1 answer at 5000 ms in one hour has a p95 of about 5000, not ~100', async () => {
+  it('a mixed bucket: 19 timeouts + 1 answer at 5000 ms in one hour has a p95 of about 5000', async () => {
     const svc = await service(1);
     const check = svc.checks[0] ?? '';
+    // the timeouts first, so histogram() of before 0003-98 met them before any answer
     await write([...timeouts(check, a.envId, 10, 0), ...timeouts(check, devEnv, 9, 100), result(check, a.envId, 200, 'ok', 5000)]);
-    // The precondition that makes this test bite: as stored, the 19 timeouts are 0 ms in [0, 100) ms and the p95 would be ~100.
-    const stored = await storedHistogram(svc.checks);
-    expect(stored[1]).toBe(19);
-    expect(percentileOf(stored, 0.95, 5000)).toBeLessThanOrEqual(100);
-    const figure = (await figures([svc.id])).get(svc.id);
-    expect(figure).toMatchObject({ p95: 5000, recent: 20 });
+    answersOnly(await stored(svc.checks));
+    expect((await figures([svc.id])).get(svc.id)).toMatchObject({ p95: 5000, recent: 20 });
     // the timeouts of dev alone: data (they count as recent results), but no latency at all, so no p95
     expect((await figures([svc.id], [devEnv])).get(svc.id)).toMatchObject({ p95: null, recent: 9 });
   });
@@ -86,7 +88,7 @@ describe('serviceFigures: p95 without the results that had no latency (T-323)', 
       result(slow, devEnv, 302, 'no_data', null),
       result(dark, devEnv, 303, 'no_data', null),
     ]);
-    expect(percentileOf(await storedHistogram(svc.checks), 0.95)).toBeLessThanOrEqual(100);
+    answersOnly(await stored(svc.checks));
     const figure = (await figures([svc.id])).get(svc.id);
     expect(figure?.recent).toBe(62);
     expect(figure?.p95).toBeGreaterThanOrEqual(780);
@@ -102,59 +104,12 @@ describe('serviceFigures: p95 without the results that had no latency (T-323)', 
     expect(all.get(dark.id)).toMatchObject({ p95: null, recent: 0 });
   });
 
-  it('answers only: the histogram is kept whole (nothing taken out of [0, 100) ms)', async () => {
+  it('answers only: every answer counts, also those under 100 ms', async () => {
     const svc = await service(1);
     const check = svc.checks[0] ?? '';
     await write(Array.from({ length: 20 }, (_, i) => result(check, a.envId, i, 'ok', 10 + i)));
+    answersOnly(await stored(svc.checks));
     // 20 answers of 10..29 ms: all in [0, 100) ms, p95 interpolated inside it and capped by the slowest (29)
     expect((await figures([svc.id])).get(svc.id)).toMatchObject({ p95: 29, recent: 20 });
-  });
-});
-
-describe('addLatencies', () => {
-  const histogram = (cells: Record<number, number>): number[] => Array.from({ length: 102 }, (_, i) => cells[i] ?? 0);
-
-  it('takes the excess over latency_count out of [0, 100) ms, then below 0; adds the rest', () => {
-    const into: number[] = [];
-    addLatencies(into, histogram({ 1: 19, 51: 1 }), 1);
-    expect(into[1]).toBe(0);
-    expect(into[51]).toBe(1);
-    expect(percentileOf(into, 0.95, 5000)).toBe(5000);
-    // real answers in [0, 100) ms stay: 3 answers + 2 timeouts there
-    const fast: number[] = [];
-    addLatencies(fast, histogram({ 1: 5, 3: 1 }), '4');
-    expect([fast[1], fast[3]]).toEqual([3, 1]);
-    const low: number[] = [];
-    addLatencies(low, histogram({ 0: 2, 1: 1, 4: 1 }), 2);
-    expect([low[0], low[1], low[4]]).toEqual([1, 0, 1]);
-  });
-
-  it('adds into what is there, row by row', () => {
-    const into: number[] = [];
-    addLatencies(into, histogram({ 1: 10 }), 0);
-    addLatencies(into, histogram({ 1: 9, 8: 2 }), 2);
-    expect(into[1]).toBe(0);
-    expect(into[8]).toBe(2);
-  });
-
-  it('fails closed: a row without answers, a malformed row or one whose excess does not fit the lowest buckets adds nothing', () => {
-    for (const [hist, count] of [
-      [histogram({ 1: 3 }), 0],
-      [histogram({ 1: 3 }), null],
-      [histogram({ 1: 3 }), undefined],
-      [histogram({ 1: 3 }), Number.NaN],
-      [histogram({ 1: 3 }), 'x'],
-      [histogram({ 1: 3 }), -1],
-      [null, 3],
-      ['{1,2}', 3],
-      [[1, Number.NaN, 2], 3],
-      [[1, -1, 2], 3],
-      [[0, 0, 'x'], 1],
-      [histogram({ 1: 1, 50: 5 }), 2],
-    ] as const) {
-      const into = [7];
-      addLatencies(into, hist, count);
-      expect(into, JSON.stringify([hist, count])).toEqual([7]);
-    }
   });
 });

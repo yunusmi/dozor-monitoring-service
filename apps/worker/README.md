@@ -197,7 +197,12 @@ the delivery limit of 20, so one message lives through about 20 x (10 min + abou
 
 1. **Fix the cause first.** The database answers again, at least one worker of this version runs and consumes `dozor.agent.results`
    (the queue has a consumer, its backlog drains). A replay into a broken database only dead-letters the messages again after 20 more
-   deliveries.
+   deliveries. **Wait until the main queue is well below its limits** (T-320): `dozor.agent.results` holds at most 1,000,000 messages
+   and 2 GiB of bodies and then refuses publishes (`reject-publish`), and it refuses the shovel's publishes as well (the broker nacks
+   them), so a move into a full queue stalls or stops part-way. Before step 3 the main queue's messages plus the dead-letter queue's
+   (at most 100,000) must stay far below 1,000,000, and their body bytes far below 2 GiB: `rabbitmqctl list_queues -p <vhost> name
+   messages message_bytes`, or Management UI -> Queues. The main queue is back to near zero once its backlog drained; until then wait,
+   the dead letters are kept 7 days.
 2. **Inspect.** Management UI: Queues -> `dozor.agent.results.dead` (vhost of the deployment) -> Get messages, with Ack mode
    "Nack message requeue true" (the messages stay). Or `rabbitmqadmin -V <vhost> get queue=dozor.agent.results.dead count=20
    ackmode=ack_requeue_true`. RabbitMQ 4 counts every return of a quorum-queue message, and a quorum queue without its own limit (as

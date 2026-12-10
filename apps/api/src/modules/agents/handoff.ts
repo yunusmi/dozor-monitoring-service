@@ -10,7 +10,8 @@
 //   session closes the connection with 1011 and sends no pong; the agent sends its unacknowledged results again after reconnecting.
 //   Only right after start (an API restart, when agents reconnect at once) a result waits for the first broker connect, within the
 //   same CONFIRM_TIMEOUT_MS from its publish call, instead of failing `not_connected` at once (T-318); waiting results are published
-//   in the order of their calls as soon as the connection is there.
+//   in the order of their calls as soon as the connection is there. A waiting result that times out fails the later waiting results
+//   of its agent with it (T-320): the agent sends them all again after reconnecting, so none of them is published after it fails.
 //   A result the broker took but whose confirm was lost is then sent twice; the worker de-duplicates on (check, env, agent, at).
 // - Memory is bounded while the broker is slow: during a connection.blocked (a memory or disk alarm of RabbitMQ)
 //   a publish fails at once (`blocked`) without writing; and the bytes handed to publish and not yet confirmed (also those amqplib
@@ -94,6 +95,8 @@ export interface HandoffOptions {
 
 /** A message waiting for the first connect (publish). */
 interface Waiter {
+  /** The order key of its publish (the agent of the session), null without one. */
+  readonly order: string | null;
   readonly send: (outlet: Outlet) => void;
   readonly fail: (code: 'not_connected' | 'stopped') => void;
 }
@@ -181,8 +184,12 @@ export class ResultHandoff {
    * at once, the broker connection is still being made) a message waits for it, within the same timeout, and is published in the
    * order of the calls as soon as the connection is there; it fails `not_connected` when the timeout passes first. After the first
    * connect a lost connection fails a publish at once.
+   *
+   * `order`: messages with the same key are never published out of order (T-320). When a waiting one fails its timeout, those
+   * waiting after it with the same key fail with it (`not_connected`): its session closes on the failure and the agent sends them
+   * again after it, so publishing them later would put the queue in the order r2, r1, r2. Without a key a waiter fails alone.
    */
-  publish(body: Buffer, messageId: string): Promise<void> {
+  publish(body: Buffer, messageId: string, order: string | null = null): Promise<void> {
     const outlet = this.#outlet;
     if (this.#closed) return Promise.reject(this.#failed('stopped'));
     const firstConnect = outlet === null && this.#started && !this.#everConnected;
@@ -211,6 +218,7 @@ export class ResultHandoff {
         this.#inFlightBytes -= body.length;
       };
       const waiter: Waiter = {
+        order,
         send: (target) => this.#write(target, body, messageId, release, finish, (at) => (sent = at)),
         fail: (code) => {
           release();
@@ -222,13 +230,29 @@ export class ResultHandoff {
           finish('timeout');
           return;
         }
-        this.#waiting.delete(waiter);
-        waiter.fail('not_connected');
+        this.#timedOut(waiter);
       }, this.#o.confirmTimeoutMs ?? CONFIRM_TIMEOUT_MS);
       timer.unref();
       if (outlet === null) this.#waiting.add(waiter);
       else waiter.send(outlet);
     });
+  }
+
+  /**
+   * A waiter whose wait for the first connect timed out fails `not_connected`, and with it every waiter queued after it with the same
+   * order key, in their order (T-320): none of them may be written after the one that failed.
+   */
+  #timedOut(waiter: Waiter): void {
+    const failing: Waiter[] = [];
+    let after = false;
+    for (const other of this.#waiting) {
+      if (other === waiter) after = true;
+      if (other === waiter || (after && waiter.order !== null && other.order === waiter.order)) failing.push(other);
+    }
+    // Not waiting any more (already written or failed): its timer is cleared then, so this is a defence only.
+    if (!after) return;
+    for (const other of failing) this.#waiting.delete(other);
+    for (const other of failing) other.fail('not_connected');
   }
 
   /** Writes one message on the channel of `outlet`; `finish` settles the publish, `release` its bytes. */
@@ -410,7 +434,8 @@ export class BrokerResultSink implements ResultSink {
     if (!reading.ok) return Promise.resolve({ outcome: reading.reason });
     const wire = toWire(agent, message, reading.result, receivedAt, droppedKeys);
     const body = encodeWire(wire);
-    const confirmed = this.handoff.publish(body, wireId(wire));
+    // Ordered by the agent (one connection per agent, a replaced one is closed): a waiter that fails takes the later ones with it.
+    const confirmed = this.handoff.publish(body, wireId(wire), `${wire.org_id}/${wire.agent_id}`);
     // Marked as handled at once: the session takes the failure (no pong, 1011) when it tracks the promise.
     confirmed.catch(() => undefined);
     return Promise.resolve({ outcome: 'queued', confirmed, bytes: body.length });

@@ -11288,7 +11288,7 @@
         "apps/api/src/modules/imports/**",
         "apps/api/src/app/idempotency.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the idempotency request_hash of imports routes excludes the token (or the README states it is hashed)",
         "a slow PagerDuty account gets a timed-out message, not target_blocked",
@@ -11296,7 +11296,9 @@
         "README lists the schedule.changed realtime gap",
         "from the T-084 round-2 review: README states the import slot is per process (several replicas: two imports of one company may deadlock and one is rolled back whole); consider releasing the slot after commit or a DB-level per-company guard; wrapCreators marked internal or replaced by a provider override in the test; tls.test-support.ts moved to a shared test-support place when one exists"
       ],
-      "evidence": [],
+      "evidence": [
+        "security review APPROVED r1; api unit 85 files/1241, imports + api.integration 2 files/47 on dozor_t319a/b; check-diff OK 10 files; gate green (implementer)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

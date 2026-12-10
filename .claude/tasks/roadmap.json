@@ -7472,7 +7472,7 @@
         "apps/api/src/modules/checks/probe.test.ts",
         "apps/api/src/modules/checks/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a test run never uses the API host resolver (no internal names, no split horizon, no timing oracle)",
         "Dozor's own public and load-balancer addresses are refused",
@@ -7481,7 +7481,8 @@
       "evidence": [
         "probe.test 30 ok; api lint/typecheck ok; api unit 79 files 1159 ok; check-diff 3 ok",
         "review r1: README claims channel tests use the public resolvers",
-        "r1 fixes dc7d4e88: README scoped, probe.test 31 ok, lint/typecheck ok, check-diff ok"
+        "r1 fixes dc7d4e88: README scoped, probe.test 31 ok, lint/typecheck ok, check-diff ok",
+        "security reviewer APPROVED r2 (dc7d4e88); orchestrator: api typecheck ok, api unit 79 files 1160 ok, checks/alerting/imports integration 100 ok"
       ],
       "review": null,
       "blockers": [],
@@ -9892,7 +9893,7 @@
         "apps/worker/src/agents/sweep.integration.ts",
         "apps/api/src/modules/deploys/discovery.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "the full worker integration suite passes in one slot in any file order",
         "each file cleans up or scopes to its own company",
@@ -9901,7 +9902,9 @@
       ],
       "evidence": [
         "worker typecheck/lint ok; full worker integration in one slot twice, two file orders: 28 files 190/190 each; check-diff 5 ok",
-        "review r1: worker files accepted; acceptance line 4 (api deploys/discovery.test.ts budget) not covered"
+        "review r1: worker files accepted; acceptance line 4 (api deploys/discovery.test.ts budget) not covered",
+        "r1 fix 15292d1e: discovery.test 1.5 s alone (was 7.2), deploys+app 208 ok, lint/typecheck ok, check-diff 6 ok",
+        "reviewer APPROVED r2 (15292d1e); orchestrator after merging main: api deploys+app 208 ok, worker typecheck ok, full worker integration in one slot 28 files 190 ok"
       ],
       "review": null,
       "blockers": [],
@@ -12410,7 +12413,7 @@
         "apps/api/src/modules/alerting/channel-test.ts",
         "apps/worker/src/worker.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no query with server null reaches the host resolver in worker cloud checks, the worker domain proof probe or the api TXT verifier",
         "Dozor's own addresses refused there too",
@@ -12424,8 +12427,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T01:21:42.959Z"
     }
   ]
 }

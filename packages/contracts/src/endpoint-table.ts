@@ -1,6 +1,6 @@
 export const ENDPOINT_TABLE: readonly string[] = [
   "auth.signup POST /api/v1/auth/signup auth=P resp=201:application/json role=- action=- flags=IRA p-q-b447cbcec reff8f2f9",
-  "auth.verifyEmail POST /api/v1/auth/verify-email auth=P resp=200:application/json role=- action=- flags=I-A p-q-b85ecdc61 raabe547f",
+  "auth.verifyEmail POST /api/v1/auth/verify-email auth=P resp=200:application/json role=- action=- flags=I-A p-q-b85ecdc61 rde403c9b",
   "auth.login POST /api/v1/auth/login auth=P resp=200:application/json role=- action=- flags=I-A p-q-b09fe0c2c r86b588ad",
   "auth.mfa POST /api/v1/auth/mfa auth=P resp=200:application/json role=- action=- flags=I-A p-q-b230857cb raabe547f",
   "auth.passwordForgot POST /api/v1/auth/password/forgot auth=P resp=202:application/json role=- action=- flags=IR- p-q-bc9b8112e reff8f2f9",

@@ -1020,14 +1020,27 @@ describe('unknown outcome of invitation and email code (round 3)', () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
-  it('email code: if the server had confirmed it, the re-read session takes the user on', async () => {
+  it('email code: if the server had confirmed it, the re-read session signs in; whether the password was kept is not known, so it says so (T-205)', async () => {
     rememberPendingEmail('you@company.ru');
     rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
     const source = createFakeAuthSource({ failWith: boom });
     const app = await renderProbe(<VerifyEmailView source={source} />, { path: '/probe?next=%2Fservices', fake: { signedOut: true } });
     app.fake.state = { ...app.fake.state, signedOut: false };
     await pasteCode('482913');
-    await waitFor(() => { expect(path(app)).not.toBe('/probe'); });
+    expect(await screen.findByRole('heading', { name: 'Почта подтверждена' })).toBeTruthy();
+    expect(screen.getByText(/Если на почту пришло письмо со ссылкой/)).toBeTruthy();
+    expect(path(app)).toBe('/probe');
+    fireEvent.click(screen.getByRole('button', { name: 'Продолжить' }));
+    await waitFor(() => { expect(path(app)).toBe('/services'); });
+  });
+
+  it('email code: a lost answer without a password sent is the plain "set a new password" notice', async () => {
+    rememberPendingEmail('you@company.ru');
+    const app = await renderProbe(<VerifyEmailView source={createFakeAuthSource({ failWith: boom })} />, { path: '/probe', fake: { signedOut: true } });
+    app.fake.state = { ...app.fake.state, signedOut: false };
+    await pasteCode('482913');
+    expect(await screen.findByText(/Пароль нужно задать заново/)).toBeTruthy();
+    expect(path(app)).toBe('/probe');
   });
 });
 
@@ -1103,6 +1116,40 @@ describe('reset link fragment and sign-up password (T-164)', () => {
     expect(path(app)).toBe('/probe');
     fireEvent.click(screen.getByRole('button', { name: 'Продолжить' }));
     await waitFor(() => { expect(path(app)).toBe('/services'); });
+  });
+
+  it('a password that was sent but not kept (someone else signed up first) is shown, not passed over (T-205)', async () => {
+    rememberPendingEmail('you@company.ru');
+    rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
+    const source = createFakeAuthSource({ signupPasswordMatches: false });
+    const bodies: object[] = [];
+    const original = source.verifyEmail.bind(source);
+    source.verifyEmail = (payload, key, signal) => { bodies.push(payload); return original(payload, key, signal); };
+    const app = await renderProbe(<VerifyEmailView source={source} />, { path: '/probe?next=%2Fservices' });
+    await pasteCode('482913');
+    expect(await screen.findByRole('heading', { name: 'Почта подтверждена' })).toBeTruthy();
+    expect(screen.getByText(/не совпал с сохранённым/)).toBeTruthy();
+    expect(screen.queryByText(/Пароль нужно задать заново/)).toBeNull();
+    expect(bodies).toEqual([{ email: 'you@company.ru', code: '482913', password: SECRET_PASSWORD }]);
+    expect(path(app)).toBe('/probe');
+    expect(readPendingSignupPassword('you@company.ru')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Продолжить' }));
+    await waitFor(() => { expect(path(app)).toBe('/services'); });
+  });
+
+  it('an answer that does not say (a server before T-205): with a password sent the page cannot tell and says so', async () => {
+    rememberPendingEmail('you@company.ru');
+    rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
+    const app = await renderProbe(<VerifyEmailView source={createFakeAuthSource({ signupPasswordMatches: 'unsaid' })} />, { path: '/probe' });
+    await pasteCode('482913');
+    expect(await screen.findByText(/Если на почту пришло письмо со ссылкой/)).toBeTruthy();
+    expect(path(app)).toBe('/probe');
+    cleanup();
+    // without a password sent the server always clears it: the plain notice
+    rememberPendingEmail('you@company.ru');
+    await renderProbe(<VerifyEmailView source={createFakeAuthSource({ signupPasswordMatches: 'unsaid' })} />, { path: '/probe' });
+    await pasteCode('482913');
+    expect(await screen.findByText(/Пароль нужно задать заново/)).toBeTruthy();
   });
 
   it('the stored password of another address is not sent', async () => {

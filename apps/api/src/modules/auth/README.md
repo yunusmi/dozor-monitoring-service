@@ -38,7 +38,9 @@ sessions (pre-hijack). Reset links carry the token in the fragment (`/reset-pass
   stored password only when the request carries it (`password`, optional in `VerifyEmailRequest`; the web sends the one of its sign-up
   form, T-164). Without it, or with another one, the address is confirmed and the mailbox owner gets a session, but the stored password
   is cleared, every link, code, ticket and session ends, and a reset link is mailed (set your password). The answer is the usual
-  session, so the contract response does not change.
+  session plus `password_kept` (T-205): true only when the password was sent and matched, so the client shows "set a new password"
+  from the answer instead of guessing, also when it sent a password that did not match (someone else signed up first). Only the
+  success answer of a proven code carries it; a wrong, expired or used code answers exactly as before.
 - Until the web sends the password, every confirmation takes the second way: the person is signed in and sets a password with the link.
 - Every wrong verify-email try counts per process for every address (`<email key>:verify-email`), on top of the per-person count in
   the database: unknown, unconfirmed and confirmed addresses answer alike (5 x invalid_code, then account_locked).

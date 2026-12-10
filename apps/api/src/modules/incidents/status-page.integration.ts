@@ -5,6 +5,7 @@ import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
+import { issueToken } from '@dozor/crypto/tokens';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
@@ -13,6 +14,7 @@ import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../a
 import { createLogger } from '../../app/logger.ts';
 import type { SubscriptionMailer } from '../public/mail.ts';
 import { publicModule } from '../public/module.ts';
+import { apiModule as push } from '../push/module.ts';
 import { apiModule as services } from '../services/module.ts';
 import { statusModule } from '../status/module.ts';
 import { apiModule as tokens } from '../tokens/module.ts';
@@ -21,8 +23,6 @@ import { readStatusMessage } from '../../../../worker/src/notifier/status/payloa
 import { apiModule as incidents } from './module.ts';
 
 const USER_HEADER = 'x-test-user';
-const ACTION_HEADER = 'x-test-action-user';
-let actionOrg = '';
 
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
@@ -34,18 +34,7 @@ class HeaderAuthenticator implements Authenticator {
   }
 }
 
-/** The principal the push authenticator (push/authenticator.ts, `dz_ack_`) produces: this person in this company. */
-@Injectable()
-class ActionAuthenticator implements Authenticator {
-  readonly kind = 'action_token' as const;
-  authenticate(request: AuthRequest): Promise<Principal | null> {
-    const user = request.headers[ACTION_HEADER];
-    if (typeof user !== 'string') return Promise.resolve(null);
-    return Promise.resolve({ kind: 'action_token', orgId: actionOrg, userId: user });
-  }
-}
-
-@Module({ providers: [HeaderAuthenticator, ActionAuthenticator], exports: [HeaderAuthenticator, ActionAuthenticator] })
+@Module({ providers: [HeaderAuthenticator], exports: [HeaderAuthenticator] })
 class AuthModule {}
 
 const noMail: SubscriptionMailer = { send: () => undefined };
@@ -69,14 +58,11 @@ let shown: string;
 let hidden: string;
 let slugShown: string;
 
-async function call(path: string, o: { method?: string; body?: unknown; user?: Person; company?: Company; token?: string; action?: Person } = {}): Promise<Answer> {
+/** `token`: an API token or a push action token (`dz_ack_`), sent as the Bearer. */
+async function call(path: string, o: { method?: string; body?: unknown; user?: Person; company?: Company; token?: string } = {}): Promise<Answer> {
   const method = o.method ?? 'GET';
   const headers: Record<string, string> =
-    o.action !== undefined
-      ? { [ACTION_HEADER]: o.action.userId }
-      : o.token !== undefined
-        ? { authorization: `Bearer ${o.token}` }
-        : { 'x-dozor-org': (o.company ?? a).slug, [USER_HEADER]: (o.user ?? owner).userId };
+    o.token !== undefined ? { authorization: `Bearer ${o.token}` } : { 'x-dozor-org': (o.company ?? a).slug, [USER_HEADER]: (o.user ?? owner).userId };
   if (method !== 'GET') headers['idempotency-key'] = randomUUID();
   if (o.body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(`${base}${path}`, { method, headers, ...(o.body === undefined ? {} : { body: JSON.stringify(o.body) }) });
@@ -128,7 +114,6 @@ beforeAll(async () => {
   limited = await createPerson(db);
   a = await createCompany(db, owner);
   other = await createCompany(db, owner);
-  actionOrg = a.orgId;
   devEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Environment.create({ orgId, name: 'Dev', key: 'dev', oncallEnabled: false }, { transaction })).id);
   await addMember(db, a, engineer, 'engineer');
   await addMember(db, a, viewer, 'viewer');
@@ -145,7 +130,8 @@ beforeAll(async () => {
       incidents,
       { name: 'status', module: statusModule({ verify: () => Promise.resolve('not_found') }) },
       { name: 'public', module: publicModule({ settings, mailer: noMail, limits: { address: { limit: 1000, windowMs: 60_000 }, email: { limit: 2, windowMs: 3_600_000 } } }) },
-      { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator, ActionAuthenticator] },
+      push,
+      { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] },
     ],
   });
   await app.listen(0, '127.0.0.1');
@@ -288,9 +274,16 @@ describe('POST /incidents/{id}/snooze', () => {
     expect(JSON.stringify(entry?.['diff'])).toContain(engineer.userId);
   });
 
-  it('the person of a push action (iOS SNOOZE, `dz_ack_` principal) snoozes for themselves', async () => {
+  it('the person of a push action (iOS SNOOZE, `dz_ack_` token of this incident) snoozes for themselves', async () => {
     const id = await newIncident(a);
-    expect((await snooze(id, 15, { action: engineer })).status).toBe(200);
+    const issued = issueToken('ack');
+    await q(
+      a,
+      `INSERT INTO ack_tokens (org_id, id, incident_id, user_id, token_hash, actions, expires_at)
+       VALUES ($1, $2, $3, $4, $5, ARRAY['ACK', 'ESCALATE', 'SNOOZE'], now() + interval '30 minutes')`,
+      [a.orgId, uuidv7(), id, engineer.userId, issued.hash],
+    );
+    expect((await snooze(id, 15, { token: issued.token.expose() })).status).toBe(200);
     expect(await untilOf(id, engineer)).toBeDefined();
   });
 

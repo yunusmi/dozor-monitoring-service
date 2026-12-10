@@ -1,13 +1,19 @@
 import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
 import {
+  DomainAnswer,
+  DomainParams,
   LinkTokenBody,
+  MAX_HOST_PARAM,
   PublicId,
   PublicIncident,
   PublicMaintenance,
+  PublicPageName,
+  PublicStatus,
   SubscriptionConfirmed,
   SubscriptionStopped,
   endpoints,
+  publicDomain,
   publicFeed,
   publicSubscriptionConfirm,
   publicSubscriptionUnsubscribe,
@@ -56,6 +62,53 @@ describe('public contract (T-269, additive)', () => {
 
   it('the list of the area has every descriptor once', () => {
     expect(new Set(endpoints.map((e) => e.id)).size).toBe(endpoints.length);
-    expect(endpoints).toEqual(expect.arrayContaining([publicFeed, publicSubscriptionConfirm, publicSubscriptionUnsubscribe]));
+    expect(endpoints).toEqual(expect.arrayContaining([publicFeed, publicSubscriptionConfirm, publicSubscriptionUnsubscribe, publicDomain]));
+  });
+});
+
+describe('public contract (T-295, additive)', () => {
+  const base = { state: 'operational', incidents: [], maintenance: [] };
+
+  it('the status answer may carry the page name; an answer without it (an API before T-295) still parses', () => {
+    expect(PublicStatus.parse({ ...base, name: 'Acme Status' })).toEqual({ ...base, name: 'Acme Status' });
+    const old = PublicStatus.parse(base);
+    expect(old).toEqual(base);
+    expect('name' in old).toBe(false);
+  });
+
+  it('the name is bounded customer text: 1..120, not blank, no NUL or lone surrogate', () => {
+    expect(PublicStatus.safeParse({ ...base, name: 'n'.repeat(120) }).success).toBe(true);
+    expect(PublicStatus.safeParse({ ...base, name: 'n'.repeat(121) }).success).toBe(false);
+    expect(PublicStatus.safeParse({ ...base, name: '' }).success).toBe(false);
+    expect(PublicStatus.safeParse({ ...base, name: '   ' }).success).toBe(false);
+    expect(PublicStatus.safeParse({ ...base, name: 'a\u0000b' }).success).toBe(false);
+    expect(PublicStatus.safeParse({ ...base, name: 'a\uD800' }).success).toBe(false);
+    expect(PublicStatus.safeParse({ ...base, name: null }).success).toBe(false);
+    expect(PublicStatus.safeParse({ ...base, name: 42 }).success).toBe(false);
+    // markup is text like any other: the contract keeps it, the client escapes it
+    expect(PublicStatus.parse({ ...base, name: '<script>x</script>' }).name).toBe('<script>x</script>');
+    expect(PublicPageName.description).toMatch(/escaped/);
+  });
+
+  it('the domain look-up is a public GET without body whose answer is a slug', () => {
+    expect(publicDomain).toMatchObject({ id: 'public.domain', method: 'GET', path: '/public/v1/domains/{host}', minRole: null, action: null, audited: false });
+    expect(publicDomain.auth).toEqual([{ kind: 'public' }]);
+    expect(publicDomain.responses).toEqual([expect.objectContaining({ status: 200, contentType: 'application/json', binary: false })]);
+    expect(publicDomain.params).toBe(DomainParams);
+    expect(publicDomain.response).toBe(DomainAnswer);
+  });
+
+  it('{host} is bounded text (a Host value with port and final dot); the answer is one slug, nothing else is kept', () => {
+    expect(DomainParams.safeParse({ host: 'status.acme.com:443' }).success).toBe(true);
+    expect(DomainParams.safeParse({ host: 'x'.repeat(MAX_HOST_PARAM) }).success).toBe(true);
+    expect(DomainParams.safeParse({ host: 'x'.repeat(MAX_HOST_PARAM + 1) }).success).toBe(false);
+    expect(DomainParams.safeParse({ host: '' }).success).toBe(false);
+    expect(DomainParams.safeParse({ host: 'a\u0000b.com' }).success).toBe(false);
+    expect(DomainParams.safeParse({ host: 'acme.com', page: 'x' }).success).toBe(false);
+    expect(DomainAnswer.parse({ page: 'acme', org_id: 'x' })).toEqual({ page: 'acme' });
+    expect(DomainAnswer.safeParse({ page: 'Acme Inc' }).success).toBe(false);
+    expect(DomainAnswer.safeParse({ page: '018f0000-0000-7000-8000-000000000001' }).success).toBe(false);
+    expect(DomainAnswer.safeParse({}).success).toBe(false);
+    expect(DomainAnswer.safeParse(null).success).toBe(false);
   });
 });

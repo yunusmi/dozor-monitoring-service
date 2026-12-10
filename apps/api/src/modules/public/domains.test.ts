@@ -1,7 +1,8 @@
 // The page of a custom domain (T-294): the Host a browser sends, normalised to the stored name, and the per-process cache.
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../app/index.ts';
-import { DomainAnswer, DomainParams, publicSet } from './descriptors.ts';
+import { DomainAnswer, DomainParams, MAX_HOST_PARAM, publicDomain } from '@dozor/contracts/public';
+import { publicSet } from './descriptors.ts';
 import { DomainCache, type DomainReader, evictDomains, MAX_HOST_INPUT, normaliseHost } from './domains.ts';
 
 const NOW = new Date(Date.UTC(2026, 11, 5, 12, 0, 0));
@@ -74,6 +75,12 @@ describe('domain descriptor', () => {
     expect(DomainParams.safeParse({ host: 'a\u0000b.com' }).success).toBe(false);
     expect(DomainAnswer.safeParse({ page: 'acme' }).success).toBe(true);
     expect(DomainAnswer.safeParse({ page: 'Acme Inc' }).success).toBe(false);
+  });
+
+  it('is the contract descriptor (T-295): the local TODO-contract is gone, the bound of {host} is the one the handler reads', () => {
+    expect(publicSet('/public/v1').domain).toBe(publicDomain);
+    expect(publicSet('/api/public/v1').domain).toMatchObject({ params: DomainParams, response: DomainAnswer, auth: publicDomain.auth });
+    expect(MAX_HOST_INPUT).toBe(MAX_HOST_PARAM);
   });
 });
 

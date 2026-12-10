@@ -132,7 +132,7 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "statusPages.update PATCH /api/v1/status-pages/{id} auth=S+B resp=200:application/json role=engineer custom_domain:admin action=status_page.manage flags=--A p604dbe33q-b548c6a6a rd71dc07b",
   "statusPages.verifyDomain POST /api/v1/status-pages/{id}/verify-domain auth=S+B resp=200:application/json role=admin action=status_page.domain flags=IRA p604dbe33q-b- rb0bed874",
   "statusPages.preview GET /api/v1/status-pages/{id}/preview auth=S+B resp=200:application/json role=viewer action=status_page.view flags=--- p604dbe33q-b- rf98b47a7",
-  "public.status GET /public/v1/{page}/status auth=P resp=200:application/json role=- action=- flags=--- p7d22f88fq-b- r28336a40",
+  "public.status GET /public/v1/{page}/status auth=P resp=200:application/json role=- action=- flags=--- p7d22f88fq-b- r1d85078f",
   "public.components GET /public/v1/{page}/components auth=P resp=200:application/json role=- action=- flags=--- p7d22f88fq-b- rbf9b4da7",
   "public.incidents GET /public/v1/{page}/incidents auth=P resp=200:application/json role=- action=- flags=--- p7d22f88fq-b- r13cbb0c2",
   "public.badge GET /public/v1/{page}/badge.svg auth=P resp=200:image/svg+xml role=- action=- flags=--- p7d22f88fq-b- re7b0d407",
@@ -140,6 +140,7 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "public.feed GET /public/v1/{page}/feed.rss auth=P resp=200:application/rss+xml role=- action=- flags=--- p7d22f88fq-b- rfb3500be",
   "public.subscription.confirm POST /public/v1/{page}/subscriptions/confirm auth=P resp=200:application/json role=- action=- flags=--- p7d22f88fq-b54c07497 r5851060d",
   "public.subscription.unsubscribe POST /public/v1/{page}/subscriptions/unsubscribe auth=P resp=200:application/json role=- action=- flags=--- p7d22f88fq-b54c07497 r6842e5e2",
+  "public.domain GET /public/v1/domains/{host} auth=P resp=200:application/json role=- action=- flags=--- p4636fc08q-b- r7d22f88f",
   "imports.dryRun POST /api/v1/imports/{source} auth=S+B resp=200:application/json role=admin action=imports.manage flags=--- pbf02d930q-bc0d4448e r1bafaf54",
   "imports.apply POST /api/v1/imports/{source}/apply auth=S+B resp=200:application/json role=admin action=imports.manage flags=IRA pbf02d930q-bc0d4448e r6779b693",
 ];

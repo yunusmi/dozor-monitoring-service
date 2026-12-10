@@ -8616,7 +8616,9 @@
       ],
       "owns": [
         "apps/api/src/app/auth.ts",
-        "apps/api/src/modules/incidents/**"
+        "apps/api/src/modules/incidents/**",
+        "apps/api/src/modules/push/authenticator.ts",
+        "apps/api/src/modules/push/authenticator.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

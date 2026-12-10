@@ -12490,7 +12490,7 @@
       "owns": [
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "after a revoke or delete the page is no longer confirmed and the public domain look-up of the same process answers 404",
         "the new owner's page confirm is not refused by the old claim",

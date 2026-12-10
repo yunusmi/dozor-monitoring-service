@@ -3,8 +3,10 @@
 // nobody whether a company claimed a name it has not proven. The row is found through the RLS policy `lookup_public` of
 // status_pages (`custom_domain = app.lookup_public AND domain_verified_at IS NOT NULL`, migration 0002-05); no tenant scope is opened.
 // Cache: one answer per host for PUBLIC_CACHE_SECONDS (30 s) per process, like the page snapshots (pages.ts). An unknown host is not
-// cached (a flood of made-up names would evict real ones); the foundation's address rate limit bounds it. A domain the editor
-// changes or unverifies may keep answering for up to 30 s in a process that has it cached (no eviction hook into this cache yet).
+// cached (a flood of made-up names would evict real ones); the foundation's address rate limit bounds it. The status editor drops the
+// old and new name of a page it changed, verified or unverified from every cache of its process after the COMMIT (`evictDomains`,
+// T-309), so the next look-up of that process reads again. Other API processes, and a release by the worker's re-verification sweep
+// (T-277, another process), are not told: there a changed or unverified domain keeps answering for up to PUBLIC_CACHE_SECONDS (30 s).
 import { PUBLIC_CACHE_SECONDS } from '@dozor/contracts/public';
 import type { Scope } from '@dozor/database/client';
 import type { ApiModels } from '../../app/index.ts';
@@ -31,6 +33,18 @@ export function normaliseHost(input: string): string | null {
 /** How the look-up reaches the database: `ctx.scopes.lookup('public', ...)` of a public route. */
 export type DomainReader = <T>(host: string, fn: (scope: Scope<ApiModels>) => Promise<T>) => Promise<T>;
 
+/** Every domain cache of this process, so the editor can drop a name it changed (weak: a closed test application leaves nothing behind). */
+const CACHES = new Set<WeakRef<DomainCache>>();
+
+/** Drops these normalised hosts (null: no domain, skipped) from every domain cache of this process; other processes wait out 30 s. */
+export function evictDomains(hosts: readonly (string | null)[]): void {
+  for (const ref of CACHES) {
+    const cache = ref.deref();
+    if (cache === undefined) CACHES.delete(ref);
+    else for (const host of hosts) if (host !== null) cache.evict(host);
+  }
+}
+
 interface Hit {
   readonly slug: string;
   readonly at: number;
@@ -44,7 +58,9 @@ export class DomainCache {
   constructor(
     private readonly ttlMs: number = PUBLIC_CACHE_SECONDS * 1000,
     private readonly maxEntries: number = CACHE_ENTRIES,
-  ) {}
+  ) {
+    CACHES.add(new WeakRef(this));
+  }
 
   /** The slug of the page of a normalised host; 404 `not_found` when no page has proven it. */
   get(reader: DomainReader, host: string, now: Date): Promise<string> {

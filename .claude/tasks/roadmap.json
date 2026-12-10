@@ -9044,7 +9044,7 @@
         "packages/contracts/src/agents/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration with catalog and RLS",
         "bounded (1000 per agent)",
@@ -9053,7 +9053,8 @@
       ],
       "evidence": [
         "db 546, contracts 328, api 1108, openapi 55 unit ok; migrate/rollback/migrate ok; DB integration 1712 + migrations 132 ok; agents integration 28 ok; check-diff 23 ok",
-        "review r1: unbounded discover.result write rate per connection"
+        "review r1: unbounded discover.result write rate per connection",
+        "r1 fixes c0e8cfc0: api 1142, db 546 unit ok; migrate/rollback/migrate ok; DB integration 1673 ok; agents integration 29 ok; check-diff 25 ok"
       ],
       "review": null,
       "blockers": [],

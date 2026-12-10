@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { z } from 'zod';
 import { CHECK_KINDS } from '../common/index.ts';
-import { CONFIGS, Check, CheckSpec, CreateCheckRequest, HttpPath, NotRunningResponse, TestCheckRequest, UpdateCheckRequest, checksGet, checksNotRunning } from './index.ts';
+import { CONFIGS, Check, CheckSpec, CreateCheckRequest, HttpPath, MAX_RUN_FROM, NotRunningResponse, RUN_NOW_OUTCOMES, RunNowResponse, TestCheckRequest, UpdateCheckRequest, checksGet, checksNotRunning, checksRunNow } from './index.ts';
 
 const ID = '018f3b5e-7c1a-7b2c-8d3e-4f5a6b7c8d9e';
 const common = { run_from: ['fra', 'hel'] };
@@ -332,5 +332,20 @@ describe('one check and the checks that run nowhere', () => {
     expect(NotRunningResponse.safeParse({ items: [item], truncated: false }).success).toBe(true);
     expect(NotRunningResponse.safeParse({ items: [{ ...item, reason: 'paused' }], truncated: false }).success).toBe(false);
     expect(NotRunningResponse.safeParse({ items: [] }).success).toBe(false);
+  });
+});
+
+describe('POST /checks/{id}/run (T-253)', () => {
+  it('people only, engineer, checks.manage, 202, no body, audited, Idempotency-Key with a stored answer', () => {
+    expect(checksRunNow.auth.map((a) => a.kind)).toEqual(['session', 'bearer']);
+    expect([checksRunNow.minRole, checksRunNow.action, checksRunNow.status, checksRunNow.audited, checksRunNow.idempotent, checksRunNow.storeResponse]).toEqual(['engineer', 'checks.manage', 202, true, true, true]);
+    expect(checksRunNow.body.safeParse(undefined).success).toBe(true);
+    expect(checksRunNow.body.safeParse({ env_id: ID }).success).toBe(false);
+  });
+  it('the answer: one entry per agent location, every outcome of the server; anything else refused', () => {
+    for (const outcome of RUN_NOW_OUTCOMES) expect(RunNowResponse.safeParse({ runs: [{ agent_id: ID, outcome }] }).success).toBe(true);
+    expect(RunNowResponse.safeParse({ runs: [{ agent_id: ID, outcome: 'queued' }] }).success).toBe(false);
+    expect(RunNowResponse.safeParse({ runs: [{ agent_id: 'x', outcome: 'sent' }] }).success).toBe(false);
+    expect(RunNowResponse.safeParse({ runs: Array.from({ length: MAX_RUN_FROM + 1 }, () => ({ agent_id: ID, outcome: 'sent' })) }).success).toBe(false);
   });
 });

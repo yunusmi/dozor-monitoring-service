@@ -7,7 +7,8 @@
 | `install.ts` | install commands (Docker, Helm, file) after infra/agent/README.md, never with the token; registry and download URL are placeholders until decided (`DOZOR_AGENT_IMAGE`, `DOZOR_AGENT_DOWNLOAD`) |
 | `gateway.ts` | the Nest gateway on the ws adapter: token checked before the upgrade (401), address and caller limits (429), `maxPayload` 512 KiB (1009), no compression, `autoPong: false`; the adapter's JSON.parse of frames is shut off for agent clients |
 | `session.ts` | one connection: messages in order, the pong only after everything before the ping was stored (acknowledgement = storage), 1011 on a failed write (no pong, the agent resends), 1008 on a refused message, paused when its budget is spent, 1013 at the hard caps, silence 60 s drops it, `check.run_now` |
-| `commands.ts` | `AGENT_COMMANDS` (exported): `runNow(orgId, agentId, checkId)` for other modules |
+| `commands.ts` | `AGENT_COMMANDS` (exported; the module is global): `runNow(orgId, agentId, checkId)` for other modules (POST /checks/{id}/run, T-253): this process, else the holder through the relay; the holder's cooldown per agent and check |
+| `command-relay.ts` | `check.run_now` to the API process holding the agent's connection over RabbitMQ (T-253): exchange `dozor.agent.commands`, a queue per process, the first reply wins |
 | `bounded-json.ts`, `protocol.ts` | the only reader of agent frames: bounded parser (no digits-only or long keys as properties, strings < 16,384, nodes/depth/keys/items bounded), then the strict contract `AgentToServer` |
 | `handoff.ts` | results to the worker (T-215): the message, the confirm channel of the process (`ResultHandoff`), the sink of the session |
 | `results.ts` | `payload.outcome` / `payload.judges_target` / `payload.at` -> outcome and time; round = the check's grid point (same grid as the cloud scheduler) |
@@ -132,7 +133,32 @@ Requests waiting together share one build (a build started after a request was m
 again. Answers: `sent`, `not_assigned` (also a malformed id), `not_connected` (no connection here, another company, closed or removed),
 `sync_too_large` (the agent's config.sync is above 16 MiB, so it does not have the current one), `busy` (20 requests wait on the
 connection already). A store failure rejects the request and leaves the connection alone.
-Not covered: an endpoint that triggers it (no contract yet) and an agent connected to another API process (needs a fan-out).
+
+**Cooldown (T-253).** The process holding the connection sends `check.run_now` of one check to one agent at most once per
+`RUN_NOW_COOLDOWN_MS` (10 s, INTERIM); a request inside it is `rate_limited` and the agent is not asked. It is reserved before the
+connection is asked (two requests at once: one passes) and given back when nothing was sent. Every request for an agent meets at its
+holder, so the cooldown holds for all API processes; at most `MAX_COOLDOWN_ENTRIES` (10,000) are kept, the oldest go first.
+
+**The endpoint** is POST /api/v1/checks/{id}/run of the checks module (checks/run-now.ts, README there). The agents module is
+`@Global`, so the checks module injects `AGENT_COMMANDS` without importing it (an import would bind the routes of this module twice).
+
+**Another API process (T-253, `command-relay.ts`).** With AMQP_URL (or `defineAgentsModule({ commands: { url } })`; `null` turns it
+off) a request whose agent is not connected here goes to every API process: each declares the durable topic exchange
+`dozor.agent.commands` and an exclusive, auto-delete, server-named queue bound with `run_now` (manual acks, prefetch 32: at most 32
+requests of others handled at once). The request `{v:1, kind:'run_now', request_id, org_id, agent_id, check_id}` is published
+non-persistent with `expiration` and `reply_to` = the asking queue; the process holding a live connection of that agent OF THAT
+COMPANY runs it (`runLocal`, the cooldown above) and replies `{v:1, kind:'run_now_reply', request_id, outcome}` through the default
+exchange; the others stay silent. The first reply wins (a second one is counted); none within `REPLY_TIMEOUT_MS` (5 s, INTERIM) is
+`not_connected`; no broker connection (or one lost while waiting) is `unreachable`; a holder whose store failed replies `failed`,
+which the asking process answers as `unreachable`. At most 1,000 requests of a process wait (`busy` beyond).
+
+Nothing from the broker is trusted: at most 1 KiB, strict schema (an unknown field drops it), a request only through the exchange with
+`run_now`, a reply only through the default exchange, `reply_to` only a server-named queue (`amq.gen-...`), so a forged request
+cannot make a process publish into a named queue such as `dozor.agent.results`. A forged request can at most ask an agent to run a
+check of its own config.sync once more per cooldown. Drops are counted and logged as `agents.command_relay_dropped {code, count}` at
+most once a minute per code, never content. Delivery is at most once. Both sides are the API: it declares the exchange itself, no
+deploy order with the worker. Tests: `command-relay.test.ts`, `commands.test.ts` (in memory) and
+`checks/run-now.integration.ts` (two applications over the broker of the slot).
 
 ## Discovery (discover.result, T-252)
 

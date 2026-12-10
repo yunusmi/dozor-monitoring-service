@@ -5,21 +5,23 @@
 // locked in the transaction of the change (service first, then the check), checked before the secrets the check names are read. The
 // test (`checks.test`) is create-shaped (core rbac.ts), bounded per caller and process (gate.ts), audited when it uses secrets, and
 // probes outside the transaction of its request (app/probe-steps.ts, T-202).
-import { Controller, Inject } from '@nestjs/common';
-import { checksCreate, checksDelete, checksGet, checksList, checksNotRunning, checksResults, checksTest, checksUpdate, MAX_NOT_RUNNING } from '@dozor/contracts/checks';
+import { Controller, Inject, Optional } from '@nestjs/common';
+import { checksCreate, checksDelete, checksGet, checksList, checksNotRunning, checksResults, checksRunNow, checksTest, checksUpdate, MAX_NOT_RUNNING } from '@dozor/contracts/checks';
 import { decrypt, encrypt } from '@dozor/crypto/envelope';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { Secret as Hidden } from '@dozor/crypto/redact';
 import { issueToken } from '@dozor/crypto/tokens';
 import { uuidv7 } from '@dozor/database/client';
 import type { JsonObject } from '@dozor/database/models/core';
-import { ApiError, callerOf, Ctx, FoundationError, KEYRING, LOGGER, type Logger, PROBE_SLOTS, type ProbeSlots, type RequestContext, Route } from '../../app/index.ts';
+import { ApiError, callerOf, Ctx, detached, FoundationError, KEYRING, LOGGER, type Logger, PROBE_SLOTS, type ProbeSlots, type RequestContext, Route } from '../../app/index.ts';
+import { AGENT_COMMANDS, type AgentCommands, type CommandOutcome } from '../agents/commands.ts';
 import { assertSees, listScope, tenantOf } from '../services/access.ts';
 import { companyEnvIds, loadService, serialiseCompany, shareCompany, type StoredService } from '../services/store.ts';
 import { assertMayChangeCheck, callerScope, checkNotFound, checkObject, checkView as seeCheck, serviceEnvIdsOf } from './access.ts';
 import { TEST_RUNS, type TestRuns } from './gate.ts';
 import { notRunningReason, runEnvIdsOf } from './not-running.ts';
 import { readResults } from './results.ts';
+import { type AgentRun, RUN_NOW_CAPS, RUN_NOW_GATE, RunNowGate, runNowAnswer, runNowTimedOut } from './run-now.ts';
 import { PROBE_TOOLS, type ProbeTools, type TestDraft, runsFromTheCloud, TEST_DEFAULT_TIMEOUT_MS, TEST_MAX_TIMEOUT_MS, TEST_PROBE_CAPS, testProbe } from './probe.ts';
 import { assertHeadersUsable, assertLimitedMayUse, lockReferenced, secretRefs, valuesForRun } from './secrets.ts';
 import { plannedSslChecks, SSL_DEFAULTS } from './ssl.ts';
@@ -198,6 +200,10 @@ export class ChecksController {
     @Inject(TEST_RUNS) private readonly runs: TestRuns,
     @Inject(COUNT_SCAN_LIMIT) private readonly scanLimit: number,
     @Inject(PROBE_SLOTS) private readonly slots: ProbeSlots,
+    // Optional so that code constructing the controller itself (imports/module.ts creators, which never run a check now) keeps working.
+    @Optional() @Inject(RUN_NOW_GATE) private readonly runNowGate: RunNowGate = new RunNowGate(),
+    // From the agents module (global); an application without it answers POST /checks/{id}/run with 503.
+    @Optional() @Inject(AGENT_COMMANDS) private readonly commands?: AgentCommands,
   ) {}
 
   /** The heartbeat token for a caller who may see the ping URL, else null. */
@@ -465,6 +471,50 @@ export class ChecksController {
     await models.Check.destroy({ where: { id: check.id }, transaction });
     await ctx.audit.record({ objectType: 'check', objectId: check.id, before: checkAudit(check) });
     return undefined;
+  }
+
+  /**
+   * Runs the stored check once now on the agents it runs from (T-253, run-now.ts). Step 1 (this handler, in the transaction): the check
+   * as the caller sees it (404 otherwise), the rights to change it, its agents of this company, the limits, the audit entry. Step 2,
+   * after the COMMIT and with no transaction held: every agent is asked through AGENT_COMMANDS (this process, else the process holding
+   * its connection). Step 3 answers 202 when one got it, else the error of runNowAnswer.
+   */
+  @Route(checksRunNow)
+  async runNow(@Ctx() ctx: RequestContext<typeof checksRunNow>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const envIds = await companyEnvIds(tenant);
+    const { check, service } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'none');
+    const object = checkObject(check.envIds, serviceEnvIdsOf(service), envIds);
+    await assertMayChangeCheck(ctx, tenant, 'checks.manage', { before: object, after: object }, envIds);
+    const named = agentIdsOf(check.runFrom);
+    if (named.length === 0) throw new ApiError('invalid_state', 'only a check that runs on an agent can be run now; the cloud runs it on its schedule');
+    const commands = this.commands;
+    if (commands === undefined) throw new ApiError('unavailable', 'running a check now is not available');
+    // Only agents of this company (the tenant scope): a removed agent named in run_from is left out.
+    const found = await loadAgents(tenant, named);
+    const agents = named.filter((id) => found.has(id));
+    if (agents.length === 0) throw new ApiError('invalid_state', 'the agents of this check were removed');
+    // Refused here (429) before anything is counted or written; the slot itself is taken at the end of step 1.
+    this.slots.check(RUN_NOW_CAPS, tenant.orgId, callerOf(ctx.principal));
+    this.runNowGate.check(callerKey(ctx), tenant.orgId, ctx.now.getTime());
+    await ctx.audit.record({ objectType: 'check', objectId: check.id, after: { agent_ids: agents } });
+    const orgId = tenant.orgId;
+    const ask = async (agentId: string): Promise<AgentRun> => {
+      let outcome: CommandOutcome;
+      try {
+        outcome = await commands.runNow(orgId, agentId, check.id);
+      } catch (error) {
+        // The store of this process failed while building the agent's config.sync: this agent is not known to have it.
+        this.logger.error('checks.run_now_failed', error);
+        outcome = 'unreachable';
+      }
+      return { agent_id: agentId, outcome };
+    };
+    return detached<AgentRun[]>({
+      caps: RUN_NOW_CAPS,
+      probe: () => Promise.all(agents.map(ask)),
+      settle: { kind: 'transaction', run: (end) => Promise.resolve(end.kind === 'done' ? runNowAnswer(end.value) : runNowTimedOut()) },
+    });
   }
 
   /**

@@ -13,8 +13,12 @@
 // that says NXDOMAIN, or NODATA for both, is `not_found`. Any address at all, any other DNS error, an aborted look, a refused
 // connection, a time-out or a TLS failure is `unreachable`. OPEN (Q-24): a host that now resolves only to denied addresses (private,
 // or Dozor's own, e.g. a CNAME to the Dozor pages host) stays `unreachable`, so its file confirmation is never released.
+// Every name is resolved through the public resolvers of the deployment (CLOUD_PROBE_RESOLVERS, T-355), never the resolver of the
+// worker machine, and the deny list holds Dozor's own addresses (CLOUD_PROBE_DENY_CIDRS, merged in config.ts).
 // The outcome is one of three words: no error text, address, status or body of the target reaches the caller or the log.
 import {
+  cloudDnsTransport,
+  type CloudProbeSettings,
   createNetworkPolicy,
   type Dialer,
   type DnsTransport,
@@ -182,7 +186,30 @@ export class DomainProofProbe implements ProofProbe {
   }
 }
 
-/** The probe of the running worker: the resolvers of the machine, real sockets, the system CAs. Default time-out as the API's (5 s). */
-export function productionProofProbe(settings: { readonly timeoutMs?: number; readonly denyCidrs: readonly string[] }): ProofProbe {
-  return new DomainProofProbe({ timeoutMs: settings.timeoutMs ?? 5_000, denyCidrs: settings.denyCidrs, dns: nodeDnsTransport, dialer: nodeDialer, trust: { kind: 'system' } });
+export interface ProductionProofSettings {
+  readonly timeoutMs?: number;
+  /** DomainReverifyConfig.denyCidrs (CLOUD_PROBE_DENY_CIDRS already in it). */
+  readonly denyCidrs: readonly string[];
+  /** The public resolvers every name is resolved through (WorkerConfig.cloudProbe). */
+  readonly resolvers: CloudProbeSettings['resolvers'];
+  /** What the resolvers are asked over (default c-ares); tests give a fake. */
+  readonly direct?: DnsTransport;
+  /** Default real sockets; tests give a fake. */
+  readonly dialer?: Dialer;
+}
+
+/** The settings of the probe of the running worker: the public resolvers, real sockets, the system CAs; time-out as the API's (5 s). */
+export function productionProofSettings(settings: ProductionProofSettings): ProofProbeSettings {
+  return {
+    timeoutMs: settings.timeoutMs ?? 5_000,
+    denyCidrs: settings.denyCidrs,
+    dns: cloudDnsTransport(settings, settings.direct ?? nodeDnsTransport),
+    dialer: settings.dialer ?? nodeDialer,
+    trust: { kind: 'system' },
+  };
+}
+
+/** The probe of the running worker (productionProofSettings). */
+export function productionProofProbe(settings: ProductionProofSettings): ProofProbe {
+  return new DomainProofProbe(productionProofSettings(settings));
 }

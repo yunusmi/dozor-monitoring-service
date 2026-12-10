@@ -7472,18 +7472,19 @@
         "apps/api/src/modules/checks/probe.test.ts",
         "apps/api/src/modules/checks/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a test run never uses the API host resolver (no internal names, no split horizon, no timing oracle)",
         "Dozor's own public and load-balancer addresses are refused",
         "configuration documented for deploy"
       ],
       "evidence": [
-        "probe.test 30 ok; api lint/typecheck ok; api unit 79 files 1159 ok; check-diff 3 ok"
+        "probe.test 30 ok; api lint/typecheck ok; api unit 79 files 1159 ok; check-diff 3 ok",
+        "review r1: README claims channel tests use the public resolvers"
       ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T00:43:55.949Z"
     },
@@ -9889,14 +9890,16 @@
         "apps/worker/src/notifier/core/notifier.integration.ts",
         "apps/worker/src/agents/sweep.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the full worker integration suite passes in one slot in any file order",
         "each file cleans up or scopes to its own company",
         "sweep.integration: the tick scopeTimeoutMs of 1 s (sweep.integration.ts:248) is raised (about 5 s) so a loaded machine does not time out judging an agent; the test logger records the error code with the event (found during the T-242 review)",
         "also under load (T-054 round 2): api src/modules/deploys/discovery.test.ts imports every module and hit its 60 s timeout (87 s alone); give module-importing tests a budget that holds under parallel runs, or share one import"
       ],
-      "evidence": [],
+      "evidence": [
+        "worker typecheck/lint ok; full worker integration in one slot twice, two file orders: 28 files 190/190 each; check-diff 5 ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -12385,7 +12388,7 @@
       "id": "T-355",
       "phase": 1,
       "priority": "P2",
-      "title": "Cloud checks of the worker, the worker domain proof probe and the api domains verifier resolve through the public resolvers and refuse Dozor's own addresses (found during T-203): move publicResolverTransport to @dozor/checkers/cloud and use CLOUD_PROBE_RESOLVERS / CLOUD_PROBE_DENY_CIDRS everywhere a user-given name is resolved",
+      "title": "Cloud checks of the worker, the worker domain proof probe, the api domains verifier, alerting channel tests (api channel-test.ts) and worker webhook deliveries (worker.ts webhookDns) resolve through the public resolvers and refuse Dozor's own addresses (found during T-203): move publicResolverTransport to @dozor/checkers/cloud and use CLOUD_PROBE_RESOLVERS / CLOUD_PROBE_DENY_CIDRS everywhere a user-given name is resolved",
       "agent": "implementer",
       "model": "sonnet",
       "deps": [
@@ -12398,7 +12401,9 @@
         "apps/worker/src/checks/README.md",
         "apps/worker/src/config.ts",
         "apps/worker/src/domains/probe.ts",
-        "apps/api/src/modules/domains/verifier.ts"
+        "apps/api/src/modules/domains/verifier.ts",
+        "apps/api/src/modules/alerting/channel-test.ts",
+        "apps/worker/src/worker.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -12406,7 +12411,9 @@
         "Dozor's own addresses refused there too",
         "one implementation shared from @dozor/checkers/cloud",
         "tests",
-        "deploy configuration documented"
+        "deploy configuration documented",
+        "alerting channel tests and worker webhook deliveries resolve through the public resolvers too (found in the T-203 review)",
+        "a timed-out resolver leaves time for the next one when several are configured (per-resolver timeout share)"
       ],
       "evidence": [],
       "review": null,

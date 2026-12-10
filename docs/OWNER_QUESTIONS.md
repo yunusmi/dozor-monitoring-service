@@ -88,3 +88,6 @@ Interim choices are already built and recorded in docs/DECISIONS.md; each item s
 
 ## T-269 (status page contracts)
 - A status-page update naming a component id that is not on the page: refused with 400 (built) or ignored and treated as a new component? Recommendation: refuse (safer, clear error).
+
+## T-211 (request body limits)
+- Heartbeat pings (`POST /heartbeat/{token}[/start|/finish|/fail]`): a body up to 64 bytes is accepted and dropped, so `curl -d status=ok` works; a larger body gets 413. Should a heartbeat accept a payload such as the job's log output (as healthchecks.io does, e.g. up to 10–100 KB, stored with the ping)? The spec does not say. Recommendation: not now (no storage or UI for it in the handoff); revisit with the heartbeat check page.

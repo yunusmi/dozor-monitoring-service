@@ -7715,13 +7715,15 @@
       "owns": [
         "apps/api/src/app/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a body-less route reads at most a few bytes",
         "heartbeat ping with curl -d succeeds or answers a documented error",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "api lint/typecheck ok; unit 1115 ok; api+heartbeat integration 41 ok; check-diff ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -8772,16 +8774,19 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "CONFIGURED",
       "acceptance": [
         "O3 shows the http status and time",
         "discovery card fed by the API when an endpoint exists (backend task first)",
         "step 4 of 4 built"
       ],
-      "evidence": [],
+      "evidence": [
+        "round 2 fixes ed966c88",
+        "reviewer APPROVED round 2 (ed966c88); web typecheck+lint clean; web 84 files 2199 tests ok; merged 3e5630ab"
+      ],
       "review": "round 1 (opus): CHANGES_REQUESTED - I1 probes 4 at a time vs API limits 1 per caller/company (429, rows fail); I2 step 4 test send drops alerting's shared-bot and rejected branches",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-09T22:53:18.763Z"
     },
@@ -9688,13 +9693,16 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "no pooled connection held during the DNS look-up",
         "one shared per-company/per-process cap",
         "integration test"
       ],
-      "evidence": [],
+      "evidence": [
+        "api lint/typecheck/test 1102 ok; status+domains integration 46 ok; check-diff ok",
+        "reviewer APPROVED r1; orchestrator rerun: api typecheck ok, status+domains unit 92 ok, integration 46 ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

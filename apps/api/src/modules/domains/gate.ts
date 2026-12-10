@@ -5,8 +5,10 @@
 // Retry-After at once, never a queue (a queue would hold the connection of the request meanwhile).
 // Limits: probes at once in the process, probes at once per company, probes per minute per company, and a cooldown per (company,
 // domain name) that survives deleting and creating the domain again (the cooldown of the row does not). All in VERIFY_POLICY.
+// One gate per process (VERIFY_GATE, T-272): the look of a domain (POST /domains/{id}/verify) and of a status page's custom domain
+// (POST /status-pages/{id}/verify-domain) count together, so a company cannot double its looks by alternating the two routes.
 import { ApiError, FoundationError } from '../../app/index.ts';
-import type { VerifyPolicy } from './policy.ts';
+import { PROBE_SETTINGS, VERIFY_POLICY, type VerifyPolicy } from './policy.ts';
 
 const MINUTE_MS = 60_000;
 /** Companies and names remembered; the oldest entries are dropped first (they have expired anyway when the table is this full). */
@@ -98,3 +100,9 @@ export class ProbeGate {
     }
   }
 }
+
+/**
+ * The gate of the running API: the domains module and the status pages module (verify-domain) are given this one object, so the
+ * numbers of VERIFY_POLICY hold for both routes together in a process (T-272), as VERIFY_CAPS do for the look-up itself.
+ */
+export const VERIFY_GATE: ProbeGate = new ProbeGate(VERIFY_POLICY, PROBE_SETTINGS.timeoutMs);

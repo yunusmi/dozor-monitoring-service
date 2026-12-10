@@ -10940,7 +10940,8 @@
         "apps/api/src/modules/public/domains.test.ts",
         "apps/api/src/app/probe-steps.ts",
         "apps/api/src/app/probe-steps.test.ts",
-        "apps/api/src/app/pipeline.ts"
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/modules/status/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

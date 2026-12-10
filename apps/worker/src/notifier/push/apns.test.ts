@@ -66,6 +66,7 @@ const MESSAGE = apnsMessage(
     alertBody: 'b',
     incident: { id: '0190a5b2-0000-7000-8000-000000000001', number: 1, severity: 'critical', title: 'x', envId: '0190a5b2-0000-7000-8000-000000000002', escalateAtMs: null },
     actionToken: `dz_ack_${'b'.repeat(49)}`,
+    recipient: null,
   },
   true,
 );

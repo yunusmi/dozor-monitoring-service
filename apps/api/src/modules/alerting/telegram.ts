@@ -31,7 +31,8 @@ export function channelSecret(master: string, channelId: string): string {
   return webhookSecretFor(master, channelId);
 }
 
-export type RegisterResult = { readonly ok: true } | { readonly ok: false; readonly reason: 'not_configured' | 'refused' | 'unreachable' };
+export type RegisterFailure = 'not_configured' | 'refused' | 'unreachable';
+export type RegisterResult = { readonly ok: true } | { readonly ok: false; readonly reason: RegisterFailure };
 
 export interface TelegramBots {
   /** Whether a webhook can be registered at all (TELEGRAM_WEBHOOK_SECRET and an https PUBLIC_URL). */

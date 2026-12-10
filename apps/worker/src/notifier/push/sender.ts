@@ -196,6 +196,8 @@ export class PushSender implements MessageHandler {
       alertBody: texts.body,
       incident: null,
       actionToken: null,
+      // T-314: the person paged, so the app of another account on the same phone refuses the page (T-317).
+      recipient: found.userId,
     };
     return { status: 'send', userId: found.userId, devices: found.reachable, content, expiresAtMs: now + NOTICE_TTL_MS, nowMs: now, problems: [] };
   }
@@ -261,6 +263,8 @@ export class PushSender implements MessageHandler {
       alertBody: texts.body,
       incident: incident === null ? null : { id: incident.id, number: incident.number, severity: incident.severity, title: incident.title, envId: incident.envId, escalateAtMs: incident.escalateAtMs },
       actionToken: token,
+      // T-314: the person paged, so the app of another account on the same phone refuses the page and its token (T-317).
+      recipient: userId,
     };
     return { status: 'send', userId, devices: reachable, content, expiresAtMs, nowMs: now, problems: texts.problems };
   }

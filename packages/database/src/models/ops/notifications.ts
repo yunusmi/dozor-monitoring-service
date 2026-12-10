@@ -1,6 +1,7 @@
 import { type CreationOptional, type InferAttributes, type InferCreationAttributes, Model, type Sequelize } from 'sequelize';
 import {
   bigintOrNull,
+  bytes,
   filled,
   flag,
   id,
@@ -130,6 +131,26 @@ export function defineDevice(sequelize: Sequelize) {
     { sequelize, tableName: 'devices' },
   );
   return Device;
+}
+
+export function defineDeviceClaim(sequelize: Sequelize) {
+  /**
+   * The right of one registration to take a push token from other accounts (T-314, migration 0004-02): the SHA-256 of the token, a row of
+   * the caller that lets its transaction read and delete the devices rows of exactly that token. Written and deleted again inside the
+   * transaction of POST /me/devices, so the table is empty outside one; the key is the hash alone, so two registrations of a token wait.
+   */
+  class DeviceClaim extends Model<InferAttributes<DeviceClaim>, InferCreationAttributes<DeviceClaim>> {
+    declare userId: string;
+    declare tokenHash: Buffer;
+  }
+  DeviceClaim.init(
+    {
+      userId: uuid('user_id'),
+      tokenHash: { ...bytes('token_hash'), primaryKey: true },
+    },
+    { sequelize, tableName: 'device_claims' },
+  );
+  return DeviceClaim;
 }
 
 export function defineUserRule(sequelize: Sequelize) {

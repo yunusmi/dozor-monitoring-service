@@ -1,5 +1,6 @@
 // The own account (API.md: /me, /me/sessions, /me/mfa, /me/pairing-code). Routes of `minRole: 'user'`: the request runs in the scope
 // of the account (app.user_id), every change writes account_audit_log in the same transaction.
+import { createHash } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import { Controller, Inject, Res } from '@nestjs/common';
 import { meDevicesRegister, meGet, meMfaBackupCodes, meMfaDisable, meMfaEnable, meMfaSetup, mePairingCode, mePasswordChange, meSessionsList, meSessionsRevoke, meSessionsRevokeOthers, meUpdate } from '@dozor/contracts/me';
@@ -27,8 +28,9 @@ function accountOf(ctx: RequestContext): { scope: UserScope<ApiModels>; sessionI
 }
 
 /**
- * The token format per platform; the same rules as the worker push sender (apps/worker/src/notifier/push: apns.ts DEVICE_TOKEN,
- * fcm.ts REGISTRATION_TOKEN), so a token that would only ever be "invalid" there is refused here.
+ * The token format per platform. KEEP IN STEP with the worker push sender: `ios` is apps/worker/src/notifier/push/apns.ts DEVICE_TOKEN,
+ * `android` is apps/worker/src/notifier/push/fcm.ts REGISTRATION_TOKEN (web push has no sender yet, only the column bound of devices).
+ * A token those would refuse as "invalid" is refused here, before it takes the device from another account.
  */
 const PUSH_TOKEN: Readonly<Record<'ios' | 'android' | 'web', RegExp>> = {
   ios: /^[0-9A-Fa-f]{16,200}$/,
@@ -206,23 +208,46 @@ export class MeController {
   // ---- push devices ----
 
   /**
-   * Upsert by (user_id, push_token) in the scope of the account. Another person's row with the same token is out of reach of the
-   * scope (RLS `self`) and is never read or changed: it is a separate row of that person. The token is not echoed, audited or logged.
+   * Upsert by (user_id, push_token) in the scope of the account; the token then belongs to the caller alone (T-314). When A signs out on
+   * a phone and B signs in, B registers the same token: the rows of every other account with exactly this token are deleted in this
+   * transaction, or A's pages would keep reaching a phone B holds. The right to do that is a claim (migration 0004-02): the SHA-256 of
+   * the token in device_claims lets this transaction read and delete the devices rows of that token, and the claim is gone again before
+   * the commit. The caller never learns whether somebody else held the token: the same statements run either way, the answer has no
+   * trace of it, and the audit (the caller's own account_audit_log, which no route shows to the account) carries only a count.
+   * The token is not echoed, audited or logged.
+   *
+   * Order (backend rules on locks):
+   *  1. the account row FOR NO KEY UPDATE: two registrations of one person run one after the other, so the trim below never keeps 21 rows
+   *     (advisory locks are refused by the SQL guard of @dozor/database);
+   *  2. the claim: its primary key is the token hash alone, so two accounts registering the same token wait for each other (the last wins);
+   *  3. the rows of other accounts with the token go, then the own row is upserted, the oldest beyond DEVICES_KEPT go, the claim goes.
    */
   @Route(meDevicesRegister, { action: null })
   async registerDevice(@Ctx() ctx: RequestContext<typeof meDevicesRegister>): Promise<unknown> {
     const { scope } = accountOf(ctx);
-    const { userId } = scope;
+    const { models, transaction, userId } = scope;
     const { platform, push_token: pushToken, critical_allowed: criticalAllowed } = ctx.body;
     if (!PUSH_TOKEN[platform].test(pushToken)) throw new ApiError('validation_failed', `the push token is not valid for ${platform}`, { field: 'body.push_token' });
+    const user = await models.User.findOne({ where: { id: userId }, attributes: ['id'], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
+    if (user === null) throw new ApiError('unauthenticated', 'not signed in');
+    const tokenHash = createHash('sha256').update(pushToken, 'utf8').digest();
     // The models of the API are the core ones, devices (ops) go by statements of the scope (sql-guard checked).
+    const claimed = await scope.query('INSERT INTO device_claims (user_id, token_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING user_id', [userId, tokenHash]);
+    // A claim outlives no transaction; one left behind would silently keep the token where it is, so this fails closed.
+    if (claimed.length !== 1) throw new ApiError('internal', 'the push token could not be claimed');
+    const [taken] = await scope.query(
+      'WITH gone AS (DELETE FROM devices WHERE push_token = $1 AND user_id <> $2 RETURNING 1) SELECT count(*)::int AS n FROM gone',
+      [pushToken, userId],
+    );
+    const takenFrom = taken?.['n'];
+    if (typeof takenFrom !== 'number' || !Number.isSafeInteger(takenFrom)) throw new ApiError('internal', 'the count of the claimed devices is not a number');
     const [prior] = await scope.query('SELECT id, platform, critical_allowed FROM devices WHERE user_id = $1 AND push_token = $2 FOR UPDATE', [userId, pushToken]);
     // The platform cannot be changed (no grant); the same token on two platforms is a client bug.
     if (prior !== undefined && prior['platform'] !== platform) throw new ApiError('conflict', 'this push token is registered for another platform', { field: 'body.platform' });
     const before = prior === undefined ? null : { platform: prior['platform'], critical_allowed: prior['critical_allowed'] };
     const [saved] = await scope.query(
-      `INSERT INTO devices (user_id, id, platform, push_token, critical_allowed) VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (user_id, push_token) DO UPDATE SET critical_allowed = EXCLUDED.critical_allowed, last_seen_at = $6
+      `INSERT INTO devices (user_id, id, platform, push_token, critical_allowed, last_seen_at) VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (user_id, push_token) DO UPDATE SET critical_allowed = EXCLUDED.critical_allowed, last_seen_at = EXCLUDED.last_seen_at
        RETURNING id, platform, critical_allowed, last_seen_at`,
       [userId, uuidv7(), platform, pushToken, criticalAllowed, ctx.now],
     );
@@ -235,11 +260,18 @@ export class MeController {
       );
       dropped = old.length;
     }
+    await scope.query('DELETE FROM device_claims WHERE user_id = $1 AND token_hash = $2', [userId, tokenHash]);
     await ctx.audit.record({
       objectType: 'device',
       objectId: String(saved['id']),
       before,
-      after: { platform, critical_allowed: criticalAllowed, ...(dropped > 0 ? { dropped_old: dropped } : {}) },
+      after: {
+        platform,
+        critical_allowed: criticalAllowed,
+        ...(dropped > 0 ? { dropped_old: dropped } : {}),
+        // "claimed the device token from N other accounts": a count, never the token or the other ids.
+        ...(takenFrom > 0 ? { claimed_from_accounts: takenFrom } : {}),
+      },
     });
     return { id: saved['id'], platform: saved['platform'], critical_allowed: saved['critical_allowed'], last_seen_at: new Date(saved['last_seen_at'] as string | Date).toISOString() };
   }

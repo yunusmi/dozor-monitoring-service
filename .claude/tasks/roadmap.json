@@ -10487,7 +10487,12 @@
         "apps/api/src/modules/public/**",
         "apps/status/src/lib/page-name.ts",
         "apps/status/src/components/PageHeader.astro",
-        "apps/status/src/lib/api.ts"
+        "apps/status/src/lib/api.ts",
+        "apps/status/src/pages/[slug]/**",
+        "apps/status/src/lib/page-name.test.ts",
+        "apps/status/src/lib/api.test.ts",
+        "apps/status/src/app.test.ts",
+        "apps/status/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

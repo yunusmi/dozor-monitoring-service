@@ -266,7 +266,7 @@
 | T-356 | A domain revoked or deleted on the domains screen releases the status page claims it covered at once (found during the T-309 review): settleLook's revoke and remove clear status_pages.domain_verified… | implementer | T-309 | ⚙️ CONFIGURED | reviewer CHANGES_REQUESTED r1 (deadlock vs status editor, skipped in-flight confirmations), APPROVED r2; api unit 84 files/1228, domains/status/public/services integration 12 files/117 on dozor_t356a… |  |
 | T-357 | The status module's own revoke releases the other pages under a revoked DNS row at once (found during the T-356 review, data correctness): status.controller.ts #settleLook, when a verify-domain look … | implementer | T-356 | ⚙️ CONFIGURED | reviewer APPROVED r1 + follow-up b7f37cda APPROVED; api unit 84/1234, status/domains/public integration 9 files/89 on dozor_t357a/b; check-diff OK 3 files |  |
 | T-358 | Expired idempotency keys are deleted (found during the T-319 review, data retention): nothing removes idempotency_keys rows after their 24 h TTL, so stored answers (may hold personal data) and SHA-25… | implementer | T-319 | ⬜ TODO |  |  |
-| T-359 | Worker audit rows use source system (found during T-152): domains sweep and janitor scopes write AUDIT_SOURCE system instead of api | backend | T-152 | 🔍 IN_REVIEW |  |  |
+| T-359 | Worker audit rows use source system (found during T-152): domains sweep and janitor scopes write AUDIT_SOURCE system instead of api | backend | T-152 | ⚙️ CONFIGURED | review APPROVED; worker tsc clean, sweep+scopes unit 21/21 (reviewer rerun), eslint clean, check-diff OK 7 files; integration reverify.integration.ts and scopes.integration.ts updated but NOT run (ow… |  |
 
 ## Phase 2 — Foundation
 

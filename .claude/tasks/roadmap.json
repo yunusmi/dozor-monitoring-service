@@ -12663,13 +12663,15 @@
         "apps/worker/src/janitor/scopes.integration.ts",
         "apps/worker/src/domains/reverify.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "sweep and janitor audit rows carry source system",
         "tests",
         "deploy after migration 0003-99"
       ],
-      "evidence": [],
+      "evidence": [
+        "review APPROVED; worker tsc clean, sweep+scopes unit 21/21 (reviewer rerun), eslint clean, check-diff OK 7 files; integration reverify.integration.ts and scopes.integration.ts updated but NOT run (owner moved heavy runs to the Mac; pending there)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

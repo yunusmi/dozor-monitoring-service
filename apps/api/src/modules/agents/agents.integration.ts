@@ -647,3 +647,142 @@ describe('T-218 follow-ups over a real WebSocket', () => {
     client.socket.close();
   });
 });
+
+describe('discovered services (T-252)', () => {
+  type Listed = { agent_id: string; discovered_at: string | null; items: { kind: string; host: string; port: number }[] };
+  const discoveries = async (agentId: string, user = viewer.userId, org = a.orgId) => call(`/api/v1/agents/${agentId}/discoveries`, { user, org });
+  const listed = async (agentId: string): Promise<Listed> => {
+    const answer = await discoveries(agentId);
+    expect(answer.status).toBe(200);
+    return answer.body as unknown as Listed;
+  };
+  const rowsOf = (company: Company, agentId: string) =>
+    db.tenant(company.orgId, ({ query }) => query('SELECT kind, host, port, seen_at FROM agent_discoveries WHERE agent_id = $1 ORDER BY host, port', [agentId]));
+  const many = (n: number, prefix = 'h') => Array.from({ length: n }, (_, i) => ({ kind: 'http' as const, host: `${prefix}${String(i).padStart(4, '0')}`, port: 80 }));
+
+  it('a discover.result over the socket is stored before its pong and a viewer reads it; a second list on the connection or after a quick reconnect is acknowledged, not stored', async () => {
+    const created = await register(a, [a.envId], 'discovering');
+    expect(await listed(created.agent.id)).toEqual({ agent_id: created.agent.id, discovered_at: null, items: [] });
+    const client = await connect(created.token);
+    await waitFor(() => client.messages.length > 0);
+    const pongs: string[] = [];
+    client.socket.on('pong', (data) => pongs.push(Buffer.from(data as Buffer).toString('hex')));
+    const send = async (items: unknown[], n: number) => {
+      client.socket.send(JSON.stringify({ type: 'discover.result', items }));
+      client.socket.ping(Buffer.from([0, 0, 0, n]));
+      await waitFor(() => pongs.length === n);
+    };
+    await send(
+      [
+        { kind: 'postgres', host: 'DB.internal', port: 5432 },
+        { kind: 'mysql', host: 'db.internal', port: 3306 },
+        { kind: 'redis', host: '10.0.0.9', port: 6379 },
+      ],
+      1,
+    );
+    // when the pong arrived the list was committed
+    const first = await listed(created.agent.id);
+    expect(first.items).toEqual([
+      { kind: 'redis', host: '10.0.0.9', port: 6379 },
+      { kind: 'postgres', host: 'db.internal', port: 5432 },
+    ]);
+    expect(first.discovered_at).not.toBeNull();
+    const stored = await rowsOf(a, created.agent.id);
+    expect(stored.map((row) => (row['seen_at'] as Date).toISOString())).toEqual([first.discovered_at, first.discovered_at]);
+    // T-252 review: one list per connection, and per agent at most one write per discoveryMinIntervalMs (also across a reconnect)
+    await send([{ kind: 'kafka', host: 'kafka-1', port: 9092 }], 2);
+    expect(await listed(created.agent.id)).toEqual(first);
+    expect(client.socket.readyState).toBe(1);
+    client.socket.close();
+    await client.closed;
+    const again = await connect(created.token);
+    await waitFor(() => again.messages.length > 0);
+    const againPongs: number[] = [];
+    again.socket.on('pong', () => againPongs.push(1));
+    again.socket.send(JSON.stringify({ type: 'discover.result', items: [] }));
+    again.socket.ping(Buffer.from([0, 0, 0, 9]));
+    await waitFor(() => againPongs.length === 1);
+    expect(await listed(created.agent.id)).toEqual(first);
+    again.socket.close();
+  });
+
+  it('the store replaces a list, keeps an equal one (only its time moves) and stores an empty one with its time', async () => {
+    const created = await register(a, [a.envId], 'discover-replace');
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, engine);
+    const at = (await store.connected(agent, null))?.lastSeenAt ?? 0;
+    const pg = { kind: 'postgres' as const, host: 'db', port: 5432 };
+    const kafka = { kind: 'kafka' as const, host: 'kafka-1', port: 9092 };
+    expect(await store.writeDiscoveries(agent, [pg, kafka], at)).toBe('written');
+    const first = await listed(created.agent.id);
+    const seenAt = (await rowsOf(a, created.agent.id)).map((row) => (row['seen_at'] as Date).toISOString());
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await store.writeDiscoveries(agent, [kafka, pg], at)).toBe('unchanged');
+    const same = await listed(created.agent.id);
+    expect(same.items).toEqual(first.items);
+    expect(Date.parse(same.discovered_at ?? '')).toBeGreaterThan(Date.parse(first.discovered_at ?? ''));
+    expect((await rowsOf(a, created.agent.id)).map((row) => (row['seen_at'] as Date).toISOString())).toEqual(seenAt);
+    expect(await store.writeDiscoveries(agent, [kafka], at)).toBe('written');
+    expect((await listed(created.agent.id)).items).toEqual([kafka]);
+    expect(await store.writeDiscoveries(agent, [], at)).toBe('written');
+    const empty = await listed(created.agent.id);
+    expect(empty.items).toEqual([]);
+    expect(empty.discovered_at).not.toBeNull();
+    expect(await store.writeDiscoveries(agent, [], at)).toBe('unchanged');
+  });
+
+  it('a list of an older connection never replaces one of a newer connection; a later list of the same connection does', async () => {
+    const created = await register(a, [a.envId], 'discover-order');
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, engine);
+    const older = await store.connected(agent, null);
+    await new Promise((r) => setTimeout(r, 5));
+    const newer = await store.connected(agent, null);
+    expect(older).not.toBeNull();
+    expect(newer).not.toBeNull();
+    const olderAt = older?.lastSeenAt ?? 0;
+    const newerAt = newer?.lastSeenAt ?? 0;
+    expect(newerAt).toBeGreaterThan(olderAt);
+    expect(await store.writeDiscoveries(agent, [{ kind: 'http', host: 'new', port: 80 }], newerAt)).toBe('written');
+    expect(await store.writeDiscoveries(agent, [{ kind: 'http', host: 'old', port: 80 }], olderAt)).toBe('stale');
+    expect((await listed(created.agent.id)).items).toEqual([{ kind: 'http', host: 'new', port: 80 }]);
+    expect(await store.writeDiscoveries(agent, [{ kind: 'http', host: 'newer', port: 80 }], newerAt)).toBe('written');
+    expect((await listed(created.agent.id)).items).toEqual([{ kind: 'http', host: 'newer', port: 80 }]);
+    expect(await store.writeDiscoveries({ agentId: randomUUID(), orgId: a.orgId }, [], newerAt)).toBe('gone');
+  });
+
+  it('two writers of one agent at once: the stored list is one of the two whole, never a mix; 1000 at most, and they go with the agent', async () => {
+    const created = await register(a, [a.envId], 'discover-race');
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, engine);
+    const at = (await store.connected(agent, null))?.lastSeenAt ?? 0;
+    const left = many(1000, 'l');
+    const right = many(700, 'r');
+    expect(await Promise.all([store.writeDiscoveries(agent, left, at), store.writeDiscoveries(agent, right, at)])).toEqual(['written', 'written']);
+    const hosts = (await rowsOf(a, created.agent.id)).map((row) => String(row['host']));
+    expect([1000, 700]).toContain(hosts.length);
+    expect(hosts.every((host) => host.startsWith(hosts.length === 1000 ? 'l' : 'r'))).toBe(true);
+    // the table refuses a 1001st row whoever writes it
+    await expect(store.writeDiscoveries(agent, many(1001), at)).rejects.toThrow();
+    expect((await rowsOf(a, created.agent.id)).length).toBe(hosts.length);
+    expect((await listed(created.agent.id)).items).toHaveLength(hosts.length);
+    expect((await call(`/api/v1/agents/${created.agent.id}`, { method: 'DELETE', user: owner.userId, org: a.orgId })).status).toBe(204);
+    expect(await rowsOf(a, created.agent.id)).toEqual([]);
+  });
+
+  it('who: a viewer of the company reads; a member limited to environments is refused; another company, a non-member and unknown ids are 404', async () => {
+    const created = await register(a, [a.envId], 'discover-access');
+    const limited = await createPerson(db);
+    await addMember(db, a, limited, 'admin', [a.envId]);
+    const refused = await discoveries(created.agent.id, limited.userId);
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ error: { code: 'env_scope_denied' } });
+    expect((await discoveries(created.agent.id, owner.userId, b.orgId)).status).toBe(404);
+    expect((await discoveries(randomUUID())).status).toBe(404);
+    expect((await discoveries('not-a-uuid')).status).toBe(400);
+    const stranger = await createPerson(db);
+    // not a member: the pipeline does not reveal the company (404)
+    expect((await discoveries(created.agent.id, stranger.userId)).status).toBe(404);
+    expect((await discoveries(created.agent.id, viewer.userId)).status).toBe(200);
+  });
+});

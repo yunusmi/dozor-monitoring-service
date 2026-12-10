@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentStatusValue, NONE, Name, NoContent, Timestamp, USER, Uuid, defineEndpoint, list, text } from '../common/index.ts';
+import { AgentStatusValue, NONE, Name, NoContent, ServiceType, Timestamp, USER, Uuid, defineEndpoint, list, text } from '../common/index.ts';
 
 /** The agent result message between the API and the worker, its queue and bounds (T-318). */
 export * from './result-queue.ts';
@@ -21,6 +21,21 @@ export const AgentInstall = z.object({ docker: text(4096), helm: text(4096), bin
 /** The only response with the agent token (`dz_agent_...`): shown once, only its hash is stored. */
 export const CreatedAgent = z.object({ agent: Agent, token: text(256, 1), install: AgentInstall });
 
+/** At most this many services an agent reports as found (the protocol's discover.result has at most 1000 items). */
+export const MAX_AGENT_DISCOVERIES = 1000;
+
+/** A service the agent found in its networks (agent protocol `discover.result` item; the host in lower case). */
+export const AgentDiscovery = z.object({ kind: ServiceType, host: text(253, 1), port: z.int().min(1).max(65535) });
+/**
+ * What an agent found last (onboarding O4, "автообнаружение"). `discovered_at` null: the agent has reported nothing yet (discovery off,
+ * still scanning, or an agent version without it); a time with no items: it looked and found nothing. A new report replaces the list.
+ */
+export const AgentDiscoveries = z.object({
+  agent_id: Uuid,
+  discovered_at: Timestamp.nullable(),
+  items: list(AgentDiscovery, MAX_AGENT_DISCOVERIES),
+});
+
 /** Agents */
 export const agentsList = defineEndpoint({ ...NONE, id: 'agents.list', action: 'view', method: 'GET', path: '/api/v1/agents', auth: USER, response: list(Agent, 1000), summary: 'Agents' });
 
@@ -30,4 +45,7 @@ export const agentsCreate = defineEndpoint({ ...NONE, id: 'agents.create', actio
 /** Remove an agent */
 export const agentsDelete = defineEndpoint({ ...NONE, id: 'agents.delete', action: 'agents.manage', minRole: 'admin', method: 'DELETE', path: '/api/v1/agents/{id}', auth: USER, params: z.strictObject({ id: Uuid }), response: NoContent, status: 204, summary: 'Remove an agent' });
 
-export const endpoints = [agentsList, agentsCreate, agentsDelete] as const;
+/** Services the agent found in its networks */
+export const agentsDiscoveries = defineEndpoint({ ...NONE, id: 'agents.discoveries', action: 'view', method: 'GET', path: '/api/v1/agents/{id}/discoveries', auth: USER, params: z.strictObject({ id: Uuid }), response: AgentDiscoveries, summary: 'Services the agent found in its networks' });
+
+export const endpoints = [agentsList, agentsCreate, agentsDelete, agentsDiscoveries] as const;

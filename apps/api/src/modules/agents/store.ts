@@ -10,6 +10,7 @@ import { insertResults } from '@dozor/database/models/ops';
 import type { ApiDatabase } from '../../app/index.ts';
 import { hasOnlyIdentifierKeys } from './bounded-json.ts';
 import { closeOnline, markOffline, type OfflineReport, type Query } from './incidents.ts';
+import type { Discovery } from './discoveries.ts';
 import type { AgentParams } from './params.ts';
 import { agentLocation, readResult, type ResultMessage, roundOf } from './results.ts';
 
@@ -47,6 +48,15 @@ export type WriteOutcome =
   | 'not_assigned'
   | 'at_in_future'
   | 'too_old';
+
+/**
+ * A discover.result: `written` (the agent's list replaced), `unchanged` (the same list is stored: only its times moved), `stale` (a list
+ * of a newer connection of the agent is stored already: this one came over an older connection and is not stored), `gone` (the agent was
+ * removed).
+ */
+export type DiscoveryOutcome = 'written' | 'unchanged' | 'stale' | 'gone';
+
+const discoveryKey = (kind: unknown, host: unknown, port: unknown): string => `${String(kind)}\u0000${String(host)}\u0000${String(port)}`;
 
 /** The table bounds the jsonb text (65,536 bytes, with a space after every colon and comma): the compact JSON stays below this. */
 const MAX_PAYLOAD_BYTES = MAX_AGENT_RESULT_PAYLOAD_BYTES;
@@ -283,6 +293,48 @@ export class AgentStore {
     if ((await query(lock, [orgId, checkId])).length > 0) return true;
     await query('INSERT INTO check_due (org_id, check_id, due_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [orgId, checkId, new Date(nextRunAt(checkId, intervalS, now))]);
     return (await query(lock, [orgId, checkId])).length > 0;
+  }
+
+  /**
+   * The agent's list of discovered services (T-252), replaced as a whole in one transaction: the agent row locked (FOR NO KEY UPDATE, as
+   * connected() and seen(), so the writers of one agent are ordered), its old rows deleted, the new ones inserted, agents.discovered_at
+   * set to the database clock. The protocol has no time or sequence for discover.result, so the order of lists is the order of
+   * connections: `connectedAt` is the last_seen_at that connected() stored for the connection the list came over (database clock, rising
+   * under the same lock). A list of an older connection than the stored one is `stale` and changes nothing (a write still in flight when
+   * the agent reconnected); one of the same connection replaces it, so within a connection the later message wins (they are handled in
+   * order). Two connections in the same millisecond, or a database clock that steps back, can let the older list win once; the agent sends
+   * its list again after every reconnect until a pong acknowledges it, and every new agent process scans again.
+   */
+  async writeDiscoveries(agent: AgentPrincipal, items: readonly Discovery[], connectedAt: number): Promise<DiscoveryOutcome> {
+    if (!Number.isFinite(connectedAt)) throw new RangeError('connectedAt is not a time');
+    return this.db.tenant(agent.orgId, async ({ query }): Promise<DiscoveryOutcome> => {
+      const [row] = await query('SELECT discovery_connected_at FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [agent.orgId, agent.agentId]);
+      if (row === undefined) return 'gone';
+      const stored = row['discovery_connected_at'];
+      if (stored instanceof Date && stored.getTime() > connectedAt) return 'stale';
+      const [written] = await query(
+        `UPDATE agents SET discovered_at = date_trunc('milliseconds', statement_timestamp()), discovery_connected_at = $3
+          WHERE org_id = $1 AND id = $2 RETURNING discovered_at`,
+        [agent.orgId, agent.agentId, new Date(connectedAt)],
+      );
+      const seenAt = written?.['discovered_at'];
+      if (!(seenAt instanceof Date)) throw new RangeError('the database returned no discovered_at');
+      // The same list again (a resend after a lost acknowledgement): read, not rewritten; its rows keep their seen_at.
+      const old = await query('SELECT kind, host, port FROM agent_discoveries WHERE org_id = $1 AND agent_id = $2', [agent.orgId, agent.agentId]);
+      if (old.length === items.length) {
+        const keys = new Set(old.map((r) => discoveryKey(r['kind'], r['host'], r['port'])));
+        if (keys.size === items.length && items.every((i) => keys.has(discoveryKey(i.kind, i.host, i.port)))) return 'unchanged';
+      }
+      await query('DELETE FROM agent_discoveries WHERE org_id = $1 AND agent_id = $2', [agent.orgId, agent.agentId]);
+      if (items.length > 0) {
+        await query(
+          `INSERT INTO agent_discoveries (org_id, agent_id, kind, host, port, seen_at)
+           SELECT $1, $2, e ->> 'kind', e ->> 'host', (e ->> 'port')::integer, $4 FROM jsonb_array_elements($3::jsonb) AS e`,
+          [agent.orgId, agent.agentId, JSON.stringify(items.map(({ kind, host, port }) => ({ kind, host, port }))), seenAt],
+        );
+      }
+      return 'written';
+    });
   }
 
   /**

@@ -200,6 +200,14 @@ async function companyRows(query: Query, ids: CompanyIds): Promise<void> {
     orgId,
     json({ v: 1, event: { type: 'incident.opened', data: { id: incidentId } }, env_id: envId }),
   ]);
+
+  // what the agent found (T-252)
+  await run('UPDATE agents SET discovered_at = $3, discovery_connected_at = $3 WHERE org_id = $1 AND id = $2', [orgId, agentId, now]);
+  await run(`INSERT INTO agent_discoveries (org_id, agent_id, kind, host, port, seen_at) VALUES ($1, $2, 'postgres', '10.0.0.5', 5432, $3)`, [
+    orgId,
+    agentId,
+    now,
+  ]);
 }
 
 /** A row in every account table of the area. */

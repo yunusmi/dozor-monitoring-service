@@ -1,4 +1,4 @@
-import { safeSubject } from '@dozor/core/notify';
+import { BUILT_IN_EVENTS, BUILT_IN_WORDS, builtInSubject, builtInText as coreBuiltInText, safeSubject } from '@dozor/core/notify';
 import { checkSubject } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import { pushTexts } from '../push/sender.ts';
@@ -605,6 +605,18 @@ describe('built-in output is unchanged by the move to core (T-334 snapshot)', ()
       const email = emailTexts(f, '{{tenant.secret_variable}}');
       expect([email.subject, email.text]).toEqual([subjectOf(f), builtInText(f)]);
       expect(pushTexts(f, '{{tenant.secret_variable}}').body).toBe(pushTexts(f, null).body);
+    }
+  });
+
+  it('the texts are those of core: the same events, the same functions (one source, T-334)', () => {
+    expect([...BUILT_IN_EVENTS]).toEqual([...MESSAGE_EVENTS]);
+    for (const locale of ['ru', 'en'] as const) {
+      for (const event of MESSAGE_EVENTS) {
+        const f = facts({ event, locale });
+        expect(subjectOf(f)).toBe(builtInSubject(f));
+        expect(builtInText(f)).toBe(coreBuiltInText(f));
+      }
+      expect(fallbackTitleOf(locale)).toBe(BUILT_IN_WORDS[locale].fallbackTitle);
     }
   });
 });

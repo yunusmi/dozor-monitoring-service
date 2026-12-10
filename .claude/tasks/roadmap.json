@@ -9135,14 +9135,16 @@
         "apps/api/src/modules/agents/commands.test.ts",
         "apps/api/src/modules/agents/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reviewed endpoint-table row",
         "rate limit",
         "works when the agent is held by another process",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review APPROVED incl. tenant isolation (holder checks org and the agent's config.sync; forged messages of another org are silent) and relay hardening; unit: agents+checks 246, contracts 338 (reviewer rerun), api agents/checks/imports/app 460 (implementer); api and contracts tsc clean, eslint clean; check-diff OK 15 files; run-now.integration.ts (two API processes) and agents/handoff/checks integration pending on the Mac"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -12687,6 +12689,38 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T13:26:28.385Z"
+    },
+    {
+      "id": "T-360",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Run-now relay robustness (found during the T-253 review): separate reply consumer or a handler deadline so a DB stall cannot starve own replies; a request deadline so a holder skips asks the asker gave up on; reconnect when the broker cancels the consumer (also ws/relay.ts)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-253"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/command-relay.ts",
+        "apps/api/src/modules/agents/command-relay.test.ts",
+        "apps/api/src/modules/agents/commands.ts",
+        "apps/api/src/modules/agents/commands.test.ts",
+        "apps/api/src/modules/ws/relay.ts",
+        "apps/api/src/modules/ws/relay.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "own replies are delivered while 32 foreign asks hang",
+        "a holder drops an ask past its deadline without reserving the cooldown",
+        "a consumer cancel triggers a reconnect in both relays",
+        "unit tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

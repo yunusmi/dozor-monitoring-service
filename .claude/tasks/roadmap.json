@@ -12420,7 +12420,20 @@
         "apps/worker/src/domains/probe.ts",
         "apps/api/src/modules/domains/verifier.ts",
         "apps/api/src/modules/alerting/channel-test.ts",
-        "apps/worker/src/worker.ts"
+        "apps/worker/src/worker.ts",
+        "apps/api/src/modules/checks/probe.ts",
+        "apps/api/src/modules/checks/probe.test.ts",
+        "apps/worker/src/checks/rules.ts",
+        "apps/worker/src/runner/index.ts",
+        "apps/worker/src/runner/index.test.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/src/checks/network.test.ts",
+        "apps/worker/src/checks/execute.test.ts",
+        "apps/worker/src/domains/probe.test.ts",
+        "apps/api/src/modules/domains/verifier.test.ts",
+        "apps/api/src/modules/alerting/channel-test.test.ts",
+        "apps/worker/src/worker.webhook-dns.test.ts",
+        "apps/worker/src/worker.push.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -59,6 +59,35 @@ describe('closed lists are those of the contracts', () => {
   ])('%s', (_name, ours, theirs) => {
     expect([...ours].sort()).toEqual([...theirs].sort());
   });
+
+  it('audit sources are those of Q-62 answer 5: the clients, the API, telegram, push and the worker (system)', () => {
+    expect([...values.AUDIT_SOURCES]).toEqual(['web', 'ios', 'android', 'api', 'telegram', 'push', 'system']);
+  });
+});
+
+describe('0003-99: the source checks of both audit tables', () => {
+  const file = '0003-99-audit-sources.cjs';
+  const listed = (step: unknown, table: string): string[][] => {
+    const text = String(step);
+    const found = [...text.matchAll(new RegExp(`ADD CONSTRAINT ${table}_source_check CHECK \\(source IN \\(([^)]*)\\)\\)`, 'g'))];
+    return found.map((match) => [...(match[1] ?? '').matchAll(/'([a-z]+)'/g)].map((value) => value[1] ?? ''));
+  };
+
+  it('up allows exactly AUDIT_SOURCES in audit_log and account_audit_log', () => {
+    const { up } = loadMigration(file).steps;
+    for (const table of ['audit_log', 'account_audit_log']) expect(up.flatMap((step) => listed(step, table))).toEqual([[...values.AUDIT_SOURCES]]);
+  });
+
+  it('down restores the lists of 0001-01 and 0001-02, after its check that no entry carries a new source', () => {
+    const { down } = loadMigration(file).steps;
+    expect(typeof down[0]).toBe('function');
+    expect(String(down[0])).toMatch(/source NOT IN/);
+    for (const table of ['audit_log', 'account_audit_log']) {
+      expect(down.flatMap((step) => listed(step, table))).toEqual([['web', 'ios', 'android', 'api']]);
+      const created = table === 'audit_log' ? read('migrations', '0001-02-company.cjs') : read('migrations', '0001-01-identity.cjs');
+      expect(created).toContain(`CONSTRAINT ${table}_source_check CHECK (source IN ('web', 'ios', 'android', 'api'))`);
+    }
+  });
 });
 
 describe('models', () => {

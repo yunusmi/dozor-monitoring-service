@@ -3,7 +3,10 @@
 import type { AppDatabase } from '@dozor/database/client';
 import type { CoreModels } from '@dozor/database/models/core';
 
-/** The models of the API. T-023 widens this to core plus ops in this one place. */
+/**
+ * The models of the API. The process defines the core and the ops area (`defineApiModels` of bootstrap.ts, T-152); the type widens to
+ * `CoreModels & OpsModels` once every database a test builds defines both (test/support.ts and three integration files, outside T-152).
+ */
 export type ApiModels = CoreModels;
 export type ApiDatabase = AppDatabase<ApiModels>;
 export type Clock = () => Date;

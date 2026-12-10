@@ -1,12 +1,11 @@
 // Audit log, CSV, usage and export against the real database of a slot (config: test/vitest.integration.config.ts).
 import { randomUUID } from 'node:crypto';
-import { orgsAudit } from '@dozor/contracts/orgs';
+import { orgsAudit, UsageResponse } from '@dozor/contracts/orgs';
 import type { JsonObject } from '@dozor/database/models/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, type Person } from '../../../test/support.ts';
 import type { ApiDatabase } from '../../app/index.ts';
 import { call, startModulesApi, type TestApi } from '../tokens/integration-support.ts';
-import { UsageResponse } from './usage.ts';
 import { unzip } from './zip.ts';
 
 let db: ApiDatabase;

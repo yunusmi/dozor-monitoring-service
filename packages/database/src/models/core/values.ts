@@ -9,7 +9,8 @@ export const INVITE_ROLES = ['admin', 'engineer', 'viewer'] as const;
 export const SCOPE_KINDS = ['all', 'list'] as const;
 export const SESSION_CLIENTS = ['web', 'ios', 'android'] as const;
 export const EMAIL_CODE_PURPOSES = ['verify-email', 'change-email', 'login'] as const;
-export const AUDIT_SOURCES = ['web', 'ios', 'android', 'api'] as const;
+/** Q-62 answer 5 (T-152, migration 0003-99): telegram, push and system (a job of the worker) next to the clients and the API. */
+export const AUDIT_SOURCES = ['web', 'ios', 'android', 'api', 'telegram', 'push', 'system'] as const;
 export const AUDIT_ACTOR_TYPES = ['user', 'token', 'system'] as const;
 export const IDEMPOTENCY_ACTORS = ['user', 'token'] as const;
 export const API_TOKEN_SCOPES = [

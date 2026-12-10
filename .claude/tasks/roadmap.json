@@ -11145,7 +11145,9 @@
         "packages/database/src/models/ops/index.ts",
         "packages/database/src/models/ops/area.ts",
         "apps/worker/src/notifier/push/sender.ts",
-        "apps/worker/src/notifier/push/payload.test.ts"
+        "apps/worker/src/notifier/push/payload.test.ts",
+        "apps/worker/src/notifier/push/apns.test.ts",
+        "apps/worker/src/notifier/push/fcm.test.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

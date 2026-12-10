@@ -1,0 +1,184 @@
+// AgentCommands (T-253): the holder side (company check, cooldown per agent and check) and the way to the other processes.
+import { randomUUID } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import type { AskOutcome, CommandFanout, CommandHandler, RunNowRequest } from './command-relay.ts';
+import { AgentCommands, MAX_COOLDOWN_ENTRIES, RUN_NOW_COOLDOWN_MS } from './commands.ts';
+import { AgentRegistry, type LiveConnection, type RunNowOutcome } from './registry.ts';
+
+const ORG = randomUUID();
+const AGENT = randomUUID();
+const CHECK = randomUUID();
+
+class FakeLive implements LiveConnection {
+  readonly asked: string[] = [];
+  answer: RunNowOutcome = 'sent';
+  failure: Error | null = null;
+  gate: Promise<void> | null = null;
+  constructor(readonly agent: { readonly agentId: string; readonly orgId: string }) {}
+  close(): void {}
+  pressureChanged(): void {}
+  async runNow(checkId: string): Promise<RunNowOutcome> {
+    this.asked.push(checkId);
+    if (this.gate !== null) await this.gate;
+    if (this.failure !== null) throw this.failure;
+    return this.answer;
+  }
+}
+
+/** A fan-out that answers what the test says and records what was asked. */
+class StubFanout implements CommandFanout {
+  readonly asked: RunNowRequest[] = [];
+  handler: CommandHandler | null = null;
+  started = 0;
+  stopped = 0;
+  constructor(private readonly answer: AskOutcome) {}
+  serve(handler: CommandHandler): void {
+    this.handler = handler;
+  }
+  start(): void {
+    this.started += 1;
+  }
+  stop(): Promise<void> {
+    this.stopped += 1;
+    return Promise.resolve();
+  }
+  ask(request: RunNowRequest): Promise<AskOutcome> {
+    this.asked.push(request);
+    return Promise.resolve(this.answer);
+  }
+}
+
+function holder(clock: { now: number } = { now: 1_000_000 }, fanout: CommandFanout | null = null): { commands: AgentCommands; live: FakeLive; registry: AgentRegistry; clock: { now: number } } {
+  const registry = new AgentRegistry();
+  const live = new FakeLive({ agentId: AGENT, orgId: ORG });
+  registry.add(AGENT, live);
+  return { commands: new AgentCommands(registry, { relay: fanout, now: () => clock.now }), live, registry, clock };
+}
+
+describe('the holder: a live connection of this process', () => {
+  it('asks only a connection of the same company; ids in any case', async () => {
+    const { commands, live } = holder();
+    expect(await commands.runNow(randomUUID(), AGENT, CHECK)).toBe('not_connected');
+    expect(await commands.runNow(ORG, randomUUID(), CHECK)).toBe('not_connected');
+    expect(live.asked).toEqual([]);
+    expect(await commands.runNow(ORG.toUpperCase(), AGENT.toUpperCase(), CHECK.toUpperCase())).toBe('sent');
+    expect(live.asked).toEqual([CHECK]);
+  });
+
+  it('passes the outcomes of the connection on', async () => {
+    for (const answer of ['not_assigned', 'sync_too_large', 'busy', 'not_connected'] as const) {
+      const { commands, live } = holder();
+      live.answer = answer;
+      expect(await commands.runNow(ORG, AGENT, CHECK)).toBe(answer);
+    }
+  });
+
+  it('one run_now per agent and check per cooldown: refused inside it, allowed exactly at its end', async () => {
+    const { commands, live, clock } = holder();
+    expect(await commands.runNow(ORG, AGENT, CHECK)).toBe('sent');
+    clock.now += RUN_NOW_COOLDOWN_MS - 1;
+    expect(await commands.runNow(ORG, AGENT, CHECK)).toBe('rate_limited');
+    // Another check of the same agent is not held back.
+    expect(await commands.runNow(ORG, AGENT, randomUUID())).toBe('sent');
+    clock.now += 1;
+    expect(await commands.runNow(ORG, AGENT, CHECK)).toBe('sent');
+    expect(live.asked.filter((id) => id === CHECK)).toHaveLength(2);
+  });
+
+  it('two requests at once: one is sent, the other refused (reserved before the first await)', async () => {
+    const { commands, live } = holder();
+    let open: () => void = () => undefined;
+    live.gate = new Promise((resolve) => (open = resolve));
+    const first = commands.runNow(ORG, AGENT, CHECK);
+    const second = commands.runNow(ORG, AGENT, CHECK);
+    open();
+    expect(await Promise.all([first, second])).toEqual(['sent', 'rate_limited']);
+    expect(live.asked).toHaveLength(1);
+  });
+
+  it('nothing sent gives the reservation back; a store failure too, and rejects', async () => {
+    const { commands, live } = holder();
+    live.answer = 'not_assigned';
+    expect(await commands.runNow(ORG, AGENT, CHECK)).toBe('not_assigned');
+    live.failure = new Error('database down');
+    await expect(commands.runNow(ORG, AGENT, CHECK)).rejects.toThrow('database down');
+    live.failure = null;
+    live.answer = 'sent';
+    expect(await commands.runNow(ORG, AGENT, CHECK)).toBe('sent');
+  });
+
+  it('keeps at most MAX_COOLDOWN_ENTRIES entries; expired ones go first', async () => {
+    const { commands, registry, clock } = holder();
+    const many = new FakeLive({ agentId: randomUUID(), orgId: ORG });
+    registry.add(many.agent.agentId, many);
+    for (let i = 0; i < MAX_COOLDOWN_ENTRIES + 5; i += 1) await commands.runNow(ORG, many.agent.agentId, randomUUID());
+    expect(commands.cooldowns).toBe(MAX_COOLDOWN_ENTRIES);
+    clock.now += RUN_NOW_COOLDOWN_MS;
+    await commands.runNow(ORG, AGENT, CHECK);
+    expect(commands.cooldowns).toBe(1);
+  });
+
+  it('refuses a cooldown that is not a non-negative integer', () => {
+    for (const cooldownMs of [-1, 1.5, Number.NaN]) expect(() => new AgentCommands(new AgentRegistry(), { cooldownMs })).toThrow(RangeError);
+  });
+});
+
+describe('the other API processes', () => {
+  it('without a relay: not_connected, as before T-253', async () => {
+    const commands = new AgentCommands(new AgentRegistry());
+    expect(await commands.runNow(ORG, AGENT, CHECK)).toBe('not_connected');
+  });
+
+  it('not held here: asked through the relay with lower-case ids; its answer is the answer', async () => {
+    for (const answer of ['sent', 'not_connected', 'not_assigned', 'sync_too_large', 'busy', 'rate_limited', 'unreachable'] as const) {
+      const fanout = new StubFanout(answer);
+      const commands = new AgentCommands(new AgentRegistry(), { relay: fanout });
+      expect(await commands.runNow(ORG.toUpperCase(), AGENT.toUpperCase(), CHECK.toUpperCase())).toBe(answer);
+      expect(fanout.asked).toEqual([{ orgId: ORG, agentId: AGENT, checkId: CHECK }]);
+    }
+  });
+
+  it('a holder that failed is unreachable for the asking process', async () => {
+    const commands = new AgentCommands(new AgentRegistry(), { relay: new StubFanout('failed') });
+    expect(await commands.runNow(ORG, AGENT, CHECK)).toBe('unreachable');
+  });
+
+  it('held here: the relay is not asked; another company is never sent to the relay as held', async () => {
+    const fanout = new StubFanout('sent');
+    const { commands } = holder(undefined, fanout);
+    expect(await commands.runNow(ORG, AGENT, CHECK)).toBe('sent');
+    expect(fanout.asked).toEqual([]);
+  });
+
+  it('requests of other processes run on the local connection with the same company check and cooldown', async () => {
+    const fanout = new StubFanout('not_connected');
+    const { live } = holder(undefined, fanout);
+    const serve = fanout.handler;
+    expect(serve).not.toBeNull();
+    if (serve === null) return;
+    expect(await serve({ orgId: randomUUID(), agentId: AGENT, checkId: CHECK })).toBe('not_connected');
+    expect(await serve({ orgId: ORG, agentId: AGENT, checkId: CHECK })).toBe('sent');
+    expect(await serve({ orgId: ORG, agentId: AGENT, checkId: CHECK })).toBe('rate_limited');
+    expect(live.asked).toEqual([CHECK]);
+  });
+
+  it('the relay starts with the module and stops at shutdown', async () => {
+    const fanout = new StubFanout('sent');
+    const commands = new AgentCommands(new AgentRegistry(), { relay: fanout });
+    commands.onModuleInit();
+    await commands.onApplicationShutdown();
+    expect([fanout.started, fanout.stopped]).toEqual([1, 1]);
+  });
+});
+
+describe('commandSettings (module.ts)', () => {
+  it('the option as given, else AMQP_URL, else none; a URL that is not amqp is refused', async () => {
+    const { commandSettings } = await import('./module.ts');
+    expect(commandSettings(null, { AMQP_URL: 'amqp://x' })).toBeNull();
+    expect(commandSettings({ url: 'amqp://given' }, { AMQP_URL: 'amqp://x' })).toEqual({ url: 'amqp://given' });
+    expect(commandSettings(undefined, { AMQP_URL: 'amqps://broker/vhost' })).toEqual({ url: 'amqps://broker/vhost' });
+    expect(commandSettings(undefined, {})).toBeNull();
+    expect(commandSettings(undefined, { AMQP_URL: '' })).toBeNull();
+    expect(() => commandSettings(undefined, { AMQP_URL: 'http://broker' })).toThrow(/amqp/);
+  });
+});

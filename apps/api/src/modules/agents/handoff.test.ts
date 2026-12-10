@@ -143,6 +143,18 @@ async function stateOf(promise: Promise<unknown>): Promise<'pending' | 'resolved
   return state;
 }
 
+/** Watches a publish from the call on (no rejection goes unhandled): 'pending', 'confirmed', or the code it failed with. */
+function watch(promise: Promise<void>): () => string {
+  let state = 'pending';
+  promise.then(
+    () => (state = 'confirmed'),
+    (error: unknown) => (state = error instanceof ResultsUnavailableError ? error.code : 'other'),
+  );
+  return () => state;
+}
+
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
 describe('the message of a result', () => {
   it('carries the authenticated company and agent, lower-case ids, the read outcome, time and bounds', () => {
     const at = new Date(NOW - 1_000).toISOString();
@@ -194,11 +206,11 @@ describe('the message of a result', () => {
 
 describe('the sink of a process with a broker', () => {
   it('refuses a result out of time without publishing; publishes the others with their run id and their size', async () => {
-    const published: { body: Buffer; id: string }[] = [];
+    const published: { body: Buffer; id: string; order: string | null | undefined }[] = [];
     const sink = new BrokerResultSink(
       {
-        publish: (body, id) => {
-          published.push({ body, id });
+        publish: (body, id, order) => {
+          published.push({ body, id, order });
           return Promise.resolve();
         },
       },
@@ -216,6 +228,8 @@ describe('the sink of a process with a broker', () => {
     expect(submitted).toMatchObject({ bytes: published[0]?.body.length });
     expect(JSON.parse(published[0]?.body.toString('utf8') ?? '')).toMatchObject({ outcome: 'no_data', at: NOW, payload: { at_by_server: true } });
     expect(published[0]?.id).toBe(`${AGENT.agentId.toLowerCase()}/${CHECK.toLowerCase()}/${ENV}/${NOW}`);
+    // T-320: the order key is the authenticated agent (one connection per agent), lower-case as on the wire
+    expect(published[0]?.order).toBe(`${AGENT.orgId}/${AGENT.agentId.toLowerCase()}`);
   });
 });
 
@@ -307,6 +321,73 @@ describe('the handoff', () => {
     expect(instance.inFlightBytes).toBe(0);
     open();
     await until(() => instance.connected);
+    await instance.stop();
+  });
+
+  it('a waiter that times out fails those of its session queued after it, never the others: no r2, r1, r2 in the queue (T-320)', async () => {
+    // Margins of 150 ms: the timers of Windows tick at about 15 ms.
+    const { instance, models, open } = gatedHandoff({ confirmTimeoutMs: 300 });
+    instance.start();
+    const c0 = watch(instance.publish(Buffer.from('{"c":0}'), 'c0', 'agent-c'));
+    const r1 = watch(instance.publish(Buffer.from('{"r":1}'), 'r1', 'agent-a'));
+    await pause(150);
+    const r2 = watch(instance.publish(Buffer.from('{"r":2}'), 'r2', 'agent-a'));
+    const b1 = watch(instance.publish(Buffer.from('{"b":1}'), 'b1', 'agent-b'));
+    const n1 = watch(instance.publish(Buffer.from('{"n":1}'), 'n1'));
+    const r3 = watch(instance.publish(Buffer.from('{"r":3}'), 'r3', 'agent-a'));
+    await until(() => r1() !== 'pending');
+    // r1 failed (its session closes, the agent sends r1, r2, r3 again): r2 and r3 fail with it, 150 ms before their own timeout
+    expect([r1(), r2(), r3()]).toEqual(['not_connected', 'not_connected', 'not_connected']);
+    // c0 was queued before r1 and timed out on its own; b1 (another session) and n1 (no key) still wait
+    expect([c0(), b1(), n1()]).toEqual(['not_connected', 'pending', 'pending']);
+    expect(instance.inFlightBytes).toBe(14);
+    open();
+    await until(() => b1() !== 'pending' && n1() !== 'pending');
+    expect([b1(), n1()]).toEqual(['confirmed', 'confirmed']);
+    // never r2 or r3 after r1 failed
+    expect(models[0]?.channel.published.map((p) => p.options['messageId'])).toEqual(['b1', 'n1']);
+    expect(instance.inFlightBytes).toBe(0);
+    await instance.stop();
+  });
+
+  it('a waiter without an order key that times out fails alone (T-320)', async () => {
+    const { instance, models, open } = gatedHandoff({ confirmTimeoutMs: 300 });
+    instance.start();
+    const first = watch(instance.publish(Buffer.from('{}'), 'n1'));
+    await pause(150);
+    const second = watch(instance.publish(Buffer.from('{}'), 'n2'));
+    await until(() => first() !== 'pending');
+    expect([first(), second()]).toEqual(['not_connected', 'pending']);
+    open();
+    await until(() => second() !== 'pending');
+    expect(second()).toBe('confirmed');
+    expect(models[0]?.channel.published.map((p) => p.options['messageId'])).toEqual(['n2']);
+    await instance.stop();
+  });
+
+  it('the sink keys the order of its publishes by the agent of the session (T-320)', async () => {
+    const { instance, models, open } = gatedHandoff({ confirmTimeoutMs: 300 });
+    instance.start();
+    const sink = new BrokerResultSink(instance, INTERIM_AGENT_PARAMS);
+    const other = { agentId: '0190a5b0-0000-7000-8000-0000000000a2', orgId: AGENT.orgId };
+    const submit = async (agent: typeof AGENT, at: number): Promise<() => string> => {
+      const submitted = await sink.submit(agent, message({ outcome: 'fail', at: new Date(at).toISOString() }), Date.now(), 0);
+      if (submitted.outcome !== 'queued') throw new Error(submitted.outcome);
+      return watch(submitted.confirmed);
+    };
+    const now = Date.now();
+    const r1 = await submit(AGENT, now - 3_000);
+    await pause(150);
+    const r2 = await submit(AGENT, now - 2_000);
+    const b1 = await submit(other, now - 1_000);
+    await until(() => r1() !== 'pending');
+    expect([r1(), r2(), b1()]).toEqual(['not_connected', 'not_connected', 'pending']);
+    open();
+    await until(() => b1() !== 'pending');
+    expect(b1()).toBe('confirmed');
+    expect(models[0]?.channel.published.map((p) => p.options['messageId'])).toEqual([
+      `${other.agentId}/${CHECK.toLowerCase()}/${ENV}/${now - 1_000}`,
+    ]);
     await instance.stop();
   });
 

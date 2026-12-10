@@ -9060,7 +9060,8 @@
         "apps/worker/src/config.ts",
         "apps/worker/src/config.test.ts",
         "apps/api/src/modules/auth/core.ts",
-        "apps/worker/src/integration/notifier-wiring.integration.ts"
+        "apps/worker/src/integration/notifier-wiring.integration.ts",
+        "apps/worker/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -9071,7 +9072,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T06:46:21.840Z"
     },
@@ -9135,14 +9136,16 @@
         "apps/api/src/modules/agents/commands.test.ts",
         "apps/api/src/modules/agents/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "reviewed endpoint-table row",
         "rate limit",
         "works when the agent is held by another process",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review APPROVED incl. tenant isolation (holder checks org and the agent's config.sync; forged messages of another org are silent) and relay hardening; unit: agents+checks 246, contracts 338 (reviewer rerun), api agents/checks/imports/app 460 (implementer); api and contracts tsc clean, eslint clean; check-diff OK 15 files; run-now.integration.ts (two API processes) and agents/handoff/checks integration pending on the Mac"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -11242,14 +11245,16 @@
       "owns": [
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a Telegram refusal in the channel test says the bot token was refused/unreachable, not 'not available yet'",
         "the telegram registration integration test really creates a channel with a refusing registrar (201, row, one alerting.telegram_webhook_not_registered log line) and covers a PATCH config change and that registration happens after COMMIT",
         "README sentence on locks fixed for PATCH /channels/{id}",
         "from the T-315 review: maskedUrl shows a host only for http:/https: (anything else becomes …) with a test like ftp://tok@host/; a comment that only config.url is masked; unit cases for IPv6 and very long input; an integration case for a token caller; confirm the idempotency replay runs after the role check (or a test that a downgraded admin replay does not return the full URL)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review APPROVED incl. security (role check precedes idempotency replay, pipeline.ts:487 vs 504; maskedUrl cannot leak userinfo/path/query for any scheme); alerting unit 66/66 and api unit 1253 (implementer), 23/23 rerun by reviewer; alerting integration 48/48 on t316a/b (implementer, before the plan change; rerun on the Mac pending); api lint and typecheck clean; check-diff via safe-merge"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -11375,12 +11380,14 @@
         "apps/api/src/modules/agents/handoff.test.ts",
         "apps/worker/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "when a first-connect waiter times out, waiters queued after it for the same session fail too (no r2,r1,r2 reorder), with a test",
         "the dead-letter replay runbook step 1 requires the main queue to be well below its 1M limit (reject-publish nacks the shovel)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review APPROVED + post-review commit fcf973bb CONFIRMED by the same reviewer; regression tests failed on the old handoff.ts (3) and pass now; handoff.test 21/21, agents unit 115, api unit 1251 (implementer, before fcf973bb); api typecheck and eslint clean; check-diff OK 3 files; handoff/agents integration pending on the Mac"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -11428,12 +11435,14 @@
       "owns": [
         "apps/api/src/modules/services/services.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
-        "an http:// address on an unconfirmed host (HTTP check on a cloud location, no SSL plan) is refused with domain_not_verified, so enforceReachLimits is tested in isolation",
+        "an HTTP check moved onto an unconfirmed https host (no SSL plan, its SSL check already exists) is refused with domain_not_verified, so enforceReach is tested in isolation; http:// is refused earlier with validation_failed (base_url_https_required, Q-39) and the test pins that (amended after the T-322 review: http:// cannot reach the limits)",
         "the 'SSL check itself is judged' test seeds its own checks (no test-order dependency)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review APPROVED (reasoning verified against addresses.ts, services.controller.ts, reach.ts, core limits); services.integration.ts 24/24 on t322a/b (implementer, before the plan change); api typecheck and eslint clean; check-diff OK 1 file; acceptance 1 amended (http:// cannot reach the limits, Q-39)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -12681,6 +12690,38 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-10T13:26:28.385Z"
+    },
+    {
+      "id": "T-360",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Run-now relay robustness (found during the T-253 review): separate reply consumer or a handler deadline so a DB stall cannot starve own replies; a request deadline so a holder skips asks the asker gave up on; reconnect when the broker cancels the consumer (also ws/relay.ts)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-253"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/command-relay.ts",
+        "apps/api/src/modules/agents/command-relay.test.ts",
+        "apps/api/src/modules/agents/commands.ts",
+        "apps/api/src/modules/agents/commands.test.ts",
+        "apps/api/src/modules/ws/relay.ts",
+        "apps/api/src/modules/ws/relay.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "own replies are delivered while 32 foreign asks hang",
+        "a holder drops an ask past its deadline without reserving the cooldown",
+        "a consumer cancel triggers a reconnect in both relays",
+        "unit tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

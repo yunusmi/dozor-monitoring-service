@@ -15,6 +15,7 @@ POST   /checks/test {kind, config, env_id, run_from, service_id?, timeout_ms?} �
                                                                        checks.test (engineer, people only)
 GET    /checks/not-running                   → {items[{id, kind, name, service_id, service_name, reason}], truncated}
                                                                        checks.view (objects)
+POST   /checks/{id}/run                      → 202 {runs[{agent_id, outcome}]}   checks.manage on the stored check (people only)
 ```
 
 `GET /checks/{id}/results` (T-201): the environments in view of the check (objectView: the environments of the check and of its service,
@@ -69,6 +70,29 @@ to 30 days (default 1 day), 1h up to 400 days (default 7), 1d up to 400 (default
   who may not save the check learns nothing of their names or types.
 - **Not running (Q-62).** `no_environments` (no enabled, live environment of its service in its list), `agent_removed`,
   `agent_offline` (agent locations only, none usable).
+
+## Run now (T-253, `run-now.ts`)
+
+POST /checks/{id}/run, the "Проверить сейчас" button. The spec has the button and the agent message `check.run_now`, nothing more;
+decided here (owner to confirm):
+
+- **Agent locations only.** Every `agent:<id>` location of the check that is an agent of this company is asked through
+  `AGENT_COMMANDS` (agents module: this process, else the process holding the connection through RabbitMQ). Cloud locations are not
+  run on demand (the cloud runs on the worker's grid); a check without an agent location (cloud only, heartbeat) is 409
+  `invalid_state` and nothing is sent or audited; one whose agents were all removed too.
+- **Rights.** Whoever may change the check (`checks.manage`, canChange with the stored check on both sides, so a limited member must
+  cover all its environments); a check the caller does not see is 404. People only, no API token.
+- **Steps** (app/probe-steps.ts): step 1 in the transaction (the check, the rights, the agents, the limits, the audit entry
+  `checks.runNow` with `agent_ids`, committed before anything is sent); step 2 asks every agent at once with no transaction held
+  (at most `RUN_NOW_STEP_MS` 8 s; the relay waits 5 s for the holder); step 3 answers. Idempotency-Key accepted, the answer stored.
+- **Answer.** 202 `{runs[{agent_id, outcome}]}` when at least one agent got it. None did: `unreachable` (the holder could not be
+  asked or failed) 503; `busy` or `rate_limited` 429 with Retry-After 10; else 409 `invalid_state` naming why the first agent did
+  not (not connected, does not run the check, config too large). A step 2 past its time is 503.
+- **Limits (INTERIM, in the memory of one process like the other API limits, Q-72):** `RUN_NOW_LIMITS` 10 per person and 60 per
+  company per minute (counted after the rights check, so a refused caller does not use the company's window); `RUN_NOW_CAPS` one per
+  person, four per company, twenty per process at once; and the holder's cooldown of 10 s per agent and check (agents/commands.ts),
+  which holds across processes.
+- An application without the agents module answers 503. Tests: `run-now.test.ts`, `run-now.integration.ts` (two API processes).
 
 ## Deploy: resolvers and Dozor's own addresses (T-203, T-355)
 

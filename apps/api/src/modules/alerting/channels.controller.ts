@@ -3,13 +3,12 @@
 // limited to some environments is refused by the foundation before a handler runs. Every route is for a signed-in person (USER auth of
 // the contract).
 import { Controller, Inject } from '@nestjs/common';
-import { can } from '@dozor/core/config';
 import { channelsCreate, channelsDelete, channelsDeliveryStats, channelsList, channelsTest, channelsTestAll, channelsUpdate } from '@dozor/contracts/channels';
 import type { Secret as Hidden } from '@dozor/crypto/redact';
 import { uuidv7 } from '@dozor/database/client';
 import { ApiError, Ctx, callerOf, detached, LOGGER, type Logger, PROBE_SLOTS, type ProbeSlots, type RequestContext, Route } from '../../app/index.ts';
-import { type ChannelTester, TEST_CAPS, TEST_ERRORS, type TestRequest, type TestResult } from './channel-test.ts';
-import { assertSecretsUsable, channelAnswer, channelAudit, CHANNELS_MANAGE, MAX_CHANNELS, secretRefsOf, testPlace } from './channels.ts';
+import { type ChannelTester, TEST_CAPS, TEST_ERRORS, telegramRegisterError, type TestRequest, type TestResult } from './channel-test.ts';
+import { assertSecretsUsable, channelAnswer, channelAudit, MAX_CHANNELS, revealsUrls, secretRefsOf, testPlace } from './channels.ts';
 import {
   CHANNEL_DELETE,
   DELIVERY_STATS,
@@ -29,8 +28,8 @@ import type { AlertingStore, ChannelRecord, ReferencedSecret, Tenant } from './s
 import type { TelegramBots } from './telegram.ts';
 import { ALERTING_STORE, CHANNEL_TESTER, TELEGRAM_BOTS } from './tokens.ts';
 
-/** Whether the caller may manage channels and so reads webhook URLs whole. A caller who is not a member of the company (a token) does not. */
-const mayManage = (ctx: RequestContext): boolean => ctx.member !== null && can(ctx.member, CHANNELS_MANAGE);
+/** Whether the caller may manage channels and so reads webhook URLs whole (channels.ts revealsUrls). A token never does. */
+const mayManage = (ctx: RequestContext): boolean => revealsUrls(ctx.member);
 const notFound = (): ApiError => new ApiError('not_found', 'no such channel');
 /** The config as stored: the parsed contract value without undefined members. */
 const plain = (config: unknown): Record<string, unknown> => JSON.parse(JSON.stringify(config ?? {})) as Record<string, unknown>;
@@ -202,7 +201,7 @@ export class ChannelsController {
       // A company bot: its webhook is registered again on every test (T-053), then the test message itself.
       return async (signal) => {
         const registered = await this.telegram.register(row.id, token, signal);
-        if (!registered.ok) return { ok: false, error: TEST_ERRORS.unsupported };
+        if (!registered.ok) return telegramRegisterError(registered.reason);
         return this.tester.test(request, signal);
       };
     }

@@ -8,7 +8,8 @@
 //    resolved through the public resolvers of the cloud, never the resolver of the API machine, and checked on every DNS answer,
 //    Dozor's own addresses refused: CLOUD_PROBE_RESOLVERS, CLOUD_PROBE_DENY_CIDRS, T-203/T-355), headers `X-Dozor-Event: test`, `X-Dozor-Delivery: dozor-test-<uuid>` and, with a secret, the
 //    signature of the worker's scheme over an EMPTY body (the checker sends no body). 2xx is ok.
-//  - telegram: a company bot gets its webhook registered (TelegramBots, telegram.ts); a test message itself waits for T-311.
+//  - telegram: a company bot gets its webhook registered (TelegramBots, telegram.ts); a registration that fails answers why
+//    (`telegramRegisterError`: the token refused, Telegram unreachable); a test message itself waits for T-311.
 //  - email, push: the senders live in the worker (T-052, T-054); the API cannot send them yet (T-311): `ok: false` with that reason.
 import { randomUUID } from 'node:crypto';
 import { webhookCanonicalString } from '@dozor/core/notify';
@@ -29,6 +30,7 @@ import {
 } from '@dozor/checkers/cloud';
 import type { ProbeCaps } from '../../app/index.ts';
 import { cloudProbeSettings } from '../checks/probe.ts';
+import type { RegisterFailure } from './telegram.ts';
 
 export type TestRequest =
   | { readonly type: 'webhook'; readonly url: string; readonly secret: Hidden<string> | null }
@@ -57,7 +59,27 @@ export const TEST_ERRORS = Object.freeze({
   sharedBot: 'a test through the shared Dozor bot waits until the chat is confirmed as the company own',
   timedOut: 'the test took too long',
   secret: 'the secret of the channel cannot be used',
+  /** A company bot: Telegram answered setWebhook with a refusal (4xx, `ok: false`), or the token is not of the BotFather form. */
+  botRefused: 'Telegram refused the bot token of the channel: check the token in its secret',
+  /** A company bot: Telegram did not answer setWebhook, answered 5xx, or the connection failed. */
+  botUnreachable: 'Telegram could not be reached to register the webhook of the bot',
 });
+
+/** The answer of a company bot's test whose webhook was not registered (telegram.ts RegisterResult): the reason, never the token. */
+export function telegramRegisterError(reason: RegisterFailure): TestResult {
+  switch (reason) {
+    case 'refused':
+      return { ok: false, error: TEST_ERRORS.botRefused };
+    case 'unreachable':
+      return { ok: false, error: TEST_ERRORS.botUnreachable };
+    case 'not_configured':
+      // the registrar of this server registers nothing (telegram.ts pendingTelegramBots): a test of a company bot is not available here
+      return { ok: false, error: TEST_ERRORS.unsupported };
+    default:
+      // a reason this file does not know: still a failed test, never `ok`
+      return { ok: false, error: TEST_ERRORS.botUnreachable };
+  }
+}
 
 const WEBHOOK_OPTIONS: Omit<HttpCheckOptions, 'timeoutMs'> = {
   rules: { statusForms: 'single_list_class', looseTextEquality: false, jsonPathWithoutEquals: 'reject', maxMsBound: 'inclusive' },

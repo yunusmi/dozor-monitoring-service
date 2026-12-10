@@ -6,8 +6,9 @@
 //  - `hmac_secret`: EVERY stored value passes webhookSecretProblem of @dozor/crypto (16..256 bytes of text), because the worker signs
 //    with the value of the environment of the incident (its own, else the default one) and refuses to send unsigned (T-052).
 // A value that cannot be decrypted cannot be judged and is refused too. Values never leave this file.
+import { can } from '@dozor/core/config';
 import { webhookSecretProblem } from '@dozor/crypto/hmac';
-import { ApiError } from '../../app/index.ts';
+import { ApiError, type Member } from '../../app/index.ts';
 import { BOT_TOKEN } from './telegram.ts';
 import type { AlertingStore, ChannelRecord, ReferencedSecret, Tenant } from './store.ts';
 
@@ -21,12 +22,25 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 /** The action that changes a channel (endpoint-table: channels.create, channels.update, channels.test). Who has it sees the whole config. */
 export const CHANNELS_MANAGE = 'integrations.manage' as const;
 
+/**
+ * Whether the caller reads webhook URLs whole: a member of the company who may manage channels (`can` of core RBAC on the member read
+ * in the transaction of the request). Anyone who is not a member (an API token, any other principal) never does.
+ */
+export const revealsUrls = (member: Member | null): boolean => member !== null && can(member, CHANNELS_MANAGE);
+
+/** The schemes whose host a masked URL shows; anything else (ftp:, ws:, a custom one) shows nothing of itself. */
+const MASKED_SCHEMES: readonly string[] = ['http:', 'https:'];
+/** The longest DNS name (RFC 1035); a longer host is not a name a webhook can have and is not echoed. */
+const MAX_SHOWN_HOSTNAME = 253;
+
 /** What a URL shows to a caller who may not manage channels: scheme and host, the path and query (the bearer token of a webhook) cut. */
 export function maskedUrl(value: string): string {
   try {
     const parsed = new URL(value);
-    // `host` has no user info; a URL without a host (`mailto:`, `data:`) shows nothing of itself
-    return parsed.host === '' ? '…' : `${parsed.protocol}//${parsed.host}/…`;
+    // `host` has no user info (nor the password); only http(s) shows it: an ftp://token@host/ or a scheme of its own shows nothing,
+    // and so does a URL without a host (`mailto:`, `data:`) or one whose host is longer than a DNS name
+    if (!MASKED_SCHEMES.includes(parsed.protocol) || parsed.hostname === '' || parsed.hostname.length > MAX_SHOWN_HOSTNAME) return '…';
+    return `${parsed.protocol}//${parsed.host}/…`;
   } catch {
     return '…';
   }
@@ -35,6 +49,8 @@ export function maskedUrl(value: string): string {
 /**
  * The answer of the contract (`Channel`). A stored config that is not an object answers `{}` rather than failing the list. A webhook URL
  * is a bearer credential (Slack, Discord, Teams): unless `reveal` (the caller may manage channels) it is reduced to scheme and host.
+ * ONLY `config.url` is masked: the other members (chat id, addresses, the NAMES of secret references, never their values) are answered
+ * as stored to every caller who may view channels (README "Channels", personal data of the config: open).
  */
 export function channelAnswer(row: ChannelRecord, reveal: boolean): Record<string, unknown> {
   const config = isRecord(row.config) ? row.config : {};

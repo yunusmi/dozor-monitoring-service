@@ -7,7 +7,7 @@ import { createServer, type Server } from 'node:http';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { defaultTemplate } from '@dozor/core/notify';
 import { parseKeyring } from '@dozor/crypto/keyring';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
@@ -27,7 +27,16 @@ class HeaderAuthenticator implements Authenticator {
     return Promise.resolve(typeof user === 'string' ? { kind: 'user', userId: user, via: 'session', sessionId: null, source: 'web' } : null);
   }
 }
-@Module({ providers: [HeaderAuthenticator], exports: [HeaderAuthenticator] })
+/** An API token of company A (`x-test-token`): the channel routes take a person only (USER), so a token is never even asked. */
+@Injectable()
+class TokenAuthenticator implements Authenticator {
+  readonly kind = 'api_token' as const;
+  authenticate(request: AuthRequest): Promise<Principal | null> {
+    const token = request.headers['x-test-token'];
+    return Promise.resolve(typeof token === 'string' ? { kind: 'token', tokenId: token, orgId: a.orgId, scopes: ['incidents:read', 'checks:write'], envScope: null } : null);
+  }
+}
+@Module({ providers: [HeaderAuthenticator, TokenAuthenticator], exports: [HeaderAuthenticator, TokenAuthenticator] })
 class AuthModule {}
 
 const tests: { request: TestRequest; secret: string | null }[] = [];
@@ -40,13 +49,32 @@ const tester: ChannelTester = {
 /** A fake Bot API: every setWebhook it receives, by path and JSON body. */
 const MASTER = 'it-master-0123456789-abcdefghijklmnopqrstuvwxyz';
 const PUBLIC = 'https://dozor.example.com';
-const registered: { path: string; body: Record<string, unknown> }[] = [];
+/**
+ * `seenChatId`: the chat id of the channel as ANOTHER connection reads it while setWebhook is being answered (null: no row). A request
+ * that registered before its COMMIT would show no row (create) or the chat id before the change (PATCH).
+ */
+const registered: { path: string; body: Record<string, unknown>; seenChatId: string | null }[] = [];
+const TELEGRAM_OK = { status: 200, body: '{"ok":true,"result":true}' };
+/** What the fake answers: ok, a refusal of the token (401, as the Bot API does) or a failure of its own (502). */
+let telegramAnswer: { status: number; body: string } = TELEGRAM_OK;
+async function chatIdNow(url: unknown): Promise<string | null> {
+  const id = typeof url === 'string' ? url.slice(url.lastIndexOf('/') + 1) : '';
+  const [row] = await db.tenant(a.orgId, (s) => s.query("SELECT config->>'chat_id' AS chat_id FROM notification_channels WHERE id = $1", [id]));
+  const chatId: unknown = row?.['chat_id'];
+  return typeof chatId === 'string' ? chatId : null;
+}
 const fakeTelegram: Server = createServer((request, response) => {
   let text = '';
   request.on('data', (chunk: Buffer) => (text += chunk.toString('utf8')));
   request.on('end', () => {
-    registered.push({ path: request.url ?? '', body: JSON.parse(text) as Record<string, unknown> });
-    response.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true,"result":true}');
+    const body = JSON.parse(text) as Record<string, unknown>;
+    const answer = telegramAnswer;
+    void chatIdNow(body['url'])
+      .catch(() => null)
+      .then((seenChatId) => {
+        registered.push({ path: request.url ?? '', body, seenChatId });
+        response.writeHead(answer.status, { 'content-type': 'application/json' }).end(answer.body);
+      });
   });
 });
 let telegram: HttpTelegramBots;
@@ -66,10 +94,14 @@ const logs: string[] = [];
 const LONG_SECRET = 'whsec-0123456789abcdef-long-enough';
 const BOT_TOKEN = '123456:ABCdefGhIJKlmnoPQRstuVWXyz0123456';
 
-async function call(path: string, user: Person, init: { method?: string; body?: unknown; org?: string } = {}): Promise<{ status: number; body: Record<string, unknown> }> {
-  const headers: Record<string, string> = { 'x-test-user': user.userId, 'x-dozor-org': init.org ?? a.orgId };
+async function call(
+  path: string,
+  user: Person | { readonly token: string },
+  init: { method?: string; body?: unknown; org?: string; key?: string } = {},
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const headers: Record<string, string> = { ...('token' in user ? { 'x-test-token': user.token } : { 'x-test-user': user.userId }), 'x-dozor-org': init.org ?? a.orgId };
   if (init.body !== undefined) headers['content-type'] = 'application/json';
-  if (init.method === 'POST') headers['idempotency-key'] = randomUUID();
+  if (init.method === 'POST') headers['idempotency-key'] = init.key ?? randomUUID();
   const response = await fetch(`${base}${path}`, { method: init.method ?? 'GET', headers, ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }) });
   const text = await response.text();
   return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as Record<string, unknown>) };
@@ -101,7 +133,7 @@ beforeAll(async () => {
     database: db,
     keyring: parseKeyring(KEY),
     logger: createLogger((_level, line) => logs.push(line)),
-    modules: [{ name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }, secretsModule, { name: 'alerting', module: alertingModule({ tester, telegram }) }],
+    modules: [{ name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator, TokenAuthenticator] }, secretsModule, { name: 'alerting', module: alertingModule({ tester, telegram }) }],
   });
   await app.listen(0, '127.0.0.1');
   base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
@@ -195,6 +227,43 @@ describe('channels', () => {
     await call(`/api/v1/channels/${hookId}`, owner, { method: 'PATCH', body: { type: 'webhook', config: { url: 'https://hooks.example.com/x', hmac_secret: { secret: 'hook-key' } } } });
   });
 
+  it('an API token of the company never reads a webhook URL: the channel routes take a person only (401), nothing of the config shown', async () => {
+    const token = { token: randomUUID() };
+    for (const [path, init] of [
+      ['/api/v1/channels', {}],
+      [`/api/v1/channels/${hookId}`, { method: 'PATCH', body: { type: 'webhook', name: 'By token' } }],
+      ['/api/v1/channels', { method: 'POST', body: { type: 'webhook', name: 'By token', config: { url: 'https://hooks.example.com/by-token' } } }],
+    ] as const) {
+      const answer = await call(path, token, init);
+      // USER auth of the contract: a token is never asked; were a token ever let in, revealsUrls(null) would still mask (unit test)
+      expect(answer.status).toBe(401);
+      expect(JSON.stringify(answer.body)).not.toContain('hooks.example.com');
+    }
+    expect(await db.tenant(a.orgId, (s) => s.query("SELECT id FROM notification_channels WHERE name = 'By token'"))).toEqual([]);
+  });
+
+  it('an Idempotency-Key replay runs after the role check: an admin demoted to engineer replays nothing and never reads the whole URL', async () => {
+    const demoted = await createPerson(db);
+    await addMember(db, a, demoted, 'admin');
+    const key = randomUUID();
+    const body = { type: 'webhook', name: 'Demoted', config: { url: 'https://hooks.example.com/demoted-token' } };
+    const created = await call('/api/v1/channels', demoted, { method: 'POST', body, key });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ config: { url: 'https://hooks.example.com/demoted-token' } });
+    // the stored answer is replayed (same id, nothing new) while the caller may still manage channels
+    const replayed = await call('/api/v1/channels', demoted, { method: 'POST', body, key });
+    expect(replayed).toEqual(created);
+    await db.tenant(a.orgId, ({ models, transaction }) => models.Membership.update({ role: 'engineer' }, { where: { userId: demoted.userId }, transaction }));
+    const afterDemotion = await call('/api/v1/channels', demoted, { method: 'POST', body, key });
+    expect(afterDemotion.status).toBe(403);
+    expect(JSON.stringify(afterDemotion.body)).not.toContain('demoted-token');
+    const list = await call('/api/v1/channels', demoted);
+    expect(JSON.stringify(list.body)).not.toContain('demoted-token');
+    expect(JSON.stringify(list.body)).toContain('https://hooks.example.com/…');
+    expect(await db.tenant(a.orgId, (s) => s.query("SELECT id FROM notification_channels WHERE name = 'Demoted'"))).toHaveLength(1);
+    await call(`/api/v1/channels/${created.body['id'] as string}`, owner, { method: 'DELETE' });
+  });
+
   it('a bot token that is not of the BotFather form is refused on create and on change, with the field; nothing is saved', async () => {
     await secret('bad-bot', 'token', 'not-a-bot-token');
     const before = await db.tenant(a.orgId, (s) => s.query('SELECT id FROM notification_channels'));
@@ -252,11 +321,86 @@ describe('channels', () => {
     expect(lines).not.toContain(String(secretToken));
   });
 
-  it('a refusal of Telegram is logged by its class only and does not undo the create', async () => {
-    const refusing = new HttpTelegramBots({ master: MASTER, publicOrigin: PUBLIC, apiOrigin: 'http://127.0.0.1:1' });
-    const result = await refusing.register(randomUUID(), { expose: () => BOT_TOKEN } as never, AbortSignal.timeout(5_000));
+  it('the registrar: a closed port is unreachable; a token not of the BotFather form is refused without a request', async () => {
+    const closed = new HttpTelegramBots({ master: MASTER, publicOrigin: PUBLIC, apiOrigin: 'http://127.0.0.1:1' });
+    const result = await closed.register(randomUUID(), { expose: () => BOT_TOKEN } as never, AbortSignal.timeout(5_000));
     expect(result).toEqual({ ok: false, reason: 'unreachable' });
-    expect(await refusing.register(randomUUID(), { expose: () => 'not-a-token' } as never, AbortSignal.timeout(5_000))).toEqual({ ok: false, reason: 'refused' });
+    expect(await closed.register(randomUUID(), { expose: () => 'not-a-token' } as never, AbortSignal.timeout(5_000))).toEqual({ ok: false, reason: 'refused' });
+  });
+
+  describe('a Telegram that refuses the bot token', () => {
+    const NOT_REGISTERED = 'alerting.telegram_webhook_not_registered';
+    const notRegistered = (): string[] => logs.filter((line) => line.includes(NOT_REGISTERED));
+    afterEach(() => {
+      telegramAnswer = TELEGRAM_OK;
+    });
+
+    it('a create still answers 201 and keeps its row; setWebhook ran after the COMMIT; exactly one log line, by class, no token', async () => {
+      telegramAnswer = { status: 401, body: '{"ok":false,"error_code":401,"description":"Unauthorized"}' };
+      const logged = notRegistered().length;
+      const sent = registered.length;
+      const created = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Refused bot', config: { chat_id: '-100600', bot_token: { secret: 'bot' } } } });
+      expect(created.status).toBe(201);
+      const id = created.body['id'] as string;
+      expect(await db.tenant(a.orgId, (s) => s.query('SELECT id, name FROM notification_channels WHERE id = $1', [id]))).toEqual([{ id, name: 'Refused bot' }]);
+      await expect.poll(() => notRegistered().length).toBe(logged + 1);
+      expect(registered).toHaveLength(sent + 1);
+      // the row was already visible to another connection when Telegram was asked: the call ran after the COMMIT
+      expect(registered[sent]).toMatchObject({ path: `/bot${BOT_TOKEN}/setWebhook`, seenChatId: '-100600' });
+      expect(JSON.parse(notRegistered().at(-1) ?? '{}')).toMatchObject({ event: NOT_REGISTERED, fields: { orgId: a.orgId, channelId: id, reason: 'refused' } });
+      // another request later: still one line and one setWebhook for this create
+      expect((await call('/api/v1/channels', owner)).status).toBe(200);
+      expect(notRegistered()).toHaveLength(logged + 1);
+      expect(registered).toHaveLength(sent + 1);
+      expect(logs.join('\n')).not.toContain(BOT_TOKEN);
+    });
+
+    it('the test of a company bot says the token was refused, or that Telegram could not be reached; never "not available yet"', async () => {
+      const created = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Tested bot', config: { chat_id: '-100700', bot_token: { secret: 'bot' } } } });
+      expect(created.status).toBe(201);
+      const id = created.body['id'] as string;
+      await expect.poll(() => registered.some((r) => r.body['url'] === `${PUBLIC}/api/v1/telegram/webhook/${id}`)).toBe(true);
+      tests.length = 0;
+      telegramAnswer = { status: 401, body: '{"ok":false,"error_code":401,"description":"Unauthorized"}' };
+      const refused = await call(`/api/v1/channels/${id}/test`, owner, { method: 'POST' });
+      expect(refused).toEqual({ status: 200, body: { ok: false, error: TEST_ERRORS.botRefused } });
+      telegramAnswer = { status: 502, body: 'Bad Gateway' };
+      const down = await call(`/api/v1/channels/${id}/test`, owner, { method: 'POST' });
+      expect(down).toEqual({ status: 200, body: { ok: false, error: TEST_ERRORS.botUnreachable } });
+      // a 2xx whose JSON is not `ok: true` is not a registration either (telegram.ts: not a 4xx, so `unreachable`)
+      telegramAnswer = { status: 200, body: '{"ok":false}' };
+      const notOk = await call(`/api/v1/channels/${id}/test`, owner, { method: 'POST' });
+      expect(notOk.body).toEqual({ ok: false, error: TEST_ERRORS.botUnreachable });
+      // nothing went on to the tester when the registration failed
+      expect(tests).toEqual([]);
+      expect(JSON.stringify([refused, down, notOk])).not.toContain(BOT_TOKEN);
+    });
+
+    it('a PATCH that sends a config registers again after its COMMIT; a PATCH of the name alone or a refused one does not', async () => {
+      const created = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Moved bot', config: { chat_id: '-100800', bot_token: { secret: 'bot' } } } });
+      expect(created.status).toBe(201);
+      const id = created.body['id'] as string;
+      const forThis = (): typeof registered => registered.filter((r) => r.body['url'] === `${PUBLIC}/api/v1/telegram/webhook/${id}`);
+      await expect.poll(() => forThis().length).toBe(1);
+      expect(forThis()[0]?.seenChatId).toBe('-100800');
+      const renamed = await call(`/api/v1/channels/${id}`, owner, { method: 'PATCH', body: { type: 'telegram', name: 'Moved bot 2' } });
+      expect(renamed.status).toBe(200);
+      const bad = await call(`/api/v1/channels/${id}`, owner, { method: 'PATCH', body: { type: 'telegram', config: { chat_id: '-100802', bot_token: { secret: 'bad-bot' } } } });
+      expect(bad.status).toBe(400);
+      telegramAnswer = { status: 401, body: '{"ok":false,"error_code":401,"description":"Unauthorized"}' };
+      const logged = notRegistered().length;
+      const moved = await call(`/api/v1/channels/${id}`, owner, { method: 'PATCH', body: { type: 'telegram', config: { chat_id: '-100801', bot_token: { secret: 'bot' } } } });
+      expect(moved.status).toBe(200);
+      await expect.poll(() => forThis().length).toBe(2);
+      // another connection already read the NEW chat id when Telegram was asked: the PATCH had committed
+      expect(forThis()[1]).toMatchObject({ path: `/bot${BOT_TOKEN}/setWebhook`, seenChatId: '-100801' });
+      await expect.poll(() => notRegistered().length).toBe(logged + 1);
+      expect(JSON.parse(notRegistered().at(-1) ?? '{}')).toMatchObject({ fields: { channelId: id, reason: 'refused' } });
+      // the refusal does not undo the change
+      const [row] = await db.tenant(a.orgId, (s) => s.query("SELECT name, config->>'chat_id' AS chat_id FROM notification_channels WHERE id = $1", [id]));
+      expect(row).toEqual({ name: 'Moved bot 2', chat_id: '-100801' });
+      expect(forThis()).toHaveLength(2);
+    });
   });
 });
 

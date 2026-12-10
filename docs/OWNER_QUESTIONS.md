@@ -114,3 +114,9 @@ Interim choices are already built and recorded in docs/DECISIONS.md; each item s
 ## T-314 (push token ownership) — for the mobile session
 - APNs notices without an incident (round_invalid, escalation_invalid) carry no recipient id, so the account now signed in on a phone may still see such alert text addressed to the previous account until the new account's app registers. On iOS the system draws alert pushes itself (no Notification Service Extension), so the recipient only lets the app refuse actions and in-app banners. Add a root-level `recipient` to every APNs payload (contract change) as part of T-317?
 - Q-116(4) is still open: should the apps unregister their device on sign-out (DELETE /me/devices/{id})?
+
+## T-253 («Проверить сейчас»)
+- Cloud locations: today a check that runs only from the cloud answers 409 to the button. Hide the button for such checks, or make cloud locations run on demand too (a worker path, a new task)? Recommendation: hide it for cloud-only checks now.
+- Who may press it: engineer and up with the right to change the check, people only. Allow API tokens with checks write? Allow viewers? Recommendation: keep as is.
+- Interim numbers: 10 per person and 60 per company per minute (per API process), at once 1 per person / 4 per company / 20 per process, one run per agent and check per 10 s, 5 s wait for the holding process. Confirm or change.
+- Should a manual run feed the incident engine and the flapping guard like a scheduled result, and should the app be told when the result arrives (WebSocket) or only after a refresh?

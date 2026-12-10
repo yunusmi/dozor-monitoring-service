@@ -208,6 +208,19 @@ export const NotRunningCheck = z.object({
 });
 export const NotRunningResponse = z.object({ items: list(NotRunningCheck, MAX_NOT_RUNNING), truncated: z.boolean() });
 
+// ---- run a stored check now on its agents (POST /checks/{id}/run, T-253) ----
+/**
+ * What asking one agent of the check came to: `sent` (the agent got `check.run_now`; its result arrives like any other), `not_connected`
+ * (no live connection of the agent on any API process), `not_assigned` (the agent's config.sync does not hold the check: disabled,
+ * archived, not in its environments), `sync_too_large` (the agent's config is above what it accepts), `busy` (the agent's connection
+ * has too many requests waiting), `rate_limited` (the check was sent to this agent a few seconds ago), `unreachable` (the API process
+ * holding the agent could not be asked or failed; try again).
+ */
+export const RUN_NOW_OUTCOMES = ['sent', 'not_connected', 'not_assigned', 'sync_too_large', 'busy', 'rate_limited', 'unreachable'] as const;
+export const RunNowOutcome = z.enum(RUN_NOW_OUTCOMES);
+/** One entry per agent location of the check (cloud locations are not run on demand). 202 only when at least one is `sent`. */
+export const RunNowResponse = z.object({ runs: list(z.object({ agent_id: Uuid, outcome: RunNowOutcome }), MAX_RUN_FROM) });
+
 const CHECKS = userOrToken('checks:write');
 const CheckIdParams = z.strictObject({ id: Uuid });
 
@@ -245,5 +258,11 @@ export const checksGet = defineEndpoint({ ...NONE, id: 'checks.get', action: 'ch
 /** Checks that run nowhere, with the reason (Q-62). Routed before `/checks/{id}`. */
 export const checksNotRunning = defineEndpoint({ ...NONE, id: 'checks.notRunning', action: 'checks.view', method: 'GET', path: '/api/v1/checks/not-running', auth: USER, response: NotRunningResponse, summary: 'Checks that run nowhere, with the reason' });
 
-export const endpoints = [checksList, checksCreate, checksUpdate, checksDelete, checksTest, checksResults, checksNotRunning, checksGet] as const;
+/**
+ * Run a stored check once now on the agents it runs from (T-253; the "Проверить сейчас" button). People only, who may change the check
+ * (`checks.manage` on the stored check). A check without an agent location is 409 `invalid_state`; none sent: 409, 429 or 503 by why.
+ */
+export const checksRunNow = defineEndpoint({ ...NONE, id: 'checks.runNow', action: 'checks.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/checks/{id}/run', auth: USER, params: CheckIdParams, response: RunNowResponse, status: 202, summary: 'Run a check once now on its agents' });
+
+export const endpoints = [checksList, checksCreate, checksUpdate, checksDelete, checksTest, checksResults, checksNotRunning, checksGet, checksRunNow] as const;
 

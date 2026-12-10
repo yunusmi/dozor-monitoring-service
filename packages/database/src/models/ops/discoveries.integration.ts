@@ -47,7 +47,7 @@ const one = (client: pg.Client, company: Company, kind: string, host: string, po
     port,
   ]);
 const countOf = async (client: pg.Client, company: Company): Promise<number> =>
-  Number((await client.query('SELECT count(*) AS n FROM agent_discoveries WHERE agent_id = $1', [company.agentId])).rows[0].n);
+  Number((await client.query<{ n: string }>('SELECT count(*) AS n FROM agent_discoveries WHERE agent_id = $1', [company.agentId])).rows[0]?.n);
 
 describe('the bound of 1000 per agent', () => {
   it('exactly 1000 pass in one statement, 1001 are refused with check_violation agent_discoveries_bound', async () => {

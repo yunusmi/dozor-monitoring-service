@@ -331,6 +331,7 @@ export function ImportsView({ source }: { source: ImportsSource }) {
         {busy === null && preview === null && result === null && <p className="imports-quiet">{t('previewHint')}</p>}
         {preview !== null && <Preview t={t} preview={preview} sourceName={sourceName} />}
         {result !== null && <Result t={t} result={result} />}
+        {/* Q3: the apply row is the last child of the side column and sits at its bottom (imports.css, margin-top: auto) */}
         {mayApply && (
           <div className="imports-apply">
             <span className="imports-note">{effectiveMode === 'url' ? `${t('applyNote')} ${t('applyUrlNote')}` : t('applyNote')}</span>

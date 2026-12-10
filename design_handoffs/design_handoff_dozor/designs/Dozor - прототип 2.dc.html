@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/styles.css">
+<link rel="stylesheet" href="dozor-theme.css">
+<script src="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/_ds_bundle.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css">
+<style>
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);}
+a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
+@keyframes dzin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+</style>
+</helmet>
+
+<div style="min-height:100vh; padding:24px 32px 48px; box-sizing:border-box; display:flex; flex-direction:column; gap:14px; min-width:1300px; background:var(--color-bg);">
+  <div style="display:flex; align-items:center; gap:14px;">
+    <span style="display:flex; align-items:center; gap:10px; font-size:15px; font-weight:500;"><span style="width:26px; height:26px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:14px;"></i></span>Dozor · прототип 2</span>
+    <span style="font-size:13px; color:var(--color-accent-300);">{{ hint }}</span>
+    <a href="Dozor - прототип.dc.html" style="margin-left:auto; font-size:13px;">Прототип 1: сбой → решено</a>
+    <button class="btn btn-ghost" onClick="{{ restart }}"><i class="ph ph-arrow-counter-clockwise"></i>С начала</button>
+  </div>
+
+  <div id="proto2" style="width:1240px; height:800px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; background:var(--color-bg); position:relative;">
+
+    <!-- ОНБОРДИНГ -->
+    <sc-if value="{{ isOnb }}" hint-placeholder-val="{{ true }}">
+      <div style="height:100%; display:flex; flex-direction:column;">
+        <div style="padding:22px 40px; display:flex; align-items:center; gap:20px;">
+          <i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:20px;"></i>
+          <div style="display:flex; gap:6px; flex:1; max-width:520px;"><sc-for list="{{ progress }}" as="p" hint-placeholder-count="4"><span style="flex:1; height:3px; border-radius:2px; background:{{ p }}; transition:background .3s;"></span></sc-for></div>
+          <span style="font-size:13px; color:var(--color-neutral-400);">{{ stepLabel }}</span>
+        </div>
+
+        <sc-if value="{{ s0 }}" hint-placeholder-val="{{ true }}">
+          <div style="flex:1; padding:32px 120px; display:flex; flex-direction:column; gap:18px; max-width:520px; animation:dzin .2s ease;">
+            <span style="font-size:30px; font-weight:500;">Создать аккаунт</span>
+            <span style="font-size:14px; color:var(--color-neutral-400);">Бесплатно, без лимитов на проверки и участников</span>
+            <div class="field"><label>Рабочая почта</label><input class="input" value="{{ email }}" onChange="{{ setEmail }}" placeholder="you@company.ru" style="min-height:42px; border-color:{{ emailBd }};"></div>
+            <sc-if value="{{ emailErr }}" hint-placeholder-val="{{ false }}"><span style="font-size:12px; color:var(--color-accent-200); margin-top:-10px;">Похоже, в адресе опечатка</span></sc-if>
+            <div class="field"><label>Пароль · не короче 12 символов</label><input class="input" type="password" value="{{ pass }}" onChange="{{ setPass }}" style="min-height:42px; border-color:{{ passBd }};"></div>
+            <div style="display:flex; gap:4px;"><sc-for list="{{ passMeter }}" as="m" hint-placeholder-count="4"><span style="flex:1; height:4px; border-radius:2px; background:{{ m }};"></span></sc-for></div>
+            <button class="btn btn-primary" onClick="{{ next0 }}" style="height:44px; opacity:{{ ok0Op }};">Продолжить</button>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ s1 }}" hint-placeholder-val="{{ false }}">
+          <div style="flex:1; padding:24px 120px; display:flex; flex-direction:column; gap:20px; max-width:720px; animation:dzin .2s ease;">
+            <span style="font-size:30px; font-weight:500;">Расскажите о компании</span>
+            <div style="display:grid; grid-template-columns:minmax(0,1fr) 240px; gap:12px;">
+              <div class="field"><label>Название</label><input class="input" value="{{ company }}" onChange="{{ setCompany }}" style="min-height:42px;"></div>
+              <div class="field"><label>Адрес в Dozor</label><div style="display:flex; align-items:center; min-height:42px; border-radius:var(--radius-md); border:1px solid var(--color-divider); font-size:13px; padding:0 10px;"><span style="color:var(--color-neutral-400);">dozor.dev/</span>{{ slug }}</div></div>
+            </div>
+            <div class="field"><label>Где хранить данные</label><div class="seg"><sc-for list="{{ regionOpts }}" as="r" hint-placeholder-count="2"><span class="seg-opt" onClick="{{ r.pick }}" style="color:{{ r.c }}; box-shadow:{{ r.ring }};">{{ r.label }}</span></sc-for></div></div>
+            <div style="display:flex; flex-direction:column; gap:10px;"><span style="font-size:13px; color:var(--color-neutral-300);">Окружения</span>
+              <div style="display:flex; gap:10px;"><sc-for list="{{ envPick }}" as="e" hint-placeholder-count="3"><span onClick="{{ e.toggle }}" style="display:flex; align-items:center; gap:8px; padding:10px 14px; border-radius:var(--radius-md); border:1px solid {{ e.bd }}; font-size:13px; cursor:pointer;"><i class="ph {{ e.icon }}" style="color:{{ e.c }}; font-size:18px;"></i>{{ e.name }}</span></sc-for></div>
+            </div>
+            <div style="margin-top:auto; display:flex; gap:8px;"><button class="btn btn-ghost" onClick="{{ back }}">Назад</button><button class="btn btn-primary" onClick="{{ next1 }}" style="margin-left:auto; opacity:{{ ok1Op }};">Дальше</button></div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ s2 }}" hint-placeholder-val="{{ false }}">
+          <div style="flex:1; padding:20px 120px 28px; display:flex; flex-direction:column; gap:14px; animation:dzin .2s ease; min-height:0;">
+            <span style="font-size:30px; font-weight:500;">Что будем проверять?</span>
+            <span style="font-size:14px; color:var(--color-neutral-400);">Healthcheck-адрес на каждый сервис в production. Можно править и добавлять строки.</span>
+            <div style="display:grid; grid-template-columns:200px minmax(0,1fr) 170px 24px; gap:10px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--color-neutral-400);"><span>Сервис</span><span>URL</span><span>Результат</span><span></span></div>
+            <sc-for list="{{ svcRows }}" as="r" hint-placeholder-count="4">
+              <div style="display:grid; grid-template-columns:200px minmax(0,1fr) 170px 24px; gap:10px; align-items:center; animation:dzin .2s ease;">
+                <input class="input" value="{{ r.name }}" onChange="{{ r.setName }}" style="min-height:36px; font-size:13px;">
+                <input class="input" value="{{ r.url }}" onChange="{{ r.setUrl }}" style="min-height:36px; font-size:12px; font-family:ui-monospace,Menlo,monospace; border-color:{{ r.bd }};">
+                <span style="font-size:12px; color:{{ r.c }}; display:flex; gap:6px; align-items:center;"><i class="ph {{ r.icon }}"></i>{{ r.res }}</span>
+                <i class="ph ph-x" onClick="{{ r.remove }}" style="color:var(--color-neutral-500); cursor:pointer;"></i>
+              </div>
+            </sc-for>
+            <span onClick="{{ addRow }}" style="font-size:13px; color:var(--color-accent-300); cursor:pointer; align-self:flex-start;">+ строка</span>
+            <div style="margin-top:auto; display:flex; align-items:center; gap:8px;"><button class="btn btn-ghost" onClick="{{ back }}">Назад</button><span style="font-size:13px; color:var(--color-neutral-400); margin-left:12px;">{{ checkSummary }}</span><button class="btn btn-secondary" onClick="{{ checkAll }}" style="margin-left:auto;"><i class="ph ph-play"></i>Проверить все</button><button class="btn btn-primary" onClick="{{ next2 }}" style="opacity:{{ ok2Op }};">Дальше</button></div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ s3 }}" hint-placeholder-val="{{ false }}">
+          <div style="flex:1; padding:20px 120px 28px; display:grid; grid-template-columns:minmax(0,1fr) 360px; gap:40px; animation:dzin .2s ease;">
+            <div style="display:flex; flex-direction:column; gap:16px;">
+              <span style="font-size:30px; font-weight:500;">Подключите агента</span>
+              <span style="font-size:14px; color:var(--color-neutral-400); line-height:1.5;">Нужен для внутренних Postgres, Redis, RabbitMQ и Kafka. Можно пропустить и сделать позже.</span>
+              <div style="font-family:ui-monospace,Menlo,monospace; font-size:13px; line-height:1.8; background:var(--color-surface); padding:16px 18px; border-radius:var(--radius-md); color:var(--color-neutral-200); position:relative;">
+                <div>docker run -d --name dozor-agent --restart=always \</div><div>&nbsp;&nbsp;-e DOZOR_TOKEN=dz_agent_7Hq2…f91 \</div><div>&nbsp;&nbsp;-e AGENT_NAME=dc-1 dozor/agent:latest</div>
+                <button class="btn btn-ghost btn-icon" onClick="{{ copyCmd }}" style="position:absolute; top:10px; right:10px;"><i class="ph ph-copy"></i></button>
+              </div>
+              <div style="display:flex; gap:8px;"><button class="btn btn-secondary" onClick="{{ startAgent }}"><i class="ph ph-terminal"></i>Я запустил команду</button><button class="btn btn-ghost" onClick="{{ finish }}">Пропустить</button></div>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:14px;">
+              <div class="card" style="gap:14px; border:1px solid var(--color-accent-700);">
+                <span class="card-kicker">Статус</span>
+                <sc-for list="{{ agentSteps }}" as="a" hint-placeholder-count="4"><span style="display:flex; align-items:center; gap:10px; font-size:13px; color:{{ a.c }};"><i class="ph {{ a.icon }}" style="font-size:18px; color:{{ a.ic }};"></i>{{ a.label }}</span></sc-for>
+              </div>
+              <button class="btn btn-primary" onClick="{{ finish }}" style="margin-top:auto; height:44px; opacity:{{ ok3Op }};">Открыть Dozor</button>
+            </div>
+          </div>
+        </sc-if>
+      </div>
+    </sc-if>
+
+    <!-- ПРИЛОЖЕНИЕ -->
+    <sc-if value="{{ isApp }}" hint-placeholder-val="{{ false }}">
+      <div style="height:100%; display:grid; grid-template-columns:220px minmax(0,1fr);">
+        <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 14px;"><div style="width:28px; height:28px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:15px;"></i></div><span style="font-size:16px; font-weight:500;">Dozor</span></div>
+          <div style="display:flex; flex-direction:column; gap:1px; padding:8px 10px; border-radius:var(--radius-md); background:var(--color-neutral-800); font-size:13px; margin-bottom:12px;"><span>{{ company }}</span><span style="font-size:11px; color:var(--color-neutral-400);">{{ regionLabel }}</span></div>
+          <sc-for list="{{ nav }}" as="n" hint-placeholder-count="5"><div onClick="{{ n.go }}" style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; cursor:pointer; background:{{ n.bg }}; color:{{ n.c }};" style-hover="background:var(--color-neutral-800)"><i class="ph {{ n.icon }}" style="font-size:17px;"></i>{{ n.label }}</div></sc-for>
+        </aside>
+        <main style="padding:24px 28px; display:flex; flex-direction:column; gap:16px; min-width:0; position:relative; overflow:hidden;">
+
+          <!-- ОКРУЖЕНИЯ -->
+          <sc-if value="{{ pEnvs }}" hint-placeholder-val="{{ true }}">
+            <div style="display:flex; flex-direction:column; gap:16px; animation:dzin .2s ease;">
+              <div style="display:flex; align-items:center;"><span style="font-size:24px; font-weight:500;">Окружения</span><button class="btn btn-primary" onClick="{{ openEnvModal }}" style="margin-left:auto;"><i class="ph ph-plus"></i>Окружение</button></div>
+              <div style="display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px;">
+                <sc-for list="{{ envCards }}" as="e" hint-placeholder-count="2"><div class="card" style="gap:10px; animation:dzin .25s ease;"><div style="display:flex; align-items:center; gap:8px;"><span style="width:8px; height:8px; border-radius:50%; background:{{ e.dot }};"></span><span style="font-size:16px; font-weight:500;">{{ e.name }}</span><span class="tag tag-neutral" style="margin-left:auto; font-size:10px;">{{ e.key }}</span></div><span style="font-size:12px; color:var(--color-neutral-400);">{{ e.meta }}</span></div></sc-for>
+              </div>
+              <span class="card-kicker" style="padding-top:8px;">Сервисы в production</span>
+              <sc-for list="{{ prodSvcs }}" as="s" hint-placeholder-count="4"><div style="display:grid; grid-template-columns:200px minmax(0,1fr) 120px; gap:12px; align-items:center; padding:9px 6px; background:linear-gradient(to right,transparent,var(--color-divider) 48px,var(--color-divider) calc(100% - 48px),transparent) no-repeat bottom / 100% 1px;"><span style="font-size:14px;">{{ s.name }}</span><span style="font-size:12px; color:var(--color-neutral-400); font-family:ui-monospace,Menlo,monospace;">{{ s.url }}</span><span style="font-size:12px; color:{{ s.c }};">{{ s.res }}</span></div></sc-for>
+            </div>
+          </sc-if>
+
+          <!-- ДЕЖУРСТВА -->
+          <sc-if value="{{ pOncall }}" hint-placeholder-val="{{ false }}">
+            <div style="display:flex; flex-direction:column; gap:16px; animation:dzin .2s ease;">
+              <div style="display:flex; align-items:center;"><span style="font-size:24px; font-weight:500;">Дежурства · Backend</span><span style="font-size:13px; color:var(--color-neutral-400); margin-left:12px;">нажмите на день, чтобы назначить подмену</span></div>
+              <div style="display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:8px;">
+                <sc-for list="{{ week }}" as="d" hint-placeholder-count="7">
+                  <div onClick="{{ d.pick }}" style="display:flex; flex-direction:column; gap:10px; padding:14px 12px; border-radius:var(--radius-md); cursor:pointer; background:var(--color-surface); border:1px solid {{ d.bd }};" style-hover="border-color:var(--color-accent-600)">
+                    <span style="font-size:12px; color:{{ d.dc }};">{{ d.day }}</span>
+                    <span style="width:34px; height:34px; border-radius:50%; display:grid; place-items:center; font-size:11px; background:{{ d.ab }}; color:{{ d.ac }};">{{ d.ini }}</span>
+                    <span style="font-size:13px;">{{ d.name }}</span>
+                    <span style="font-size:11px; color:var(--color-accent-300); min-height:14px;">{{ d.note }}</span>
+                  </div>
+                </sc-for>
+              </div>
+              <sc-if value="{{ hasPicker }}" hint-placeholder-val="{{ false }}">
+                <div class="card" style="gap:12px; max-width:560px; border:1px solid var(--color-accent-700); animation:dzin .2s ease;">
+                  <span style="font-size:15px; font-weight:500;">Кто дежурит {{ pickerDay }}?</span>
+                  <div style="display:flex; gap:8px; flex-wrap:wrap;"><sc-for list="{{ people }}" as="p" hint-placeholder-count="4"><span onClick="{{ p.assign }}" style="display:flex; align-items:center; gap:8px; padding:6px 12px 6px 6px; border-radius:16px; cursor:pointer; border:1px solid {{ p.bd }}; font-size:13px;" style-hover="border-color:var(--color-accent)"><span style="width:24px; height:24px; border-radius:50%; background:var(--color-neutral-700); display:grid; place-items:center; font-size:10px;">{{ p.ini }}</span>{{ p.name }}</span></sc-for></div>
+                  <div style="display:flex; gap:8px;"><button class="btn btn-ghost" onClick="{{ closePicker }}">Отмена</button><button class="btn btn-ghost" onClick="{{ clearOverride }}" style="margin-left:auto;">Убрать подмену</button></div>
+                </div>
+              </sc-if>
+              <span style="font-size:13px; color:var(--color-neutral-400);">Подмен на неделе: {{ overrideCount }} · уведомление уходит обоим участникам</span>
+            </div>
+          </sc-if>
+
+          <!-- ПОЛИТИКА -->
+          <sc-if value="{{ pPolicy }}" hint-placeholder-val="{{ false }}">
+            <div style="display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:28px; animation:dzin .2s ease;">
+              <div style="display:flex; flex-direction:column; gap:0;">
+                <span style="font-size:24px; font-weight:500; padding-bottom:16px;">Политика · Backend критичные</span>
+                <sc-for list="{{ steps }}" as="s" hint-placeholder-count="3">
+                  <div style="display:flex; flex-direction:column; animation:dzin .2s ease;">
+                    <div class="card" style="gap:10px;">
+                      <div style="display:flex; align-items:center; gap:10px;"><span style="width:24px; height:24px; border-radius:50%; border:1px solid var(--color-accent); display:grid; place-items:center; font-size:12px; color:var(--color-accent-200);">{{ s.n }}</span><span style="font-size:15px; font-weight:500;">{{ s.when }}</span><i class="ph ph-trash" onClick="{{ s.remove }}" style="margin-left:auto; color:var(--color-neutral-500); cursor:pointer; display:{{ s.canRemove }};"></i></div>
+                      <div style="display:flex; gap:6px; flex-wrap:wrap;"><sc-for list="{{ s.whoOpts }}" as="w" hint-placeholder-count="4"><span onClick="{{ w.toggle }}" class="tag {{ w.cls }}" style="cursor:pointer;">{{ w.label }}</span></sc-for></div>
+                    </div>
+                    <div style="display:{{ s.gapShow }}; align-items:center; gap:10px; padding:10px 0 10px 12px; font-size:13px; color:var(--color-neutral-400);"><span style="width:1px; height:26px; background:var(--color-neutral-700);"></span>Нет ответа<button class="btn btn-ghost btn-icon" onClick="{{ s.dec }}"><i class="ph ph-minus"></i></button><span style="color:var(--color-text); min-width:52px; text-align:center;">{{ s.delay }} мин</span><button class="btn btn-ghost btn-icon" onClick="{{ s.inc }}"><i class="ph ph-plus"></i></button></div>
+                  </div>
+                </sc-for>
+                <span onClick="{{ addStep }}" style="font-size:13px; color:var(--color-accent-300); cursor:pointer; padding-top:12px; align-self:flex-start;">+ уровень</span>
+              </div>
+              <div class="card" style="gap:10px; align-self:start;">
+                <span class="card-kicker">Симуляция · сбой в 03:12</span>
+                <sc-for list="{{ sim }}" as="x" hint-placeholder-count="4"><div style="display:grid; grid-template-columns:48px minmax(0,1fr); gap:8px; font-size:13px;"><span style="color:var(--color-neutral-400);">{{ x.t }}</span><span>{{ x.w }}</span></div></sc-for>
+                <span style="font-size:12px; color:var(--color-neutral-400);">Последний уровень через {{ totalDelay }} мин после сбоя</span>
+              </div>
+            </div>
+          </sc-if>
+
+          <!-- SLO -->
+          <sc-if value="{{ pSlo }}" hint-placeholder-val="{{ false }}">
+            <div style="display:grid; grid-template-columns:300px minmax(0,1fr); gap:24px; animation:dzin .2s ease;">
+              <div style="display:flex; flex-direction:column; gap:8px;">
+                <span style="font-size:24px; font-weight:500; padding-bottom:8px;">SLO</span>
+                <sc-for list="{{ sloList }}" as="s" hint-placeholder-count="3"><div onClick="{{ s.pick }}" style="display:flex; flex-direction:column; gap:6px; padding:12px; border-radius:var(--radius-md); cursor:pointer; background:{{ s.bg }}; border:1px solid {{ s.bd }};"><span style="font-size:14px;">{{ s.name }}</span><span style="font-size:12px; color:var(--color-neutral-400);">цель {{ s.target }} · бюджет {{ s.left }}</span></div></sc-for>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:18px;">
+                <span style="font-size:22px; font-weight:500;">{{ slo.name }}</span>
+                <div class="card" style="gap:12px;">
+                  <div style="display:flex; align-items:center;"><span class="card-kicker">Цель за 30 дней</span><span style="margin-left:auto; font-size:22px; font-weight:500;">{{ slo.target }}</span></div>
+                  <input type="range" min="9900" max="9999" step="1" value="{{ slo.raw }}" onChange="{{ setTarget }}" style="width:100%; accent-color:var(--color-accent);">
+                  <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--color-neutral-500);"><span>99,00%</span><span>99,99%</span></div>
+                </div>
+                <div style="display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px;">
+                  <div class="card" style="gap:4px;"><span style="font-size:12px; color:var(--color-neutral-400);">Бюджет ошибок</span><span style="font-size:22px; font-weight:500;">{{ slo.budget }}</span><span style="font-size:11px; color:var(--color-neutral-400);">за 30 дней</span></div>
+                  <div class="card" style="gap:4px;"><span style="font-size:12px; color:var(--color-neutral-400);">Потрачено</span><span style="font-size:22px; font-weight:500;">{{ slo.used }}</span><span style="font-size:11px; color:var(--color-neutral-400);">простоев и ошибок</span></div>
+                  <div class="card" style="gap:4px; border:1px solid {{ slo.bd }};"><span style="font-size:12px; color:var(--color-neutral-400);">Осталось</span><span style="font-size:22px; font-weight:500; color:{{ slo.c }};">{{ slo.left }}</span><span style="font-size:11px; color:var(--color-neutral-400);">{{ slo.verdict }}</span></div>
+                </div>
+                <div style="height:10px; border-radius:5px; background:var(--color-neutral-800); position:relative;"><span style="position:absolute; left:0; top:0; bottom:0; width:{{ slo.w }}; border-radius:5px; background:{{ slo.c }}; transition:width .2s;"></span></div>
+              </div>
+            </div>
+          </sc-if>
+
+          <!-- НАСТРОЙКИ -->
+          <sc-if value="{{ pSettings }}" hint-placeholder-val="{{ false }}">
+            <div style="display:flex; flex-direction:column; gap:16px; animation:dzin .2s ease;">
+              <div style="display:flex; align-items:center; gap:12px;"><span style="font-size:24px; font-weight:500;">Настройки</span>
+                <div style="display:flex; gap:4px; margin-left:16px; font-size:13px;"><sc-for list="{{ setTabs }}" as="t" hint-placeholder-count="3"><span onClick="{{ t.pick }}" style="padding:6px 12px; border-radius:var(--radius-md); cursor:pointer; background:{{ t.bg }}; color:{{ t.c }};">{{ t.label }}</span></sc-for></div>
+              </div>
+
+              <sc-if value="{{ tRules }}" hint-placeholder-val="{{ true }}">
+                <div style="display:flex; flex-direction:column; gap:10px; max-width:640px;">
+                  <div style="display:grid; grid-template-columns:minmax(0,1fr) 120px 120px; gap:10px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--color-neutral-400);"><span>Метрика</span><span>Warning</span><span>Critical</span></div>
+                  <sc-for list="{{ rules }}" as="r" hint-placeholder-count="5"><div style="display:grid; grid-template-columns:minmax(0,1fr) 120px 120px; gap:10px; align-items:center;"><span style="font-size:13px;">{{ r.name }}</span><input class="input" value="{{ r.w }}" onChange="{{ r.setW }}" style="min-height:34px; font-size:13px;"><input class="input" value="{{ r.c }}" onChange="{{ r.setC }}" style="min-height:34px; font-size:13px; border-color:{{ r.cBd }};"></div></sc-for>
+                  <sc-if value="{{ rulesErr }}" hint-placeholder-val="{{ false }}"><span style="font-size:12px; color:var(--color-accent-200);">Critical должен быть больше Warning</span></sc-if>
+                  <div style="display:flex; gap:8px; padding-top:6px;"><button class="btn btn-ghost" onClick="{{ resetRules }}" style="opacity:{{ dirtyOp }};">Отменить</button><button class="btn btn-primary" onClick="{{ saveRules }}" style="opacity:{{ saveOp }};">{{ saveLabel }}</button></div>
+                </div>
+              </sc-if>
+
+              <sc-if value="{{ tNotify }}" hint-placeholder-val="{{ false }}">
+                <div style="display:flex; flex-direction:column; gap:8px; max-width:720px;">
+                  <div style="display:grid; grid-template-columns:130px repeat(4,minmax(0,1fr)); gap:8px; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--color-neutral-400); padding:0 6px;"><span></span><sc-for list="{{ routeCols }}" as="c" hint-placeholder-count="4"><span>{{ c }}</span></sc-for></div>
+                  <sc-for list="{{ routes }}" as="r" hint-placeholder-count="4"><div style="display:grid; grid-template-columns:130px repeat(4,minmax(0,1fr)); gap:8px; align-items:center; padding:10px 6px; background:linear-gradient(to right,transparent,var(--color-divider) 48px,var(--color-divider) calc(100% - 48px),transparent) no-repeat bottom / 100% 1px;"><span style="font-size:13px;">{{ r.name }}</span><sc-for list="{{ r.cells }}" as="x" hint-placeholder-count="4"><i class="ph {{ x.icon }}" onClick="{{ x.toggle }}" style="font-size:22px; color:{{ x.c }}; cursor:pointer;"></i></sc-for></div></sc-for>
+                  <span style="font-size:12px; color:var(--color-neutral-400);">Изменения сохраняются сразу</span>
+                </div>
+              </sc-if>
+
+              <sc-if value="{{ tMembers }}" hint-placeholder-val="{{ false }}">
+                <div style="display:flex; flex-direction:column; gap:4px; max-width:760px;">
+                  <div style="display:flex; align-items:center; padding-bottom:8px;"><span style="font-size:13px; color:var(--color-neutral-400);">{{ memberCount }} участников</span><button class="btn btn-primary" onClick="{{ openInvite }}" style="margin-left:auto;"><i class="ph ph-user-plus"></i>Пригласить</button></div>
+                  <sc-for list="{{ members }}" as="m" hint-placeholder-count="4"><div style="display:grid; grid-template-columns:36px minmax(0,1fr) 130px; gap:12px; align-items:center; padding:10px 6px; animation:dzin .25s ease; background:linear-gradient(to right,transparent,var(--color-divider) 48px,var(--color-divider) calc(100% - 48px),transparent) no-repeat bottom / 100% 1px;"><span style="width:32px; height:32px; border-radius:50%; background:var(--color-neutral-800); display:grid; place-items:center; font-size:11px;">{{ m.ini }}</span><span style="display:flex; flex-direction:column; gap:1px;"><span style="font-size:14px;">{{ m.name }}</span><span style="font-size:12px; color:var(--color-neutral-400);">{{ m.email }}</span></span><span class="tag {{ m.cls }}" style="justify-self:start;">{{ m.role }}</span></div></sc-for>
+                </div>
+              </sc-if>
+            </div>
+          </sc-if>
+
+          <!-- МОДАЛКА ОКРУЖЕНИЯ -->
+          <sc-if value="{{ envModal }}" hint-placeholder-val="{{ false }}">
+            <div style="position:absolute; inset:0; background:color-mix(in srgb,var(--color-bg) 65%,transparent); display:grid; place-items:center;">
+              <div class="dialog" style="width:620px; gap:14px; animation:dzin .2s ease;">
+                <div class="dialog-title">Новое окружение</div>
+                <div style="display:grid; grid-template-columns:minmax(0,1fr) 150px; gap:10px;"><div class="field"><label>Название</label><input class="input" value="{{ ne.name }}" onChange="{{ setNeName }}"></div><div class="field"><label>Ключ</label><input class="input" value="{{ ne.key }}" onChange="{{ setNeKey }}"></div></div>
+                <div class="field"><label>Адреса: заменить</label><div style="display:grid; grid-template-columns:minmax(0,1fr) 20px minmax(0,1fr); gap:8px; align-items:center;"><input class="input" value="{{ ne.from }}" onChange="{{ setNeFrom }}" style="font-family:ui-monospace,Menlo,monospace; font-size:12px;"><i class="ph ph-arrow-right" style="color:var(--color-neutral-500);"></i><input class="input" value="{{ ne.to }}" onChange="{{ setNeTo }}" style="font-family:ui-monospace,Menlo,monospace; font-size:12px; border-color:var(--color-accent-600);"></div></div>
+                <div style="display:flex; flex-direction:column; padding:6px 12px; border-radius:var(--radius-md); background:var(--color-bg);">
+                  <sc-for list="{{ nePreview }}" as="p" hint-placeholder-count="4"><div style="display:grid; grid-template-columns:18px 110px minmax(0,1fr); gap:8px; align-items:center; padding:6px 0; font-size:12px;"><i class="ph {{ p.icon }}" style="color:{{ p.c }};"></i><span>{{ p.name }}</span><span style="font-family:ui-monospace,Menlo,monospace; color:var(--color-neutral-300); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{{ p.url }}</span></div></sc-for>
+                </div>
+                <span style="font-size:12px; color:var(--color-neutral-400);">{{ neSummary }}</span>
+                <div class="dialog-actions" style="display:flex; justify-content:flex-end; gap:8px;"><button class="btn btn-ghost" onClick="{{ closeEnvModal }}">Отмена</button><button class="btn btn-primary" onClick="{{ createEnv }}" style="opacity:{{ neOp }};">Создать</button></div>
+              </div>
+            </div>
+          </sc-if>
+
+          <!-- МОДАЛКА ПРИГЛАШЕНИЯ -->
+          <sc-if value="{{ inviteModal }}" hint-placeholder-val="{{ false }}">
+            <div style="position:absolute; inset:0; background:color-mix(in srgb,var(--color-bg) 65%,transparent); display:grid; place-items:center;">
+              <div class="dialog" style="width:460px; gap:14px; animation:dzin .2s ease;">
+                <div class="dialog-title">Пригласить в {{ company }}</div>
+                <div class="field"><label>Почта</label><input class="input" value="{{ inv.email }}" onChange="{{ setInvEmail }}" placeholder="name@company.ru" style="border-color:{{ invBd }};"></div>
+                <div class="field"><label>Роль</label><div class="seg"><sc-for list="{{ roleOpts }}" as="r" hint-placeholder-count="3"><span class="seg-opt" onClick="{{ r.pick }}" style="color:{{ r.c }}; box-shadow:{{ r.ring }};">{{ r.label }}</span></sc-for></div></div>
+                <div class="dialog-actions" style="display:flex; justify-content:flex-end; gap:8px;"><button class="btn btn-ghost" onClick="{{ closeInvite }}">Отмена</button><button class="btn btn-primary" onClick="{{ sendInvite }}" style="opacity:{{ invOp }};">Отправить приглашение</button></div>
+              </div>
+            </div>
+          </sc-if>
+        </main>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}">
+      <div style="position:absolute; left:50%; bottom:20px; transform:translateX(-50%); padding:10px 16px; border-radius:var(--radius-md); background:var(--color-neutral-800); box-shadow:var(--shadow-lg); font-size:13px; display:flex; gap:8px; align-items:center; animation:dzin .2s ease;"><i class="ph ph-check-circle" style="color:var(--color-accent);"></i>{{ toast }}</div>
+    </sc-if>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;dark&quot;,&quot;light&quot;],&quot;default&quot;:&quot;dark&quot;,&quot;tsType&quot;:&quot;'dark'|'light'&quot;}}">
+const PEOPLE = [['АК', 'Аня Ковалёва'], ['ВЫ', 'Вы'], ['ИС', 'Игорь Савин'], ['МЛ', 'Марк Лебедев']];
+const DAYS = ['Пн 7', 'Вт 8', 'Ср 9', 'Чт 10', 'Пт 11', 'Сб 12', 'Вс 13'];
+const RULES0 = [['Диск, %', '80', '95'], ['Память, %', '85', '95'], ['CPU, %', '90', '98'], ['SSL, дней до конца', '14', '3'], ['Очередь RabbitMQ', '1000', '10000']];
+const WHO = ['Дежурный', 'Резерв', 'Тимлид', 'Чат critical'];
+const SLOS = [{ name: 'Push-уведомления доходят', raw: 9950, usedMin: 164 }, { name: 'Вход в приложение', raw: 9990, usedMin: 12 }, { name: 'API p95 < 500 мс', raw: 9900, usedMin: 170 }];
+const fmtMin = (m) => m >= 60 ? `${Math.floor(m / 60)} ч ${Math.round(m % 60)} мин` : `${Math.round(m)} мин`;
+const pct = (raw) => (raw / 100).toFixed(2).replace('.', ',') + '%';
+
+class Component extends DCLogic {
+  state = this.initial();
+  initial() {
+    return {
+      mode: 'onb', step: 0, email: '', pass: '', company: 'PadelApp', region: 'РФ', envSel: { production: true, staging: true, development: false },
+      rows: [{ name: 'auth', url: 'https://auth.padelapp.club/api', st: 'idle' }, { name: 'gateway', url: 'https://gateway.padelapp.club/api', st: 'idle' }, { name: 'mailer', url: 'http://external.padelapp.club/mailer-api', st: 'idle' }],
+      agent: 0, page: 'envs', envs: [], envModal: false, ne: null,
+      week: DAYS.map((_, i) => ({ who: i < 4 ? 0 : 1, ov: false })), picker: null,
+      steps: [{ delay: 5, who: [0] }, { delay: 10, who: [1] }, { delay: 0, who: [2, 3] }],
+      slo: 0, sloRaw: SLOS.map((s) => s.raw),
+      tab: 'rules', rules: RULES0.map((r) => [...r]), saved: RULES0.map((r) => [...r]),
+      routes: [[1, 0, 0, 0], [1, 1, 1, 0], [0, 1, 1, 1], [1, 0, 0, 0]],
+      members: [{ ini: 'ВЫ', name: 'Вы', email: 'you@padelapp.club', role: 'Владелец', cls: 'tag-accent' }, { ini: 'АК', name: 'Аня Ковалёва', email: 'anya@padelapp.club', role: 'Админ', cls: 'tag-accent' }, { ini: 'ИС', name: 'Игорь Савин', email: 'igor@padelapp.club', role: 'Инженер', cls: 'tag-neutral' }],
+      inv: null, toast: null,
+    };
+  }
+  applyTheme() { const p = this.props.theme; if (p) localStorage.setItem('dozor-theme', p); document.documentElement.setAttribute('data-theme', p || localStorage.getItem('dozor-theme') || 'dark'); }
+  componentDidMount() { this.applyTheme(); }
+  componentDidUpdate() { this.applyTheme(); }
+  componentWillUnmount() { (this.timers || []).forEach(clearTimeout); }
+  later(fn, ms) { this.timers = this.timers || []; this.timers.push(setTimeout(fn, ms)); }
+  toast(t) { this.setState({ toast: t }); clearTimeout(this.tt); this.tt = setTimeout(() => this.setState({ toast: null }), 2400); }
+
+  emailOk() { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.state.email); }
+  checkAll = () => {
+    this.setState((s) => ({ rows: s.rows.map((r) => ({ ...r, st: 'checking' })) }));
+    this.state.rows.forEach((r, i) => this.later(() => this.setState((s) => ({ rows: s.rows.map((x, j) => j !== i ? x : { ...x, st: /^https:\/\/[a-z0-9.-]+\.[a-z]{2,}/i.test(x.url) ? 'ok' : 'fail' }) })), 500 + i * 450));
+  };
+  startAgent = () => { if (this.state.agent) return; this.setState({ agent: 1 }); this.later(() => this.setState({ agent: 2 }), 900); this.later(() => this.setState({ agent: 3 }), 1900); this.later(() => this.setState({ agent: 4 }), 2800); };
+  finish = () => {
+    const s = this.state;
+    const envs = Object.keys(s.envSel).filter((k) => s.envSel[k]).map((name) => ({ name, key: name.slice(0, 5), meta: name === 'production' ? `${s.rows.filter((r) => r.st === 'ok').length} сервисов · дежурства включены` : 'копия production', dot: name === 'production' ? 'var(--color-accent)' : 'var(--color-neutral-500)' }));
+    this.setState({ mode: 'app', page: 'envs', envs });
+    this.toast(`Компания ${s.company} готова`);
+  };
+  preview() {
+    const s = this.state, ne = s.ne; if (!ne) return [];
+    const esc = ne.from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('\\{service\\}', '([a-z0-9-]+)');
+    let re; try { re = new RegExp('^' + esc + '$', 'i'); } catch (e) { re = null; }
+    return s.rows.filter((r) => r.st === 'ok' || r.st === 'idle').map((r) => {
+      const m = r.url.match(/^(https?:\/\/)([^/]+)(.*)$/); if (!m || !re) return { name: r.name, url: r.url, ok: false };
+      const hm = m[2].match(re); if (!hm) return { name: r.name, url: r.url + '  — правило не подошло', ok: false };
+      return { name: r.name, url: m[1] + ne.to.replace('{service}', hm[1]) + m[3], ok: true };
+    });
+  }
+
+  renderVals() {
+    const s = this.state;
+    const passScore = Math.min(4, Math.floor(s.pass.length / 4));
+    const ok0 = this.emailOk() && s.pass.length >= 12;
+    const okRows = s.rows.filter((r) => r.st === 'ok').length;
+    const go = (page) => () => this.setState({ page, picker: null });
+    const updRow = (i, k) => (e) => { const v = e.target.value; this.setState((st) => ({ rows: st.rows.map((r, j) => j !== i ? r : { ...r, [k]: v, st: 'idle' }) })); };
+    const slug = (s.company.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'company');
+    const prev = this.preview();
+    const sloDef = SLOS[s.slo], raw = s.sloRaw[s.slo];
+    const budget = (1 - raw / 10000) * 30 * 24 * 60, used = sloDef.usedMin, leftPct = Math.max(0, 1 - used / budget);
+    const sloColor = leftPct < 0.2 ? 'var(--color-accent)' : 'var(--color-neutral-400)';
+    const rulesErr = s.rules.some((r, i) => i !== 3 ? +r[2] <= +r[1] : +r[2] >= +r[1]);
+    const dirty = JSON.stringify(s.rules) !== JSON.stringify(s.saved);
+    let acc = 0;
+    const sim = s.steps.map((st, i) => { const t = acc; acc += st.delay; const mm = 12 + t; return { t: `03:${String(mm % 60).padStart(2, '0')}`, w: st.who.map((w) => WHO[w]).join(', ') || '— никто не выбран' }; });
+    const inv = s.inv, invOk = inv && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inv.email);
+    const hint = s.mode === 'onb' ? ['Введите почту и пароль от 12 символов', 'Название компании, регион и окружения', 'Проверьте адреса: http:// и опечатки не пройдут', 'Нажмите «Я запустил команду» — агент подключится'][s.step]
+      : { envs: 'Создайте staging копией production — адреса пересчитаются по правилу', oncall: 'Нажмите на день и назначьте подмену', policy: 'Меняйте задержки, добавляйте уровни — симуляция справа пересчитается', slo: 'Двигайте цель — бюджет ошибок пересчитается', settings: 'Пороги, маршрутизация уведомлений и приглашения' }[s.page];
+    return {
+      hint, restart: () => { (this.timers || []).forEach(clearTimeout); this.setState(this.initial()); },
+      isOnb: s.mode === 'onb', isApp: s.mode === 'app',
+      progress: [0, 1, 2, 3].map((i) => i <= s.step ? 'var(--color-accent)' : 'var(--color-neutral-800)'), stepLabel: `Шаг ${s.step + 1} из 4`,
+      s0: s.step === 0, s1: s.step === 1, s2: s.step === 2, s3: s.step === 3,
+      email: s.email, pass: s.pass, setEmail: (e) => this.setState({ email: e.target.value }), setPass: (e) => this.setState({ pass: e.target.value }),
+      emailErr: s.email.length > 3 && !this.emailOk(), emailBd: s.email.length > 3 && !this.emailOk() ? 'var(--color-accent)' : 'var(--color-divider)',
+      passBd: s.pass && s.pass.length < 12 ? 'var(--color-accent-700)' : 'var(--color-divider)',
+      passMeter: [0, 1, 2, 3].map((i) => i < passScore ? 'var(--color-accent)' : 'var(--color-neutral-800)'),
+      ok0Op: ok0 ? 1 : 0.5, next0: () => ok0 && this.setState({ step: 1 }),
+      company: s.company, setCompany: (e) => this.setState({ company: e.target.value }), slug,
+      regionOpts: ['РФ', 'EU'].map((r) => ({ label: r === 'РФ' ? 'Россия · Москва' : 'EU · Франкфурт', pick: () => this.setState({ region: r }), c: s.region === r ? 'var(--color-accent)' : 'var(--color-neutral-300)', ring: s.region === r ? 'inset 0 0 0 1px var(--color-accent)' : 'none' })),
+      regionLabel: s.region === 'РФ' ? 'данные в Москве' : 'данные во Франкфурте',
+      envPick: Object.keys(s.envSel).map((k) => ({ name: k, icon: s.envSel[k] ? 'ph-check-square' : 'ph-square', c: s.envSel[k] ? 'var(--color-accent)' : 'var(--color-neutral-500)', bd: s.envSel[k] ? 'var(--color-accent)' : 'var(--color-neutral-700)', toggle: () => k !== 'production' && this.setState((st) => ({ envSel: { ...st.envSel, [k]: !st.envSel[k] } })) })),
+      ok1Op: s.company.trim() ? 1 : 0.5, next1: () => s.company.trim() && this.setState({ step: 2 }), back: () => this.setState({ step: Math.max(0, s.step - 1) }),
+      svcRows: s.rows.map((r, i) => ({ ...r, setName: updRow(i, 'name'), setUrl: updRow(i, 'url'), remove: () => this.setState((st) => ({ rows: st.rows.filter((_, j) => j !== i) })),
+        res: { idle: 'не проверено', checking: 'проверяем…', ok: '200 · ' + (80 + i * 17) + ' мс', fail: r.url.startsWith('http://') ? 'нужен https' : 'не отвечает' }[r.st],
+        icon: { idle: 'ph-circle', checking: 'ph-circle-notch', ok: 'ph-check-circle', fail: 'ph-warning' }[r.st],
+        c: r.st === 'fail' ? 'var(--color-accent-200)' : r.st === 'ok' ? 'var(--color-neutral-200)' : 'var(--color-neutral-400)', bd: r.st === 'fail' ? 'var(--color-accent)' : 'var(--color-divider)' })),
+      addRow: () => this.setState((st) => ({ rows: [...st.rows, { name: '', url: 'https://', st: 'idle' }] })), checkAll: this.checkAll,
+      checkSummary: s.rows.some((r) => r.st !== 'idle') ? `${okRows} из ${s.rows.length} отвечают` : '',
+      ok2Op: okRows ? 1 : 0.5, next2: () => okRows && this.setState({ step: 3 }),
+      copyCmd: () => this.toast('Команда скопирована'), startAgent: this.startAgent, finish: this.finish, ok3Op: s.agent >= 4 ? 1 : 0.5,
+      agentSteps: ['Токен создан', 'Агент dc-1 подключился', 'Доступ к сети проверен', 'Найдены Postgres и Redis'].map((label, i) => { const done = i === 0 || s.agent > i, cur = s.agent === i && i > 0; return { label, icon: done ? 'ph-check-circle' : cur ? 'ph-circle-notch' : 'ph-circle', ic: done ? 'var(--color-accent)' : cur ? 'var(--color-accent-300)' : 'var(--color-neutral-600)', c: done ? 'var(--color-text)' : 'var(--color-neutral-400)' }; }),
+
+      nav: [['envs', 'ph-stack', 'Окружения'], ['oncall', 'ph-calendar-dots', 'Дежурства'], ['policy', 'ph-arrow-fat-lines-up', 'Политика эскалации'], ['slo', 'ph-target', 'SLO'], ['settings', 'ph-gear-six', 'Настройки']].map(([k, icon, label]) => ({ icon, label, go: go(k), bg: s.page === k ? 'var(--color-neutral-800)' : 'transparent', c: s.page === k ? 'var(--color-text)' : 'var(--color-neutral-300)' })),
+      pEnvs: s.page === 'envs', pOncall: s.page === 'oncall', pPolicy: s.page === 'policy', pSlo: s.page === 'slo', pSettings: s.page === 'settings',
+      envCards: s.envs, prodSvcs: s.rows.map((r) => ({ name: r.name, url: r.url, res: r.st === 'ok' ? 'работает' : 'не проверен', c: r.st === 'ok' ? 'var(--color-neutral-300)' : 'var(--color-accent-300)' })),
+      openEnvModal: () => this.setState({ envModal: true, ne: { name: 'staging', key: 'stage', from: '{service}.padelapp.club', to: 'stage.{service}.padelapp.club' } }),
+      closeEnvModal: () => this.setState({ envModal: false }), envModal: s.envModal, ne: s.ne || { name: '', key: '', from: '', to: '' },
+      setNeName: (e) => { const v = e.target.value; this.setState((st) => ({ ne: { ...st.ne, name: v } })); }, setNeKey: (e) => { const v = e.target.value; this.setState((st) => ({ ne: { ...st.ne, key: v } })); },
+      setNeFrom: (e) => { const v = e.target.value; this.setState((st) => ({ ne: { ...st.ne, from: v } })); }, setNeTo: (e) => { const v = e.target.value; this.setState((st) => ({ ne: { ...st.ne, to: v } })); },
+      nePreview: prev.map((p) => ({ ...p, icon: p.ok ? 'ph-check' : 'ph-warning', c: p.ok ? 'var(--color-neutral-400)' : 'var(--color-accent)' })),
+      neSummary: `${prev.filter((p) => p.ok).length} из ${prev.length} адресов пересчитаны · эндпоинты и правила скопируются`,
+      neOp: s.ne && s.ne.name.trim() && !s.envs.some((e) => e.name === s.ne.name.trim()) ? 1 : 0.5,
+      createEnv: () => { const ne = s.ne; if (!ne || !ne.name.trim() || s.envs.some((e) => e.name === ne.name.trim())) return; this.setState((st) => ({ envModal: false, envs: [...st.envs, { name: ne.name.trim(), key: ne.key, meta: `${prev.filter((p) => p.ok).length} сервисов · копия production`, dot: 'var(--color-neutral-500)' }] })); this.toast(`Окружение ${ne.name} создано, проверки запущены`); },
+
+      week: s.week.map((d, i) => ({ day: DAYS[i], ini: PEOPLE[d.who][0], name: PEOPLE[d.who][1], note: d.ov ? 'подмена' : '', bd: s.picker === i ? 'var(--color-accent)' : d.ov ? 'var(--color-accent-700)' : 'transparent', ab: d.who === 1 ? 'var(--color-accent-800)' : 'var(--color-neutral-800)', ac: d.who === 1 ? 'var(--color-accent-100)' : 'var(--color-neutral-200)', dc: i === 2 ? 'var(--color-accent-200)' : 'var(--color-neutral-400)', pick: () => this.setState({ picker: i }) })),
+      hasPicker: s.picker !== null, pickerDay: s.picker !== null ? DAYS[s.picker] : '',
+      people: PEOPLE.map(([ini, name], pi) => ({ ini, name, bd: s.picker !== null && s.week[s.picker].who === pi ? 'var(--color-accent)' : 'var(--color-neutral-700)', assign: () => { const di = s.picker; const base = di < 4 ? 0 : 1; this.setState((st) => ({ picker: null, week: st.week.map((d, j) => j !== di ? d : { who: pi, ov: pi !== base }) })); this.toast(`${DAYS[di]}: дежурит ${name}`); } })),
+      closePicker: () => this.setState({ picker: null }),
+      clearOverride: () => { const di = s.picker; this.setState((st) => ({ picker: null, week: st.week.map((d, j) => j !== di ? d : { who: di < 4 ? 0 : 1, ov: false }) })); },
+      overrideCount: s.week.filter((d) => d.ov).length,
+
+      steps: s.steps.map((st, i) => ({ n: String(i + 1), when: i === 0 ? 'Сразу' : `Через ${s.steps.slice(0, i).reduce((a, x) => a + x.delay, 0)} мин`, delay: st.delay, gapShow: i < s.steps.length - 1 ? 'flex' : 'none', canRemove: s.steps.length > 1 ? 'inline-block' : 'none',
+        whoOpts: WHO.map((label, w) => ({ label, cls: st.who.includes(w) ? 'tag-accent' : 'tag-outline', toggle: () => this.setState((ss) => ({ steps: ss.steps.map((x, j) => j !== i ? x : { ...x, who: x.who.includes(w) ? x.who.filter((y) => y !== w) : [...x.who, w] }) })) })),
+        inc: () => this.setState((ss) => ({ steps: ss.steps.map((x, j) => j !== i ? x : { ...x, delay: Math.min(60, x.delay + 5) }) })),
+        dec: () => this.setState((ss) => ({ steps: ss.steps.map((x, j) => j !== i ? x : { ...x, delay: Math.max(1, x.delay - (x.delay > 5 ? 5 : 1)) }) })),
+        remove: () => this.setState((ss) => ({ steps: ss.steps.filter((_, j) => j !== i) })) })),
+      addStep: () => this.setState((ss) => ({ steps: [...ss.steps.map((x, j) => j === ss.steps.length - 1 && !x.delay ? { ...x, delay: 10 } : x), { delay: 0, who: [] }] })),
+      sim, totalDelay: s.steps.slice(0, -1).reduce((a, x) => a + x.delay, 0),
+
+      sloList: SLOS.map((d, i) => { const b = (1 - s.sloRaw[i] / 10000) * 43200; const l = Math.max(0, 1 - d.usedMin / b); return { name: d.name, target: pct(s.sloRaw[i]), left: Math.round(l * 100) + '%', bg: s.slo === i ? 'var(--color-surface)' : 'transparent', bd: s.slo === i ? 'var(--color-accent-700)' : 'transparent', pick: () => this.setState({ slo: i }) }; }),
+      slo: { name: sloDef.name, raw, target: pct(raw), budget: fmtMin(budget), used: fmtMin(used), left: Math.round(leftPct * 100) + '%', w: Math.round(leftPct * 100) + '%', c: sloColor, bd: leftPct < 0.2 ? 'var(--color-accent-700)' : 'transparent', verdict: leftPct === 0 ? 'исчерпан — релизы стоит заморозить' : leftPct < 0.2 ? 'почти исчерпан' : 'запас есть' },
+      setTarget: (e) => { const v = +e.target.value; this.setState((st) => ({ sloRaw: st.sloRaw.map((x, i) => i === st.slo ? v : x) })); },
+
+      setTabs: [['rules', 'Правила'], ['notify', 'Уведомления'], ['members', 'Участники']].map(([k, label]) => ({ label, pick: () => this.setState({ tab: k }), bg: s.tab === k ? 'var(--color-neutral-800)' : 'transparent', c: s.tab === k ? 'var(--color-text)' : 'var(--color-neutral-400)' })),
+      tRules: s.tab === 'rules', tNotify: s.tab === 'notify', tMembers: s.tab === 'members',
+      rules: s.rules.map((r, i) => ({ name: r[0], w: r[1], c: r[2], cBd: (i !== 3 ? +r[2] <= +r[1] : +r[2] >= +r[1]) ? 'var(--color-accent)' : 'var(--color-divider)',
+        setW: (e) => { const v = e.target.value; this.setState((st) => ({ rules: st.rules.map((x, j) => j !== i ? x : [x[0], v, x[2]]) })); },
+        setC: (e) => { const v = e.target.value; this.setState((st) => ({ rules: st.rules.map((x, j) => j !== i ? x : [x[0], x[1], v]) })); } })),
+      rulesErr, dirtyOp: dirty ? 1 : 0.4, saveOp: dirty && !rulesErr ? 1 : 0.4, saveLabel: dirty ? 'Сохранить' : 'Сохранено',
+      resetRules: () => this.setState((st) => ({ rules: st.saved.map((r) => [...r]) })),
+      saveRules: () => { if (!dirty || rulesErr) return; this.setState((st) => ({ saved: st.rules.map((r) => [...r]) })); this.toast('Пороги сохранены и применятся со следующей проверки'); },
+      routeCols: ['Telegram', 'Push', 'Email', 'Webhook'],
+      routes: ['Warning', 'Critical', 'Эскалация', 'Восстановление'].map((name, ri) => ({ name, cells: s.routes[ri].map((on, ci) => ({ icon: on ? 'ph-check-square' : 'ph-square', c: on ? 'var(--color-accent)' : 'var(--color-neutral-600)', toggle: () => this.setState((st) => ({ routes: st.routes.map((row, j) => j !== ri ? row : row.map((x, k) => k === ci ? 1 - x : x)) })) })) })),
+      members: s.members, memberCount: s.members.length,
+      openInvite: () => this.setState({ inv: { email: '', role: 'Инженер' } }), closeInvite: () => this.setState({ inv: null }), inviteModal: !!inv,
+      inv: inv || { email: '', role: '' }, setInvEmail: (e) => { const v = e.target.value; this.setState((st) => ({ inv: { ...st.inv, email: v } })); },
+      invBd: inv && inv.email.length > 3 && !invOk ? 'var(--color-accent)' : 'var(--color-divider)', invOp: invOk ? 1 : 0.5,
+      roleOpts: ['Админ', 'Инженер', 'Наблюдатель'].map((r) => ({ label: r, pick: () => this.setState((st) => ({ inv: { ...st.inv, role: r } })), c: inv && inv.role === r ? 'var(--color-accent)' : 'var(--color-neutral-300)', ring: inv && inv.role === r ? 'inset 0 0 0 1px var(--color-accent)' : 'none' })),
+      sendInvite: () => { if (!invOk) return; this.setState((st) => ({ inv: null, members: [...st.members, { ini: inv.email.slice(0, 2).toUpperCase(), name: inv.email, email: 'приглашение отправлено только что', role: inv.role, cls: 'tag-outline' }] })); this.toast(`Приглашение отправлено на ${inv.email}`); },
+      hasToast: !!s.toast, toast: s.toast || '',
+    };
+  }
+}
+</script>
+</body>
+</html>

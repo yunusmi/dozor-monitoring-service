@@ -3,9 +3,9 @@
 import { verifyWebhook } from '@dozor/crypto/hmac';
 import { Secret } from '@dozor/crypto/redact';
 import { describe, expect, it } from 'vitest';
-import { ApiError } from '../../app/index.ts';
-import { splitUrl, testHeaders, TEST_ERRORS, webhookResult } from './channel-test.ts';
-import { channelAnswer, channelAudit, maskedUrl, secretRefsOf, testPlace } from './channels.ts';
+import { ApiError, type Member } from '../../app/index.ts';
+import { splitUrl, telegramRegisterError, testHeaders, TEST_ERRORS, webhookResult } from './channel-test.ts';
+import { channelAnswer, channelAudit, maskedUrl, revealsUrls, secretRefsOf, testPlace } from './channels.ts';
 import { normaliseTemplate, PERSONAL_LIMITS, requestedRoutes, routesAnswer, routesDiff, templateToStore, userRulesAnswer, userRulesToStore } from './documents.ts';
 import { HttpTelegramBots, httpsOrigin, pendingTelegramBots, TELEGRAM_ALLOWED_UPDATES, telegramBotsFromEnv, telegramWebhookPath } from './telegram.ts';
 import { webhookSecretFor } from '../telegram/secret.ts';
@@ -107,6 +107,49 @@ describe('channels', () => {
     expect(maskedUrl('')).toBe('…');
   });
 
+  it('maskedUrl: only http: and https: show a host; any other scheme shows nothing, also with user info in it', () => {
+    expect(maskedUrl('ftp://tok@host.example.com/')).toBe('…');
+    expect(maskedUrl('ftp://host.example.com/x')).toBe('…');
+    expect(maskedUrl('wss://hooks.example.com/socket?token=t')).toBe('…');
+    expect(maskedUrl('custom-scheme://tok@hooks.example.com/x')).toBe('…');
+    expect(maskedUrl('file:///etc/passwd')).toBe('…');
+    expect(maskedUrl('javascript:alert(1)')).toBe('…');
+    expect(maskedUrl('http://hooks.example.com/secret-path')).toBe('http://hooks.example.com/…');
+    // scheme and host are normalised by the URL parser: upper case never becomes a way around the list
+    expect(maskedUrl('HTTPS://Hooks.Example.COM/x')).toBe('https://hooks.example.com/…');
+    expect(maskedUrl('FTP://tok@host/')).toBe('…');
+  });
+
+  it('maskedUrl: an IPv6 host keeps its brackets and port; a zone id or a broken address shows nothing', () => {
+    expect(maskedUrl('https://[2001:db8::1]/hook/tok')).toBe('https://[2001:db8::1]/…');
+    expect(maskedUrl('https://user:pw@[2001:DB8:0:0:0:0:0:1]:8443/hook?tok=1')).toBe('https://[2001:db8::1]:8443/…');
+    expect(maskedUrl('https://[fe80::1%25eth0]/x')).toBe('…');
+    expect(maskedUrl('https://[2001:db8::1/x')).toBe('…');
+    expect(maskedUrl('ftp://[2001:db8::1]/x')).toBe('…');
+  });
+
+  it('maskedUrl: very long input is bounded; a long path or query is cut, a host longer than a DNS name is not echoed', () => {
+    const token = 'x'.repeat(100_000);
+    expect(maskedUrl(`https://hooks.example.com/${token}?k=${token}#${token}`)).toBe('https://hooks.example.com/…');
+    expect(maskedUrl(`https://${token}:${token}@hooks.example.com/x`)).toBe('https://hooks.example.com/…');
+    const label = 'a'.repeat(63);
+    const longest = `${label}.${label}.${label}.${'a'.repeat(61)}`;
+    expect(longest).toHaveLength(253);
+    expect(maskedUrl(`https://${longest}/x`)).toBe(`https://${longest}/…`);
+    expect(maskedUrl(`https://${longest}a/x`)).toBe('…');
+    expect(maskedUrl(`https://${'b'.repeat(100_000)}.example.com/x`)).toBe('…');
+    expect(maskedUrl(token)).toBe('…');
+  });
+
+  it('revealsUrls: only a member who may manage channels; a token or any non-member (null) never', () => {
+    const member = (role: Member['role']): Member => ({ userId: C1, role, envScope: null });
+    expect(revealsUrls(member('owner'))).toBe(true);
+    expect(revealsUrls(member('admin'))).toBe(true);
+    expect(revealsUrls(member('engineer'))).toBe(false);
+    expect(revealsUrls(member('viewer'))).toBe(false);
+    expect(revealsUrls(null)).toBe(false);
+  });
+
   it('references: hmac_secret and bot_token at the top level only', () => {
     expect(secretRefsOf({ hmac_secret: { secret: 'a' }, bot_token: { secret: 'b' }, nested: { hmac_secret: { secret: 'c' } } }).map((r) => r.path)).toEqual([
       'body.config.hmac_secret.secret',
@@ -144,6 +187,17 @@ dozor-test-1
     expect(webhookResult('response', 500)).toEqual({ ok: false, error: TEST_ERRORS.status });
     expect(webhookResult('refused', null)).toEqual({ ok: false, error: TEST_ERRORS.refused });
     expect(webhookResult('timeout', null)).toEqual({ ok: false, error: TEST_ERRORS.unreachable });
+  });
+
+  it('a company bot whose webhook was not registered says why: the token refused or Telegram unreachable, never "not available"', () => {
+    expect(telegramRegisterError('refused')).toEqual({ ok: false, error: TEST_ERRORS.botRefused });
+    expect(telegramRegisterError('unreachable')).toEqual({ ok: false, error: TEST_ERRORS.botUnreachable });
+    expect(telegramRegisterError('not_configured')).toEqual({ ok: false, error: TEST_ERRORS.unsupported });
+    expect(TEST_ERRORS.botRefused).toMatch(/refused the bot token/);
+    expect(TEST_ERRORS.botUnreachable).toMatch(/could not be reached/);
+    for (const error of [TEST_ERRORS.botRefused, TEST_ERRORS.botUnreachable]) expect(error).not.toBe(TEST_ERRORS.unsupported);
+    // a reason this module does not know (a wider registrar) still fails, never answers ok
+    expect(telegramRegisterError('later' as never)).toEqual({ ok: false, error: TEST_ERRORS.botUnreachable });
   });
 });
 

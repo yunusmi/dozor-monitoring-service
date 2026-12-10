@@ -52,11 +52,17 @@ export function parsePreview(raw: unknown): ImportPreviewData {
   };
 }
 
+/** A count of created objects: a whole number from 0. The client schema keeps only "a number", so this is checked here. */
+const isCount = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
+
 export function parseResult(raw: unknown): ImportResultData {
   const parsed = CLIENT_APPLIED.safeParse(raw);
   if (!parsed.success) throw new TypeError('imports: unreadable result');
+  const counts = Object.entries(parsed.data.created);
+  // a negative or fractional count is an unreadable answer, never silently dropped (the apply may have run: errMaybe, key kept)
+  if (!counts.every(([, n]) => isCount(n))) throw new TypeError('imports: unreadable result');
   return {
-    created: Object.entries(parsed.data.created).filter(([, n]) => n > 0),
+    created: counts.filter(([, n]) => n > 0),
     skipped: parsed.data.skipped.map((r) => ({ kind: r.kind, name: r.name, reason: r.reason })),
   };
 }

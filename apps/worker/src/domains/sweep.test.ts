@@ -1,7 +1,19 @@
 import type { AppDatabase, SystemDatabase } from '@dozor/database/client';
 import { describe, expect, it, vi } from 'vitest';
 import { silentLogger } from '../logger.ts';
-import { ReverifySweep, type ReverifySweepOptions } from './sweep.ts';
+import { REVERIFY_ACTIONS } from './decide.ts';
+import {
+  AUDIT_SOURCE,
+  AUDIT_SQL,
+  CONFIRMED_PAGES_SQL,
+  LOCK_PAGES_SQL,
+  PAGE_RELEASED_ACTION,
+  ReverifySweep,
+  type ReverifySweepOptions,
+  ROWS_LOCK_SQL,
+  STAMP_LOCK_SQL,
+  STAMP_SQL,
+} from './sweep.ts';
 
 // The databases are never reached: the company list (the `companies` seam) is empty or blocked by the test.
 const system = { system: () => Promise.reject(new Error('not in this test')) } as unknown as SystemDatabase<unknown>;
@@ -103,6 +115,70 @@ describe('ReverifySweep start and stop', () => {
       for (const value of [0, -1, 1.5, Number.NaN]) expect(() => sweepWith({ [key]: value })).toThrow(RangeError);
     }
     expect(() => sweepWith({ params: { intervalMs: 1, graceMs: 0 } })).toThrow(RangeError);
+  });
+});
+
+describe('ReverifySweep audit rows', () => {
+  const ORG = '00000000-0000-7000-8000-000000000001';
+  const PAGE = '00000000-0000-7000-8000-0000000000a1';
+  const DOMAIN = '00000000-0000-7000-8000-0000000000d1';
+  const CONFIRMED_AT = new Date('2026-12-01T00:00:00.000Z');
+  const NOW = Date.parse('2026-12-10T12:00:00.000Z');
+
+  interface Call {
+    readonly sql: string;
+    readonly values: readonly unknown[];
+  }
+
+  /** A tenant database whose statements answer through `answer`; every statement is recorded. */
+  const recording = (answer: (sql: string, values: readonly unknown[]) => unknown[]): { app: AppDatabase<unknown>; calls: Call[] } => {
+    const calls: Call[] = [];
+    const query = (sql: string, values: readonly unknown[] = []): Promise<unknown[]> => {
+      calls.push({ sql, values });
+      return Promise.resolve(answer(sql, values));
+    };
+    const tenant = (orgId: string, _options: unknown, fn: (scope: { orgId: string; query: typeof query }) => Promise<unknown>): Promise<unknown> => fn({ orgId, query });
+    return { app: { tenant } as unknown as AppDatabase<unknown>, calls };
+  };
+
+  const audits = (calls: readonly Call[]): Call[] => calls.filter((call) => call.sql === AUDIT_SQL);
+
+  it('a page claim no confirmed domain covers is released with an audit row of actor system and source system', async () => {
+    const page = { id: PAGE, custom_domain: 'status.example.com', domain_verified_at: CONFIRMED_AT };
+    const { app: db, calls } = recording((sql) => (sql === CONFIRMED_PAGES_SQL || sql === LOCK_PAGES_SQL ? [page] : []));
+    const pass = await sweepWith({ app: db, clock: () => NOW }).companyPass(ORG, 5);
+    expect(pass).toEqual({ due: [], pagesReleased: 1 });
+    const rows = audits(calls);
+    expect(rows).toHaveLength(1);
+    // The literal, not the constant: a source other than `system` (a job of the worker, migration 0003-99) fails here.
+    expect(AUDIT_SOURCE).toBe('system');
+    expect(rows[0]?.values[0]).toBe(ORG);
+    expect(rows[0]?.values[2]).toBe(PAGE_RELEASED_ACTION);
+    expect(rows[0]?.values[4]).toBe(PAGE);
+    expect(rows[0]?.values[6]).toBe('system');
+    expect(rows[0]?.values).toHaveLength(7);
+    expect(AUDIT_SQL).toMatch(/VALUES \(\$1, \$2, 'system', NULL, \$3, \$4, \$5, NULL, \$6::jsonb, \$7\)/);
+  });
+
+  it('a look that finds the proof gone writes domains.reverify.missing with source system', async () => {
+    let stamp: Date | null = null;
+    const row = (): Record<string, unknown> => ({
+      id: DOMAIN,
+      domain: 'example.com',
+      method: 'dns',
+      challenge: 'dozor-verify-0123456789abcdef',
+      verified_at: CONFIRMED_AT,
+      last_checked_at: stamp,
+    });
+    const { app: db, calls } = recording((sql, values) => {
+      if (sql === STAMP_SQL) stamp = values[2] instanceof Date ? values[2] : null;
+      return sql === STAMP_LOCK_SQL || sql === ROWS_LOCK_SQL ? [row()] : [];
+    });
+    const gone = { look: () => Promise.resolve('not_found' as const) };
+    const result = await sweepWith({ app: db, probe: gone, clock: () => NOW }).reverify(ORG, DOMAIN);
+    expect(result).toEqual({ status: 'looked', look: 'not_found', decision: 'missing', pagesReleased: 0 });
+    const rows = audits(calls);
+    expect(rows.map((call) => [call.values[2], call.values[3], call.values[4], call.values[6]])).toEqual([[REVERIFY_ACTIONS.missing, 'domain', DOMAIN, 'system']]);
   });
 });
 

@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/styles.css">
+<link rel="stylesheet" href="dozor-theme.css">
+<script src="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/_ds_bundle.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css">
+<style>
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);}
+a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
+</style>
+</helmet>
+
+<section style="background:var(--color-bg); padding:64px 72px 140px; display:flex; flex-direction:column; gap:48px;">
+  <div style="display:flex; flex-direction:column; gap:10px; max-width:820px;">
+    <div style="font-size:12px; color:var(--color-neutral-400); letter-spacing:.08em; text-transform:uppercase;">Dozor · светлая тема</div>
+    <h1 style="margin:0; font-size:40px; font-weight:500; letter-spacing:-.015em;">Та же система, перевёрнутая шкала</h1>
+    <p style="margin:0; font-size:15px; line-height:1.6; color:var(--color-neutral-300); text-wrap:pretty;">Новых цветов нет: светлая тема берёт те же тональные шкалы Nocturne, только с другого конца. Включается переключателем «theme» в Tweaks в любом файле — и запоминается для всех остальных экранов. Тёмная остаётся основной — дежурят ночью. <a href="Dozor - карта экранов.dc.html">Все экраны</a></p>
+  </div>
+
+  <div id="V0" style="display:grid; grid-template-columns:repeat(6,minmax(0,160px)); gap:12px; --color-neutral-100:#f3f5fe; --color-neutral-200:#e4e7f5; --color-neutral-300:#cfd3e5; --color-neutral-600:#75798c; --color-neutral-700:#595d6c; --color-neutral-900:#292b31; --color-accent-600:#796cbf;">
+    <sc-for list="{{ map }}" as="m" hint-placeholder-count="6">
+      <div style="display:flex; flex-direction:column; gap:8px;"><span style="height:56px; border-radius:var(--radius-md); background:{{ m.sw }}; box-shadow:inset 0 0 0 1px var(--color-neutral-700);"></span><span style="font-size:13px;">{{ m.role }}</span><span style="font-size:11px; color:var(--color-neutral-400); font-family:ui-monospace,Menlo,monospace;">{{ m.tok }}</span></div>
+    </sc-for>
+  </div>
+
+  <div style="display:flex; flex-wrap:wrap; gap:48px; align-items:flex-start; --color-neutral-100:#f3f5fe; --color-neutral-200:#e4e7f5; --color-neutral-300:#cfd3e5; --color-neutral-400:#b2b6ca; --color-neutral-500:#9397ab; --color-neutral-600:#75798c; --color-neutral-700:#595d6c; --color-neutral-800:#3f424d; --color-neutral-900:#292b31; --color-accent-100:#f5f4ff; --color-accent-200:#e7e5fe; --color-accent-300:#d2cefd; --color-accent-400:#b5abfc; --color-accent-500:#968ae0; --color-accent-600:#796cbf; --color-accent-700:#5d5294; --color-accent-800:#423a6a; --color-accent-900:#2b2741; --color-accent:#9184d9;">
+    <div id="V1" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">V1 · Обзор в светлой теме</span>
+      <div data-screen-label="V1 Обзор светлая" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:232px minmax(0,1fr); background:var(--color-neutral-100); color:var(--color-neutral-900);">
+        <aside style="background:var(--color-neutral-200); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 14px;"><div style="width:28px; height:28px; border-radius:var(--radius-md); border:1px solid var(--color-accent-600); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent-600); font-size:15px;"></i></div><span style="font-size:16px; font-weight:500;">Dozor</span></div>
+          <sc-for list="{{ nav }}" as="n" hint-placeholder-count="8"><div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:17px;"></i>{{ n.label }}</div></sc-for>
+        </aside>
+        <main style="padding:24px 32px; display:flex; flex-direction:column; gap:20px; min-width:0;">
+          <div style="display:flex; align-items:center;"><span style="font-size:24px; font-weight:500;">Обзор</span><span style="margin-left:auto; display:inline-flex; align-items:center; gap:6px; padding:7px 14px; border-radius:var(--radius-md); border:1px solid var(--color-accent-600); color:var(--color-accent-700); font-size:13px;"><i class="ph ph-plus"></i>Сервис</span></div>
+          <div style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px;">
+            <sc-for list="{{ kpis }}" as="k" hint-placeholder-count="4"><div style="display:flex; flex-direction:column; gap:6px; padding:14px; border-radius:var(--radius-md); background:var(--color-neutral-200);"><span style="font-size:12px; color:var(--color-neutral-600);">{{ k.l }}</span><span style="font-size:26px; font-weight:500; color:{{ k.c }};">{{ k.v }}</span><span style="font-size:12px; color:var(--color-neutral-600);">{{ k.s }}</span></div></sc-for>
+          </div>
+          <div style="display:flex; align-items:center; gap:16px; padding:14px 16px; border-radius:var(--radius-md); border:1px solid var(--color-accent-500); background:color-mix(in srgb,var(--color-accent) 10%,var(--color-neutral-100));">
+            <span style="width:10px; height:10px; border-radius:50%; background:var(--color-accent-600);"></span>
+            <span style="display:flex; flex-direction:column; gap:2px; flex:1;"><span style="font-size:14px; font-weight:500;">gateway: /push-api/health отвечает 503</span><span style="font-size:12px; color:var(--color-neutral-700);">INC-147 · 14 мин · подтвердила Аня К.</span></span>
+            <span style="padding:7px 14px; border-radius:var(--radius-md); border:1px solid var(--color-neutral-400); font-size:13px;">Открыть инцидент</span>
+          </div>
+          <div style="display:flex; flex-direction:column;">
+            <sc-for list="{{ rows }}" as="s" hint-placeholder-count="7">
+              <div style="display:grid; grid-template-columns:minmax(0,1fr) 300px 80px; gap:16px; align-items:center; padding:11px 8px; background:linear-gradient(to right,transparent,var(--color-neutral-300) 48px,var(--color-neutral-300) calc(100% - 48px),transparent) no-repeat bottom / 100% 1px;">
+                <span style="display:flex; align-items:center; gap:10px;"><span style="width:8px; height:8px; border-radius:50%; background:{{ s.dot }};"></span><span style="display:flex; flex-direction:column; gap:1px;"><span style="font-size:14px; color:{{ s.nc }};">{{ s.name }}</span><span style="font-size:11px; color:var(--color-neutral-600);">{{ s.where }}</span></span></span>
+                <div style="display:flex; gap:2px; height:22px;"><sc-for list="{{ s.bars }}" as="b" hint-placeholder-count="45"><span style="flex:1; border-radius:1px; background:{{ b }};"></span></sc-for></div>
+                <span style="font-size:13px; color:{{ s.nc }}; font-variant-numeric:tabular-nums;">{{ s.up }}</span>
+              </div>
+            </sc-for>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <div id="V2" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">V2 · Инцидент на телефоне в светлой теме</span>
+      <div data-screen-label="V2 Инцидент светлая" style="width:390px; height:780px; border-radius:48px; box-shadow:var(--shadow-lg),0 0 0 10px var(--color-neutral-900); overflow:hidden; display:flex; flex-direction:column; background:var(--color-neutral-100); color:var(--color-neutral-900);">
+        <div style="height:50px; display:flex; align-items:center; justify-content:space-between; padding:0 30px; font-size:14px; font-weight:500;"><span>09:41</span><span style="display:flex; gap:6px;"><i class="ph-fill ph-cell-signal-full"></i><i class="ph-fill ph-battery-high"></i></span></div>
+        <div style="flex:1; display:flex; flex-direction:column; gap:18px; padding:16px 20px 28px;">
+          <div style="display:flex; gap:6px;"><span style="font-size:11px; padding:3px 10px; border-radius:6px; border:1px solid var(--color-accent-600); color:var(--color-accent-700);">Критично</span><span style="font-size:11px; padding:3px 10px; border-radius:6px; background:var(--color-accent-200); color:var(--color-accent-900);">Вы ведёте</span></div>
+          <span style="font-size:24px; font-weight:500; line-height:1.2;">gateway: /push-api/health 503</span>
+          <div style="display:flex; flex-direction:column; gap:8px; padding:14px; border-radius:var(--radius-md); background:var(--color-neutral-200);"><span style="font-size:11px; color:var(--color-neutral-600);">Ответ, 30 мин</span><div style="display:flex; align-items:flex-end; gap:3px; height:56px;"><sc-for list="{{ spark }}" as="h" hint-placeholder-count="30"><span style="flex:1; border-radius:2px; height:{{ h.h }}; background:{{ h.c }};"></span></sc-for></div></div>
+          <sc-for list="{{ tl }}" as="t" hint-placeholder-count="4"><div style="display:flex; gap:12px; font-size:14px;"><span style="width:40px; color:var(--color-neutral-600); font-size:12px;">{{ t.t }}</span><span>{{ t.w }}</span></div></sc-for>
+          <div style="margin-top:auto; display:grid; grid-template-columns:1fr 1fr; gap:10px;"><span style="height:48px; border-radius:var(--radius-md); border:1px solid var(--color-neutral-400); display:grid; place-items:center; font-size:14px;">Статус</span><span style="height:48px; border-radius:var(--radius-md); border:1px solid var(--color-accent-600); color:var(--color-accent-700); display:grid; place-items:center; font-size:14px;">Решено</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;dark&quot;,&quot;light&quot;],&quot;default&quot;:&quot;dark&quot;,&quot;tsType&quot;:&quot;'dark'|'light'&quot;}}">
+class Component extends DCLogic {
+  applyTheme() { const p = this.props.theme; if (p) localStorage.setItem('dozor-theme', p); document.documentElement.setAttribute('data-theme', p || localStorage.getItem('dozor-theme') || 'dark'); }
+  componentDidMount() { this.applyTheme(); }
+  componentDidUpdate() { this.applyTheme(); }
+  renderVals() {
+    const app = [['ph-squares-four', 'Обзор'], ['ph-cube', 'Сервисы'], ['ph-siren', 'Инциденты'], ['ph-calendar-dots', 'Дежурства'], ['ph-broadcast', 'Статус-страницы'], ['ph-stack', 'Окружения'], ['ph-cpu', 'Агенты'], ['ph-gear-six', 'Настройки']];
+    const UP = 'var(--color-neutral-400)', DOWN = 'var(--color-accent-600)', DEG = 'var(--color-accent-300)';
+    const bars = (d = [], g = []) => Array.from({ length: 45 }, (_, i) => d.includes(i) ? DOWN : g.includes(i) ? DEG : UP);
+    const ok = { dot: 'var(--color-neutral-500)', nc: 'var(--color-neutral-900)' }, bad = { dot: 'var(--color-accent-600)', nc: 'var(--color-accent-700)' };
+    return {
+      map: [
+        { role: 'Фон', tok: 'neutral-100', sw: 'var(--color-neutral-100)' },
+        { role: 'Поверхность', tok: 'neutral-200', sw: 'var(--color-neutral-200)' },
+        { role: 'Линии', tok: 'neutral-300', sw: 'var(--color-neutral-300)' },
+        { role: 'Вторичный текст', tok: 'neutral-600', sw: 'var(--color-neutral-600)' },
+        { role: 'Текст', tok: 'neutral-900', sw: 'var(--color-neutral-900)' },
+        { role: 'Акцент', tok: 'accent-600 / 700', sw: 'var(--color-accent-600)' },
+      ],
+      nav: app.map(([icon, label], i) => ({ icon, label, bg: i === 0 ? 'var(--color-neutral-300)' : 'transparent', color: i === 0 ? 'var(--color-neutral-900)' : 'var(--color-neutral-700)' })),
+      kpis: [
+        { l: 'В норме', v: '15 / 16', s: '41 проверка', c: 'var(--color-neutral-900)' },
+        { l: 'Открытые инциденты', v: '1', s: 'MTTA 1:52', c: 'var(--color-accent-700)' },
+        { l: 'SSL истекает', v: '1', s: 'в ближайшие 14 дней', c: 'var(--color-neutral-900)' },
+        { l: 'Аптайм 30 дней', v: '99,94%', s: 'SLO 99,9%', c: 'var(--color-neutral-900)' },
+      ],
+      rows: [
+        { name: 'gateway', where: 'production · 4 эндпоинта', bars: bars([44], [30]), up: '99,71%', ...bad },
+        { name: 'auth', where: 'SSL 9 дней', bars: bars([], [44]), up: '99,98%', ...ok },
+        { name: 'external', where: '3 эндпоинта', bars: bars(), up: '100%', ...ok },
+        { name: 'postgresql', where: 'агент acme-dc-1', bars: bars([22]), up: '99,90%', ...ok },
+        { name: 'redis', where: 'агент acme-dc-1', bars: bars(), up: '100%', ...ok },
+        { name: 'rabbitmq', where: 'агент acme-dc-1', bars: bars(), up: '100%', ...ok },
+        { name: 'main', where: 'сервер · диск 67%', bars: bars([], [12]), up: '99,99%', ...ok },
+      ],
+      spark: Array.from({ length: 30 }, (_, i) => i < 22 ? { h: (30 + ((i * 37) % 25)) + '%', c: 'var(--color-neutral-400)' } : { h: '100%', c: 'var(--color-accent-600)' }),
+      tl: [{ t: '03:11', w: 'Первые 503' }, { t: '03:12', w: 'Алерт отправлен вам' }, { t: '03:13', w: 'Вы подтвердили' }, { t: '03:14', w: 'Статус-страница обновлена' }],
+    };
+  }
+}
+</script>
+</body>
+</html>

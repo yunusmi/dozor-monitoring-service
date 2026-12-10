@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/styles.css">
+<link rel="stylesheet" href="dozor-theme.css">
+<script src="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/_ds_bundle.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css">
+<style>
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);}
+a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
+</style>
+</helmet>
+
+<section style="background:var(--color-bg); padding:64px 72px 140px; display:flex; flex-direction:column; gap:48px;">
+  <div style="display:flex; flex-direction:column; gap:10px; max-width:820px;">
+    <div style="font-size:12px; color:var(--color-neutral-400); letter-spacing:.08em; text-transform:uppercase;">Dozor · устройства</div>
+    <h1 style="margin:0; font-size:40px; font-weight:500; letter-spacing:-.015em;">Разрешения, экран блокировки, виджет, планшет, часы и десктоп</h1>
+    <p style="margin:0; font-size:15px; line-height:1.6; color:var(--color-neutral-300); text-wrap:pretty;">Алерт должен дойти, где бы ни был дежурный. Основные экраны телефона — в <a href="Dozor - продукт.dc.html#B1">B1–B3</a> и <a href="Dozor - мобильное.dc.html">M1–M6</a>. <a href="Dozor - карта экранов.dc.html">Все экраны</a></p>
+  </div>
+
+  <div style="display:flex; flex-wrap:wrap; gap:44px; align-items:flex-start;">
+
+    <!-- M7 -->
+    <div id="M7" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">M7 · Онбординг: разрешения</span>
+      <div data-screen-label="M7 Разрешения" style="width:390px; height:844px; border-radius:48px; box-shadow:var(--shadow-lg),0 0 0 10px var(--color-neutral-900); overflow:hidden; display:flex; flex-direction:column; background:var(--color-bg);">
+        <div style="height:50px; display:flex; align-items:center; justify-content:space-between; padding:0 30px; font-size:14px; font-weight:500;"><span>09:41</span><span style="display:flex; gap:6px;"><i class="ph-fill ph-cell-signal-full"></i><i class="ph-fill ph-battery-high"></i></span></div>
+        <div style="flex:1; display:flex; flex-direction:column; gap:20px; padding:24px 24px 36px;">
+          <div style="display:flex; gap:6px;"><span style="flex:1; height:3px; border-radius:2px; background:var(--color-accent);"></span><span style="flex:1; height:3px; border-radius:2px; background:var(--color-accent);"></span><span style="flex:1; height:3px; border-radius:2px; background:var(--color-neutral-800);"></span></div>
+          <div style="display:flex; flex-direction:column; gap:8px; padding-top:12px;"><span style="font-size:28px; font-weight:500; line-height:1.15;">Чтобы алерт разбудил даже ночью</span><span style="font-size:15px; color:var(--color-neutral-400); line-height:1.5;">Нужны три разрешения. Без них приложение работает, но может не дозваться.</span></div>
+          <sc-for list="{{ perms }}" as="p" hint-placeholder-count="3">
+            <div style="display:flex; gap:14px; align-items:flex-start; padding:14px; border-radius:var(--radius-md); background:var(--color-surface); border:1px solid {{ p.bd }};">
+              <i class="ph {{ p.icon }}" style="font-size:24px; color:var(--color-accent);"></i>
+              <span style="display:flex; flex-direction:column; gap:3px; flex:1;"><span style="font-size:15px;">{{ p.title }}</span><span style="font-size:12px; color:var(--color-neutral-400); line-height:1.45;">{{ p.sub }}</span></span>
+              <i class="ph {{ p.st }}" style="font-size:22px; color:{{ p.sc }};"></i>
+            </div>
+          </sc-for>
+          <button class="btn btn-primary" style="height:50px; margin-top:auto; font-size:15px;">Разрешить критичные алерты</button>
+          <span style="font-size:12px; color:var(--color-neutral-500); text-align:center;">Можно изменить позже в Профиле</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- M8 -->
+    <div id="M8" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">M8 · Онбординг: проверочный алерт</span>
+      <div data-screen-label="M8 Проверочный алерт" style="width:390px; height:844px; border-radius:48px; box-shadow:var(--shadow-lg),0 0 0 10px var(--color-neutral-900); overflow:hidden; display:flex; flex-direction:column; background:var(--color-bg);">
+        <div style="height:50px; display:flex; align-items:center; justify-content:space-between; padding:0 30px; font-size:14px; font-weight:500;"><span>09:42</span><span style="display:flex; gap:6px;"><i class="ph-fill ph-cell-signal-full"></i><i class="ph-fill ph-battery-high"></i></span></div>
+        <div style="flex:1; display:flex; flex-direction:column; gap:20px; padding:24px 24px 36px;">
+          <div style="display:flex; gap:6px;"><span style="flex:1; height:3px; border-radius:2px; background:var(--color-accent);"></span><span style="flex:1; height:3px; border-radius:2px; background:var(--color-accent);"></span><span style="flex:1; height:3px; border-radius:2px; background:var(--color-accent);"></span></div>
+          <div style="display:flex; flex-direction:column; gap:8px; padding-top:12px;"><span style="font-size:28px; font-weight:500; line-height:1.15;">Проверим на деле</span><span style="font-size:15px; color:var(--color-neutral-400); line-height:1.5;">Заблокируйте телефон и включите «Не беспокоить». Через 10 секунд придёт тестовый алерт.</span></div>
+          <div style="width:140px; height:140px; border-radius:50%; align-self:center; margin:20px 0; border:2px solid var(--color-accent); display:grid; place-items:center; box-shadow:0 0 40px color-mix(in srgb,var(--color-accent) 30%,transparent);"><span style="font-size:44px; font-weight:500;">7</span></div>
+          <div style="display:flex; flex-direction:column; gap:10px; font-size:14px;">
+            <sc-for list="{{ testSteps }}" as="t" hint-placeholder-count="3"><span style="display:flex; gap:10px; align-items:center; color:{{ t.c }};"><i class="ph {{ t.icon }}" style="font-size:20px; color:{{ t.ic }};"></i>{{ t.l }}</span></sc-for>
+          </div>
+          <button class="btn btn-ghost" style="height:48px; margin-top:auto;">Пропустить</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- M9 -->
+    <div id="M9" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">M9 · Экран блокировки и быстрые действия</span>
+      <div data-screen-label="M9 Экран блокировки" style="width:390px; height:844px; border-radius:48px; box-shadow:var(--shadow-lg),0 0 0 10px var(--color-neutral-900); overflow:hidden; display:flex; flex-direction:column; background:linear-gradient(180deg, var(--color-section) 0%, var(--color-bg) 70%);">
+        <div style="height:50px; display:flex; align-items:center; justify-content:space-between; padding:0 30px; font-size:14px; font-weight:500;"><span>Пт, 4 дек</span><span style="display:flex; gap:6px;"><i class="ph-fill ph-moon"></i><i class="ph-fill ph-battery-medium"></i></span></div>
+        <div style="display:flex; flex-direction:column; align-items:center; padding:20px 0 30px;"><span style="font-size:84px; font-weight:500; letter-spacing:-.03em; line-height:1;">03:12</span></div>
+        <div style="padding:0 14px; display:flex; flex-direction:column; gap:10px;">
+          <div style="border-radius:22px; background:color-mix(in srgb,var(--color-surface) 92%,transparent); padding:14px 16px; display:flex; flex-direction:column; gap:6px; box-shadow:0 0 0 1px var(--color-accent-700);">
+            <div style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--color-neutral-300);"><span style="width:20px; height:20px; border-radius:6px; border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="font-size:11px; color:var(--color-accent);"></i></span>DOZOR · КРИТИЧНО<span style="margin-left:auto;">сейчас</span></div>
+            <span style="font-size:15px; font-weight:500;">gateway: push API не отвечает</span>
+            <span style="font-size:13px; color:var(--color-neutral-300);">503 из 3 регионов · вероятно, квота FCM</span>
+          </div>
+          <div style="display:flex; flex-direction:column; border-radius:18px; overflow:hidden; background:color-mix(in srgb,var(--color-surface) 92%,transparent);">
+            <sc-for list="{{ quick }}" as="q" hint-placeholder-count="3"><div style="display:flex; align-items:center; gap:12px; padding:14px 16px; font-size:15px; min-height:44px; box-sizing:border-box; color:{{ q.c }}; background:linear-gradient(var(--color-neutral-800),var(--color-neutral-800)) no-repeat bottom / 100% 1px;"><i class="ph {{ q.icon }}" style="font-size:19px;"></i>{{ q.l }}</div></sc-for>
+          </div>
+          <div style="border-radius:22px; background:color-mix(in srgb,var(--color-surface) 70%,transparent); padding:12px 16px; display:flex; flex-direction:column; gap:4px; opacity:.8;">
+            <div style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--color-neutral-400);">DOZOR · Live Activity<span style="margin-left:auto;">INC-147</span></div>
+            <div style="display:flex; align-items:center; gap:10px; font-size:13px;"><span style="width:8px; height:8px; border-radius:50%; background:var(--color-accent);"></span>Эскалация Игорю через 4:12</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- M10 -->
+    <div id="M10" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">M10 · Виджеты на главном экране</span>
+      <div data-screen-label="M10 Виджеты" style="width:390px; height:844px; border-radius:48px; box-shadow:var(--shadow-lg),0 0 0 10px var(--color-neutral-900); overflow:hidden; display:flex; flex-direction:column; background:linear-gradient(160deg, var(--color-neutral-800) 0%, var(--color-bg) 60%);">
+        <div style="height:50px; display:flex; align-items:center; justify-content:space-between; padding:0 30px; font-size:14px; font-weight:500;"><span>11:20</span><span style="display:flex; gap:6px;"><i class="ph-fill ph-cell-signal-full"></i><i class="ph-fill ph-battery-high"></i></span></div>
+        <div style="padding:20px 22px; display:grid; grid-template-columns:1fr 1fr; gap:18px;">
+          <div style="grid-column:1 / -1; border-radius:22px; background:var(--color-surface); padding:16px; display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--color-neutral-400);"><i class="ph-fill ph-eye" style="color:var(--color-accent);"></i>PadelApp · production</div>
+            <span style="font-size:20px; font-weight:500;">15 из 16 в норме</span>
+            <sc-for list="{{ widgetRows }}" as="w" hint-placeholder-count="3"><div style="display:flex; align-items:center; gap:10px; font-size:13px;"><span style="width:7px; height:7px; border-radius:50%; background:{{ w.dot }};"></span><span style="flex:1;">{{ w.name }}</span><span style="color:{{ w.c }};">{{ w.v }}</span></div></sc-for>
+          </div>
+          <div style="aspect-ratio:1; border-radius:22px; background:var(--color-surface); padding:14px; display:flex; flex-direction:column; gap:6px; box-sizing:border-box;">
+            <span style="font-size:11px; color:var(--color-neutral-400);">Дежурство</span>
+            <span style="font-size:15px; font-weight:500; line-height:1.2;">Ваша смена через 2 дня</span>
+            <span style="margin-top:auto; font-size:11px; color:var(--color-neutral-400);">Пт 10:00</span>
+          </div>
+          <div style="aspect-ratio:1; border-radius:22px; background:var(--color-surface); padding:14px; display:flex; flex-direction:column; gap:6px; box-sizing:border-box; box-shadow:0 0 0 1px var(--color-accent-700);">
+            <span style="font-size:11px; color:var(--color-accent-200);">Открыт</span>
+            <span style="font-size:32px; font-weight:500;">1</span>
+            <span style="margin-top:auto; font-size:11px; color:var(--color-neutral-400);">INC-147 · 14 мин</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- M11 Часы -->
+    <div id="M11" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">M11 · Часы (watchOS / Wear OS)</span>
+      <div data-screen-label="M11 Часы" style="display:flex; gap:28px;">
+        <sc-for list="{{ watch }}" as="w" hint-placeholder-count="2">
+          <div style="width:208px; height:248px; border-radius:52px; background:var(--color-bg); box-shadow:var(--shadow-lg),0 0 0 10px var(--color-neutral-900); padding:22px 18px; box-sizing:border-box; display:flex; flex-direction:column; gap:8px;">
+            <div style="display:flex; align-items:center; font-size:11px; color:{{ w.kc }};"><span>{{ w.k }}</span><span style="margin-left:auto; color:var(--color-neutral-400);">03:12</span></div>
+            <span style="font-size:17px; font-weight:500; line-height:1.2;">{{ w.title }}</span>
+            <span style="font-size:12px; color:var(--color-neutral-400); line-height:1.35;">{{ w.sub }}</span>
+            <div style="margin-top:auto; height:40px; border-radius:20px; display:grid; place-items:center; font-size:14px; border:1px solid {{ w.bd }}; color:{{ w.bc }};">{{ w.btn }}</div>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+
+    <!-- M12 Планшет -->
+    <div id="M12" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">M12 · Планшет: «пульт» на время инцидента</span>
+      <div data-screen-label="M12 Планшет" style="width:1180px; height:820px; border-radius:36px; box-shadow:var(--shadow-lg),0 0 0 12px var(--color-neutral-900); overflow:hidden; display:grid; grid-template-columns:360px minmax(0,1fr); background:var(--color-bg);">
+        <div style="background:var(--color-surface); padding:28px 18px; display:flex; flex-direction:column; gap:10px;">
+          <span style="font-size:24px; font-weight:500; padding:0 6px 6px;">Инциденты</span>
+          <sc-for list="{{ tabInc }}" as="i" hint-placeholder-count="4"><div style="display:flex; flex-direction:column; gap:4px; padding:12px 14px; border-radius:var(--radius-md); background:{{ i.bg }}; box-shadow:{{ i.ring }};"><span style="font-size:11px; color:var(--color-neutral-400);">{{ i.meta }}</span><span style="font-size:14px;">{{ i.title }}</span></div></sc-for>
+        </div>
+        <div style="padding:28px 32px; display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:24px; align-content:start;">
+          <div style="grid-column:1 / -1; display:flex; align-items:center; gap:10px;"><span class="tag tag-outline">Критично</span><span class="tag tag-accent">Вы ведёте</span><div style="margin-left:auto; display:flex; gap:8px;"><button class="btn btn-secondary"><i class="ph ph-broadcast"></i>Статус</button><button class="btn btn-primary"><i class="ph ph-check"></i>Решено</button></div></div>
+          <span style="grid-column:1 / -1; font-size:30px; font-weight:500;">gateway: /push-api/health → 503</span>
+          <div style="display:flex; flex-direction:column; gap:14px;">
+            <div class="card" style="gap:8px;"><span class="card-kicker">5xx за 1 час</span><div style="display:flex; align-items:flex-end; gap:3px; height:120px;"><sc-for list="{{ err }}" as="h" hint-placeholder-count="40"><span style="flex:1; border-radius:2px; height:{{ h.h }}; background:{{ h.c }};"></span></sc-for></div></div>
+            <div style="display:flex; flex-direction:column; gap:12px;"><sc-for list="{{ tabTimeline }}" as="t" hint-placeholder-count="4"><div style="display:flex; gap:14px; font-size:14px;"><span style="width:48px; color:var(--color-neutral-400);">{{ t.t }}</span><span>{{ t.w }}</span></div></sc-for></div>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            <div class="card" style="gap:8px;"><span class="card-kicker" style="display:flex; gap:6px; align-items:center;"><i class="ph ph-sparkle"></i>Сводка</span><span style="font-size:13px; line-height:1.55; color:var(--color-neutral-200);">Сбой через 2 ч после деплоя 1.4.2, в ответе «fcm: quota exceeded». Похоже на INC-121.</span></div>
+            <div class="card" style="gap:8px;"><span class="card-kicker">Кто в инциденте</span><span style="font-size:13px;">Вы · Аня К. · Марк Л.</span><span style="font-size:12px; color:var(--color-neutral-400);">Голосовой канал в Telegram открыт</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- M13 Desktop -->
+    <div id="M13" style="display:flex; flex-direction:column; gap:10px;">
+      <span style="font-size:13px; color:var(--color-neutral-400);">M13 · Desktop-уведомления (из веб-панели)</span>
+      <div data-screen-label="M13 Desktop" style="width:1180px; height:520px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; position:relative; background:linear-gradient(135deg, var(--color-neutral-800), var(--color-bg));">
+        <div style="position:absolute; top:24px; right:24px; width:380px; display:flex; flex-direction:column; gap:10px;">
+          <sc-for list="{{ desk }}" as="d" hint-placeholder-count="3">
+            <div style="border-radius:16px; background:var(--color-surface); box-shadow:var(--shadow-lg); padding:14px 16px; display:flex; gap:12px; border:1px solid {{ d.bd }};">
+              <span style="width:36px; height:36px; border-radius:10px; border:1px solid var(--color-accent); display:grid; place-items:center; flex:none;"><i class="ph-fill ph-eye" style="color:var(--color-accent);"></i></span>
+              <span style="display:flex; flex-direction:column; gap:3px; flex:1;"><span style="display:flex; font-size:12px; color:var(--color-neutral-400);">{{ d.k }}<span style="margin-left:auto;">{{ d.t }}</span></span><span style="font-size:14px; font-weight:500;">{{ d.title }}</span><span style="font-size:12px; color:var(--color-neutral-300);">{{ d.sub }}</span>
+                <span style="display:{{ d.act }}; gap:8px; padding-top:6px;"><span class="btn btn-secondary" style="font-size:12px; min-height:28px;">Беру</span><span class="btn btn-ghost" style="font-size:12px; min-height:28px;">Открыть</span></span>
+              </span>
+            </div>
+          </sc-for>
+        </div>
+        <div style="position:absolute; left:32px; bottom:32px; max-width:440px; display:flex; flex-direction:column; gap:8px;">
+          <span style="font-size:18px; font-weight:500;">Уведомления браузера и вкладка</span>
+          <span style="font-size:13px; line-height:1.55; color:var(--color-neutral-300);">Когда открыта веб-панель: системное уведомление, счётчик в заголовке вкладки «(1) Dozor» и мигающая иконка. Включаются в Профиле, работают только в вашу смену.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;dark&quot;,&quot;light&quot;],&quot;default&quot;:&quot;dark&quot;,&quot;tsType&quot;:&quot;'dark'|'light'&quot;}}">
+class Component extends DCLogic {
+  applyTheme() { const p = this.props.theme; if (p) localStorage.setItem('dozor-theme', p); document.documentElement.setAttribute('data-theme', p || localStorage.getItem('dozor-theme') || 'dark'); }
+  componentDidMount() { this.applyTheme(); }
+  componentDidUpdate() { this.applyTheme(); }
+  renderVals() {
+    return {
+      perms: [
+        { icon: 'ph-bell-ringing', title: 'Критичные алерты', sub: 'звук даже в «Не беспокоить» и беззвучном режиме', bd: 'var(--color-accent)', st: 'ph-circle', sc: 'var(--color-neutral-500)' },
+        { icon: 'ph-bell', title: 'Уведомления', sub: 'Warning, восстановление, напоминания о смене', bd: 'transparent', st: 'ph-check-circle', sc: 'var(--color-accent)' },
+        { icon: 'ph-calendar', title: 'Календарь', sub: 'добавлять смены и учитывать отпуска', bd: 'transparent', st: 'ph-circle', sc: 'var(--color-neutral-500)' },
+      ],
+      testSteps: [
+        { l: 'Телефон заблокирован', icon: 'ph-check-circle', ic: 'var(--color-accent)', c: 'var(--color-text)' },
+        { l: '«Не беспокоить» включён', icon: 'ph-check-circle', ic: 'var(--color-accent)', c: 'var(--color-text)' },
+        { l: 'Ждём алерт…', icon: 'ph-circle-notch', ic: 'var(--color-accent-300)', c: 'var(--color-neutral-300)' },
+      ],
+      quick: [
+        { icon: 'ph-check', l: 'Беру', c: 'var(--color-accent-200)' },
+        { icon: 'ph-arrow-fat-line-up', l: 'Эскалировать', c: 'var(--color-text)' },
+        { icon: 'ph-bell-slash', l: 'Отложить 10 мин', c: 'var(--color-text)' },
+      ],
+      widgetRows: [
+        { name: 'gateway', v: '503', dot: 'var(--color-accent)', c: 'var(--color-accent-200)' },
+        { name: 'auth', v: 'SSL 9 дн', dot: 'var(--color-accent-600)', c: 'var(--color-neutral-300)' },
+        { name: 'postgresql', v: '18 мс', dot: 'var(--color-neutral-500)', c: 'var(--color-neutral-300)' },
+      ],
+      apps: [],
+      watch: [
+        { k: 'КРИТИЧНО', kc: 'var(--color-accent-200)', title: 'gateway не отвечает', sub: 'push API · 503 · 3 региона', btn: 'Беру', bd: 'var(--color-accent)', bc: 'var(--color-accent-100)' },
+        { k: 'INC-147', kc: 'var(--color-neutral-400)', title: 'Вы ведёте', sub: 'эскалация отменена · статус-страница обновлена', btn: 'Открыть на iPhone', bd: 'var(--color-neutral-700)', bc: 'var(--color-text)' },
+      ],
+      tabInc: [
+        { meta: 'CRITICAL · 14 мин', title: 'gateway: /push-api/health → 503', bg: 'var(--color-bg)', ring: 'inset 0 0 0 1px var(--color-accent-700)' },
+        { meta: 'WARNING · 9 ч', title: 'SSL auth.padelapp.club — 9 дней', bg: 'transparent', ring: 'none' },
+        { meta: 'Решён · вчера', title: 'mailer: timeout 5000 ms', bg: 'transparent', ring: 'none' },
+        { meta: 'Решён · 27 нояб', title: 'Диск / на main — 91%', bg: 'transparent', ring: 'none' },
+      ],
+      err: Array.from({ length: 40 }, (_, i) => ({ h: (i < 28 ? 4 + (i * 7) % 8 : 60 + (i * 13) % 35) + '%', c: i < 28 ? 'var(--color-neutral-600)' : 'var(--color-accent)' })),
+      tabTimeline: [{ t: '03:11', w: 'Первые 503 на /push-api/health' }, { t: '03:12', w: 'Алерт вам: push + Telegram' }, { t: '03:13', w: 'Вы подтвердили с часов' }, { t: '03:14', w: 'Статус-страница обновлена' }],
+      desk: [
+        { k: 'Dozor · production', t: 'сейчас', title: 'Critical: gateway не отвечает', sub: '/push-api/health → 503 из 3 регионов', act: 'flex', bd: 'var(--color-accent-700)' },
+        { k: 'Dozor · production', t: '9 ч назад', title: 'Warning: SSL auth.padelapp.club', sub: 'истекает через 9 дней', act: 'none', bd: 'transparent' },
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>

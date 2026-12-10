@@ -10947,13 +10947,14 @@
         "apps/api/src/app/pipeline.ts",
         "apps/api/src/modules/status/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "an edit is visible on the next domain look-up of the same process (test)",
         "api unit, lint, status integration green"
       ],
       "evidence": [
-        "api lint/typecheck ok; unit 1172 ok; status+public+domains integration 63 ok"
+        "api lint/typecheck ok; unit 1172 ok; status+public+domains integration 63 ok",
+        "reviewer APPROVED r1; api unit 16 files/211 tests, status/public/domains/api integration 8 files/89 tests green on dozor_t309a/b; check-diff OK 8 files"
       ],
       "review": null,
       "blockers": [],

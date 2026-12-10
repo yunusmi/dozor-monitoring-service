@@ -8618,7 +8618,9 @@
         "apps/api/src/app/auth.ts",
         "apps/api/src/modules/incidents/**",
         "apps/api/src/modules/push/authenticator.ts",
-        "apps/api/src/modules/push/authenticator.test.ts"
+        "apps/api/src/modules/push/authenticator.test.ts",
+        "apps/api/src/modules/push/push.integration.ts",
+        "apps/api/src/modules/push/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -11603,12 +11605,15 @@
       "owns": [
         "apps/worker/src/checks/heartbeat/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "one rule across sweep, escalation and janitor",
         "a test fails if the sweep and the janitor disagree"
       ],
-      "evidence": [],
+      "evidence": [
+        "worker lint/typecheck ok; unit 1157 ok; heartbeat+janitor+escalation integration 39 + heartbeat-incidents 7 ok; mutation on a copy fails; check-diff 2 ok",
+        "reviewer APPROVED r1; orchestrator after merging main: worker typecheck ok, src/checks unit 65 ok, heartbeat+janitor+escalation+heartbeat-incidents integration 46 ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

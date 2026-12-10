@@ -227,7 +227,7 @@
 | T-316 | Alerting minors (found during T-061 review) | backend | T-315 | ⬜ TODO |  |  |
 | T-317 | Apps refuse pages addressed to another account (found during T-103 round-2 review): check PushData recipient against the session owner on iOS and Android; iOS push minors | mobile | T-314, T-103, T-112 | ⬜ TODO |  |  |
 | T-318 | Agent results queue follow-ups (found during T-215 review): shared wire schema and queue constants in contracts, API waits for the first broker connect, bound docs, worker README deploy order and dea… | backend | T-215 | ⚙️ CONFIGURED |  |  |
-| T-319 | Imports follow-ups (found during T-084 review): token out of the idempotency request hash, PagerDuty slow-account message, step 3 member re-read, an export seam per owning module | backend | T-084 | 🟡 IN_PROGRESS |  |  |
+| T-319 | Imports follow-ups (found during T-084 review): token out of the idempotency request hash, PagerDuty slow-account message, step 3 member re-read, an export seam per owning module | backend | T-084 | 🔍 IN_REVIEW |  |  |
 | T-320 | Agent results minors (found during T-318 review): first-connect waiters of a session that already failed are not published; runbook precondition on the main queue length | backend | T-318 | ⬜ TODO |  |  |
 | T-321 | Web imports minors (found during T-085 review) | frontend | T-085 | ⬜ TODO |  |  |
 | T-322 | Services SSL/limits test minors (found during T-200 review) | backend | T-200 | ⬜ TODO |  |  |
@@ -265,6 +265,7 @@
 | T-355 | Cloud checks of the worker, the worker domain proof probe, the api domains verifier, alerting channel tests (api channel-test.ts) and worker webhook deliveries (worker.ts webhookDns) resolve through … | implementer | T-203 | ⚙️ CONFIGURED | security review APPROVED r1 + follow-up 3c08215a APPROVED; checkers 3236, agent 115, worker unit 1182 (+push test 8), worker integration 13 files/94 on t355a, api unit 81 files/1189, api integration … |  |
 | T-356 | A domain revoked or deleted on the domains screen releases the status page claims it covered at once (found during the T-309 review): settleLook's revoke and remove clear status_pages.domain_verified… | implementer | T-309 | ⚙️ CONFIGURED | reviewer CHANGES_REQUESTED r1 (deadlock vs status editor, skipped in-flight confirmations), APPROVED r2; api unit 84 files/1228, domains/status/public/services integration 12 files/117 on dozor_t356a… |  |
 | T-357 | The status module's own revoke releases the other pages under a revoked DNS row at once (found during the T-356 review, data correctness): status.controller.ts #settleLook, when a verify-domain look … | implementer | T-356 | ⚙️ CONFIGURED | reviewer APPROVED r1 + follow-up b7f37cda APPROVED; api unit 84/1234, status/domains/public integration 9 files/89 on dozor_t357a/b; check-diff OK 3 files |  |
+| T-358 | Expired idempotency keys are deleted (found during the T-319 review, data retention): nothing removes idempotency_keys rows after their 24 h TTL, so stored answers (may hold personal data) and SHA-25… | implementer | T-319 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

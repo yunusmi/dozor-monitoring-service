@@ -11377,12 +11377,14 @@
         "apps/api/src/modules/agents/handoff.test.ts",
         "apps/worker/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "when a first-connect waiter times out, waiters queued after it for the same session fail too (no r2,r1,r2 reorder), with a test",
         "the dead-letter replay runbook step 1 requires the main queue to be well below its 1M limit (reject-publish nacks the shovel)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review APPROVED + post-review commit fcf973bb CONFIRMED by the same reviewer; regression tests failed on the old handoff.ts (3) and pass now; handoff.test 21/21, agents unit 115, api unit 1251 (implementer, before fcf973bb); api typecheck and eslint clean; check-diff OK 3 files; handoff/agents integration pending on the Mac"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

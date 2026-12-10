@@ -12523,7 +12523,7 @@
       "owns": [
         "apps/api/src/modules/status/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "pages under a DNS row revoked from the status editor are released in the same transaction and answer 404 in the same process",
         "lock order as T-356",
@@ -12533,8 +12533,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-10T03:47:25.089Z"
     }
   ]
 }

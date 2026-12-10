@@ -5749,7 +5749,8 @@
         "apps/api/src/modules/domains/probe-steps.integration.ts",
         "apps/api/src/modules/status/status-probe.integration.ts",
         "apps/api/src/modules/push/README.md",
-        "apps/api/src/modules/telegram/README.md"
+        "apps/api/src/modules/telegram/README.md",
+        "apps/api/src/modules/push/push.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

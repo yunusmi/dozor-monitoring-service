@@ -1,68 +1,106 @@
 # Status
 
-**2026-12-10, morning (10:15).** Packages 2-4 of the coverage map (`docs/COVERAGE.md`) are being finished by parallel Opus agents; package 5
-(mobile) starts with the owner today, package 6 (platform) later. The roadmap is `.claude/tasks/roadmap.json`; read it in `TASKS.md`.
-Decisions are in `docs/DECISIONS.md`, deferred review minors in `docs/MINORS.md`, **owner questions with recommendations in
-`docs/OWNER_QUESTIONS.md`**.
+**2026-12-10, evening (handoff to the Mac).** Orchestration moves from the Windows laptop to the owner's MacBook (owner's decision,
+2026-12-10). The Windows session stops launching work after this checkpoint. The roadmap is `.claude/tasks/roadmap.json`; read it
+in `TASKS.md`. Decisions are in `docs/DECISIONS.md`, deferred review minors in `docs/MINORS.md`, **owner questions with
+recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since today: `design_handoffs/design_handoff_dozor/`.
+
+## Handoff to the Mac (read first)
+1. `git pull` on main. Dev stand: `cd infra/dev && docker compose -p dozor-dev -f dev.compose.yml up -d --wait` (see
+   `infra/dev/README.md`; never `down -v`). Harness self-test:
+   `node --test .claude/hooks/tests/*.test.mjs scripts/harness/tests/*.test.mjs` (first run on macOS; report anything red).
+2. Create test slots for the runs below with `sh infra/dev/db.sh create <slot>` (the Windows slots do not exist on the Mac).
+3. Run the checks that were skipped on Windows (heavy runs moved to the Mac), then the gate `node scripts/harness/gate.mjs run`.
+   Fix red results as tasks of their own ("found during" the task named here):
+   - database (`cd packages/database`, `DOZOR_IT_DATABASES=dozor_<a>,dozor_<b> DOZOR_IT_NESTED_TIMEOUT_MS=7200000 pnpm exec vitest run
+     --config config/vitest.integration.mjs ...`): `src/client/integration/migrations.integration.ts` (0003-99, 0004-02, 0004-03 up/down/up),
+     `src/models/ops/storage-p23.integration.ts` (T-251).
+   - api (`cd apps/api`, `DOZOR_IT_DATABASES=... pnpm exec vitest run --config test/vitest.integration.config.ts ...`):
+     `src/modules/checks/run-now.integration.ts` (T-253, two API processes, needs the slot's RabbitMQ vhost),
+     `src/modules/agents/agents.integration.ts`, `src/modules/agents/handoff.integration.ts`, `src/modules/checks/checks.integration.ts`
+     (T-253, T-320), `src/modules/alerting` (T-316), `src/modules/orgs src/modules/auth src/modules/public src/modules/me
+     src/modules/status src/modules/incidents/status-page.integration.ts` (T-251).
+   - worker (`cd apps/worker`, `DOZOR_IT_SLOT=<a> pnpm exec vitest run --config vitest.integration.config.ts ...`):
+     `src/domains/reverify.integration.ts`, `src/janitor/scopes.integration.ts` (T-359), `src/notifier/invite/invite.integration.ts`,
+     `src/notifier/oncall/worker.integration.ts`, `src/integration/notifier-wiring.integration.ts` (T-251).
+   - full unit suites once: `pnpm test` from the root.
+4. Then continue with **Next** below.
+
+## Working rules of the owner (they lived in the Windows session's memory)
+- Every subagent, implementers and reviewers, runs on **Opus** (`model: "opus"`).
+- Work strictly from the design handoff and the coverage map `docs/COVERAGE.md`. Remaining spec features first.
+- **No invented tasks.** Review minors go to `docs/MINORS.md`, batched for the end. Only security or data-correctness findings get a
+  task ("found during T-NNN") or are fixed before the merge.
+- Faster waves: larger coherent tasks, several agents in parallel (2-5), one review round for low-risk code, migration tasks one at a time.
+- Flow per task: claim → worktree `.claude/worktrees/T-NNN` on `feat/T-NNN-slug` → implementer → IN_REVIEW → `reviewer` agent → the
+  orchestrator runs the tests and `check-diff` → CONFIGURED with evidence → decision row in DECISIONS.md, minors in MINORS.md, owner
+  questions in OWNER_QUESTIONS.md → merge into main. The executor never approves its own review; a post-review commit is confirmed by
+  the same reviewer.
+- Owns: an implementer stops and lists paths outside owns; the orchestrator widens owns in roadmap.json (then `render --out TASKS.md`,
+  `validate`, commit) and resumes it.
+- No permission prompts for routine steps (`guard.askMode: "allow"`); guard denials are reported to the owner, never worked around.
+- main is pushed by the owner (G-PUSH-PROT); `feat/*` pushes are allowed. Never `git stash`, never `docker compose down -v`.
+- The full gate, E2E (T-120), qa-live and the T-121 security review were deferred to the end by the owner.
+- Reply to the owner in Russian.
 
 ## Checkpoint
-- The integration branch is `main` (local, not pushed). Pushes of `feat/*` to origin are allowed (owner, 2026-12-09); main is not pushed.
-- Tracker: about 290 CONFIGURED; the rest is mobile, platform, owner-blocked or batched minors (see `TASKS.md`).
-- Merged overnight 2026-12-09/10: T-287, T-348, T-177, T-343, T-345, T-296, T-340, T-351, T-335, T-279, T-350, T-344 (menu and X7),
-  T-238 (archived environments, rest), T-282 (refresh race), T-213 (unverified-domain limits), T-254 (invite to an unconfirmed address),
-  T-352 (K4 SAN, SSL tab), T-269 (status/public contracts), T-346 (outbox index 0003-94), T-277 (domain re-verification),
-  T-229 (notifier take-time expiry), T-354 (notify queue declared before the relay publishes), T-182 (secrets fill), T-244 (onboarding
-  steps 3-4), T-272 (one probe gate for domains and status), T-211 (per-endpoint body limits), T-274 (status feed days in the company
-  zone, subscriber cap). T-227 closed as done in T-200.
-- Merged in the morning 2026-12-10: T-306, T-247, T-267, T-297, T-284, T-203 (public resolvers for test runs), T-278, T-331
-  (one rule for where a check lives), T-309 (domain cache after status edits), T-239 (action tokens bound to their incident),
-  T-355 (public resolvers and the Dozor deny list everywhere), T-252 (agent discoveries, 0003-96), T-299 (API decision instant),
-  T-281 (one in-flight cap), T-205 (verify-email password_kept), T-356 (domains-screen revoke/delete releases page claims),
-  T-295 (public page name), T-323 (p95 without null latencies, 0003-98).
-- Data/security bugs found and fixed in the morning: T-323 (Timescale put null latencies into a neighbour bucket: p95 wrong
-  everywhere), T-239 (a push action token could act on another incident), T-355 (cloud probes could resolve internal names through
-  the machine resolver), T-356 review (deadlock between a domain delete and a status-page rename; a concurrent confirmation kept its
-  claim), T-252 (unbounded discovery write rate), T-274 (subscriber-cap enumeration).
-- Data-correctness bugs found and fixed overnight: T-335 (the notifier never paged the cover of an on-call member who left the
-  company), T-282 (refresh race losers stalled 30 s and answered 503), T-354 (notifications on a fresh RabbitMQ vhost waited 60 s),
-  T-274 review (the subscriber cap first revealed whether an address was subscribed; fixed before merge).
-- iOS and Android code has never been compiled here. The full gate, qa-live and e2e are deferred to the end (owner's decision).
+- Tracker: about 300 CONFIGURED; the rest is mobile, platform, owner-blocked or batched minors (see `TASKS.md`).
+- Merged on 2026-12-10 (afternoon/evening): T-357 (status-module revoke releases sibling claims), T-319 (import token out of the
+  idempotency hash), T-334 (built-in notification templates), T-314 (push token ownership, 0004-02), T-152 (audit sources
+  telegram/push/system, 0003-99; deploys and maintenance answered 500 before), T-359 (worker audit source system), T-321 (web imports
+  minors), T-322 (services tests), T-316 (alerting minors), T-320 (agent results order), T-253 (run a check now, cross-process relay).
+- Merged in the morning 2026-12-10: T-306, T-247, T-267, T-297, T-284, T-203, T-278, T-331, T-309, T-239, T-355, T-252, T-299, T-281,
+  T-205, T-356, T-295, T-323.
+- Data/security bugs fixed today: T-323 (Timescale put null latencies into a neighbour bucket), T-239 (a push action token could act on
+  another incident), T-355 (cloud probes could resolve internal names), T-356/T-357 (claims kept after revoke/delete; a deadlock),
+  T-319 (token in the idempotency hash), T-314 (a phone kept getting the previous account's pages), T-152 (deploys/maintenance 500),
+  T-320 (agent results could be published out of order after a first-connect timeout).
+- iOS and Android code has never been compiled (package 5, with the owner on the Mac).
 
-## In flight (resume here)
+## In flight
 | Task | State | Next step |
 |---|---|---|
-| T-357 status-module revoke releases sibling page claims | approved r1, implementer fixing a parent-covered case + test flake | my tests, merge |
-| T-152 audit sources (Q-62), migration 0003-99, orgsUsage contract | implementer | review, DB + api integration, merge |
-| T-319 imports follow-ups (token out of the idempotency hash) | implementer | review, merge |
-| T-334 built-in notification templates shared by worker and API | implementer | review, merge |
+| T-251 invite mail through the outbox (0004-03), one SMTP mailer per API process | review r1 CHANGES_REQUESTED (retry window docs), implementer fixing | same reviewer confirms, merge |
 
 ## Next
-- After T-152 frees endpoint-table and core recorded.ts: T-349 (indexes; renumber to the next free migration), T-261, T-209, T-253;
-  after T-334: T-251. Migration tasks (T-196, T-275, T-270, T-186, T-192) one at a time.
-- Waiting for the owner: T-353 (checks on a revoked domain, Q-06), T-068 (agent self-update: is it wanted, T-075 question), T-082/T-235
-  (AI model, Q-13), T-167 (Q-46).
-- Batched minors at the end (`docs/MINORS.md` and the minors tasks), then T-121 security review, T-120 E2E, qa-live, full gate.
+- Spec features: T-209 (audited heartbeat URL reveal, X5), T-261 (on-call contract gaps). Both own `contracts/src/endpoint-table.ts`:
+  one at a time.
+- Security/data follow-ups: T-358 (expired idempotency keys deleted, migration 0004-01), T-360 (run-now relay robustness).
+- Migrations one at a time, next free numbers after 0004-03: T-349 (reserved 0003-97, renumber), T-196, T-275, T-270, T-186, T-192.
+  T-255 (fewer round trips in the tenant scope) after them.
+- Waiting for the owner: T-353 (Q-06), T-068 (agent self-update, T-075 question), T-082/T-235 (AI model, Q-13), T-167 (Q-46),
+  T-324 (Q-119), T-230 and package 5 (mobile).
+- At the end: batched minors (`docs/MINORS.md` and the minors tasks), T-121 security review, T-120 E2E, qa-live, full gate.
 
 ## Waits for the owner
-- `docs/OWNER_QUESTIONS.md`: every interim choice of the night with a recommendation.
-- Older open questions are in `TASKS.md`: Q-46 (T-167 web screens against the real API), Q-114 (Telegram), Q-13 (AI model, T-082),
-  Q-119 (Terraform), Q-120, Q-121, Q-122, Q-98, Q-58, Q-84, Q-24 (deny list), Q-62 (audit sources), Q-102 (company size).
-- Mobile (today, with the owner): the apps never send the sign-up password to verify-email, so every app sign-up clears it and mails a reset link (T-205 owner question).
-- Mac runner (`dozor-mac`): agreed, the owner sets it up when ready; then `mac-checks.yml`.
-- Operations notes for production: redact `/api/v1/heartbeat/*` in proxy logs; admin app CSP (T-206); migrations 0003-21, 0003-70 and
-  0003-94 build plain indexes (quiet window; 0003-94 only after the T-287 worker runs everywhere); every worker sets
-  `WORKER_NOTIFIER=on|off`; status mail needs `STATUS_LINK_KEYS` and `STATUS_PUBLIC_URL`; scheduled sends `WORKER_SCHEDULED_SENDS`;
-  domain re-verification `DOMAIN_REVERIFY_*` (T-277); `CLOUD_PROBE_DENY_CIDRS` is required in production on every API and worker
-  (T-355; egress UDP/TCP 53 to `CLOUD_PROBE_RESOLVERS`); after migration 0003-98 run once as dozor_owner outside a transaction
-  `CALL refresh_continuous_aggregate('public.check_results_1h', NULL, NULL)` and the same for `public.uptime_daily` (T-323).
-- Deletion, only on a yes: stray test databases and slots of finished tasks, `dozor-sequelize-*` in `%TEMP%`, merged worktrees and
-  branches (about 250 worktrees under `.claude/worktrees`), the leftover `.claude/worktrees/diag-notify` and `.claude/worktrees/t182b-mut` directories.
+- `docs/OWNER_QUESTIONS.md`: every interim choice with a recommendation (today: T-205, T-323, T-334, T-314, T-253, T-251).
+- Older open questions are in `TASKS.md`: Q-46, Q-114, Q-13, Q-119, Q-120, Q-121, Q-122, Q-98, Q-58, Q-84, Q-24, Q-102.
+- Mobile: the apps never send the sign-up password to verify-email (T-205); APNs notices without an incident carry no recipient and
+  Q-116(4) sign-out unregister (T-314); T-230 auth contract.
+- Operations notes for production:
+  - redact `/api/v1/heartbeat/*` in proxy logs; admin app CSP (T-206);
+  - migrations 0003-21, 0003-70 and 0003-94 build plain indexes (quiet window; 0003-94 only after the T-287 worker runs everywhere);
+  - every worker sets `WORKER_NOTIFIER=on|off`; status mail needs `STATUS_LINK_KEYS` and `STATUS_PUBLIC_URL`; scheduled sends
+    `WORKER_SCHEDULED_SENDS`; domain re-verification `DOMAIN_REVERIFY_*` (T-277);
+  - `CLOUD_PROBE_DENY_CIDRS` is required on every API and worker (T-355; egress UDP/TCP 53 to `CLOUD_PROBE_RESOLVERS`);
+  - after 0003-98, once as dozor_owner outside a transaction: `CALL refresh_continuous_aggregate('public.check_results_1h', NULL, NULL)`
+    and the same for `public.uptime_daily` (T-323);
+  - deploy order: 0003-99 before the worker of T-359 (audit source system); 0004-03 → worker → API for T-251; a worker with
+    `NOTIFIER_EMAIL=on` now needs `ENCRYPTION_KEY` (T-251) and optionally `PUBLIC_URL`;
+  - with `AMQP_URL` set every API process opens one more broker connection (T-253 command relay).
+- Deletion, only on a yes (Windows laptop): stray test databases and slots, `dozor-sequelize-*` in `%TEMP%`, merged worktrees and
+  branches under `.claude/worktrees`, the leftover `diag-notify`, `t182b-mut` and the old `T-314` worktree.
 
 ## Test notes
 - A full database integration run on a loaded machine needs `DOZOR_IT_NESTED_TIMEOUT_MS` above the 40-minute default (7200000 worked).
-- Load-flaky (pass alone): web onboarding focus test under a full run, worker T-210 escalation after push.integration (MINORS), T-278.
+- Load-flaky (pass alone): web onboarding focus test under a full run, worker T-210 escalation after push.integration, T-278;
+  T-320 handoff tests use real timers (300/150 ms).
+- core package tests run through `pnpm test` (scripts/run-tests.mjs, node:test), not vitest.
 
 ## Harness
-- G-HARNESS refuses a subagent's read-only `node -e` on roadmap.json; reviewers cannot run node (the orchestrator runs tests and check-diff).
-- Subagents may not merge main; the orchestrator merges main into worktrees.
-- Agents sometimes leave a hung `python -` process (a stray heredoc); check `tasklist | grep python` after a wave.
+- G-HARNESS refuses a subagent's read-only `node -e` on roadmap.json and reviewers cannot run node: the orchestrator runs tests and
+  `check-diff`. The guard also refuses command text with `.env` names and greps over `*.json` (G-SECRET).
+- The orchestrator merges main into worktrees before review and merge. A worktree stays bound to its first agent (G-WORKTREE): a new
+  agent on an old task gets a fresh worktree.
+- Never `cd` into a worktree in the main session (running subagents follow its cwd); use `git -C` or a subshell.
+- Agents sometimes leave a hung `python -` process or a background `gate.mjs run`; check after a wave.

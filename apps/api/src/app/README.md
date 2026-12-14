@@ -3,6 +3,47 @@
 NestJS on Express. `src/main.ts` starts the process with `DATABASE_URL` and `ENCRYPTION_KEY` (optional `PORT`, default 3000, and `HOST`,
 default 0.0.0.0). A remote database is reached with TLS (certificate verified), 127.0.0.1/localhost/::1 without.
 
+## Configuration (`config.ts`, `apps/api/.env.example`)
+
+Required: `DATABASE_URL`, `ENCRYPTION_KEY`. Everything else is optional; a wrong value stops the start with a `ConfigError` that
+names the variable and the problem, never the value. Modules read some variables of their own (their README).
+
+| Variable | Default | What |
+|---|---|---|
+| `HOST`, `PORT` | `0.0.0.0`, `3000` | where the API listens |
+| `DATABASE_CA_FILE` | none | PEM file of the authority of a REMOTE database with a private CA (refused for a local one); still verified |
+| `TRUSTED_PROXIES` | none | proxies whose `X-Forwarded-For` gives the client address: addresses, CIDR blocks of at least /8 (IPv4) or /32 (IPv6), or `loopback`, `linklocal`, `uniquelocal` (wide: all of RFC 1918); at most 64 entries |
+| `RATE_LIMIT_ADDRESS_PER_MINUTE` | 1200 | requests per minute of one address (IPv6 by /64), before anything is read; 1..1000000 |
+| `RATE_LIMIT_CALLER_PER_MINUTE` | 600 | requests per minute of one caller (person, API token, agent) after authentication; 1..1000000 |
+| `CALLER_MAX_IN_FLIGHT` | 16 | requests of one caller running at once (an anonymous one by its address); 1..1000 |
+| `MACHINE_MAX_IN_FLIGHT` | 32 | requests of one agent or heartbeat URL running at once; 1..1000 |
+| `AMQP_URL` | none | RabbitMQ of the relays between API processes (realtime events, agent commands) and of agent results to the worker; the rule of the worker: `amqp://` only on this machine, `amqps://` for a remote host. None: one API process (refused with `NODE_ENV=production` by the agents module). Modules (the ws relay, the agents command relay and results handoff) take it from the `AMQP_URL` token, never from the environment |
+
+The limit values are Q-72 (open) parameters. **Every limit is per process**: the address and caller windows, the in-flight caps and the
+heavy-read gates of the audit module live in the memory of ONE process. With N API processes behind a balancer a client gets up to N
+times each of them; size the values (and `poolMax` of all processes together against the database) for that, or run one API process
+per database until the limits are shared.
+
+### Deployment behind a proxy
+
+Behind a proxy or balancer the socket address of every request is the proxy's: without `TRUSTED_PROXIES` all clients share ONE address
+bucket and one anonymous in-flight slot set. List the proxies in `TRUSTED_PROXIES` (the exact addresses, not a wide name if avoidable);
+then `X-Forwarded-For` is read, only from those addresses (Express `trust proxy` with that list, never `true`), for HTTP and for
+WebSocket upgrades alike (`modules/ws/address.ts`). Without it the process logs a warning once when it apparently runs behind a proxy:
+at the start when `HOST` is an address of this machine only (`api.proxy_untrusted`; `config.ts`, `proxyHint`), else on the first
+request that carries `X-Forwarded-For` or `Forwarded` (`api.forwarded_header_untrusted`; `rate-limit.ts`, `ForwardedHeaderWarning`, in
+the address-limit middleware of `bootstrap.ts`). The header is never logged and never used as an address.
+
+### Idempotency-Key and the keyring (T-173)
+
+The request hash of a key row is an HMAC-SHA256 under the keyring label `dozor/v1/mac/idempotency` (`@dozor/crypto/hmac`), so a stored
+hash of a body with a secret value cannot be searched with a list of candidates. A stored hash matches when it is the MAC under ANY key
+of `ENCRYPTION_KEY` (a rotation keeps the rows of the day valid) or the bare SHA-256 that rows written before T-173 hold. Rows expire
+24 h after their insert (`IDEMPOTENCY_TTL_MS`, the only TTL; expired rows are deleted before a compare), so 24 h after the last process
+of the old release stopped, only MACs are left and the legacy compare can be removed. During the rolling deploy an OLD process compares
+its SHA-256 with a MAC row written by a new one: a retry of the same request that reaches it answers 409 `idempotency_conflict` (a
+client retrying with a new key, or after the deploy, is not affected).
+
 ## How to add a module (T-030 ... T-090)
 
 1. Create `src/modules/<name>/module.ts` (the directory is your `owns`). It is found by its directory; no other file changes.
@@ -61,7 +102,7 @@ default 0.0.0.0). A remote database is reached with TLS (certificate verified), 
 | `decodeCursor`, `encodeCursor`, `keysetQuery`, `toPage` (+ types) | lists |
 | `findMemberByEmail`, `checkAuthRoles`, `checkMember`, `enforceFieldRoles`, `roleOfAction` | members and roles |
 | `viewScope`, `tokenViewScope`, `isObjectScoped` | viewing routes of callers limited to some environments (see "Limited members") |
-| `DATABASE`, `KEYRING`, `LOGGER`, `CLOCK`, `LIMITERS`, `IN_FLIGHT`, `PROBE_SLOTS`, `AUTHENTICATORS` | injection tokens, all from the global foundation module: inject them in any module without importing anything |
+| `DATABASE`, `KEYRING`, `LOGGER`, `CLOCK`, `LIMITERS`, `IN_FLIGHT`, `PROBE_SLOTS`, `AUTHENTICATORS`, `AMQP_URL` | injection tokens (`AMQP_URL`: the checked broker URL or null), all from the global foundation module: inject them in any module without importing anything |
 | `ApiDatabase`, `ApiModels`, `Clock`, `Logger`, `RequestLimiters`, `RateLimiter`, `InFlightLimits`, `InFlightLimiter` | types of what those tokens give |
 | `anonymousInFlightKey` | the in-flight key of an anonymous address, the one the gate uses: a module that caps a path outside the pipeline takes a slot of `IN_FLIGHT` under it, never a cap of its own (T-281) |
 | `Authenticator`, `AuthRequest`, `Principal`, `readCookie`, `addressKey` | own authenticators, gateways (cookie of an upgrade, address key of the rate limit) |
@@ -74,8 +115,8 @@ Import from `app/index.ts` only, not from the files behind it.
 | Step | Where |
 |---|---|
 | address rate limit (before anything is read) | `bootstrap.ts`, `rate-limit.ts` |
-| authentication by the `auth` list of the descriptor; caller rate limit; `insufficient_scope` for tokens | `auth.ts` |
-| in-flight cap (429 before the body is read): one slot of `IN_FLIGHT` per caller, an anonymous one by its address; the same pair for every route and module of the process, released when the pipeline ends (success, error, a client that went away) | `bootstrap.ts` (`InFlightGate`), `rate-limit.ts` |
+| authentication by the `auth` list of the descriptor (`AuthGuard`, a Nest guard); caller rate limit; `insufficient_scope` for tokens | `auth.ts` |
+| in-flight cap (429 before the body is read): one slot of `IN_FLIGHT` per caller, an anonymous one by its address; the same pair for every route and module of the process, released when the pipeline ends (success, error, a client that went away). Nest runs guards before interceptors, so the guard has authenticated the caller (and counted its rate limit) before the gate can refuse it: the slot is keyed by the caller, a wrong credential is 401, never 429 | `bootstrap.ts` (`InFlightGate`, an interceptor around the pipeline), `rate-limit.ts` |
 | body: byte limit, scan of depth, keys and numeric strings before `JSON.parse` (Q-38) | `json-body.ts` |
 | a route whose descriptor has no body reads at most 64 bytes (413 above, also chunked); a heartbeat URL drops a non-JSON one (`curl -d`) | `body-policy.ts` |
 | params, query, body by the zod schemas of the descriptor (`ContractPipe`) | `input.ts` |
@@ -84,12 +125,12 @@ Import from `app/index.ts` only, not from the files behind it.
 | an API token read again in it (`Authenticator.reread`, share lock for a change), its scopes and environments checked again | `pipeline.ts`, `auth.ts` |
 | member read in it (share lock for a change), role from the action of the descriptor, company-wide action refused to a limited member, the environments of the company read for a limited member on a viewing route | `access.ts`, `pipeline.ts` |
 | `fieldRoles`: an own key of the sent body (also null) needs its role; tokens never | `access.ts` |
-| `Idempotency-Key`: row inserted first, replay of the stored answer, conflict for another request; `{org}` is hashed as the resolved id | `idempotency.ts`, `pipeline.ts` |
+| `Idempotency-Key`: row inserted first, replay of the stored answer, conflict for another request; `{org}` is hashed as the resolved id; the hash is a keyed MAC (see "Idempotency-Key and the keyring") | `idempotency.ts`, `pipeline.ts` |
 | handler; an audited endpoint must have called `ctx.audit.record`, a viewing route of a limited caller `viewScope` / `tokenViewScope` (else 500 and rollback) | `pipeline.ts`, `audit.ts`, `access.ts` |
 | answer checked by the contract, stored for the key, COMMIT (also of `ctx.scopes`) | `pipeline.ts`, `public-scopes.ts` |
 | `ctx.afterCommit` callbacks (only after that COMMIT), then the answer as a web `Response` with its own status | `pipeline.ts`, `context.ts` |
 | every answer: `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin` | `bootstrap.ts` |
-| any error: `{error:{code,message,field?}}`; a server fault is logged, error and request redacted separately | `errors.ts`, `error-filter.ts`, `logger.ts` |
+| any error: `{error:{code,message,field?}}`; a server fault is logged, error and request redacted separately. `ApiErrorFilter` (the global filter) passes everything to `ErrorFilter`; before routing (an error of Express itself) a 4xx status counts as the client's, after it only an `ApiError` or a Nest exception does, a bare status is a 500 | `bootstrap.ts` (`ApiErrorFilter`), `errors.ts`, `error-filter.ts`, `logger.ts` |
 
 ## Limited members
 
@@ -172,7 +213,7 @@ difference stays: a source tree without `src/modules` refuses to start, a bundle
 
 - Open questions used as parameters: Q-46 (company on paths without `{org}`: header `X-Dozor-Org`), Q-54 (PLACEHOLDER: a repeated key
   whose answer is not stored gets 409 `idempotency_in_progress` with the neutral message of a running request, `notRepeatable` in
-  `idempotency.ts`), rate limit values, trust of a proxy address.
+  `idempotency.ts`), Q-72 (rate limit values, all per process: see "Configuration").
 - The address rate limit keys IPv6 by /64 and evicts the oldest window when its table is full (it never refuses an unknown key).
 
 ## Network probes outside the transaction (T-202, `probe-steps.ts`)

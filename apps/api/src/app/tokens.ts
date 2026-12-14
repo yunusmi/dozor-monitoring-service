@@ -25,3 +25,8 @@ export const LIMITERS = Symbol('dozor.limiters');
 export const IN_FLIGHT = Symbol('dozor.in-flight');
 /** `ProbeSlots` of ./probe-steps.ts: the caps of the probes that run outside the transaction of their request (T-202). */
 export const PROBE_SLOTS = Symbol('dozor.probe-slots');
+/**
+ * `string | null`: the broker URL, AMQP_URL as config.ts checked it (T-173); null: no broker, one API process. Modules take it from here,
+ * never from the environment. It may carry a password: never logged.
+ */
+export const AMQP_URL = Symbol('dozor.amqp-url');

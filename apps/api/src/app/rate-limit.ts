@@ -14,7 +14,10 @@
 //   database pool, `poolMax` of every process together) for that, or keep one API process per database until the limits are shared.
 // - Behind a proxy or balancer, the address of every request is the proxy's: all clients share one address bucket. List the proxies in
 //   TRUSTED_PROXIES (addresses or CIDR blocks); then X-Forwarded-For is read, and only from those addresses (Express `trust proxy`
-//   with that list, never `true`). WebSocket upgrades do not pass Express and still key by the socket address.
+//   with that list, never `true`). WebSocket upgrades do not pass Express; since T-172 the gateway keys them by the same rule
+//   (`modules/ws/address.ts`: the forwarded client behind TRUSTED_PROXIES, else the socket address).
+//   Without TRUSTED_PROXIES the process warns once when it apparently runs behind a proxy: HOST of this machine only at the start
+//   (config.ts `proxyHint`), a forwarded header on a request at run time (`ForwardedHeaderWarning`).
 import { isIPv4, isIPv6 } from 'node:net';
 import { ApiError } from './errors.ts';
 
@@ -85,6 +88,28 @@ export function addressKey(remote: string | undefined): string {
 /** The in-flight key of an anonymous caller: `anon:` and the key of its address, the same bucket for every route it calls. */
 export function anonymousInFlightKey(remote: string | undefined): string {
   return `anon:${addressKey(remote)}`;
+}
+
+/**
+ * Warns ONCE per process when a request carries X-Forwarded-For or Forwarded while no proxy is trusted (TRUSTED_PROXIES empty): the API
+ * apparently runs behind a proxy, and every client then shares the proxy's address bucket. Any client may send the header itself, so it
+ * is only a hint; the header is never read for an address and never logged. With trusted proxies it never warns.
+ */
+export class ForwardedHeaderWarning {
+  #pending: boolean;
+  readonly #warn: () => void;
+
+  constructor(trustedProxies: readonly string[], warn: () => void) {
+    this.#pending = trustedProxies.length === 0;
+    this.#warn = warn;
+  }
+
+  observe(headers: Readonly<Record<string, string | readonly string[] | undefined>>): void {
+    if (!this.#pending) return;
+    if (headers['x-forwarded-for'] === undefined && headers['forwarded'] === undefined) return;
+    this.#pending = false;
+    this.#warn();
+  }
 }
 
 export class RateLimiter {

@@ -12799,14 +12799,16 @@
         "apps/android/app/src/main/java/dev/dozor/alerts/**",
         "apps/android/app/src/test/java/dev/dozor/alerts/**"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "level parsed strictly per contract on both apps",
         "a page without a level keeps the current fallback",
         "parser tests for malformed values",
         "stale 'not in the contract yet' comments gone"
       ],
-      "evidence": [],
+      "evidence": [
+        "owner 2026-12-14: moved to docs/MINORS.md (not a security or data finding)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

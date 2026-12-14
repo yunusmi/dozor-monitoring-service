@@ -12936,14 +12936,16 @@
         "apps/web/src/features/heartbeat/fake.ts",
         "apps/web/src/features/heartbeat/contract.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "contracts-boundary.test.ts green",
         "heartbeat tests green",
         "web typecheck and lint green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web typecheck+lint green; web test 84 files 2222 passed incl. contracts-boundary 8/8 and heartbeat 19/19; check-diff OK 2 files"
+      ],
+      "review": "reviewer ab04ae482938eda34 APPROVED r1, no findings",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",

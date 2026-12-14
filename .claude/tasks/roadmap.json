@@ -11037,14 +11037,16 @@
         "apps/web/src/features/auth/validation.ts",
         "apps/web/src/features/auth/auth.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "legacy link shows the expired text (test)",
         "readTokenOnce gone",
         "web tests, tsc, lint green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web 85 files 2260/2260, typecheck 0, lint 0, check-diff OK 4 files, gate GREEN; test failed before the fix"
+      ],
+      "review": "APPROVED by an Opus reviewer (r1), 2 minors to MINORS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

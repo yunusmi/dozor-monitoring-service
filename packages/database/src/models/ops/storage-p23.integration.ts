@@ -453,6 +453,22 @@ describe('the owner and the migration are not limited by the trigger', () => {
       withClient('dozor_system', async (relay) => (await relay.query<{ n: number }>('SELECT count(*)::int AS n FROM public.outbox WHERE org_id = $1 AND kind = $2', [c.orgId, kind])).rows[0]?.n ?? -1);
     const relayMayDelete = (): Promise<{ d: boolean } | undefined> =>
       withClient('dozor_owner', async (owner) => (await owner.query<{ d: boolean }>(`SELECT has_table_privilege('dozor_system', 'public.outbox', 'DELETE') AS d`)).rows[0]);
+    // The up of 0003-92 writes outbox_kind_check with the kinds of its own time; later migrations (0004-03 invite_email, and any kind after
+    // it) widened that list. So the constraint is put back exactly as the catalog had it before, and every outbox constraint is compared:
+    // the slot is shared by the files that run after this one.
+    const constraints = (): Promise<Record<string, string>> =>
+      withClient('dozor_owner', async (owner) =>
+        Object.fromEntries(
+          (
+            await owner.query<{ name: string; def: string }>(
+              `SELECT conname AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = 'public.outbox'::regclass ORDER BY conname`,
+            )
+          ).rows.map((r) => [r.name, r.def]),
+        ),
+      );
+    const before = await constraints();
+    const kindCheck = before['outbox_kind_check'];
+    expect(kindCheck).toMatch(/^CHECK \(/);
     expect(await count('realtime')).toBe(1);
     expect(await count('notify')).toBe(1);
     let down = false;
@@ -464,9 +480,19 @@ describe('the owner and the migration are not limited by the trigger', () => {
       expect(await relayMayDelete()).toEqual({ d: false });
       expect(await insertRealtime(c)).toBe('23514');
     } finally {
-      if (down) await migration.up(sequelize.getQueryInterface());
-      await sequelize.close();
+      try {
+        if (down) {
+          await migration.up(sequelize.getQueryInterface());
+          // the definition comes from the catalog of this slot, not from input
+          await withClient('dozor_owner', (owner) =>
+            owner.query(`ALTER TABLE public.outbox DROP CONSTRAINT outbox_kind_check, ADD CONSTRAINT outbox_kind_check ${String(kindCheck)}`),
+          );
+        }
+      } finally {
+        await sequelize.close();
+      }
     }
+    expect(await constraints()).toEqual(before);
     expect(await relayMayDelete()).toEqual({ d: true });
     expect(await insertRealtime(c)).toBeNull();
   });

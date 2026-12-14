@@ -9,7 +9,7 @@
 //    environments (`<=`, "31 days or more", params.ts ARCHIVED_ENV_PURGE_AFTER_MS);
 //  - is idempotent: the DELETE checks the rule again on its own snapshot, and a second run finds nothing more to do. For rounds and
 //    heartbeat runs the DELETE re-checks only the age and the verdict, not the keep rules (60 newer decided rounds; a newer signal of
-//    the same event, a terminal signal after a start). That is safe because these conditions only become more true over time: what makes
+//    the same event, not the first start of the run in progress). That is safe because these conditions only become more true over time: what makes
 //    a row deletable is newer rows of its check, which keep being added, and the newest ones are never deletable themselves.
 // Nothing here reads or writes audit_log rows except the read of their times in ORPHANS_SQL.
 import { INCIDENT_COLUMNS } from '../../incidents/rows.ts';
@@ -30,8 +30,11 @@ export const CLOCK_SQL = "SELECT date_trunc('milliseconds', statement_timestamp(
 /** dozor_system: companies after the cursor $1 (NULL = from the first), $2 at most. */
 export const COMPANIES_SQL = 'SELECT id FROM orgs WHERE ($1::uuid IS NULL OR id > $1::uuid) ORDER BY id LIMIT $2';
 
-/** dozor_system: environments archived before $1, after the key ($2, $3) (NULLs = from the first), $4 at most. */
-export const ARCHIVED_ENVS_SQL = `SELECT org_id, id FROM environments
+/**
+ * dozor_system: environments archived before $1, after the key ($2, $3) (NULLs = from the first), $4 at most. `archived_at` tells the
+ * janitor whether it already purged this archive (janitor.ts, T-330): a purged environment stays listed (its row is kept).
+ */
+export const ARCHIVED_ENVS_SQL = `SELECT org_id, id, archived_at FROM environments
   WHERE archived_at IS NOT NULL AND archived_at <= $1
     AND ($2::uuid IS NULL OR (org_id, id) > ($2::uuid, $3::uuid))
   ORDER BY org_id, id LIMIT $4`;
@@ -47,7 +50,17 @@ export const ARCHIVED_ENVS_SQL = `SELECT org_id, id FROM environments
  * a service change). Each of them is at or before the moment the check went away, and every newer one only moves the closing later.
  * Only candidates at or past the cutoff of their environment are returned (T-339: the alert rules' orphan_close_days per environment,
  * $4 environment ids with $5 cutoffs = at - days; an environment not listed takes $2, the company's), at most $3, locked FOR NO KEY
- * UPDATE SKIP LOCKED (the key does not change; an incident another transaction holds is taken by a later pass).
+ * UPDATE SKIP LOCKED (the key does not change; an incident another transaction holds is taken by a later pass). Only incidents after
+ * the id $6 (NULL: from the first): the walk of janitor.ts goes on after a full page, so a page core refuses to read (corrupt rows stay
+ * open and come back first) never hides the incidents after it (T-330).
+ *
+ * Re-enable race (T-058 review, T-330; accepted, not locked against): the check, its service_envs row and the audit entries are read
+ * WITHOUT a lock, in the snapshot of this statement. A re-enable (the service switched on again in the environment, the environment
+ * put back into env_ids, a check restored) that commits after this read and before the step commits does not stop the closing: the
+ * incident is resolved (reason `orphaned`) although its check runs again. Nothing is lost: the closing writes no message, and the next
+ * failing round of the check opens a new incident through the engine. Taking FOR SHARE on the check and service_envs rows would close
+ * the window but make every edit of a check or service wait for the janitor, and a deleted check has no row to lock. The re-enable
+ * itself (an audit entry, a newer round) moves `orphaned_since` forward for every later pass. Pinned by janitor.integration.ts.
  */
 export const ORPHANS_SQL = `SELECT ${INCIDENT_COLUMNS}, s.orphaned_since, rc.last_round_at
     FROM incidents i
@@ -72,6 +85,7 @@ export const ORPHANS_SQL = `SELECT ${INCIDENT_COLUMNS}, s.orphaned_since, rc.las
          JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.env_id = i.env_id AND se.enabled
         WHERE c.org_id = i.org_id AND c.id = i.root_check_id AND (c.env_ids IS NULL OR i.env_id = ANY (c.env_ids)))
      AND s.orphaned_since <= ${envCutoff('$2', '$4', '$5')}
+     AND ($6::uuid IS NULL OR i.id > $6::uuid)
    ORDER BY i.id
    LIMIT $3
    FOR NO KEY UPDATE OF i SKIP LOCKED`;
@@ -79,7 +93,8 @@ export const ORPHANS_SQL = `SELECT ${INCIDENT_COLUMNS}, s.orphaned_since, rc.las
 /**
  * The open incidents of company $1 (any kind) started at or before the cutoff of their environment (T-339: the alert rules'
  * max_open_days per environment, $3 environment ids with $4 cutoffs = at - days, NULL = no limit; an environment not listed takes $2,
- * the company's, NULL = no limit), at most $5, locked like ORPHANS_SQL. `last_round_at`: the round cursor of the check (closed_round_at).
+ * the company's, NULL = no limit), at most $5, after the id $6 (NULL: from the first; the walk of ORPHANS_SQL), locked like
+ * ORPHANS_SQL. `last_round_at`: the round cursor of the check (closed_round_at).
  */
 export const OVER_AGE_SQL = `SELECT ${INCIDENT_COLUMNS}, rc.last_round_at
     FROM incidents i
@@ -89,6 +104,7 @@ export const OVER_AGE_SQL = `SELECT ${INCIDENT_COLUMNS}, rc.last_round_at
     ) rc
    WHERE i.org_id = $1 AND i.status <> 'resolved'
      AND i.started_at <= ${envCutoff('$2', '$3', '$4')}
+     AND ($6::uuid IS NULL OR i.id > $6::uuid)
    ORDER BY i.id
    LIMIT $5
    FOR NO KEY UPDATE OF i SKIP LOCKED`;
@@ -134,23 +150,51 @@ export const PRUNE_ROUNDS_SQL = `WITH target AS (
   RETURNING 1 AS deleted`;
 
 /**
- * Heartbeat signals of company $1 older than $2, at most $3. What heartbeat/sweep.ts reads is kept whatever its age: the newest signal
- * of each event per check (a newer one of the same event must exist), and every start that no ping, finish or fail follows (the first
- * start of the run in progress). Found per heartbeat check along heartbeat_runs_check_idx, oldest first.
+ * Heartbeat signals of company $1 older than $2, at most $3. Exactly what heartbeat/sweep.ts (SNAPSHOT_SQL) reads is kept whatever its
+ * age: the newest signal of each event per check (a newer one of the same event must exist), and the first start of the run in progress
+ * (`open_start`: the first start at or after the newest ping, finish or fail plus one millisecond, and at or after the creation of the
+ * check, cut to milliseconds like the sweep). Every other start goes, also the later starts of a run in progress (T-330).
+ * Not quadratic (T-058 review, T-330): the newest end signal, the newest start and `open_start` are looked up ONCE per check (lateral
+ * `e`, `f`; only for a check that has a signal older than $2), never per start. The old rule asked per start whether any end signal
+ * followed it, which for a job that only ever sends /start scanned every newer row for every row and deleted nothing, so its starts
+ * piled up and every pass read all of them again. An end signal still asks for a newer one of its event (the index is walked from the
+ * newest row, where one is found at once unless that event is rare). Candidates are found per heartbeat check along
+ * heartbeat_runs_check_idx, oldest first; a check keeps only its newest signals and open_start (one per time) in front of its first
+ * candidate. Without an index on the event (sweep.ts names one of T-192; the migrations have only (org_id, check_id, at DESC)) the
+ * lookups of `e` walk back to the newest signal of their kind: once per check and statement, linear at worst.
  * The one statement without SKIP LOCKED: a row lock needs an UPDATE right, and dozor_app has none on heartbeat_runs (S I D). The DELETE
  * locks its rows itself; a second worker deleting the same row waits for the first, finds it gone and deletes nothing, so nothing is done
  * twice (the waits are as short as one bounded statement). Signals are only ever inserted and deleted, so no request waits for it.
+ * The keep rule only becomes weaker over time (header of this file): a new end signal moves open_start past every older start, a new
+ * start changes nothing older, and the janitor never deletes a newest signal or open_start itself.
  */
 export const PRUNE_HEARTBEAT_RUNS_SQL = `WITH target AS (
     SELECT h.id
       FROM checks c
       CROSS JOIN LATERAL (
+        SELECT (SELECT n.at FROM heartbeat_runs n
+                 WHERE n.org_id = c.org_id AND n.check_id = c.id AND n.event IN ('ping', 'finish', 'fail')
+                 ORDER BY n.at DESC LIMIT 1) AS last_end,
+               (SELECT n.at FROM heartbeat_runs n
+                 WHERE n.org_id = c.org_id AND n.check_id = c.id AND n.event = 'start'
+                 ORDER BY n.at DESC LIMIT 1) AS last_start
+         WHERE EXISTS (SELECT 1 FROM heartbeat_runs y WHERE y.org_id = c.org_id AND y.check_id = c.id AND y.at < $2)
+      ) e
+      CROSS JOIN LATERAL (
+        SELECT (SELECT date_trunc('milliseconds', s.at) FROM heartbeat_runs s
+                 WHERE s.org_id = c.org_id AND s.check_id = c.id AND s.event = 'start'
+                   AND s.at >= greatest(date_trunc('milliseconds', e.last_end) + interval '1 millisecond',
+                                        date_trunc('milliseconds', c.created_at))
+                 ORDER BY s.at ASC LIMIT 1) AS open_start
+      ) f
+      CROSS JOIN LATERAL (
         SELECT x.id FROM heartbeat_runs x
          WHERE x.org_id = c.org_id AND x.check_id = c.id AND x.at < $2
-           AND EXISTS (SELECT 1 FROM heartbeat_runs n
-                        WHERE n.org_id = x.org_id AND n.check_id = x.check_id AND n.event = x.event AND n.at > x.at)
-           AND (x.event <> 'start' OR EXISTS (SELECT 1 FROM heartbeat_runs n
-                        WHERE n.org_id = x.org_id AND n.check_id = x.check_id AND n.event IN ('ping', 'finish', 'fail') AND n.at > x.at))
+           AND CASE WHEN x.event = 'start'
+                    THEN x.at < e.last_start AND date_trunc('milliseconds', x.at) IS DISTINCT FROM f.open_start
+                    ELSE EXISTS (SELECT 1 FROM heartbeat_runs n
+                                  WHERE n.org_id = x.org_id AND n.check_id = x.check_id AND n.event = x.event AND n.at > x.at)
+               END
          ORDER BY x.at
          LIMIT $3) o
       JOIN heartbeat_runs h ON h.org_id = c.org_id AND h.id = o.id

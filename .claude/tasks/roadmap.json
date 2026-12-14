@@ -12883,7 +12883,7 @@
         "apps/worker/src/notifier/core/audience.ts",
         "apps/worker/src/notifier/core/audience.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a push company channel on a step either delivers per the spec or reports a dedicated code, never the email code",
         "unit tests",

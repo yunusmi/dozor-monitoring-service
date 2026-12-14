@@ -11803,7 +11803,18 @@
         "apps/api/src/modules/alerting/channel-test.ts",
         "apps/api/src/modules/alerting/telegram.ts",
         "apps/api/src/modules/alerting/alerting.integration.ts",
-        "apps/worker/src/notifier/channel-test/**"
+        "apps/worker/src/notifier/channel-test/**",
+        "apps/api/src/modules/alerting/module.ts",
+        "apps/api/src/modules/alerting/channel-test.test.ts",
+        "apps/api/src/modules/alerting/telegram.test.ts",
+        "apps/api/src/modules/alerting/README.md",
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/consumer.ts",
+        "apps/worker/src/notifier/core/index.ts",
+        "apps/worker/src/notifier/core/README.md",
+        "apps/worker/src/notifier/oncall/planner.ts",
+        "apps/worker/src/notifier/push/sender.ts",
+        "apps/worker/src/notifier/push/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12680,7 +12691,9 @@
         "packages/database/migrations/0004-04-*",
         "packages/database/src/models/core/access.ts",
         "packages/database/src/models/core/recorded.ts",
-        "packages/database/src/client/integration/migrations.integration.ts"
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "packages/database/migrations/0004-06-*",
+        "packages/database/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12689,9 +12702,9 @@
         "tests"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer aa4233d915f776924 APPROVED r1 with minors; orchestrator asks the renumber 0004-04 -> 0004-06 (T-177 precedent: rollback would undo 0004-05 telegram first), README grant table, janitor.ts header, re-take wait assert",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-14T11:15:01.251Z"
     },
@@ -12843,7 +12856,7 @@
         "apps/api/src/modules/telegram/telegram.integration.ts",
         "apps/api/src/modules/alerting/channels.controller.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "disabled channel: no banner item",
         "disable or address edit deletes the problem row in the same transaction",
@@ -12855,6 +12868,33 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-14T13:29:38.805Z"
+    },
+    {
+      "id": "T-364",
+      "phase": 1,
+      "priority": "P2",
+      "title": "A company push channel on a rule or policy step pages nobody (found during T-333, data correctness): notifier core audience.ts addChannel lets type push fall into the email branch, reports notifier.email_channel_malformed and writes no delivery; route it per the handoff (push to whom: the on-call people / the policy's people, or refuse it as unsupported at save) and test it",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-300"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/audience.ts",
+        "apps/worker/src/notifier/core/audience.test.ts"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "a push company channel on a step either delivers per the spec or reports a dedicated code, never the email code",
+        "unit tests",
+        "no other channel type changes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T13:43:59.929Z"
     }
   ]
 }

@@ -12412,7 +12412,7 @@
         "packages/database/src/models/ops/recorded.ts",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a reversible migration adds the indexes",
         "EXPLAIN of the T-342 history statements uses them on a slot with data",

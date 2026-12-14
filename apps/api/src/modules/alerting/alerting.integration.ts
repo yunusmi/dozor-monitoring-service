@@ -13,11 +13,22 @@ import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { apiModule as secretsModule } from '../secrets/module.ts';
-import { type ChannelTester, memberSignInAddresses, PUSH_TEST, pushTestPayload, queuePushTest, TEST_ERRORS, type TestRequest } from './channel-test.ts';
+import type { MailMessage } from '@dozor/mailer/mailer';
+import type { SmtpTransport } from '../mail/mailer.ts';
+import {
+  type ChannelTester,
+  memberSignInAddresses,
+  ProductionChannelTester,
+  PUSH_TEST,
+  pushTestPayload,
+  queuePushTest,
+  TEST_ERRORS,
+  type TestRequest,
+} from './channel-test.ts';
 import { alertingModule } from './module.ts';
 import { webhookChannelsSigningWith } from './store.ts';
 import { webhookAllowed } from '../telegram/secret.ts';
-import { HttpTelegramBots } from './telegram.ts';
+import { HttpTelegramBots, TELEGRAM_TEST_TEXT } from './telegram.ts';
 
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
@@ -40,10 +51,15 @@ class TokenAuthenticator implements Authenticator {
 class AuthModule {}
 
 const tests: { request: TestRequest; secret: string | null }[] = [];
+/** The mail the real tester sent (T-333), through a recording transport. */
+const mailed: MailMessage[] = [];
+/** The real tester for telegram and email (T-333): Telegram is the fake below, the mailer a recorder; built once the fake listens. */
+let real: ProductionChannelTester | null = null;
 const tester: ChannelTester = {
-  test: (request) => {
+  test: (request, signal) => {
     tests.push({ request, secret: request.type === 'webhook' && request.secret !== null ? request.secret.expose() : null });
-    return Promise.resolve({ ok: true, error: null });
+    if (request.type === 'webhook' || real === null) return Promise.resolve({ ok: true, error: null });
+    return real.test(request, signal);
   },
 };
 /** A fake Bot API: every setWebhook it receives, by path and JSON body. */
@@ -54,6 +70,9 @@ const PUBLIC = 'https://dozor.example.com';
  * that registered before its COMMIT would show no row (create) or the chat id before the change (PATCH).
  */
 const registered: { path: string; body: Record<string, unknown>; seenChatId: string | null }[] = [];
+/** Every sendMessage of a test (T-333), by path and body; `sendAnswer` is what the fake answers to it. */
+const messages: { path: string; body: Record<string, unknown> }[] = [];
+let sendAnswer: { status: number; body: string } = { status: 200, body: '{"ok":true,"result":{}}' };
 const TELEGRAM_OK = { status: 200, body: '{"ok":true,"result":true}' };
 /** What the fake answers: ok, a refusal of the token (401, as the Bot API does) or a failure of its own (502). */
 let telegramAnswer: { status: number; body: string } = TELEGRAM_OK;
@@ -68,6 +87,11 @@ const fakeTelegram: Server = createServer((request, response) => {
   request.on('data', (chunk: Buffer) => (text += chunk.toString('utf8')));
   request.on('end', () => {
     const body = JSON.parse(text) as Record<string, unknown>;
+    if ((request.url ?? '').endsWith('/sendMessage')) {
+      messages.push({ path: request.url ?? '', body });
+      response.writeHead(sendAnswer.status, { 'content-type': 'application/json' }).end(sendAnswer.body);
+      return;
+    }
     const answer = telegramAnswer;
     void chatIdNow(body['url'])
       .catch(() => null)
@@ -120,6 +144,16 @@ beforeAll(async () => {
   const address = fakeTelegram.address();
   if (address === null || typeof address === 'string') throw new Error('fake Telegram has no port');
   telegram = new HttpTelegramBots({ master: MASTER, publicOrigin: PUBLIC, apiOrigin: `http://127.0.0.1:${String(address.port)}` });
+  const mail: SmtpTransport = {
+    domain: 'notify.example.test',
+    mailer: {
+      send: (message) => {
+        mailed.push(message);
+        return Promise.resolve({ status: 'sent', messageId: message.messageId, kind: message.kind });
+      },
+    },
+  };
+  real = new ProductionChannelTester({ env: {}, telegram: { apiOrigin: `http://127.0.0.1:${String(address.port)}` } }, { transport: mail });
   db = appDatabase();
   owner = await createPerson(db);
   [viewer, limited, bOwner, admin, engineer] = await Promise.all([createPerson(db), createPerson(db), createPerson(db), createPerson(db), createPerson(db)]);
@@ -404,7 +438,7 @@ describe('channels', () => {
   });
 });
 
-describe('the step 1 of a channel test (T-333)', () => {
+describe('channel test sends (T-333)', () => {
   const verified = async (p: Person): Promise<void> => {
     await db.user(p.userId, (s) => s.query('UPDATE users SET email_verified_at = now() WHERE id = $1', [p.userId]));
   };
@@ -419,10 +453,16 @@ describe('the step 1 of a channel test (T-333)', () => {
       s.query("INSERT INTO devices (user_id, id, platform, push_token, critical_allowed) VALUES ($1, $2, 'ios', $3, true)", [p.userId, randomUUID(), `tok-${p.userId}`]),
     );
   };
-  const testRows = (channelId: string): Promise<Record<string, unknown>[]> =>
-    db.tenant(a.orgId, (s) =>
-      s.query("SELECT kind, payload, max_attempts FROM outbox WHERE org_id = $1 AND payload->>'source' = 'channel_test' AND payload->>'channelId' = $2 ORDER BY id", [a.orgId, channelId]),
+  const testRows = (channelId: string, org: Company = a): Promise<Record<string, unknown>[]> =>
+    db.tenant(org.orgId, (s) =>
+      s.query("SELECT kind, payload, max_attempts FROM outbox WHERE org_id = $1 AND payload->>'source' = 'channel_test' AND payload->>'channelId' = $2 ORDER BY id", [org.orgId, channelId]),
     );
+  const create = async (body: Record<string, unknown>, org: Company = a, who: Person = owner): Promise<string> => {
+    const created = await call('/api/v1/channels', who, { method: 'POST', org: org.orgId, body });
+    expect(created.status).toBe(201);
+    return created.body['id'] as string;
+  };
+  const test = (id: string, who: Person = owner, org: Company = a) => call(`/api/v1/channels/${id}/test`, who, { method: 'POST', org: org.orgId });
 
   it('email: only the addresses that are the verified sign-in email of a current member, compared without case; strangers never', async () => {
     const [anna, boris, outsider] = await Promise.all([createPerson(db), createPerson(db), createPerson(db)]);
@@ -476,6 +516,102 @@ describe('the step 1 of a channel test (T-333)', () => {
     expect(answers.filter((r) => r?.ok === true)).toHaveLength(1);
     expect(answers.filter((r) => r?.error === TEST_ERRORS.cooldown)).toHaveLength(2);
     expect(await testRows(channelId)).toHaveLength(1);
+  });
+
+  it('telegram through the API: the company bot sends the fixed text to the saved chat and topic; the shared bot nothing; no token or chat in the logs', async () => {
+    messages.length = 0;
+    const id = await create({ type: 'telegram', name: 'Ops bot', config: { chat_id: '-100700', topic_id: 5, bot_token: { secret: 'bot' } } });
+    expect((await test(id)).body).toEqual({ ok: true, error: null });
+    expect(messages).toEqual([
+      { path: `/bot${BOT_TOKEN}/sendMessage`, body: { chat_id: '-100700', message_thread_id: 5, text: TELEGRAM_TEST_TEXT, link_preview_options: { is_disabled: true } } },
+    ]);
+    // the chat refused (the bot was removed from it): the reason, nothing of Telegram's answer
+    sendAnswer = { status: 403, body: '{"ok":false,"description":"Forbidden: bot was kicked from the group chat -100700"}' };
+    try {
+      expect((await test(id)).body).toEqual({ ok: false, error: TEST_ERRORS.chatRefused });
+    } finally {
+      sendAnswer = { status: 200, body: '{"ok":true,"result":{}}' };
+    }
+    // a chat id the worker would not send to: nothing sent
+    const odd = await create({ type: 'telegram', name: 'Odd chat', config: { chat_id: 'general', bot_token: { secret: 'bot' } } });
+    expect((await test(odd)).body).toEqual({ ok: false, error: TEST_ERRORS.chatMalformed });
+    // INTERIM Q-114: the shared bot sends nothing (the test of every channel: last test below)
+    const shared = await create({ type: 'telegram', name: 'Shared chat', config: { chat_id: '-100701' } });
+    expect((await test(shared)).body).toEqual({ ok: false, error: TEST_ERRORS.sharedBot });
+    expect(messages.filter((m) => m.body['chat_id'] === '-100701')).toEqual([]);
+    expect(messages.filter((m) => m.body['chat_id'] === 'general')).toEqual([]);
+    const lines = logs.join('\n');
+    expect(lines).not.toContain(BOT_TOKEN);
+    expect(lines).not.toContain('-100700');
+  });
+
+  it('email through the API: only the verified sign-in email of a member gets the test, a stranger never; the cooldown per channel; no address in the logs', async () => {
+    const [vera, unverified, stranger] = await Promise.all([createPerson(db), createPerson(db), createPerson(db)]);
+    await addMember(db, a, vera, 'engineer');
+    await addMember(db, a, unverified, 'engineer');
+    await verified(vera);
+    await verified(stranger);
+    mailed.length = 0;
+    const id = await create({ type: 'email', name: 'Mail', config: { addresses: [vera.email.toUpperCase(), unverified.email, stranger.email, 'nobody@example.invalid'] } });
+    expect((await test(id)).body).toEqual({ ok: false, error: TEST_ERRORS.emailSomeSkipped });
+    expect(mailed.map((m) => m.to)).toEqual([vera.email]);
+    // the cooldown of the channel: nothing more within it, from any admin
+    expect((await test(id, admin)).body).toEqual({ ok: false, error: TEST_ERRORS.cooldown });
+    expect(mailed).toHaveLength(1);
+    // a channel with no member address sends nothing and takes no cooldown
+    const strangers = await create({ type: 'email', name: 'Strangers', config: { addresses: [stranger.email] } });
+    expect((await test(strangers)).body).toEqual({ ok: false, error: TEST_ERRORS.emailNoMember });
+    const members = await create({ type: 'email', name: 'Members', config: { addresses: [vera.email] } });
+    expect((await test(members)).body).toEqual({ ok: true, error: null });
+    expect(mailed.map((m) => m.to)).toEqual([vera.email, vera.email]);
+    const lines = logs.join('\n');
+    for (const address of [vera.email, unverified.email, stranger.email]) expect(lines).not.toContain(address);
+  });
+
+  it('push through the API: one queued row for the caller\'s own phones, never another member\'s; refused without a phone; the cooldown', async () => {
+    const [caller, colleague] = await Promise.all([createPerson(db), createPerson(db)]);
+    await addMember(db, a, caller, 'admin');
+    await addMember(db, a, colleague, 'admin');
+    await phone(a, colleague);
+    const id = await create({ type: 'push', name: 'Phones', config: {} });
+    expect((await test(id, caller)).body).toEqual({ ok: false, error: TEST_ERRORS.pushNoDevice });
+    expect(await testRows(id)).toEqual([]);
+    await phone(a, caller);
+    expect((await test(id, caller)).body).toEqual({ ok: true, error: null });
+    expect((await test(id, caller)).body).toEqual({ ok: false, error: TEST_ERRORS.cooldown });
+    expect(await testRows(id)).toEqual([{ kind: 'notify', payload: pushTestPayload(id, caller.userId), max_attempts: PUSH_TEST.maxAttempts }]);
+    expect(logs.join('\n')).not.toContain(`tok-${caller.userId}`);
+  });
+
+  it('company isolation: another company cannot test, or queue a push on, a channel of this one', async () => {
+    const id = await create({ type: 'push', name: 'Phones of A', config: {} });
+    await phone(b, bOwner);
+    const answer = await test(id, bOwner, b);
+    expect(answer.status).toBe(404);
+    expect(await testRows(id)).toEqual([]);
+    expect(await testRows(id, b)).toEqual([]);
+    // a member of A only cannot act in B at all (the foundation does not tell a company it is not a member of exists)
+    expect((await test(id, admin, b)).status).toBe(404);
+    expect(await testRows(id, b)).toEqual([]);
+  });
+
+  it('the test of every channel runs each type: company bot, member email, push to the caller; the shared bot sends nothing', async () => {
+    await secret('bot', 'token', BOT_TOKEN, b, bOwner);
+    await verified(bOwner);
+    messages.length = 0;
+    mailed.length = 0;
+    const bot = await create({ type: 'telegram', name: 'B bot', config: { chat_id: '-100900', bot_token: { secret: 'bot' } } }, b, bOwner);
+    const mail = await create({ type: 'email', name: 'B mail', config: { addresses: [bOwner.email] } }, b, bOwner);
+    const push = await create({ type: 'push', name: 'B phones', config: {} }, b, bOwner);
+    const shared = await create({ type: 'telegram', name: 'B shared', config: { chat_id: '-100901' } }, b, bOwner);
+    const all = await call('/api/v1/channels/test', bOwner, { method: 'POST', org: b.orgId });
+    expect(all.status).toBe(200);
+    const results = all.body['results'] as { channel_id: string }[];
+    for (const channelId of [bot, mail, push]) expect(results.find((r) => r.channel_id === channelId)).toEqual({ channel_id: channelId, ok: true, error: null });
+    expect(results.find((r) => r.channel_id === shared)).toEqual({ channel_id: shared, ok: false, error: TEST_ERRORS.sharedBot });
+    expect(messages.map((m) => m.body['chat_id'])).toEqual(['-100900']);
+    expect(mailed.map((m) => m.to)).toEqual([bOwner.email]);
+    expect(await testRows(push, b)).toEqual([{ kind: 'notify', payload: pushTestPayload(push, bOwner.userId), max_attempts: PUSH_TEST.maxAttempts }]);
   });
 });
 

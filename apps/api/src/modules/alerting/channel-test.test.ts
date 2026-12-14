@@ -158,8 +158,7 @@ function mail(fail: (to: string) => Error | null = () => null): { transport: Smt
 }
 
 const CHANNEL = '0190a5b2-0000-7000-8000-00000000000c';
-const email = (to: readonly string[] | undefined, skipped = false, channelId = CHANNEL): TestRequest =>
-  to === undefined ? { type: 'email', channelId } : { type: 'email', channelId, to, skipped };
+const email = (to: readonly string[], skipped = false, channelId = CHANNEL): TestRequest => ({ type: 'email', channelId, to, skipped });
 
 describe('ProductionChannelTester email', () => {
   it('mails the fixed text to each member address, one after the other, with a Message-ID of its own on the domain of the mailer', async () => {
@@ -207,11 +206,10 @@ describe('ProductionChannelTester email', () => {
     expect(m.sent).toHaveLength(1);
   });
 
-  it('no member address: nothing sent and no cooldown taken; no mailer: nothing sent; no plan from step 1: unsupported', async () => {
+  it('no member address: nothing sent and no cooldown taken; no mailer: nothing sent', async () => {
     const m = mail();
     const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport });
     expect(await tester.test(email([], true), live())).toEqual({ ok: false, error: TEST_ERRORS.emailNoMember });
-    expect(await tester.test(email(undefined), live())).toEqual({ ok: false, error: TEST_ERRORS.unsupported });
     expect(m.sent).toEqual([]);
     expect(await tester.test(email(['anna@example.com']), live())).toEqual({ ok: true, error: null });
     expect(await new ProductionChannelTester({ env: {} }).test(email(['anna@example.com']), live())).toEqual({ ok: false, error: TEST_ERRORS.mailOff });
@@ -254,10 +252,9 @@ describe('ProductionChannelTester telegram and push', () => {
     }
   });
 
-  it('without a bot (nothing to send with) or for push (the row is written in step 1): unsupported, nothing sent', async () => {
+  it('push (the row is written in step 1): unsupported here, nothing sent', async () => {
     const t = answering(200, '{"ok":true}');
     const tester = new ProductionChannelTester({ env: {}, telegram: t.telegram });
-    expect(await tester.test({ type: 'telegram', channelId: CHANNEL }, live())).toEqual({ ok: false, error: TEST_ERRORS.unsupported });
     expect(await tester.test({ type: 'push', channelId: CHANNEL }, live())).toEqual({ ok: false, error: TEST_ERRORS.unsupported });
     expect(t.urls).toEqual([]);
   });

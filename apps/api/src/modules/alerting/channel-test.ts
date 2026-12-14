@@ -46,13 +46,13 @@ export interface TelegramBotTarget {
 
 export type TestRequest =
   | { readonly type: 'webhook'; readonly url: string; readonly secret: Hidden<string> | null }
-  /** `bot` absent: nothing to send with (answered `unsupported`). The shared bot never gets here (Q-114, the caller answers sharedBot). */
-  | { readonly type: 'telegram'; readonly channelId: string; readonly bot?: TelegramBotTarget }
+  /** A company bot only: the shared bot never gets here (Q-114, the controller answers sharedBot without a request). */
+  | { readonly type: 'telegram'; readonly channelId: string; readonly bot: TelegramBotTarget }
   /**
    * `to`: the addresses of the channel that are the verified sign-in email of a current member (memberSignInAddresses, step 1);
-   * `skipped`: the channel has other addresses, which get no test. `to` absent: answered `unsupported`.
+   * `skipped`: the channel has other addresses, which get no test.
    */
-  | { readonly type: 'email'; readonly channelId: string; readonly to?: readonly string[]; readonly skipped?: boolean }
+  | { readonly type: 'email'; readonly channelId: string; readonly to: readonly string[]; readonly skipped: boolean }
   /** A push test is an outbox row written in step 1 (queuePushTest); the tester itself sends none. */
   | { readonly type: 'push'; readonly channelId: string };
 
@@ -347,12 +347,11 @@ export class ProductionChannelTester implements ChannelTester {
       case 'webhook':
         return this.#webhook(request, signal);
       case 'telegram': {
-        if (request.bot === undefined) return { ok: false, error: TEST_ERRORS.unsupported };
         const sent = await sendTelegramTest(request.bot.token, request.bot.chat, signal, this.#telegram);
         return sent.ok ? { ok: true, error: null } : telegramSendError(sent.reason);
       }
       case 'email':
-        return request.to === undefined ? { ok: false, error: TEST_ERRORS.unsupported } : this.#email(request.channelId, request.to, request.skipped === true, signal);
+        return this.#email(request.channelId, request.to, request.skipped, signal);
       default:
         // push: the row of the worker is written in step 1 (queuePushTest), nothing is sent from here
         return { ok: false, error: TEST_ERRORS.unsupported };

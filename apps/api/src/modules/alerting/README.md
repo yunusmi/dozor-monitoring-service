@@ -33,7 +33,7 @@ UPDATE (it is deleted).
 | `/me/shift` | live in the oncall module (T-311) |
 | `/integrations` | contract only (T-311): no table to keep the switches (a migration) and no integration exists yet (owner question) |
 | test of a shared-bot telegram channel | refused without sending (INTERIM Q-114, T-311) |
-| test of a company-bot telegram, email and push channel | senders live (T-333, channel-test.ts, telegram.ts, worker notifier/channel-test); the controller wiring is pending (the patch waits for T-363, which owns channels.controller.ts): until then these answer `unsupported` |
+| test of a company-bot telegram, email and push channel | live (T-333): the bot's message from the API, email from the API to members' verified sign-in emails, push through the outbox to the caller's phones (worker notifier/channel-test); integration tests |
 | default template text | live (T-334): a never-saved template answers the built-in default of core in the caller's language |
 
 Personal rules (T-311): `user_rules` rows are the caller's own and name nothing of the company, so a member limited to some environments

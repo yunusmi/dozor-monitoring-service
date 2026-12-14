@@ -12407,12 +12407,12 @@
         "T-252"
       ],
       "owns": [
-        "packages/database/migrations/0003-97-*",
+        "packages/database/migrations/0004-07-*",
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/models/ops/recorded.ts",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a reversible migration adds the indexes",
         "EXPLAIN of the T-342 history statements uses them on a slot with data",
@@ -12422,8 +12422,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T16:53:19.597Z"
     },
     {
       "id": "T-350",

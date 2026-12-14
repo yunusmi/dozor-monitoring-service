@@ -1,7 +1,7 @@
 // The Telegram webhook against the real database of a slot: the secret header (401 without it or with a wrong one), a forged button
 // that changes nothing, a valid «Беру» that acks as the linked person (event source telegram, audit), a repeat, a personal button of
 // somebody else, a Telegram account that is not linked, and a role that may not ack. The X8 banner route (T-300) reads telegram_chat_problems
-// and the queued Telegram deliveries of each channel, of the caller's company only.
+// and the queued Telegram deliveries of each channel, of the caller's company only, and leaves out a disabled channel (T-363).
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Global, type INestApplication, Module } from '@nestjs/common';
@@ -334,5 +334,20 @@ describe('GET /api/v1/telegram/problems (X8 banner, T-300)', () => {
     expect(JSON.stringify(inA.body)).not.toContain(ofB);
     await db.tenant(b.orgId, ({ query }) => query('DELETE FROM notification_channels WHERE id = $1', [ofB]));
     expect((await get(outsider, b)).body).toEqual({ items: [] });
+  });
+
+  it('T-363: a disabled channel shows no banner item, even with its row still there; enabled again, it shows', async () => {
+    const off = await channel(b, 'Выключен');
+    const on = await channel(b, 'Включён');
+    await problem(b, off, 'bot_removed', Date.now() - 2 * MIN);
+    await problem(b, on, 'no_rights', Date.now() - MIN);
+    const setEnabled = (enabled: boolean) => db.tenant(b.orgId, ({ query }) => query('UPDATE notification_channels SET enabled = $2 WHERE id = $1', [off, enabled]));
+    await setEnabled(false);
+    const ids = async (): Promise<unknown[]> => ((await get(outsider, b)).body['items'] as Record<string, unknown>[]).map((item) => item['channel_id']);
+    expect(await ids()).toEqual([on]);
+    // the row is kept (a refusal the worker marks again after the PATCH deleted it lands here too): only the read leaves it out
+    expect(await db.tenant(b.orgId, ({ query }) => query('SELECT 1 FROM telegram_chat_problems WHERE channel_id = $1', [off]))).toHaveLength(1);
+    await setEnabled(true);
+    expect(await ids()).toEqual([off, on]);
   });
 });

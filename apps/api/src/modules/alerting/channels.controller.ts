@@ -11,6 +11,7 @@ import { type ChannelTester, TEST_CAPS, TEST_ERRORS, telegramRegisterError, type
 import { assertSecretsUsable, channelAnswer, channelAudit, MAX_CHANNELS, revealsUrls, secretRefsOf, testPlace } from './channels.ts';
 import {
   CHANNEL_DELETE,
+  clearTelegramProblemOnChange,
   DELIVERY_STATS,
   deleteChannelRow,
   deliveryStatsAnswer,
@@ -83,6 +84,7 @@ export class ChannelsController {
     // A config that is sent is checked again, also when its references did not change: a secret may have been rotated since.
     const secrets = body.config === undefined ? new Map<string, ReferencedSecret>() : await assertSecretsUsable(this.store, t, config);
     const row = await this.store.updateChannel(t, before.id, { name: body.name ?? before.name, config, enabled: body.enabled ?? before.enabled });
+    await clearTelegramProblemOnChange(t, before, row);
     await ctx.audit.record({ objectType: 'notification_channel', objectId: before.id, before: channelAudit(before), after: channelAudit(row) });
     if (body.config !== undefined) await this.#registerBotAfterCommit(ctx, t, row, secrets);
     return channelAnswer(row, mayManage(ctx));

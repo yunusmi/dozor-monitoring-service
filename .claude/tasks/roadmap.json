@@ -7686,7 +7686,7 @@
         "packages/contracts/src/common/check-config.ts",
         "apps/web/src/features/heartbeat/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every reveal is audited without the token",
         "the list and get of checks no longer carry the token",

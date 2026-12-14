@@ -171,6 +171,72 @@ describe('planIncident', () => {
   });
 });
 
+describe('T-364: a push channel of the company (the handoff names nobody it reaches, owner question)', () => {
+  const PUSH = '01890000-0000-7000-8000-0000000000a4';
+  const PUSH_CONTACT = '01890000-0000-7000-8000-0000000000c4';
+  const pushChannel: ChannelRow = { id: PUSH, type: 'push', enabled: true, config: {} };
+  const allSenders = new Set(['email', 'webhook', 'push', 'telegram'] as const);
+  const shape = (plan: ReturnType<typeof planIncident>) =>
+    plan.deliveries.map((d) => [d.payload.channel, d.payload.target.type === 'channel' ? d.payload.target.channelId : d.payload.target.contactId]);
+
+  it('on the routes matrix: no delivery and its own code, never the email code, whatever the senders of the instance', () => {
+    for (const senders of [allSenders, new Set(['email', 'webhook'] as const), new Set(['push'] as const)]) {
+      const plan = planIncident(input({ channels: [pushChannel], routes: [{ event: 'critical', channelId: PUSH }], recipients: [], stepTargets: null, senders }));
+      expect(plan.deliveries).toEqual([]);
+      expect(plan.problems).toEqual(['notifier.push_channel_unsupported']);
+    }
+  });
+
+  it('as a target of a policy step: no delivery and its own code', () => {
+    const plan = planIncident(input({ channels: [pushChannel], routes: [], recipients: [], stepTargets: [{ type: 'channel', channelId: PUSH }], senders: allSenders }));
+    expect(plan.deliveries).toEqual([]);
+    expect(plan.problems).toEqual(['notifier.push_channel_unsupported']);
+  });
+
+  it('whatever its config: an odd config is not read as an email channel', () => {
+    for (const config of [{}, null, undefined, 'x', { addresses: ['ops@example.test'] }, { addresses: 'x' }]) {
+      const plan = planIncident(input({ channels: [{ ...pushChannel, config }], routes: [{ event: 'critical', channelId: PUSH }], recipients: [], senders: allSenders }));
+      expect([config, plan.deliveries, plan.problems]).toEqual([config, [], ['notifier.push_channel_unsupported']]);
+    }
+  });
+
+  it('a disabled push channel gets nothing and is not reported', () => {
+    const plan = planIncident(input({ channels: [{ ...pushChannel, enabled: false }, channels[1]!], routes: [{ event: 'critical', channelId: PUSH }, { event: 'critical', channelId: HOOK }], recipients: [], senders: allSenders }));
+    expect(shape(plan)).toEqual([['webhook', HOOK]]);
+    expect(plan.problems).toEqual([]);
+  });
+
+  it('next to the other channels: email, webhook, telegram and the paged person (personal push) are paged exactly as without it', () => {
+    const companyBot: ChannelRow = { id: TG, type: 'telegram', enabled: true, config: { chat_id: '1', bot_token: { secret: 'bot' } } };
+    const pusher = person({ contacts: [...person().contacts, { id: PUSH_CONTACT, type: 'push', value: 'device', verifiedAtMs: AT - 1000 }] });
+    const base = {
+      channels: [channels[0]!, channels[1]!, companyBot],
+      people: new Map([[USER, pusher]]),
+      senders: allSenders,
+    };
+    const without = planIncident(input(base));
+    const withPush = planIncident(
+      input({
+        ...base,
+        channels: [...base.channels, pushChannel],
+        routes: [...input().routes, { event: 'critical', channelId: PUSH }],
+        stepTargets: [{ type: 'user', userId: USER }, { type: 'channel', channelId: PUSH }],
+      }),
+    );
+    expect(shape(without)).toEqual([
+      ['email', MAIL],
+      ['email', MAIL],
+      ['webhook', HOOK],
+      ['telegram', TG],
+      ['email', CONTACT],
+      ['push', PUSH_CONTACT],
+    ]);
+    expect(withPush.deliveries).toEqual(without.deliveries);
+    expect(without.problems).toEqual([]);
+    expect(withPush.problems).toEqual(['notifier.push_channel_unsupported']);
+  });
+});
+
 describe('planIncident with the event escalation_invalid (a broken policy copy)', () => {
   const page = (over: Partial<IncidentPlanInput> = {}): IncidentPlanInput =>
     input({

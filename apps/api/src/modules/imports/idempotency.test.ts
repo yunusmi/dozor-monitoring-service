@@ -1,12 +1,17 @@
 // The token of a URL import is not part of the Idempotency-Key request hash (T-319, app/idempotency.ts UNHASHED_BODY_FIELDS): the seam
 // replaces exactly that field of exactly these routes, and everything else of the request still changes the hash.
+import { randomBytes } from 'node:crypto';
 import { importsApply, importsDryRun } from '@dozor/contracts/imports';
+import { idempotencyMac } from '@dozor/crypto/hmac';
+import { parseKeyring } from '@dozor/crypto/keyring';
 import { describe, expect, it } from 'vitest';
 import { canonicalJson, hashedBody, requestHash, sha256, UNHASHED_VALUE, unhashedFields } from '../../app/idempotency.ts';
 
+const keyring = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
+
 const params = { source: 'grafana' };
 const query = {};
-const hashOf = (endpointId: string, body: unknown): string => requestHash(endpointId, { params, query, body }).toString('hex');
+const hashOf = (endpointId: string, body: unknown): string => requestHash(keyring, endpointId, { params, query, body }).stored.toString('hex');
 const url = 'https://grafana.example.com';
 
 describe('the token of an import is not in the request hash', () => {
@@ -23,10 +28,12 @@ describe('the token of an import is not in the request hash', () => {
     const one = hashOf(importsApply.id, { url, token: 'glsa_first_secret' });
     const two = hashOf(importsApply.id, { url, token: 'glsa_second_secret' });
     expect(one).toBe(two);
-    const marked = sha256(canonicalJson({ endpoint: importsApply.id, params, query, body: { url, token: UNHASHED_VALUE } })).toString('hex');
-    expect(one).toBe(marked);
-    const withToken = sha256(canonicalJson({ endpoint: importsApply.id, params, query, body: { url, token: 'glsa_first_secret' } })).toString('hex');
-    expect(one).not.toBe(withToken);
+    const marked = canonicalJson({ endpoint: importsApply.id, params, query, body: { url, token: UNHASHED_VALUE } });
+    expect(one).toBe(idempotencyMac(keyring, marked).toString('hex'));
+    const withToken = canonicalJson({ endpoint: importsApply.id, params, query, body: { url, token: 'glsa_first_secret' } });
+    expect(one).not.toBe(idempotencyMac(keyring, withToken).toString('hex'));
+    // Keyed (T-173): not even the bare hash of the body with the marker.
+    expect(one).not.toBe(sha256(marked).toString('hex'));
   });
 
   it('everything else still counts: the url, the file, the params, the endpoint, and whether a token was sent', () => {
@@ -34,7 +41,7 @@ describe('the token of an import is not in the request hash', () => {
     expect(hashOf(importsApply.id, { url: 'https://other.example.com', token: 'a' })).not.toBe(base);
     expect(hashOf(importsApply.id, { url })).not.toBe(base);
     expect(hashOf(importsApply.id, { file: '{}' })).not.toBe(hashOf(importsApply.id, { file: '{"a":1}' }));
-    expect(requestHash(importsApply.id, { params: { source: 'prometheus' }, query, body: { url, token: 'a' } }).toString('hex')).not.toBe(base);
+    expect(requestHash(keyring, importsApply.id, { params: { source: 'prometheus' }, query, body: { url, token: 'a' } }).stored.toString('hex')).not.toBe(base);
     expect(hashOf(importsDryRun.id, { url, token: 'a' })).not.toBe(base);
   });
 

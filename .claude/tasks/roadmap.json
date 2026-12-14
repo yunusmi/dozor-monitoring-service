@@ -6526,7 +6526,7 @@
         "apps/api/src/modules/agents/module.ts",
         "apps/api/src/modules/ws/module-relay.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "stored hashes of bodies with secret values cannot be dictionary-searched",
         "an old SHA-256 row still matches for 24h",
@@ -6537,8 +6537,10 @@
         "at start, log a warning when the API apparently runs behind a proxy (X-Forwarded-For seen or config hint) without TRUSTED_PROXIES: all anonymous clients then share one in-flight bucket of the proxy address; also in the README deployment notes",
         "AMQP_URL of the API is read in app/config.ts (ConfigError, same brokerUrl rule as the worker) and the ws module takes it from config, not process.env (T-172 review); the rate-limit.ts comment about WebSocket upgrades keying by the socket address is updated (they key by the forwarded address since T-172)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "crypto 1444/1444; api typecheck+lint green; api unit 1366/1366; api integration api.integration+imports+ws+agents 81/81 on t173a/b; imports.integration rerun by orchestrator 21/21; check-diff OK 20 files"
+      ],
+      "review": "reviewer a94b45c91f6c2cb27 APPROVED r1; 5 minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
@@ -10751,7 +10753,7 @@
         "apps/worker/src/notifier/core/index.ts",
         "apps/worker/src/notifier/telegram/sender.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a telegram channel step produces a telegram delivery that TelegramSender sends (integration with a fake Telegram)",
         "reversible migration with RLS and grants, up/down/up",
@@ -12805,14 +12807,16 @@
         "apps/api/src/modules/orgs/**",
         "apps/worker/src/notifier/invite/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "orgs.integration.ts and invite.integration.ts green on a fresh slot",
         "root cause named",
         "regression covered"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "orchestrator on fresh slots t902a/b: worker invite.integration 4/4, api orgs integration 2 files 59/59; implementer: worker unit 1253, api unit 1348, typecheck+lint green; check-diff OK 2 files; test-only change, root cause: T-251 integration tests never ran"
+      ],
+      "review": "reviewer a85a93e8d0457bede APPROVED r1 (on condition of the integration runs, done by the orchestrator); 4 minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",

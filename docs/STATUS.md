@@ -1,11 +1,11 @@
 # Status
 
-**2026-12-10, evening (handoff to the Mac).** Orchestration moves from the Windows laptop to the owner's MacBook (owner's decision,
-2026-12-10). The Windows session stops launching work after this checkpoint. The roadmap is `.claude/tasks/roadmap.json`; read it
+**2026-12-14.** The Mac handoff of 2026-12-10 is void: the owner sold the MacBook and the Mac session never started. All work,
+including heavy integration runs and the gate, continues on the Windows laptop. The roadmap is `.claude/tasks/roadmap.json`; read it
 in `TASKS.md`. Decisions are in `docs/DECISIONS.md`, deferred review minors in `docs/MINORS.md`, **owner questions with
-recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since today: `design_handoffs/design_handoff_dozor/`.
+recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since 2026-12-10: `design_handoffs/design_handoff_dozor/`.
 
-## Handoff to the Mac (read first)
+## Pending verification runs (skipped on 2026-12-10, now run here)
 1. `git pull` on main. Dev stand: `cd infra/dev && docker compose -p dozor-dev -f dev.compose.yml up -d --wait` (see
    `infra/dev/README.md`; never `down -v`). Harness self-test:
    `node --test .claude/hooks/tests/*.test.mjs scripts/harness/tests/*.test.mjs` (first run on macOS; report anything red).
@@ -26,7 +26,7 @@ recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since
    - full unit suites once: `pnpm test` from the root.
 4. Then continue with **Next** below.
 
-## Working rules of the owner (they lived in the Windows session's memory)
+## Working rules of the owner
 - Every subagent, implementers and reviewers, runs on **Opus** (`model: "opus"`).
 - Work strictly from the design handoff and the coverage map `docs/COVERAGE.md`. Remaining spec features first.
 - **No invented tasks.** Review minors go to `docs/MINORS.md`, batched for the end. Only security or data-correctness findings get a

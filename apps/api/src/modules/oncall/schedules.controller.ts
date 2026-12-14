@@ -15,14 +15,24 @@ import {
   type Override as CoreOverride,
   type Schedule as CoreSchedule,
   type Segment,
-  type SwapRequest as CoreSwapRequest,
 } from '@dozor/core/oncall';
-import { schedulesCreate, schedulesList, schedulesOverridesCreate, schedulesSwapRequestsCreate, swapRequestsAccept } from '@dozor/contracts/oncall';
+import {
+  type TimelineWarning,
+  schedulesCreate,
+  schedulesLayersUpdate,
+  schedulesList,
+  schedulesOverridesCreate,
+  schedulesOverridesList,
+  schedulesSwapRequestsCreate,
+  schedulesTimeline,
+  schedulesVacations,
+  swapRequestsAccept,
+} from '@dozor/contracts/oncall';
 import { uuidv7 } from '@dozor/database/client';
+import type { z } from 'zod';
 import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
 import { REALTIME, type Realtime } from '../ws/publisher.ts';
 import { memberOf, notFound, tenantOf, viewed } from './access.ts';
-import { type OnCallWarningAnswer, schedulesLayersUpdate, schedulesOverridesList, schedulesTimeline, schedulesVacations } from './descriptors.ts';
 import {
   SAME_PERSON_CHECK_DAYS,
   capped,
@@ -45,8 +55,10 @@ import {
   type Window,
 } from './rules.ts';
 import { ONCALL_STORE } from './tokens.ts';
-import type { LayerRecord, NewLayer, OnCallStore, OverrideRecord, ScheduleRecord, SwapRecord, Tenant } from './store.ts';
-import { swapOutboxPayload, swapRefusal } from './swaps.ts';
+import type { LayerRecord, NewLayer, OnCallStore, OverrideRecord, ScheduleRecord, Tenant } from './store.ts';
+import { coreSwapOf, swapOutboxPayload, swapRefusal } from './swaps.ts';
+
+type TimelineWarningAnswer = z.input<typeof TimelineWarning>;
 
 /** The contract lists at most 200 schedules (`list(Schedule, 200)`): a company has at most that many. */
 export const MAX_SCHEDULES = 200;
@@ -78,20 +90,6 @@ function refuseOutranked(loaded: Loaded, stored: OverrideRecord): void {
   if (!finalTimeline(schedule, from, to).every((seg) => seg.userId === stored.userId)) {
     throw new ApiError('conflict', 'a concurrent override of this schedule is newer; try again');
   }
-}
-
-function coreSwapOf(s: SwapRecord): CoreSwapRequest {
-  return {
-    id: s.id,
-    scheduleId: s.scheduleId,
-    fromUserId: s.fromUserId,
-    toUserId: s.toUserId,
-    startsAt: s.startsAt.getTime(),
-    endsAt: s.endsAt.getTime(),
-    createdAt: s.createdAt.getTime(),
-    status: s.status,
-    ...(s.decidedAt === null ? {} : { decidedAt: s.decidedAt.getTime() }),
-  };
 }
 
 function scheduleAudit(rec: ScheduleRecord): Record<string, unknown> {
@@ -168,7 +166,9 @@ export class SchedulesController {
     const window = { from: now, to: now + SAME_PERSON_CHECK_DAYS * DAY_MS };
     const { schedule } = coreScheduleOf(draft, [], [], window);
     // core: one layer of each kind, members of the company, a zone, a handoff and an anchor on the handoff day (Q-32), usable restrictions
-    const invalid = issueError(validateSchedule(schedule, { userIds: members }), requestField);
+    // a layer that sent a list of restrictions gets the index of the refused element in the field
+    const listed = new Set(body.layers.flatMap((l, i) => (Array.isArray(l.restrictions) ? [i] : [])));
+    const invalid = issueError(validateSchedule(schedule, { userIds: members }), (path) => requestField(path, listed));
     if (invalid !== null) throw invalid;
     refuseSamePerson(schedule, window.from, window.to, 'body.layers');
     await this.store.lockCompany(t);
@@ -373,8 +373,8 @@ export class SchedulesController {
   }
 
   /** The ignored_entries warning of core and the truncation of the overrides: logged (paths and counts, never values) and answered. */
-  #warnings(t: Tenant, loaded: Loaded): OnCallWarningAnswer[] {
-    const out: OnCallWarningAnswer[] = [];
+  #warnings(t: Tenant, loaded: Loaded): TimelineWarningAnswer[] {
+    const out: TimelineWarningAnswer[] = [];
     const ignored = ignoredWarning(loaded.converted);
     if (ignored !== null) {
       this.logger.warn('oncall.ignored_entries', { orgId: t.orgId, scheduleId: ignored.schedule_id, paths: ignored.paths });

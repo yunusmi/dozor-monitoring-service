@@ -2,13 +2,28 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { z } from 'zod';
 import * as core from '@dozor/core/oncall';
 import { toClient } from '../common/index.ts';
+import { NOBODY_REASONS as ONCALL_NOBODY_REASONS } from '../oncall/index.ts';
 import {
   CreatePolicyRequest,
   DEFAULT_REPEAT_PAUSE_MIN,
+  type FALLBACK_REASONS,
+  MAX_READ_OVERRIDES,
+  MAX_RECIPIENTS,
+  MAX_REPEAT,
   MAX_REPEAT_PAUSE_MIN,
+  MAX_REPORTED_PATHS,
+  MAX_STEP_WARNINGS,
+  MAX_STEPS,
+  NOBODY_REASONS,
   Policy,
+  RECIPIENT_NOBODY_REASONS,
   SNAPSHOT_ID_PATTERN,
+  SimulateRequest,
+  SimulateResponse,
+  SimulateView,
+  SimulatedStepView,
   SnapshotRefId,
+  type StepWarning,
   Target,
   TargetInput,
   UpdatePolicyRequest,
@@ -82,6 +97,83 @@ describe('version: the policy says which edit it is', () => {
     expect(read.repeat_pause_min).toBe(40);
     expectTypeOf<z.output<typeof Policy>['version']>().toEqualTypeOf<number>();
     expectTypeOf<z.output<typeof Policy>['repeat_pause_min']>().toEqualTypeOf<number>();
+  });
+});
+
+describe('T-261: simulate with severity, recipients, warnings, cycle, level and offset', () => {
+  type CoreNobody = Extract<core.Recipient, { type: 'nobody' }>['reason'];
+
+  it('the reasons and limits are copies of @dozor/core/oncall', () => {
+    expectTypeOf<(typeof NOBODY_REASONS)[number]>().toEqualTypeOf<core.NobodyReason>();
+    expectTypeOf<(typeof FALLBACK_REASONS)[number]>().toEqualTypeOf<core.Fallback['reason']>();
+    expectTypeOf<(typeof RECIPIENT_NOBODY_REASONS)[number]>().toEqualTypeOf<CoreNobody>();
+    expectTypeOf<Exclude<z.output<typeof StepWarning>['code'], 'overrides_truncated'>>().toEqualTypeOf<core.ResolveWarning['code']>();
+    expect(NOBODY_REASONS).toEqual(ONCALL_NOBODY_REASONS);
+    expect(MAX_REPORTED_PATHS).toBe(core.MAX_REPORTED_PATHS);
+    expect(MAX_READ_OVERRIDES).toBe(core.MAX_OVERRIDES);
+    expect(new Set(RECIPIENT_NOBODY_REASONS).size).toBe(RECIPIENT_NOBODY_REASONS.length);
+  });
+
+  it('the body may name a severity; nothing else is added', () => {
+    expect(SimulateRequest.safeParse({ severity: 'warning' }).success).toBe(true);
+    expect(SimulateRequest.safeParse({ start_at: '2030-01-07T00:00:00Z', severity: 'critical' }).success).toBe(true);
+    expect(SimulateRequest.safeParse({ severity: 'info' }).success).toBe(false);
+    expect(SimulateRequest.safeParse({ severity: null }).success).toBe(false);
+    expect(SimulateRequest.safeParse({ level: 1 }).success).toBe(false);
+    expect(policiesSimulate.body).toBe(SimulateRequest);
+  });
+
+  const step = {
+    at: '2030-01-07T00:05:00.000Z',
+    targets: [{ type: 'schedule', id: OTHER, layer: 'primary' }],
+    cycle: 0,
+    level: 2,
+    offset_min: 5,
+    recipients: [
+      { type: 'user', user_id: ID, via: { schedule_id: OTHER, layer: 'primary' }, muted: true },
+      { type: 'user', user_id: ID, via: null, muted: false, fallback: { to: 'admins', reason: 'all_on_vacation' } },
+      { type: 'channel', channel_id: ID },
+      { type: 'nobody', schedule_id: null, layer: null, reason: 'no_targets' },
+    ],
+    warnings: [
+      { code: 'ignored_entries', schedule_id: OTHER, paths: ['overrides[0]'] },
+      { code: 'primary_equals_reserve', schedule_id: OTHER, user_id: ID },
+      { code: 'members_truncated', schedule_id: OTHER },
+      { code: 'admins_truncated' },
+      { code: 'overrides_truncated', schedule_id: OTHER, limit: 2000 },
+    ],
+  };
+
+  it('a step says which cycle and level it is, who is paged and what the engine noticed', () => {
+    expect(SimulatedStepView.safeParse(step).success).toBe(true);
+    expect(policiesSimulate.response).toBe(SimulateView);
+    for (const bad of [
+      { cycle: -1 },
+      { cycle: MAX_REPEAT + 1 },
+      { level: 0 },
+      { level: MAX_STEPS + 1 },
+      { offset_min: -1 },
+      { offset_min: 1.5 },
+      { recipients: undefined },
+      { warnings: undefined },
+      { recipients: [{ type: 'nobody', schedule_id: null, layer: null, reason: 'asleep' }] },
+      { recipients: [{ type: 'user', user_id: ID, via: null, muted: false, fallback: { to: 'everyone', reason: 'no_layer' } }] },
+      { recipients: [{ type: 'user', user_id: ID, via: null, muted: false, fallback: { to: 'admins', reason: 'invalid_target' } }] },
+      { recipients: [{ type: 'user', user_id: 'u'.repeat(65), via: null, muted: false }] },
+      { warnings: [{ code: 'ignored_entries', schedule_id: OTHER, paths: Array.from({ length: MAX_REPORTED_PATHS + 1 }, () => 'x') }] },
+      { warnings: Array.from({ length: MAX_STEP_WARNINGS + 1 }, () => ({ code: 'admins_truncated' })) },
+      { recipients: Array.from({ length: MAX_RECIPIENTS + 1 }, () => ({ type: 'channel', channel_id: ID })) },
+    ]) {
+      expect(SimulatedStepView.safeParse({ ...step, ...bad }).success, JSON.stringify(bad).slice(0, 120)).toBe(false);
+    }
+  });
+
+  it('a client of the old answer reads the new one; a client of the new one keeps an unknown recipient or warning', () => {
+    expect(toClient(SimulateResponse).safeParse([step]).success).toBe(true);
+    expect(SimulateResponse.safeParse([step]).success).toBe(true);
+    const later = { ...step, recipients: [{ type: 'phone_tree', id: 'x' }], warnings: [{ code: 'something_new' }] };
+    expect(SimulateView.safeParse([later]).success).toBe(false);
+    expect(toClient(SimulateView).safeParse([later]).success).toBe(true);
   });
 });
 

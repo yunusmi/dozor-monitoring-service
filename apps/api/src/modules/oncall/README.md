@@ -5,17 +5,21 @@ when always comes from `@dozor/core/oncall`; this module reads and writes rows a
 
 ## Endpoints
 
-| Endpoint | Action | Source | Tested in the database |
-|---|---|---|---|
-| `GET /schedules`, `POST /schedules` | schedules.view / .manage | contracts | yes |
-| `GET /schedules/{id}/timeline` (+ `warnings`) | schedules.view | descriptors.ts | yes |
-| `GET /schedules/{id}/overrides`, `POST .../overrides` | view / manage | descriptors.ts, contracts | yes |
-| `GET /schedules/{id}/vacations` | schedules.view | descriptors.ts | yes |
-| `PATCH /schedules/{id}/layers/{kind}` | schedules.manage | descriptors.ts | yes |
-| `POST /schedules/{id}/swap-requests`, `POST /swap-requests/{id}/accept` | schedules.manage | contracts | yes |
-| `GET/POST/PATCH /escalation-policies` | policies.view / .manage | contracts | yes |
-| `POST /escalation-policies/{id}/simulate` (+ recipients, warnings, `severity`) | policies.view | descriptors.ts | yes |
-| `GET /me/shift` (T-311) | schedules.view | contracts oncall `meShift` | yes |
+Every endpoint is a descriptor of `@dozor/contracts` (oncall, policies); since T-261 there are no local descriptors.
+
+| Endpoint | Action | Tested in the database |
+|---|---|---|
+| `GET /schedules`, `POST /schedules` (layers with `restriction_list`) | schedules.view / .manage | yes |
+| `GET /schedules/{id}/timeline` (+ `warnings`) | schedules.view | yes |
+| `GET /schedules/{id}/overrides`, `POST .../overrides` | view / manage | yes |
+| `GET /schedules/{id}/vacations` | schedules.view | yes |
+| `PATCH /schedules/{id}/layers/{kind}` | schedules.manage | yes |
+| `POST /schedules/{id}/swap-requests`, `POST /swap-requests/{id}/accept` | schedules.manage | yes |
+| `POST /swap-requests/{id}/decline`, `POST /swap-requests/{id}/cancel` (T-261, swaps.controller.ts) | schedules.manage | yes |
+| `GET /me/swap-requests` (T-261, swaps.controller.ts) | schedules.view | yes |
+| `GET/POST/PATCH /escalation-policies` | policies.view / .manage | yes |
+| `POST /escalation-policies/{id}/simulate` (+ cycle, level, offset_min, recipients, warnings; `severity` in the body) | policies.view | yes |
+| `GET /me/shift` (T-311) | schedules.view | yes |
 
 `GET /me/shift` (shift.ts, shift.controller.ts): `{on_shift, until}` of the caller only. On call = in a layer (primary or reserve) of
 any schedule of the company at the request instant, overrides applied (core `effectiveTimeline`), as the notifier's only_on_shift
@@ -23,7 +27,8 @@ counts it; a member who left is on vacation as in the timeline, and the notifier
 departed member is on shift in both). `until` joins the caller's stretches over every schedule and layer; null when the stretch reaches
 past SHIFT_HORIZON_MS (35 days, a parameter) or when off call. Overrides truncated at MAX_OVERRIDES are logged like the timeline.
 
-`descriptors.ts` holds TODO-contracts descriptors: they belong in packages/contracts and are additive.
+The answers that grew with T-261 are new schemas of the contract next to the old ones (`ScheduleView`, `TimelineView`, `SimulateView`):
+a client that parses `Schedule`, `Timeline` or `SimulateResponse` reads the new answers unchanged.
 
 ## Rules
 
@@ -50,13 +55,25 @@ past SHIFT_HORIZON_MS (35 days, a parameter) or when off call. Overrides truncat
   refusal first (not the recipient, handled already, a swap with oneself, ...); only one core takes is refused for the cut.
 - `GET .../overrides` lists in winning order: the newest `created_at` first, of the same instant the greater id (core's order; the
   store reads `created_at DESC, id` as the worker, so the controller sorts the ties).
-- Restrictions: the contract has one record per layer, stored as a list of `{type: 'critical_only', from, to}` (what the worker reads); a
-  request must send exactly `{type, from, to}`. They are read from the database as the worker reads them (other keys of a stored element
-  are not looked at); a stored element of another shape is skipped by core and reported: `ignored_entries` is logged
-  (`oncall.ignored_entries`, paths only) and returned in `warnings` of the timeline and the simulation.
+- Restrictions: stored as a list of `{type: 'critical_only', from, to}` (what the worker reads). A request sends null, the one record of
+  before, or a list of at most 10 (T-261; an empty list is stored as null); every element must be exactly `{type, from, to}`, and a
+  refusal of core names the element (`body.layers[i].restrictions[j]`) when a list was sent. The answer keeps `restrictions` (the first
+  applied one, or null) and adds `restriction_list`: the elements core applies, in stored order (of the first 10, those of the shape with
+  usable times). They are read from the database as the worker reads them (other keys of a stored element are not looked at); a stored
+  element core cannot use is skipped and reported: `ignored_entries` is logged (`oncall.ignored_entries`, paths only) and returned in
+  `warnings` of the timeline and the simulation.
 - Policies: every PATCH bumps `version`, also an empty one. Bindings come in no particular order. Unchanged steps that name people or schedules which went since are not re-checked.
-- Swaps: both people of an accepted swap get an outbox row (`source: 'oncall_swap'`, see swaps.ts). The notifier does not read that
-  source yet.
+- Swaps: every change writes outbox rows (`source: 'oncall_swap'`, see swaps.ts) to whom core names: a request to the person asked, an
+  accept to both, a decline to the person who asked, a cancel to the person asked. The notifier reads them (T-340).
+- Decline and cancel (T-261): only the person asked declines (403 `oncall.swap.not_recipient`), only the person who asked cancels (403
+  `oncall.swap.not_requester`); nobody else, an owner or admin neither (the narrowest rule; the spec is silent, owner question). Only a
+  pending request whose shift has not started (409 `already_handled`, `expired`); one whose shift started stays pending until the
+  worker expires it (T-260). The row is read FOR NO KEY UPDATE and changed by a conditional update, so an accept, a decline, a cancel or
+  the expiry on one request run one after another and only the first changes it. Audited (before/after), no `schedule.changed` (the
+  timeline does not change). The same action and role as create and accept (`schedules.manage`, engineer; Q-109 is open for all four).
+- `GET /me/swap-requests` (T-261): the caller's requests of this company, asked and asking, newest first (`created_at`, then id), keyset
+  pages of 1..200 (default 50), filters `status` and `direction` (`incoming`, `outgoing`). Viewing (`schedules.view`): a viewer and a
+  limited member see their own too.
 - Simulate (interim, orchestrator 2026-12-05): severity critical when none is sent; the admins paged where nobody is on call are the
   owners and admins of every environment (an admin limited to some environments is not paged, a simulation has no environment).
 - Limits: 200 schedules and 200 policies per company (the list size of the contract), 200 pending swap requests per schedule.

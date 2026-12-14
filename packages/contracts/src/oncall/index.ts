@@ -1,5 +1,21 @@
 import { z } from 'zod';
-import { ClockTime, IanaTimeZone, LIMITS, NONE, boundedRecord, Name, Timestamp, USER, Uuid, defineEndpoint, isAfter, list, text } from '../common/index.ts';
+import {
+  ClockTime,
+  IanaTimeZone,
+  LIMITS,
+  NONE,
+  Name,
+  Page,
+  Timestamp,
+  USER,
+  Uuid,
+  boundedRecord,
+  defineEndpoint,
+  isAfter,
+  list,
+  pageQueryShape,
+  text,
+} from '../common/index.ts';
 
 /** A calendar date `YYYY-MM-DD` (no time zone), year 1970..9999; an impossible date such as 02-30 is refused. */
 export const LocalDate = z
@@ -20,18 +36,37 @@ export const LayerKind = z.enum(LAYER_KINDS);
 export const MAX_LAYER_MEMBERS = LIMITS.layerMembers;
 export const MAX_LAYERS = 10;
 
-const restrictions = boundedRecord(z.union([text(200), z.number().min(-1e9).max(1e9), z.boolean(), z.array(z.union([text(50), z.number().min(-1e9).max(1e9)])).max(50)]), 20).nullable();
+/** The one restriction record of a layer as the contract had it before T-261: kept for old clients, both ways. */
+const restrictionRecord = boundedRecord(z.union([text(200), z.number().min(-1e9).max(1e9), z.boolean(), z.array(z.union([text(50), z.number().min(-1e9).max(1e9)])).max(50)]), 20);
+/** Copy of MAX_RESTRICTIONS of @dozor/core/oncall (the tests compare them): the engine applies at most this many per layer. */
+export const MAX_RESTRICTIONS = 10;
+export const RESTRICTION_TYPES = ['critical_only'] as const;
+/** A local time of day as core reads it: `HH:MM` or `HH:MM:SS`; whether it is a real time (and `24:00` only as `to`) is core's check. */
+const RestrictionClock = z.string().min(5).max(8).regex(/^\d{2}:\d{2}(?::\d{2})?$/);
+const restrictionShape = { type: z.enum(RESTRICTION_TYPES), from: RestrictionClock, to: RestrictionClock } as const;
+/**
+ * A layer restriction (core Restriction): during the local window from..to of the schedule's zone only critical alerts page the person
+ * on call of this layer. `to` may be `24:00`; from after to wraps midnight; from equal to to is refused (core validateSchedule).
+ */
+export const LayerRestriction = z.object(restrictionShape);
+export const LayerRestrictionInput = z.strictObject(restrictionShape);
 const layerShape = {
   kind: LayerKind,
   rotation_days: z.int().min(1).max(365),
   /** In rotation order. */
   members: z.array(Uuid).min(1).max(MAX_LAYER_MEMBERS),
   offset_days: z.int().min(0).max(365),
-  /** Time-of-day or weekday restrictions; the structure is not fixed by the spec. */
-  restrictions,
+  /** One record (the first restriction of the layer, see `restriction_list`); null for none. */
+  restrictions: restrictionRecord.nullable(),
 } as const;
-export const LayerInput = z.strictObject(layerShape);
+/**
+ * A layer of a new schedule. `restrictions`: null for none, one record `{type, from, to}` (before T-261), or a list of them (T-261,
+ * at most MAX_RESTRICTIONS; an empty list is none). The server accepts only records of the LayerRestriction shape.
+ */
+export const LayerInput = z.strictObject({ ...layerShape, restrictions: z.union([z.array(LayerRestrictionInput).max(MAX_RESTRICTIONS), restrictionRecord]).nullable() });
 export const Layer = z.object({ id: Uuid, ...layerShape });
+/** A layer as the server answers since T-261: `restriction_list` holds every restriction the engine applies, in stored order. */
+export const LayerView = Layer.extend({ restriction_list: list(LayerRestriction, MAX_RESTRICTIONS) });
 
 const scheduleShape = {
   name: Name,
@@ -44,6 +79,8 @@ const scheduleShape = {
   handoff_time: ClockTime,
 } as const;
 export const Schedule = z.object({ id: Uuid, ...scheduleShape, layers: list(Layer, MAX_LAYERS) });
+/** A schedule as the server answers since T-261 (layers with `restriction_list`); a client of `Schedule` reads it unchanged. */
+export const ScheduleView = Schedule.extend({ layers: list(LayerView, MAX_LAYERS) });
 export const CreateScheduleRequest = z.strictObject({ ...scheduleShape, layers: z.array(LayerInput).min(1).max(MAX_LAYERS) });
 
 export const TimelineQuery = z
@@ -70,6 +107,25 @@ export const TimelineSegment = z.object({
 export const LayerTimeline = z.object({ layer_id: Uuid, kind: LayerKind, segments: list(TimelineSegment, 5000) });
 export const Timeline = z.object({ layers: list(LayerTimeline, MAX_LAYERS) });
 
+/** The ids a warning names: ids of stored rows (uuids here), never anything longer. */
+const WarningRefId = z.string().min(1).max(64);
+/** Copy of MAX_REPORTED_PATHS of @dozor/core/oncall (the tests compare them). */
+export const MAX_REPORTED_PATHS = 20;
+/** Copy of MAX_OVERRIDES of @dozor/core/oncall (the tests compare them): the newest this many overrides of a schedule answer a question (Q-44). */
+export const MAX_LISTED_OVERRIDES = 2000;
+/**
+ * What the server says about a timeline it computed (core ResolveWarning in the words of the API). `ignored_entries`: stored overrides,
+ * vacations or restrictions the engine skipped (paths only, never values). `overrides_truncated`: more overrides touch the range than
+ * the engine is given; the newest `limit` were (Q-44), older ones are not in the answer.
+ */
+export const TimelineWarning = z.discriminatedUnion('code', [
+  z.object({ code: z.literal('ignored_entries'), schedule_id: WarningRefId, paths: list(text(200, 1), MAX_REPORTED_PATHS) }),
+  z.object({ code: z.literal('overrides_truncated'), schedule_id: WarningRefId, limit: z.int().min(1).max(MAX_LISTED_OVERRIDES) }),
+]);
+export const MAX_TIMELINE_WARNINGS = 10;
+/** A timeline as the server answers since T-261: the warnings of the computation. A client of `Timeline` reads it unchanged. */
+export const TimelineView = Timeline.extend({ warnings: list(TimelineWarning, MAX_TIMELINE_WARNINGS) });
+
 const slot = { starts_at: Timestamp, ends_at: Timestamp } as const;
 const slotOrder = { message: 'ends_at must be after starts_at', path: ['ends_at'] };
 export const OverrideRequest = z
@@ -77,7 +133,38 @@ export const OverrideRequest = z
   .check(z.refine((o) => isAfter(o.starts_at, o.ends_at), slotOrder));
 export const Override = z.object({ id: Uuid, schedule_id: Uuid, user_id: Uuid, ...slot, created_by: Uuid });
 
-export const SWAP_STATUSES = ['pending', 'accepted'] as const;
+export const OVERRIDE_KINDS = ['manual', 'swap'] as const;
+/**
+ * An override as stored. `kind` swap: made by an accepted swap request (`swap_request_id`). `created_by` is null when the person who
+ * made it left the company. Of two overlapping overrides the one with the later `created_at` wins (Q-44); of the same `created_at` the
+ * greater `id`.
+ */
+export const OverrideItem = Override.extend({
+  kind: z.enum(OVERRIDE_KINDS),
+  created_by: Uuid.nullable(),
+  created_at: Timestamp,
+  swap_request_id: Uuid.nullable(),
+});
+
+export const VACATION_REASONS = ['left_company'] as const;
+/**
+ * A vacation of a layer member over the asked range. There is no vacation calendar yet (T-263, owner question Q-106): the only vacation
+ * today is a member listed in a layer who is no longer a member of the company (`left_company`, as the escalation of the worker reads
+ * it); core skips them and the next member covers, the rotation does not shift (Q-40). A new reason may come with the calendar.
+ */
+export const VacationItem = z.object({ user_id: Uuid, starts_at: Timestamp, ends_at: Timestamp, reason: z.enum(VACATION_REASONS) });
+/** Every member of both layers at most once. */
+export const MAX_LISTED_VACATIONS = 2 * LIMITS.layerMembers;
+
+/** The new rotation order of one layer; members may repeat (one person, two shifts of a rotation). */
+export const LayerMembersRequest = z.strictObject({ members: z.array(Uuid).min(1).max(MAX_LAYER_MEMBERS) });
+
+/**
+ * `declined`: the person asked said no; `cancelled`: the person who asked withdrew it; `expired`: the shift started while it was pending
+ * (the worker's sweep, T-260). Only `pending` can change, once.
+ */
+export const SWAP_STATUSES = ['pending', 'accepted', 'declined', 'cancelled', 'expired'] as const;
+export const SwapStatus = z.enum(SWAP_STATUSES);
 export const SwapRequestInput = z
   .strictObject({ to_user_id: Uuid, ...slot })
   .check(z.refine((o) => isAfter(o.starts_at, o.ends_at), slotOrder));
@@ -87,8 +174,18 @@ export const SwapRequest = z.object({
   from_user_id: Uuid,
   to_user_id: Uuid,
   ...slot,
-  status: z.enum(SWAP_STATUSES),
+  status: SwapStatus,
+  created_at: Timestamp,
+  /** When it stopped being pending; null while pending. */
+  decided_at: Timestamp.nullable(),
 });
+export const SWAP_DIRECTIONS = ['incoming', 'outgoing'] as const;
+/**
+ * The swap requests of the person of the request, newest first (`created_at`, then `id`), paged. `status`: only those; `direction`:
+ * `incoming` the person was asked, `outgoing` the person asked; both when absent. A request still `pending` after its shift started is
+ * listed as stored until the worker marks it expired; it can no longer be accepted, declined or cancelled.
+ */
+export const MySwapRequestsQuery = z.strictObject({ ...pageQueryShape, status: SwapStatus.optional(), direction: z.enum(SWAP_DIRECTIONS).optional() });
 
 const IdParams = z.strictObject({ id: Uuid });
 
@@ -102,22 +199,43 @@ const IdParams = z.strictObject({ id: Uuid });
 export const MeShift = z.object({ on_shift: z.boolean(), until: Timestamp.nullable() });
 
 /** Schedules */
-export const schedulesList = defineEndpoint({ ...NONE, id: 'schedules.list', action: 'schedules.view', method: 'GET', path: '/api/v1/schedules', auth: USER, response: list(Schedule, 200), summary: 'Schedules' });
+export const schedulesList = defineEndpoint({ ...NONE, id: 'schedules.list', action: 'schedules.view', method: 'GET', path: '/api/v1/schedules', auth: USER, response: list(ScheduleView, 200), summary: 'Schedules' });
 
 /** Create a schedule */
-export const schedulesCreate = defineEndpoint({ ...NONE, id: 'schedules.create', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/schedules', auth: USER, body: CreateScheduleRequest, response: Schedule, summary: 'Create a schedule' });
+export const schedulesCreate = defineEndpoint({ ...NONE, id: 'schedules.create', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/schedules', auth: USER, body: CreateScheduleRequest, response: ScheduleView, summary: 'Create a schedule' });
 
-/** Resulting segments by layer for a range */
-export const schedulesTimeline = defineEndpoint({ ...NONE, id: 'schedules.timeline', action: 'schedules.view', method: 'GET', path: '/api/v1/schedules/{id}/timeline', auth: USER, params: IdParams, query: TimelineQuery, response: Timeline, summary: 'Resulting segments by layer for a range' });
+/** Resulting segments by layer for a range, with the warnings of the computation */
+export const schedulesTimeline = defineEndpoint({ ...NONE, id: 'schedules.timeline', action: 'schedules.view', method: 'GET', path: '/api/v1/schedules/{id}/timeline', auth: USER, params: IdParams, query: TimelineQuery, response: TimelineView, summary: 'Resulting segments by layer for a range' });
+
+/** The overrides that touch a range, in winning order (Q-44): the newest `created_at` first, of the same instant the greater id. */
+export const schedulesOverridesList = defineEndpoint({ ...NONE, id: 'schedules.overrides.list', action: 'schedules.view', method: 'GET', path: '/api/v1/schedules/{id}/overrides', auth: USER, params: IdParams, query: TimelineQuery, response: list(OverrideItem, MAX_LISTED_OVERRIDES), summary: 'Overrides that touch a range, in winning order' });
 
 /** Replace the on-call person for a range */
 export const schedulesOverridesCreate = defineEndpoint({ ...NONE, id: 'schedules.overrides.create', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/schedules/{id}/overrides', auth: USER, params: IdParams, body: OverrideRequest, response: Override, summary: 'Replace the on-call person for a range' });
 
+/** Vacations of the members of a schedule in a range (see VacationItem) */
+export const schedulesVacations = defineEndpoint({ ...NONE, id: 'schedules.vacations', action: 'schedules.view', method: 'GET', path: '/api/v1/schedules/{id}/vacations', auth: USER, params: IdParams, query: TimelineQuery, response: list(VacationItem, MAX_LISTED_VACATIONS), summary: 'Vacations of the members of a schedule in a range' });
+
+/** Change the rotation order of one layer */
+export const schedulesLayersUpdate = defineEndpoint({ ...NONE, id: 'schedules.layers.update', action: 'schedules.manage', minRole: 'engineer', method: 'PATCH', path: '/api/v1/schedules/{id}/layers/{kind}', auth: USER, params: z.strictObject({ id: Uuid, kind: LayerKind }), body: LayerMembersRequest, response: ScheduleView, summary: 'Change the rotation order of one layer' });
+
 /** Ask a colleague to swap a shift */
 export const schedulesSwapRequestsCreate = defineEndpoint({ ...NONE, id: 'schedules.swapRequests.create', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/schedules/{id}/swap-requests', auth: USER, params: IdParams, body: SwapRequestInput, response: SwapRequest, summary: 'Ask a colleague to swap a shift' });
 
-/** Accept a swap request */
+/** Accept a swap request: only the person asked (core acceptSwap) */
 export const swapRequestsAccept = defineEndpoint({ ...NONE, id: 'swapRequests.accept', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/swap-requests/{id}/accept', auth: USER, params: IdParams, response: SwapRequest, status: 200, summary: 'Accept a swap request' });
+
+/**
+ * Decline a pending swap request: only the person asked (core declineSwap), before the shift starts; the person who asked is told.
+ * The same action and role as accept (who may take part in swaps at all is owner question Q-109).
+ */
+export const swapRequestsDecline = defineEndpoint({ ...NONE, id: 'swapRequests.decline', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/swap-requests/{id}/decline', auth: USER, params: IdParams, response: SwapRequest, status: 200, summary: 'Decline a swap request' });
+
+/** Withdraw a pending swap request: only the person who asked (core cancelSwap), before the shift starts; the person asked is told. */
+export const swapRequestsCancel = defineEndpoint({ ...NONE, id: 'swapRequests.cancel', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/swap-requests/{id}/cancel', auth: USER, params: IdParams, response: SwapRequest, status: 200, summary: 'Cancel a swap request' });
+
+/** My swap requests, asked and asking (MySwapRequestsQuery). Viewing, like the schedules: every member, also a limited one. */
+export const meSwapRequests = defineEndpoint({ ...NONE, id: 'me.swapRequests.list', action: 'schedules.view', method: 'GET', path: '/api/v1/me/swap-requests', auth: USER, query: MySwapRequestsQuery, response: Page(SwapRequest), summary: 'My swap requests' });
 
 /**
  * Whether the person of the request is on call now (MeShift). Schedules are company-wide objects every member may view (Q-51 (3)),
@@ -125,4 +243,18 @@ export const swapRequestsAccept = defineEndpoint({ ...NONE, id: 'swapRequests.ac
  */
 export const meShift = defineEndpoint({ ...NONE, id: 'me.shift', action: 'schedules.view', method: 'GET', path: '/api/v1/me/shift', auth: USER, response: MeShift, summary: 'Whether I am on call now' });
 
-export const endpoints = [schedulesList, schedulesCreate, schedulesTimeline, schedulesOverridesCreate, schedulesSwapRequestsCreate, swapRequestsAccept, meShift] as const;
+export const endpoints = [
+  schedulesList,
+  schedulesCreate,
+  schedulesTimeline,
+  schedulesOverridesCreate,
+  schedulesSwapRequestsCreate,
+  swapRequestsAccept,
+  meShift,
+  schedulesOverridesList,
+  schedulesVacations,
+  schedulesLayersUpdate,
+  swapRequestsDecline,
+  swapRequestsCancel,
+  meSwapRequests,
+] as const;

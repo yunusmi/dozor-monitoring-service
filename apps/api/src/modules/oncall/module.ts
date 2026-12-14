@@ -5,10 +5,11 @@ import { uuidv7 } from '@dozor/database/client';
 import { PoliciesController } from './policies.controller.ts';
 import { SchedulesController } from './schedules.controller.ts';
 import { ShiftController } from './shift.controller.ts';
+import { SwapsController } from './swaps.controller.ts';
 import { sqlOnCallStore } from './store.ts';
 import { ONCALL_STORE } from './tokens.ts';
 
-@Module({ controllers: [SchedulesController, PoliciesController, ShiftController], providers: [{ provide: ONCALL_STORE, useValue: sqlOnCallStore(() => uuidv7()) }] })
+@Module({ controllers: [SchedulesController, PoliciesController, ShiftController, SwapsController], providers: [{ provide: ONCALL_STORE, useValue: sqlOnCallStore(() => uuidv7()) }] })
 class OnCallModule {}
 
 export const apiModule = { name: 'oncall', module: OnCallModule };

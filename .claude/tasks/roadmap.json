@@ -12721,7 +12721,7 @@
         "apps/api/src/modules/agents/session.ts",
         "apps/api/src/modules/agents/session.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "own replies are delivered while 32 foreign asks hang",
         "a holder drops an ask past its deadline without reserving the cooldown",

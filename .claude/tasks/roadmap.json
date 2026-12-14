@@ -12414,7 +12414,7 @@
         "packages/database/migrations/0004-08-*",
         "apps/api/src/modules/services/history.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a reversible migration adds the indexes",
         "EXPLAIN of the T-342 history statements uses them on a slot with data",

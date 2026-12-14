@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type App, appDatabase, type Company, createCompany } from '../../integration/support.ts';
+import { type App, appDatabase, type Company, createCompany, type System, systemDatabase } from '../../integration/support.ts';
 import type { TakenRow } from '../core/consumer.ts';
 import { memoryLogger } from '../core/fakes.test-support.ts';
 import type { Delivery } from '../core/payload.ts';
@@ -137,5 +137,118 @@ describe('push sender on the database', () => {
     expect(await sender.handle(row(c, payload), new AbortController().signal)).toEqual({ kind: 'cancelled', reason: 'recipient_gone' });
     const tokens = await app.tenant(c.orgId, async ({ query }) => query('SELECT id FROM ack_tokens WHERE org_id = $1', [c.orgId]));
     expect(tokens).toEqual([]);
+  });
+});
+
+// T-312: the level of the page from its fan-out message (sender.ts loadPageOrigin), on real outbox rows read by dozor_app under RLS.
+// The rows are written by dozor_app as a writer does, then marked sent by dozor_system (as the fan-out would), so no consumer of a later
+// file takes them.
+describe('the escalation level of the page on the database (T-312)', () => {
+  let system: System;
+
+  beforeAll(() => {
+    system = systemDatabase();
+  });
+
+  afterAll(async () => {
+    await system.close();
+  });
+
+  async function message(orgId: string, payload: Record<string, unknown>): Promise<string> {
+    const rows = await app.tenant(orgId, async ({ query }) =>
+      query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb) RETURNING id", [orgId, JSON.stringify(payload)]),
+    );
+    const id = String(rows[0]?.['id']);
+    await system.system(async ({ query }) => query("UPDATE outbox SET status = 'sent' WHERE org_id = $1 AND id = $2", [orgId, id]));
+    return id;
+  }
+
+  const notify = (c: Company, incidentId: string, o: Record<string, unknown> = {}) => ({
+    v: 1,
+    source: 'incident',
+    incidentId,
+    envId: c.envId,
+    severity: 'critical',
+    reason: 'opened',
+    audience: 'step0',
+    ...o,
+  });
+
+  /** One page of `incidentId` with `parent` as its fan-out message; the escalation_level of APNs and FCM (undefined: none). */
+  async function page(c: Company, incidentId: string, parent: string, audience = 'step0'): Promise<{ apns: unknown; fcm: unknown }> {
+    const m = await memberWithDevices(c);
+    const apnsSent: ApnsMessage[] = [];
+    const fcmSent: FcmMessage[] = [];
+    const sender = new PushSender({
+      app,
+      logger: memoryLogger(),
+      apns: { send: (_token, sent) => (apnsSent.push(sent), Promise.resolve({ kind: 'sent' })) },
+      fcm: { send: (_token, sent) => (fcmSent.push(sent), Promise.resolve({ kind: 'sent' })) },
+    });
+    const payload = {
+      v: 1,
+      source: 'delivery',
+      parent,
+      key: 'k',
+      channel: 'push',
+      event: audience === 'escalation' ? 'escalation' : 'critical',
+      subject: { type: 'incident', incidentId, envId: c.envId, severity: 'critical', reason: audience === 'escalation' ? 'escalation' : 'opened', audience },
+      target: { type: 'contact', userId: m.userId, contactId: m.contactId },
+      cancelOnAck: false,
+    } as unknown as Delivery;
+    expect(await sender.handle(row(c, payload), new AbortController().signal)).toEqual({ kind: 'sent' });
+    const dozor = apnsSent[0]?.payload['dozor'] as Record<string, unknown> | undefined;
+    // every page here has a token: the level is the only thing that varies
+    expect(dozor?.['action_token']).toMatch(/^dz_ack_/);
+    return { apns: dozor?.['escalation_level'], fcm: fcmSent[0]?.data['escalation_level'] };
+  }
+
+  const setLevel = (c: Company, incidentId: string, level: number) =>
+    app.tenant(c.orgId, async ({ query }) => query('UPDATE incidents SET escalation_level = $3 WHERE org_id = $1 AND id = $2', [c.orgId, incidentId, level]));
+
+  it('nothing written after the opening message: the stored level is sent', async () => {
+    const c = await createCompany(app, 0);
+    const incidentId = await incident(c);
+    const parent = await message(c.orgId, notify(c, incidentId));
+    expect(await page(c, incidentId, parent)).toEqual({ apns: '0', fcm: '0' });
+  });
+
+  it('an escalation of another incident, or of another company, after the message: the level is still sent', async () => {
+    const c = await createCompany(app, 0);
+    const other = await createCompany(app, 0);
+    const incidentId = await incident(c);
+    const parent = await message(c.orgId, notify(c, incidentId));
+    await message(c.orgId, notify(c, await incident(c), { reason: 'escalation', audience: 'escalation', index: 1 }));
+    // the same incident id in another company: not this incident (and not visible from this company)
+    await message(other.orgId, notify(other, incidentId, { reason: 'escalation', audience: 'escalation', index: 1 }));
+    expect(await page(c, incidentId, parent)).toEqual({ apns: '0', fcm: '0' });
+  });
+
+  it("the incident's own escalation after the message: no level (the stored one is later than the page)", async () => {
+    const c = await createCompany(app, 0);
+    const incidentId = await incident(c);
+    const parent = await message(c.orgId, notify(c, incidentId));
+    await message(c.orgId, notify(c, incidentId, { reason: 'escalation', audience: 'escalation', index: 1 }));
+    await setLevel(c, incidentId, 1);
+    expect(await page(c, incidentId, parent)).toEqual({ apns: undefined, fcm: undefined });
+  });
+
+  it('an escalation page: the index of its message, even after the incident went further', async () => {
+    const c = await createCompany(app, 0);
+    const incidentId = await incident(c);
+    const parent = await message(c.orgId, notify(c, incidentId, { reason: 'escalation', audience: 'escalation', index: 1 }));
+    await message(c.orgId, notify(c, incidentId, { reason: 'escalation', audience: 'escalation', index: 2 }));
+    await setLevel(c, incidentId, 2);
+    expect(await page(c, incidentId, parent, 'escalation')).toEqual({ apns: '1', fcm: '1' });
+  });
+
+  it('a missing parent, or the parent of another company (RLS and org_id): no level', async () => {
+    const c = await createCompany(app, 0);
+    const other = await createCompany(app, 0);
+    const incidentId = await incident(c);
+    const foreign = await message(other.orgId, notify(other, incidentId));
+    expect(await page(c, incidentId, foreign)).toEqual({ apns: undefined, fcm: undefined });
+    const gone = '9000000000000000000';
+    expect(await page(c, incidentId, gone)).toEqual({ apns: undefined, fcm: undefined });
   });
 });

@@ -1,24 +1,17 @@
-import { createHash } from 'node:crypto';
 import { ApnsPayload, FcmDataMessage, PushData } from '@dozor/contracts/push';
 import { describe, expect, it } from 'vitest';
-import type { TakenRow } from '../core/consumer.ts';
-import { fakeQuery, memoryLogger } from '../core/fakes.test-support.ts';
-import { type Delivery, incidentNotifyPayload, type IncidentNotify } from '../core/payload.ts';
 import {
   ALERT_BODY_MAX,
   ALERT_TITLE_MAX,
   apnsMessage,
-  type ApnsMessage,
   clip,
   fcmMessage,
-  type FcmMessage,
   INCIDENT_TITLE_MAX,
   MAX_PUSH_BYTES,
   type PageOrigin,
   pageLevel,
   type PushContent,
 } from './payload.ts';
-import { loadPageOrigin, PushSender } from './sender.ts';
 
 const INCIDENT = {
   id: '0190a5b2-0000-7000-8000-000000000001',
@@ -343,163 +336,5 @@ describe('pageLevel: the level of the page, never a later one', () => {
       expect(pageLevel(origin(), current)).toBeNull();
       expect(pageLevel(origin({ audience: 'escalation', index: 0 }), current)).toBeNull();
     }
-  });
-});
-
-// The sender side of T-312 (sender.ts loadPageOrigin and its use in PushSender). It lives here because sender.test.ts is not in the
-// files of T-312; the database side of the outbox statements is for push.integration.ts.
-describe('the sender reads the level of the page from the fan-out message (sender.ts)', () => {
-  const ORG = '0190a5b2-0000-7000-8000-00000000000a';
-  const USER = '0190a5b2-0000-7000-8000-00000000000b';
-  const CONTACT = '0190a5b2-0000-7000-8000-00000000000c';
-  const OTHER = '0190a5b2-0000-7000-8000-0000000000ff';
-  const NOW = Date.UTC(2026, 11, 5, 3, 0);
-  const PARENT = '17';
-
-  const notify = (o: Partial<Omit<IncidentNotify, 'v' | 'source'>> = {}): IncidentNotify =>
-    incidentNotifyPayload({ incidentId: INCIDENT.id, envId: INCIDENT.envId, severity: 'critical', reason: 'opened', audience: 'step0', ...o });
-
-  const delivery = (o: { audience?: IncidentNotify['audience']; event?: Delivery['event'] } = {}): Delivery => ({
-    v: 1,
-    source: 'delivery',
-    parent: PARENT,
-    key: 'k',
-    channel: 'push',
-    event: o.event ?? 'critical',
-    subject: { type: 'incident', incidentId: INCIDENT.id, envId: INCIDENT.envId, severity: 'critical', reason: 'opened', audience: o.audience ?? 'step0' },
-    target: { type: 'contact', userId: USER, contactId: CONTACT },
-    cancelOnAck: false,
-  });
-
-  interface World {
-    readonly parent?: { readonly kind: string; readonly payload: unknown } | null;
-    readonly later?: boolean;
-    readonly level?: unknown;
-    readonly status?: string;
-  }
-
-  function database(world: World) {
-    return fakeQuery(
-      () => NOW,
-      (sql, values) => {
-        if (sql.startsWith('SELECT id, type, value, verified_at FROM user_contacts')) return [{ id: CONTACT, type: 'push', value: 'on', verified_at: new Date(NOW - 1000) }];
-        if (sql.startsWith('SELECT user_id FROM memberships')) return [{ user_id: USER }];
-        if (sql.includes('FROM devices')) {
-          return [
-            { id: '0190a5b2-0000-7000-8000-000000000101', platform: 'ios', push_token: 'ab'.repeat(32), critical_allowed: true },
-            { id: '0190a5b2-0000-7000-8000-000000000102', platform: 'android', push_token: `fcm_${'z'.repeat(150)}`, critical_allowed: false },
-          ];
-        }
-        if (sql.includes('FROM incidents i')) {
-          return [
-            {
-              id: INCIDENT.id,
-              number: 42,
-              title: 'checkout API down',
-              status: world.status ?? 'triggered',
-              severity: 'critical',
-              env_id: INCIDENT.envId,
-              started_at: new Date(NOW - 60_000),
-              escalate_at: new Date(NOW + 300_000),
-              escalation_level: 'level' in world ? world.level : 2,
-              env_name: 'Production',
-              service_name: 'checkout',
-            },
-          ];
-        }
-        if (sql.startsWith('INSERT INTO ack_tokens')) return [{ expires_at: new Date(NOW + Number(values[6])) }];
-        if (sql.startsWith('SELECT kind, payload FROM outbox')) {
-          const parent = world.parent === undefined ? { kind: 'notify', payload: notify() } : world.parent;
-          return parent === null ? [] : [parent];
-        }
-        if (sql.startsWith('SELECT 1 FROM outbox')) return world.later === true ? [{ '?column?': 1 }] : [];
-        return undefined;
-      },
-    );
-  }
-
-  async function send(world: World, d: Delivery = delivery()) {
-    const db = database(world);
-    const apns: ApnsMessage[] = [];
-    const fcm: FcmMessage[] = [];
-    const sender = new PushSender({
-      app: { tenant: (_orgId, _options, fn) => fn({ query: db.query }) },
-      logger: memoryLogger(),
-      apns: { send: (_token, message) => (apns.push(message), Promise.resolve({ kind: 'sent' })) },
-      fcm: { send: (_token, message) => (fcm.push(message), Promise.resolve({ kind: 'sent' })) },
-      issue: () => ({ token: TOKEN, hash: createHash('sha256').update(TOKEN).digest() }),
-    });
-    const row: TakenRow = { orgId: ORG, id: '42', kind: 'notify', message: { kind: 'delivery', payload: d }, attempts: 0, maxAttempts: 5, createdAtMs: NOW, dueAtMs: null, nowMs: NOW };
-    expect(await sender.handle(row, new AbortController().signal)).toEqual({ kind: 'sent' });
-    const outbox = db.statements.filter((s) => s.sql.includes('FROM outbox'));
-    return { apns: apns[0]?.payload['dozor'] as Record<string, unknown> | undefined, fcm: fcm[0]?.data, outbox };
-  }
-
-  it('an opening page with a token: the stored level, on iOS and Android; the escalation messages are looked for after the parent, of this incident', async () => {
-    const sent = await send({});
-    expect(sent.apns).toMatchObject({ action_token: TOKEN, escalation_level: '2' });
-    expect(sent.fcm).toMatchObject({ action_token: TOKEN, escalation_level: '2' });
-    expect(sent.outbox.map((s) => s.values)).toEqual([
-      [ORG, PARENT],
-      [ORG, PARENT, INCIDENT.id],
-    ]);
-    expect(sent.outbox[1]?.sql).toMatch(/id > \$2/);
-    expect(sent.outbox[1]?.sql).toMatch(/payload->>'audience' = 'escalation'/);
-  });
-
-  it('an escalation written after the page: no level (the stored one is later than the page)', async () => {
-    const sent = await send({ later: true });
-    expect(sent.apns).toHaveProperty('action_token', TOKEN);
-    expect(sent.apns).not.toHaveProperty('escalation_level');
-    expect(sent.fcm).not.toHaveProperty('escalation_level');
-  });
-
-  it('an escalation page: the index of its message, even when the incident went further, without looking at the later outbox', async () => {
-    const parent = { kind: 'notify', payload: notify({ reason: 'escalation', audience: 'escalation', index: 1 }) };
-    const sent = await send({ parent, level: 3, later: true }, delivery({ audience: 'escalation', event: 'escalation' }));
-    expect(sent.apns).toMatchObject({ escalation_level: '1' });
-    expect(sent.fcm).toMatchObject({ escalation_level: '1' });
-    expect(sent.outbox).toHaveLength(1);
-  });
-
-  it.each([
-    ['the parent is gone', null],
-    ['the parent is about another incident', { kind: 'notify', payload: notify({ incidentId: OTHER }) }],
-    ['the parent has another audience', { kind: 'notify', payload: notify({ reason: 'repeat', audience: 'repeat' }) }],
-    ['the parent is not an incident message', { kind: 'notify', payload: { v: 1, source: 'round_invalid' } }],
-    ['the parent is of another kind', { kind: 'webhook', payload: notify() }],
-    ['the parent payload is malformed', { kind: 'notify', payload: { ...notify(), index: 'one' } }],
-  ])('%s: no level, the page goes out with its token', async (_name, parent) => {
-    const sent = await send({ parent });
-    expect(sent.apns).toHaveProperty('action_token', TOKEN);
-    expect(sent.apns).not.toHaveProperty('escalation_level');
-    expect(sent.fcm).not.toHaveProperty('escalation_level');
-  });
-
-  it('a stored level that is not a whole number: no level', async () => {
-    for (const level of [null, '2', -1]) expect((await send({ level })).apns).not.toHaveProperty('escalation_level');
-  });
-
-  it('no token (a recovery, a resolved incident): no level and the outbox is not read', async () => {
-    for (const [world, d] of [
-      [{}, delivery({ event: 'recovery' })],
-      [{ status: 'resolved' }, delivery()],
-    ] as const) {
-      const sent = await send(world, d);
-      expect(sent.apns).not.toHaveProperty('action_token');
-      expect(sent.apns).not.toHaveProperty('escalation_level');
-      expect(sent.outbox).toEqual([]);
-    }
-  });
-
-  it('loadPageOrigin of a page without an incident reads nothing', async () => {
-    const { query, statements } = fakeQuery(() => NOW);
-    const roundInvalid: Delivery = {
-      ...delivery(),
-      event: 'round_invalid',
-      subject: { type: 'round_invalid', checkId: OTHER, envId: INCIDENT.envId, roundAt: NOW, field: 'x' },
-    };
-    expect(await loadPageOrigin(query, ORG, roundInvalid)).toBeNull();
-    expect(statements).toEqual([]);
   });
 });

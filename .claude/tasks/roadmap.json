@@ -12691,7 +12691,9 @@
         "packages/database/migrations/0004-04-*",
         "packages/database/src/models/core/access.ts",
         "packages/database/src/models/core/recorded.ts",
-        "packages/database/src/client/integration/migrations.integration.ts"
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "packages/database/migrations/0004-06-*",
+        "packages/database/README.md"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

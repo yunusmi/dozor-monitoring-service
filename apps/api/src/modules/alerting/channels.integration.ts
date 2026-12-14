@@ -1,7 +1,8 @@
 // The channel routes of T-345 against the real database of a slot: the delivery counters of the outbox (24 h window, the bounded read,
 // another company's rows never counted), DELETE /channels/{id} (roles, audit, routes cascade, a policy naming the channel refuses, also
 // when the policy changes while the deletion runs) and the test of every channel (order, cap, slots shared with one test, a tester that
-// throws). The tester is a stand-in (no network); secrets come from the secrets module.
+// throws). The tester is a stand-in (no network); secrets come from the secrets module. T-363: a PATCH that disables a telegram channel
+// or moves its address (chat, topic, bot) deletes its X8 banner row; other changes keep it; another company's row is never touched.
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -16,7 +17,7 @@ import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../a
 import { createLogger } from '../../app/logger.ts';
 import { apiModule as secretsModule } from '../secrets/module.ts';
 import { type ChannelTester, TEST_ERRORS, type TestRequest, type TestResult } from './channel-test.ts';
-import { readDeliveryCounts } from './channels-store.ts';
+import { clearTelegramProblemOnChange, readDeliveryCounts, telegramAddressOf, telegramProblemStale } from './channels-store.ts';
 import { TEST_ALL, TEST_ALL_FAILED } from './channels-test-all.ts';
 import { alertingModule } from './module.ts';
 import { pendingTelegramBots } from './telegram.ts';
@@ -58,6 +59,10 @@ let b: Company;
 let bOwner: Person;
 const logs: string[] = [];
 const LONG_SECRET = 'whsec-0123456789abcdef-long-enough';
+/** Two company bots (INTERIM Q-11) for the telegram channels of T-363; the values have the BotFather form. */
+const BOT = 'tg-bot';
+const OTHER_BOT = 'tg-bot-other';
+const BOT_TOKEN = '123456:ABCdefGhIJKlmnoPQRstuVWXyz0123456';
 
 interface Answer {
   status: number;
@@ -170,6 +175,10 @@ beforeAll(async () => {
   base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
   const secret = await call('/api/v1/secrets', owner, { method: 'POST', body: { name: 'hook-key', type: 'token', values: [{ env_id: null, value: LONG_SECRET }] } });
   expect(secret.status).toBe(201);
+  for (const name of [BOT, OTHER_BOT]) {
+    const bot = await call('/api/v1/secrets', owner, { method: 'POST', body: { name, type: 'token', values: [{ env_id: null, value: BOT_TOKEN }] } });
+    expect(bot.status, JSON.stringify(bot.body)).toBe(201);
+  }
 });
 
 afterAll(async () => {
@@ -393,5 +402,117 @@ describe('POST /channels/test (every channel)', () => {
     expect(answer.status).toBe(200);
     expect((answer.body['results'] as unknown[]).length).toBe(TEST_ALL.maxChannels);
     expect(answer.body['not_tested']).toBe(2);
+  });
+});
+
+describe('PATCH /channels/{id}: the X8 banner row of a telegram channel (T-363)', () => {
+  const ADDRESS = { chat_id: '-100900800', bot_token: { secret: BOT } };
+  const telegram = (name: string, config: Record<string, unknown> = ADDRESS) => ({ type: 'telegram', name, config });
+  /** A refusal as the worker's sender marks it (apps/worker notifier/telegram/state.ts). */
+  const mark = (org: Company, channelId: string): Promise<unknown> =>
+    db.tenant(org.orgId, (s) =>
+      s.query("INSERT INTO telegram_chat_problems (org_id, channel_id, problem, since, last_seen_at) VALUES ($1, $2, 'bot_removed', now(), now())", [org.orgId, channelId]),
+    );
+  const marked = async (org: Company, channelId: string): Promise<boolean> =>
+    (await db.tenant(org.orgId, (s) => s.query('SELECT channel_id FROM telegram_chat_problems WHERE channel_id = $1', [channelId]))).length === 1;
+  const patch = (id: string, body: Record<string, unknown>): Promise<Answer> => call(`/api/v1/channels/${id}`, admin, { method: 'PATCH', body: { type: 'telegram', ...body } });
+  /** A telegram channel of company B with the same address, written directly (B has no bot secret here), and its banner row. */
+  const foreignMarked = async (): Promise<string> => {
+    const id = uuidv7();
+    await db.tenant(b.orgId, (s) =>
+      s.query("INSERT INTO notification_channels (org_id, id, type, name, config) VALUES ($1, $2, 'telegram', 'B chat', $3::jsonb)", [b.orgId, id, JSON.stringify(ADDRESS)]),
+    );
+    await mark(b, id);
+    return id;
+  };
+
+  it('a disable deletes the row with the change; enabling again does not bring it back', async () => {
+    const id = await channel(telegram('Disabled'));
+    await mark(a, id);
+    const off = await patch(id, { enabled: false });
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+    expect(off.body).toMatchObject({ enabled: false });
+    expect(await marked(a, id)).toBe(false);
+    expect((await patch(id, { enabled: true })).status).toBe(200);
+    expect(await marked(a, id)).toBe(false);
+  });
+
+  it('an edit of the chat, of the topic (added, changed, removed) or of the bot deletes the row', async () => {
+    const id = await channel(telegram('Moved', { ...ADDRESS, topic_id: 7 }));
+    const edits: Record<string, unknown>[] = [
+      { ...ADDRESS, chat_id: '-100900801', topic_id: 7 },
+      { ...ADDRESS, chat_id: '-100900801', topic_id: 8 },
+      { ...ADDRESS, chat_id: '-100900801' },
+      { ...ADDRESS, chat_id: '-100900801', topic_id: 9 },
+      { chat_id: '-100900801', topic_id: 9, bot_token: { secret: OTHER_BOT } },
+      // the shared bot (INTERIM Q-114: not delivered, but it is another address)
+      { chat_id: '-100900801', topic_id: 9 },
+    ];
+    for (const config of edits) {
+      await mark(a, id);
+      const answer = await patch(id, { config });
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+      expect(await marked(a, id), JSON.stringify(config)).toBe(false);
+    }
+  });
+
+  it('a change of the name only, the same address sent again, or enabled sent as it is keeps the row', async () => {
+    const id = await channel(telegram('Kept', { ...ADDRESS, topic_id: 3 }));
+    await mark(a, id);
+    for (const body of [{ name: 'Kept, renamed' }, { config: { ...ADDRESS, topic_id: 3 } }, { enabled: true }, { name: 'Kept again', enabled: true, config: { topic_id: 3, ...ADDRESS } }]) {
+      const answer = await patch(id, body);
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+      expect(await marked(a, id), JSON.stringify(body)).toBe(true);
+    }
+  });
+
+  it('a refused change (a bot secret that does not exist) deletes nothing', async () => {
+    const id = await channel(telegram('Refused'));
+    await mark(a, id);
+    const answer = await patch(id, { config: { ...ADDRESS, bot_token: { secret: 'no-such-bot' } } });
+    expect(answer.status).toBe(400);
+    expect(errorOf(answer)['code']).toBe('validation_failed');
+    expect(await marked(a, id)).toBe(true);
+  });
+
+  it("company A's changes never touch company B's row, also for a channel with the same address; B's channel is 404 for A", async () => {
+    const ofB = await foreignMarked();
+    const ofA = await channel(telegram('A twin'));
+    await mark(a, ofA);
+    expect((await patch(ofA, { enabled: false })).status).toBe(200);
+    expect(await marked(a, ofA)).toBe(false);
+    expect(await marked(b, ofB)).toBe(true);
+    const foreign = await patch(ofB, { enabled: false });
+    expect(foreign.status).toBe(404);
+    expect(await marked(b, ofB)).toBe(true);
+    // the store function in A's scope, named with B's channel, deletes nothing either (org_id and RLS)
+    await db.tenant(a.orgId, (s) => clearTelegramProblemOnChange(s, { type: 'telegram', config: ADDRESS }, { id: ofB, type: 'telegram', enabled: false, config: ADDRESS }));
+    expect(await marked(b, ofB)).toBe(true);
+  });
+
+  it('a stored topic of null is the same address as no topic; another channel type never deletes', async () => {
+    const id = await channel(telegram('Null topic'));
+    await mark(a, id);
+    await db.tenant(a.orgId, (s) => clearTelegramProblemOnChange(s, { type: 'telegram', config: { ...ADDRESS, topic_id: null } }, { id, type: 'telegram', enabled: true, config: ADDRESS }));
+    expect(await marked(a, id)).toBe(true);
+    await db.tenant(a.orgId, (s) => clearTelegramProblemOnChange(s, { type: 'telegram', config: ADDRESS }, { id, type: 'telegram', enabled: true, config: { ...ADDRESS, bot_token: null } }));
+    expect(await marked(a, id)).toBe(false);
+    expect(telegramProblemStale({ type: 'webhook', config: {} }, { type: 'webhook', enabled: false, config: { url: 'https://x.example.com' } })).toBe(false);
+  });
+
+  it('the address is read as the sender reads it; a config it cannot use counts as changed', () => {
+    const same = telegramAddressOf(ADDRESS);
+    expect(same).not.toBeNull();
+    expect(telegramAddressOf({ ...ADDRESS, topic_id: null, extra: 1 })).toBe(same);
+    expect(telegramAddressOf({ chat_id: '-100900800', bot_token: null })).not.toBe(same);
+    expect(telegramAddressOf({ ...ADDRESS, topic_id: 1 })).not.toBe(telegramAddressOf({ ...ADDRESS, topic_id: 2 }));
+    for (const bad of [null, [], 'x', {}, { chat_id: 5 }, { ...ADDRESS, topic_id: 1.5 }, { ...ADDRESS, topic_id: '1' }, { ...ADDRESS, bot_token: 'tg-bot' }, { ...ADDRESS, bot_token: { secret: 1 } }]) {
+      expect(telegramAddressOf(bad), JSON.stringify(bad)).toBeNull();
+    }
+    const enabled = { type: 'telegram', enabled: true };
+    expect(telegramProblemStale({ type: 'telegram', config: ADDRESS }, { ...enabled, config: { ...ADDRESS } })).toBe(false);
+    expect(telegramProblemStale({ type: 'telegram', config: { chat_id: 1 } }, { ...enabled, config: { chat_id: 1 } })).toBe(true);
+    expect(telegramProblemStale({ type: 'telegram', config: ADDRESS }, { ...enabled, config: { chat_id: 1 } })).toBe(true);
+    expect(telegramProblemStale({ type: 'telegram', config: ADDRESS }, { ...enabled, enabled: false, config: ADDRESS })).toBe(true);
   });
 });

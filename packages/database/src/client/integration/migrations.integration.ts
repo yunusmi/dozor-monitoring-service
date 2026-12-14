@@ -785,8 +785,8 @@ describe('0004-03: the outbox kind invite_email (T-251)', () => {
   });
 });
 
-describe('0004-04: dozor_system deletes expired idempotency keys only (T-358)', () => {
-  const FILE = '0004-04-idempotency-janitor.cjs';
+describe('0004-06: dozor_system deletes expired idempotency keys only (T-358)', () => {
+  const FILE = '0004-06-idempotency-janitor.cjs';
   const migration = () => frame.migration(FILE, stepsOf(FILE));
   const org = '00000000-0000-4000-8000-000000000358';
   const user = '00000000-0000-4000-8000-0000000003a8';

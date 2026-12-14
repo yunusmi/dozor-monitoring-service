@@ -36,7 +36,7 @@ audit entry on the check or its service. The deletion time itself is not stored;
 
 The API writes `expires_at` = its clock + 24 h (`IDEMPOTENCY_TTL_MS`, apps/api/src/app/idempotency.ts) and replays a key while
 `expires_at` is after its clock; the janitor reads only that column, so the TTL has one source. The hour of margin covers a database clock
-ahead of an API clock and a request that started just before the expiry. Migration 0004-04 gives dozor_system SELECT of the key columns and
+ahead of an API clock and a request that started just before the expiry. Migration 0004-06 gives dozor_system SELECT of the key columns and
 `expires_at` and DELETE, nothing else; trigger `<table>_delete_expired_only` refuses dozor_system any key with `expires_at >= now()`
 (42501). With no UPDATE right there is no SKIP LOCKED: the DELETE locks its rows itself (as `heartbeat_runs`), in the order of
 `(expires_at, primary key)`, so a second worker waits for one bounded statement and deletes nothing twice. The indexes on `expires_at`

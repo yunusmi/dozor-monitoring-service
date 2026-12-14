@@ -8,14 +8,16 @@
 //     3. heartbeat_runs past their window (keeping what the heartbeat sweep reads);
 //     4. ack tokens and invites ended more than 90 days ago (Q-62);
 //   then the environments archived more than 30 days ago (Q-65): their per-environment secret values;
-//   then, as dozor_system across companies and accounts (T-358, migration 0004-04), the idempotency keys an hour past their expiry
+//   then, as dozor_system across companies and accounts (T-358, migration 0004-06), the idempotency keys an hour past their expiry
 //   (params.ts IDEMPOTENCY_KEYS_GRACE_MS), each table at most `stepsPerTask` statements of `rowsPerStatement` keys per tick.
-// Two workers at the same time walk the same companies (they do not split the work); FOR UPDATE / FOR NO KEY UPDATE SKIP LOCKED in every
-// statement (statements.ts) makes that safe, never doing a thing twice: every rule is evaluated again by the statement that changes the row. A failed step is logged and the next one goes
-// on; it is tried again on a later pass. A tick visits companies after a cursor until its time budget is spent (T-260, T-058 review
-// m2: a pass over many companies takes more ticks, not a fixed number of companies per tick), and `rounds` goes on past `stepsPerTask`
-// while the budget lasts. A stop ends the tick after the step in flight; the cursor stays at the last company visited, and the
-// archived environments are not listed after a stop.
+// Two workers at the same time walk the same companies (they do not split the work); that is safe, never doing a thing twice, because
+// every rule is evaluated again by the statement that changes the row (statements.ts). Most statements lock FOR UPDATE / FOR NO KEY UPDATE
+// SKIP LOCKED; the deletes of heartbeat_runs and of the idempotency keys cannot (their role has no UPDATE right, which a row lock needs):
+// they lock their rows themselves, so a second worker waits for one bounded statement and deletes nothing twice. A failed step is logged
+// and the next one goes on; it is tried again on a later pass. A tick visits companies after a cursor until its time budget is spent
+// (T-260, T-058 review m2: a pass over many companies takes more ticks, not a fixed number of companies per tick), and `rounds` goes
+// on past `stepsPerTask` while the budget lasts. A stop ends the tick after the step in flight; the cursor stays at the last company
+// visited, and the archived environments are not listed after a stop.
 // Wired by T-260 into worker.ts (runs with the scheduler).
 // The janitor reads audit_log times and never writes or deletes an audit row. Every cutoff comes from the clock of the database, read
 // once per tick: a slow tick only deletes less, never more.

@@ -476,7 +476,7 @@ describe('archived environments (Q-65: more than 30 days, purged from 31 days)',
   });
 });
 
-// ---- idempotency keys (T-358, migration 0004-04) ----
+// ---- idempotency keys (T-358, migration 0004-06) ----
 const sysQuery = <T>(fn: (query: Query) => Promise<T>): Promise<T> => system.system(({ query }) => fn(query));
 const hash = (): Buffer => randomBytes(32);
 const hex = (v: unknown): string => (Buffer.isBuffer(v) ? v.toString('hex') : 'not bytes');
@@ -628,8 +628,13 @@ describe('expired idempotency keys (T-358)', () => {
       await held.wait;
     });
     await replaced.wait;
-    const janitorStep = sysQuery((q) => pruneIdempotencyKeys(q, d(cutoff), 500));
-    await sleep(200);
+    let settled = false;
+    const janitorStep = sysQuery((q) => pruneIdempotencyKeys(q, d(cutoff), 500)).finally(() => {
+      settled = true;
+    });
+    await sleep(300);
+    // the janitor waits for the request that holds the old row (no SKIP LOCKED), it does not delete around it
+    expect(settled).toBe(false);
     held.open();
     await request;
     expect(await janitorStep).toBe(0);

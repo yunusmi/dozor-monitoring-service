@@ -183,7 +183,7 @@ export const PRUNE_INVITES_SQL = `WITH target AS (
   RETURNING 1 AS deleted`;
 
 /**
- * dozor_system (T-358, migration 0004-04): idempotency keys of every company that expired before $1, at most $2, oldest first along
+ * dozor_system (T-358, migration 0004-06): idempotency keys of every company that expired before $1, at most $2, oldest first along
  * idempotency_keys_expires_idx (ties by the primary key, so two workers lock in the same order). Strict `<`: a key exactly at the cutoff
  * stays. The caller's cutoff is the clock of the database minus a margin (params.ts IDEMPOTENCY_KEYS_GRACE_MS), and the API treats a key
  * as live while expires_at > its clock, so no key the API may still replay is deleted.

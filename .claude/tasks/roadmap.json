@@ -10869,7 +10869,7 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/overview/OverviewPage.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "banner shows when items exist",
         "fake and real sources",

@@ -12840,7 +12840,8 @@
         "apps/api/src/modules/telegram/problems.ts",
         "apps/api/src/modules/alerting/channels-store.ts",
         "apps/api/src/modules/alerting/channels.integration.ts",
-        "apps/api/src/modules/telegram/telegram.integration.ts"
+        "apps/api/src/modules/telegram/telegram.integration.ts",
+        "apps/api/src/modules/alerting/channels.controller.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

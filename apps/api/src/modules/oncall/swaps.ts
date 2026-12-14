@@ -3,18 +3,32 @@
 // Outbox (BUSINESS_LOGIC: "both are notified"): one row of kind `notify` per notification of core, written in the transaction of the
 // change. The payload carries ids, codes and instants only (no names, no addresses), like every outbox payload:
 //
-//   { v: 1, source: 'oncall_swap', event: 'oncall.swap.requested' | 'oncall.swap.accepted', userId, requestId, scheduleId,
-//     fromUserId, toUserId, startsAt, endsAt }        (instants: epoch ms)
+//   { v: 1, source: 'oncall_swap', event: 'oncall.swap.requested' | '.accepted' | '.declined' | '.cancelled', userId, requestId,
+//     scheduleId, fromUserId, toUserId, startsAt, endsAt }        (instants: epoch ms)
 //
-// GAP (reported with T-060): the notifier of T-052 (apps/worker/src/notifier/core/payload.ts) reads only the sources incident,
-// round_invalid and delivery. Until it learns `oncall_swap` it fails such a row at once as unreadable (logged, never retried) and nobody
-// is told; the rows are already right for it.
-import type { SwapError, SwapNotification } from '@dozor/core/oncall';
+// Who is told is core's: requested -> the person asked; accepted -> both; declined -> the person who asked; cancelled -> the person
+// asked. The notifier reads these rows since T-340 (apps/worker notifier/oncall); `expired` rows are the worker's own (T-260).
+import type { SwapError, SwapNotification, SwapRequest as CoreSwapRequest } from '@dozor/core/oncall';
 import type { ErrorCode } from '@dozor/contracts/common';
 import { ApiError, FoundationError } from '../../app/index.ts';
-import type { OutboxPayload } from './store.ts';
+import type { OutboxPayload, SwapRecord } from './store.ts';
 
 export const SWAP_SOURCE = 'oncall_swap';
+
+/** A stored request as core reads it. */
+export function coreSwapOf(s: SwapRecord): CoreSwapRequest {
+  return {
+    id: s.id,
+    scheduleId: s.scheduleId,
+    fromUserId: s.fromUserId,
+    toUserId: s.toUserId,
+    startsAt: s.startsAt.getTime(),
+    endsAt: s.endsAt.getTime(),
+    createdAt: s.createdAt.getTime(),
+    status: s.status,
+    ...(s.decidedAt === null ? {} : { decidedAt: s.decidedAt.getTime() }),
+  };
+}
 
 export function swapOutboxPayload(n: SwapNotification): OutboxPayload {
   const p = n.params;
@@ -44,7 +58,7 @@ const REFUSALS: Readonly<Record<Exclude<SwapError, 'oncall.swap.wrong_schedule'>
   'oncall.swap.same_person_both_layers': ['invalid_state', 'the person would be on both layers at once (Q-40)', undefined],
   'oncall.swap.overlaps_pending': ['conflict', 'another request for this range is pending', undefined],
   'oncall.swap.invalid_schedule': ['invalid_state', 'the schedule cannot be computed', undefined],
-  'oncall.swap.not_recipient': ['forbidden', 'only the person asked may accept', undefined],
+  'oncall.swap.not_recipient': ['forbidden', 'only the person asked may accept or decline', undefined],
   'oncall.swap.not_requester': ['forbidden', 'only the person who asked may cancel', undefined],
   'oncall.swap.already_handled': ['invalid_state', 'the request was handled already', undefined],
   'oncall.swap.expired': ['invalid_state', 'the shift has started, the request has expired', undefined],

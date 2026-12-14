@@ -7,6 +7,7 @@ import { type Answer, call, errorCode, fakeDatabase, startApi, type TestMember }
 import { PoliciesController } from './policies.controller.ts';
 import { SchedulesController } from './schedules.controller.ts';
 import type { NewOverride, NewSwap, OnCallStore, OverrideRecord, ScheduleRecord, SwapRecord } from './store.ts';
+import { SwapsController } from './swaps.controller.ts';
 import { ONCALL_STORE } from './tokens.ts';
 
 const id = (n: number): string => `0190a5b0-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -47,13 +48,15 @@ interface Scene {
   notEnded: number | null;
   insertedAt: number;
   swap: SwapRecord | null;
+  handledMeanwhile: boolean;
+  readonly closed: string[];
   readonly inserted: NewOverride[];
   readonly outbox: unknown[];
   readonly swaps: NewSwap[];
   readonly reordered: (readonly string[])[];
 }
 
-const scene: Scene = { stored: [], notEnded: null, insertedAt: NOW, swap: null, inserted: [], outbox: [], swaps: [], reordered: [] };
+const scene: Scene = { stored: [], notEnded: null, insertedAt: NOW, swap: null, handledMeanwhile: false, closed: [], inserted: [], outbox: [], swaps: [], reordered: [] };
 
 const unused = (): never => {
   throw new FoundationError('oncall http test: not used by these routes');
@@ -86,6 +89,13 @@ const store: OnCallStore = {
   },
   findSwap: (_t, sid) => Promise.resolve(sid === SWAP ? scene.swap : null),
   acceptSwap: (_t, sid, decidedAt) => Promise.resolve(sid === SWAP && scene.swap !== null ? { ...scene.swap, status: 'accepted', decidedAt } : null),
+  closeSwap: (_t, sid, status, decidedAt) => {
+    // handledMeanwhile: another writer changed the row between the read and the conditional update
+    if (sid !== SWAP || scene.swap === null || scene.handledMeanwhile) return Promise.resolve(null);
+    scene.closed.push(status);
+    return Promise.resolve({ ...scene.swap, status, decidedAt });
+  },
+  swapsOfPerson: unused,
   insertOutbox: (_t, payload) => {
     scene.outbox.push(payload);
     return Promise.resolve();
@@ -119,7 +129,7 @@ describe('on-call routes with an in-memory store', () => {
   const audits: unknown[] = [];
 
   beforeAll(async () => {
-    @Module({ controllers: [SchedulesController, PoliciesController], providers: [{ provide: ONCALL_STORE, useValue: store }] })
+    @Module({ controllers: [SchedulesController, PoliciesController, SwapsController], providers: [{ provide: ONCALL_STORE, useValue: store }] })
     class TestOnCallModule {}
     ({ app, base } = await startApi(TestOnCallModule, 'oncall', fakeDatabase(members, audits), () => new Date(NOW)));
   });
@@ -133,6 +143,8 @@ describe('on-call routes with an in-memory store', () => {
     scene.notEnded = null;
     scene.insertedAt = NOW;
     scene.swap = null;
+    scene.handledMeanwhile = false;
+    scene.closed.length = 0;
     scene.inserted.length = 0;
     scene.outbox.length = 0;
     scene.swaps.length = 0;
@@ -292,5 +304,66 @@ describe('on-call routes with an in-memory store', () => {
     expect(changed.status).toBe(200);
     expect(scene.reordered).toEqual([[C, B, A]]);
     expect(audits).toHaveLength(1);
+  });
+
+  describe('decline and cancel (T-261)', () => {
+    const pending = (): SwapRecord => ({ id: SWAP, scheduleId: SCHEDULE, fromUserId: A, toUserId: B, startsAt: new Date(MONDAY + 2 * DAY), endsAt: new Date(MONDAY + 3 * DAY), status: 'pending', createdAt: new Date(NOW - DAY), decidedAt: null });
+    const act = (verb: 'decline' | 'cancel', user: string) => call(base, `/api/v1/swap-requests/${SWAP}/${verb}`, { method: 'POST', user });
+
+    it('the person asked declines: declined at the request instant, the person who asked is told, audited', async () => {
+      scene.swap = pending();
+      const answer = await act('decline', B);
+      expect(answer.status).toBe(200);
+      expect(answer.body).toMatchObject({ id: SWAP, status: 'declined', decided_at: iso(NOW), created_at: iso(NOW - DAY) });
+      expect(scene.closed).toEqual(['declined']);
+      expect(scene.outbox).toEqual([expect.objectContaining({ source: 'oncall_swap', event: 'oncall.swap.declined', userId: A, requestId: SWAP })]);
+      expect(audits).toHaveLength(1);
+    });
+
+    it('the person who asked cancels: the person asked is told', async () => {
+      scene.swap = pending();
+      const answer = await act('cancel', A);
+      expect(answer.body).toMatchObject({ id: SWAP, status: 'cancelled', decided_at: iso(NOW) });
+      expect(scene.outbox).toEqual([expect.objectContaining({ event: 'oncall.swap.cancelled', userId: B })]);
+    });
+
+    it('nobody else: the requester may not decline, the person asked may not cancel, a third member (an admin) neither (403, nothing written)', async () => {
+      scene.swap = pending();
+      for (const [verb, user, key] of [['decline', A, 'not_recipient'], ['cancel', B, 'not_requester'], ['decline', C, 'not_recipient'], ['cancel', C, 'not_requester']] as const) {
+        const refused = await act(verb, user);
+        expect(refused.status, `${verb} ${user}`).toBe(403);
+        expect(messageOf(refused)).toMatch(new RegExp(`^oncall\\.swap\\.${key}`));
+      }
+      expect([scene.closed, scene.outbox, audits]).toEqual([[], [], []]);
+    });
+
+    it('a request handled already, one whose shift has started, one of another company: refused, nothing written', async () => {
+      scene.swap = { ...pending(), status: 'accepted', decidedAt: new Date(NOW - 1_000) };
+      const handled = await act('decline', B);
+      expect([handled.status, errorCode(handled)]).toEqual([409, 'invalid_state']);
+      expect(messageOf(handled)).toMatch(/^oncall\.swap\.already_handled/);
+      // exactly at the start the shift has not started (core: starts_at < now is expired)
+      scene.swap = { ...pending(), startsAt: new Date(NOW) };
+      expect((await act('cancel', A)).status).toBe(200);
+      scene.closed.length = 0;
+      scene.outbox.length = 0;
+      audits.length = 0;
+      scene.swap = { ...pending(), startsAt: new Date(NOW - 1) };
+      const started = await act('cancel', A);
+      expect([started.status, errorCode(started)]).toEqual([409, 'invalid_state']);
+      expect(messageOf(started)).toMatch(/^oncall\.swap\.expired/);
+      scene.swap = null;
+      expect((await act('decline', B)).status).toBe(404);
+      expect([scene.closed, scene.outbox, audits]).toEqual([[], [], []]);
+    });
+
+    it('handled by another writer between the read and the update: already_handled (409), no outbox row, no audit', async () => {
+      scene.swap = pending();
+      scene.handledMeanwhile = true;
+      const raced = await act('decline', B);
+      expect([raced.status, errorCode(raced)]).toEqual([409, 'invalid_state']);
+      expect(messageOf(raced)).toMatch(/^oncall\.swap\.already_handled/);
+      expect([scene.outbox, audits]).toEqual([[], []]);
+    });
   });
 });

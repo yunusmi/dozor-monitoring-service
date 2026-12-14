@@ -11,8 +11,11 @@ import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { companyEnvIdsOf } from '../../app/pipeline.ts';
+import { randomUUID } from 'node:crypto';
 import { toClient } from '@dozor/contracts/common';
-import { Policy, SimulateResponse } from '@dozor/contracts/policies';
+import { ScheduleView, SwapRequest, TimelineView, meSwapRequests } from '@dozor/contracts/oncall';
+import { Policy, SimulateResponse, SimulateView } from '@dozor/contracts/policies';
+import { z } from 'zod';
 import { apiModule } from './module.ts';
 import { sqlOnCallStore } from './store.ts';
 
@@ -45,9 +48,10 @@ const logs: string[] = [];
 let monday = 0;
 let scheduleId = '';
 
-async function call(path: string, user: Person, init: { method?: string; body?: unknown; org?: string } = {}): Promise<{ status: number; body: unknown }> {
+async function call(path: string, user: Person, init: { method?: string; body?: unknown; org?: string; key?: string } = {}): Promise<{ status: number; body: unknown }> {
   const headers: Record<string, string> = { 'x-test-user': user.userId, 'x-dozor-org': init.org ?? a.orgId };
   if (init.body !== undefined) headers['content-type'] = 'application/json';
+  if (init.key !== undefined) headers['idempotency-key'] = init.key;
   const response = await fetch(`${base}${path}`, { method: init.method ?? 'GET', headers, ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }) });
   const text = await response.text();
   return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as unknown) };
@@ -107,7 +111,8 @@ describe('schedules', () => {
     expect(created.status).toBe(201);
     const body = created.body as { id: string; handoff_time: string; layers: { members: string[]; restrictions: unknown }[] };
     scheduleId = body.id;
-    expect(body).toMatchObject({ handoff_time: '00:00', layers: [{ members: [e1.userId, e2.userId, leaver.userId], restrictions: null }] });
+    expect(body).toMatchObject({ handoff_time: '00:00', layers: [{ members: [e1.userId, e2.userId, leaver.userId], restrictions: null, restriction_list: [] }] });
+    expect(ScheduleView.safeParse(created.body).success).toBe(true);
     const audit = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { objectId: scheduleId }, transaction }));
     expect(audit).toBe(1);
     expect(await db.tenant(b.orgId, (s) => s.query('SELECT id FROM schedules'))).toEqual([]);
@@ -165,6 +170,7 @@ describe('timeline, overrides, vacations', () => {
     const t = await call(`/api/v1/schedules/${scheduleId}/timeline?from=${iso(week(0))}&to=${iso(week(3))}`, viewer);
     expect(t.status).toBe(200);
     const body = t.body as TimelineBody;
+    expect(TimelineView.safeParse(t.body).success).toBe(true);
     expect(body.warnings).toEqual([]);
     expect(body.layers[0]?.segments.map((s) => [s.user_id, s.starts_at, s.source])).toEqual([
       [e1.userId, iso(week(0)), 'layer'],
@@ -231,12 +237,39 @@ describe('timeline, overrides, vacations', () => {
       ]),
     );
     logs.length = 0;
-    const t = (await call(`/api/v1/schedules/${scheduleId}/timeline?from=${iso(week(0))}&to=${iso(week(1))}`, viewer)).body as TimelineBody;
+    const answer = await call(`/api/v1/schedules/${scheduleId}/timeline?from=${iso(week(0))}&to=${iso(week(1))}`, viewer);
+    expect(TimelineView.safeParse(answer.body).success).toBe(true);
+    const t = answer.body as TimelineBody;
     expect(t.warnings).toEqual([{ code: 'ignored_entries', schedule_id: scheduleId, paths: ['layers[0].restrictions[1]'] }]);
     const line = logs.map((l) => JSON.parse(l) as Record<string, unknown>).find((l) => l['event'] === 'oncall.ignored_entries');
     expect(line).toMatchObject({ level: 'warn', fields: { orgId: a.orgId, scheduleId, paths: ['layers[0].restrictions[1]'] } });
-    const listed = (await call('/api/v1/schedules', viewer)).body as { layers: { restrictions: unknown }[] }[];
+    const listed = (await call('/api/v1/schedules', viewer)).body as { layers: { restrictions: unknown; restriction_list: unknown }[] }[];
     expect(listed[0]?.layers[0]?.restrictions).toEqual({ type: 'critical_only', from: '22:00', to: '08:00' });
+    expect(listed[0]?.layers[0]?.restriction_list).toEqual([{ type: 'critical_only', from: '22:00', to: '08:00' }]);
+  });
+
+  it('T-261: restrictions as a list: stored in order, answered in restriction_list; a refused element is named by its index', async () => {
+    const layer = (restrictions: unknown): Record<string, unknown> => ({ kind: 'primary', rotation_days: 7, members: [e1.userId], offset_days: 0, restrictions });
+    const night = { type: 'critical_only', from: '22:00', to: '08:00' };
+    const noon = { type: 'critical_only', from: '12:00', to: '13:30' };
+    const made = await call('/api/v1/schedules', e1, { method: 'POST', body: scheduleBody([], { name: 'Restricted', layers: [layer([night, noon])] }) });
+    expect(made.status).toBe(201);
+    expect(ScheduleView.safeParse(made.body).success).toBe(true);
+    const id = (made.body as { id: string }).id;
+    expect(made.body).toMatchObject({ layers: [{ restrictions: night, restriction_list: [night, noon] }] });
+    const [row] = await db.tenant(a.orgId, (s) => s.query('SELECT restrictions FROM schedule_layers WHERE org_id = $1 AND schedule_id = $2', [a.orgId, id]));
+    expect(row).toEqual({ restrictions: [night, noon] });
+    const none = await call('/api/v1/schedules', e1, { method: 'POST', body: scheduleBody([], { name: 'Empty list', layers: [layer([])] }) });
+    expect(none.status).toBe(201);
+    expect(none.body).toMatchObject({ layers: [{ restrictions: null, restriction_list: [] }] });
+    const [emptyRow] = await db.tenant(a.orgId, (s) => s.query('SELECT restrictions FROM schedule_layers WHERE org_id = $1 AND schedule_id = $2', [a.orgId, (none.body as { id: string }).id]));
+    expect(emptyRow).toEqual({ restrictions: null });
+    const same = await call('/api/v1/schedules', e1, { method: 'POST', body: scheduleBody([], { layers: [layer([night, { ...noon, to: '12:00' }])] }) });
+    expect(errorOf(same)).toMatchObject({ code: 'validation_failed', field: 'body.layers[0].restrictions[1]' });
+    const tooMany = await call('/api/v1/schedules', e1, { method: 'POST', body: scheduleBody([], { layers: [layer(Array.from({ length: 11 }, () => night))] }) });
+    expect(errorOf(tooMany)['code']).toBe('validation_failed');
+    const extraKey = await call('/api/v1/schedules', e1, { method: 'POST', body: scheduleBody([], { layers: [layer([{ ...night, note: 'x' }])] }) });
+    expect(errorOf(extraKey)['code']).toBe('validation_failed');
   });
 
   it('the rotation order of a layer: changed, audited, a stranger refused', async () => {
@@ -271,7 +304,9 @@ describe('swap requests', () => {
     const made = await call(`/api/v1/schedules/${swapSchedule}/swap-requests`, e1, { method: 'POST', body: { to_user_id: e2.userId, ...range() } });
     expect(made.status).toBe(201);
     requestId = (made.body as { id: string }).id;
-    expect(made.body).toEqual({ id: requestId, schedule_id: swapSchedule, from_user_id: e1.userId, to_user_id: e2.userId, ...range(), status: 'pending' });
+    expect(made.body).toEqual({ id: requestId, schedule_id: swapSchedule, from_user_id: e1.userId, to_user_id: e2.userId, ...range(), status: 'pending', created_at: (made.body as { created_at: string }).created_at, decided_at: null });
+    expect(Number.isFinite(Date.parse((made.body as { created_at: string }).created_at))).toBe(true);
+    expect(SwapRequest.safeParse(made.body).success).toBe(true);
     expect(await outboxOf(requestId)).toEqual([
       { v: 1, source: 'oncall_swap', event: 'oncall.swap.requested', userId: e2.userId, requestId, scheduleId: swapSchedule, fromUserId: e1.userId, toUserId: e2.userId, startsAt: week(0) + DAY, endsAt: week(0) + 2 * DAY },
     ]);
@@ -345,7 +380,231 @@ describe('swap requests', () => {
     const expired = await call(`/api/v1/swap-requests/${old}/accept`, e2, { method: 'POST' });
     expect(errorOf(expired)['code']).toBe('invalid_state');
     expect(String(errorOf(expired)['message'])).toMatch(/^oncall\.swap\.expired/);
+    // neither declined nor cancelled once its shift started: the worker's sweep expires it
+    for (const [verb, who] of [['decline', e2], ['cancel', e1]] as const) {
+      const late = await call(`/api/v1/swap-requests/${old}/${verb}`, who, { method: 'POST' });
+      expect(String(errorOf(late)['message']), verb).toMatch(/^oncall\.swap\.expired/);
+    }
+    const [row] = await db.tenant(a.orgId, (s) => s.query('SELECT status FROM swap_requests WHERE id = $1', [old]));
+    expect(row).toEqual({ status: 'pending' });
     expect(await outboxOf(old)).toEqual([]);
+  });
+
+  describe('decline and cancel (T-261)', () => {
+    /** A request of e1 (on call in week 2) to e2 for one day of that week. */
+    const ask = async (day: number): Promise<string> => {
+      const made = await call(`/api/v1/schedules/${swapSchedule}/swap-requests`, e1, { method: 'POST', body: { to_user_id: e2.userId, starts_at: iso(week(2) + day * DAY), ends_at: iso(week(2) + (day + 1) * DAY) } });
+      expect(made.status).toBe(201);
+      return (made.body as { id: string }).id;
+    };
+    const statusOf = async (id: string): Promise<unknown> => (await db.tenant(a.orgId, (s) => s.query('SELECT status, decided_at IS NOT NULL AS decided FROM swap_requests WHERE id = $1', [id])))[0];
+    const auditsOf = (id: string): Promise<number> => db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { objectId: id }, transaction }));
+
+    it('decline: only the person asked; declined and decided, the person who asked is told, audited; then nothing more can happen to it', async () => {
+      const id = await ask(1);
+      const byRequester = await call(`/api/v1/swap-requests/${id}/decline`, e1, { method: 'POST' });
+      expect([byRequester.status, String(errorOf(byRequester)['message'])]).toEqual([403, expect.stringMatching(/^oncall\.swap\.not_recipient/)]);
+      // the owner of the company is no party to it either (the narrowest rule, owner question)
+      expect((await call(`/api/v1/swap-requests/${id}/decline`, owner, { method: 'POST' })).status).toBe(403);
+      expect((await call(`/api/v1/swap-requests/${id}/decline`, viewer, { method: 'POST' })).status).toBe(403);
+      expect(errorOf(await call(`/api/v1/swap-requests/${id}/decline`, limited, { method: 'POST' }))['code']).toBe('env_scope_denied');
+      expect((await call(`/api/v1/swap-requests/${id}/decline`, bOwner, { method: 'POST', org: b.orgId })).status).toBe(404);
+      expect((await call(`/api/v1/swap-requests/${uuidv7()}/decline`, e2, { method: 'POST' })).status).toBe(404);
+      expect(await statusOf(id)).toEqual({ status: 'pending', decided: false });
+
+      const declined = await call(`/api/v1/swap-requests/${id}/decline`, e2, { method: 'POST' });
+      expect(declined.status).toBe(200);
+      expect(SwapRequest.safeParse(declined.body).success).toBe(true);
+      expect(declined.body).toMatchObject({ id, status: 'declined', from_user_id: e1.userId, to_user_id: e2.userId });
+      expect(Number.isFinite(Date.parse(String((declined.body as { decided_at: unknown }).decided_at)))).toBe(true);
+      expect(await statusOf(id)).toEqual({ status: 'declined', decided: true });
+      expect((await outboxOf(id)).map((p) => [p['event'], p['userId']])).toEqual([
+        ['oncall.swap.requested', e2.userId],
+        ['oncall.swap.declined', e1.userId],
+      ]);
+      expect(await auditsOf(id)).toBe(2);
+      for (const [verb, who] of [['decline', e2], ['cancel', e1], ['accept', e2]] as const) {
+        const again = await call(`/api/v1/swap-requests/${id}/${verb}`, who, { method: 'POST' });
+        expect([again.status, String(errorOf(again)['message'])], verb).toEqual([409, expect.stringMatching(/^oncall\.swap\.already_handled/)]);
+      }
+      expect(await outboxOf(id)).toHaveLength(2);
+      expect(await auditsOf(id)).toBe(2);
+      // no override came of it
+      const overrides = (await call(`/api/v1/schedules/${swapSchedule}/overrides?from=${iso(week(2))}&to=${iso(week(3))}`, viewer)).body as unknown[];
+      expect(overrides).toEqual([]);
+    });
+
+    it('cancel: only the person who asked; the person asked is told; the range is free for a new request', async () => {
+      const id = await ask(3);
+      const byRecipient = await call(`/api/v1/swap-requests/${id}/cancel`, e2, { method: 'POST' });
+      expect([byRecipient.status, String(errorOf(byRecipient)['message'])]).toEqual([403, expect.stringMatching(/^oncall\.swap\.not_requester/)]);
+      const overlapping = await call(`/api/v1/schedules/${swapSchedule}/swap-requests`, e1, { method: 'POST', body: { to_user_id: e2.userId, starts_at: iso(week(2) + 3 * DAY), ends_at: iso(week(2) + 4 * DAY) } });
+      expect(errorOf(overlapping)['code']).toBe('conflict');
+      const cancelled = await call(`/api/v1/swap-requests/${id}/cancel`, e1, { method: 'POST' });
+      expect(cancelled).toMatchObject({ status: 200, body: { id, status: 'cancelled' } });
+      expect(await statusOf(id)).toEqual({ status: 'cancelled', decided: true });
+      expect((await outboxOf(id)).map((p) => [p['event'], p['userId']])).toEqual([
+        ['oncall.swap.requested', e2.userId],
+        ['oncall.swap.cancelled', e2.userId],
+      ]);
+      expect(await auditsOf(id)).toBe(2);
+      // a cancelled request blocks nothing
+      expect((await call(`/api/v1/schedules/${swapSchedule}/swap-requests`, e1, { method: 'POST', body: { to_user_id: e2.userId, starts_at: iso(week(2) + 3 * DAY), ends_at: iso(week(2) + 4 * DAY) } })).status).toBe(201);
+    });
+
+    it('a repeated decline with the same Idempotency-Key gets the stored answer: one change, one outbox row, one audit entry', async () => {
+      const id = await ask(5);
+      const key = randomUUID();
+      const first = await call(`/api/v1/swap-requests/${id}/decline`, e2, { method: 'POST', key });
+      const second = await call(`/api/v1/swap-requests/${id}/decline`, e2, { method: 'POST', key });
+      expect(first.status).toBe(200);
+      expect(second).toEqual(first);
+      expect(await outboxOf(id)).toHaveLength(2);
+      expect(await auditsOf(id)).toBe(2);
+      // a new key is a new request: refused as handled
+      expect((await call(`/api/v1/swap-requests/${id}/decline`, e2, { method: 'POST', key: randomUUID() })).status).toBe(409);
+    });
+
+    it('a decline and an accept at once: exactly one wins; declined means no override', async () => {
+      const id = await ask(6);
+      const answers = await Promise.all([
+        call(`/api/v1/swap-requests/${id}/decline`, e2, { method: 'POST' }),
+        call(`/api/v1/swap-requests/${id}/accept`, e2, { method: 'POST' }),
+      ]);
+      expect(answers.map((x) => x.status).sort()).toEqual([200, 409]);
+      const [row] = await db.tenant(a.orgId, (s) => s.query('SELECT status FROM swap_requests WHERE id = $1', [id]));
+      const overrides = await db.tenant(a.orgId, (s) => s.query('SELECT id FROM schedule_overrides WHERE org_id = $1 AND swap_id = $2', [a.orgId, id]));
+      expect(overrides).toHaveLength((row as { status: string }).status === 'accepted' ? 1 : 0);
+      expect(['accepted', 'declined']).toContain((row as { status: string }).status);
+    });
+  });
+});
+
+describe('GET /me/swap-requests (T-261)', () => {
+  let c: Company;
+  let cOwner: Person;
+  let p1: Person;
+  let p2: Person;
+  let lim: Person;
+  let schedule = '';
+  /** In creation order; rows of one transaction share created_at, so their order is by id alone. */
+  const rows: { id: string; from: string; to: string }[] = [];
+  type PageBody = { items: { id: string; status: string; from_user_id: string; to_user_id: string; created_at: string }[]; next_cursor: string | null };
+  const list = async (who: Person, query = '', org?: string): Promise<{ status: number; body: unknown }> => call(`/api/v1/me/swap-requests${query}`, who, { org: org ?? c.orgId });
+
+  /** Every page of the list, following the cursor. */
+  const all = async (who: Person, query: string): Promise<string[]> => {
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 20; page++) {
+      const sep = query === '' ? '?' : '&';
+      const answer = await list(who, `${query}${cursor === null ? '' : `${sep}cursor=${encodeURIComponent(cursor)}`}`);
+      expect(answer.status).toBe(200);
+      expect(z.safeParse(meSwapRequests.response, answer.body).success).toBe(true);
+      const body = answer.body as PageBody;
+      ids.push(...body.items.map((i) => i.id));
+      cursor = body.next_cursor;
+      if (cursor === null) return ids;
+    }
+    throw new Error('the list never ended');
+  };
+
+  const insert = (list: readonly (readonly [Person, Person])[]): Promise<unknown> =>
+    db.tenant(c.orgId, async (s) => {
+      for (const [from, to] of list) {
+        const id = uuidv7();
+        rows.push({ id, from: from.userId, to: to.userId });
+        await s.query('INSERT INTO swap_requests (org_id, id, schedule_id, from_user_id, to_user_id, starts_at, ends_at) VALUES ($1, $2, $3, $4, $5, $6, $7)', [
+          c.orgId,
+          id,
+          schedule,
+          from.userId,
+          to.userId,
+          new Date(monday + 7 * DAY),
+          new Date(monday + 8 * DAY),
+        ]);
+      }
+    });
+
+  /** Newest first: the later transaction first, of one transaction the greater id first. */
+  const expected = (keep: (r: { from: string; to: string }) => boolean, batches: readonly number[]): string[] => {
+    const out: string[] = [];
+    let start = 0;
+    const groups = batches.map((n) => {
+      const g = rows.slice(start, start + n);
+      start += n;
+      return g;
+    });
+    for (const g of groups.reverse()) out.push(...g.filter(keep).map((r) => r.id).sort().reverse());
+    return out;
+  };
+  const BATCHES = [3, 4, 2];
+
+  beforeAll(async () => {
+    cOwner = await createPerson(db);
+    c = await createCompany(db, cOwner);
+    [p1, p2, lim] = await Promise.all([createPerson(db), createPerson(db), createPerson(db)]);
+    await addMember(db, c, p1, 'engineer');
+    await addMember(db, c, p2, 'viewer');
+    await addMember(db, c, lim, 'viewer', [c.envId]);
+    const made = await call('/api/v1/schedules', cOwner, { method: 'POST', org: c.orgId, body: scheduleBody([p1.userId, p2.userId, lim.userId]) });
+    expect(made.status).toBe(201);
+    schedule = (made.body as { id: string }).id;
+    // three transactions: three distinct created_at, ties inside each
+    await insert([[p1, p2], [p2, p1], [p1, lim]]);
+    await insert([[lim, p1], [p1, p2], [cOwner, p2], [p2, p1]]);
+    await insert([[p1, p2], [p2, lim]]);
+    // statuses as the API and the worker leave them
+    await db.tenant(c.orgId, (s) => s.query("UPDATE swap_requests SET status = 'declined', decided_at = now() WHERE id = ANY ($1::uuid[])", [[rows[0]?.id, rows[4]?.id]]));
+    await db.tenant(c.orgId, (s) => s.query("UPDATE swap_requests SET status = 'expired', decided_at = now() WHERE id = $1", [rows[8]?.id]));
+  });
+
+  it('the person’s own requests, asked and asking, newest first, every one once across pages of every size', async () => {
+    const mine = (r: { from: string; to: string }): boolean => r.from === p1.userId || r.to === p1.userId;
+    const want = expected(mine, BATCHES);
+    expect(want).toHaveLength(7);
+    for (const limit of [1, 2, 3, 7, 200]) expect(await all(p1, `?limit=${String(limit)}`), `limit ${String(limit)}`).toEqual(want);
+    const first = (await list(p1, '?limit=7')).body as PageBody;
+    expect(first.next_cursor).toBeNull();
+    const short = (await list(p1, '?limit=6')).body as PageBody;
+    expect(short.items).toHaveLength(6);
+    expect(short.next_cursor).not.toBeNull();
+    // the default page is 50
+    expect(((await list(p1)).body as PageBody).items).toHaveLength(7);
+    expect(((await list(p1)).body as PageBody).items[0]).toMatchObject({ id: want[0], status: 'pending', decided_at: null, from_user_id: p1.userId, to_user_id: p2.userId });
+  });
+
+  it('direction and status narrow the list; the filters and the page condition combine', async () => {
+    expect(await all(p1, '?direction=incoming&limit=1')).toEqual(expected((r) => r.to === p1.userId, BATCHES));
+    expect(await all(p1, '?direction=outgoing&limit=2')).toEqual(expected((r) => r.from === p1.userId, BATCHES));
+    const declined = await all(p1, '?status=declined&limit=1');
+    expect(declined).toEqual([rows[4]?.id, rows[0]?.id]);
+    expect(await all(p1, '?status=declined&direction=incoming')).toEqual([]);
+    expect(await all(p1, '?status=expired')).toEqual([]);
+    expect(await all(p2, '?status=expired')).toEqual([rows[8]?.id]);
+    expect(await all(p1, '?status=accepted')).toEqual([]);
+  });
+
+  it('a viewer, a member limited to some environments and the owner each see their own only', async () => {
+    expect(await all(p2, '')).toEqual(expected((r) => r.from === p2.userId || r.to === p2.userId, BATCHES));
+    expect(await all(lim, '')).toEqual(expected((r) => r.from === lim.userId || r.to === lim.userId, BATCHES));
+    expect(await all(cOwner, '')).toEqual([rows[5]?.id]);
+  });
+
+  it('another company: a stranger is refused; the same person in another company sees none of these', async () => {
+    expect((await list(bOwner)).status).toBe(404);
+    await addMember(db, b, p1, 'engineer');
+    const there = await list(p1, '', b.orgId);
+    expect(there).toEqual({ status: 200, body: { items: [], next_cursor: null } });
+  });
+
+  it('a cursor that is not one the server made is refused at its field; so are an unknown filter and a bad limit', async () => {
+    for (const query of ['?cursor=not-a-cursor', `?cursor=${Buffer.from('2030-01-01T00:00:00.000Z|x').toString('base64url')}`, '?status=open', '?limit=0', '?limit=201', '?user_id=x']) {
+      const refused = await list(p1, query);
+      expect(refused.status, query).toBe(400);
+      expect(errorOf(refused)['code'], query).toBe('validation_failed');
+    }
+    expect(errorOf(await list(p1, '?cursor=not-a-cursor'))['field']).toBe('query.cursor');
   });
 });
 
@@ -496,6 +755,7 @@ describe('escalation policies and simulate', () => {
     const answer = await call(`/api/v1/escalation-policies/${policyId}/simulate`, limited, { method: 'POST', body: { start_at: iso(week(0)) } });
     expect(answer.status).toBe(200);
     expect(toClient(SimulateResponse).safeParse(answer.body).success).toBe(true);
+    expect(SimulateView.safeParse(answer.body).success).toBe(true);
     const steps = answer.body as { at: string; targets: unknown[]; cycle: number; level: number; offset_min: number; recipients: Record<string, unknown>[] }[];
     expect(steps.map((x) => [x.at, x.cycle, x.level, x.offset_min])).toEqual([
       [iso(week(0)), 0, 1, 0],

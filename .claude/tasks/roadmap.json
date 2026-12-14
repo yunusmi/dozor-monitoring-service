@@ -9420,15 +9420,17 @@
         "packages/contracts/src/contract.test.ts",
         "apps/api/src/modules/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "all additive",
         "descriptors.ts removed and the API uses the contracts",
         "swap decline, cancel and my-swap-requests endpoints with database tests",
         "contracts and api tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "orchestrator: api oncall integration 38/38 on t261c/d; implementer: contracts 356, api unit 1374 (+1 load flake in ws/cluster.test.ts, 10/10 alone), openapi 55, eslint/typecheck contracts+api+web+openapi clean, 15 unit + 4 DB mutations killed; check-diff OK 17 files"
+      ],
+      "review": "reviewer a1a281d77d47f8a98 APPROVED r1 (on condition of the DB run, done by the orchestrator); 7 minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
@@ -12821,6 +12823,35 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-14T12:23:12.747Z"
+    },
+    {
+      "id": "T-363",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Telegram X8 banner does not go stale (found during the T-300 review): GET /api/v1/telegram/problems ignores disabled channels, and a channel disable or a chat/topic/bot edit clears its telegram_chat_problems row, so a fixed or switched-off channel stops showing «Telegram не принимает»",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-300"
+      ],
+      "owns": [
+        "apps/api/src/modules/telegram/problems.ts",
+        "apps/api/src/modules/alerting/channels-store.ts",
+        "apps/api/src/modules/alerting/channels.integration.ts",
+        "apps/api/src/modules/telegram/telegram.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "disabled channel: no banner item",
+        "disable or address edit deletes the problem row in the same transaction",
+        "integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

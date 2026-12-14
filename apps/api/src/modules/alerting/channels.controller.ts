@@ -7,7 +7,15 @@ import { channelsCreate, channelsDelete, channelsDeliveryStats, channelsList, ch
 import type { Secret as Hidden } from '@dozor/crypto/redact';
 import { uuidv7 } from '@dozor/database/client';
 import { ApiError, Ctx, callerOf, detached, LOGGER, type Logger, PROBE_SLOTS, type ProbeSlots, type RequestContext, Route } from '../../app/index.ts';
-import { type ChannelTester, TEST_CAPS, TEST_ERRORS, telegramRegisterError, type TestRequest, type TestResult } from './channel-test.ts';
+import {
+  type ChannelTester,
+  memberSignInAddresses,
+  queuePushTest,
+  TEST_CAPS,
+  TEST_ERRORS,
+  type TestRequest,
+  type TestResult,
+} from './channel-test.ts';
 import { assertSecretsUsable, channelAnswer, channelAudit, MAX_CHANNELS, revealsUrls, secretRefsOf, testPlace } from './channels.ts';
 import {
   CHANNEL_DELETE,
@@ -26,7 +34,7 @@ import {
 import { type ChannelProbe, runChannelTests, TEST_ALL, TEST_ALL_CAPS, testAllAnswer } from './channels-test-all.ts';
 import { tenantOf } from './access.ts';
 import type { AlertingStore, ChannelRecord, ReferencedSecret, Tenant } from './store.ts';
-import type { TelegramBots } from './telegram.ts';
+import { type TelegramBots, telegramChatOf } from './telegram.ts';
 import { ALERTING_STORE, CHANNEL_TESTER, TELEGRAM_BOTS } from './tokens.ts';
 
 /** Whether the caller may manage channels and so reads webhook URLs whole (channels.ts revealsUrls). A token never does. */
@@ -36,6 +44,8 @@ const notFound = (): ApiError => new ApiError('not_found', 'no such channel');
 const plain = (config: unknown): Record<string, unknown> => JSON.parse(JSON.stringify(config ?? {})) as Record<string, unknown>;
 /** How long the registration of a company bot's webhook after a create may take. */
 const REGISTER_TIMEOUT_MS = 10_000;
+/** The person who asks for a test (the channel routes take a person only, USER auth): the owner of the phones a push test goes to. */
+const userOf = (ctx: RequestContext): string | null => (ctx.principal.kind === 'user' ? ctx.principal.userId : null);
 const fixed =
   (result: TestResult): ((signal: AbortSignal) => Promise<TestResult>) =>
   () =>
@@ -123,8 +133,8 @@ export class ChannelsController {
   }
 
   /**
-   * Step 1 reads the channel and the value it signs or sends with; step 2 sends with no transaction held (app/probe-steps.ts); nothing
-   * is written (not audited by the contract, settle `none`).
+   * Step 1 reads the channel and the value it signs or sends with, and writes the outbox row of a push test (T-333, queuePushTest); step
+   * 2 sends with no transaction held (app/probe-steps.ts). Nothing else is written: not audited by the contract, settle `none`.
    */
   @Route(channelsTest)
   async test(@Ctx() ctx: RequestContext<typeof channelsTest>): Promise<unknown> {
@@ -134,7 +144,8 @@ export class ChannelsController {
     this.slots.check(TEST_CAPS, t.orgId, callerOf(ctx.principal));
     const refs = secretRefsOf(plain(row.config));
     const secrets = refs.length === 0 ? new Map<string, ReferencedSecret>() : await this.store.lockSecrets(t, refs.map((r) => r.name));
-    const probe = await this.#probeOf(t, row, secrets);
+    const probe = await this.#probeOf(t, row, secrets, userOf(ctx));
+    if (probe === null) throw notFound();
     return detached<TestResult>({
       caps: TEST_CAPS,
       probe,
@@ -157,7 +168,12 @@ export class ChannelsController {
     const names = chosen.flatMap((row) => secretRefsOf(plain(row.config)).map((r) => r.name));
     const secrets = names.length === 0 ? new Map<string, ReferencedSecret>() : await this.store.lockSecrets(t, names);
     const probes: ChannelProbe[] = [];
-    for (const row of chosen) probes.push({ channelId: row.id, run: await this.#probeOf(t, row, secrets) });
+    const userId = userOf(ctx);
+    for (const row of chosen) {
+      // null: a push channel gone between the list and its lock (deleted meanwhile): not tested
+      const run = (await this.#probeOf(t, row, secrets, userId)) ?? fixed({ ok: false, error: TEST_ERRORS.unsupported });
+      probes.push({ channelId: row.id, run });
+    }
     const { orgId } = t;
     const onFault = (channelId: string, errorClass: string): void => this.logger.warn('alerting.channel_test_failed', { orgId, channelId, errorClass });
     return detached({
@@ -172,10 +188,18 @@ export class ChannelsController {
   }
 
   /**
-   * The test of one channel, built in step 1 (inside the transaction: the values of its secrets are read here) and run in step 2.
-   * `secrets` holds the secrets its config names, already locked FOR SHARE.
+   * The test of one channel, built in step 1 (inside the transaction: the values of its secrets, the member addresses of an email
+   * channel are read here, the outbox row of a push test is written here) and run in step 2. `secrets` holds the secrets its config
+   * names, already locked FOR SHARE. `userId`: the caller (a push test goes to their phones). null: a push channel that is gone.
+   * What a test may reach (T-333): a company bot only the chat of its channel (the shared bot never, Q-114), an email only the verified
+   * sign-in email of a member, a push only the caller's own devices.
    */
-  async #probeOf(t: Tenant, row: ChannelRecord, secrets: ReadonlyMap<string, ReferencedSecret>): Promise<(signal: AbortSignal) => Promise<TestResult>> {
+  async #probeOf(
+    t: Tenant,
+    row: ChannelRecord,
+    secrets: ReadonlyMap<string, ReferencedSecret>,
+    userId: string | null,
+  ): Promise<((signal: AbortSignal) => Promise<TestResult>) | null> {
     const config = plain(row.config);
     const refs = secretRefsOf(config);
     const valueOf = async (field: 'hmac_secret' | 'bot_token'): Promise<Hidden<string> | null | 'unusable'> => {
@@ -186,29 +210,41 @@ export class ChannelsController {
       if (secret === undefined || place === undefined) return 'unusable';
       return (await this.store.readSecretValues(t, secret.id, [place])).get(place) ?? 'unusable';
     };
-    if (row.type === 'webhook') {
-      const secret = await valueOf('hmac_secret');
-      const url = config['url'];
-      if (secret === 'unusable' || typeof url !== 'string') return fixed({ ok: false, error: TEST_ERRORS.secret });
-      const request: TestRequest = { type: 'webhook', url, secret };
-      return (signal) => this.tester.test(request, signal);
+    switch (row.type) {
+      case 'webhook': {
+        const secret = await valueOf('hmac_secret');
+        const url = config['url'];
+        if (secret === 'unusable' || typeof url !== 'string') return fixed({ ok: false, error: TEST_ERRORS.secret });
+        const request: TestRequest = { type: 'webhook', url, secret };
+        return (signal) => this.tester.test(request, signal);
+      }
+      case 'telegram': {
+        const token = await valueOf('bot_token');
+        if (token === 'unusable') return fixed({ ok: false, error: TEST_ERRORS.secret });
+        // INTERIM Q-114 (T-311): the shared bot never posts a test into a chat nobody proved the company owns; nothing is sent.
+        if (token === null) return fixed({ ok: false, error: TEST_ERRORS.sharedBot });
+        const chat = telegramChatOf(config);
+        if (chat === null) return fixed({ ok: false, error: TEST_ERRORS.chatMalformed });
+        // A company bot: its webhook is registered again on every test (T-053), by the tester after the cooldown of the channel, then
+        // the test message itself. Without a registrar (no TELEGRAM_WEBHOOK_SECRET or https PUBLIC_URL) the message is still sent.
+        const register = this.telegram.enabled ? (signal: AbortSignal) => this.telegram.register(row.id, token, signal) : null;
+        const request: TestRequest = { type: 'telegram', channelId: row.id, bot: { token, chat }, register };
+        return (signal) => this.tester.test(request, signal);
+      }
+      case 'email': {
+        const plan = await memberSignInAddresses(t, config);
+        if (plan === null) return fixed({ ok: false, error: TEST_ERRORS.emailNoMember });
+        const request: TestRequest = { type: 'email', channelId: row.id, to: plan.to, skipped: plan.skipped };
+        return (signal) => this.tester.test(request, signal);
+      }
+      case 'push': {
+        if (userId === null) return fixed({ ok: false, error: TEST_ERRORS.unsupported });
+        const queued = await queuePushTest(t, row.id, userId);
+        return queued === null ? null : fixed(queued);
+      }
+      default:
+        return fixed({ ok: false, error: TEST_ERRORS.unsupported });
     }
-    if (row.type === 'telegram') {
-      const token = await valueOf('bot_token');
-      const request: TestRequest = { type: 'telegram', channelId: row.id };
-      if (token === 'unusable') return fixed({ ok: false, error: TEST_ERRORS.secret });
-      // INTERIM Q-114 (T-311): the shared bot never posts a test into a chat nobody proved the company owns; nothing is sent.
-      if (token === null) return fixed({ ok: false, error: TEST_ERRORS.sharedBot });
-      if (!this.telegram.enabled) return (signal) => this.tester.test(request, signal);
-      // A company bot: its webhook is registered again on every test (T-053), then the test message itself.
-      return async (signal) => {
-        const registered = await this.telegram.register(row.id, token, signal);
-        if (!registered.ok) return telegramRegisterError(registered.reason);
-        return this.tester.test(request, signal);
-      };
-    }
-    const request: TestRequest = { type: row.type === 'email' ? 'email' : 'push', channelId: row.id };
-    return (signal) => this.tester.test(request, signal);
   }
 
   /**

@@ -315,8 +315,8 @@ export class DeliveryConsumer {
     }
     const { row } = taken;
     const { message } = row;
-    // a delivery and a notice (T-340) are sent on their channel; everything else is fanned out or planned
-    const channel = message.kind === 'delivery' || message.kind === 'notice' ? message.payload.channel : null;
+    // a delivery, a notice (T-340) and a channel test (T-333, push only) are sent on their channel; everything else is fanned out or planned
+    const channel = message.kind === 'delivery' || message.kind === 'notice' || message.kind === 'channel_test' ? message.payload.channel : null;
     const handler = channel === null ? this.#o.handlers.fanout : this.#o.handlers.channels[channel];
     return { run: handler === undefined ? null : (signal) => handler.handle(row, signal), channel };
   }

@@ -12416,14 +12416,16 @@
         "packages/database/migrations/0004-08-*",
         "apps/api/src/modules/services/history.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a reversible migration adds the indexes",
         "EXPLAIN of the T-342 history statements uses them on a slot with data",
         "catalog and migration tests green"
       ],
-      "evidence": [],
-      "review": "reviewer acaa89a45138ab9b8 r1: lock order deadlocks with audited incident writes (incidents UPDATE then audit INSERT); split the audit_log index into 0004-08; API mutations fail after the 30 s scope lock_timeout during the build",
+      "evidence": [
+        "full DB integration on dozor_t349a/b 14 files 2254/2254 (incl. recorded hashes, 0004-07/0004-08 up/down/up), catalog 126/126, api services integration 48/48, database 558/558, api unit 1402/1402, lint/typecheck 0, check-diff OK 6 files"
+      ],
+      "review": "r1 CHANGES_REQUESTED (lock-order deadlock), r2 APPROVED by the same Opus reviewer; minors to MINORS",
       "blockers": [],
       "retries": 1,
       "claimedBy": "implementer",

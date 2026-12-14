@@ -267,7 +267,7 @@
 | T-357 | The status module's own revoke releases the other pages under a revoked DNS row at once (found during the T-356 review, data correctness): status.controller.ts #settleLook, when a verify-domain look … | implementer | T-356 | ⚙️ CONFIGURED | reviewer APPROVED r1 + follow-up b7f37cda APPROVED; api unit 84/1234, status/domains/public integration 9 files/89 on dozor_t357a/b; check-diff OK 3 files |  |
 | T-358 | Expired idempotency keys are deleted (found during the T-319 review, data retention): nothing removes idempotency_keys rows after their 24 h TTL, so stored answers (may hold personal data) and SHA-25… | implementer | T-319 | 🟡 IN_PROGRESS |  |  |
 | T-359 | Worker audit rows use source system (found during T-152): domains sweep and janitor scopes write AUDIT_SOURCE system instead of api | backend | T-152 | ⚙️ CONFIGURED | review APPROVED; worker tsc clean, sweep+scopes unit 21/21 (reviewer rerun), eslint clean, check-diff OK 7 files; integration reverify.integration.ts and scopes.integration.ts updated but NOT run (ow… |  |
-| T-360 | Run-now relay robustness (found during the T-253 review): separate reply consumer or a handler deadline so a DB stall cannot starve own replies; a request deadline so a holder skips asks the asker ga… | backend | T-253 | 🔍 IN_REVIEW |  |  |
+| T-360 | Run-now relay robustness (found during the T-253 review): separate reply consumer or a handler deadline so a DB stall cannot starve own replies; a request deadline so a holder skips asks the asker ga… | backend | T-253 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

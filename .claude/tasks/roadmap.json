@@ -12716,7 +12716,10 @@
         "apps/api/src/modules/agents/commands.test.ts",
         "apps/api/src/modules/ws/relay.ts",
         "apps/api/src/modules/ws/relay.test.ts",
-        "apps/api/src/modules/agents/README.md"
+        "apps/api/src/modules/agents/README.md",
+        "apps/api/src/modules/agents/registry.ts",
+        "apps/api/src/modules/agents/session.ts",
+        "apps/api/src/modules/agents/session.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12728,7 +12731,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-14T11:15:01.456Z"
     }

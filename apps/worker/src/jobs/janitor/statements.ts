@@ -267,9 +267,21 @@ export const LOCK_ARCHIVED_ENV_SQL = `SELECT id FROM environments
   WHERE org_id = $1 AND id = $2 AND archived_at IS NOT NULL AND archived_at <= $3
   FOR SHARE SKIP LOCKED`;
 
-/** Per-environment secret values of environment $2 of company $1, at most $3 (run only after LOCK_ARCHIVED_ENV_SQL found it). */
+/**
+ * Per-environment secret values of environment $2 of company $1, at most $3 (run only after LOCK_ARCHIVED_ENV_SQL found it). SKIP LOCKED:
+ * a value another transaction holds (the API deleting its secret, which may still roll back) is left out, so a short page does NOT
+ * prove the environment empty (ARCHIVED_ENV_VALUES_LEFT_SQL does).
+ */
 export const PURGE_SECRET_VALUES_SQL = `WITH target AS (
     SELECT id FROM secret_values WHERE org_id = $1 AND env_id = $2 ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED
   )
   DELETE FROM secret_values d USING target t WHERE d.org_id = $1 AND d.id = t.id AND d.env_id = $2
   RETURNING 1 AS deleted`;
+
+/**
+ * Whether environment $2 of company $1 still has a per-environment secret value (T-330 review). A plain read WITHOUT a lock, in the
+ * transaction of the short purge step after its delete: it sees the values that step deleted as gone and every committed value a
+ * concurrent transaction holds as still there (a row lock does not hide a row from a plain read). The janitor remembers an environment
+ * as purged only when this finds nothing; secret_values is the only table the purge deletes from.
+ */
+export const ARCHIVED_ENV_VALUES_LEFT_SQL = 'SELECT 1 AS found FROM secret_values WHERE org_id = $1 AND env_id = $2 LIMIT 1';

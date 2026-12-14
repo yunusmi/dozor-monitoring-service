@@ -4,6 +4,7 @@ import type { Logger } from '../../logger.ts';
 import { Janitor, type JanitorDatabases, type JanitorOptions, MAX_PURGED_ENVS } from './janitor.ts';
 import { ANSWERED_JANITOR_PARAMS, DAY_MS, type JanitorParams } from './params.ts';
 import {
+  ARCHIVED_ENV_VALUES_LEFT_SQL,
   ARCHIVED_ENVS_SQL,
   CLOCK_SQL,
   COMPANIES_SQL,
@@ -410,6 +411,46 @@ describe('Janitor', () => {
       expect(await j.tick()).toMatchObject({ environments: 2 });
       f.calls.length = 0;
       expect(await j.tick()).toMatchObject({ environments: 1 });
+    });
+
+    it('a short purge step is not proof of an empty environment: a value it skipped as locked keeps the environment on the list (T-330 review)', async () => {
+      const envs: Row[] = [{ org_id: ORG1, id: ENV, archived_at: ARCHIVED }];
+      let left = true;
+      const f = fake((call) => {
+        if (call.sql === LOCK_ARCHIVED_ENV_SQL) return [{ id: call.values[1] }];
+        // SKIP LOCKED: the value another transaction holds is not in the page
+        if (call.sql === PURGE_SECRET_VALUES_SQL) return [];
+        // the plain read without a lock still sees it
+        if (call.sql === ARCHIVED_ENV_VALUES_LEFT_SQL) return left ? [{ found: 1 }] : [];
+        return base([], envs)(call);
+      });
+      const j = janitor(f.db);
+      await j.tick();
+      const second = f.calls.length;
+      expect(await j.tick()).toMatchObject({ environments: 1 });
+      expect(callsOf(f.calls.slice(second), LOCK_ARCHIVED_ENV_SQL).map((c) => c.values[1])).toEqual([ENV]);
+      const checks = callsOf(f.calls.slice(0, second), ARCHIVED_ENV_VALUES_LEFT_SQL);
+      expect(checks.map((c) => [c.scope, c.values])).toEqual([[ORG1, [ORG1, ENV]]]);
+      // the check runs in the transaction of the short step, after its delete
+      const purge = f.calls.findIndex((c) => c.sql === PURGE_SECRET_VALUES_SQL);
+      expect(f.calls.indexOf(checks[0] as Call)).toBe(purge + 1);
+      // the lock is gone and the value with it: now it is remembered
+      left = false;
+      await j.tick();
+      const fourth = f.calls.length;
+      expect(await j.tick()).toMatchObject({ environments: 0 });
+      expect(callsOf(f.calls.slice(fourth), LOCK_ARCHIVED_ENV_SQL)).toEqual([]);
+    });
+
+    it('a full step does not ask whether values are left (the next step deletes them)', async () => {
+      let purged = 0;
+      const f = fake((call) => {
+        if (call.sql === LOCK_ARCHIVED_ENV_SQL) return [{ id: call.values[1] }];
+        if (call.sql === PURGE_SECRET_VALUES_SQL) return (purged += 1) === 1 ? [{ deleted: 1 }, { deleted: 1 }] : [{ deleted: 1 }];
+        return base([], [{ org_id: ORG1, id: ENV, archived_at: ARCHIVED }])(call);
+      });
+      expect(await janitor(f.db, { rowsPerStatement: 2 }).tick()).toMatchObject({ secretValues: 3 });
+      expect(callsOf(f.calls, ARCHIVED_ENV_VALUES_LEFT_SQL)).toHaveLength(1);
     });
 
     it('an environment not found under its lock, one whose purge failed, and one still full after stepsPerTask are visited again', async () => {

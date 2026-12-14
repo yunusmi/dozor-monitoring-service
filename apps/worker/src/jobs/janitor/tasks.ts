@@ -6,6 +6,7 @@ import { type AckOnResolve, type Closure, decideOrphanClosures, type OrphanCandi
 import { changeStatement, eventsStatement, ms, toIncident } from '../../incidents/rows.ts';
 import { type AlertRules, INTERIM_ALERT_RULES, type ParsedPart, parseRulesPart, resolveRules, type RulesProblem } from '../../incidents/alert-rules.ts';
 import {
+  ARCHIVED_ENV_VALUES_LEFT_SQL,
   LIFECYCLE_RULES_SQL,
   LOCK_ARCHIVED_ENV_SQL,
   ORPHANS_SQL,
@@ -89,6 +90,28 @@ export async function purgeArchivedEnv(query: Query, orgId: string, envId: strin
   const locked = await query(LOCK_ARCHIVED_ENV_SQL, [orgId, envId, checkCutoff(cutoff)]);
   if (locked.length === 0) return null;
   return await deleted(query, PURGE_SECRET_VALUES_SQL, values);
+}
+
+export interface PurgeStep {
+  /** Secret values deleted by this step. */
+  readonly deleted: number;
+  /**
+   * True only after a short step whose plain read (ARCHIVED_ENV_VALUES_LEFT_SQL, no lock) found no value left: a value skipped as locked
+   * by SKIP LOCKED keeps it false, so the environment is visited again.
+   */
+  readonly empty: boolean;
+}
+
+/**
+ * purgeArchivedEnv, and after a short step (fewer than `limit` deleted) in the same transaction the check without a lock whether any value
+ * is left (T-330 review). Null: not archived that long any more, or a restore holds it.
+ */
+export async function purgeArchivedEnvStep(query: Query, orgId: string, envId: string, cutoff: Date, limit: number): Promise<PurgeStep | null> {
+  const deleted = await purgeArchivedEnv(query, orgId, envId, cutoff, limit);
+  if (deleted === null) return null;
+  if (deleted >= limit) return { deleted, empty: false };
+  const left = await query(ARCHIVED_ENV_VALUES_LEFT_SQL, [orgId, envId]);
+  return { deleted, empty: left.length === 0 };
 }
 
 export interface OrphanStep {

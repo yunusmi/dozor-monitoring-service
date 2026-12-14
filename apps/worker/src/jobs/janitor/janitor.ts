@@ -7,8 +7,8 @@
 //     2. decided check_rounds past the results retention (keeping the newest the engine may read);
 //     3. heartbeat_runs past their window (keeping what the heartbeat sweep reads);
 //     4. ack tokens and invites ended more than 90 days ago (Q-62);
-//   then the environments archived more than 30 days ago (Q-65): their per-environment secret values (one whose purge finished is
-//   remembered with its archived_at and not visited again, T-330);
+//   then the environments archived more than 30 days ago (Q-65): their per-environment secret values (one a read without a lock
+//   confirmed empty is remembered with its archived_at and not visited again, T-330);
 //   then, as dozor_system across companies and accounts (T-358, migration 0004-06), the idempotency keys an hour past their expiry
 //   (params.ts IDEMPOTENCY_KEYS_GRACE_MS), each table at most `stepsPerTask` statements of `rowsPerStatement` keys per tick.
 // Two workers at the same time walk the same companies (they do not split the work); that is safe, never doing a thing twice, because
@@ -42,7 +42,7 @@ import {
   pruneIdempotencyKeys,
   pruneInvites,
   pruneRounds,
-  purgeArchivedEnv,
+  purgeArchivedEnvStep,
   type Query,
 } from './tasks.ts';
 
@@ -295,13 +295,15 @@ export class Janitor {
         c,
         env.orgId,
         'archived_env',
-        (query) => purgeArchivedEnv(query, env.orgId, env.id, envCutoff, this.#rows),
-        (n) => {
+        (query) => purgeArchivedEnvStep(query, env.orgId, env.id, envCutoff, this.#rows),
+        (step) => {
           // null: not archived that long any more, or a restore holds it; looked at again on the next pass
-          if (n === null) return false;
-          c.secretValues += n;
-          done = n < this.#rows;
-          return !done;
+          if (step === null) return false;
+          c.secretValues += step.deleted;
+          // Remembered only when a read without a lock found no value left (T-330 review): a short page of SKIP LOCKED is no proof, a
+          // value held by a transaction that may roll back (the API deleting its secret) would otherwise outlive the purge.
+          done = step.empty;
+          return step.deleted === this.#rows;
         },
         { envId: env.id },
       );

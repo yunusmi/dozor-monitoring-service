@@ -1,8 +1,8 @@
 import type { Row } from '@dozor/database/client';
 import { describe, expect, it } from 'vitest';
 import { DAY_MS } from './params.ts';
-import { LIFECYCLE_RULES_SQL, ORPHANS_SQL, OVER_AGE_SQL, PRUNE_HEARTBEAT_RUNS_SQL } from './statements.ts';
-import { closeOrphanPage, closeOrphans, closeOverAge, closeOverAgePage, companyLifecycle, MAX_LIFECYCLE_ENVS, MAX_ROWS_PER_STATEMENT, pruneAccountIdempotencyKeys, pruneAckTokens, pruneHeartbeatRuns, pruneIdempotencyKeys, pruneInvites, pruneRounds, purgeArchivedEnv } from './tasks.ts';
+import { ARCHIVED_ENV_VALUES_LEFT_SQL, LIFECYCLE_RULES_SQL, LOCK_ARCHIVED_ENV_SQL, ORPHANS_SQL, OVER_AGE_SQL, PRUNE_HEARTBEAT_RUNS_SQL, PURGE_SECRET_VALUES_SQL } from './statements.ts';
+import { closeOrphanPage, closeOrphans, closeOverAge, closeOverAgePage, companyLifecycle, MAX_LIFECYCLE_ENVS, MAX_ROWS_PER_STATEMENT, pruneAccountIdempotencyKeys, pruneAckTokens, pruneHeartbeatRuns, pruneIdempotencyKeys, pruneInvites, pruneRounds, purgeArchivedEnv, purgeArchivedEnvStep } from './tasks.ts';
 
 const ORG = '01900000-0000-7000-8000-0000000000aa';
 const INC = '01900000-0000-7000-8000-0000000000c1';
@@ -180,6 +180,28 @@ describe('the delete steps', () => {
     expect(PRUNE_HEARTBEAT_RUNS_SQL).toMatch(/n\.check_id = c\.id AND n\.event IN \('ping', 'finish', 'fail'\)/);
     // and only for a check with a signal past the window
     expect(PRUNE_HEARTBEAT_RUNS_SQL).toMatch(/WHERE EXISTS \(SELECT 1 FROM heartbeat_runs y WHERE y\.org_id = c\.org_id AND y\.check_id = c\.id AND y\.at < \$2\)/);
+  });
+
+  it('purgeArchivedEnvStep calls an environment empty only when a read without a lock finds no value after a short step (T-330 review)', async () => {
+    const env = '01900000-0000-7000-8000-0000000000e9';
+    const answer = (deleted: number, left: boolean) => (sql: string): Row[] => {
+      if (sql === LOCK_ARCHIVED_ENV_SQL) return [{ id: env }];
+      if (sql === PURGE_SECRET_VALUES_SQL) return Array.from({ length: deleted }, () => ({ deleted: 1 }));
+      return left ? [{ found: 1 }] : [];
+    };
+    const skipped = recorder(answer(1, true));
+    expect(await purgeArchivedEnvStep(skipped.query, ORG, env, cutoff, 10)).toEqual({ deleted: 1, empty: false });
+    expect(skipped.calls.map((c) => c.sql)).toEqual([LOCK_ARCHIVED_ENV_SQL, PURGE_SECRET_VALUES_SQL, ARCHIVED_ENV_VALUES_LEFT_SQL]);
+    expect(skipped.calls[2]?.values).toEqual([ORG, env]);
+    // the check takes no lock, so a held value is seen
+    expect(ARCHIVED_ENV_VALUES_LEFT_SQL).not.toMatch(/FOR |SKIP/);
+    expect(await purgeArchivedEnvStep(recorder(answer(0, false)).query, ORG, env, cutoff, 10)).toEqual({ deleted: 0, empty: true });
+    const full = recorder(answer(10, false));
+    expect(await purgeArchivedEnvStep(full.query, ORG, env, cutoff, 10)).toEqual({ deleted: 10, empty: false });
+    expect(full.calls).toHaveLength(2);
+    const gone = recorder(() => []);
+    expect(await purgeArchivedEnvStep(gone.query, ORG, env, cutoff, 10)).toBeNull();
+    expect(gone.calls).toHaveLength(1);
   });
 
   it('pruneRounds refuses a keep below one', async () => {

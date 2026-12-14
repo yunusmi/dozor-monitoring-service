@@ -942,6 +942,41 @@ describe('Janitor.tick with the real roles', () => {
     expect(await companyKeys(c)).toEqual([inMargin, live].sort());
     expect(await accountKeys(userId)).toEqual([accountInMargin]);
   });
+
+  it('a value another transaction holds during the purge (a secret delete that rolls back) is purged by a later tick, not forgotten (T-330 review)', async () => {
+    const c = await createCompany(app, 0);
+    const env = await addEnv(c, 'held');
+    await secretFor(c, [env]);
+    await secretFor(c, [env]);
+    await archive(c, env, (await dbNow(c)) - 32 * DAY_MS);
+    const janitor = new Janitor({
+      db: ownCompanies(janitorDatabases(app, system, 30_000), [c.orgId]),
+      logger: silentLogger,
+      params: { ...ANSWERED_JANITOR_PARAMS, heartbeatRunsRetentionMs: 30 * DAY_MS },
+    });
+    // what the API secret delete does: it locks the values of its secret (here one of the two) and may still roll back
+    const held = gate();
+    const locked = gate();
+    const rolledBack = new Error('rolled back on purpose');
+    const request = tenant(c, async (q) => {
+      const rows = await q('SELECT id FROM secret_values WHERE org_id = $1 AND env_id = $2 ORDER BY id LIMIT 1 FOR UPDATE', [c.orgId, env]);
+      expect(rows).toHaveLength(1);
+      locked.open();
+      await held.wait;
+      throw rolledBack;
+    });
+    await locked.wait;
+    // the purge skips the held value without waiting and deletes the other one
+    expect(await within(janitor.tick(), 10_000)).toMatchObject({ failed: 0, environments: 1, secretValues: 1 });
+    held.open();
+    await expect(request).rejects.toBe(rolledBack);
+    expect(await valuesOf(c)).toEqual([env]);
+    // the environment was not remembered as purged: the next tick visits it again and deletes the value
+    expect(await janitor.tick()).toMatchObject({ failed: 0, environments: 1, secretValues: 1 });
+    expect(await valuesOf(c)).toEqual([]);
+    // now it is empty, and remembered
+    expect(await janitor.tick()).toMatchObject({ environments: 0 });
+  });
 });
 
 describe('lifecycle of the alert rules per environment (T-339)', () => {

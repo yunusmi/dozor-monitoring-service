@@ -12,7 +12,7 @@
 //    (`telegramRegisterError`: the token refused, Telegram unreachable); then the bot sends the fixed TELEGRAM_TEST_TEXT to the saved
 //    chat (telegram.ts sendTelegramTest). The shared Dozor bot sends nothing (INTERIM Q-114: TEST_ERRORS.sharedBot).
 //  - email (T-333): only to the addresses of the channel that are the verified sign-in email of a current member (memberSignInAddresses,
-//    read in step 1), with the fixed EMAIL_TEST_TEXT through the SMTP mailer of the process, once per channel per EMAIL_TEST.cooldownMs.
+//    read in step 1), with the fixed EMAIL_TEST_TEXT through the SMTP mailer of the process, once per channel per TEST_COOLDOWN.cooldownMs.
 //  - push (T-333): an outbox row of source `channel_test` written in step 1 (queuePushTest); the worker sends it to the caller's own
 //    phones (apps/worker/src/notifier/channel-test). `ok: true` means the test was queued.
 import { randomUUID } from 'node:crypto';
@@ -36,7 +36,7 @@ import type { ProbeCaps } from '../../app/index.ts';
 import { cloudProbeSettings } from '../checks/probe.ts';
 import type { SmtpTransport } from '../mail/mailer.ts';
 import type { Tenant } from './store.ts';
-import { type RegisterFailure, type SendFailure, sendTelegramTest, type TelegramChat, type TelegramSendOptions } from './telegram.ts';
+import { type RegisterFailure, type RegisterResult, type SendFailure, sendTelegramTest, type TelegramChat, type TelegramSendOptions } from './telegram.ts';
 
 /** A company bot and the chat of its channel (telegram.ts telegramChatOf); the token is read in step 1. */
 export interface TelegramBotTarget {
@@ -47,7 +47,16 @@ export interface TelegramBotTarget {
 export type TestRequest =
   | { readonly type: 'webhook'; readonly url: string; readonly secret: Hidden<string> | null }
   /** A company bot only: the shared bot never gets here (Q-114, the controller answers sharedBot without a request). */
-  | { readonly type: 'telegram'; readonly channelId: string; readonly bot: TelegramBotTarget }
+  /**
+   * `register`: the setWebhook of the bot (telegram.ts TelegramBots.register), run by the tester after the cooldown is claimed and before
+   * the message, so a looped test reaches Telegram at most once per cooldown; null without a registrar (the message is still sent).
+   */
+  | {
+      readonly type: 'telegram';
+      readonly channelId: string;
+      readonly bot: TelegramBotTarget;
+      readonly register: ((signal: AbortSignal) => Promise<RegisterResult>) | null;
+    }
   /**
    * `to`: the addresses of the channel that are the verified sign-in email of a current member (memberSignInAddresses, step 1);
    * `skipped`: the channel has other addresses, which get no test.
@@ -97,7 +106,7 @@ export const TEST_ERRORS = Object.freeze({
   emailNoMember: 'a test goes only to addresses that are the verified sign-in email of a member of the company: this channel has none',
   /** The members' addresses got the test, the others did not. */
   emailSomeSkipped: 'the test went only to the addresses that are the verified sign-in email of a member; the other addresses got none',
-  /** The per-channel cooldown of EMAIL_TEST (or PUSH_TEST, per channel and caller) has not run out. */
+  /** The per-channel cooldown of TEST_COOLDOWN (email, telegram) or PUSH_TEST (per channel and caller) has not run out. */
   cooldown: 'a test of this channel was sent a moment ago: wait a minute before the next one',
   /** The mail server refused the test or did not answer for at least one address. */
   mailFailed: 'the mail server did not accept the test',
@@ -136,11 +145,13 @@ export function telegramSendError(reason: SendFailure): TestResult {
 }
 
 /**
- * PARAMETER (not in the spec; BUSINESS_LOGIC 12 asks for a rate limit of test requests): one email test per channel a minute, in the
- * memory of this process like every limit of the API (app/rate-limit.ts, Q-72): with N API processes a channel gets up to N tests a
- * minute. At most 20 addresses (contracts EmailConfig), sent one after the other (the process mailer is shared with the sign-in mail).
+ * PARAMETER (not in the spec; BUSINESS_LOGIC 12 asks for a rate limit of test requests): one email or Telegram test per channel a minute,
+ * in the memory of this process like every limit of the API (app/rate-limit.ts, Q-72): with N API processes a channel gets up to N tests
+ * a minute. Telegram: the company bot also sends the real alerts of the worker, so a looped test must not run into the flood limits of
+ * Telegram (setWebhook and sendMessage both count). Email: at most 20 addresses (contracts EmailConfig), sent one after the other (the
+ * process mailer is shared with the sign-in mail).
  */
-export const EMAIL_TEST = Object.freeze({ cooldownMs: 60_000, maxCooldowns: 10_000 });
+export const TEST_COOLDOWN = Object.freeze({ cooldownMs: 60_000, maxCooldowns: 10_000 });
 
 /** The test mail: fixed, Russian like every company channel (DECISIONS T-264), nothing of the company, the channel or the caller. */
 export const EMAIL_TEST_TEXT = Object.freeze({
@@ -160,7 +171,7 @@ export class TestCooldown {
   readonly #now: () => number;
 
   constructor(cooldownMs: number, options: { readonly max?: number; readonly now?: () => number } = {}) {
-    const max = options.max ?? EMAIL_TEST.maxCooldowns;
+    const max = options.max ?? TEST_COOLDOWN.maxCooldowns;
     if (!Number.isSafeInteger(cooldownMs) || cooldownMs < 1) throw new RangeError('cooldownMs must be a positive integer');
     if (!Number.isSafeInteger(max) || max < 1) throw new RangeError('max must be a positive integer');
     this.#ms = cooldownMs;
@@ -314,20 +325,20 @@ export interface TesterNetwork {
 /** What a tester sends mail with: the SMTP mailer of the process (mail/mailer.ts SMTP_MAILER; null: no SMTP_URL) and the cooldown. */
 export interface TesterMail {
   readonly transport: SmtpTransport | null;
-  /** Default: a TestCooldown of EMAIL_TEST.cooldownMs for this tester. */
+  /** The cooldown of email and Telegram tests, by channel id. Default: a TestCooldown of TEST_COOLDOWN.cooldownMs for this tester. */
   readonly cooldown?: TestCooldown;
 }
 
 export class ProductionChannelTester implements ChannelTester {
   readonly #env: ProbeEnv;
-  readonly #telegram: TelegramSendOptions;
+  readonly #telegramOptions: TelegramSendOptions;
   readonly #mail: SmtpTransport | null;
   readonly #cooldown: TestCooldown;
 
   constructor(network: TesterNetwork = {}, mail: TesterMail = { transport: null }) {
-    this.#telegram = network.telegram ?? {};
+    this.#telegramOptions = network.telegram ?? {};
     this.#mail = mail.transport;
-    this.#cooldown = mail.cooldown ?? new TestCooldown(EMAIL_TEST.cooldownMs);
+    this.#cooldown = mail.cooldown ?? new TestCooldown(TEST_COOLDOWN.cooldownMs);
     // NODE_ENV=production without CLOUD_PROBE_DENY_CIDRS does not start (as the test runs of checks/probe.ts)
     const cloud = cloudProbeSettings(network.env ?? process.env);
     this.#env = Object.freeze<ProbeEnv>({
@@ -346,16 +357,28 @@ export class ProductionChannelTester implements ChannelTester {
     switch (request.type) {
       case 'webhook':
         return this.#webhook(request, signal);
-      case 'telegram': {
-        const sent = await sendTelegramTest(request.bot.token, request.bot.chat, signal, this.#telegram);
-        return sent.ok ? { ok: true, error: null } : telegramSendError(sent.reason);
-      }
+      case 'telegram':
+        return this.#telegram(request, signal);
       case 'email':
         return this.#email(request.channelId, request.to, request.skipped, signal);
       default:
         // push: the row of the worker is written in step 1 (queuePushTest), nothing is sent from here
         return { ok: false, error: TEST_ERRORS.unsupported };
     }
+  }
+
+  /**
+   * The test message of a company bot: the cooldown of the channel is claimed first (kept whatever the outcome), then the webhook is
+   * registered (a failure answers why, no message), then the message is sent.
+   */
+  async #telegram(request: Extract<TestRequest, { type: 'telegram' }>, signal: AbortSignal): Promise<TestResult> {
+    if (!this.#cooldown.claim(request.channelId.toLowerCase())) return { ok: false, error: TEST_ERRORS.cooldown };
+    if (request.register !== null) {
+      const registered = await request.register(signal);
+      if (!registered.ok) return telegramRegisterError(registered.reason);
+    }
+    const sent = await sendTelegramTest(request.bot.token, request.bot.chat, signal, this.#telegramOptions);
+    return sent.ok ? { ok: true, error: null } : telegramSendError(sent.reason);
   }
 
   /**

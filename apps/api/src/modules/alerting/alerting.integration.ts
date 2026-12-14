@@ -3,12 +3,14 @@
 // environments, audit rows. The tester and the Telegram registrar are stand-ins (no network); the secrets come from the secrets module.
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { createServer, type Server } from 'node:http';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { defaultTemplate } from '@dozor/core/notify';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
+import { DATABASE_PACKAGE, url } from '../../../test/slots.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
@@ -390,23 +392,28 @@ describe('channels', () => {
     });
 
     it('the test of a company bot says the token was refused, or that Telegram could not be reached; never "not available yet"', async () => {
-      const created = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Tested bot', config: { chat_id: '-100700', bot_token: { secret: 'bot' } } } });
-      expect(created.status).toBe(201);
-      const id = created.body['id'] as string;
-      await expect.poll(() => registered.some((r) => r.body['url'] === `${PUBLIC}/api/v1/telegram/webhook/${id}`)).toBe(true);
-      tests.length = 0;
+      // one channel per answer: a test of a channel holds its cooldown whatever the outcome (TEST_COOLDOWN)
+      const bot = async (name: string): Promise<string> => {
+        const created = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name, config: { chat_id: '-100710', bot_token: { secret: 'bot' } } } });
+        expect(created.status).toBe(201);
+        const id = created.body['id'] as string;
+        await expect.poll(() => registered.some((r) => r.body['url'] === `${PUBLIC}/api/v1/telegram/webhook/${id}`)).toBe(true);
+        return id;
+      };
+      const [first, second, third] = [await bot('Tested bot 1'), await bot('Tested bot 2'), await bot('Tested bot 3')];
+      messages.length = 0;
       telegramAnswer = { status: 401, body: '{"ok":false,"error_code":401,"description":"Unauthorized"}' };
-      const refused = await call(`/api/v1/channels/${id}/test`, owner, { method: 'POST' });
+      const refused = await call(`/api/v1/channels/${first}/test`, owner, { method: 'POST' });
       expect(refused).toEqual({ status: 200, body: { ok: false, error: TEST_ERRORS.botRefused } });
       telegramAnswer = { status: 502, body: 'Bad Gateway' };
-      const down = await call(`/api/v1/channels/${id}/test`, owner, { method: 'POST' });
+      const down = await call(`/api/v1/channels/${second}/test`, owner, { method: 'POST' });
       expect(down).toEqual({ status: 200, body: { ok: false, error: TEST_ERRORS.botUnreachable } });
       // a 2xx whose JSON is not `ok: true` is not a registration either (telegram.ts: not a 4xx, so `unreachable`)
       telegramAnswer = { status: 200, body: '{"ok":false}' };
-      const notOk = await call(`/api/v1/channels/${id}/test`, owner, { method: 'POST' });
+      const notOk = await call(`/api/v1/channels/${third}/test`, owner, { method: 'POST' });
       expect(notOk.body).toEqual({ ok: false, error: TEST_ERRORS.botUnreachable });
-      // nothing went on to the tester when the registration failed
-      expect(tests).toEqual([]);
+      // no test message went out when the registration failed
+      expect(messages).toEqual([]);
       expect(JSON.stringify([refused, down, notOk])).not.toContain(BOT_TOKEN);
     });
 
@@ -437,6 +444,30 @@ describe('channels', () => {
     });
   });
 });
+
+interface PgClient {
+  connect(): Promise<void>;
+  query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }>;
+  end(): Promise<void>;
+}
+
+/** Waits until `n` sessions of this database wait for a lock (at most 15 s), on a connection of its own. */
+async function waitForLockWaits(n: number): Promise<void> {
+  const { Client } = createRequire(`${DATABASE_PACKAGE}package.json`)('pg') as { Client: new (options: { connectionString: string }) => PgClient };
+  const client = new Client({ connectionString: url('dozor_app') });
+  await client.connect();
+  try {
+    const until = Date.now() + 15_000;
+    for (;;) {
+      const { rows } = await client.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+      if (Number(rows[0]?.['n'] ?? 0) >= n) return;
+      if (Date.now() > until) throw new Error(`fewer than ${String(n)} sessions ever waited for a lock`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  } finally {
+    await client.end();
+  }
+}
 
 describe('channel test sends (T-333)', () => {
   const verified = async (p: Person): Promise<void> => {
@@ -507,28 +538,60 @@ describe('channel test sends (T-333)', () => {
     expect(await testRows(emailChannel)).toEqual([]);
   });
 
-  it('push: two tests of one caller at once write one row (the channel row lock serialises them)', async () => {
+  it('push: two tests of one caller at once queue on the channel row lock and write one row (without the lock both would pass)', async () => {
     const caller = await createPerson(db);
     await addMember(db, a, caller, 'admin');
     await phone(a, caller);
     const channelId = await pushChannel(a);
-    const answers = await Promise.all([1, 2, 3].map(() => db.tenant(a.orgId, (t) => queuePushTest(t, channelId, caller.userId))));
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let locked = (): void => undefined;
+    const isLocked = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    // another writer holds the channel row (as a PATCH does) while both tests start
+    const holder = db.tenant(a.orgId, async (s) => {
+      await s.query('SELECT id FROM notification_channels WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [a.orgId, channelId]);
+      locked();
+      await held;
+    });
+    await isLocked;
+    const running = [1, 2].map(() => db.tenant(a.orgId, (t) => queuePushTest(t, channelId, caller.userId)));
+    try {
+      // both wait for the channel row before they read the cooldown: a queuePushTest without the lock never waits, and this throws
+      await waitForLockWaits(2);
+    } finally {
+      release();
+      await holder;
+    }
+    const answers = await Promise.all(running);
     expect(answers.filter((r) => r?.ok === true)).toHaveLength(1);
-    expect(answers.filter((r) => r?.error === TEST_ERRORS.cooldown)).toHaveLength(2);
+    expect(answers.filter((r) => r?.error === TEST_ERRORS.cooldown)).toHaveLength(1);
     expect(await testRows(channelId)).toHaveLength(1);
   });
 
   it('telegram through the API: the company bot sends the fixed text to the saved chat and topic; the shared bot nothing; no token or chat in the logs', async () => {
     messages.length = 0;
     const id = await create({ type: 'telegram', name: 'Ops bot', config: { chat_id: '-100700', topic_id: 5, bot_token: { secret: 'bot' } } });
+    // the registration after the create runs after its COMMIT: wait for it, so the count below is the test's own
+    await expect.poll(() => registered.some((r) => r.body['url'] === `${PUBLIC}/api/v1/telegram/webhook/${id}`)).toBe(true);
+    const registeredBefore = registered.length;
     expect((await test(id)).body).toEqual({ ok: true, error: null });
     expect(messages).toEqual([
       { path: `/bot${BOT_TOKEN}/sendMessage`, body: { chat_id: '-100700', message_thread_id: 5, text: TELEGRAM_TEST_TEXT, link_preview_options: { is_disabled: true } } },
     ]);
+    expect(registered.length).toBe(registeredBefore + 1);
+    // the cooldown of the channel (TEST_COOLDOWN): a looped test reaches Telegram no more, neither setWebhook nor sendMessage, from any admin
+    for (const who of [owner, admin, owner]) expect((await test(id, who)).body).toEqual({ ok: false, error: TEST_ERRORS.cooldown });
+    expect(messages).toHaveLength(1);
+    expect(registered.length).toBe(registeredBefore + 1);
     // the chat refused (the bot was removed from it): the reason, nothing of Telegram's answer
-    sendAnswer = { status: 403, body: '{"ok":false,"description":"Forbidden: bot was kicked from the group chat -100700"}' };
+    const kicked = await create({ type: 'telegram', name: 'Kicked bot', config: { chat_id: '-100702', bot_token: { secret: 'bot' } } });
+    sendAnswer = { status: 403, body: '{"ok":false,"description":"Forbidden: bot was kicked from the group chat -100702"}' };
     try {
-      expect((await test(id)).body).toEqual({ ok: false, error: TEST_ERRORS.chatRefused });
+      expect((await test(kicked)).body).toEqual({ ok: false, error: TEST_ERRORS.chatRefused });
     } finally {
       sendAnswer = { status: 200, body: '{"ok":true,"result":{}}' };
     }
@@ -604,12 +667,19 @@ describe('channel test sends (T-333)', () => {
     const mail = await create({ type: 'email', name: 'B mail', config: { addresses: [bOwner.email] } }, b, bOwner);
     const push = await create({ type: 'push', name: 'B phones', config: {} }, b, bOwner);
     const shared = await create({ type: 'telegram', name: 'B shared', config: { chat_id: '-100901' } }, b, bOwner);
+    // a bot tested alone just before: its cooldown holds in the test of every channel too
+    const early = await create({ type: 'telegram', name: 'B early bot', config: { chat_id: '-100902', bot_token: { secret: 'bot' } } }, b, bOwner);
+    expect((await test(early, bOwner, b)).body).toEqual({ ok: true, error: null });
     const all = await call('/api/v1/channels/test', bOwner, { method: 'POST', org: b.orgId });
     expect(all.status).toBe(200);
     const results = all.body['results'] as { channel_id: string }[];
     for (const channelId of [bot, mail, push]) expect(results.find((r) => r.channel_id === channelId)).toEqual({ channel_id: channelId, ok: true, error: null });
     expect(results.find((r) => r.channel_id === shared)).toEqual({ channel_id: shared, ok: false, error: TEST_ERRORS.sharedBot });
-    expect(messages.map((m) => m.body['chat_id'])).toEqual(['-100900']);
+    expect(results.find((r) => r.channel_id === early)).toEqual({ channel_id: early, ok: false, error: TEST_ERRORS.cooldown });
+    expect(messages.map((m) => m.body['chat_id'])).toEqual(['-100902', '-100900']);
+    // and the test of every channel holds the cooldown of each bot it reached: a single test right after is refused
+    expect((await test(bot, bOwner, b)).body).toEqual({ ok: false, error: TEST_ERRORS.cooldown });
+    expect(messages).toHaveLength(2);
     expect(mailed.map((m) => m.to)).toEqual([bOwner.email]);
     expect(await testRows(push, b)).toEqual([{ kind: 'notify', payload: pushTestPayload(push, bOwner.userId), max_attempts: PUSH_TEST.maxAttempts }]);
   });

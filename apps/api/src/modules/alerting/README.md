@@ -83,7 +83,7 @@ nothing is written but the outbox row of a push test (the contract: not audited,
 - email (T-333): step 1 reads the addresses of the channel that are, without case, the verified sign-in email (`users.email_verified_at`)
   of a current member of the company (`memberSignInAddresses`); any other address never gets a test (an admin may save any address,
   a test must not mail strangers). Step 2 mails the fixed `EMAIL_TEST_TEXT` to each, one after the other (the process mailer is shared
-  with the sign-in mail), within the 10 s. PARAMETER `EMAIL_TEST.cooldownMs` = 60 s per channel, in the memory of the process
+  with the sign-in mail), within the 10 s. PARAMETER `TEST_COOLDOWN.cooldownMs` = 60 s per channel (shared with Telegram), in the memory of the process
   (`TestCooldown`, monotonic clock, bounded, fails closed; with N processes up to N tests, as every limit of Q-72), claimed before the
   first send and kept whatever the outcome. Answers: `emailNoMember` (nothing sent, no cooldown taken), `mailOff` (no SMTP_URL),
   `cooldown`, `mailFailed` (refused or no answer), `emailSomeSkipped` (the members got it, the other addresses did not: `ok: false`,

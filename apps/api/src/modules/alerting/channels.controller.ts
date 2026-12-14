@@ -13,7 +13,6 @@ import {
   queuePushTest,
   TEST_CAPS,
   TEST_ERRORS,
-  telegramRegisterError,
   type TestRequest,
   type TestResult,
 } from './channel-test.ts';
@@ -134,8 +133,8 @@ export class ChannelsController {
   }
 
   /**
-   * Step 1 reads the channel and the value it signs or sends with; step 2 sends with no transaction held (app/probe-steps.ts); nothing
-   * is written (not audited by the contract, settle `none`).
+   * Step 1 reads the channel and the value it signs or sends with, and writes the outbox row of a push test (T-333, queuePushTest); step
+   * 2 sends with no transaction held (app/probe-steps.ts). Nothing else is written: not audited by the contract, settle `none`.
    */
   @Route(channelsTest)
   async test(@Ctx() ctx: RequestContext<typeof channelsTest>): Promise<unknown> {
@@ -226,15 +225,11 @@ export class ChannelsController {
         if (token === null) return fixed({ ok: false, error: TEST_ERRORS.sharedBot });
         const chat = telegramChatOf(config);
         if (chat === null) return fixed({ ok: false, error: TEST_ERRORS.chatMalformed });
-        const request: TestRequest = { type: 'telegram', channelId: row.id, bot: { token, chat } };
-        // Without a registrar (no TELEGRAM_WEBHOOK_SECRET or https PUBLIC_URL) the message is still sent: it needs the token only.
-        if (!this.telegram.enabled) return (signal) => this.tester.test(request, signal);
-        // A company bot: its webhook is registered again on every test (T-053), then the test message itself.
-        return async (signal) => {
-          const registered = await this.telegram.register(row.id, token, signal);
-          if (!registered.ok) return telegramRegisterError(registered.reason);
-          return this.tester.test(request, signal);
-        };
+        // A company bot: its webhook is registered again on every test (T-053), by the tester after the cooldown of the channel, then
+        // the test message itself. Without a registrar (no TELEGRAM_WEBHOOK_SECRET or https PUBLIC_URL) the message is still sent.
+        const register = this.telegram.enabled ? (signal: AbortSignal) => this.telegram.register(row.id, token, signal) : null;
+        const request: TestRequest = { type: 'telegram', channelId: row.id, bot: { token, chat }, register };
+        return (signal) => this.tester.test(request, signal);
       }
       case 'email': {
         const plan = await memberSignInAddresses(t, config);

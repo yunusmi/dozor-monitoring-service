@@ -1,13 +1,18 @@
 // A webhook test resolves the name through the public resolvers of the cloud and refuses Dozor's own addresses (T-355).
 import type { Dialer, DnsQuery, DnsTransport } from '@dozor/checkers/cloud';
+import 'reflect-metadata';
 import { Secret } from '@dozor/crypto/redact';
 import { type MailMessage, MailerError } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import { readChannelTest } from '../../../../worker/src/notifier/channel-test/payload.ts';
-import type { SmtpTransport } from '../mail/mailer.ts';
+import { SMTP_MAILER, type SmtpTransport } from '../mail/mailer.ts';
+import { processMail } from '../mail/module.ts';
+import { CHANNEL_TESTER } from './tokens.ts';
+import { apiModule } from './module.ts';
+import type { RegisterResult } from './telegram.ts';
 import {
   channelAddresses,
-  EMAIL_TEST,
+  TEST_COOLDOWN,
   EMAIL_TEST_TEXT,
   ProductionChannelTester,
   pushTestPayload,
@@ -177,14 +182,14 @@ describe('ProductionChannelTester email', () => {
   it('per channel cooldown: a second test of the channel within the cooldown sends nothing, another channel is not held', async () => {
     let now = 0;
     const m = mail();
-    const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport, cooldown: new TestCooldown(EMAIL_TEST.cooldownMs, { now: () => now }) });
+    const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport, cooldown: new TestCooldown(TEST_COOLDOWN.cooldownMs, { now: () => now }) });
     expect(await tester.test(email(['anna@example.com']), live())).toEqual({ ok: true, error: null });
     expect(await tester.test(email(['anna@example.com']), live())).toEqual({ ok: false, error: TEST_ERRORS.cooldown });
     // the same channel by another spelling of its id is the same channel
     expect(await tester.test(email(['anna@example.com'], false, CHANNEL.toUpperCase()), live())).toEqual({ ok: false, error: TEST_ERRORS.cooldown });
     expect(await tester.test(email(['anna@example.com'], false, '0190a5b2-0000-7000-8000-0000000000ff'), live())).toEqual({ ok: true, error: null });
     expect(m.sent).toHaveLength(2);
-    now = EMAIL_TEST.cooldownMs;
+    now = TEST_COOLDOWN.cooldownMs;
     expect(await tester.test(email(['anna@example.com']), live())).toEqual({ ok: true, error: null });
     expect(m.sent).toHaveLength(3);
   });
@@ -237,7 +242,7 @@ describe('ProductionChannelTester telegram and push', () => {
 
   it('a company bot sends the test message; each failure answers its fixed sentence, never the token or the chat', async () => {
     const ok = answering(200, '{"ok":true}');
-    expect(await new ProductionChannelTester({ env: {}, telegram: ok.telegram }).test({ type: 'telegram', channelId: CHANNEL, bot }, live())).toEqual({ ok: true, error: null });
+    expect(await new ProductionChannelTester({ env: {}, telegram: ok.telegram }).test({ type: 'telegram', channelId: CHANNEL, bot, register: null }, live())).toEqual({ ok: true, error: null });
     expect(ok.urls).toEqual([`http://127.0.0.1:1/bot${TOKEN}/sendMessage`]);
     for (const [status, error] of [
       [401, TEST_ERRORS.botRefused],
@@ -246,10 +251,42 @@ describe('ProductionChannelTester telegram and push', () => {
       [502, TEST_ERRORS.telegramUnreachable],
     ] as const) {
       const failing = answering(status, '{"ok":false,"description":"chat -100500"}');
-      const result = await new ProductionChannelTester({ env: {}, telegram: failing.telegram }).test({ type: 'telegram', channelId: CHANNEL, bot }, live());
+      const result = await new ProductionChannelTester({ env: {}, telegram: failing.telegram }).test({ type: 'telegram', channelId: CHANNEL, bot, register: null }, live());
       expect(result).toEqual({ ok: false, error });
       expect(JSON.stringify(result)).not.toMatch(/100500|123456/);
     }
+  });
+
+  it('per channel cooldown: a looped test reaches Telegram once (registration and message); another channel is not held', async () => {
+    let now = 0;
+    const t = answering(200, '{"ok":true}');
+    const registrations: string[] = [];
+    const register = (signal: AbortSignal): Promise<RegisterResult> => {
+      registrations.push(signal.aborted ? 'aborted' : 'live');
+      return Promise.resolve({ ok: true });
+    };
+    const tester = new ProductionChannelTester({ env: {}, telegram: t.telegram }, { transport: null, cooldown: new TestCooldown(TEST_COOLDOWN.cooldownMs, { now: () => now }) });
+    const request = { type: 'telegram', channelId: CHANNEL, bot, register } as const;
+    expect(await tester.test(request, live())).toEqual({ ok: true, error: null });
+    for (let i = 0; i < 5; i += 1) expect(await tester.test({ ...request, channelId: CHANNEL.toUpperCase() }, live())).toEqual({ ok: false, error: TEST_ERRORS.cooldown });
+    expect(registrations).toEqual(['live']);
+    expect(t.urls).toHaveLength(1);
+    expect(await tester.test({ ...request, channelId: '0190a5b2-0000-7000-8000-0000000000ff' }, live())).toEqual({ ok: true, error: null });
+    now = TEST_COOLDOWN.cooldownMs - 1;
+    expect(await tester.test(request, live())).toEqual({ ok: false, error: TEST_ERRORS.cooldown });
+    now = TEST_COOLDOWN.cooldownMs;
+    expect(await tester.test(request, live())).toEqual({ ok: true, error: null });
+    expect(t.urls).toHaveLength(3);
+  });
+
+  it('a registration that fails answers why, sends no message and keeps the cooldown', async () => {
+    const t = answering(200, '{"ok":true}');
+    const tester = new ProductionChannelTester({ env: {}, telegram: t.telegram });
+    const refused = { type: 'telegram', channelId: CHANNEL, bot, register: () => Promise.resolve<RegisterResult>({ ok: false, reason: 'refused' }) } as const;
+    expect(await tester.test(refused, live())).toEqual({ ok: false, error: TEST_ERRORS.botRefused });
+    expect(t.urls).toEqual([]);
+    expect(await tester.test({ ...refused, register: null }, live())).toEqual({ ok: false, error: TEST_ERRORS.cooldown });
+    expect(t.urls).toEqual([]);
   });
 
   it('push (the row is written in step 1): unsupported here, nothing sent', async () => {
@@ -264,5 +301,24 @@ describe('ProductionChannelTester telegram and push', () => {
     expect(telegramSendError('chat_refused')).toEqual({ ok: false, error: TEST_ERRORS.chatRefused });
     expect(telegramSendError('rate_limited')).toEqual({ ok: false, error: TEST_ERRORS.telegramBusy });
     expect(telegramSendError('unreachable')).toEqual({ ok: false, error: TEST_ERRORS.telegramUnreachable });
+  });
+});
+
+describe('the production wiring of the tester (module.ts)', () => {
+  it('the alerting module of the process imports processMail and gives its SMTP_MAILER to a ProductionChannelTester that mails with it', async () => {
+    const imports: unknown = Reflect.getMetadata('imports', apiModule.module);
+    expect(imports).toEqual([processMail]);
+    const providers: unknown = Reflect.getMetadata('providers', apiModule.module);
+    const provider: unknown = Array.isArray(providers) ? providers.find((p: unknown) => typeof p === 'object' && p !== null && Reflect.get(p, 'provide') === CHANNEL_TESTER) : undefined;
+    expect(provider).toMatchObject({ inject: [SMTP_MAILER] });
+    if (typeof provider !== 'object' || provider === null) throw new Error('no CHANNEL_TESTER provider');
+    const factory: unknown = Reflect.get(provider, 'useFactory');
+    if (typeof factory !== 'function') throw new Error('the tester is not made by a factory');
+    const m = mail();
+    const made: unknown = Reflect.apply(factory, undefined, [m.transport]);
+    expect(made).toBeInstanceOf(ProductionChannelTester);
+    if (!(made instanceof ProductionChannelTester)) throw new Error('not a ProductionChannelTester');
+    expect(await made.test(email(['anna@example.com']), live())).toEqual({ ok: true, error: null });
+    expect(m.sent.map((s) => s.message.to)).toEqual(['anna@example.com']);
   });
 });

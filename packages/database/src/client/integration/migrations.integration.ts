@@ -702,6 +702,29 @@ describe('0003-98: the latency histograms of hours and days without the results 
   });
 });
 
+/**
+ * Statements of the owner on tables with FORCE ROW LEVEL SECURITY, through the frame's withoutForce in one transaction. Plain, the owner
+ * sees no row of such a table (every policy is TO dozor_app): a SELECT returns nothing and a DELETE deletes nothing, silently.
+ */
+async function asOwnerWithoutForce(tables: string[], statements: readonly string[]): Promise<void> {
+  await withClient('dozor_owner', async (owner) => {
+    const q: Run = async (sql) => {
+      const result = await owner.query(sql);
+      return [result.rows as Record<string, unknown>[], result];
+    };
+    await owner.query('BEGIN');
+    try {
+      await frame.withoutForce(q, tables, async (run) => {
+        for (const sql of statements) await run(sql);
+      });
+      await owner.query('COMMIT');
+    } catch (error) {
+      await owner.query('ROLLBACK');
+      throw error;
+    }
+  });
+}
+
 describe('0004-03: the outbox kind invite_email (T-251)', () => {
   const FILE = '0004-03-outbox-invite-mail.cjs';
   const migration = () => frame.migration(FILE, stepsOf(FILE));
@@ -720,9 +743,9 @@ describe('0004-03: the outbox kind invite_email (T-251)', () => {
         throw error;
       }
     });
-  /** The kinds of the outbox rows of the test company, in order. */
+  /** The kinds of the outbox rows of the test company, in order, as the app reads them (the owner sees no row under FORCE). */
   const kinds = (): Promise<string[]> =>
-    scoped('dozor_owner', async (owner) => (await owner.query<{ kind: string }>('SELECT kind FROM public.outbox WHERE org_id = $1 ORDER BY id', [org])).rows.map((r) => r.kind));
+    scoped('dozor_app', async (app) => (await app.query<{ kind: string }>('SELECT kind FROM public.outbox WHERE org_id = $1 ORDER BY id', [org])).rows.map((r) => r.kind));
   /** A company with one notify row and one invite letter, written by the app; deleted afterwards (the slot stays empty). */
   async function withRows(work: () => Promise<void>): Promise<void> {
     await scoped('dozor_app', async (app) => {
@@ -732,7 +755,8 @@ describe('0004-03: the outbox kind invite_email (T-251)', () => {
     try {
       await work();
     } finally {
-      await scoped('dozor_owner', (owner) => owner.query('DELETE FROM public.orgs WHERE id = $1', [org]));
+      // the outbox rows go with the cascade of the company
+      await asOwnerWithoutForce(['orgs'], [`DELETE FROM public.orgs WHERE id = '${org}'`]);
     }
   }
   const insertLetter = (): Promise<string | null> =>
@@ -755,6 +779,8 @@ describe('0004-03: the outbox kind invite_email (T-251)', () => {
       expect(await insertLetter()).toBeNull();
       expect(await kinds()).toEqual(['notify', 'invite_email']);
     });
+    // the company and its rows are gone again
+    expect(await kinds()).toEqual([]);
     expect(await applied()).toContain(FILE);
   });
 });
@@ -806,24 +832,8 @@ describe('0004-04: dozor_system deletes expired idempotency keys only (T-358)', 
     try {
       await work();
     } finally {
-      // As the owner without FORCE (the frame's withoutForce, in one transaction): the slot stays empty. The keys go with the cascades.
-      await withClient('dozor_owner', async (owner) => {
-        const q: Run = async (sql) => {
-          const result = await owner.query(sql);
-          return [result.rows as Record<string, unknown>[], result];
-        };
-        await owner.query('BEGIN');
-        try {
-          await frame.withoutForce(q, ['orgs', 'users'], async (run) => {
-            await run(`DELETE FROM public.orgs WHERE id = '${org}'`);
-            await run(`DELETE FROM public.users WHERE id = '${user}'`);
-          });
-          await owner.query('COMMIT');
-        } catch (error) {
-          await owner.query('ROLLBACK');
-          throw error;
-        }
-      });
+      // the slot stays empty; the keys go with the cascades
+      await asOwnerWithoutForce(['orgs', 'users'], [`DELETE FROM public.orgs WHERE id = '${org}'`, `DELETE FROM public.users WHERE id = '${user}'`]);
     }
   }
   /** What dozor_system gets for a DELETE of the key `name` of each table, in one transaction rolled back (the key stays). */
@@ -861,6 +871,9 @@ describe('0004-04: dozor_system deletes expired idempotency keys only (T-358)', 
       // the app still gives up a live key of its own (IdempotentCall.abandon), the trigger does not stop it
       expect(await scoped('dozor_app', async (app) => (await app.query(`DELETE FROM public.idempotency_keys WHERE org_id = $1`, [org])).rowCount)).toBe(2);
     });
+    // the company, the person and the account keys are gone again
+    const left = 'SELECT (SELECT count(*) FROM public.orgs WHERE id = $1)::int + (SELECT count(*) FROM public.account_idempotency_keys WHERE user_id = $2)::int AS n';
+    expect(await scoped('dozor_app', async (app) => (await app.query<{ n: number }>(left, [org, user])).rows[0]?.n)).toBe(0);
     expect(await applied()).toContain(FILE);
   });
 });

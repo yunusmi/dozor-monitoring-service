@@ -134,6 +134,38 @@ describe('DeliveryConsumer guards', () => {
     expect(t.logger.lines.find((l) => l.event === 'notifier.no_sender')?.fields).toMatchObject({ kind: 'notice', channel: 'telegram' });
   });
 
+  it('a channel test (T-333) is sent by the push sender, never by the fan-out; without one here it waits', async () => {
+    const test = { v: 1, source: 'channel_test', channel: 'push', channelId: INCIDENT, userId: ORG };
+    const t = setup([taken({ payload: test })], { kind: 'sent' });
+    const pushed: string[] = [];
+    const consumer = new DeliveryConsumer({
+      system: fakeSystem(t.query),
+      broker: { onConnect: () => undefined },
+      handlers: {
+        fanout: t.handler,
+        channels: {
+          push: {
+            handle: (row) => {
+              pushed.push(row.message.kind);
+              return Promise.resolve({ kind: 'sent' });
+            },
+          },
+        },
+      },
+      logger: t.logger,
+    });
+    expect(await consumer.process(encodeClaim(claim))).toBe('done');
+    expect(pushed).toEqual(['channel_test']);
+    expect(t.calls).toEqual([]);
+    expect(state(t.writes[0]!)).toEqual({ status: 'sent', attempts: 1, nextRetryAt: null });
+
+    const none = setup([taken({ payload: test })], { kind: 'sent' });
+    expect(await none.consumer.process(encodeClaim(claim))).toBe('done');
+    expect(none.calls).toEqual([]);
+    expect(state(none.writes[0]!)).toEqual({ status: 'pending', attempts: 0, nextRetryAt: new Date(NOW + NO_SENDER_WAIT_MS) });
+    expect(none.logger.lines.find((l) => l.event === 'notifier.no_sender')?.fields).toMatchObject({ kind: 'channel_test', channel: 'push' });
+  });
+
   it('a take too short for the handler, the margin and the result write is refused', () => {
     const { query } = fakeQuery(() => NOW);
     const options = (takeLeaseMs: number) => ({

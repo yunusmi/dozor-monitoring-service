@@ -31,6 +31,15 @@ node:crypto, APNs goes over node:http2, FCM over the global fetch.
   (APNs only, FCM only): retry, bounded by the attempts and the expiry, since another instance may have the provider (interim rule: all instances of one deployment share the provider config, Q-17/Q-24).
 - **Logs.** Ids, platforms and reason codes only; never a device token, an action token, a key or a text.
 
+## Channel tests (T-333)
+
+A row of source `channel_test` (../channel-test/payload.ts) is sent by `PushSender` to every iOS/Android device of the person who asked
+for the test (`userId`), never to anybody else. Read again in the transaction of the send: the channel still exists and is a push channel
+(else cancelled `channel_gone`), the person is still a member (`recipient_gone`), a device exists (`no_device`); devices only of a
+provider this instance lacks: retry. No action token, no incident, severity warning (`active`), the fixed text of
+../channel-test/push.ts in the person's language, expiring after `CHANNEL_TEST_TTL_MS` (10 min, PARAMETER). An invalid device is
+removed like for a page.
+
 ## What a client receives for round_invalid
 
 A page without an incident (a round core could not judge). APNs: `aps` (alert, interruption-level, sound) and no `category`, no

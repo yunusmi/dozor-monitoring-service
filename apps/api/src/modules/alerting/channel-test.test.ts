@@ -1,7 +1,21 @@
 // A webhook test resolves the name through the public resolvers of the cloud and refuses Dozor's own addresses (T-355).
 import type { Dialer, DnsQuery, DnsTransport } from '@dozor/checkers/cloud';
+import { Secret } from '@dozor/crypto/redact';
+import { type MailMessage, MailerError } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
-import { ProductionChannelTester, TEST_ERRORS } from './channel-test.ts';
+import { readChannelTest } from '../../../../worker/src/notifier/channel-test/payload.ts';
+import type { SmtpTransport } from '../mail/mailer.ts';
+import {
+  channelAddresses,
+  EMAIL_TEST,
+  EMAIL_TEST_TEXT,
+  ProductionChannelTester,
+  pushTestPayload,
+  TEST_ERRORS,
+  TestCooldown,
+  type TestRequest,
+  telegramSendError,
+} from './channel-test.ts';
 
 const OWN = '93.184.216.0/24';
 const live = (): AbortSignal => new AbortController().signal;
@@ -58,5 +72,200 @@ describe('ProductionChannelTester network', () => {
   it('does not start in production without the deny list', () => {
     expect(() => new ProductionChannelTester({ env: { NODE_ENV: 'production' } })).toThrow(/CLOUD_PROBE_DENY_CIDRS is required in production/);
     expect(() => new ProductionChannelTester({ env: { NODE_ENV: 'production', CLOUD_PROBE_DENY_CIDRS: OWN } })).not.toThrow();
+  });
+});
+
+// ---- T-333: the test sends of telegram (company bot) and email, the cooldown, the push payload ----
+
+describe('TestCooldown', () => {
+  it('one claim per key until the cooldown has passed; exactly at the end the key is free again', () => {
+    let now = 1_000;
+    const cooldown = new TestCooldown(60_000, { now: () => now });
+    expect(cooldown.claim('a')).toBe(true);
+    expect(cooldown.claim('a')).toBe(false);
+    expect(cooldown.claim('b')).toBe(true);
+    now += 59_999;
+    expect(cooldown.claim('a')).toBe(false);
+    now += 1;
+    expect(cooldown.claim('a')).toBe(true);
+    expect(cooldown.claim('a')).toBe(false);
+  });
+
+  it('bounded: with every room taken a new key is refused, an old one is never forgotten early; expired claims make room', () => {
+    let now = 0;
+    const cooldown = new TestCooldown(1_000, { now: () => now, max: 2 });
+    expect(cooldown.claim('a')).toBe(true);
+    now = 500;
+    expect(cooldown.claim('b')).toBe(true);
+    expect(cooldown.claim('c')).toBe(false);
+    expect(cooldown.claim('a')).toBe(false);
+    now = 1_000;
+    // a expired, b still held
+    expect(cooldown.claim('c')).toBe(true);
+    expect(cooldown.claim('b')).toBe(false);
+  });
+
+  it('a clock that gives no finite number refuses (fails closed); a cooldown or room that is not a positive integer is refused', () => {
+    expect(new TestCooldown(1_000, { now: () => Number.NaN }).claim('a')).toBe(false);
+    expect(new TestCooldown(1_000, { now: () => Number.POSITIVE_INFINITY }).claim('a')).toBe(false);
+    for (const ms of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => new TestCooldown(ms)).toThrow(RangeError);
+    for (const max of [0, 1.5, Number.NaN]) expect(() => new TestCooldown(1_000, { max })).toThrow(RangeError);
+  });
+});
+
+describe('channelAddresses', () => {
+  it('the addresses of an email config, lower-cased, without repeats', () => {
+    expect(channelAddresses({ addresses: ['Ops@Example.com', 'ops@example.com', 'b@example.com'] })).toEqual(['ops@example.com', 'b@example.com']);
+  });
+
+  it('null for anything that is not an email config of 1..20 addresses', () => {
+    for (const config of [null, {}, { addresses: [] }, { addresses: 'a@b.c' }, { addresses: [1] }, { addresses: ['ab'] }, { addresses: ['a'.repeat(255)] }, { addresses: Array.from({ length: 21 }, (_, i) => `${String(i)}@x.io`) }]) {
+      expect(channelAddresses(config)).toBeNull();
+    }
+  });
+});
+
+describe('pushTestPayload', () => {
+  it('is exactly what the worker reads (ChannelTestSchema of notifier/channel-test), ids lower-cased', () => {
+    const channelId = '0190A5B2-0000-7000-8000-00000000000C';
+    const userId = '0190a5b2-0000-7000-8000-00000000000e';
+    const payload = pushTestPayload(channelId, userId);
+    expect(payload).toEqual({ v: 1, source: 'channel_test', channel: 'push', channelId: channelId.toLowerCase(), userId });
+    expect(readChannelTest('notify', JSON.parse(JSON.stringify(payload)))).toEqual({ kind: 'channel_test', payload });
+  });
+});
+
+interface Sent {
+  readonly message: MailMessage;
+  readonly signal: AbortSignal | undefined;
+}
+
+function mail(fail: (to: string) => Error | null = () => null): { transport: SmtpTransport; sent: Sent[] } {
+  const sent: Sent[] = [];
+  return {
+    sent,
+    transport: {
+      domain: 'notify.example.test',
+      mailer: {
+        send: (message, options) => {
+          sent.push({ message, signal: options?.signal });
+          const error = fail(message.to);
+          return error === null ? Promise.resolve({ status: 'sent', messageId: message.messageId, kind: message.kind }) : Promise.reject(error);
+        },
+      },
+    },
+  };
+}
+
+const CHANNEL = '0190a5b2-0000-7000-8000-00000000000c';
+const email = (to: readonly string[] | undefined, skipped = false, channelId = CHANNEL): TestRequest =>
+  to === undefined ? { type: 'email', channelId } : { type: 'email', channelId, to, skipped };
+
+describe('ProductionChannelTester email', () => {
+  it('mails the fixed text to each member address, one after the other, with a Message-ID of its own on the domain of the mailer', async () => {
+    const m = mail();
+    const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport });
+    expect(await tester.test(email(['anna@example.com', 'boris@example.com']), live())).toEqual({ ok: true, error: null });
+    expect(m.sent.map((s) => s.message.to)).toEqual(['anna@example.com', 'boris@example.com']);
+    for (const { message, signal } of m.sent) {
+      expect(message).toMatchObject({ subject: EMAIL_TEST_TEXT.subject, text: EMAIL_TEST_TEXT.text, kind: 'notification' });
+      expect(message.messageId).toMatch(/^<dozor-test-[0-9a-f-]{36}@notify\.example\.test>$/);
+      expect(signal).toBeDefined();
+    }
+    expect(new Set(m.sent.map((s) => s.message.messageId)).size).toBe(2);
+  });
+
+  it('per channel cooldown: a second test of the channel within the cooldown sends nothing, another channel is not held', async () => {
+    let now = 0;
+    const m = mail();
+    const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport, cooldown: new TestCooldown(EMAIL_TEST.cooldownMs, { now: () => now }) });
+    expect(await tester.test(email(['anna@example.com']), live())).toEqual({ ok: true, error: null });
+    expect(await tester.test(email(['anna@example.com']), live())).toEqual({ ok: false, error: TEST_ERRORS.cooldown });
+    // the same channel by another spelling of its id is the same channel
+    expect(await tester.test(email(['anna@example.com'], false, CHANNEL.toUpperCase()), live())).toEqual({ ok: false, error: TEST_ERRORS.cooldown });
+    expect(await tester.test(email(['anna@example.com'], false, '0190a5b2-0000-7000-8000-0000000000ff'), live())).toEqual({ ok: true, error: null });
+    expect(m.sent).toHaveLength(2);
+    now = EMAIL_TEST.cooldownMs;
+    expect(await tester.test(email(['anna@example.com']), live())).toEqual({ ok: true, error: null });
+    expect(m.sent).toHaveLength(3);
+  });
+
+  it('a mail server that refuses keeps the cooldown; nothing of the address or the answer is in the result', async () => {
+    const m = mail((to) => (to === 'boris@example.com' ? new MailerError('rejected', { outcome: 'permanent', stage: 'envelope' }) : null));
+    const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport });
+    const result = await tester.test(email(['anna@example.com', 'boris@example.com', 'vera@example.com']), live());
+    expect(result).toEqual({ ok: false, error: TEST_ERRORS.mailFailed });
+    expect(JSON.stringify(result)).not.toContain('example.com');
+    expect(m.sent.map((s) => s.message.to)).toEqual(['anna@example.com', 'boris@example.com']);
+    expect(await tester.test(email(['anna@example.com']), live())).toEqual({ ok: false, error: TEST_ERRORS.cooldown });
+  });
+
+  it('other addresses of the channel were skipped: the members got the test, the answer says the others did not', async () => {
+    const m = mail();
+    const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport });
+    expect(await tester.test(email(['anna@example.com'], true), live())).toEqual({ ok: false, error: TEST_ERRORS.emailSomeSkipped });
+    expect(m.sent).toHaveLength(1);
+  });
+
+  it('no member address: nothing sent and no cooldown taken; no mailer: nothing sent; no plan from step 1: unsupported', async () => {
+    const m = mail();
+    const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport });
+    expect(await tester.test(email([], true), live())).toEqual({ ok: false, error: TEST_ERRORS.emailNoMember });
+    expect(await tester.test(email(undefined), live())).toEqual({ ok: false, error: TEST_ERRORS.unsupported });
+    expect(m.sent).toEqual([]);
+    expect(await tester.test(email(['anna@example.com']), live())).toEqual({ ok: true, error: null });
+    expect(await new ProductionChannelTester({ env: {} }).test(email(['anna@example.com']), live())).toEqual({ ok: false, error: TEST_ERRORS.mailOff });
+  });
+
+  it('a stopped test sends no further mail and answers timedOut', async () => {
+    const stop = new AbortController();
+    const m = mail(() => {
+      stop.abort();
+      return new MailerError('aborted', { outcome: 'temporary', stage: 'connect' });
+    });
+    const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport });
+    expect(await tester.test(email(['anna@example.com', 'boris@example.com']), stop.signal)).toEqual({ ok: false, error: TEST_ERRORS.timedOut });
+    expect(m.sent).toHaveLength(1);
+  });
+});
+
+describe('ProductionChannelTester telegram and push', () => {
+  const TOKEN = '123456:ABCdefGhIJKlmnoPQRstuVWXyz0123456';
+  const bot = { token: new Secret(TOKEN), chat: { chatId: '-100500', topicId: null } };
+  const answering = (status: number, body: string) => {
+    const urls: string[] = [];
+    return { urls, telegram: { apiOrigin: 'http://127.0.0.1:1', fetch: (url: string) => (urls.push(url), Promise.resolve({ status, text: () => Promise.resolve(body) })) } };
+  };
+
+  it('a company bot sends the test message; each failure answers its fixed sentence, never the token or the chat', async () => {
+    const ok = answering(200, '{"ok":true}');
+    expect(await new ProductionChannelTester({ env: {}, telegram: ok.telegram }).test({ type: 'telegram', channelId: CHANNEL, bot }, live())).toEqual({ ok: true, error: null });
+    expect(ok.urls).toEqual([`http://127.0.0.1:1/bot${TOKEN}/sendMessage`]);
+    for (const [status, error] of [
+      [401, TEST_ERRORS.botRefused],
+      [403, TEST_ERRORS.chatRefused],
+      [429, TEST_ERRORS.telegramBusy],
+      [502, TEST_ERRORS.telegramUnreachable],
+    ] as const) {
+      const failing = answering(status, '{"ok":false,"description":"chat -100500"}');
+      const result = await new ProductionChannelTester({ env: {}, telegram: failing.telegram }).test({ type: 'telegram', channelId: CHANNEL, bot }, live());
+      expect(result).toEqual({ ok: false, error });
+      expect(JSON.stringify(result)).not.toMatch(/100500|123456/);
+    }
+  });
+
+  it('without a bot (nothing to send with) or for push (the row is written in step 1): unsupported, nothing sent', async () => {
+    const t = answering(200, '{"ok":true}');
+    const tester = new ProductionChannelTester({ env: {}, telegram: t.telegram });
+    expect(await tester.test({ type: 'telegram', channelId: CHANNEL }, live())).toEqual({ ok: false, error: TEST_ERRORS.unsupported });
+    expect(await tester.test({ type: 'push', channelId: CHANNEL }, live())).toEqual({ ok: false, error: TEST_ERRORS.unsupported });
+    expect(t.urls).toEqual([]);
+  });
+
+  it('telegramSendError: every reason is a failure with its sentence', () => {
+    expect(telegramSendError('token_refused')).toEqual({ ok: false, error: TEST_ERRORS.botRefused });
+    expect(telegramSendError('chat_refused')).toEqual({ ok: false, error: TEST_ERRORS.chatRefused });
+    expect(telegramSendError('rate_limited')).toEqual({ ok: false, error: TEST_ERRORS.telegramBusy });
+    expect(telegramSendError('unreachable')).toEqual({ ok: false, error: TEST_ERRORS.telegramUnreachable });
   });
 });

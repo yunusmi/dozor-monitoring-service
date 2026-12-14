@@ -140,3 +140,14 @@ describe('notice payload (T-340)', () => {
     for (const source of ['digest_v2', 'reminder', 'burn', 'swap', '', undefined, 1]) expect(readMessage('notify', { ...requested, source })).toBeNull();
   });
 });
+
+describe('channel_test payload (T-333)', () => {
+  const test = { v: 1, source: 'channel_test', channel: 'push', channelId: SCHEDULE, userId: TO };
+
+  it('is read from a notify row only, as the API writes it', () => {
+    expect(readMessage('notify', test)).toEqual({ kind: 'channel_test', payload: test });
+    expect(readMessage('webhook', test)).toBeNull();
+    expect(readMessage('notify', { ...test, channel: 'email' })).toBeNull();
+    expect(readMessage('notify', { ...test, to: 'a@example.com' })).toBeNull();
+  });
+});

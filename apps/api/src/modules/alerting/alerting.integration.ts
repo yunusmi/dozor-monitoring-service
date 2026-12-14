@@ -13,7 +13,7 @@ import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { apiModule as secretsModule } from '../secrets/module.ts';
-import { type ChannelTester, TEST_ERRORS, type TestRequest } from './channel-test.ts';
+import { type ChannelTester, memberSignInAddresses, PUSH_TEST, pushTestPayload, queuePushTest, TEST_ERRORS, type TestRequest } from './channel-test.ts';
 import { alertingModule } from './module.ts';
 import { webhookChannelsSigningWith } from './store.ts';
 import { webhookAllowed } from '../telegram/secret.ts';
@@ -401,6 +401,81 @@ describe('channels', () => {
       expect(row).toEqual({ name: 'Moved bot 2', chat_id: '-100801' });
       expect(forThis()).toHaveLength(2);
     });
+  });
+});
+
+describe('the step 1 of a channel test (T-333)', () => {
+  const verified = async (p: Person): Promise<void> => {
+    await db.user(p.userId, (s) => s.query('UPDATE users SET email_verified_at = now() WHERE id = $1', [p.userId]));
+  };
+  const pushChannel = async (org: Company, type = 'push'): Promise<string> => {
+    const id = randomUUID();
+    const config = type === 'email' ? '{"addresses":["x@example.invalid"]}' : '{}';
+    await db.tenant(org.orgId, (s) => s.query('INSERT INTO notification_channels (org_id, id, type, name, config, enabled) VALUES ($1, $2, $3, $4, $5::jsonb, true)', [org.orgId, id, type, `t-${id.slice(0, 8)}`, config]));
+    return id;
+  };
+  const phone = async (org: Company, p: Person): Promise<void> => {
+    await db.tenant(org.orgId, { userId: p.userId }, (s) =>
+      s.query("INSERT INTO devices (user_id, id, platform, push_token, critical_allowed) VALUES ($1, $2, 'ios', $3, true)", [p.userId, randomUUID(), `tok-${p.userId}`]),
+    );
+  };
+  const testRows = (channelId: string): Promise<Record<string, unknown>[]> =>
+    db.tenant(a.orgId, (s) =>
+      s.query("SELECT kind, payload, max_attempts FROM outbox WHERE org_id = $1 AND payload->>'source' = 'channel_test' AND payload->>'channelId' = $2 ORDER BY id", [a.orgId, channelId]),
+    );
+
+  it('email: only the addresses that are the verified sign-in email of a current member, compared without case; strangers never', async () => {
+    const [anna, boris, outsider] = await Promise.all([createPerson(db), createPerson(db), createPerson(db)]);
+    await addMember(db, a, anna, 'engineer');
+    await addMember(db, a, boris, 'viewer');
+    await addMember(db, b, outsider, 'admin');
+    await verified(anna);
+    await verified(outsider);
+    // boris is a member whose email is not verified; outsider is verified but a member of another company
+    const config = { addresses: [anna.email.toUpperCase(), boris.email, outsider.email, 'stranger@example.invalid'] };
+    expect(await db.tenant(a.orgId, (t) => memberSignInAddresses(t, config))).toEqual({ to: [anna.email], skipped: true });
+    expect(await db.tenant(a.orgId, (t) => memberSignInAddresses(t, { addresses: [anna.email] }))).toEqual({ to: [anna.email], skipped: false });
+    expect(await db.tenant(b.orgId, (t) => memberSignInAddresses(t, config))).toEqual({ to: [outsider.email], skipped: true });
+    expect(await db.tenant(a.orgId, (t) => memberSignInAddresses(t, { addresses: ['stranger@example.invalid'] }))).toEqual({ to: [], skipped: true });
+    expect(await db.tenant(a.orgId, (t) => memberSignInAddresses(t, { url: 'https://x' }))).toBeNull();
+    // a member who left is no longer a target
+    await db.tenant(a.orgId, (s) => s.query('DELETE FROM memberships WHERE org_id = $1 AND user_id = $2', [a.orgId, anna.userId]));
+    expect(await db.tenant(a.orgId, (t) => memberSignInAddresses(t, { addresses: [anna.email] }))).toEqual({ to: [], skipped: true });
+  });
+
+  it('push: one row for the phones of the caller, refused without a phone, once per cooldown per caller; nothing for another channel', async () => {
+    const [caller, colleague] = await Promise.all([createPerson(db), createPerson(db)]);
+    await addMember(db, a, caller, 'admin');
+    await addMember(db, a, colleague, 'admin');
+    const channelId = await pushChannel(a);
+    expect(await db.tenant(a.orgId, (t) => queuePushTest(t, channelId, caller.userId))).toEqual({ ok: false, error: TEST_ERRORS.pushNoDevice });
+    expect(await testRows(channelId)).toEqual([]);
+    await phone(a, caller);
+    await phone(a, colleague);
+    expect(await db.tenant(a.orgId, (t) => queuePushTest(t, channelId, caller.userId))).toEqual({ ok: true, error: null });
+    expect(await db.tenant(a.orgId, (t) => queuePushTest(t, channelId.toUpperCase(), caller.userId))).toEqual({ ok: false, error: TEST_ERRORS.cooldown });
+    expect(await db.tenant(a.orgId, (t) => queuePushTest(t, channelId, colleague.userId))).toEqual({ ok: true, error: null });
+    const rows = await testRows(channelId);
+    expect(rows).toEqual([
+      { kind: 'notify', payload: pushTestPayload(channelId, caller.userId), max_attempts: PUSH_TEST.maxAttempts },
+      { kind: 'notify', payload: pushTestPayload(channelId, colleague.userId), max_attempts: PUSH_TEST.maxAttempts },
+    ]);
+    // not a push channel, an unknown one, one of another company: null (the caller answers 404), nothing written
+    const emailChannel = await pushChannel(a, 'email');
+    const other = await pushChannel(b);
+    for (const id of [emailChannel, randomUUID(), other]) expect(await db.tenant(a.orgId, (t) => queuePushTest(t, id, caller.userId))).toBeNull();
+    expect(await testRows(emailChannel)).toEqual([]);
+  });
+
+  it('push: two tests of one caller at once write one row (the channel row lock serialises them)', async () => {
+    const caller = await createPerson(db);
+    await addMember(db, a, caller, 'admin');
+    await phone(a, caller);
+    const channelId = await pushChannel(a);
+    const answers = await Promise.all([1, 2, 3].map(() => db.tenant(a.orgId, (t) => queuePushTest(t, channelId, caller.userId))));
+    expect(answers.filter((r) => r?.ok === true)).toHaveLength(1);
+    expect(answers.filter((r) => r?.error === TEST_ERRORS.cooldown)).toHaveLength(2);
+    expect(await testRows(channelId)).toHaveLength(1);
   });
 });
 

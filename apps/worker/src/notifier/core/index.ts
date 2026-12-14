@@ -93,6 +93,7 @@ export class MessageRouter implements MessageHandler {
       // sent on their channel by the consumer itself (a missing sender waits there without counting an attempt)
       case 'notice':
       case 'delivery':
+      case 'channel_test':
         return Promise.resolve({ kind: 'failed', reason: 'not_a_fanout' });
     }
   }

@@ -17,11 +17,16 @@
 // same way, without an action token (nothing to act on) and with the plain built-in text of notifier/oncall texts.ts in the member's
 // language; they expire after NOTICE_TTL_MS like a recovery.
 //
+// Channel tests (T-333, source channel_test) go to the devices of the person who asked for the test, with the fixed text of
+// ../channel-test/push.ts in their language, no action token, expiring after CHANNEL_TEST_TTL_MS; the channel and the membership are
+// read again here (one gone: cancelled).
+//
 // Logged: ids, platforms and reason codes. Never a device token, an action token, a key or a text of the message.
 import { N5_VARIABLES, renderTemplate } from '@dozor/core/notify';
 import { issueToken } from '@dozor/crypto/tokens';
 import { uuidv7 } from '@dozor/database/client';
 import type { Logger } from '../../logger.ts';
+import { prepareChannelTestPush } from '../channel-test/push.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
 import { loadContact, loadRoundPlace, loadTemplate, loadUserLocale } from '../core/load.ts';
 import { MAX_VALUE_LENGTH, SCOPE_TIMEOUT_MS } from '../core/params.ts';
@@ -122,13 +127,14 @@ export class PushSender implements MessageHandler {
   async handle(row: TakenRow, signal: AbortSignal): Promise<DeliveryOutcome> {
     const { message } = row;
     // `push` joins the delivery channels of core/payload.ts with the composition of T-054 (see README.md here).
-    const channel: string = message.kind === 'delivery' || message.kind === 'notice' ? message.payload.channel : '';
-    if ((message.kind !== 'delivery' && message.kind !== 'notice') || channel !== 'push') return { kind: 'failed', reason: 'not_a_push' };
+    const channel: string = message.kind === 'delivery' || message.kind === 'notice' || message.kind === 'channel_test' ? message.payload.channel : '';
+    if ((message.kind !== 'delivery' && message.kind !== 'notice' && message.kind !== 'channel_test') || channel !== 'push') return { kind: 'failed', reason: 'not_a_push' };
     const where = { orgId: row.orgId, outboxId: row.id };
     const payload = message.payload;
-    const prepared = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) =>
-      payload.source === 'notice' ? this.#prepareNotice(query, row.orgId, payload) : this.#prepare(query, row.orgId, payload),
-    );
+    const prepared = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }): Promise<Prepared> => {
+      if (payload.source === 'channel_test') return prepareChannelTestPush(query, row.orgId, payload, { load: loadDevices, reachable: (device) => this.#reaches(device) });
+      return payload.source === 'notice' ? this.#prepareNotice(query, row.orgId, payload) : this.#prepare(query, row.orgId, payload);
+    });
     if (prepared.status === 'cancel') return { kind: 'cancelled', reason: prepared.reason };
     if (prepared.status === 'fail') return { kind: 'failed', reason: prepared.reason };
     if (prepared.status === 'retry') return { kind: 'retry', reason: prepared.reason };
@@ -166,6 +172,11 @@ export class PushSender implements MessageHandler {
     }
   }
 
+  /** Whether this instance has the provider of the device. */
+  #reaches(device: DeviceRow): boolean {
+    return device.platform === 'ios' ? this.#o.apns !== null : this.#o.fcm !== null;
+  }
+
   /** The member of a push contact and their devices this instance can reach, or why there is nothing to send. */
   async #devices(query: Query, orgId: string, target: Target): Promise<{ readonly userId: string; readonly reachable: readonly DeviceRow[] } | Exclude<Prepared, Ready>> {
     // A company channel of type push has no address; pushes go to the devices of members.
@@ -177,7 +188,7 @@ export class PushSender implements MessageHandler {
     if (member.length === 0) return { status: 'cancel', reason: 'recipient_gone' };
     const devices = await loadDevices(query, target.userId);
     if (devices.length === 0) return { status: 'cancel', reason: 'no_device' };
-    const reachable = devices.filter((device) => (device.platform === 'ios' ? this.#o.apns !== null : this.#o.fcm !== null));
+    const reachable = devices.filter((device) => this.#reaches(device));
     // This instance lacks the provider of every device of the member (APNs only, FCM only): another instance with other credentials
     // may have it, so the row is retried (bounded by its attempts and its expiry), no token is made. Instances may differ in providers.
     if (reachable.length === 0) return { status: 'retry', reason: 'push.no_provider_for_devices' };

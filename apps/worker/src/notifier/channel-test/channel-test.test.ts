@@ -1,7 +1,10 @@
 // The push of a channel test (T-333): the payload the API writes, and what the sender reads at send time.
 import { FcmDataMessage } from '@dozor/contracts/push';
 import { describe, expect, it } from 'vitest';
+import type { DeliveryOutcome, TakenRow } from '../core/consumer.ts';
 import { fakeQuery } from '../core/fakes.test-support.ts';
+import { MessageRouter } from '../core/index.ts';
+import { personMessage } from '../oncall/planner.ts';
 import { apnsMessage, fcmMessage } from '../push/payload.ts';
 import { readChannelTest } from './payload.ts';
 import { CHANNEL_TEST_TEXTS, CHANNEL_TEST_TTL_MS, type ChannelTestDevices, channelTestContent, prepareChannelTestPush } from './push.ts';
@@ -130,5 +133,24 @@ describe('the content of a test push', () => {
     expect(apns).not.toContain('category');
     expect(apns).not.toContain('critical');
     expect(apns).toContain(CHANNEL_TEST_TEXTS.en.body);
+  });
+});
+
+describe('routing of a channel test row', () => {
+  it('is never fanned out or planned: the consumer hands it to the push sender (consumer.test.ts)', async () => {
+    const handled: string[] = [];
+    const handler = (name: string) => ({
+      handle: (): Promise<DeliveryOutcome> => {
+        handled.push(name);
+        return Promise.resolve({ kind: 'sent' });
+      },
+    });
+    const router = new MessageRouter({ fanout: handler('fanout'), planner: handler('planner') });
+    const message = readChannelTest('notify', test);
+    if (message === null) throw new Error('unreadable');
+    const row: TakenRow = { orgId: ORG, id: '1', kind: 'notify', message, attempts: 0, maxAttempts: 3, createdAtMs: NOW, dueAtMs: null, nowMs: NOW };
+    expect(await router.handle(row, new AbortController().signal)).toEqual({ kind: 'failed', reason: 'not_a_fanout' });
+    expect(handled).toEqual([]);
+    expect(personMessage(message)).toBeNull();
   });
 });

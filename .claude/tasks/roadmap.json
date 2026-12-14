@@ -12854,7 +12854,7 @@
         "apps/api/src/modules/telegram/telegram.integration.ts",
         "apps/api/src/modules/alerting/channels.controller.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "disabled channel: no banner item",
         "disable or address edit deletes the problem row in the same transaction",

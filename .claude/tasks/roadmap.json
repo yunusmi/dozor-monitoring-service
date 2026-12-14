@@ -6523,7 +6523,8 @@
         "apps/api/src/app/index.ts",
         "apps/api/src/modules/imports/idempotency.test.ts",
         "apps/api/src/modules/imports/imports.integration.ts",
-        "apps/api/src/modules/agents/module.ts"
+        "apps/api/src/modules/agents/module.ts",
+        "apps/api/src/modules/ws/module-relay.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -10737,7 +10738,18 @@
         "apps/worker/.env.example",
         "packages/database/migrations/0004-05-*",
         "packages/database/src/models/ops/**",
-        "apps/api/src/modules/telegram/module.ts"
+        "apps/api/src/modules/telegram/module.ts",
+        ".env.example",
+        "apps/worker/src/notifier/oncall/config.test.ts",
+        "apps/worker/src/integration/notifier-wiring.integration.ts",
+        "apps/worker/src/notifier/oncall/worker.integration.ts",
+        "apps/worker/src/notifier/realtime/wiring.integration.ts",
+        "apps/worker/src/integration/telegram-wiring.integration.ts",
+        "apps/api/src/modules/telegram/telegram.integration.ts",
+        "apps/api/src/modules/telegram/README.md",
+        "apps/worker/src/notifier/telegram/README.md",
+        "apps/worker/src/notifier/core/index.ts",
+        "apps/worker/src/notifier/telegram/sender.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12749,6 +12761,35 @@
       "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-14T11:15:01.456Z"
+    },
+    {
+      "id": "T-361",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Mobile apps take escalation_level from the push contract (found during T-312): iOS PushPayload.swift and Android AlertPush.kt treat the field as contractual (Android strict regex ^(0|[1-9]\\d{0,5})$ instead of toIntOrNull), PushActions/AlertActions comments and behaviour without a level, tests for '+3', '03', '1000000', READMEs",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-312"
+      ],
+      "owns": [
+        "apps/ios/Notifications/**",
+        "apps/android/app/src/main/java/dev/dozor/alerts/**",
+        "apps/android/app/src/test/java/dev/dozor/alerts/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "level parsed strictly per contract on both apps",
+        "a page without a level keeps the current fallback",
+        "parser tests for malformed values",
+        "stale 'not in the contract yet' comments gone"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

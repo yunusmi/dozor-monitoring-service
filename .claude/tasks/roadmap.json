@@ -11743,14 +11743,16 @@
       "owns": [
         "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "each listed minor fixed or documented with a test that fails without the fix"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worker integration janitor+heartbeat on t330a 3 files 37/37 (orchestrator run), worker unit 1322, lint/typecheck 0, check-diff OK 7 files; new tests failed on 68896bc4"
+      ],
+      "review": "r1 CHANGES_REQUESTED (purge memory trusted a short SKIP LOCKED page), r2 APPROVED by the same Opus reviewer; minors to MINORS",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-14T21:46:29.550Z"
     },

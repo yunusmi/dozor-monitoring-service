@@ -221,8 +221,13 @@ export function decideSend(msg: OutboxMessage, nowMs: number, policy: OutboxPoli
 export type AttemptOutcome =
   | { readonly kind: 'success' }
   /**
-   * retryable false: the error will not go away by itself (for example the bot was removed from the chat).
-   * retryAfterMs: the delay the remote side asked for (Telegram 429 retry_after); the longer of it and the backoff is used.
+   * retryable false: the error will not go away by itself without somebody acting on the far side (for example a person who blocked
+   * the bot in their private chat, or a 4xx that names a malformed request).
+   * A chat of a COMPANY that refuses (the bot removed or without rights, the chat or topic gone) is NOT such an error: X8 lets those
+   * alerts wait in the queue until an admin fixes the chat or the expiry ends them, so the Telegram sender reports it as retryable with
+   * retryAfterMs (worker notifier/telegram sender.ts CHAT_REFUSED_RETRY_MS; DECISIONS T-053/T-301).
+   * retryAfterMs: the delay the remote side asked for (Telegram 429 retry_after), or the pause of such a wait; the longer of it and the
+   * backoff is used.
    */
   | { readonly kind: 'failure'; readonly retryable: boolean; readonly retryAfterMs?: number };
 

@@ -40,9 +40,11 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
 
   // The token comes in the address fragment (`#token=`): it never reaches a server in a request line, Referer or access log. It is read
   // once, before anything is rendered or sent, and the address is cleaned at once (history, screen sharing); the page then lives on the
-  // state. An old link with `?token=` is never used (the query was logged on the way): it gets the same dead end as an expired link.
+  // state. An old link with `?token=` is never used (the query was logged on the way): it is shown as expired, read once before the
+  // address is cleaned.
   const entryKey = useRouterState({ select: (s) => s.location.state.__TSR_key });
   const [token] = useState(() => captureResetToken(routerHash, entryKey));
+  const [legacyQuery] = useState(() => token === null && new URLSearchParams(searchStr).has('token'));
   useEffect(() => {
     if (searchStr.includes('token') || routerHash.includes('token')) void navigate({ to: '.', search: {}, hash: '', replace: true });
   }, [searchStr, routerHash, navigate]);
@@ -102,8 +104,8 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
       <div className="auth-bare-wrap">
         <section className="auth-card-shell" aria-labelledby="invite-heading">
           <div className="auth-header">
-            <h1 id="invite-heading" className="auth-title">{t('inviteInvalidTitle')}</h1>
-            <p className="auth-subtitle">{t('inviteInvalidText')}</p>
+            <h1 id="invite-heading" className="auth-title">{legacyQuery ? t('inviteExpiredTitle') : t('inviteInvalidTitle')}</h1>
+            <p className="auth-subtitle">{legacyQuery ? t('inviteExpiredText') : t('inviteInvalidText')}</p>
           </div>
           <Link to="/login" className="auth-link">{t('backToLogin')}</Link>
         </section>

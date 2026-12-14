@@ -12883,14 +12883,16 @@
         "apps/worker/src/notifier/core/audience.ts",
         "apps/worker/src/notifier/core/audience.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a push company channel on a step either delivers per the spec or reports a dedicated code, never the email code",
         "unit tests",
         "no other channel type changes"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worker typecheck+lint green; worker unit 1275/1275 (implementer), notifier 502/502 (reviewer); audience.test 32 (4 fail before the fix); check-diff OK 2 files; unit-only change, no integration surface"
+      ],
+      "review": "reviewer a240548bb14833741 APPROVED r1; 4 minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",

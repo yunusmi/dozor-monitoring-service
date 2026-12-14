@@ -269,6 +269,7 @@
 | T-359 | Worker audit rows use source system (found during T-152): domains sweep and janitor scopes write AUDIT_SOURCE system instead of api | backend | T-152 | ⚙️ CONFIGURED | review APPROVED; worker tsc clean, sweep+scopes unit 21/21 (reviewer rerun), eslint clean, check-diff OK 7 files; integration reverify.integration.ts and scopes.integration.ts updated but NOT run (ow… |  |
 | T-360 | Run-now relay robustness (found during the T-253 review): separate reply consumer or a handler deadline so a DB stall cannot starve own replies; a request deadline so a holder skips asks the asker ga… | backend | T-253 | ⚙️ CONFIGURED | review r1 CHANGES_REQUESTED (deadline signal never reached the session) -> r2 APPROVED (87b14f2d); agents+ws unit 323/323 (implementer x3, reviewer rerun), integration run-now+agents+ws 40/40 on t360… |  |
 | T-361 | Mobile apps take escalation_level from the push contract (found during T-312): iOS PushPayload.swift and Android AlertPush.kt treat the field as contractual (Android strict regex ^(0\|[1-9]\d{0,5})$ … | mobile | T-312 | ⬜ TODO |  |  |
+| T-362 | Invites red on main (found during the 2026-12-14 verification run): API orgs.integration invite create answers 500 (34 failures in orgs.integration.ts), worker invite.integration 2 of 4 fail (SMTP-do… | backend | T-251 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

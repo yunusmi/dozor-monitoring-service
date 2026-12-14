@@ -12790,6 +12790,33 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-362",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invites red on main (found during the 2026-12-14 verification run): API orgs.integration invite create answers 500 (34 failures in orgs.integration.ts), worker invite.integration 2 of 4 fail (SMTP-down retry sends nothing; a foreign row leaves the invite 'expired' instead of 'failed'); find the cause and fix it",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-251"
+      ],
+      "owns": [
+        "apps/api/src/modules/orgs/**",
+        "apps/worker/src/notifier/invite/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "orgs.integration.ts and invite.integration.ts green on a fresh slot",
+        "root cause named",
+        "regression covered"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T12:23:12.747Z"
     }
   ]
 }

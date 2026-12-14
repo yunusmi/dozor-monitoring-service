@@ -12807,14 +12807,16 @@
         "apps/api/src/modules/orgs/**",
         "apps/worker/src/notifier/invite/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "orgs.integration.ts and invite.integration.ts green on a fresh slot",
         "root cause named",
         "regression covered"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "orchestrator on fresh slots t902a/b: worker invite.integration 4/4, api orgs integration 2 files 59/59; implementer: worker unit 1253, api unit 1348, typecheck+lint green; check-diff OK 2 files; test-only change, root cause: T-251 integration tests never ran"
+      ],
+      "review": "reviewer a85a93e8d0457bede APPROVED r1 (on condition of the integration runs, done by the orchestrator); 4 minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",

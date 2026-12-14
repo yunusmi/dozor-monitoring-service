@@ -11743,7 +11743,7 @@
       "owns": [
         "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each listed minor fixed or documented with a test that fails without the fix"
       ],

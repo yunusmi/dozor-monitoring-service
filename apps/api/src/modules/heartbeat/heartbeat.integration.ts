@@ -260,12 +260,13 @@ describe('logs', () => {
     for (const secret of [job.token, job.token.slice(6, 30), real.toString('hex'), real.toString('base64'), hash.hash.toString('hex')]) expect(text).not.toContain(secret);
   });
 
-  it('refusals (429, 404) log nothing of the token', async () => {
+  it('a signal over the token limit (429) and one with a wrong checksum (404) log nothing of the token', async () => {
     const server = await start({ ...ROOMY, token: { limit: 1, windowMs: 60_000 } });
     const job = await newJob(a);
-    await post(server, job.token);
-    await post(server, job.token);
-    await post(server, `${job.token.slice(0, -1)}0`);
+    // the last character changed to another one, so the checksum is wrong (never the same token by chance)
+    const wrong = `${job.token.slice(0, -1)}${job.token.endsWith('0') ? '1' : '0'}`;
+    const statuses = [(await post(server, job.token)).status, (await post(server, job.token)).status, (await post(server, wrong)).status];
+    expect(statuses).toEqual([200, 429, 404]);
     expect(server.logs.join('\n')).not.toContain(job.token.slice(6, 30));
   });
 });
@@ -289,9 +290,11 @@ describe('row locks (backend.md)', () => {
     await lockedOrg;
     const signal = outcome(db.tenant(job.orgId, (scope) => recordSignal(scope, job.checkId, job.token, 'ping', Date.now())));
     expect(await pending(signal)).toBe('pending');
-    // the check can be deleted meanwhile: the waiting signal has not locked it (without the order org-first it would block here)
-    const deleted = db.tenant(job.orgId, { timeoutMs: 5000 }, ({ query }) => query('DELETE FROM checks WHERE id = $1', [job.checkId]));
-    expect(await pending(deleted)).toBe('done');
+    // the check can be deleted meanwhile: the waiting signal has not locked it. The deletion is awaited to its end, while the company
+    // is still held: had the signal locked the check (the order check-first), the deletion would wait for it, the signal for the
+    // company and the company for `release` below, and the scope would be cancelled after its 5 s, failing the test (no race on load).
+    await db.tenant(job.orgId, { timeoutMs: 5000 }, ({ query }) => query('DELETE FROM checks WHERE id = $1', [job.checkId]));
+    expect(await pending(signal)).toBe('pending');
     release();
     await holder;
     // the check is gone: the one answer, never a foreign-key error or a deadlock
@@ -312,7 +315,9 @@ describe('row locks (backend.md)', () => {
     });
     await deletedRow;
     const signal = outcome(db.tenant(job.orgId, (scope) => recordSignal(scope, job.checkId, job.token, 'ping', Date.now())));
-    // the plain read of an unlocked check would still see the row and insert; with the lock it waits for the deletion
+    // A plain read would still see the row (the deletion is not committed yet) and go on to the insert, whose foreign-key check then
+    // waits for the deletion and fails with a foreign-key error once it commits. With FOR KEY SHARE the read itself waits for the
+    // deletion and, after the commit, finds no row: the one not_found answer, nothing inserted.
     expect(await pending(signal)).toBe('pending');
     release();
     await deleter;

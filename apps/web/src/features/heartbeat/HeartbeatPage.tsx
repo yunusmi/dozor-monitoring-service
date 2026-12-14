@@ -11,13 +11,12 @@ import { EyeSlash } from '@phosphor-icons/react/dist/ssr/EyeSlash';
 import { Heartbeat } from '@phosphor-icons/react/dist/ssr/Heartbeat';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
-import { queryKey, useActor, useCompanyScope, useFormat } from '../../app/public';
+import { useEffect, useRef, useState } from 'react';
+import { ApiError, queryKey, useActor, useCompanyScope, useFormat } from '../../app/public';
 import { ActionError, QueryState, listQueryTexts } from '../agents/shared';
 import { messages, type HeartbeatT } from './messages';
-import { CRON_MAX, GRACE_MAX, canEditHeartbeat, hasProblem, scheduleProblems } from './rules';
-import { shellWord } from '../agents/install';
-import { maskedPingUrl, pingUrl, type HeartbeatCheck, type HeartbeatRun, type HeartbeatSource } from './source';
+import { CRON_MAX, GRACE_MAX, canEditHeartbeat, canRevealPingUrl, hasProblem, scheduleProblems } from './rules';
+import { maskedPingUrl, pingCommand, pingUrl, type HeartbeatCheck, type HeartbeatRun, type HeartbeatSource } from './source';
 import { useHeartbeatSource } from './useHeartbeatSource';
 import './heartbeat.css';
 
@@ -32,19 +31,39 @@ function actionTexts(t: HeartbeatT) {
   return { failed: t('actionFailed'), forbidden: t('actionForbidden'), maybe: t('maybeApplied') };
 }
 
-type Reveal = { readonly state: 'masked' } | { readonly state: 'loading' } | { readonly state: 'failed' } | { readonly state: 'gone' } | { readonly state: 'shown'; readonly token: string };
+type Reveal =
+  | { readonly state: 'masked' }
+  | { readonly state: 'loading' }
+  | { readonly state: 'failed' }
+  | { readonly state: 'gone' }
+  | { readonly state: 'forbidden' }
+  | { readonly state: 'shown'; readonly path: string };
+
+/** A refused reveal: 404 the check is gone (or not a heartbeat), 403 the rights changed meanwhile; anything else may be tried again. */
+function refusal(error: unknown): Reveal {
+  if (error instanceof ApiError && error.status === 404) return { state: 'gone' };
+  if (error instanceof ApiError && error.status === 403) return { state: 'forbidden' };
+  return { state: 'failed' };
+}
 
 /**
- * The ping URL is a secret (Q-42). By default it is masked and nothing but its shape is on the page. "Show" asks for it, the value lives in
- * the state of this component only (not in a query, not in storage), and it is masked again after REVEAL_MS or when the component goes away.
+ * The ping URL is a secret (Q-42). By default it is masked and nothing but its shape is on the page. "Show" asks the audited reveal
+ * (GET /checks/{id}/heartbeat-url, T-209) on each click; the path lives in the state of this component only (not in a query, not in
+ * storage), and it is masked again after REVEAL_MS or when the component goes away. The button is only for those who may change the
+ * check (the rule of the server); a reveal still on its way when the component is hidden is dropped.
  */
-function PingUrl({ source, check }: { source: HeartbeatSource; check: HeartbeatCheck }) {
+function PingUrl({ source, check, allowed }: { source: HeartbeatSource; check: HeartbeatCheck; allowed: boolean }) {
   const t = messages.useT();
   const origin = useOrigin();
   const [reveal, setReveal] = useState<Reveal>({ state: 'masked' });
   const [copyFailed, setCopyFailed] = useState(false);
+  const alive = useRef(true);
   const shown = reveal.state === 'shown';
 
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
   useEffect(() => {
     if (!shown) return undefined;
     const timer = setTimeout(() => { setReveal({ state: 'masked' }); }, REVEAL_MS);
@@ -52,17 +71,18 @@ function PingUrl({ source, check }: { source: HeartbeatSource; check: HeartbeatC
   }, [shown]);
 
   const show = (): void => {
+    if (reveal.state === 'loading') return;
     setReveal({ state: 'loading' });
-    source.revealToken(check.serviceId, check.id).then(
-      (token) => { setReveal(token === null ? { state: 'gone' } : { state: 'shown', token }); },
-      () => { setReveal({ state: 'failed' }); },
+    source.revealPath(check.id).then(
+      (path) => { if (alive.current) setReveal({ state: 'shown', path }); },
+      (error: unknown) => { if (alive.current) setReveal(refusal(error)); },
     );
   };
   const hide = (): void => { setReveal({ state: 'masked' }); setCopyFailed(false); };
 
-  if (!check.hasToken) return <p className="hb-note dz-text-muted">{t('urlHidden')}</p>;
-  const url = reveal.state === 'shown' ? pingUrl(origin, reveal.token) : maskedPingUrl(origin);
-  const command = `curl -fsS -m 10 ${shellWord(url)}`;
+  if (!allowed) return <p className="hb-note dz-text-muted">{t('urlHidden')}</p>;
+  const url = reveal.state === 'shown' ? pingUrl(origin, reveal.path) : maskedPingUrl(origin);
+  const command = pingCommand(url);
   return (
     <div className="hb-url">
       {reveal.state === 'shown' ? (
@@ -81,8 +101,10 @@ function PingUrl({ source, check }: { source: HeartbeatSource; check: HeartbeatC
         </span>
       </div>
       {reveal.state === 'failed' && <p role="alert" className="hb-note">{t('urlFailed')}</p>}
+      {reveal.state === 'forbidden' && <p role="alert" className="hb-note">{t('urlForbidden')}</p>}
       {copyFailed && <p role="alert" className="hb-note">{t('copyFailed')}</p>}
       <p className="hb-note dz-text-muted">{t('urlSecretNote')}</p>
+      <p className="hb-note dz-text-muted">{t('urlAudited')}</p>
       <p className="hb-note dz-text-muted">{t('urlVariants')}</p>
     </div>
   );
@@ -183,6 +205,7 @@ function CheckCard({ source, check, name, serviceEnvIds }: { source: HeartbeatSo
   const t = messages.useT();
   const actor = useActor();
   const editable = canEditHeartbeat(actor, check, serviceEnvIds);
+  const revealable = canRevealPingUrl(actor, check, serviceEnvIds);
   return (
     <article className="hb-card" aria-label={t('titleFor', { name })}>
       <section className="hb-section">
@@ -191,7 +214,7 @@ function CheckCard({ source, check, name, serviceEnvIds }: { source: HeartbeatSo
       </section>
       <section className="hb-section">
         <h2 className="hb-h2">{t('urlTitle')}</h2>
-        <PingUrl source={source} check={check} />
+        <PingUrl source={source} check={check} allowed={revealable} />
       </section>
       <Runs source={source} check={check} />
     </article>

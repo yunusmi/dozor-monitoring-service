@@ -6503,7 +6503,7 @@
       "priority": "P2",
       "title": "Idempotency request_hash as HMAC under keyring label dozor/v1/mac/idempotency, with a 24h dual-compare against the old SHA-256; README/.env.example list of the T-146 env vars and the per-process limits (found during T-146)",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-146",
         "T-152"
@@ -6518,7 +6518,7 @@
         "apps/api/src/app/rate-limit.ts",
         "apps/api/src/modules/ws/module.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "stored hashes of bodies with secret values cannot be dictionary-searched",
         "an old SHA-256 row still matches for 24h",
@@ -6533,8 +6533,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T11:42:23.288Z"
     },
     {
       "id": "T-174",
@@ -7686,7 +7686,7 @@
         "packages/contracts/src/common/check-config.ts",
         "apps/web/src/features/heartbeat/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every reveal is audited without the token",
         "the list and get of checks no longer carry the token",
@@ -10711,7 +10711,7 @@
       "priority": "P2",
       "title": "Telegram channel wiring (found during T-053): DELIVERY_CHANNELS gains telegram, audience addChannel routes telegram channels, config NOTIFIER_TELEGRAM (required with WORKER_NOTIFIER=on) and worker.ts builds TelegramSender; migration telegram_chat_problems (RLS, grants) so the X8 banner route works; README and .env.example (PROVISIONAL Q-24)",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-053",
         "T-212",
@@ -10726,11 +10726,11 @@
         "apps/worker/src/worker.ts",
         "apps/worker/README.md",
         "apps/worker/.env.example",
-        "packages/database/migrations/0003-5*",
+        "packages/database/migrations/0004-05-*",
         "packages/database/src/models/ops/**",
         "apps/api/src/modules/telegram/module.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a telegram channel step produces a telegram delivery that TelegramSender sends (integration with a fake Telegram)",
         "reversible migration with RLS and grants, up/down/up",
@@ -10743,8 +10743,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T11:42:22.737Z"
     },
     {
       "id": "T-301",
@@ -11117,7 +11117,7 @@
       "priority": "P2",
       "title": "Push carries the escalation level (found during T-112): the APNs dozor block and the FCM data gain escalation_level (string in FCM), additive in contracts push; the mobile apps send it as expect_level and skip the GET before escalating",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-304"
       ],
@@ -11127,7 +11127,7 @@
         "apps/worker/src/notifier/push/sender.ts",
         "packages/contracts/src/push/index.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "level present on pages with a token (test)",
         "contracts additive",
@@ -11137,8 +11137,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T11:42:23.008Z"
     },
     {
       "id": "T-313",
@@ -12721,14 +12721,16 @@
         "apps/api/src/modules/agents/session.ts",
         "apps/api/src/modules/agents/session.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "own replies are delivered while 32 foreign asks hang",
         "a holder drops an ask past its deadline without reserving the cooldown",
         "a consumer cancel triggers a reconnect in both relays",
         "unit tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review r1 CHANGES_REQUESTED (deadline signal never reached the session) -> r2 APPROVED (87b14f2d); agents+ws unit 323/323 (implementer x3, reviewer rerun), integration run-now+agents+ws 40/40 on t360a/b (implementer); api tsc clean (orchestrator), eslint clean; check-diff OK 10 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 1,

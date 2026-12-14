@@ -10755,7 +10755,7 @@
         "apps/worker/src/notifier/core/index.ts",
         "apps/worker/src/notifier/telegram/sender.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a telegram channel step produces a telegram delivery that TelegramSender sends (integration with a fake Telegram)",
         "reversible migration with RLS and grants, up/down/up",
@@ -10764,8 +10764,10 @@
         "from the T-053 review: register TelegramProblemsController in apps/api/src/modules/telegram/module.ts (T-053 ships it unregistered so the route does not answer 500 before the table exists)",
         "from the T-053 review (I4): the sender is not wired for shared-bot channels until Q-114 (proof that a chat belongs to the company) is answered and implemented, or the owner decides otherwise"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "orchestrator after main merge: worker integration 17/17 (telegram-wiring, notifier-wiring, oncall/worker, realtime/wiring) on t300a; api telegram+alerting integration 59/59 on t300a/b; implementer: database rls+catalog+models+ops in one run 1787/1787, worker unit 1270/1270, typecheck+lint green, 0004-05 up/down/up by hand; check-diff OK 29 files"
+      ],
+      "review": "reviewer ab6c74a2b6dcbd409 APPROVED r1; post-review commits 4fa47d6b and 4feb2f8a CONFIRMED; minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",

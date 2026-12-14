@@ -10791,7 +10791,23 @@
         "packages/crypto/src/**",
         "apps/api/src/modules/telegram/**",
         "apps/worker/src/notifier/telegram/**",
-        "packages/core/src/notify/outbox.ts"
+        "packages/core/src/notify/outbox.ts",
+        "packages/contracts/src/contract.test.ts",
+        "packages/openapi/src/endpoints/index.ts",
+        "apps/api/src/modules/alerting/telegram.ts",
+        "apps/api/src/modules/alerting/module.ts",
+        "apps/api/src/modules/alerting/alerting.test.ts",
+        "apps/api/src/modules/alerting/alerting.integration.ts",
+        "apps/api/src/modules/alerting/README.md",
+        "apps/api/src/modules/alerting/channels.controller.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/src/notifier/core/audience.test.ts",
+        "apps/worker/README.md",
+        "apps/worker/.env.example",
+        ".env.example",
+        "packages/database/src/models/ops/values.ts",
+        "apps/worker/src/integration/telegram-wiring.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -10853,7 +10869,7 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/overview/OverviewPage.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "banner shows when items exist",
         "fake and real sources",
@@ -12920,14 +12936,16 @@
         "apps/web/src/features/heartbeat/fake.ts",
         "apps/web/src/features/heartbeat/contract.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "contracts-boundary.test.ts green",
         "heartbeat tests green",
         "web typecheck and lint green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web typecheck+lint green; web test 84 files 2222 passed incl. contracts-boundary 8/8 and heartbeat 19/19; check-diff OK 2 files"
+      ],
+      "review": "reviewer ab04ae482938eda34 APPROVED r1, no findings",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",

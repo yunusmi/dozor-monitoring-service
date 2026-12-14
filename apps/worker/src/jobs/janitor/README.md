@@ -19,10 +19,10 @@ waits for one bounded statement and then deletes nothing twice. Granting `UPDATE
 | Orphaned incident | open check incident whose check is deleted, switched off in the environment or no longer runs there, last sign at least `orphan_close_days` of the environment old (alert rules, T-339; 7 days when never set): core `decideOrphanClosures` (resolved, reason `orphaned`, timers off, no outbox) | |
 | Incident open too long | open incident (any kind) started at least `max_open_days` of its environment ago (alert rules, T-339; null or never set: no limit): the same closing as an orphan (core has no reason of its own for the age: the event says `orphaned`) | |
 | `check_rounds` | decided, behind the cursor, older than 30 days (Q-62 raw results) | the newest 60 decided rounds per check and environment (engine window); undecided rounds |
-| `heartbeat_runs` | older than the window (OPEN, no value) | the newest signal of each event per check; starts no ping, finish or fail follows |
+| `heartbeat_runs` | older than the window (OPEN, no value) | exactly what the heartbeat sweep reads: the newest signal of each event per check and the first start of the run in progress (later starts of that run go, T-330) |
 | `ack_tokens` | expired or used more than 90 days ago (Q-62) | |
 | `invites` | expired or accepted more than 90 days ago (Q-62) | |
-| archived environment | archived 31 days ago or earlier (Q-65 "more than 30 days"): its per-environment secret values | the environment row (see below) |
+| archived environment | archived 31 days ago or earlier (Q-65 "more than 30 days"): its per-environment secret values; remembered with its `archived_at` and not visited again only when, after a short step, a read without a lock finds no value left (a value skipped as locked keeps it on the list, T-330) | the environment row (see below) |
 | `idempotency_keys`, `account_idempotency_keys` (T-358) | `expires_at` more than an hour (`IDEMPOTENCY_KEYS_GRACE_MS`) before the database clock, completed or still marked in progress; as dozor_system across companies and accounts | a key exactly at the cutoff or younger |
 
 Why 31 and not 30 days: the API restore checks `isRestorable(archivedAt, now)` with the app clock taken before it waits for the
@@ -60,7 +60,20 @@ per-environment cutoffs as arrays (`envCutoff`), and core decides each group of 
   the first company of a tick is always visited, and a short page ends the pass (the next tick starts at the beginning).
 - `rounds` goes on past `stepsPerTask` while it comes back full and the budget lasts (at most 1000 steps per company and tick).
 - A stop ends the tick after the statement in flight: no further step, page of companies or list of archived environments starts, and
-  the cursor stays at the last company visited.
+  the cursor stays at the last company finished: the company the stop cut is taken again by the next start, also when it was the last
+  of a short page (T-330).
+
+## Review minors of T-058 (T-330)
+
+| Minor | Now |
+|---|---|
+| Heartbeat prune quadratic for start-only jobs | the newest end signal, the newest start and the first start of the run in progress are looked up once per check, not per row; a run's later starts are deleted, so a start-only job no longer piles up rows that every pass reads again. Without the event index named in `checks/heartbeat/sweep.ts` (not in the migrations) those lookups walk back to the newest signal of their kind: linear per check and statement |
+| Purged archived environments visited every pass | remembered per process (`orgId/id` with `archived_at`, at most `MAX_PURGED_ENVS` = 100 000; when full, only the excess is visited each pass, nothing is forgotten), and only once `ARCHIVED_ENV_VALUES_LEFT_SQL` (a plain read without a lock, in the transaction of the short step) finds no value: the delete is SKIP LOCKED, so a short page is no proof (review r1). An environment not found under its lock, a failed step, one still full after `stepsPerTask`, or one with a value another transaction held is visited again. A restart visits each once more |
+| A page of corrupt incidents blocks later ones | orphans and `max_open` walk the incidents of a company by id: a full page goes on after its last incident, past `stepsPerTask` while the budget lasts; a walk cut by the budget or a stop goes on there at the next visit (`#walks`, one entry per cut company and walk); a short page ends it |
+| Stop mid-tick moves the company cursor | the cursor moves only past a company whose tasks all ran (see above) |
+| Re-enable race | accepted and documented at `ORPHANS_SQL`: a switch-on committed between the read and the closing does not stop it; the next failing round opens a new incident. Pinned by an integration test |
+| Missing tests | env_ids exclusion, a round ahead of the cursor, two workers on `heartbeat_runs`, the newest fail kept, a resolved incident ignored (janitor.integration.ts) |
+| Integration tick over every company of the slot | the tick cases hand the janitor only their own companies (`ownCompanies`); the idempotency keys stay across companies (they delete only keys an hour past their expiry) |
 
 ## Not done (needs grants, a migration or a decision)
 

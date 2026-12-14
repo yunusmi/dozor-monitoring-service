@@ -12715,7 +12715,8 @@
         "apps/api/src/modules/agents/commands.ts",
         "apps/api/src/modules/agents/commands.test.ts",
         "apps/api/src/modules/ws/relay.ts",
-        "apps/api/src/modules/ws/relay.test.ts"
+        "apps/api/src/modules/ws/relay.test.ts",
+        "apps/api/src/modules/agents/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -9398,7 +9398,7 @@
       "priority": "P2",
       "title": "On-call contracts gaps (found during T-060): move the TODO descriptors of apps/api/src/modules/oncall/descriptors.ts into packages/contracts (timeline warnings, overrides list, vacations, layers.update, simulate request severity and response recipients/warnings/cycle/level/offset_min, restrictions as a list), plus swap decline/cancel and a list of a person's swap requests",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-060",
         "T-158"
@@ -9410,7 +9410,7 @@
         "packages/contracts/src/contract.test.ts",
         "apps/api/src/modules/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "all additive",
         "descriptors.ts removed and the API uses the contracts",
@@ -9421,8 +9421,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T11:55:49.077Z"
     },
     {
       "id": "T-262",

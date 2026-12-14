@@ -439,7 +439,15 @@ export class RealtimeRelay {
         if (outlet !== null && this.#outlet === outlet) this.#outlet = null;
         if (!lost && !this.#closed) void model.close().catch(() => undefined);
       });
-      await this.#declare(channel);
+      // The broker cancelled the consumer (its queue was deleted): the channel stays open but the feed is dead, so the connection is
+      // dropped and the reconnect declares everything again (a gap: onResume follows).
+      const cancelled = (): void => {
+        if (lost || this.#closed) return;
+        this.#logger.warn('ws.relay_consumer_cancelled', {});
+        if (outlet !== null && this.#outlet === outlet) this.#outlet = null;
+        void model.close().catch(() => undefined);
+      };
+      await this.#declare(channel, cancelled);
       if (this.#closed) throw new FoundationError('the relay was stopped while connecting');
       if (lost) throw new FoundationError('the connection was lost while connecting');
       this.#model = model;
@@ -466,7 +474,7 @@ export class RealtimeRelay {
     }
   }
 
-  async #declare(channel: ConfirmChannel): Promise<void> {
+  async #declare(channel: ConfirmChannel, cancelled: () => void): Promise<void> {
     await channel.assertExchange(REALTIME_EXCHANGE, 'topic', { durable: true });
     // Server-named, exclusive, auto-delete: a queue lives as long as this connection, so a restarted instance never replays old
     // events (clients refetch on reconnect anyway).
@@ -474,13 +482,13 @@ export class RealtimeRelay {
     await channel.bindQueue(queue.queue, REALTIME_EXCHANGE, REALTIME_BINDING);
     await channel.prefetch(PREFETCH);
     await channel.consume(queue.queue, (message) => {
-      this.#handle(channel, message);
+      // null: the broker cancelled the consumer (basic.cancel); the channel does not close by itself.
+      if (message === null) cancelled();
+      else this.#handle(channel, message);
     });
   }
 
-  #handle(channel: ConfirmChannel, message: ConsumeMessage | null): void {
-    // null: the broker cancelled the consumer (queue deleted); the channel closes and the reconnect follows.
-    if (message === null) return;
+  #handle(channel: ConfirmChannel, message: ConsumeMessage): void {
     if (this.#isOwn(message)) {
       // This process delivered it to its own connections when it was committed: not a second time.
       this.#echoes += 1;

@@ -25,6 +25,13 @@ export const PushData = z.object({
    * (T-317). Optional only for pushes sent before T-314: the notifier always sets it, an app treats a page without it as not its own.
    */
   recipient: Uuid.optional(),
+  /**
+   * The `escalation_level` of the incident as of this page (T-312), a decimal string as every value here. Sent only together with
+   * `action_token` and only when the notifier knows the level of the page exactly (never a later one). The app sends it as
+   * `expect_level` of `POST /incidents/{id}/escalate` without a GET first; absent, the app reads the incident as before. At most six
+   * digits (below 1 000 000, what the iOS parser reads); a higher level is not sent, the app then reads the incident.
+   */
+  escalation_level: z.string().max(6).regex(/^(0|[1-9]\d{0,5})$/).optional(),
 });
 
 export const ApnsPayload = z.object({

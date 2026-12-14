@@ -6,6 +6,8 @@
 //         warning, recovery and notices -> active, sound "default" (a normal alert).
 //         `dozor` carries the incident fields, the one-time action token and the recipient (contracts PushData). A page without an
 //         incident has no `dozor`, so no recipient either: it carries no token, nothing to act on (iOS shows its alert as it is).
+//         With the action token `dozor` (and the FCM data) also carries escalation_level, the level of the page (T-312, pageLevel), as a
+//         string; the app sends it as expect_level of the escalate action. No token, or a level not known exactly: no escalation_level.
 //   FCM   a DATA message (the app draws it, so it can use the channel `critical` with bypass DND and a full-screen intent):
 //         priority HIGH for a critical incident, NORMAL otherwise; every data value is a string; the recipient in every message.
 //
@@ -28,6 +30,43 @@ export interface PushIncident {
   readonly envId: string;
   /** When the incident escalates next (iOS Live Activity); null when no level is pending. */
   readonly escalateAtMs: number | null;
+  /**
+   * T-312: the escalation_level of the incident as of this page (pageLevel), never a later one. It travels as `escalation_level` only with
+   * an action token, and the app sends it as `expect_level` when the person escalates. null (or absent) when the level of the page is
+   * not known exactly: the push carries none and the app reads the incident first, as before T-312.
+   */
+  readonly escalationLevel?: number | null;
+}
+
+/** Where a page came from: the fan-out message (the parent outbox row of the delivery) and what was written after it. */
+export interface PageOrigin {
+  /** The audience of the fan-out message (core/payload.ts AUDIENCES). */
+  readonly audience: string;
+  /** The step index of an escalation message: the level that escalation set. null when the message has none. */
+  readonly index: number | null;
+  /** Whether an escalation message of the same incident was written after the fan-out message (a later step in the outbox order). */
+  readonly steppedSince: boolean;
+}
+
+const isLevel = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+/**
+ * The escalation level of the incident as of the page (T-312), or null when it is not known exactly; `current` is the stored
+ * incidents.escalation_level read with the page.
+ *
+ * An escalation message carries the index its step set, which is the level of its page whatever happened later. Any other page (opening,
+ * repeat, severity raise, the admins page) was decided at the level the incident had then: the level only moves with an escalation step
+ * (core escalate), every step writes an escalation message of its incident in the transaction that moves it, and decisions on one
+ * incident are serialised by its row lock, so a level move after the page is an escalation message later in the outbox order. With none,
+ * the stored level is still the page's; with one, the page's level is unknown here and none is sent. Nothing malformed is guessed at.
+ */
+export function pageLevel(origin: PageOrigin | null, current: unknown): number | null {
+  if (origin === null || !isLevel(current)) return null;
+  if (origin.audience === 'escalation' && origin.index !== null) {
+    // The step of this page set the level to its index; the level never goes down, so a lower stored one is a row nobody wrote.
+    return isLevel(origin.index) && origin.index <= current ? origin.index : null;
+  }
+  return origin.steppedSince ? null : current;
 }
 
 export interface PushContent {
@@ -80,6 +119,14 @@ export function clip(value: string, max: number, keepLines = false): string {
   return out;
 }
 
+/** The level of the page as contracts PushData.escalation_level, only beside an action token (nothing to escalate without one). */
+function levelOf(incident: PushIncident, token: string | null): { escalation_level: string } | Record<string, never> {
+  const level = incident.escalationLevel;
+  if (token === null || !isLevel(level)) return {};
+  const value = String(level);
+  return PushData.shape.escalation_level.safeParse(value).success ? { escalation_level: value } : {};
+}
+
 function pushData(incident: PushIncident, token: string | null, recipient: { recipient: string } | Record<string, never>): Record<string, string> {
   return {
     ...recipient,
@@ -90,6 +137,7 @@ function pushData(incident: PushIncident, token: string | null, recipient: { rec
     env_id: incident.envId,
     ...(incident.escalateAtMs === null || !Number.isFinite(incident.escalateAtMs) ? {} : { escalate_at: new Date(incident.escalateAtMs).toISOString() }),
     ...(token === null ? {} : { action_token: token }),
+    ...levelOf(incident, token),
   };
 }
 

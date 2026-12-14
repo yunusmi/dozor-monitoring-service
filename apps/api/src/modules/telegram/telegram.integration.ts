@@ -39,6 +39,8 @@ let owner: Person;
 let engineer: Person;
 let twin: Person;
 let viewer: Person;
+/** A viewer of company A limited to one environment (T-301, from the T-303 review). */
+let limitedViewer: Person;
 let outsider: Person;
 let serviceId: string;
 const TG = { engineer: 7001, viewer: 7002, stranger: 7003, outsider: 7004, twins: 7005 };
@@ -144,6 +146,8 @@ beforeAll(async () => {
   await addMember(db, a, engineer, 'engineer');
   await addMember(db, a, twin, 'engineer');
   await addMember(db, a, viewer, 'viewer');
+  limitedViewer = await createPerson(db);
+  await addMember(db, a, limitedViewer, 'viewer', [a.envId]);
   await link(engineer, TG.engineer);
   await link(viewer, TG.viewer);
   // the owner of company B only, with a verified contact: a stranger to company A
@@ -415,6 +419,18 @@ describe('GET /api/v1/telegram/problems (X8 banner, T-300)', () => {
     expect(JSON.stringify(inA.body)).not.toContain(ofB);
     await db.tenant(b.orgId, ({ query }) => query('DELETE FROM notification_channels WHERE id = $1', [ofB]));
     expect((await get(outsider, b)).body).toEqual({ items: [] });
+  });
+
+  it('T-301 (T-303 review): company-wide like GET /channels: a viewer limited to some environments gets env_scope_denied, an unrestricted one 200', async () => {
+    const ofA = await channel(a, 'Только для всей компании');
+    await problem(a, ofA, 'no_rights', Date.now());
+    const refused = await get(limitedViewer);
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ error: { code: 'env_scope_denied' } });
+    expect(JSON.stringify(refused.body)).not.toContain(ofA);
+    const shown = await get(viewer);
+    expect(shown.status).toBe(200);
+    expect((shown.body['items'] as Record<string, unknown>[]).map((item) => item['channel_id'])).toContain(ofA);
   });
 
   it('T-363: a disabled channel shows no banner item, even with its row still there; enabled again, it shows', async () => {

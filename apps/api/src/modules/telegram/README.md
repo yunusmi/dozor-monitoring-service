@@ -64,7 +64,9 @@ Chats that refuse messages (written by the worker's Telegram sender), with `queu
 `NoticeBanner kind="channel"`. Registered since T-300 with the table it reads, `telegram_chat_problems` (migration 0004-05;
 deploy it before this API). Members with `view` get `{items}`, at most 100, oldest problem first: `channel_id`, `name`, `problem`,
 `since`, `queued` (telegram deliveries of the channel still pending in the outbox) and `expires_in_min` (minutes until the oldest of
-them expires, 60 min after its creation or due time; null when none is queued). Only the caller's company (RLS). The worker marks a row
+them expires, 60 min after its creation or due time; null when none is queued). Only the caller's company (RLS). Company-wide like
+`GET /channels` (T-301, T-303 review): a member limited to some environments gets 403 `env_scope_denied` (action `view`, reach `company`,
+and again in the handler). The worker marks a row
 when the chat refuses and deletes it when the chat takes a message again; a channel deleted takes its row with it.
 
 ## Variables (PROVISIONAL, Q-24)

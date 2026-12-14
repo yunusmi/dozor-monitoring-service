@@ -2,7 +2,7 @@
 import type { Keyring } from '@dozor/crypto/keyring';
 import { telegramProblems, telegramWebhook } from '@dozor/contracts/telegram';
 import { Controller, Inject } from '@nestjs/common';
-import { Ctx, FoundationError, KEYRING, type RequestContext, Route } from '../../app/index.ts';
+import { ApiError, Ctx, FoundationError, KEYRING, type RequestContext, Route } from '../../app/index.ts';
 import { tenantOf } from '../services/access.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
 import { pressAck, pressText } from './ack.ts';
@@ -45,8 +45,15 @@ export class TelegramWebhookController {
 
 @Controller()
 export class TelegramProblemsController {
+  /**
+   * Company-wide, like GET /channels and /channels/delivery-stats (T-301, T-303 review): channel names and queues are not on the Q-51
+   * point 3 list of company-wide reads for a member limited to some environments. The action `view` (reach `company`) already makes the
+   * pipeline refuse such a member with env_scope_denied; the handler says it again, so a later change of the action cannot widen it.
+   */
   @Route(telegramProblems)
   async problems(@Ctx() ctx: RequestContext<typeof telegramProblems>): Promise<unknown> {
+    if (ctx.member === null) throw new ApiError('forbidden', 'not a member of the company');
+    if (ctx.member.envScope !== null) throw new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
     const tenant = tenantOf(ctx);
     return { items: await readProblems(tenant.query, tenant.orgId, ctx.now.getTime()) };
   }

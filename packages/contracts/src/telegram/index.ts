@@ -76,6 +76,10 @@ export const ChatProblemView = z.object({
   expires_in_min: z.int().min(0).nullable(),
 });
 
+/**
+ * Company-wide like channels.list (T-301, T-303 review): action `view` has the reach `company`, so a member limited to some environments
+ * is refused with env_scope_denied (Q-51 point 3 does not list channels among the company-wide reads of such a member).
+ */
 export const telegramProblems = defineEndpoint({
   ...NONE,
   id: 'telegram.problems',

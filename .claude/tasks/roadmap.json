@@ -11037,7 +11037,7 @@
         "apps/web/src/features/auth/validation.ts",
         "apps/web/src/features/auth/auth.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "legacy link shows the expired text (test)",
         "readTokenOnce gone",
@@ -11047,8 +11047,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-14T18:46:35.237Z"
     },
     {
       "id": "T-309",

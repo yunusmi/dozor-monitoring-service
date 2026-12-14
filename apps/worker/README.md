@@ -94,7 +94,8 @@ cannot be linked yet (T-302). Until the owner answers, `SHARED_BOT_INTERIM_Q114 
 - the sender gets no shared token, so a channel whose config lost its own bot after the fan-out fails at send (`telegram.no_shared_bot`)
   instead of being written by the shared bot. Every start of a Telegram sender logs `notifier.telegram_shared_bot_off`.
 
-The answer of the owner is a change of `SHARED_BOT_INTERIM_Q114` to `'all'` (and nothing else). The sender marks and clears the X8 banner
+Telegram is also left out of the notice channels (`NOTICE_SENDERS` in `src/notifier/core/index.ts`). The answer of the owner therefore
+changes two places: `SHARED_BOT_INTERIM_Q114` to `'all'` and telegram added to `NOTICE_SENDERS`. The sender marks and clears the X8 banner
 in `telegram_chat_problems` (migration 0004-05), which `GET /api/v1/telegram/problems` of the API reads.
 
 **Rolling deploy of T-300:** order: migration 0004-05, then this worker on every notifier instance, then the API (its banner route reads

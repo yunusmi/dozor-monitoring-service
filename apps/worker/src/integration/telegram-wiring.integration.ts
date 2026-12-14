@@ -2,7 +2,8 @@
 // process): the incident engine writes a notify row, the relay and the fan-out turn it into one telegram delivery for the channel with a
 // bot of its own, and the TelegramSender sends it with that bot (its token decrypted from the company's secret) to the chat and topic of
 // the channel. INTERIM Q-114: the channel of the shared bot routed next to it gets nothing (reported as a code in the fan-out problems),
-// the shared token set in TELEGRAM_BOT_TOKEN is never used. A chat that refuses marks the X8 banner (telegram_chat_problems) and the
+// the shared token set in TELEGRAM_BOT_TOKEN is never used (a delivery to that channel that reaches the sender anyway fails with
+// telegram.no_shared_bot: the composition gives the sender no shared token). A chat that refuses marks the X8 banner (telegram_chat_problems) and the
 // delivery waits for the next try.
 import { randomBytes } from 'node:crypto';
 import { encrypt } from '@dozor/crypto/envelope';
@@ -162,6 +163,46 @@ describe('Telegram wiring (T-300)', () => {
       expect(logger.lines.find((line) => line.event === 'worker.started')?.fields['notifier']).toMatchObject({ telegram: true, email: false, webhook: false });
       expect(await bannerOf(c)).toEqual([]);
       // the log carries keys and codes only: no token, no chat, no title
+      const logged = JSON.stringify(logger.lines);
+      for (const secret of [SHARED, COMPANY, COMPANY_CHAT, SHARED_CHAT, 'gateway', CALLBACK_KEY]) expect(logged).not.toContain(secret);
+    } finally {
+      await worker.close(1_000);
+    }
+  });
+
+  it('a delivery to the shared bot channel that reaches the sender anyway fails (telegram.no_shared_bot): the second Q-114 guard', async () => {
+    // A row the fan-out would not write today (an older fan-out, or a channel that lost its own bot after the fan-out): the sender is
+    // the second line, it got no shared token from the composition (sharedBotTokenFor), although TELEGRAM_BOT_TOKEN is set.
+    const { c, sharedBot } = await openedIncident();
+    await system.system(async ({ query }) => query("UPDATE outbox SET status = 'expired' WHERE org_id = $1 AND status = 'pending'", [c.orgId]));
+    const id = await app.tenant(c.orgId, async ({ query }) => {
+      const [incident] = await query('SELECT id FROM incidents');
+      const incidentId = String(incident?.['id']);
+      const payload = {
+        v: 1,
+        source: 'delivery',
+        parent: '1',
+        key: `shared-${incidentId}`,
+        channel: 'telegram',
+        event: 'critical',
+        subject: { type: 'incident', incidentId, envId: c.envId, severity: 'critical', reason: 'opened', audience: 'step0' },
+        target: { type: 'channel', channelId: sharedBot },
+        cancelOnAck: false,
+      };
+      const [row] = await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb) RETURNING id", [c.orgId, JSON.stringify(payload)]);
+      return String(row?.['id']);
+    });
+    const statusOf = async () => (await rowsOf(c)).find((row) => String(row['id']) === id)?.['status'];
+    const telegram = fakeTelegram();
+    const logger = memoryLogger();
+    const worker = await startWorker(loadConfig(env()), { logger, runner: null, relayTickMs: 50, telegramFetch: telegram.fetch });
+    try {
+      await waitFor(async () => (await statusOf()) !== 'pending', 20_000, 'the shared bot delivery to be decided').catch((error: unknown) => {
+        throw new Error(`${error instanceof Error ? error.message : 'timeout'}: ${JSON.stringify(logger.events())}`);
+      });
+      expect(await statusOf()).toBe('failed');
+      expect(logger.lines.find((line) => line.event === 'notifier.telegram_unusable')?.fields['reason']).toBe('telegram.no_shared_bot');
+      expect(telegram.calls).toEqual([]);
       const logged = JSON.stringify(logger.lines);
       for (const secret of [SHARED, COMPANY, COMPANY_CHAT, SHARED_CHAT, 'gateway', CALLBACK_KEY]) expect(logged).not.toContain(secret);
     } finally {

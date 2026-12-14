@@ -66,7 +66,8 @@ export type SharedBotUse = 'none' | 'all';
 /**
  * INTERIM Q-114 (open, T-053 review I4): nothing proves yet that the chat of a channel on the shared bot belongs to the company, so a
  * company could make the Dozor bot post into the chat of another one; and a person's telegram contact cannot be linked yet (T-302). Until
- * the owner answers, the shared bot sends nothing. The answer is a change of this value (and of nothing else: worker.ts reads it too).
+ * the owner answers, the shared bot sends nothing. The answer changes two places: this value (worker.ts reads it too, for the token of the
+ * sender) and `NOTICE_SENDERS` in core/index.ts, which leaves telegram out of the notices while Q-114 is open.
  */
 export const SHARED_BOT_INTERIM_Q114: SharedBotUse = 'none';
 

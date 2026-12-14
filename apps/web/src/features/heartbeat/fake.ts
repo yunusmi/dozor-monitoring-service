@@ -1,3 +1,4 @@
+import { HEARTBEAT_PING_PREFIX } from '@dozor/contracts/checks';
 import { ApiError } from '../../app/public';
 import type { HeartbeatCheck, HeartbeatPage, HeartbeatRun, HeartbeatSource, ScheduleInput } from './source';
 
@@ -13,7 +14,8 @@ export interface FakeHeartbeat extends HeartbeatSource {
 export interface FakeHeartbeatOptions {
   check?: Partial<HeartbeatCheck>;
   runs?: readonly HeartbeatRun[];
-  token?: string | null;
+  /** The ping token the reveal answers with. */
+  token?: string;
   /** Called before every call (name of the call); returning an error makes the call fail with it. */
   fail?: (call: string) => Error | null;
   delayMs?: number;
@@ -33,11 +35,11 @@ export function sampleRuns(now = Date.now()): HeartbeatRun[] {
 /** Stand-in for the missing server (tests, the demo mode). */
 export function createFakeHeartbeatSource(options: FakeHeartbeatOptions = {}): FakeHeartbeat {
   const calls: string[] = [];
-  const token = options.token === undefined ? 'k3f9a2c1SECRETtoken' : options.token;
+  const token = options.token ?? 'k3f9a2c1SECRETtoken';
   const fake: FakeHeartbeat = {
     calls,
     serviceEnvIds: options.serviceEnvIds ?? ['e1'],
-    check: { id: CHECK_ID, serviceId: SERVICE_ID, cron: '0 2 * * *', tz: 'Europe/Moscow', graceMin: 15, envIds: null, hasToken: token !== null, ...options.check },
+    check: { id: CHECK_ID, serviceId: SERVICE_ID, cron: '0 2 * * *', tz: 'Europe/Moscow', graceMin: 15, envIds: null, ...options.check },
     async load(): Promise<HeartbeatPage> {
       await enter('load');
       return { serviceName: 'billing-nightly', serviceEnvIds: fake.serviceEnvIds, checks: options.checks === 'none' ? [] : [{ ...fake.check }] };
@@ -46,9 +48,9 @@ export function createFakeHeartbeatSource(options: FakeHeartbeatOptions = {}): F
       await enter('runs');
       return (options.runs ?? sampleRuns()).map((r) => ({ ...r }));
     },
-    async revealToken() {
-      await enter('revealToken');
-      return token;
+    async revealPath() {
+      await enter('revealPath');
+      return `${HEARTBEAT_PING_PREFIX}${token}`;
     },
     async updateSchedule(_id: string, input: ScheduleInput) {
       await enter('updateSchedule');

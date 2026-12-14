@@ -16,6 +16,7 @@ POST   /checks/test {kind, config, env_id, run_from, service_id?, timeout_ms?} �
 GET    /checks/not-running                   → {items[{id, kind, name, service_id, service_name, reason}], truncated}
                                                                        checks.view (objects)
 POST   /checks/{id}/run                      → 202 {runs[{agent_id, outcome}]}   checks.manage on the stored check (people only)
+GET    /checks/{id}/heartbeat-url            → {token, path}           checks.manage on the stored check (people only), audited
 ```
 
 `GET /checks/{id}/results` (T-201): the environments in view of the check (objectView: the environments of the check and of its service,
@@ -50,8 +51,8 @@ to 30 days (default 1 day), 1h up to 400 days (default 7), 1d up to 400 (default
   creates one SSL check per https host:port of the base URLs of its environments that the service does not have yet, in those
   environments, with the locations and timing of the HTTP check. A change of the severity or other fields alone adds none: an SSL
   check that was deleted comes back on a change of reach, not on a change of the severity (the limits of unconfirmed domains judge them).
-- **Heartbeat token.** Issued at creation, stored hashed and encrypted (Q-42), never in `config`; shown to members engineer and up,
-  never to an API token.
+- **Heartbeat token.** Issued at creation, stored hashed and encrypted (Q-42), never in `config`. No answer of a check carries it
+  (create, list, get, change; T-209): only `GET /checks/{id}/heartbeat-url` shows it, see below.
 - **Test (`probe.ts`).** From the cloud only (an agent location is 409 `invalid_state`; kafka, k8s, node are not run yet). Public
   addresses only; names resolved once and every answer checked; redirects re-checked by the checker; data checkers connect to the
   address `guardedDial` approved. A refused internal address and a name that does not exist give the same answer (`ENOTFOUND`).
@@ -93,6 +94,20 @@ decided here (owner to confirm):
   person, four per company, twenty per process at once; and the holder's cooldown of 10 s per agent and check (agents/commands.ts),
   which holds across processes.
 - An application without the agents module answers 503. Tests: `run-now.test.ts`, `run-now.integration.ts` (two API processes).
+
+## The ping URL of a heartbeat (T-209, X5, Q-42)
+
+`GET /checks/{id}/heartbeat-url` decrypts the stored copy of the token and answers `{token, path}`; `path` is the ping path of
+`heartbeat.ping` (`/api/v1/heartbeat/<token>`, Q-05 open) relative to the API origin, `/start`, `/finish`, `/fail` are appended to it.
+
+- **Rights.** People only (the descriptor takes no API token). Whoever may change the check: canChange of `checks.manage` with the
+  stored check on both sides (the run-now rule), so a member limited to some environments gets the URL only when it covers every
+  environment of the check (a ping marks the job alive in all of them); one that sees the check without covering it gets
+  `env_scope_denied`. A check the caller does not see, or one that is not a heartbeat, is 404. INTERIM, owner question.
+- **Audit.** Every reveal writes `checks.heartbeatUrl` (`{kind, service_id}`, never the token) in the transaction of the answer: a
+  reveal that is not recorded is not sent. The answer is `Cache-Control: no-store` (the pipeline, every signed-in answer), takes no
+  Idempotency-Key and is never stored.
+- A creation no longer returns the token (INTERIM, owner question): the client asks this route after creating a heartbeat.
 
 ## Deploy: resolvers and Dozor's own addresses (T-203, T-355)
 

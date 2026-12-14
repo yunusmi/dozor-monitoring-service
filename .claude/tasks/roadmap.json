@@ -6516,7 +6516,14 @@
         "apps/api/.env.example",
         "apps/api/src/app/config.ts",
         "apps/api/src/app/rate-limit.ts",
-        "apps/api/src/modules/ws/module.ts"
+        "apps/api/src/modules/ws/module.ts",
+        "apps/api/src/app/idempotency.ts",
+        "apps/api/src/app/bootstrap.ts",
+        "apps/api/src/app/tokens.ts",
+        "apps/api/src/app/index.ts",
+        "apps/api/src/modules/imports/idempotency.test.ts",
+        "apps/api/src/modules/imports/imports.integration.ts",
+        "apps/api/src/modules/agents/module.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -7686,7 +7693,7 @@
         "packages/contracts/src/common/check-config.ts",
         "apps/web/src/features/heartbeat/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "every reveal is audited without the token",
         "the list and get of checks no longer carry the token",
@@ -7695,7 +7702,9 @@
         "the X5 snippet uses curl -fsS -X POST without -d (T-074 review)",
         "T-074 review 2 minors: heartbeat.integration.ts pending() treats done-within-500 ms as proof (await the DELETE with a longer timeout instead), the comment at :315 and the 429/404 test name at :263; signals.ts header mentions the org lock"
       ],
-      "evidence": [],
+      "evidence": [
+        "review APPROVED (no other path returns the token; RBAC, audit before decrypt, no-store, web keeps the path in state only); contracts 341, api unit 1322, web heartbeat+checks 232, api integration checks+heartbeat 68/68 on t209a/b (implementer); reviewer reruns 98/30/19; tsc and eslint clean; check-diff OK 19 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -9396,7 +9405,7 @@
       "priority": "P2",
       "title": "On-call contracts gaps (found during T-060): move the TODO descriptors of apps/api/src/modules/oncall/descriptors.ts into packages/contracts (timeline warnings, overrides list, vacations, layers.update, simulate request severity and response recipients/warnings/cycle/level/offset_min, restrictions as a list), plus swap decline/cancel and a list of a person's swap requests",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-060",
         "T-158"
@@ -9408,7 +9417,7 @@
         "packages/contracts/src/contract.test.ts",
         "apps/api/src/modules/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "all additive",
         "descriptors.ts removed and the API uses the contracts",
@@ -9419,8 +9428,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T11:55:49.077Z"
     },
     {
       "id": "T-262",
@@ -11125,7 +11134,9 @@
         "apps/worker/src/notifier/push/payload.ts",
         "apps/worker/src/notifier/push/payload.test.ts",
         "apps/worker/src/notifier/push/sender.ts",
-        "packages/contracts/src/push/index.ts"
+        "packages/contracts/src/push/index.ts",
+        "apps/worker/src/notifier/push/push.integration.ts",
+        "apps/worker/src/notifier/push/sender.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12721,14 +12732,16 @@
         "apps/api/src/modules/agents/session.ts",
         "apps/api/src/modules/agents/session.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "own replies are delivered while 32 foreign asks hang",
         "a holder drops an ask past its deadline without reserving the cooldown",
         "a consumer cancel triggers a reconnect in both relays",
         "unit tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review r1 CHANGES_REQUESTED (deadline signal never reached the session) -> r2 APPROVED (87b14f2d); agents+ws unit 323/323 (implementer x3, reviewer rerun), integration run-now+agents+ws 40/40 on t360a/b (implementer); api tsc clean (orchestrator), eslint clean; check-diff OK 10 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 1,

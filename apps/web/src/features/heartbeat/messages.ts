@@ -35,7 +35,9 @@ export const messages = defineMessages('heartbeat', {
 
     urlTitle: 'Добавьте в конец задачи',
     urlSecretNote: 'Адрес содержит секрет: любой, кто его знает, может отправить сигнал вместо задачи. Он скрыт, показывается по запросу и снова скрывается.',
-    urlHidden: 'Адрес скрыт для вашей роли.',
+    urlHidden: 'Адрес видят те, кто может менять эту проверку: инженер и выше, во всех её окружениях.',
+    urlForbidden: 'Нет прав смотреть адрес этой проверки: он доступен тем, кто может её менять.',
+    urlAudited: 'Каждый показ адреса записывается в журнал действий.',
     urlMasked: 'Адрес скрыт',
     urlShow: 'Показать адрес',
     urlHide: 'Скрыть адрес',
@@ -95,7 +97,9 @@ export const messages = defineMessages('heartbeat', {
 
     urlTitle: 'Add to the end of the job',
     urlSecretNote: 'The address holds a secret: whoever knows it can send the signal in place of the job. It is hidden, shown on request and hidden again.',
-    urlHidden: 'The address is hidden for your role.',
+    urlHidden: 'The address is shown to those who may change this check: engineers and above, in all of its environments.',
+    urlForbidden: 'You may not see the address of this check: it is shown to those who may change it.',
+    urlAudited: 'Every showing of the address is recorded in the audit log.',
     urlMasked: 'Address hidden',
     urlShow: 'Show address',
     urlHide: 'Hide address',

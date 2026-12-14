@@ -15,4 +15,4 @@ export { addressKey, anonymousInFlightKey, type InFlightLimiter, type InFlightLi
 export { Route, type RouteOptions } from './route.ts';
 export { callerOf } from './pipeline.ts';
 export { detached, type Detached, type DetachedSpec, type ProbeCaps, type ProbeEnd, type ProbeSlots, type SettleStep } from './probe-steps.ts';
-export { type ApiDatabase, type ApiModels, AUTHENTICATORS, CLOCK, type Clock, DATABASE, IN_FLIGHT, KEYRING, LIMITERS, LOGGER, PROBE_SLOTS } from './tokens.ts';
+export { AMQP_URL, type ApiDatabase, type ApiModels, AUTHENTICATORS, CLOCK, type Clock, DATABASE, IN_FLIGHT, KEYRING, LIMITERS, LOGGER, PROBE_SLOTS } from './tokens.ts';

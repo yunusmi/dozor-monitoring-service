@@ -19,6 +19,7 @@
 import type { IncomingMessage } from 'node:http';
 import { type CallHandler, type ExecutionContext, Inject, Injectable, type NestInterceptor } from '@nestjs/common';
 import { type Action, actionReach } from '@dozor/core/config';
+import type { Keyring } from '@dozor/crypto/keyring';
 import { type Endpoint, isUuidShaped, OrgRef, type ResponseSpec } from '@dozor/contracts/common';
 import { type Scope, type TenantScope, type UserScope, uuidv7 } from '@dozor/database/client';
 import { loadMember, type RowLock } from '@dozor/database/models/core';
@@ -29,7 +30,7 @@ import { type Authenticator, authRequestOf, checkTokenScope, type Principal } fr
 import { CommitCallbacks, type Member, Reply, type RequestContext } from './context.ts';
 import { summaryOf } from './error-filter.ts';
 import { ApiError, FoundationError } from './errors.ts';
-import { IdempotentCall, type IdempotencyOwner, notRepeatable, readIdempotencyKey, requestHash, type StoredAnswer } from './idempotency.ts';
+import { IdempotentCall, type IdempotencyOwner, notRepeatable, readIdempotencyKey, type RequestHash, requestHash, type StoredAnswer } from './idempotency.ts';
 import { ContractPipe, parseQuery, type RawInput, type ValidInput } from './input.ts';
 import { readJsonBody, readNoBody } from './json-body.ts';
 import type { Logger } from './logger.ts';
@@ -37,7 +38,7 @@ import { Detached, type Finish, type FirstStep, type Hold, probeInSteps, type Pr
 import { PublicScopes } from './public-scopes.ts';
 import { stateOf } from './request-state.ts';
 import type { RouteDefinition } from './route.ts';
-import { type ApiDatabase, type ApiModels, AUTHENTICATORS, CLOCK, type Clock, DATABASE, LOGGER, PROBE_SLOTS } from './tokens.ts';
+import { type ApiDatabase, type ApiModels, AUTHENTICATORS, CLOCK, type Clock, DATABASE, KEYRING, LOGGER, PROBE_SLOTS } from './tokens.ts';
 
 /**
  * Q-46 (open): how a request on a path without `{org}` names its company. Until it is answered the client sends the id or the slug of
@@ -100,7 +101,7 @@ interface Carry {
   readonly principal: Principal;
   readonly now: Date;
   readonly key: string | undefined;
-  readonly hash: Buffer | null;
+  readonly hash: RequestHash | null;
 }
 
 type Step1 = FirstStep<Carry, Outcome>;
@@ -228,6 +229,7 @@ export class RequestPipeline implements NestInterceptor {
     @Inject(LOGGER) private readonly logger: Logger,
     @Inject(AUTHENTICATORS) authenticators: readonly Authenticator[],
     @Inject(PROBE_SLOTS) private readonly probes: ProbeSlots,
+    @Inject(KEYRING) private readonly keyring: Keyring,
   ) {
     this.#tokens = authenticators.find((authenticator) => authenticator.kind === 'api_token');
   }
@@ -496,11 +498,11 @@ export class RequestPipeline implements NestInterceptor {
     enforceFieldRoles(endpoint, call.raw.body, member?.role ?? null);
 
     let idempotent: IdempotentCall | null = null;
-    let hash: Buffer | null = null;
+    let hash: RequestHash | null = null;
     if (call.key !== undefined) {
       const owner = this.#owner(call.route, principal, tenant, account);
       if (owner !== null) {
-        hash = requestHash(endpoint.id, hashedInput(call.input, tenant));
+        hash = requestHash(this.keyring, endpoint.id, hashedInput(call.input, tenant));
         idempotent = new IdempotentCall(owner, call.key, endpoint.id, hash, call.now);
         const stored = await idempotent.begin();
         if (stored !== null) return { kind: 'answer', answer: replayOf(stored) };

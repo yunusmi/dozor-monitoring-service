@@ -11,19 +11,25 @@ import type { NoticeBannerProps } from './Banners';
  *                     behind one agent (the banner says "the checks behind it" without a number).
  *   secret expiring   GET /secrets (contract `secretsList`, admin with unrestricted scope): `ca_expires_at` within `secretWithinDays`, or past; the
  *                     text counts `used_by`. GAP: `used_by` holds check ids, not names, so the checks are counted, not named.
- *   channel refuses   GAP: GET /api/v1/telegram/problems exists in the API code but is not registered (T-300) and is not in the
- *                     contracts; not wired, no banner is invented.
+ *   channel refuses   GET /telegram/problems (registered by T-300; enabled channels only, T-363; read only by members with the whole
+ *                     company in scope: channels are company-wide data like GET /channels, T-303 review): `{items}`, at most 100, oldest problem first, each `channel_id`, `name`, `problem`, `since`, `queued`
+ *                     and `expires_in_min` (null when nothing is queued). Not in the contracts yet (TODO-contracts of
+ *                     apps/api/src/modules/telegram/descriptors.ts), so it is read by hand (zod is not a dependency of the web app): an
+ *                     item missing a field is skipped, never shown half-read; a problem kind this client does not know is still shown,
+ *                     with a general text. The answer has no chat id or token, and none is ever shown.
  *   new version       GAP: no endpoint tells the version of Dozor or what changed; not wired.
  *
  * Interim parameters (open product questions, one place to change, passed explicitly by the screen):
  *   `secretWithinDays` how early an expiring secret is shown (the mockup shows 20 days left; SSL checks warn at 14 by default).
  *   `maxAgents`        how many agent banners are shown before the rest is counted in one line.
+ *   `maxChannels`      how many Telegram banners are shown before the rest is counted in one line (the mockup shows one).
  */
 export interface NoticeParams {
   readonly secretWithinDays: number;
   readonly maxAgents: number;
+  readonly maxChannels: number;
 }
-export const INTERIM_NOTICE_PARAMS: NoticeParams = { secretWithinDays: 30, maxAgents: 3 };
+export const INTERIM_NOTICE_PARAMS: NoticeParams = { secretWithinDays: 30, maxAgents: 3, maxChannels: 3 };
 
 export interface AgentSignal {
   readonly id: string;
@@ -43,13 +49,27 @@ export interface SecretSignal {
   readonly usedBy: number;
 }
 
+/** A Telegram channel whose chat refuses messages (GET /telegram/problems). */
+export interface ChannelProblemSignal {
+  readonly channelId: string;
+  readonly name: string;
+  /** `bot_removed`, `no_rights`, `chat_not_found`, `topic_not_found`, `chat_migrated`, `bot_token_invalid`; a newer kind stays a string. */
+  readonly problem: string;
+  /** Telegram deliveries of the channel still waiting in the queue. */
+  readonly queued: number;
+  /** Minutes until the oldest of them expires; null when none waits. */
+  readonly expiresInMin: number | null;
+}
+
 export interface NoticeSource {
   agents(signal: AbortSignal): Promise<readonly AgentSignal[]>;
   secrets(signal: AbortSignal): Promise<readonly SecretSignal[]>;
+  telegram(signal: AbortSignal): Promise<readonly ChannelProblemSignal[]>;
 }
 
 type AgentNotice = Extract<NoticeBannerProps, { kind: 'agent' }>;
 type SecretNotice = Extract<NoticeBannerProps, { kind: 'secret' }>;
+type ChannelNotice = Extract<NoticeBannerProps, { kind: 'channel' }>;
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
@@ -82,6 +102,52 @@ export function secretNotices(secrets: readonly SecretSignal[], now: number, wit
     });
 }
 
+/**
+ * Telegram channels whose chat refuses messages, in the order of the API (oldest problem first); the first `max` get a banner, the
+ * rest are counted. A channel listed twice gets one banner.
+ */
+export function channelNotices(problems: readonly ChannelProblemSignal[], max: number): { shown: ChannelNotice[]; more: number } {
+  const seen = new Set<string>();
+  const unique = problems.filter((p) => {
+    if (seen.has(p.channelId)) return false;
+    seen.add(p.channelId);
+    return true;
+  });
+  const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0;
+  const shown = unique.slice(0, limit).map((p): ChannelNotice => ({ kind: 'channel', channelId: p.channelId, name: p.name, problem: p.problem, queued: p.queued, minutes: p.expiresInMin }));
+  return { shown, more: unique.length - shown.length };
+}
+
+/** The longest list GET /telegram/problems answers, and the limits of its fields (`text(120)` for the name). */
+export const MAX_TELEGRAM_PROBLEMS = 100;
+const NAME_MAX = 120;
+const PROBLEM_MAX = 64;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+
+function readTelegramProblem(raw: unknown): ChannelProblemSignal | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const { channel_id: channelId, name, problem, queued, expires_in_min: expires } = raw as Record<string, unknown>;
+  if (typeof channelId !== 'string' || !UUID.test(channelId)) return null;
+  if (typeof name !== 'string' || name.trim() === '') return null;
+  if (typeof problem !== 'string' || problem === '' || problem.length > PROBLEM_MAX) return null;
+  if (!isCount(queued)) return null;
+  if (expires !== null && !isCount(expires)) return null;
+  return { channelId, name: name.trim().slice(0, NAME_MAX), problem, queued, expiresInMin: expires };
+}
+
+/** `GET /telegram/problems`: a page `{items}`. Not a page is an error (the query keeps the last good data); unreadable items are skipped. */
+export function readTelegramProblems(raw: unknown): ChannelProblemSignal[] {
+  if (typeof raw !== 'object' || raw === null || !('items' in raw) || !Array.isArray(raw.items)) throw new TypeError('telegram problems: the answer has no items');
+  const out: ChannelProblemSignal[] = [];
+  for (const item of (raw.items as unknown[]).slice(0, MAX_TELEGRAM_PROBLEMS)) {
+    const read = readTelegramProblem(item);
+    if (read !== null) out.push(read);
+  }
+  return out;
+}
+
 function readAgents(raw: unknown): AgentSignal[] {
   const rows = parseAgentsAnswer(raw);
   if (rows === null) throw new TypeError('agents: the answer does not match the contract');
@@ -98,5 +164,6 @@ export function createHttpNoticeSource(api: ReturnType<typeof useApi>): NoticeSo
   return {
     agents: (signal) => api.request({ path: '/agents', signal, parse: readAgents }),
     secrets: (signal) => api.request({ path: '/secrets', signal, parse: readSecrets }),
+    telegram: (signal) => api.request({ path: '/telegram/problems', signal, parse: readTelegramProblems }),
   };
 }

@@ -44,7 +44,12 @@ export function OfflineBanner({ dataAt, onRetry }: OfflineBannerProps) {
 export type NoticeBannerProps =
   /** `minutes` offline; `checks` behind it, null when the API does not say (GET /agents has no count per agent). */
   | { kind: 'agent'; name: string; minutes: number; checks: number | null; to?: string }
-  | { kind: 'channel'; queued: number; minutes: number; to?: string }
+  /**
+   * A Telegram channel whose chat refuses messages (GET /telegram/problems): its `name`, the `problem` kind (an unknown one gets a
+   * general text), the alerts `queued` for it and the `minutes` until the oldest of them is dropped (null: none waits, or not known).
+   * `channelId` identifies it in a list (never shown).
+   */
+  | { kind: 'channel'; channelId?: string; name: string; problem: string; queued: number; minutes: number | null; to?: string }
   /** `days` left (0 or less: expired); `checks` that use it (`used_by` of GET /secrets). */
   | { kind: 'secret'; name: string; days: number; checks: number; to?: string }
   | { kind: 'updated'; version: string; text: string; to?: string };
@@ -57,6 +62,28 @@ function agentTitle(t: T, name: string, minutes: number): string {
   if (m < 60) return t('agentTitle', { name, minutes: m });
   if (m < 24 * 60) return t('agentTitleHours', { name, hours: Math.floor(m / 60) });
   return t('agentTitleDays', { name, count: Math.floor(m / (24 * 60)) });
+}
+
+/** Why the chat refuses, by the problem kind the worker's Telegram sender records (CHAT_PROBLEM_KINDS of the API). */
+function channelProblem(t: T, problem: string): string {
+  switch (problem) {
+    case 'bot_removed': return t('channelBotRemoved');
+    case 'no_rights': return t('channelNoRights');
+    case 'chat_not_found': return t('channelChatNotFound');
+    case 'topic_not_found': return t('channelTopicNotFound');
+    case 'chat_migrated': return t('channelChatMigrated');
+    case 'bot_token_invalid': return t('channelTokenInvalid');
+    default: return t('channelProblemOther');
+  }
+}
+
+/** What happens to the alerts of the channel: none queued, queued without a known expiry, due to be dropped now, or in N minutes. */
+function channelQueue(t: T, queued: number, minutes: number | null): string {
+  const count = Number.isFinite(queued) ? Math.max(0, Math.floor(queued)) : 0;
+  if (count === 0) return t('channelQueueEmpty');
+  if (minutes === null || !Number.isFinite(minutes)) return t('channelQueuedNoTime', { count });
+  const m = Math.floor(minutes);
+  return m < 1 ? t('channelQueuedNow', { count }) : t('channelQueued', { count, minutes: m });
 }
 
 /** Lowest role that may follow the banner's button; below it the banner informs and offers nothing (the server checks again). */
@@ -81,8 +108,8 @@ export function NoticeBanner(props: NoticeBannerProps) {
       );
     case 'channel':
       return (
-        <Banner tone="problem" icon={<TelegramLogo size={22} />} title={t('channelTitle')} action={cta(t('channelCta'))}>
-          {t('channelText', { count: props.queued, minutes: props.minutes })}
+        <Banner tone="problem" icon={<TelegramLogo size={22} />} title={t('channelTitle', { name: props.name })} action={cta(t('channelCta'))}>
+          {`${channelProblem(t, props.problem)} ${channelQueue(t, props.queued, props.minutes)}`}
         </Banner>
       );
     case 'secret':

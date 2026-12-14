@@ -26,6 +26,7 @@ export const MAX_COOLDOWN_ENTRIES = 10_000;
 export interface AgentCommandsOptions {
   /** The relay to the other API processes; none (no broker): only connections of this process are asked. */
   readonly relay?: CommandFanout | null;
+  /** Monotonic ms for the cooldown; default performance.now (a wall clock set forward or back neither ends nor stretches it). */
   readonly now?: () => number;
   readonly cooldownMs?: number;
 }
@@ -42,11 +43,11 @@ export class AgentCommands {
     options: AgentCommandsOptions = {},
   ) {
     this.#relay = options.relay ?? null;
-    this.#now = options.now ?? Date.now;
+    this.#now = options.now ?? (() => performance.now());
     this.#cooldownMs = options.cooldownMs ?? RUN_NOW_COOLDOWN_MS;
     if (!Number.isSafeInteger(this.#cooldownMs) || this.#cooldownMs < 0) throw new RangeError('the run_now cooldown is a non-negative integer of ms');
-    this.#relay?.serve(async (request) => {
-      const outcome = await this.runLocal(request.orgId, request.agentId, request.checkId);
+    this.#relay?.serve(async (request, signal) => {
+      const outcome = await this.runLocal(request.orgId, request.agentId, request.checkId, signal);
       // `unreachable` never comes from a local run; the type says so here.
       return outcome === 'unreachable' ? 'not_connected' : outcome;
     });
@@ -76,8 +77,13 @@ export class AgentCommands {
     return remote === 'failed' ? 'unreachable' : remote;
   }
 
-  /** The holder side: only a live connection of this process, of the same company. Used for requests of other processes too. */
-  async runLocal(orgId: string, agentId: string, checkId: string): Promise<CommandOutcome> {
+  /**
+   * The holder side: only a live connection of this process, of the same company. Used for requests of other processes too, with
+   * `signal` aborted at the deadline of the request: past it nothing is sent and no cooldown is reserved (`not_connected`, nothing is
+   * answered). A request already handed to the connection is not taken back.
+   */
+  async runLocal(orgId: string, agentId: string, checkId: string, signal?: AbortSignal): Promise<CommandOutcome> {
+    if (signal?.aborted === true) return 'not_connected';
     const agent = agentId.toLowerCase();
     const check = checkId.toLowerCase();
     const connection = this.registry.get(agent);

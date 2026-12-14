@@ -1,6 +1,7 @@
 // The command relay (T-253) over an in-memory stand-in of RabbitMQ: the topic exchange COMMANDS_EXCHANGE (queues bound with
-// RUN_NOW_KEY), server-named queues that live with their connection, and the default exchange that routes by queue name. Several
-// relays on one broker are several API processes.
+// RUN_NOW_KEY), server-named queues that live with their connection, the default exchange that routes by queue name, and consumers
+// with manual acks and a prefetch of their own (basic.qos per consumer, as RabbitMQ does for `global: false`). Several relays on one
+// broker are several API processes.
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -16,6 +17,7 @@ import {
   encodeRequest,
   MAX_COMMAND_BYTES,
   MAX_WAITING,
+  PREFETCH,
   parseReply,
   parseRequest,
   RUN_NOW_KEY,
@@ -30,32 +32,59 @@ interface Delivery {
   readonly replyTo: unknown;
 }
 
+interface Consumer {
+  readonly channel: FakeChannel;
+  readonly onMessage: (message: CommandMessage | null) => void;
+  /** 0: unlimited. */
+  readonly prefetch: number;
+  unacked: number;
+}
+
+class FakeQueue {
+  readonly buffer: Delivery[] = [];
+  consumer: Consumer | null = null;
+  constructor(
+    readonly name: string,
+    readonly owner: FakeConnection,
+  ) {}
+}
+
 class FakeChannel extends EventEmitter implements CommandChannel {
-  queue: string | null = null;
-  consumer: ((message: CommandMessage | null) => void) | null = null;
+  readonly queues: string[] = [];
   closed = false;
   acked = 0;
   failPublish = false;
-  constructor(private readonly broker: FakeBroker) {
+  #prefetch = 0;
+  readonly #from = new WeakMap<CommandMessage, FakeQueue>();
+  constructor(
+    private readonly broker: FakeBroker,
+    private readonly connection: FakeConnection,
+  ) {
     super();
   }
   assertExchange(): Promise<unknown> {
     return Promise.resolve({});
   }
   assertQueue(): Promise<{ queue: string }> {
-    this.queue = this.broker.name();
-    return Promise.resolve({ queue: this.queue });
+    const queue = this.broker.declare(this.connection);
+    this.queues.push(queue.name);
+    return Promise.resolve({ queue: queue.name });
   }
   bindQueue(queue: string, exchange: string, pattern: string): Promise<unknown> {
     this.broker.bindings.push({ queue, exchange, pattern });
     return Promise.resolve({});
   }
-  prefetch(): Promise<unknown> {
+  /** Applies to the consumers started after it on this channel. */
+  prefetch(count: number): Promise<unknown> {
+    this.#prefetch = count;
     return Promise.resolve({});
   }
-  consume(_queue: string, onMessage: (message: CommandMessage | null) => void): Promise<unknown> {
-    this.consumer = onMessage;
+  consume(queue: string, onMessage: (message: CommandMessage | null) => void): Promise<unknown> {
+    const target = this.broker.queues.get(queue);
+    if (target === undefined) return Promise.reject(new Error('NOT_FOUND'));
+    target.consumer = { channel: this, onMessage, prefetch: this.#prefetch, unacked: 0 };
     this.broker.channels.add(this);
+    this.broker.pump(target);
     return Promise.resolve({});
   }
   publish(exchange: string, routingKey: string, content: Buffer, options: { replyTo?: string }): boolean {
@@ -63,15 +92,19 @@ class FakeChannel extends EventEmitter implements CommandChannel {
     this.broker.route({ exchange, routingKey, content: Buffer.from(content), replyTo: options.replyTo });
     return true;
   }
-  ack(): void {
+  ack(message: CommandMessage): void {
     if (this.closed) throw new Error('Channel closed');
+    const queue = this.#from.get(message);
+    if (queue === undefined) throw new Error('PRECONDITION_FAILED - unknown delivery tag');
+    this.#from.delete(message);
     this.acked += 1;
+    if (queue.consumer !== null && queue.consumer.channel === this) {
+      queue.consumer.unacked -= 1;
+      this.broker.pump(queue);
+    }
   }
-  deliver(delivery: Delivery): void {
-    setImmediate(() => {
-      if (this.closed) return;
-      this.consumer?.({ content: delivery.content, fields: { exchange: delivery.exchange, routingKey: delivery.routingKey }, properties: { replyTo: delivery.replyTo } });
-    });
+  track(message: CommandMessage, queue: FakeQueue): void {
+    this.#from.set(message, queue);
   }
   shut(): void {
     if (this.closed) return;
@@ -88,7 +121,7 @@ class FakeConnection extends EventEmitter implements CommandConnection {
     super();
   }
   createChannel(): Promise<FakeChannel> {
-    const channel = new FakeChannel(this.broker);
+    const channel = new FakeChannel(this.broker, this);
     this.channels.push(channel);
     return Promise.resolve(channel);
   }
@@ -100,6 +133,8 @@ class FakeConnection extends EventEmitter implements CommandConnection {
     if (this.closed) return;
     this.closed = true;
     for (const channel of this.channels) channel.shut();
+    // Exclusive queues go with their connection.
+    for (const [name, queue] of this.broker.queues) if (queue.owner === this) this.broker.queues.delete(name);
     this.broker.connections.delete(this);
     this.emit('close');
   }
@@ -108,6 +143,7 @@ class FakeConnection extends EventEmitter implements CommandConnection {
 class FakeBroker {
   readonly channels = new Set<FakeChannel>();
   readonly connections = new Set<FakeConnection>();
+  readonly queues = new Map<string, FakeQueue>();
   readonly bindings: { queue: string; exchange: string; pattern: string }[] = [];
   readonly routed: Delivery[] = [];
   up = true;
@@ -118,22 +154,61 @@ class FakeBroker {
     this.connections.add(connection);
     return Promise.resolve(connection);
   };
-  name(): string {
+  declare(owner: FakeConnection): FakeQueue {
     this.#names += 1;
-    return `amq.gen-q${String(this.#names)}`;
+    const queue = new FakeQueue(`amq.gen-q${String(this.#names)}`, owner);
+    this.queues.set(queue.name, queue);
+    return queue;
   }
   route(delivery: Delivery): void {
     this.routed.push(delivery);
-    for (const channel of this.channels) {
-      if (channel.queue === null) continue;
-      const byDefault = delivery.exchange === '' && delivery.routingKey === channel.queue;
-      const bound = delivery.exchange !== '' && this.bindings.some((b) => b.queue === channel.queue && b.exchange === delivery.exchange && b.pattern === delivery.routingKey);
-      if (byDefault || bound) channel.deliver(delivery);
+    for (const queue of this.queues.values()) {
+      const byDefault = delivery.exchange === '' && delivery.routingKey === queue.name;
+      const bound = delivery.exchange !== '' && this.bindings.some((b) => b.queue === queue.name && b.exchange === delivery.exchange && b.pattern === delivery.routingKey);
+      if (byDefault || bound) this.put(queue.name, delivery);
     }
   }
-  /** A message from somebody else straight into every queue bound to the exchange (a forgery or a bug). */
-  inject(delivery: Delivery): void {
-    this.route(delivery);
+  /** A message straight into one queue (a forgery, a bug, or a message the test builds). */
+  put(queue: string, delivery: Delivery): void {
+    const target = this.queues.get(queue);
+    if (target === undefined) throw new Error(`no queue ${queue}`);
+    target.buffer.push(delivery);
+    this.pump(target);
+  }
+  /** Hands messages to the consumer of the queue while its prefetch allows. */
+  pump(queue: FakeQueue): void {
+    const consumer = queue.consumer;
+    while (consumer !== null && queue.buffer.length > 0 && (consumer.prefetch === 0 || consumer.unacked < consumer.prefetch)) {
+      const delivery = queue.buffer.shift();
+      if (delivery === undefined) break;
+      consumer.unacked += 1;
+      const message: CommandMessage = { content: delivery.content, fields: { exchange: delivery.exchange, routingKey: delivery.routingKey }, properties: { replyTo: delivery.replyTo } };
+      consumer.channel.track(message, queue);
+      setImmediate(() => {
+        if (consumer.channel.closed || queue.consumer !== consumer) return;
+        consumer.onMessage(message);
+      });
+    }
+  }
+  /** The broker cancels the consumer of the queue (basic.cancel: the queue was deleted, a node went down): the callback gets null. */
+  cancel(queue: string): void {
+    const target = this.queues.get(queue);
+    const consumer = target?.consumer ?? null;
+    if (target === undefined || consumer === null) return;
+    target.consumer = null;
+    consumer.onMessage(null);
+  }
+  /** The queue of the n-th connected process that is bound to the exchange (its requests). */
+  requestQueue(index: number): string {
+    const owner = [...this.connections][index];
+    const queue = [...this.queues.values()].find((q) => q.owner === owner && this.bindings.some((b) => b.queue === q.name && b.exchange === COMMANDS_EXCHANGE));
+    if (queue === undefined) throw new Error(`no request queue of process ${String(index)}`);
+    return queue.name;
+  }
+  /** Every queue of the n-th connected process. */
+  queuesOf(index: number): string[] {
+    const owner = [...this.connections][index];
+    return [...this.queues.values()].filter((q) => q.owner === owner).map((q) => q.name);
   }
   down(): void {
     this.up = false;
@@ -155,8 +230,8 @@ async function until(check: () => boolean, ms = 2000): Promise<void> {
   }
 }
 
-async function relayOn(broker: FakeBroker, handler: CommandHandler | null, replyTimeoutMs = 300): Promise<CommandRelay> {
-  const relay = new CommandRelay({ url: 'amqp://broker', connect: broker.connect, replyTimeoutMs, backoff: { initialMs: 5, maxMs: 20, factor: 2 } }, logger);
+async function relayOn(broker: FakeBroker, handler: CommandHandler | null, replyTimeoutMs = 300, now?: () => number): Promise<CommandRelay> {
+  const relay = new CommandRelay({ url: 'amqp://broker', connect: broker.connect, replyTimeoutMs, backoff: { initialMs: 5, maxMs: 20, factor: 2 }, ...(now === undefined ? {} : { now }) }, logger);
   if (handler !== null) relay.serve(handler);
   relays.push(relay);
   relay.start();
@@ -169,6 +244,14 @@ const AGENT = randomUUID();
 const CHECK = randomUUID();
 const request = { orgId: ORG, agentId: AGENT, checkId: CHECK };
 const silent: CommandHandler = () => Promise.resolve('not_connected');
+const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
+/** A request as another process would publish it, due `inMs` from now. */
+const requestTo = (queue: string, inMs: number, body?: Buffer): Delivery => ({
+  exchange: COMMANDS_EXCHANGE,
+  routingKey: RUN_NOW_KEY,
+  content: body ?? encodeRequest(randomUUID(), request, Date.now() + inMs),
+  replyTo: queue,
+});
 
 describe('asking the other processes', () => {
   it('the process holding the agent runs it and its answer comes back; the others stay silent', async () => {
@@ -219,6 +302,20 @@ describe('asking the other processes', () => {
     expect(holder.dropped('handler_failed')).toBe(1);
   });
 
+  it('a handler that throws at once is `failed` too', async () => {
+    const broker = new FakeBroker();
+    const asking = await relayOn(broker, silent, 5_000);
+    const holder = await relayOn(
+      broker,
+      () => {
+        throw new Error('bug');
+      },
+      5_000,
+    );
+    expect(await asking.ask(request)).toBe('failed');
+    expect(holder.dropped('handler_failed')).toBe(1);
+  });
+
   it('the first reply wins; a second holder is counted as a late reply', async () => {
     const broker = new FakeBroker();
     const asking = await relayOn(broker, silent);
@@ -252,6 +349,109 @@ describe('asking the other processes', () => {
     expect(await asked).toBe('sent');
     await until(() => holderChannel?.acked === 1);
   });
+});
+
+describe('T-360: hanging requests, deadlines, cancelled consumers', () => {
+  it('replies to this process are delivered while PREFETCH requests of others hang in its handler', async () => {
+    const broker = new FakeBroker();
+    const other = randomUUID();
+    // Process A hangs on every request of the agent `other` (a store that never answers); the agent asked for is held by C.
+    const a = await relayOn(broker, (r) => (r.agentId === other ? never() : Promise.resolve('not_connected')), 5_000);
+    const b = await relayOn(broker, silent, 5_000);
+    await relayOn(broker, (r) => Promise.resolve(r.agentId === AGENT ? 'sent' : 'not_connected'), 5_000);
+    const hanging = Array.from({ length: PREFETCH }, () => b.ask({ orgId: ORG, agentId: other, checkId: CHECK }));
+    // Every request slot of A is taken by a request that does not end.
+    await until(() => broker.routed.filter((d) => d.exchange === COMMANDS_EXCHANGE).length === PREFETCH);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const started = Date.now();
+    expect(await a.ask(request)).toBe('sent');
+    expect(Date.now() - started).toBeLessThan(2_000);
+    await a.stop();
+    await b.stop();
+    expect(new Set(await Promise.all(hanging))).toEqual(new Set(['unreachable']));
+  });
+
+  it('a handler still running at the deadline of its request is given up: acked, nothing answered, the next request is handled', async () => {
+    const broker = new FakeBroker();
+    const HANG = randomUUID();
+    const quick = await relayOn(broker, silent, 100);
+    const patient = await relayOn(broker, silent, 2_000);
+    const holder = await relayOn(broker, (r) => (r.checkId === HANG ? never() : Promise.resolve('sent')), 2_000);
+    const hanging = Array.from({ length: PREFETCH }, () => quick.ask({ orgId: ORG, agentId: AGENT, checkId: HANG }));
+    await until(() => broker.routed.filter((d) => d.exchange === COMMANDS_EXCHANGE).length === PREFETCH);
+    // Asked while the holder is full: handled once the hanging requests passed their deadline (100 ms), long before its own (2 s).
+    const started = Date.now();
+    expect(await patient.ask(request)).toBe('sent');
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(new Set(await Promise.all(hanging))).toEqual(new Set(['not_connected']));
+    expect(holder.dropped('handler_timeout')).toBe(PREFETCH);
+    // Only the request in time was answered.
+    expect(broker.routed.filter((d) => d.exchange === '')).toHaveLength(1);
+  });
+
+  it('a deadline far in the future is cut to the reply timeout of the holder', async () => {
+    const broker = new FakeBroker();
+    const holder = await relayOn(broker, () => never(), 100);
+    broker.put(broker.requestQueue(0), requestTo('amq.gen-x1', 3_600_000));
+    await until(() => holder.dropped('handler_timeout') === 1, 1_000);
+    expect(broker.routed).toEqual([]);
+  });
+
+  it('a request past its deadline is dropped as expired before the handler runs, and acked; exactly at the deadline too', async () => {
+    const broker = new FakeBroker();
+    const clock = { now: 1_000_000_000 };
+    const calls: unknown[] = [];
+    const holder = await relayOn(
+      broker,
+      (r) => {
+        calls.push(r);
+        return Promise.resolve('sent');
+      },
+      300,
+      () => clock.now,
+    );
+    const queue = broker.requestQueue(0);
+    const [channel] = [...broker.channels];
+    broker.put(queue, requestTo('amq.gen-x1', 0, encodeRequest(randomUUID(), request, clock.now - 1)));
+    broker.put(queue, requestTo('amq.gen-x1', 0, encodeRequest(randomUUID(), request, clock.now)));
+    await until(() => holder.dropped('expired') === 2);
+    expect(calls).toEqual([]);
+    expect(broker.routed).toEqual([]);
+    await until(() => channel?.acked === 2);
+    // One millisecond left: it runs.
+    broker.put(queue, requestTo('amq.gen-x1', 0, encodeRequest(randomUUID(), request, clock.now + 1)));
+    await until(() => calls.length === 1);
+  });
+
+  it('the asking process puts its deadline (its clock + the reply timeout) into the request', async () => {
+    const broker = new FakeBroker();
+    const asking = await relayOn(broker, null, 300, () => 5_000_000);
+    void asking.ask(request);
+    await until(() => broker.routed.length === 1);
+    const [sent] = broker.routed;
+    const body: unknown = JSON.parse(sent?.content.toString('utf8') ?? 'null');
+    expect(body).toMatchObject({ v: 2, kind: 'run_now', expires_at: 5_000_300 });
+  });
+
+  for (const which of ['request', 'reply'] as const) {
+    it(`a ${which} consumer cancelled by the broker drops the connection: waiting asks end unreachable, the relay reconnects`, async () => {
+      const broker = new FakeBroker();
+      const asking = await relayOn(broker, silent, 5_000);
+      const pending = asking.ask(request);
+      await until(() => broker.routed.length === 1);
+      const [first] = broker.connections;
+      const queues = broker.queuesOf(0);
+      const requests = broker.requestQueue(0);
+      const target = which === 'request' ? requests : (queues.find((q) => q !== requests) ?? requests);
+      broker.cancel(target);
+      expect(await pending).toBe('unreachable');
+      await until(() => first?.closed === true);
+      await until(() => asking.connected && [...broker.connections].length === 1 && [...broker.connections][0] !== first);
+      // The new connection works both ways.
+      await relayOn(broker, () => Promise.resolve('sent'));
+      expect(await asking.ask(request)).toBe('sent');
+    });
+  }
 });
 
 describe('without a broker', () => {
@@ -313,21 +513,35 @@ describe('without a broker', () => {
 
 describe('nothing from the broker is trusted', () => {
   const requestId = randomUUID();
-  const valid = { exchange: COMMANDS_EXCHANGE, routingKey: RUN_NOW_KEY, content: encodeRequest(requestId, request), replyTo: 'amq.gen-x1' };
+  const expiresAt = 4_000_000_000_000;
+  const wire = (fields: Record<string, unknown>): Buffer =>
+    Buffer.from(JSON.stringify({ v: 2, kind: 'run_now', request_id: requestId, org_id: ORG, agent_id: AGENT, check_id: CHECK, expires_at: expiresAt, ...fields }));
+  const valid = { exchange: COMMANDS_EXCHANGE, routingKey: RUN_NOW_KEY, content: encodeRequest(requestId, request, expiresAt), replyTo: 'amq.gen-x1' };
 
   it('parses a valid request and reply, ids lower-cased', () => {
-    const upper = encodeRequest(requestId.toUpperCase(), { orgId: ORG.toUpperCase(), agentId: AGENT.toUpperCase(), checkId: CHECK.toUpperCase() });
-    expect(parseRequest({ fields: valid, content: upper, properties: { replyTo: 'amq.gen-x1' } })).toEqual({ request, requestId, replyTo: 'amq.gen-x1' });
+    const upper = encodeRequest(requestId.toUpperCase(), { orgId: ORG.toUpperCase(), agentId: AGENT.toUpperCase(), checkId: CHECK.toUpperCase() }, expiresAt);
+    expect(parseRequest({ fields: valid, content: upper, properties: { replyTo: 'amq.gen-x1' } })).toEqual({ request, requestId, replyTo: 'amq.gen-x1', expiresAt });
     expect(parseReply({ fields: { exchange: '', routingKey: 'amq.gen-x1' }, content: encodeReply(requestId, 'sent'), properties: {} })).toEqual({ requestId, outcome: 'sent' });
+  });
+
+  it('a request of the largest size still fits MAX_COMMAND_BYTES', () => {
+    expect(encodeRequest(requestId, request, Number.MAX_SAFE_INTEGER).length).toBeLessThan(MAX_COMMAND_BYTES);
   });
 
   const refusals: [string, Partial<Delivery>, string][] = [
     ['too large', { content: Buffer.from(JSON.stringify({ pad: 'x'.repeat(MAX_COMMAND_BYTES) })) }, 'too_large'],
     ['not JSON', { content: Buffer.from('{nope') }, 'not_json'],
-    ['an unknown field', { content: Buffer.from(JSON.stringify({ v: 1, kind: 'run_now', request_id: requestId, org_id: ORG, agent_id: AGENT, check_id: CHECK, extra: 1 })) }, 'unknown_field'],
-    ['a malformed id', { content: Buffer.from(JSON.stringify({ v: 1, kind: 'run_now', request_id: requestId, org_id: 'x', agent_id: AGENT, check_id: CHECK })) }, 'invalid'],
-    ['another version', { content: Buffer.from(JSON.stringify({ v: 2, kind: 'run_now', request_id: requestId, org_id: ORG, agent_id: AGENT, check_id: CHECK })) }, 'invalid'],
+    ['an unknown field', { content: wire({ extra: 1 }) }, 'unknown_field'],
+    ['a malformed id', { content: wire({ org_id: 'x' }) }, 'invalid'],
+    ['the format before T-360 (v 1, no deadline)', { content: Buffer.from(JSON.stringify({ v: 1, kind: 'run_now', request_id: requestId, org_id: ORG, agent_id: AGENT, check_id: CHECK })) }, 'invalid'],
+    ['another version', { content: wire({ v: 3 }) }, 'invalid'],
+    ['no deadline', { content: wire({ expires_at: undefined }) }, 'invalid'],
+    ['a deadline that is not an integer', { content: wire({ expires_at: 1.5 }) }, 'invalid'],
+    ['a deadline as a string', { content: wire({ expires_at: String(expiresAt) }) }, 'invalid'],
+    ['a negative deadline', { content: wire({ expires_at: -1 }) }, 'invalid'],
+    ['a deadline beyond safe integers', { content: wire({ expires_at: 1e300 }) }, 'invalid'],
     ['another routing key', { routingKey: 'other' }, 'wrong_route'],
+    ['the default exchange', { exchange: '' }, 'wrong_route'],
     ['a reply queue that is a named queue', { replyTo: 'dozor.agent.results' }, 'bad_reply_to'],
     ['no reply queue', { replyTo: undefined }, 'bad_reply_to'],
     ['a reply queue of another type', { replyTo: 42 }, 'bad_reply_to'],
@@ -340,10 +554,8 @@ describe('nothing from the broker is trusted', () => {
         calls.push(r);
         return Promise.resolve('sent');
       });
-      const delivery = { ...valid, ...change };
-      // The routing key decides which queues get it; a wrong key is put into the holder's queue directly.
-      const channel = [...broker.channels][0];
-      channel?.deliver(delivery);
+      // Put into the holder's request queue directly, whatever its route says.
+      broker.put(broker.requestQueue(0), { ...valid, ...change });
       await until(() => holder.dropped(code as Parameters<CommandRelay['dropped']>[0]) === 1);
       expect(calls).toEqual([]);
       expect(broker.routed).toEqual([]);
@@ -357,24 +569,30 @@ describe('nothing from the broker is trusted', () => {
     const queue = broker.routed[0]?.replyTo;
     expect(typeof queue).toBe('string');
     const to = typeof queue === 'string' ? queue : '';
-    broker.inject({ exchange: '', routingKey: to, content: encodeReply(randomUUID(), 'sent'), replyTo: undefined });
-    broker.inject({ exchange: '', routingKey: to, content: Buffer.from(JSON.stringify({ v: 1, kind: 'run_now_reply', request_id: randomUUID(), outcome: 'hacked' })), replyTo: undefined });
+    broker.route({ exchange: '', routingKey: to, content: encodeReply(randomUUID(), 'sent'), replyTo: undefined });
+    broker.route({ exchange: '', routingKey: to, content: Buffer.from(JSON.stringify({ v: 1, kind: 'run_now_reply', request_id: randomUUID(), outcome: 'hacked' })), replyTo: undefined });
     expect(await pending).toBe('not_connected');
     expect(asking.dropped('late_reply')).toBe(1);
     expect(asking.dropped('invalid')).toBe(1);
   });
 
-  it('a request through the default exchange is read as a reply and dropped', async () => {
+  it('a request sent to a reply queue is not a reply, and is never run', async () => {
     const broker = new FakeBroker();
     const calls: unknown[] = [];
     const holder = await relayOn(broker, (r) => {
       calls.push(r);
       return Promise.resolve('sent');
     });
-    const queue = [...broker.channels][0]?.queue ?? '';
-    broker.inject({ exchange: '', routingKey: queue, content: encodeRequest(randomUUID(), request), replyTo: 'amq.gen-x1' });
+    const pending = holder.ask({ orgId: ORG, agentId: randomUUID(), checkId: CHECK });
+    await until(() => broker.routed.length >= 1);
+    const replyQueue = broker.routed[0]?.replyTo;
+    const to = typeof replyQueue === 'string' ? replyQueue : '';
+    broker.route({ exchange: '', routingKey: to, content: encodeRequest(randomUUID(), request, Date.now() + 1_000), replyTo: 'amq.gen-x1' });
     await until(() => holder.dropped('unknown_field') === 1);
-    expect(calls).toEqual([]);
+    // Only its own request (another agent) reached the handler.
+    await until(() => calls.length === 1);
+    expect(calls).not.toContainEqual(request);
+    await pending;
   });
 });
 
@@ -394,14 +612,14 @@ class FakeLive implements LiveConnection {
 }
 
 describe('AgentCommands over the relay: the agent is held by another API process', () => {
-  async function process_(broker: FakeBroker, now: () => number = Date.now): Promise<{ registry: AgentRegistry; commands: AgentCommands }> {
+  async function process_(broker: FakeBroker, now: () => number = Date.now): Promise<{ registry: AgentRegistry; commands: AgentCommands; relay: CommandRelay }> {
     const registry = new AgentRegistry();
     const relay = new CommandRelay({ url: 'amqp://broker', connect: broker.connect, replyTimeoutMs: 300 }, logger);
     relays.push(relay);
     const commands = new AgentCommands(registry, { relay, now });
     commands.onModuleInit();
     await until(() => relay.connected);
-    return { registry, commands };
+    return { registry, commands, relay };
   }
 
   it('process A asks, process B holds the connection and sends; the cooldown of B holds for every asking process', async () => {
@@ -416,6 +634,21 @@ describe('AgentCommands over the relay: the agent is held by another API process
     // Another process asks for the same check within the cooldown: the holder refuses, the agent is not asked again.
     expect(await c.commands.runNow(ORG, AGENT, CHECK)).toBe('rate_limited');
     expect(await b.commands.runNow(ORG, AGENT, CHECK)).toBe('rate_limited');
+    expect(live.calls).toBe(1);
+  });
+
+  it('an ask that reached the holder after its deadline sends nothing and reserves no cooldown (T-360)', async () => {
+    const broker = new FakeBroker();
+    const a = await process_(broker);
+    const b = await process_(broker);
+    const live = new FakeLive({ agentId: AGENT, orgId: ORG });
+    b.registry.add(AGENT, live);
+    broker.put(broker.requestQueue(1), requestTo('amq.gen-x1', -1));
+    await until(() => b.relay.dropped('expired') === 1);
+    expect(live.calls).toBe(0);
+    expect(b.commands.cooldowns).toBe(0);
+    // Asked again in time: sent, not rate_limited.
+    expect(await a.commands.runNow(ORG, AGENT, CHECK)).toBe('sent');
     expect(live.calls).toBe(1);
   });
 

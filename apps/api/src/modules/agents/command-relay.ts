@@ -1,13 +1,22 @@
 // `check.run_now` to an agent connected to ANOTHER API process (T-253). An agent holds one WSS connection to one API process; a
 // request of POST /checks/{id}/run may land on any of them. The relay asks the others over RabbitMQ:
 //
-//   - every API process declares the durable topic exchange COMMANDS_EXCHANGE and an exclusive, auto-delete, server-named queue of its
-//     own, bound with RUN_NOW_KEY; it consumes that queue with manual acks and at most PREFETCH requests handled at once;
-//   - the asking process publishes a request (non-persistent, `expiration` = the reply timeout, `reply_to` = its own queue) and waits
-//     for the first reply on its own queue, sent through the default exchange, for at most `replyTimeoutMs`;
+//   - every API process declares the durable topic exchange COMMANDS_EXCHANGE and two exclusive, auto-delete, server-named queues of
+//     its own: one for requests, bound with RUN_NOW_KEY, consumed with manual acks and at most PREFETCH requests handled at once; one
+//     for replies to this process, not bound, with a consumer of its own (prefetch is per consumer), so that replies never wait behind
+//     requests of others that hang (T-360);
+//   - the asking process publishes a request (non-persistent, `expiration` = the reply timeout, `reply_to` = its reply queue) with its
+//     deadline `expires_at` (its wall clock + the reply timeout, epoch ms) and waits for the first reply, sent through the default
+//     exchange, for at most `replyTimeoutMs`;
 //   - a process that holds a live connection of that agent of THAT company (the handler: AgentCommands.runLocal) runs it and answers;
 //     every other process stays silent. No reply in time: `not_connected`. The asking process gets its own request too and handles it
 //     like any other (it asked its registry first, so it stays silent unless the agent connected to it meanwhile).
+//   - a request at or past its deadline is dropped unread by the handler (`expired`): the asking process has given up, so nothing is
+//     sent to the agent and no cooldown is reserved for it. A handler still running at the deadline (at most the reply timeout of the
+//     holder, whatever the request says) is given up: the request is acked, nothing is answered (`handler_timeout`). The deadline is a
+//     wall-clock time of another process: clocks of the API processes are assumed to agree well within the reply timeout (NTP); a
+//     holder whose clock is ahead by more than that drops every request of the others.
+//   - a consumer cancelled by the broker (basic.cancel: its queue was deleted) closes the connection, and the reconnect follows.
 //
 // Nothing from the broker is trusted. A message is size-capped (MAX_COMMAND_BYTES) and parsed with a strict schema (an unknown field
 // drops it); a request must come through COMMANDS_EXCHANGE with RUN_NOW_KEY, a reply through the default exchange; `reply_to` must be a
@@ -38,6 +47,8 @@ export const REPLY_TIMEOUT_MS = 5_000;
 export const MAX_WAITING = 1_000;
 /** Requests of other processes handled at once by this one (the broker holds the rest). */
 export const PREFETCH = 32;
+/** Replies to this process taken at once at most; each is acked as soon as it is read, so this only paces a flood. */
+export const REPLY_PREFETCH = 64;
 
 /** What the holder answered. `failed`: its store failed while building the config.sync; nothing was sent. */
 export const REMOTE_OUTCOMES = ['sent', 'not_assigned', 'sync_too_large', 'busy', 'rate_limited', 'failed'] as const;
@@ -51,8 +62,11 @@ export interface RunNowRequest {
   readonly checkId: string;
 }
 
-/** The holder side: runs a request on a live connection of this process; `not_connected` means "not here", and nothing is answered. */
-export type CommandHandler = (request: RunNowRequest) => Promise<Exclude<RemoteOutcome, 'failed'> | 'not_connected'>;
+/**
+ * The holder side: runs a request on a live connection of this process; `not_connected` means "not here", and nothing is answered.
+ * `signal` aborts at the deadline of the request: a handler that sees it aborted must neither send nor reserve anything.
+ */
+export type CommandHandler = (request: RunNowRequest, signal: AbortSignal) => Promise<Exclude<RemoteOutcome, 'failed'> | 'not_connected'>;
 
 /** How AgentCommands reaches the other API processes (CommandRelay; tests may link processes in memory). */
 export interface CommandFanout {
@@ -65,7 +79,8 @@ export interface CommandFanout {
 }
 
 const Id = z.uuid();
-const RequestWire = z.strictObject({ v: z.literal(1), kind: z.literal('run_now'), request_id: Id, org_id: Id, agent_id: Id, check_id: Id });
+// v 2 (T-360) carries the deadline; a request of v 1 (no deadline) is refused as invalid.
+const RequestWire = z.strictObject({ v: z.literal(2), kind: z.literal('run_now'), request_id: Id, org_id: Id, agent_id: Id, check_id: Id, expires_at: z.int().min(0) });
 const ReplyWire = z.strictObject({ v: z.literal(1), kind: z.literal('run_now_reply'), request_id: Id, outcome: z.enum(REMOTE_OUTCOMES) });
 /** A queue the broker named (exclusive, auto-delete): the only kind a reply may be sent to. */
 const SERVER_NAMED_QUEUE = /^amq\.gen-[A-Za-z0-9_-]{1,64}$/;
@@ -102,10 +117,23 @@ export interface CommandRelayOptions {
   readonly backoff?: RelayBackoff;
   readonly random?: () => number;
   readonly connect?: (url: string, socketOptions: object) => Promise<CommandConnection>;
+  /** Wall clock, epoch ms (Date.now): the deadlines of requests are compared across processes. */
   readonly now?: () => number;
 }
 
-export type CommandDropReason = 'too_large' | 'not_json' | 'invalid' | 'unknown_field' | 'wrong_route' | 'bad_reply_to' | 'late_reply' | 'handler_failed' | 'publish_failed';
+/** `expired`: a request at or past its deadline when it arrived; `handler_timeout`: a handler still running at the deadline. */
+export type CommandDropReason =
+  | 'too_large'
+  | 'not_json'
+  | 'invalid'
+  | 'unknown_field'
+  | 'wrong_route'
+  | 'bad_reply_to'
+  | 'expired'
+  | 'late_reply'
+  | 'handler_failed'
+  | 'handler_timeout'
+  | 'publish_failed';
 
 class DropError extends Error {
   override readonly name = 'CommandDropError';
@@ -129,12 +157,17 @@ function parseWire<T>(schema: z.ZodType<T>, body: Buffer): T {
 }
 
 /** A request of another process (or this one) as the holder reads it: ids lower-cased, its reply queue checked. */
-export function parseRequest(message: CommandMessage): { readonly request: RunNowRequest; readonly requestId: string; readonly replyTo: string } {
+export function parseRequest(message: CommandMessage): { readonly request: RunNowRequest; readonly requestId: string; readonly replyTo: string; readonly expiresAt: number } {
   if (message.fields.exchange !== COMMANDS_EXCHANGE || message.fields.routingKey !== RUN_NOW_KEY) throw new DropError('wrong_route');
   const wire = parseWire(RequestWire, message.content);
   const replyTo = message.properties.replyTo;
   if (typeof replyTo !== 'string' || !SERVER_NAMED_QUEUE.test(replyTo)) throw new DropError('bad_reply_to');
-  return { request: { orgId: wire.org_id.toLowerCase(), agentId: wire.agent_id.toLowerCase(), checkId: wire.check_id.toLowerCase() }, requestId: wire.request_id.toLowerCase(), replyTo };
+  return {
+    request: { orgId: wire.org_id.toLowerCase(), agentId: wire.agent_id.toLowerCase(), checkId: wire.check_id.toLowerCase() },
+    requestId: wire.request_id.toLowerCase(),
+    replyTo,
+    expiresAt: wire.expires_at,
+  };
 }
 
 /** A reply to a request of this process. */
@@ -144,8 +177,11 @@ export function parseReply(message: CommandMessage): { readonly requestId: strin
   return { requestId: wire.request_id.toLowerCase(), outcome: wire.outcome };
 }
 
-export function encodeRequest(requestId: string, request: RunNowRequest): Buffer {
-  return Buffer.from(JSON.stringify({ v: 1, kind: 'run_now', request_id: requestId, org_id: request.orgId, agent_id: request.agentId, check_id: request.checkId }));
+/** `expiresAt`: the deadline of the request, epoch ms of the asking process. */
+export function encodeRequest(requestId: string, request: RunNowRequest, expiresAt: number): Buffer {
+  return Buffer.from(
+    JSON.stringify({ v: 2, kind: 'run_now', request_id: requestId, org_id: request.orgId, agent_id: request.agentId, check_id: request.checkId, expires_at: expiresAt }),
+  );
 }
 
 export function encodeReply(requestId: string, outcome: RemoteOutcome): Buffer {
@@ -162,7 +198,8 @@ function reason(error: unknown): string {
 interface Outlet {
   readonly connection: CommandConnection;
   readonly channel: CommandChannel;
-  readonly queue: string;
+  /** The reply queue of this process (`reply_to` of its requests). */
+  readonly replies: string;
 }
 
 interface Waiting {
@@ -254,7 +291,8 @@ export class CommandRelay implements CommandFanout {
     if (this.#closed || outlet === null) return Promise.resolve('unreachable');
     if (this.#waiting.size >= MAX_WAITING) return Promise.resolve('busy');
     const requestId = randomUUID();
-    const body = encodeRequest(requestId, { orgId: request.orgId.toLowerCase(), agentId: request.agentId.toLowerCase(), checkId: request.checkId.toLowerCase() });
+    const expiresAt = this.#now() + this.#replyTimeoutMs;
+    const body = encodeRequest(requestId, { orgId: request.orgId.toLowerCase(), agentId: request.agentId.toLowerCase(), checkId: request.checkId.toLowerCase() }, expiresAt);
     return new Promise<AskOutcome>((resolve) => {
       const armed: { timer: NodeJS.Timeout | null } = { timer: null };
       const entry: Waiting = {
@@ -274,7 +312,7 @@ export class CommandRelay implements CommandFanout {
           persistent: false,
           // A request nobody took within the wait is worth nothing: the broker drops it.
           expiration: String(this.#replyTimeoutMs),
-          replyTo: outlet.queue,
+          replyTo: outlet.replies,
           messageId: requestId,
         });
       } catch (error) {
@@ -347,16 +385,32 @@ export class CommandRelay implements CommandFanout {
       channel.on('close', () => {
         if (!lost && !this.#closed) void connection.close().catch(() => undefined);
       });
+      // The broker cancelled a consumer (its queue was deleted): the channel stays open but nothing more arrives on that queue, so the
+      // connection is dropped and the reconnect declares everything again.
+      const cancelled = (): void => {
+        if (lost || this.#closed) return;
+        this.#logger.warn('agents.command_relay_consumer_cancelled', {});
+        if (outlet !== null && this.#outlet === outlet) {
+          this.#outlet = null;
+          this.#failWaiting();
+        }
+        void connection.close().catch(() => undefined);
+      };
       await channel.assertExchange(COMMANDS_EXCHANGE, 'topic', { durable: true });
-      // Server-named, exclusive, auto-delete: the queue lives as long as this connection; a restarted process starts empty.
-      const { queue } = await channel.assertQueue('', { exclusive: true, autoDelete: true, durable: false });
-      await channel.bindQueue(queue, COMMANDS_EXCHANGE, RUN_NOW_KEY);
+      // Server-named, exclusive, auto-delete: the queues live as long as this connection; a restarted process starts empty.
+      const requests = await channel.assertQueue('', { exclusive: true, autoDelete: true, durable: false });
+      await channel.bindQueue(requests.queue, COMMANDS_EXCHANGE, RUN_NOW_KEY);
+      // Not bound: only replies sent to it by name. A queue and a consumer of their own, so replies never wait behind requests.
+      const replies = await channel.assertQueue('', { exclusive: true, autoDelete: true, durable: false });
+      // basic.qos without `global` applies to each consumer started after it on this channel.
       await channel.prefetch(PREFETCH);
-      await channel.consume(queue, (message) => this.#receive(channel, message), { noAck: false });
+      await channel.consume(requests.queue, (message) => (message === null ? cancelled() : this.#request(channel, message)), { noAck: false });
+      await channel.prefetch(REPLY_PREFETCH);
+      await channel.consume(replies.queue, (message) => (message === null ? cancelled() : this.#reply(channel, message)), { noAck: false });
       if (this.#closed) throw new FoundationError('the command relay was stopped while connecting');
       if (lost) throw new FoundationError('the connection was lost while connecting');
       this.#connection = connection;
-      outlet = { connection, channel, queue };
+      outlet = { connection, channel, replies: replies.queue };
       this.#outlet = outlet;
       this.#logger.info('agents.command_relay_connected', {});
     } catch (error) {
@@ -367,14 +421,8 @@ export class CommandRelay implements CommandFanout {
     }
   }
 
-  #receive(channel: CommandChannel, message: CommandMessage | null): void {
-    // null: the broker cancelled the consumer; the channel closes and the reconnect follows.
-    if (message === null) return;
-    if (message.fields.exchange === '') {
-      this.#reply(message);
-      this.#ack(channel, message);
-      return;
-    }
+  /** A message of the request queue. */
+  #request(channel: CommandChannel, message: CommandMessage): void {
     let parsed: ReturnType<typeof parseRequest>;
     try {
       parsed = parseRequest(message);
@@ -383,11 +431,22 @@ export class CommandRelay implements CommandFanout {
       this.#ack(channel, message);
       return;
     }
-    // Acked when handled: PREFETCH bounds the requests this process runs at once.
-    void this.#handle(channel, parsed).finally(() => this.#ack(channel, message));
+    // Time left, capped by the reply timeout of this process (a forged deadline far ahead holds a slot no longer). A NaN clock fails
+    // closed: the request is dropped.
+    const left = Math.min(parsed.expiresAt - this.#now(), this.#replyTimeoutMs);
+    if (!(left > 0)) {
+      // The asking process has given up: running it now would only use the agent's cooldown for nobody.
+      this.#drop('expired');
+      this.#ack(channel, message);
+      return;
+    }
+    // Acked when handled or at its deadline: PREFETCH bounds the requests this process runs at once, a hanging one only until then.
+    void this.#handle(channel, parsed, left).finally(() => this.#ack(channel, message));
   }
 
-  #reply(message: CommandMessage): void {
+  /** A message of the reply queue; acked at once. */
+  #reply(channel: CommandChannel, message: CommandMessage): void {
+    this.#ack(channel, message);
     let reply: ReturnType<typeof parseReply>;
     try {
       reply = parseReply(message);
@@ -401,16 +460,30 @@ export class CommandRelay implements CommandFanout {
     else entry.settle(reply.outcome);
   }
 
-  async #handle(channel: CommandChannel, parsed: ReturnType<typeof parseRequest>): Promise<void> {
+  async #handle(channel: CommandChannel, parsed: ReturnType<typeof parseRequest>, left: number): Promise<void> {
     const handler = this.#handler;
     if (handler === null) return;
-    let outcome: RemoteOutcome | 'not_connected';
-    try {
-      outcome = await handler(parsed.request);
-    } catch {
-      // The store of the holder failed: the asking process hears it at once instead of waiting for the timeout.
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), left);
+    timer.unref();
+    const expired = new Promise<'expired'>((resolve) => deadline.signal.addEventListener('abort', () => resolve('expired'), { once: true }));
+    // The store of the holder failed: the asking process hears it at once instead of waiting for the timeout.
+    const failed = (): 'failed' => {
       this.#drop('handler_failed');
-      outcome = 'failed';
+      return 'failed';
+    };
+    let run: Promise<RemoteOutcome | 'not_connected'>;
+    try {
+      run = handler(parsed.request, deadline.signal).catch(failed);
+    } catch {
+      run = Promise.resolve(failed());
+    }
+    const outcome = await Promise.race([run, expired]);
+    clearTimeout(timer);
+    if (outcome === 'expired') {
+      // The asking process has given up; whatever the handler still does is not answered (its end is not awaited).
+      this.#drop('handler_timeout');
+      return;
     }
     if (outcome === 'not_connected') return;
     try {

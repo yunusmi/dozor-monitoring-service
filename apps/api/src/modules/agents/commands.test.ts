@@ -1,6 +1,6 @@
 // AgentCommands (T-253): the holder side (company check, cooldown per agent and check) and the way to the other processes.
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AskOutcome, CommandFanout, CommandHandler, RunNowRequest } from './command-relay.ts';
 import { AgentCommands, MAX_COOLDOWN_ENTRIES, RUN_NOW_COOLDOWN_MS } from './commands.ts';
 import { AgentRegistry, type LiveConnection, type RunNowOutcome } from './registry.ts';
@@ -118,6 +118,30 @@ describe('the holder: a live connection of this process', () => {
     expect(commands.cooldowns).toBe(1);
   });
 
+  it('the cooldown runs on a monotonic clock: a wall clock moved forward or back changes nothing (T-360)', async () => {
+    const registry = new AgentRegistry();
+    const live = new FakeLive({ agentId: AGENT, orgId: ORG });
+    registry.add(AGENT, live);
+    // The wall clock is replaced before the commands are built, so a clock taken from Date would be this one.
+    const real = Date.now.bind(Date);
+    const wall = { offset: 0 };
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => real() + wall.offset);
+    try {
+      const commands = new AgentCommands(registry, { cooldownMs: 50 });
+      expect(await commands.runNow(ORG, AGENT, CHECK)).toBe('sent');
+      // An hour forward at once: the cooldown is not over.
+      wall.offset = 3_600_000;
+      expect(await commands.runNow(ORG, AGENT, CHECK)).toBe('rate_limited');
+      // An hour back: the cooldown still ends after its 50 ms.
+      wall.offset = -3_600_000;
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      expect(await commands.runNow(ORG, AGENT, CHECK)).toBe('sent');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(live.asked).toEqual([CHECK, CHECK]);
+  });
+
   it('refuses a cooldown that is not a non-negative integer', () => {
     for (const cooldownMs of [-1, 1.5, Number.NaN]) expect(() => new AgentCommands(new AgentRegistry(), { cooldownMs })).toThrow(RangeError);
   });
@@ -156,9 +180,24 @@ describe('the other API processes', () => {
     const serve = fanout.handler;
     expect(serve).not.toBeNull();
     if (serve === null) return;
-    expect(await serve({ orgId: randomUUID(), agentId: AGENT, checkId: CHECK })).toBe('not_connected');
-    expect(await serve({ orgId: ORG, agentId: AGENT, checkId: CHECK })).toBe('sent');
-    expect(await serve({ orgId: ORG, agentId: AGENT, checkId: CHECK })).toBe('rate_limited');
+    expect(await serve({ orgId: randomUUID(), agentId: AGENT, checkId: CHECK }, new AbortController().signal)).toBe('not_connected');
+    expect(await serve({ orgId: ORG, agentId: AGENT, checkId: CHECK }, new AbortController().signal)).toBe('sent');
+    expect(await serve({ orgId: ORG, agentId: AGENT, checkId: CHECK }, new AbortController().signal)).toBe('rate_limited');
+    expect(live.asked).toEqual([CHECK]);
+  });
+
+  it('a request past its deadline is skipped: nothing is sent and no cooldown is reserved (T-360)', async () => {
+    const fanout = new StubFanout('not_connected');
+    const { live, commands } = holder(undefined, fanout);
+    const serve = fanout.handler;
+    expect(serve).not.toBeNull();
+    if (serve === null) return;
+    const request = { orgId: ORG, agentId: AGENT, checkId: CHECK };
+    expect(await serve(request, AbortSignal.abort())).toBe('not_connected');
+    expect(live.asked).toEqual([]);
+    expect(commands.cooldowns).toBe(0);
+    // The next request in time is sent, not refused by a cooldown the skipped one would have reserved.
+    expect(await serve(request, new AbortController().signal)).toBe('sent');
     expect(live.asked).toEqual([CHECK]);
   });
 

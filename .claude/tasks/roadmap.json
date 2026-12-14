@@ -6966,9 +6966,11 @@
         "T-153"
       ],
       "owns": [
-        "packages/database/migrations/**"
+        "packages/database/migrations/0004-09-*",
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration adds the index",
         "up-down-up on a slot DB",
@@ -6978,8 +6980,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-14T21:46:29.363Z"
     },
     {
       "id": "T-187",
@@ -11741,7 +11743,7 @@
       "owns": [
         "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each listed minor fixed or documented with a test that fails without the fix"
       ],
@@ -11749,8 +11751,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-14T21:46:29.550Z"
     },
     {
       "id": "T-331",

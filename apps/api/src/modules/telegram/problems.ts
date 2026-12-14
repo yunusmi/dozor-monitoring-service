@@ -1,6 +1,8 @@
 // The X8 banner: Telegram channels of the company whose chat refuses messages (written by the worker's Telegram sender), with the
 // Telegram deliveries of the channel still waiting in the outbox and the minutes until the oldest one expires (60 min after its
 // creation or due time, the outbox expiry of core). Needs the table telegram_chat_problems (migration of the T-053 follow-up, README.md).
+// A disabled channel is left out (T-363): the sender cancels its deliveries and never clears its row; the channel PATCH deletes the row
+// too (alerting channels-store.ts clearTelegramProblemOnChange), this filter also covers a row marked again after that.
 import { SPEC_OUTBOX_POLICY } from '@dozor/core/notify';
 import type { Query } from '../incidents/escalate.ts';
 import { CHAT_PROBLEM_KINDS } from './descriptors.ts';
@@ -20,7 +22,7 @@ export async function readProblems(query: Query, orgId: string, nowMs: number): 
   const rows = await query(
     `SELECT p.channel_id, c.name, p.problem, p.since, q.queued, q.oldest
        FROM telegram_chat_problems p
-       JOIN notification_channels c ON c.org_id = p.org_id AND c.id = p.channel_id
+       JOIN notification_channels c ON c.org_id = p.org_id AND c.id = p.channel_id AND c.enabled
        CROSS JOIN LATERAL (
          SELECT count(*)::int AS queued,
                 min(GREATEST(o.created_at, LEAST(coalesce(o.due_at, o.created_at), o.created_at + interval '60 minutes'))) AS oldest

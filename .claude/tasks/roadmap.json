@@ -11814,7 +11814,8 @@
         "apps/worker/src/notifier/core/README.md",
         "apps/worker/src/notifier/oncall/planner.ts",
         "apps/worker/src/notifier/push/sender.ts",
-        "apps/worker/src/notifier/push/README.md"
+        "apps/worker/src/notifier/push/README.md",
+        "apps/api/src/modules/alerting/channels.controller.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12691,18 +12692,20 @@
         "packages/database/migrations/0004-04-*",
         "packages/database/src/models/core/access.ts",
         "packages/database/src/models/core/recorded.ts",
-        "packages/database/src/client/integration/migrations.integration.ts"
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "packages/database/migrations/0004-06-*",
+        "packages/database/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "expired idempotency_keys rows are deleted by the janitor in bounded batches, live ones never",
         "dozor_system gets only the grants it needs (reversible migration, up-down-up)",
         "tests"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer aa4233d915f776924 APPROVED r1 with minors; orchestrator asks the renumber 0004-04 -> 0004-06 (T-177 precedent: rollback would undo 0004-05 telegram first), README grant table, janitor.ts header, re-take wait assert",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-14T11:15:01.251Z"
     },
@@ -12854,14 +12857,16 @@
         "apps/api/src/modules/telegram/telegram.integration.ts",
         "apps/api/src/modules/alerting/channels.controller.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "disabled channel: no banner item",
         "disable or address edit deletes the problem row in the same transaction",
         "integration tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "orchestrator after main merge: api telegram + channels integration 30/30 on t363a/b; api typecheck+lint green, unit 1375/1375; check-diff OK 5 files"
+      ],
+      "review": "reviewer a9c5c255d4b31b01f APPROVED r1 (on condition of the integration run, done by the orchestrator); minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
@@ -12881,14 +12886,16 @@
         "apps/worker/src/notifier/core/audience.ts",
         "apps/worker/src/notifier/core/audience.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a push company channel on a step either delivers per the spec or reports a dedicated code, never the email code",
         "unit tests",
         "no other channel type changes"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worker typecheck+lint green; worker unit 1275/1275 (implementer), notifier 502/502 (reviewer); audience.test 32 (4 fail before the fix); check-diff OK 2 files; unit-only change, no integration surface"
+      ],
+      "review": "reviewer a240548bb14833741 APPROVED r1; 4 minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",

@@ -15,6 +15,9 @@
 // Deletion (CHANNEL_DELETE): routes name a channel through a foreign key with ON DELETE CASCADE (migration 0002-04), so the schema
 // settles them: they go with the channel. Steps of escalation policies name it inside jsonb (`targets`, DATA_MODEL policy_steps, no
 // foreign key): DATA_MODEL does not settle what happens, so a named parameter decides, INTERIM `refuse` (409 naming the policies).
+//
+// The X8 banner of a telegram channel (T-363): a change that disables the channel or moves its address deletes its row of
+// telegram_chat_problems in the same transaction (clearTelegramProblemOnChange).
 import { StoredDataError, type ChannelRecord, type Tenant } from './store.ts';
 
 type Row = Readonly<Record<string, unknown>>;
@@ -181,6 +184,49 @@ export async function routedEvents(t: Tenant, channelId: string): Promise<string
 export async function deleteChannelRow(t: Tenant, channelId: string): Promise<void> {
   const rows = await t.query('DELETE FROM notification_channels WHERE org_id = $1 AND id = $2 RETURNING id', [t.orgId, channelId]);
   if (rows.length !== 1) throw new StoredDataError('the locked channel was not deleted');
+}
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * The address of a telegram channel as the worker's sender reads it (apps/worker notifier/telegram/sender.ts channelAddress): the chat,
+ * the forum topic (absent and null are the same: no topic) and the company bot (the name of its secret; absent and null: the shared bot).
+ * Every other member of the config, and the name, is not the address. null when the config is not one the sender would use.
+ */
+export function telegramAddressOf(config: unknown): string | null {
+  if (!isRecord(config)) return null;
+  const chat = config['chat_id'];
+  const topic = config['topic_id'] ?? null;
+  const ref = config['bot_token'] ?? null;
+  if (typeof chat !== 'string') return null;
+  if (topic !== null && !(typeof topic === 'number' && Number.isSafeInteger(topic))) return null;
+  const bot = ref === null ? null : isRecord(ref) && typeof ref['secret'] === 'string' ? ref['secret'] : undefined;
+  if (bot === undefined) return null;
+  return JSON.stringify([chat, topic, bot]);
+}
+
+/**
+ * Whether a change of a telegram channel makes its X8 banner (telegram_chat_problems) stale: the channel is now disabled (the sender
+ * cancels its deliveries as `channel_gone` and never clears the row), or its address changed (the refusal was of the old chat, topic or
+ * bot). A config the sender cannot read counts as changed. A change of the name or of anything else keeps the row.
+ */
+export function telegramProblemStale(before: Pick<ChannelRecord, 'type' | 'config'>, after: Pick<ChannelRecord, 'type' | 'enabled' | 'config'>): boolean {
+  if (after.type !== 'telegram') return false;
+  if (!after.enabled) return true;
+  const was = telegramAddressOf(before.config);
+  return was === null || was !== telegramAddressOf(after.config);
+}
+
+/**
+ * T-363: deletes the banner row of a telegram channel whose change made it stale (telegramProblemStale), in the transaction of the
+ * change. A deleted channel takes its row by the foreign key (ON DELETE CASCADE). A refusal of a message the worker sent to the old
+ * address before this commit can still mark the row again afterwards: the sender reads the config in one transaction, calls Telegram
+ * with none held and marks in another (worker notifier/telegram/sender.ts #outcome, state.ts), and its KEY SHARE lock of the channel does
+ * not wait for this change. That row then stays until the next message to the new address is taken.
+ */
+export async function clearTelegramProblemOnChange(t: Tenant, before: Pick<ChannelRecord, 'type' | 'config'>, after: Pick<ChannelRecord, 'id' | 'type' | 'enabled' | 'config'>): Promise<void> {
+  if (!telegramProblemStale(before, after)) return;
+  await t.query('DELETE FROM telegram_chat_problems WHERE org_id = $1 AND channel_id = $2', [t.orgId, after.id]);
 }
 
 /** The sentence of a refusal: the policies by name (stored labels, never a value of the request), and how many more there are. */

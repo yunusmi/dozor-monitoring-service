@@ -207,6 +207,13 @@ function addChannel(c: Common, out: Collector, channel: ChannelRow): void {
     out.problems.add('notifier.channel_malformed');
     return;
   }
+  // T-364, owner question: a push channel of the company has no address (contracts PushConfig is empty) and the handoff does not say
+  // whose devices it rings. It is reported with its own code, whatever its config and the senders of this instance, and gets nothing;
+  // the paged people still get push through their own push contacts. Never read as an email channel.
+  if (type === 'push') {
+    out.problems.add('notifier.push_channel_unsupported');
+    return;
+  }
   if (!isDeliveryChannel(type) || !c.senders.has(type)) {
     out.problems.add(`notifier.channel_unsupported.${type}`);
     return;
@@ -232,6 +239,7 @@ function addChannel(c: Common, out: Collector, channel: ChannelRow): void {
     out.add({ payload: { ...base, key, channel: 'telegram', target: { type: 'channel', channelId: channel.id } }, dueAtMs: null });
     return;
   }
+  // only email is left here (unknown types and push returned above)
   const { addresses, malformed } = emailAddresses(channel.config);
   if (malformed) out.problems.add('notifier.email_channel_malformed');
   for (const address of addresses) {

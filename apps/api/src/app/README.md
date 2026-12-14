@@ -17,7 +17,7 @@ names the variable and the problem, never the value. Modules read some variables
 | `RATE_LIMIT_CALLER_PER_MINUTE` | 600 | requests per minute of one caller (person, API token, agent) after authentication; 1..1000000 |
 | `CALLER_MAX_IN_FLIGHT` | 16 | requests of one caller running at once (an anonymous one by its address); 1..1000 |
 | `MACHINE_MAX_IN_FLIGHT` | 32 | requests of one agent or heartbeat URL running at once; 1..1000 |
-| `AMQP_URL` | none | RabbitMQ of the relays between API processes (realtime events, agent commands) and of agent results to the worker; the rule of the worker: `amqp://` only on this machine, `amqps://` for a remote host. None: one API process (refused with `NODE_ENV=production` by the agents module). Modules take it from the `AMQP_URL` token, not from the environment (the agents module does; the ws relay still reads the environment, to be moved in T-173) |
+| `AMQP_URL` | none | RabbitMQ of the relays between API processes (realtime events, agent commands) and of agent results to the worker; the rule of the worker: `amqp://` only on this machine, `amqps://` for a remote host. None: one API process (refused with `NODE_ENV=production` by the agents module). Modules (the ws relay, the agents command relay and results handoff) take it from the `AMQP_URL` token, never from the environment |
 
 The limit values are Q-72 (open) parameters. **Every limit is per process**: the address and caller windows, the in-flight caps and the
 heavy-read gates of the audit module live in the memory of ONE process. With N API processes behind a balancer a client gets up to N

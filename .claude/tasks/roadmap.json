@@ -11817,15 +11817,17 @@
         "apps/worker/src/notifier/push/README.md",
         "apps/api/src/modules/alerting/channels.controller.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "no test reaches a target the caller could not save",
         "shared bot stays refused until Q-114",
         "cooldown tested",
         "no secret or address logged"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "orchestrator after main merge: api alerting+channels integration 50/50 on t333a/b, worker channel-test+push integration 11/11 on t333a; implementer: api unit 1402, worker unit 1289, typecheck+lint green; check-diff OK 20 files"
+      ],
+      "review": "reviewer afd64302d1128618a APPROVED r1; post-review commit ae4b6cf6 CONFIRMED; minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",

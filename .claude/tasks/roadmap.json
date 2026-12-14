@@ -7678,7 +7678,13 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/core/src/config/rbac.ts",
         "packages/core/src/config/rbac.test.ts",
-        "apps/api/src/modules/checks/**"
+        "apps/api/src/modules/checks/**",
+        "apps/api/src/modules/heartbeat/heartbeat.integration.ts",
+        "apps/api/src/modules/heartbeat/signals.ts",
+        "apps/api/src/modules/heartbeat/README.md",
+        "packages/contracts/src/contract.test.ts",
+        "packages/contracts/src/common/check-config.ts",
+        "apps/web/src/features/heartbeat/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12709,7 +12715,8 @@
         "apps/api/src/modules/agents/commands.ts",
         "apps/api/src/modules/agents/commands.test.ts",
         "apps/api/src/modules/ws/relay.ts",
-        "apps/api/src/modules/ws/relay.test.ts"
+        "apps/api/src/modules/ws/relay.test.ts",
+        "apps/api/src/modules/agents/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

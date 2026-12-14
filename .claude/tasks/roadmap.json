@@ -6516,7 +6516,14 @@
         "apps/api/.env.example",
         "apps/api/src/app/config.ts",
         "apps/api/src/app/rate-limit.ts",
-        "apps/api/src/modules/ws/module.ts"
+        "apps/api/src/modules/ws/module.ts",
+        "apps/api/src/app/idempotency.ts",
+        "apps/api/src/app/bootstrap.ts",
+        "apps/api/src/app/tokens.ts",
+        "apps/api/src/app/index.ts",
+        "apps/api/src/modules/imports/idempotency.test.ts",
+        "apps/api/src/modules/imports/imports.integration.ts",
+        "apps/api/src/modules/agents/module.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

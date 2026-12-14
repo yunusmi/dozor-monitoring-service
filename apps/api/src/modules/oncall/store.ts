@@ -102,6 +102,12 @@ export interface SwapRecord {
   readonly decidedAt: Date | null;
 }
 
+export interface SwapFilter {
+  readonly status?: StoredSwapStatus;
+  /** incoming: the person was asked; outgoing: the person asked; both when absent. */
+  readonly direction?: 'incoming' | 'outgoing';
+}
+
 export interface NewSwap {
   readonly id: string;
   readonly scheduleId: string;
@@ -176,6 +182,13 @@ export interface OnCallStore {
   findSwap(t: Tenant, id: string, lock: Lock): Promise<SwapRecord | null>;
   /** pending -> accepted; null when the row is not pending any more. */
   acceptSwap(t: Tenant, id: string, decidedAt: Date): Promise<SwapRecord | null>;
+  /** pending -> declined or cancelled; null when the row is not pending any more. */
+  closeSwap(t: Tenant, id: string, status: 'declined' | 'cancelled', decidedAt: Date): Promise<SwapRecord | null>;
+  /**
+   * Requests of the company where `userId` asked (outgoing) or was asked (incoming), newest first (created_at DESC, id DESC), after
+   * `cursor` when given, at most `limit`.
+   */
+  swapsOfPerson(t: Tenant, userId: string, filter: SwapFilter, cursor: { readonly at: Date; readonly id: string } | undefined, limit: number): Promise<SwapRecord[]>;
   insertOutbox(t: Tenant, payload: OutboxPayload): Promise<void>;
   countPolicies(t: Tenant): Promise<number>;
   /** Oldest first, at most `limit`. */
@@ -497,6 +510,29 @@ export function sqlOnCallStore(newId: () => string): OnCallStore {
         [t.orgId, id, decidedAt],
       );
       return row === undefined ? null : swapOf(row);
+    },
+
+    async closeSwap(t, id, status, decidedAt) {
+      const [row] = await t.query(
+        `UPDATE swap_requests SET status = $3, decided_at = $4 WHERE org_id = $1 AND id = $2 AND status = 'pending' RETURNING ${SWAP_COLUMNS}`,
+        [t.orgId, id, status, decidedAt],
+      );
+      return row === undefined ? null : swapOf(row);
+    },
+
+    async swapsOfPerson(t, userId, filter, cursor, limit) {
+      const params: unknown[] = [t.orgId, userId];
+      const at = (value: unknown): string => {
+        params.push(value);
+        return `$${String(params.length)}`;
+      };
+      // Each side alone uses its index (org_id, from_user_id) or (org_id, to_user_id).
+      const who = filter.direction === 'incoming' ? 'to_user_id = $2' : filter.direction === 'outgoing' ? 'from_user_id = $2' : '(from_user_id = $2 OR to_user_id = $2)';
+      const where = [`org_id = $1`, who];
+      if (filter.status !== undefined) where.push(`status = ${at(filter.status)}`);
+      if (cursor !== undefined) where.push(`(created_at, id) < (${at(cursor.at)}::timestamptz, ${at(cursor.id)}::uuid)`);
+      const rows = await t.query(`SELECT ${SWAP_COLUMNS} FROM swap_requests WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ${at(limit)}`, params);
+      return rows.map(swapOf);
     },
 
     async insertOutbox(t, payload) {

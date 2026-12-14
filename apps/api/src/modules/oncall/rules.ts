@@ -4,6 +4,7 @@ import type { z } from 'zod';
 import {
   MAX_INSTANT,
   MAX_REPORTED_PATHS,
+  MAX_RESTRICTIONS,
   ignoredEntries,
   type Issue,
   type Layer,
@@ -18,12 +19,15 @@ import {
   type Vacation,
 } from '@dozor/core/oncall';
 import { CheckKind, Severity } from '@dozor/contracts/common';
-import { type Policy, Target } from '@dozor/contracts/policies';
-import type { Schedule, TimelineSegment } from '@dozor/contracts/oncall';
+import { type Policy, type Recipient, type StepWarning, Target } from '@dozor/contracts/policies';
+import type { LayerInput, OverrideItem, ScheduleView, SwapRequest, TimelineSegment, TimelineWarning } from '@dozor/contracts/oncall';
 import { ApiError } from '../../app/index.ts';
-import type { OnCallWarningAnswer, OverrideItem, RecipientAnswer } from './descriptors.ts';
 import type { BindingRecord, LayerRecord, OverrideRecord, PolicyRecord, ScheduleRecord, SwapRecord } from './store.ts';
 import { StoredDataError } from './store.ts';
+
+type TimelineWarningAnswer = z.input<typeof TimelineWarning>;
+type StepWarningAnswer = z.input<typeof StepWarning>;
+type RecipientAnswer = z.input<typeof Recipient>;
 
 /** Half-open [from, to), epoch ms. */
 export interface Window {
@@ -126,8 +130,10 @@ export function coreScheduleOf(rec: ScheduleRecord, overrides: readonly Override
   };
 }
 
-/** The warning core gives when it skipped stored entries (paths only, never values). */
-export type IgnoredEntries = Extract<OnCallWarningAnswer, { code: 'ignored_entries' }>;
+/** The warning core gives when it skipped stored entries (paths only, never values); the same in the timeline and a simulated step. */
+export type IgnoredEntries = Extract<TimelineWarningAnswer, { code: 'ignored_entries' }>;
+/** More overrides touch a question than core is given; the same in the timeline and a simulated step. */
+export type OverridesTruncated = Extract<TimelineWarningAnswer, { code: 'overrides_truncated' }>;
 
 /** The ignored_entries warning of a schedule (core ignoredEntries plus what core cannot see), or null when nothing was skipped. */
 export function ignoredWarning(converted: CoreScheduleOf): IgnoredEntries | null {
@@ -146,7 +152,7 @@ export function instantOf(text: string, field: string): number {
 }
 
 /** The warning when more overrides touch a question than core is given (the newest `limit` are, Q-44). */
-export function truncatedWarning(scheduleId: string, limit: number): OnCallWarningAnswer {
+export function truncatedWarning(scheduleId: string, limit: number): OverridesTruncated {
   return { code: 'overrides_truncated', schedule_id: scheduleId, limit };
 }
 
@@ -181,21 +187,51 @@ export function refuseLongTimeline(layers: readonly { readonly segments: readonl
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/** The contract has one restriction record per layer (TODO-contracts: a list); the first one of the engine's shape is shown. */
-function restrictionAnswer(stored: unknown): Record<string, string> | null {
-  if (!Array.isArray(stored)) return null;
-  for (const item of stored as unknown[]) {
-    const r = readRestriction(item);
-    if (r !== null) return { type: r.type, from: r.from, to: r.to };
-  }
-  return null;
+/** Whether core applies a restriction (its usableRestriction is not exported): a one-layer schedule holding it alone reports nothing. */
+function appliedByCore(r: Restriction): boolean {
+  const probe: CoreSchedule = {
+    id: 'probe',
+    timezone: 'UTC',
+    handoffDow: 1,
+    handoffTime: '00:00',
+    anchorDate: '2030-01-07',
+    rules: { samePersonBothLayers: 'forbid' },
+    layers: [{ kind: 'primary', rotationDays: 1, members: [], offsetDays: 0, restrictions: [r] }],
+    overrides: [],
+    vacations: [],
+  };
+  return ignoredEntries(probe).length === 0;
 }
 
-function layerAnswer(l: LayerRecord): z.input<typeof Schedule>['layers'][number] {
-  return { id: l.id, kind: l.kind, rotation_days: l.rotationDays, members: [...l.members], offset_days: l.offsetDays, restrictions: restrictionAnswer(l.restrictions) };
+/**
+ * The restrictions of a stored layer that the engine applies, in stored order: of the first MAX_RESTRICTIONS elements those of its shape
+ * and with usable times (the others are skipped by core and reported as ignored_entries by the timeline). The worker reads them alike.
+ */
+export function appliedRestrictions(stored: unknown): Restriction[] {
+  if (!Array.isArray(stored)) return [];
+  return (stored as unknown[])
+    .slice(0, MAX_RESTRICTIONS)
+    .map(readRestriction)
+    .filter((r): r is Restriction => r !== null && appliedByCore(r));
 }
 
-export function scheduleAnswer(rec: ScheduleRecord): z.input<typeof Schedule> {
+type LayerAnswer = z.input<typeof ScheduleView>['layers'][number];
+
+function layerAnswer(l: LayerRecord): LayerAnswer {
+  const list = appliedRestrictions(l.restrictions).map((r) => ({ type: r.type, from: r.from, to: r.to }));
+  return {
+    id: l.id,
+    kind: l.kind,
+    rotation_days: l.rotationDays,
+    members: [...l.members],
+    offset_days: l.offsetDays,
+    // the one record of the contract before T-261: the first of the list
+    restrictions: list[0] ?? null,
+    restriction_list: list,
+  };
+}
+
+export function scheduleAnswer(rec: ScheduleRecord): z.input<typeof ScheduleView> {
   return {
     id: rec.id,
     name: rec.name,
@@ -227,9 +263,7 @@ export function overrideItem(o: OverrideRecord): z.input<typeof OverrideItem> {
   };
 }
 
-export function swapAnswer(s: SwapRecord): { id: string; schedule_id: string; from_user_id: string; to_user_id: string; starts_at: string; ends_at: string; status: 'pending' | 'accepted' } {
-  // The contract knows pending and accepted only; the API never writes the other statuses (declined, cancelled, expired) yet.
-  if (s.status !== 'pending' && s.status !== 'accepted') throw new StoredDataError('swap_requests.status: not shown by the contract');
+export function swapAnswer(s: SwapRecord): z.input<typeof SwapRequest> {
   return {
     id: s.id,
     schedule_id: s.scheduleId,
@@ -238,26 +272,43 @@ export function swapAnswer(s: SwapRecord): { id: string; schedule_id: string; fr
     starts_at: s.startsAt.toISOString(),
     ends_at: s.endsAt.toISOString(),
     status: s.status,
+    created_at: s.createdAt.toISOString(),
+    decided_at: s.decidedAt === null ? null : s.decidedAt.toISOString(),
   };
 }
 
 // ---- requests to stored rows and to core ----------------------------------------------------------------------------------------
 
-/** Paths of core issues in the words of the request: `layers[0].rotationDays` -> `body.layers[0].rotation_days`. */
-export function requestField(corePath: string): string {
+/**
+ * Paths of core issues in the words of the request: `layers[0].rotationDays` -> `body.layers[0].rotation_days`. A restriction element
+ * keeps its index where the request sent a list (`listed`: the indexes of those layers); a layer that sent the one record of before has
+ * no index to name, so the field is the record.
+ */
+export function requestField(corePath: string, listed: ReadonlySet<number> = new Set()): string {
   const snake = corePath.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+  const element = /^layers\[(\d+)\]\.restrictions\[\d+\]$/.exec(snake);
+  if (element !== null && listed.has(Number(element[1]))) return `body.${snake}`;
   return `body.${snake.replace(/\.restrictions\[\d+\]$/, '.restrictions')}`;
 }
 
+type RestrictionsInput = z.output<typeof LayerInput>['restrictions'];
+
 /**
- * A layer restriction of the request (one record in the contract, TODO-contracts: a list) as stored: a list of exactly
- * `{type: 'critical_only', from, to}`. Any other shape is refused here; whether the times are usable is core's (validateSchedule).
+ * The restrictions of a layer of the request as stored: a list of exactly `{type: 'critical_only', from, to}`, null for none (also for
+ * an empty list). The one record of before must have that shape too (the contract lets any record through); a list element has it by
+ * the contract. Whether the times are usable is core's (validateSchedule).
  */
-export function storedRestrictions(raw: Readonly<Record<string, unknown>> | null, field: string): Readonly<Record<string, string>>[] | null {
+export function storedRestrictions(raw: RestrictionsInput, field: string): Readonly<Record<string, string>>[] | null {
   if (raw === null) return null;
-  const r = shapedRestriction(raw);
-  if (r === null) throw new ApiError('validation_failed', 'a restriction is {type: "critical_only", from: "HH:MM", to: "HH:MM"}', { field });
-  return [{ type: r.type, from: r.from, to: r.to }];
+  const items: readonly unknown[] = Array.isArray(raw) ? raw : [raw];
+  const out: Record<string, string>[] = [];
+  for (const [i, item] of items.entries()) {
+    const r = shapedRestriction(item);
+    const at = Array.isArray(raw) ? `${field}[${i}]` : field;
+    if (r === null) throw new ApiError('validation_failed', 'a restriction is {type: "critical_only", from: "HH:MM", to: "HH:MM"}', { field: at });
+    out.push({ type: r.type, from: r.from, to: r.to });
+  }
+  return out.length === 0 ? null : out;
 }
 
 /** The first issue of core as an error of the request. Unknown people, schedules and channels are input errors too. */
@@ -379,7 +430,7 @@ export function recipientAnswer(r: CoreRecipient): RecipientAnswer {
   };
 }
 
-export function warningAnswer(w: ResolveWarning): OnCallWarningAnswer {
+export function warningAnswer(w: ResolveWarning): StepWarningAnswer {
   if (w.code === 'ignored_entries') return { code: w.code, schedule_id: w.scheduleId, paths: [...w.paths] };
   if (w.code === 'primary_equals_reserve') return { code: w.code, schedule_id: w.scheduleId, user_id: w.userId };
   if (w.code === 'members_truncated') return { code: w.code, schedule_id: w.scheduleId };

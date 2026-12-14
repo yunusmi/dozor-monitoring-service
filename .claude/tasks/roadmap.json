@@ -12710,21 +12710,22 @@
       ],
       "owns": [
         "apps/worker/src/jobs/janitor/**",
-        "packages/database/migrations/0004-04-*",
         "packages/database/src/models/core/access.ts",
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/client/integration/migrations.integration.ts",
         "packages/database/migrations/0004-06-*",
         "packages/database/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "expired idempotency_keys rows are deleted by the janitor in bounded batches, live ones never",
         "dozor_system gets only the grants it needs (reversible migration, up-down-up)",
         "tests"
       ],
-      "evidence": [],
-      "review": "reviewer aa4233d915f776924 APPROVED r1 with minors; orchestrator asks the renumber 0004-04 -> 0004-06 (T-177 precedent: rollback would undo 0004-05 telegram first), README grant table, janitor.ts header, re-take wait assert",
+      "evidence": [
+        "orchestrator: full database integration 14 files 2246/2246 on t358a/b (incl. migrations up/down/up, 0004-03 fix, 0004-06 case, catalog); worker janitor.integration 22/22 on t358a; implementer: database unit 556, worker unit 1285, typecheck+lint green; check-diff OK 14 files"
+      ],
+      "review": "reviewer aa4233d915f776924 APPROVED r1; renumber commit df8bb367 CONFIRMED; minors in docs/MINORS.md",
       "blockers": [],
       "retries": 1,
       "claimedBy": "implementer",

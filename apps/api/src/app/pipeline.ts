@@ -276,7 +276,7 @@ export class RequestPipeline implements NestInterceptor {
         });
       let begun: Step1;
       try {
-        begun = await this.#commit(target, person, run, commits);
+        begun = await this.#commit(target, person, run);
       } catch (error) {
         commits.discard();
         throw error;
@@ -373,7 +373,6 @@ export class RequestPipeline implements NestInterceptor {
     target: Target,
     person: string | null,
     run: (scope: TenantScope<ApiModels> | UserScope<ApiModels> | null, scopes?: PublicScopes | null) => Promise<Step1>,
-    commits: CommitCallbacks,
   ): Promise<Step1> {
     let outcome: Step1;
     switch (target.kind) {
@@ -399,8 +398,9 @@ export class RequestPipeline implements NestInterceptor {
           await scopes.finish(false);
           throw error;
         }
-        // A writing scope that rolled back while the handler went on (it caught the error) leaves nothing to follow.
-        if (!(await scopes.finish(true))) commits.discard();
+        // COMMIT of the writing scope; a failed COMMIT, or a writing scope that failed while the handler caught its error, throws
+        // here, and the caller drops the `afterCommit` callbacks.
+        await scopes.finish(true);
       }
     }
     return outcome;

@@ -53,6 +53,8 @@ export const KEY_LABELS = [
   'dozor/v1/mac/email-code',
   // T-009: backup codes are low-entropy, like email codes, and are stored as an HMAC.
   'dozor/v1/mac/backup-code',
+  // T-173: the request hash of an Idempotency-Key row; a body may carry a secret value, a bare hash could be searched with a list.
+  'dozor/v1/mac/idempotency',
 ] as const;
 export type KeyLabel = (typeof KEY_LABELS)[number];
 

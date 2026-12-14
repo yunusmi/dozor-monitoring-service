@@ -3,12 +3,12 @@ import { randomBytes } from 'node:crypto';
 import { isBoundedJsonObject } from '@dozor/contracts/common';
 import { describe, expect, it } from 'vitest';
 import { auditSnapshot, buildDiff, isSecretKey, MAX_DIFF_BYTES } from './audit.ts';
-import { ConfigError, loadConfig, REQUIRED_ENV } from './config.ts';
+import { ConfigError, loadConfig, proxyHint, REQUIRED_ENV } from './config.ts';
 import { ApiError, FoundationError } from './errors.ts';
 import { canonicalJson, readIdempotencyKey, requestHash } from './idempotency.ts';
 import { createLogger, type LogLevel } from './logger.ts';
 import { decodeCursor, encodeCursor, keysetQuery, toPage } from './pagination.ts';
-import { addressKey, RateLimiter } from './rate-limit.ts';
+import { addressKey, ForwardedHeaderWarning, RateLimiter } from './rate-limit.ts';
 
 const KEY = `k1:active:${randomBytes(32).toString('base64')}`;
 const URL_OK = 'postgresql://dozor_app:s3cret-pw@127.0.0.1:54329/dozor_t251';
@@ -39,6 +39,61 @@ describe('config: DATABASE_URL and ENCRYPTION_KEY only', () => {
       }
       expect(message).not.toBe('');
       expect(message).not.toContain('s3cret');
+    }
+  });
+});
+
+describe('config: AMQP_URL (T-173, the rule of the worker)', () => {
+  const base = { DATABASE_URL: URL_OK, ENCRYPTION_KEY: KEY };
+  const messageOf = (value: string): string => {
+    try {
+      loadConfig({ ...base, AMQP_URL: value });
+    } catch (error) {
+      return error instanceof ConfigError ? error.message : 'other';
+    }
+    return '';
+  };
+
+  it('unset or empty: no broker', () => {
+    expect(loadConfig(base).amqpUrl).toBeNull();
+    expect(loadConfig({ ...base, AMQP_URL: '' }).amqpUrl).toBeNull();
+  });
+
+  it('amqp:// on this machine, amqps:// anywhere, as given', () => {
+    for (const url of [
+      'amqp://u:s3cret@127.0.0.1:5672/v',
+      'amqp://u:s3cret@localhost/v',
+      'amqp://u:s3cret@[::1]:5672/v',
+      'amqps://u:s3cret@broker.internal:5671/v',
+      'amqps://u:s3cret@127.0.0.1/v',
+    ]) {
+      expect(loadConfig({ ...base, AMQP_URL: url }).amqpUrl).toBe(url);
+    }
+  });
+
+  it('refuses a remote amqp://, another protocol and a non-URL, naming the variable and never the value', () => {
+    expect(messageOf('amqp://u:s3cret@broker.internal:5672/v')).toBe('AMQP_URL: a remote host needs TLS');
+    expect(messageOf('amqp://u:s3cret@127.0.0.2/v')).toBe('AMQP_URL: a remote host needs TLS');
+    expect(messageOf('http://u:s3cret@127.0.0.1/v')).toBe('AMQP_URL: protocol must be one of amqp:, amqps:');
+    expect(messageOf('redis://u:s3cret@127.0.0.1/v')).toBe('AMQP_URL: protocol must be one of amqp:, amqps:');
+    expect(messageOf('u:s3cret@127.0.0.1')).toMatch(/^AMQP_URL: /);
+    expect(messageOf('not a url s3cret')).toBe('AMQP_URL: not a URL');
+    expect(messageOf(' ')).toBe('AMQP_URL: not a URL');
+  });
+});
+
+describe('config: proxy hint (T-173)', () => {
+  const base = { DATABASE_URL: URL_OK, ENCRYPTION_KEY: KEY };
+
+  it('a HOST of this machine only without TRUSTED_PROXIES is a sign of a local proxy', () => {
+    for (const host of ['127.0.0.1', 'localhost', '::1']) expect(loadConfig({ ...base, HOST: host }).proxyHint).toBe('loopback_host');
+    expect(proxyHint('[::1]', [])).toBe('loopback_host');
+  });
+
+  it('no hint with TRUSTED_PROXIES, or for a HOST reachable from outside', () => {
+    expect(loadConfig({ ...base, HOST: '127.0.0.1', TRUSTED_PROXIES: '127.0.0.1' }).proxyHint).toBeNull();
+    for (const host of [undefined, '0.0.0.0', '::', '10.0.0.5', 'api.internal']) {
+      expect(loadConfig(host === undefined ? base : { ...base, HOST: host }).proxyHint).toBeNull();
     }
   });
 });
@@ -146,6 +201,30 @@ describe('idempotency helpers', () => {
     expect(readIdempotencyKey('abcdefgh')).toBe('abcdefgh');
     expect(() => readIdempotencyKey('short')).toThrow(ApiError);
     expect(() => readIdempotencyKey(['abcdefgh', 'abcdefgh'])).toThrow(ApiError);
+  });
+});
+
+describe('forwarded header without trusted proxies (T-173)', () => {
+  it('warns once, on the first request with X-Forwarded-For or Forwarded', () => {
+    for (const header of ['x-forwarded-for', 'forwarded']) {
+      let warned = 0;
+      const warning = new ForwardedHeaderWarning([], () => (warned += 1));
+      warning.observe({ host: 'api' });
+      expect(warned).toBe(0);
+      warning.observe({ [header]: '203.0.113.7' });
+      warning.observe({ [header]: '203.0.113.8' });
+      warning.observe({ 'x-forwarded-for': ['a', 'b'], forwarded: 'for=x' });
+      expect(warned).toBe(1);
+    }
+  });
+
+  it('an empty header counts too (it was sent); with trusted proxies it never warns', () => {
+    let warned = 0;
+    new ForwardedHeaderWarning([], () => (warned += 1)).observe({ 'x-forwarded-for': '' });
+    expect(warned).toBe(1);
+    const trusted = new ForwardedHeaderWarning(['127.0.0.1'], () => (warned += 1));
+    trusted.observe({ 'x-forwarded-for': '203.0.113.7', forwarded: 'for=203.0.113.7' });
+    expect(warned).toBe(1);
   });
 });
 

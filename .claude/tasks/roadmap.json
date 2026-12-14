@@ -12410,18 +12410,20 @@
         "packages/database/migrations/0004-07-*",
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/models/ops/recorded.ts",
-        "packages/database/src/client/integration/migrations.integration.ts"
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "packages/database/migrations/0004-08-*",
+        "apps/api/src/modules/services/history.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a reversible migration adds the indexes",
         "EXPLAIN of the T-342 history statements uses them on a slot with data",
         "catalog and migration tests green"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer acaa89a45138ab9b8 r1: lock order deadlocks with audited incident writes (incidents UPDATE then audit INSERT); split the audit_log index into 0004-08; API mutations fail after the 30 s scope lock_timeout during the build",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-14T16:53:19.597Z"
     },

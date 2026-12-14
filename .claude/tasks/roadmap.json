@@ -10753,7 +10753,7 @@
         "apps/worker/src/notifier/core/index.ts",
         "apps/worker/src/notifier/telegram/sender.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a telegram channel step produces a telegram delivery that TelegramSender sends (integration with a fake Telegram)",
         "reversible migration with RLS and grants, up/down/up",

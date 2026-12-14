@@ -12807,7 +12807,7 @@
         "apps/api/src/modules/orgs/**",
         "apps/worker/src/notifier/invite/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "orgs.integration.ts and invite.integration.ts green on a fresh slot",
         "root cause named",

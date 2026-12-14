@@ -7668,7 +7668,7 @@
       "priority": "P2",
       "title": "Audited reveal of the heartbeat URL (X5, Q-42; found during T-074): GET /checks/{id}/heartbeat-url decrypts the stored copy, engineer and up, never API tokens, audited; the check read stops returning config.token",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-074",
         "T-201"
@@ -7680,7 +7680,7 @@
         "packages/core/src/config/rbac.test.ts",
         "apps/api/src/modules/checks/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every reveal is audited without the token",
         "the list and get of checks no longer carry the token",
@@ -7693,8 +7693,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T11:15:01.028Z"
     },
     {
       "id": "T-210",
@@ -12634,18 +12634,18 @@
       "priority": "P2",
       "title": "Expired idempotency keys are deleted (found during the T-319 review, data retention): nothing removes idempotency_keys rows after their 24 h TTL, so stored answers (may hold personal data) and SHA-256 body hashes (imports tokens before T-319) live forever; the janitor deletes expired rows in bounded batches as dozor_system with a narrow grant",
       "agent": "implementer",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-319"
       ],
       "owns": [
         "apps/worker/src/jobs/janitor/**",
-        "packages/database/migrations/0004-01-*",
+        "packages/database/migrations/0004-04-*",
         "packages/database/src/models/core/access.ts",
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "expired idempotency_keys rows are deleted by the janitor in bounded batches, live ones never",
         "dozor_system gets only the grants it needs (reversible migration, up-down-up)",
@@ -12655,8 +12655,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T11:15:01.251Z"
     },
     {
       "id": "T-359",
@@ -12699,7 +12699,7 @@
       "priority": "P2",
       "title": "Run-now relay robustness (found during the T-253 review): separate reply consumer or a handler deadline so a DB stall cannot starve own replies; a request deadline so a holder skips asks the asker gave up on; reconnect when the broker cancels the consumer (also ws/relay.ts)",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-253"
       ],
@@ -12711,7 +12711,7 @@
         "apps/api/src/modules/ws/relay.ts",
         "apps/api/src/modules/ws/relay.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "own replies are delivered while 32 foreign asks hang",
         "a holder drops an ask past its deadline without reserving the cooldown",
@@ -12722,8 +12722,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T11:15:01.456Z"
     }
   ]
 }

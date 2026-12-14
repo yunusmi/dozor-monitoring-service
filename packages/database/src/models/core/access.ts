@@ -85,7 +85,12 @@ export const access: AreaAccess = {
       app: { select: 'all', insert: ['id', 'user_id', 'action', 'object_type', 'object_id', 'diff', 'source'] },
       system: {},
     },
-    account_idempotency_keys: account(siud(['user_id', ...keyColumns], answer)),
+    // T-358 (migration 0004-06): the janitor of the worker deletes expired keys across accounts; trigger <table>_delete_expired_only refuses
+    // dozor_system a key that has not expired.
+    account_idempotency_keys: {
+      ...account(siud(['user_id', ...keyColumns], answer)),
+      system: { select: ['user_id', 'key_hash', 'expires_at'], delete: true },
+    },
     // ---- companies ----
     orgs: {
       ...tenant(
@@ -158,7 +163,11 @@ export const access: AreaAccess = {
     domain_verifications: tenant(
       siud(['org_id', 'id', 'domain', 'method', 'challenge', 'verified_at', 'last_checked_at'], ['verified_at', 'last_checked_at']),
     ),
-    idempotency_keys: tenant(siud(['org_id', 'actor_type', 'actor_id', ...keyColumns], answer)),
+    // T-358 (migration 0004-06): as account_idempotency_keys, across companies.
+    idempotency_keys: tenant(siud(['org_id', 'actor_type', 'actor_id', ...keyColumns], answer), {
+      select: ['org_id', 'actor_type', 'actor_id', 'key_hash', 'expires_at'],
+      delete: true,
+    }),
     // ---- services ----
     services: tenant(siud(['org_id', 'id', 'name', 'type', 'owner_team', 'managed_by'], ['name', 'owner_team', 'managed_by']), {
       select: ['org_id', 'id', 'type'],
@@ -191,6 +200,7 @@ export const access: AreaAccess = {
     'public.check_env_refs()',
     'public.check_secret_refs()',
     'public.check_service_env_address()',
+    'public.idempotency_delete_expired_only()',
     'public.touch_updated_at()',
   ],
 };

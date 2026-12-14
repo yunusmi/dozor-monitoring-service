@@ -23,6 +23,7 @@ waits for one bounded statement and then deletes nothing twice. Granting `UPDATE
 | `ack_tokens` | expired or used more than 90 days ago (Q-62) | |
 | `invites` | expired or accepted more than 90 days ago (Q-62) | |
 | archived environment | archived 31 days ago or earlier (Q-65 "more than 30 days"): its per-environment secret values | the environment row (see below) |
+| `idempotency_keys`, `account_idempotency_keys` (T-358) | `expires_at` more than an hour (`IDEMPOTENCY_KEYS_GRACE_MS`) before the database clock, completed or still marked in progress; as dozor_system across companies and accounts | a key exactly at the cutoff or younger |
 
 Why 31 and not 30 days: the API restore checks `isRestorable(archivedAt, now)` with the app clock taken before it waits for the
 environment lock, while the purge uses the database clock under `FOR SHARE`. At exactly 30 days a restore could wait for a purge and then
@@ -30,6 +31,16 @@ succeed on an emptied environment; the extra day keeps every purge far from any 
 
 The "last sign" of an orphan is the newest of: incident start, last failing round, round cursor of the check in the environment, newest
 audit entry on the check or its service. The deletion time itself is not stored; an `orphaned_at` would make it exact.
+
+## Idempotency keys (T-358)
+
+The API writes `expires_at` = its clock + 24 h (`IDEMPOTENCY_TTL_MS`, apps/api/src/app/idempotency.ts) and replays a key while
+`expires_at` is after its clock; the janitor reads only that column, so the TTL has one source. The hour of margin covers a database clock
+ahead of an API clock and a request that started just before the expiry. Migration 0004-06 gives dozor_system SELECT of the key columns and
+`expires_at` and DELETE, nothing else; trigger `<table>_delete_expired_only` refuses dozor_system any key with `expires_at >= now()`
+(42501). With no UPDATE right there is no SKIP LOCKED: the DELETE locks its rows itself (as `heartbeat_runs`), in the order of
+`(expires_at, primary key)`, so a second worker waits for one bounded statement and deletes nothing twice. The indexes on `expires_at`
+exist since 0001-04. A tick deletes at most `stepsPerTask` x `rowsPerStatement` keys per table (default 10 x 500 a minute).
 
 ## Alert rules (T-339)
 

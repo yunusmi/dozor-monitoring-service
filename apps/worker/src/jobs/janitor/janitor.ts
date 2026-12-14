@@ -7,13 +7,17 @@
 //     2. decided check_rounds past the results retention (keeping the newest the engine may read);
 //     3. heartbeat_runs past their window (keeping what the heartbeat sweep reads);
 //     4. ack tokens and invites ended more than 90 days ago (Q-62);
-//   then the environments archived more than 30 days ago (Q-65): their per-environment secret values.
-// Two workers at the same time walk the same companies (they do not split the work); FOR UPDATE / FOR NO KEY UPDATE SKIP LOCKED in every
-// statement (statements.ts) makes that safe, never doing a thing twice: every rule is evaluated again by the statement that changes the row. A failed step is logged and the next one goes
-// on; it is tried again on a later pass. A tick visits companies after a cursor until its time budget is spent (T-260, T-058 review
-// m2: a pass over many companies takes more ticks, not a fixed number of companies per tick), and `rounds` goes on past `stepsPerTask`
-// while the budget lasts. A stop ends the tick after the step in flight; the cursor stays at the last company visited, and the
-// archived environments are not listed after a stop.
+//   then the environments archived more than 30 days ago (Q-65): their per-environment secret values;
+//   then, as dozor_system across companies and accounts (T-358, migration 0004-06), the idempotency keys an hour past their expiry
+//   (params.ts IDEMPOTENCY_KEYS_GRACE_MS), each table at most `stepsPerTask` statements of `rowsPerStatement` keys per tick.
+// Two workers at the same time walk the same companies (they do not split the work); that is safe, never doing a thing twice, because
+// every rule is evaluated again by the statement that changes the row (statements.ts). Most statements lock FOR UPDATE / FOR NO KEY UPDATE
+// SKIP LOCKED; the deletes of heartbeat_runs and of the idempotency keys cannot (their role has no UPDATE right, which a row lock needs):
+// they lock their rows themselves, so a second worker waits for one bounded statement and deletes nothing twice. A failed step is logged
+// and the next one goes on; it is tried again on a later pass. A tick visits companies after a cursor until its time budget is spent
+// (T-260, T-058 review m2: a pass over many companies takes more ticks, not a fixed number of companies per tick), and `rounds` goes
+// on past `stepsPerTask` while the budget lasts. A stop ends the tick after the step in flight; the cursor stays at the last company
+// visited, and the archived environments are not listed after a stop.
 // Wired by T-260 into worker.ts (runs with the scheduler).
 // The janitor reads audit_log times and never writes or deletes an audit row. Every cutoff comes from the clock of the database, read
 // once per tick: a slow tick only deletes less, never more.
@@ -29,8 +33,10 @@ import {
   type CompanyLifecycle,
   companyLifecycle,
   MAX_ROWS_PER_STATEMENT,
+  pruneAccountIdempotencyKeys,
   pruneAckTokens,
   pruneHeartbeatRuns,
+  pruneIdempotencyKeys,
   pruneInvites,
   pruneRounds,
   purgeArchivedEnv,
@@ -79,7 +85,16 @@ export interface JanitorOptions {
   readonly newId?: () => string;
 }
 
-export type Task = 'orphans' | 'max_open' | 'rounds' | 'heartbeat_runs' | 'ack_tokens' | 'invites' | 'archived_env';
+export type Task =
+  | 'orphans'
+  | 'max_open'
+  | 'rounds'
+  | 'heartbeat_runs'
+  | 'ack_tokens'
+  | 'invites'
+  | 'archived_env'
+  | 'idempotency_keys'
+  | 'account_idempotency_keys';
 
 export interface JanitorReport {
   readonly companies: number;
@@ -93,6 +108,9 @@ export interface JanitorReport {
   readonly ackTokens: number;
   readonly invites: number;
   readonly secretValues: number;
+  /** Expired idempotency keys of companies (idempotency_keys) and of accounts (account_idempotency_keys) deleted (T-358). */
+  readonly idempotencyKeys: number;
+  readonly accountIdempotencyKeys: number;
   /** Steps that threw (logged; tried again on a later pass). */
   readonly failed: number;
 }
@@ -184,6 +202,8 @@ export class Janitor {
       ackTokens: 0,
       invites: 0,
       secretValues: 0,
+      idempotencyKeys: 0,
+      accountIdempotencyKeys: 0,
       failed: 0,
     };
     const now = await this.#db.system(async (query) => ClockRow.parse((await query(CLOCK_SQL))[0]).now_at.getTime());
@@ -192,6 +212,7 @@ export class Janitor {
     const runsCutoff = new Date(now - p.heartbeatRunsRetentionMs);
     const tokensCutoff = new Date(now - p.endedTokensRetentionMs);
     const envCutoff = new Date(now - p.archivedEnvPurgeAfterMs);
+    const keysCutoff = new Date(now - p.idempotencyKeysGraceMs);
 
     // Companies page by page after the cursor until the budget is spent, a stop is asked for, or a short page ends the pass. The cursor
     // moves to each company as it is visited: a spent budget or a stop leaves it at the last one, so the next tick goes on after it and
@@ -247,8 +268,36 @@ export class Janitor {
         { envId: env.id },
       );
     }
+    await this.#system(c, 'idempotency_keys', 'idempotencyKeys', (query) => pruneIdempotencyKeys(query, keysCutoff, this.#rows));
+    await this.#system(c, 'account_idempotency_keys', 'accountIdempotencyKeys', (query) =>
+      pruneAccountIdempotencyKeys(query, keysCutoff, this.#rows),
+    );
     if (c.failed > 0 || c.orphansClosed > 0 || c.overAgeClosed > 0 || c.secretValues > 0) this.#logger.info('janitor.tick', { ...c });
     return c;
+  }
+
+  /**
+   * A delete of dozor_system across companies (T-358), each statement its own transaction, repeated while it comes back full, at most
+   * `stepsPerTask` times and never after a stop. A throw is logged and counted and ends the task for this tick.
+   */
+  async #system(
+    c: Counters,
+    task: Task,
+    field: 'idempotencyKeys' | 'accountIdempotencyKeys',
+    step: (query: Query) => Promise<number>,
+  ): Promise<void> {
+    for (let i = 0; i < this.#steps && !this.#stopRequested; i += 1) {
+      let n: number;
+      try {
+        n = await this.#db.system(step);
+      } catch (error) {
+        c.failed += 1;
+        this.#logger.error('janitor.step_failed', error, { task });
+        return;
+      }
+      c[field] += n;
+      if (n !== this.#rows) return;
+    }
   }
 
   /** The lifecycle rules of the company in this transaction; unusable documents logged by part and field (never content). */

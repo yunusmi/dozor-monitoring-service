@@ -11,8 +11,10 @@ import {
   LOCK_ARCHIVED_ENV_SQL,
   ORPHANS_SQL,
   OVER_AGE_SQL,
+  PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL,
   PRUNE_ACK_TOKENS_SQL,
   PRUNE_HEARTBEAT_RUNS_SQL,
+  PRUNE_IDEMPOTENCY_KEYS_SQL,
   PRUNE_INVITES_SQL,
   PRUNE_ROUNDS_SQL,
   PURGE_SECRET_VALUES_SQL,
@@ -104,6 +106,13 @@ describe('Janitor', () => {
     expect(callsOf(f.calls, LOCK_ARCHIVED_ENV_SQL)[0]).toEqual({ scope: ORG1, sql: LOCK_ARCHIVED_ENV_SQL, values: [ORG1, ENV, new Date(NOW - 31 * DAY_MS)] });
     // not archived long enough any more (or held by a restore): nothing is deleted
     expect(callsOf(f.calls, PURGE_SECRET_VALUES_SQL)).toHaveLength(0);
+    // the idempotency keys as dozor_system, an hour past their expiry by the clock of the database, after everything else (T-358)
+    const keysCutoff = new Date(NOW - 3_600_000);
+    expect(callsOf(f.calls, PRUNE_IDEMPOTENCY_KEYS_SQL)).toEqual([{ scope: 'system', sql: PRUNE_IDEMPOTENCY_KEYS_SQL, values: [keysCutoff, 500] }]);
+    expect(callsOf(f.calls, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL)).toEqual([
+      { scope: 'system', sql: PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL, values: [keysCutoff, 500] },
+    ]);
+    expect(f.calls.slice(-2).map((c) => c.sql)).toEqual([PRUNE_IDEMPOTENCY_KEYS_SQL, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL]);
     // nothing touches the audit log except the read of its times by the orphan statement
     expect(f.calls.filter((c) => /audit_log/.test(c.sql)).map((c) => c.sql)).toEqual([ORPHANS_SQL]);
   });
@@ -123,6 +132,60 @@ describe('Janitor', () => {
     expect(callsOf(f.calls, PRUNE_ACK_TOKENS_SQL)).toHaveLength(2);
     expect(callsOf(f.calls, PRUNE_INVITES_SQL)).toHaveLength(1);
     expect(report).toMatchObject({ rounds: 6, ackTokens: 3, invites: 0, failed: 0 });
+  });
+
+  describe('idempotency keys (T-358)', () => {
+    it('repeats each delete while it comes back full, at most stepsPerTask times, and counts what was deleted', async () => {
+      let accounts = 0;
+      const f = fake((call) => {
+        if (call.sql === PRUNE_IDEMPOTENCY_KEYS_SQL) return [{ deleted: 1 }, { deleted: 1 }];
+        if (call.sql === PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL) return (accounts += 1) === 1 ? [{ deleted: 1 }, { deleted: 1 }] : [{ deleted: 1 }];
+        return base([ORG1])(call);
+      });
+      const report = await janitor(f.db, { rowsPerStatement: 2, stepsPerTask: 3 }).tick();
+      expect(callsOf(f.calls, PRUNE_IDEMPOTENCY_KEYS_SQL)).toHaveLength(3);
+      expect(callsOf(f.calls, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL)).toHaveLength(2);
+      expect(new Set(f.calls.filter((c) => /idempotency/.test(c.sql)).map((c) => c.scope))).toEqual(new Set(['system']));
+      expect(report).toMatchObject({ idempotencyKeys: 6, accountIdempotencyKeys: 3, failed: 0 });
+    });
+
+    it('takes the margin from the parameters, never the expiry itself', async () => {
+      const f = fake(base([]));
+      await janitor(f.db, { params: { ...PARAMS, idempotencyKeysGraceMs: 60_000 } }).tick();
+      expect(callsOf(f.calls, PRUNE_IDEMPOTENCY_KEYS_SQL)[0]?.values).toEqual([new Date(NOW - 60_000), 500]);
+      expect(() => janitor(f.db, { params: { ...PARAMS, idempotencyKeysGraceMs: 0 } })).toThrow(/idempotencyKeysGraceMs/);
+    });
+
+    it('logs and counts a failing delete; the other table still runs and nothing is counted for the failed one', async () => {
+      const log = logger();
+      const f = fake((call) => {
+        if (call.sql === PRUNE_IDEMPOTENCY_KEYS_SQL) throw new Error('42501');
+        if (call.sql === PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL) return [{ deleted: 1 }];
+        return base([])(call);
+      });
+      const report = await new Janitor({ db: f.db, logger: log, params: PARAMS }).tick();
+      expect(report).toMatchObject({ idempotencyKeys: 0, accountIdempotencyKeys: 1, failed: 1 });
+      expect(callsOf(f.calls, PRUNE_IDEMPOTENCY_KEYS_SQL)).toHaveLength(1);
+      expect(log.lines.filter((l) => l.level === 'error')).toEqual([
+        { level: 'error', event: 'janitor.step_failed', fields: { task: 'idempotency_keys' } },
+      ]);
+    });
+
+    it('a stop asked for during a delete starts no further one', async () => {
+      const held: { j: Janitor | null } = { j: null };
+      const f = fake((call) => {
+        if (call.sql === PRUNE_IDEMPOTENCY_KEYS_SQL) {
+          void held.j?.stop();
+          return [{ deleted: 1 }, { deleted: 1 }];
+        }
+        return base([])(call);
+      });
+      const j = janitor(f.db, { rowsPerStatement: 2, tickMs: 1_000_000 });
+      held.j = j;
+      expect(await j.tick()).toMatchObject({ idempotencyKeys: 2 });
+      expect(callsOf(f.calls, PRUNE_IDEMPOTENCY_KEYS_SQL)).toHaveLength(1);
+      expect(callsOf(f.calls, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL)).toHaveLength(0);
+    });
   });
 
   it('purges an archived environment step by step and counts its secret values', async () => {
@@ -248,6 +311,7 @@ describe('Janitor', () => {
       // the step in flight finished; the rest of ORGS[1] and every later company wait
       expect(first.companies).toBe(2);
       expect(callsOf(w.f.calls, ARCHIVED_ENVS_SQL)).toHaveLength(0);
+      expect(w.f.calls.filter((c) => /idempotency/.test(c.sql))).toHaveLength(0);
       j.start();
       await new Promise((resolve) => setImmediate(resolve));
       await j.stop();
@@ -275,7 +339,7 @@ describe('Janitor', () => {
     ]) {
       const f = fake(broken);
       await expect(janitor(f.db).tick()).rejects.toThrow();
-      expect(f.calls.some((c) => c.scope !== 'system')).toBe(false);
+      expect(f.calls.some((c) => c.scope !== 'system' || /idempotency/.test(c.sql))).toBe(false);
     }
   });
 

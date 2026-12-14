@@ -189,13 +189,16 @@ export const recorded: Recorded = {
     "public.check_env_refs()": "a4537597f474a4d65e2a9671c1fd494692355599bb1e6cebc172ee03073f4b69",
     "public.check_secret_refs()": "7a46af7544a39497135efa504827ca168ed666b0290eba5578727cef7e3f77c7",
     "public.check_service_env_address()": "0bf9e5512e9bc4d6d130fe839cb07181c648fa4bca7787c37f216c19fbc9c054",
+    "public.idempotency_delete_expired_only()": "7ed305a3a7843ba7a5d4c2568c9c0f7d4d7b11165a6f9aca56c441b3bdbd817e",
     "public.touch_updated_at()": "37fd96382d9b90058484b01ab838e8abfcb66717075a1a0d8400cac7632f06ca"
   },
   "triggers": {
+    "account_idempotency_keys.account_idempotency_keys_delete_expired_only": "CREATE TRIGGER account_idempotency_keys_delete_expired_only BEFORE DELETE ON public.account_idempotency_keys FOR EACH ROW WHEN ((old.expires_at >= now())) EXECUTE FUNCTION idempotency_delete_expired_only()",
     "agents.agents_env_refs": "CREATE TRIGGER agents_env_refs BEFORE INSERT OR UPDATE OF env_ids, org_id ON public.agents FOR EACH ROW EXECUTE FUNCTION check_env_refs('env_ids')",
     "api_tokens.api_tokens_env_refs": "CREATE TRIGGER api_tokens_env_refs BEFORE INSERT OR UPDATE OF env_scope, org_id ON public.api_tokens FOR EACH ROW EXECUTE FUNCTION check_env_refs('env_scope')",
     "checks.checks_refs": "CREATE TRIGGER checks_refs BEFORE INSERT OR UPDATE OF org_id, service_id, kind, env_ids, run_from ON public.checks FOR EACH ROW EXECUTE FUNCTION check_check_refs()",
     "checks.checks_touch": "CREATE TRIGGER checks_touch BEFORE UPDATE ON public.checks FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
+    "idempotency_keys.idempotency_keys_delete_expired_only": "CREATE TRIGGER idempotency_keys_delete_expired_only BEFORE DELETE ON public.idempotency_keys FOR EACH ROW WHEN ((old.expires_at >= now())) EXECUTE FUNCTION idempotency_delete_expired_only()",
     "invites.invites_env_refs": "CREATE TRIGGER invites_env_refs BEFORE INSERT OR UPDATE OF env_scope, org_id ON public.invites FOR EACH ROW EXECUTE FUNCTION check_env_refs('env_scope')",
     "memberships.memberships_env_refs": "CREATE TRIGGER memberships_env_refs BEFORE INSERT OR UPDATE OF env_scope, org_id ON public.memberships FOR EACH ROW EXECUTE FUNCTION check_env_refs('env_scope')",
     "org_settings.org_settings_touch": "CREATE TRIGGER org_settings_touch BEFORE UPDATE ON public.org_settings FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
@@ -217,5 +220,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0001-04-idempotency.cjs": "92e23e90c54419a65bff4e81f9db88ae0a11ec20651a1f4d78fbb3d7078757ce",
   "0003-03-secret-values-not-after.cjs": "ef4ee65325f3007adbbced986cd933034d0378ab05b33706627bc207720df689",
   "0003-95-archived-env-scopes.cjs": "d394449470d980c5bcdd1da47fc4466bdb7a25a8bab3b5910de7060272d386f1",
-  "0003-99-audit-sources.cjs": "6add7dc3c8599d14c52bfb9828b2805fdf5213870d4c0c265ceb36bf70b855bb"
+  "0003-99-audit-sources.cjs": "6add7dc3c8599d14c52bfb9828b2805fdf5213870d4c0c265ceb36bf70b855bb",
+  "0004-06-idempotency-janitor.cjs": "71be0aafce87de24790ad29a1c37e5052b6a34ee2885e70985c344754576bb11"
 };

@@ -1,10 +1,11 @@
 // The statements of the janitor (T-058), each ONE statement so that the rule and the delete see the same snapshot. Every delete:
 //  - is bounded: at most $limit rows, chosen in a CTE and locked FOR UPDATE SKIP LOCKED (backend rules: a row you delete takes FOR
 //    UPDATE). A row another transaction holds (a request, a second worker) is skipped and found again by a later pass, so two workers
-//    split the work instead of waiting for each other or deleting twice (heartbeat_runs: see its statement);
+//    split the work instead of waiting for each other or deleting twice (heartbeat_runs and the idempotency keys: see their
+//    statements);
 //  - states its age rule against a cutoff passed in, computed from the clock of the database by the caller. The retention deletes
-//    (rounds, heartbeat runs, ack tokens, invites) use a strict `<`: a row exactly at the cutoff stays. Two rules are inclusive on
-//    purpose: ORPHANS_SQL (`<=`, exactly what core decideOrphanClosures closes: at - since >= orphanDays) and the archived
+//    (rounds, heartbeat runs, ack tokens, invites, idempotency keys) use a strict `<`: a row exactly at the cutoff stays. Two rules are
+//    inclusive on purpose: ORPHANS_SQL (`<=`, exactly what core decideOrphanClosures closes: at - since >= orphanDays) and the archived
 //    environments (`<=`, "31 days or more", params.ts ARCHIVED_ENV_PURGE_AFTER_MS);
 //  - is idempotent: the DELETE checks the rule again on its own snapshot, and a second run finds nothing more to do. For rounds and
 //    heartbeat runs the DELETE re-checks only the age and the verdict, not the keep rules (60 newer decided rounds; a newer signal of
@@ -179,6 +180,38 @@ export const PRUNE_INVITES_SQL = `WITH target AS (
      FOR UPDATE SKIP LOCKED
   )
   DELETE FROM invites d USING target t WHERE d.org_id = $1 AND d.id = t.id AND (d.expires_at < $2 OR d.accepted_at < $2)
+  RETURNING 1 AS deleted`;
+
+/**
+ * dozor_system (T-358, migration 0004-06): idempotency keys of every company that expired before $1, at most $2, oldest first along
+ * idempotency_keys_expires_idx (ties by the primary key, so two workers lock in the same order). Strict `<`: a key exactly at the cutoff
+ * stays. The caller's cutoff is the clock of the database minus a margin (params.ts IDEMPOTENCY_KEYS_GRACE_MS), and the API treats a key
+ * as live while expires_at > its clock, so no key the API may still replay is deleted.
+ * Without SKIP LOCKED, like heartbeat_runs: dozor_system has no UPDATE right (which a row lock needs) and gets none. The DELETE locks its
+ * rows itself and re-checks the age on the row it locked: a second worker waits for one bounded statement and then deletes nothing twice;
+ * a request that took the same expired key again (the API deletes it and inserts a new one) is waited for, and its new row is not in the
+ * snapshot of the DELETE. Trigger idempotency_keys_delete_expired_only refuses this role any key with expires_at >= now().
+ */
+export const PRUNE_IDEMPOTENCY_KEYS_SQL = `WITH target AS (
+    SELECT org_id, actor_type, actor_id, key_hash FROM idempotency_keys
+     WHERE expires_at < $1
+     ORDER BY expires_at, org_id, actor_type, actor_id, key_hash
+     LIMIT $2
+  )
+  DELETE FROM idempotency_keys d USING target t
+   WHERE d.org_id = t.org_id AND d.actor_type = t.actor_type AND d.actor_id = t.actor_id AND d.key_hash = t.key_hash
+     AND d.expires_at < $1
+  RETURNING 1 AS deleted`;
+
+/** dozor_system (T-358): the same for the keys of the calls of an account (account_idempotency_keys), by user. */
+export const PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL = `WITH target AS (
+    SELECT user_id, key_hash FROM account_idempotency_keys
+     WHERE expires_at < $1
+     ORDER BY expires_at, user_id, key_hash
+     LIMIT $2
+  )
+  DELETE FROM account_idempotency_keys d USING target t
+   WHERE d.user_id = t.user_id AND d.key_hash = t.key_hash AND d.expires_at < $1
   RETURNING 1 AS deleted`;
 
 /**

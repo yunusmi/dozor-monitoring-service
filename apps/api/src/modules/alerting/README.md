@@ -26,7 +26,7 @@ UPDATE (it is deleted).
 |---|---|
 | channels, routes, templates, personal rules | live (registered, integration tests) |
 | channel test of a webhook | live (real POST, SSRF-safe) |
-| setWebhook of a company Telegram bot on create, config change and test | live when TELEGRAM_WEBHOOK_SECRET and an https PUBLIC_URL are set |
+| setWebhook of a company Telegram bot on create, config change and test | live when an https PUBLIC_URL is set (secrets from the keyring, T-301) |
 | alert rules, digest | live (T-339): tables of T-310, SQL store, integration tests (rules.integration.ts); the engine applies the rules |
 | secrets usage.ts `webhookUses` counting channels | **open**: the file belongs to the secrets module (T-177); snippet at the end |
 | personal rules of env-limited members | live (T-311): the routes name the `self` action of core, see below |
@@ -103,15 +103,19 @@ nothing is written but the outbox row of a push test (the contract: not audited,
 
 After the COMMIT of a create or a config change of a channel with `bot_token`, and before every test of it, `HttpTelegramBots`
 sends `setWebhook` to https://api.telegram.org/bot<token>/setWebhook with `url = <PUBLIC_URL>/api/v1/telegram/webhook/<channelId>`,
-`secret_token = webhookSecretFor(TELEGRAM_WEBHOOK_SECRET, channelId)` (T-053; the one call is `channelSecret`, which T-301 moves to a
-keyring label of its own) and `allowed_updates = ["callback_query","message"]`. The token is checked against the BotFather form before
+`secret_token = telegramWebhookSecret(keyring, channelId)` (T-301, `@dozor/crypto/hmac`, keyring label
+`dozor/v1/mac/telegram-webhook`; the one call is `channelSecret`; no longer derived from TELEGRAM_WEBHOOK_SECRET) and `allowed_updates = ["callback_query","message"]`. The token is checked against the BotFather form before
 it becomes a part of the path; redirects are refused; nothing of the request or the answer is logged (a failure after create is logged
 as `alerting.telegram_webhook_not_registered` with the channel id and one of `refused` / `unreachable`).
 
 ASSUMPTION: PUBLIC_URL (auth/settings.ts, the origin of the web app) is also the public origin of the API, as the mobile pairing
-already assumes (`server` of the QR payload). Without TELEGRAM_WEBHOOK_SECRET, without PUBLIC_URL, or with an http one (Telegram takes
+already assumes (`server` of the QR payload). Without PUBLIC_URL, or with an http one (Telegram takes
 https webhooks only) the registrar is `pendingTelegramBots`: nothing is registered. A separate API origin setting, if wanted, is a
-change of telegramBotsFromEnv only.
+change of telegramBotsFromEnv only. The registrar is made on the keyring of the API (module.ts, a factory on KEYRING).
+
+After the deploy of T-301 a bot registered by a T-053 API has the old secret and gets 401 until it is registered again: save the
+channel's config or run its test once. The same applies before a keyring key is removed (keyring.ts step 4). One bot token on several
+channels: see the telegram module README ("One bot token on several channels").
 
 ## Routes, templates, personal rules
 

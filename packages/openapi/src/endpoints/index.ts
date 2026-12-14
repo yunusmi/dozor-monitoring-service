@@ -25,6 +25,7 @@ import { endpoints as secrets } from '@dozor/contracts/secrets';
 import { endpoints as services } from '@dozor/contracts/services';
 import { endpoints as slo } from '@dozor/contracts/slo';
 import { endpoints as statusPages } from '@dozor/contracts/status-pages';
+import { endpoints as telegram } from '@dozor/contracts/telegram';
 import { endpoints as templates } from '@dozor/contracts/templates';
 
 export interface Area {
@@ -58,6 +59,7 @@ export const AREAS: readonly Area[] = [
   { name: 'status-pages', endpoints: statusPages },
   { name: 'public', endpoints: publicApi },
   { name: 'imports', endpoints: imports },
+  { name: 'telegram', endpoints: telegram },
 ];
 
 export interface AreaEndpoint {

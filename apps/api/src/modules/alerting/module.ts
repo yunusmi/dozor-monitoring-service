@@ -19,7 +19,8 @@ import { sqlAlertingStore } from './store.ts';
 export interface AlertingParts {
   /** A tester, or a factory of one on the SMTP mailer of `mail` (the running API: ProductionChannelTester, which mails email tests, T-333). */
   readonly tester: ChannelTester | ((mail: SmtpTransport | null) => ChannelTester);
-  readonly telegram: TelegramBots;
+  /** A registrar, or a factory of one on the keyring of the API (the running API: telegramBotsFromEnv, T-301 keyring-derived secrets). */
+  readonly telegram: TelegramBots | ((keyring: Keyring) => TelegramBots);
   /**
    * The mail module whose SMTP_MAILER a tester factory gets: the process passes processMail of modules/mail (one transport for the
    * process, T-251). Absent: the factory gets null (no mail). Not imported for a tester given as is.
@@ -35,6 +36,13 @@ function testerProvider(parts: AlertingParts): Provider {
   return { provide: CHANNEL_TESTER, useFactory: (mail: SmtpTransport | null) => tester(mail), inject: [SMTP_MAILER] };
 }
 
+/** The provider of TELEGRAM_BOTS for `parts`. */
+function telegramProvider(parts: AlertingParts): Provider {
+  const telegram = parts.telegram;
+  if (typeof telegram !== 'function') return { provide: TELEGRAM_BOTS, useValue: telegram };
+  return { provide: TELEGRAM_BOTS, useFactory: (keyring: Keyring) => telegram(keyring), inject: [KEYRING] };
+}
+
 /** The Nest module with a given tester and Telegram registrar: the running API uses the real ones, tests their own. */
 export function alertingModule(parts: AlertingParts): Type<unknown> {
   @Module({
@@ -44,7 +52,7 @@ export function alertingModule(parts: AlertingParts): Type<unknown> {
       { provide: ALERTING_STORE, useFactory: (keyring: Keyring, logger: Logger) => sqlAlertingStore(keyring, logger), inject: [KEYRING, LOGGER] },
       { provide: SETTINGS_STORE, useValue: sqlSettingsStore() },
       testerProvider(parts),
-      { provide: TELEGRAM_BOTS, useValue: parts.telegram },
+      telegramProvider(parts),
     ],
   })
   class AlertingModule {}
@@ -54,5 +62,5 @@ export function alertingModule(parts: AlertingParts): Type<unknown> {
 export const apiModule: ApiModuleDefinition = {
   name: 'alerting',
   // the tester is made when the module is: NODE_ENV=production without CLOUD_PROBE_DENY_CIDRS still refuses to start (channel-test.ts)
-  module: alertingModule({ tester: (mail) => new ProductionChannelTester({}, { transport: mail }), telegram: telegramBotsFromEnv(process.env), mail: processMail }),
+  module: alertingModule({ tester: (mail) => new ProductionChannelTester({}, { transport: mail }), telegram: (keyring) => telegramBotsFromEnv(process.env, keyring), mail: processMail }),
 };

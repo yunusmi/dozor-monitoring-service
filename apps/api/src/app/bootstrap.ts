@@ -1,6 +1,6 @@
 // Building and starting the API. `createApi` takes everything as arguments (tests pass their own modules, clock and limits);
 // `startFromEnvironment` reads DATABASE_URL and ENCRYPTION_KEY, discovers the modules, checks the database and listens.
-import type { Server } from 'node:http';
+import type { IncomingMessage, Server } from 'node:http';
 import {
   type ArgumentsHost,
   type CallHandler,
@@ -38,6 +38,7 @@ import {
   anonymousInFlightKey,
   CALLER_LIMIT,
   CALLER_MAX_IN_FLIGHT,
+  ForwardedHeaderWarning,
   InFlightLimiter,
   type InFlightLimits,
   MACHINE_MAX_IN_FLIGHT,
@@ -47,6 +48,7 @@ import {
 import { stateOf } from './request-state.ts';
 import { checkRoutes, type RouteDefinition, routesOfModule } from './route.ts';
 import {
+  AMQP_URL,
   type ApiDatabase,
   type ApiModels,
   AUTHENTICATORS,
@@ -84,6 +86,8 @@ export interface ApiDependencies {
    * absent: the address of the socket, whatever the request says.
    */
   readonly trustedProxies?: readonly string[];
+  /** The broker (AMQP_URL of config.ts), given to the modules as the AMQP_URL token. Absent or null: none, one API process. */
+  readonly amqpUrl?: string | null;
   /** The slots of the probes outside the transaction (probe-steps.ts); tests pass their own to look at them. One per process. */
   readonly probes?: ProbeSlots;
 }
@@ -238,9 +242,10 @@ export function createRootModule(
       { provide: LIMITERS, useValue: limiters },
       { provide: IN_FLIGHT, useValue: inFlight },
       { provide: PROBE_SLOTS, useValue: deps.probes ?? new ProbeSlots() },
+      { provide: AMQP_URL, useValue: deps.amqpUrl ?? null },
       { provide: AUTHENTICATORS, useFactory: (...found: unknown[]) => found, inject: authenticatorTokens },
     ],
-    exports: [DATABASE, KEYRING, LOGGER, CLOCK, LIMITERS, IN_FLIGHT, AUTHENTICATORS, PROBE_SLOTS],
+    exports: [DATABASE, KEYRING, LOGGER, CLOCK, LIMITERS, IN_FLIGHT, AUTHENTICATORS, PROBE_SLOTS, AMQP_URL],
   };
   return {
     module: ApiRootModule,
@@ -269,12 +274,15 @@ export async function createApi(deps: ApiDependencies): Promise<INestApplication
   // X-Forwarded-For only from the listed proxies (never `true`: any client could then choose its own address and rate-limit bucket).
   const proxies = deps.trustedProxies ?? [];
   express.set('trust proxy', proxies.length === 0 ? false : [...proxies]);
+  // Without TRUSTED_PROXIES a forwarded header says the API apparently runs behind a proxy: warned once (rate-limit.ts), never read.
+  const forwarded = new ForwardedHeaderWarning(proxies, () => deps.logger.warn('api.forwarded_header_untrusted', { hint: 'set TRUSTED_PROXIES' }));
   const app = await NestFactory.create(root, adapter, { bodyParser: false, logger: nestLogger(deps.logger), abortOnError: false });
   const clock = deps.clock ?? (() => new Date());
   // The address limit runs before anything of the request is read or authenticated.
   // Every answer, also errors and 429: no MIME sniffing, no use of an answer by another origin.
   // The address is the one Express gives (`request.ip`): the socket's, or with TRUSTED_PROXIES the nearest one not of a listed proxy.
-  app.use((request: AddressedRequest, response: Parameters<typeof sendError>[0], next: () => void) => {
+  app.use((request: AddressedRequest & Pick<IncomingMessage, 'headers'>, response: Parameters<typeof sendError>[0], next: () => void) => {
+    forwarded.observe(request.headers);
     response.setHeader('x-content-type-options', 'nosniff');
     response.setHeader('cross-origin-resource-policy', 'same-origin');
     const retryAfter = limiters.address.hit(addressKey(clientAddress(request)), clock().getTime());
@@ -325,7 +333,17 @@ export async function startFromEnvironment(env: Readonly<Record<string, string |
   try {
     // Connection, role and settings are checked once before anything is served.
     await database.lookup('public', 'startup-probe', async ({ query }) => query('SELECT 1 AS ok'));
-    const app = await createApi({ database, keyring: config.keyring, logger, modules, limits: config.limits, trustedProxies: config.trustedProxies });
+    // HOST of this machine only and no TRUSTED_PROXIES: a local proxy in front, every client in its address bucket (README.md).
+    if (config.proxyHint !== null) logger.warn('api.proxy_untrusted', { reason: config.proxyHint, hint: 'set TRUSTED_PROXIES' });
+    const app = await createApi({
+      database,
+      keyring: config.keyring,
+      logger,
+      modules,
+      limits: config.limits,
+      trustedProxies: config.trustedProxies,
+      amqpUrl: config.amqpUrl,
+    });
     await app.listen(config.port, config.host);
     boundServer(app.getHttpServer() as Server);
     const url = await app.getUrl();

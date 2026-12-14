@@ -1,13 +1,13 @@
 // Realtime: the WebSocket gateway `/ws` and the publish API of events (REALTIME). See README.md here.
 import { Global, Module, type Type } from '@nestjs/common';
 import {
+  AMQP_URL,
   type ApiDatabase,
   AUTHENTICATORS,
   type Authenticator,
   CLOCK,
   type Clock,
   DATABASE,
-  FoundationError,
   LIMITERS,
   LOGGER,
   type Logger,
@@ -44,13 +44,13 @@ export class RelayLifecycle {
   }
 }
 
-/** The relay of the process: `relay` as given, or by default AMQP_URL of the environment; none of them: no relay (one API process). */
-function relayOptions(relay: RelayOptions | null | undefined): RelayOptions | null {
+/**
+ * The relay of the process: `relay` as given, or by default AMQP_URL of the config (the AMQP_URL token of the foundation, checked by
+ * config.ts, T-173); none of them: no relay (one API process).
+ */
+function relayOptions(relay: RelayOptions | null | undefined, amqpUrl: string | null): RelayOptions | null {
   if (relay !== undefined) return relay;
-  const url = process.env['AMQP_URL'];
-  if (url === undefined || url === '') return null;
-  if (!/^amqps?:\/\//.test(url)) throw new FoundationError('AMQP_URL must be an amqp:// or amqps:// URL');
-  return { url };
+  return amqpUrl === null || amqpUrl === '' ? null : { url: amqpUrl };
 }
 
 /**
@@ -68,14 +68,13 @@ export function defineWsModule(options: RealtimeOptions = DEFAULT_OPTIONS, relay
         inject: [LOGGER],
       },
       {
-        // The environment is read when the application is created, not when this file is imported.
         provide: REALTIME_RELAY,
         // After a gap in the feed the connections of this process check their access again (hub.recheckAll).
-        useFactory: (bus: RealtimeBus, logger: Logger, hub: RealtimeHub) => {
-          const settings = relayOptions(relay);
+        useFactory: (bus: RealtimeBus, logger: Logger, hub: RealtimeHub, amqpUrl: string | null) => {
+          const settings = relayOptions(relay, amqpUrl);
           return new RelayLifecycle(settings === null ? null : new RealtimeRelay(settings, bus, logger, { onResume: () => hub.recheckAll() }));
         },
-        inject: [REALTIME_BUS, LOGGER, HUB],
+        inject: [REALTIME_BUS, LOGGER, HUB, AMQP_URL],
       },
       {
         // Without a relay (one API process) it is the in-process bus alone.

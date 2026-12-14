@@ -144,19 +144,46 @@ holder, so the cooldown holds for all API processes; at most `MAX_COOLDOWN_ENTRI
 
 **Another API process (T-253, `command-relay.ts`).** With AMQP_URL (or `defineAgentsModule({ commands: { url } })`; `null` turns it
 off) a request whose agent is not connected here goes to every API process: each declares the durable topic exchange
-`dozor.agent.commands` and an exclusive, auto-delete, server-named queue bound with `run_now` (manual acks, prefetch 32: at most 32
-requests of others handled at once). The request `{v:1, kind:'run_now', request_id, org_id, agent_id, check_id}` is published
-non-persistent with `expiration` and `reply_to` = the asking queue; the process holding a live connection of that agent OF THAT
-COMPANY runs it (`runLocal`, the cooldown above) and replies `{v:1, kind:'run_now_reply', request_id, outcome}` through the default
-exchange; the others stay silent. The first reply wins (a second one is counted); none within `REPLY_TIMEOUT_MS` (5 s, INTERIM) is
+`dozor.agent.commands` and two exclusive, auto-delete, server-named queues on one channel (manual acks): a request queue bound with
+`run_now` (`PREFETCH` 32: at most 32 requests of others handled at once) and a reply queue, not bound, with a consumer of its own
+(`REPLY_PREFETCH` 64, each reply acked as soon as it is read). Prefetch is per consumer, so replies to a process never wait behind
+requests of others that hang in its handler (T-360). The request `{v:2, kind:'run_now', request_id, org_id, agent_id, check_id,
+expires_at}` is published non-persistent with `expiration` and `reply_to` = the reply queue of the asking process; `expires_at` is its
+deadline (the asker's wall clock + the reply timeout, epoch ms). The process holding a live connection of that agent OF THAT COMPANY
+runs it (`runLocal`, the cooldown above) and replies `{v:1, kind:'run_now_reply', request_id, outcome}` through the default exchange;
+the others stay silent. The first reply wins (a second one is counted); none within `REPLY_TIMEOUT_MS` (5 s, INTERIM) is
 `not_connected`; no broker connection (or one lost while waiting) is `unreachable`; a holder whose store failed replies `failed`,
 which the asking process answers as `unreachable`. At most 1,000 requests of a process wait (`busy` beyond).
+
+**Deadline (T-360).** The holder takes `min(expires_at - now, its own reply timeout)`. A request at or past its deadline (or a broken
+clock) is dropped before the handler runs (`expired`): nothing is sent to the agent and no cooldown is reserved, since the asker has
+given up. A request that arrives in time reserves the cooldown at once (`runLocal`), and the slow part comes after: the wait in the
+connection's queue and the config.sync build from the store. So the handler gets an AbortSignal that aborts at the deadline and
+passes it to `LiveConnection.runNow`; the session (session.ts) checks it when the turn of the request comes (no build is started)
+and right before `check.run_now` is sent. Aborted means `not_connected` and nothing sent, and `runLocal` gives the reservation back
+like for any run that was not sent (a config.sync that changed is still sent: the agent needs it anyway). A handler still running at
+the deadline is given up by the relay: the request is acked (its prefetch slot is free again), nothing is answered
+(`handler_timeout`, counted once, also when the handler fails later). Only a run_now actually sent before the deadline keeps the
+cooldown. The deadline is a wall-clock time
+of another process: the clocks of the API processes must agree well within the reply timeout (NTP); a holder whose clock is ahead by
+more than 5 s drops every request of the others, one behind is bounded by its own reply timeout. The cooldown itself runs on a
+monotonic clock (`performance.now`).
+
+**Cancelled consumer (T-360).** A consumer cancelled by the broker (basic.cancel, e.g. its queue was deleted; amqplib calls the
+consumer with `null`) leaves the channel open but dead, so the relay logs `agents.command_relay_consumer_cancelled`, ends the
+waiting requests as `unreachable` and closes the connection; the reconnect declares everything again. The realtime relay
+(`ws/relay.ts`) does the same with `ws.relay_consumer_cancelled` (a gap: `onResume` follows).
+
+**Rolling deploy.** Requests of v 1 (before T-360, no deadline) are refused as `invalid`, and a v 1 process refuses v 2: while both
+versions run, a request across processes of different versions is `not_connected`. Replies stay v 1.
 
 Nothing from the broker is trusted: at most 1 KiB, strict schema (an unknown field drops it), a request only through the exchange with
 `run_now`, a reply only through the default exchange, `reply_to` only a server-named queue (`amq.gen-...`), so a forged request
 cannot make a process publish into a named queue such as `dozor.agent.results`. A forged request can at most ask an agent to run a
-check of its own config.sync once more per cooldown. Drops are counted and logged as `agents.command_relay_dropped {code, count}` at
-most once a minute per code, never content. Delivery is at most once. Both sides are the API: it declares the exchange itself, no
+check of its own config.sync once more per cooldown; a forged deadline far ahead holds a slot no longer than the holder's reply
+timeout. Drops are counted and logged as `agents.command_relay_dropped {code, count}` at most once a minute per code, never content
+(codes: `too_large`, `not_json`, `invalid`, `unknown_field`, `wrong_route`, `bad_reply_to`, `expired`, `late_reply`,
+`handler_failed`, `handler_timeout`, `publish_failed`). Delivery is at most once. Both sides are the API: it declares the exchange itself, no
 deploy order with the worker. Tests: `command-relay.test.ts`, `commands.test.ts` (in memory) and
 `checks/run-now.integration.ts` (two applications over the broker of the slot).
 

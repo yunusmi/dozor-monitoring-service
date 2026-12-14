@@ -1,7 +1,7 @@
 // Agents (T3, T-070): the REST endpoints of agents and the agent gateway `wss://<host>/agent`. See README.md here.
 import { Global, Module, type Type } from '@nestjs/common';
 import type { ApiDatabase, Logger } from '../../app/index.ts';
-import { DATABASE, FoundationError, LOGGER } from '../../app/index.ts';
+import { AMQP_URL, DATABASE, FoundationError, LOGGER } from '../../app/index.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
 import { AgentsController, INSTALL_SETTINGS } from './agents.controller.ts';
 import { CommandRelay, type CommandRelayOptions } from './command-relay.ts';
@@ -21,21 +21,36 @@ export interface AgentsModuleOptions {
    */
   readonly engine?: ResultEngine | null;
   /**
-   * The broker results are handed to the worker through (handoff.ts). Default: AMQP_URL of the environment. null, or no AMQP_URL: the
-   * store writes results itself, without rounds or incidents (logged once at start as agents.results_engine_off).
+   * The broker results are handed to the worker through (handoff.ts). Default: AMQP_URL of the config (the AMQP_URL token of the
+   * foundation, T-173). null, or no AMQP_URL: the store writes results itself, without rounds or incidents (logged once at start as
+   * agents.results_engine_off).
    */
   readonly results?: Pick<HandoffOptions, 'url' | 'confirmTimeoutMs' | 'backoff'> | null;
   /**
    * The relay of `check.run_now` to the API process that holds the agent's connection (command-relay.ts, T-253). Default: AMQP_URL of
-   * the environment. null, or no AMQP_URL: run_now reaches only the connections of this process (one API process).
+   * the config (the AMQP_URL token). null, or no AMQP_URL: run_now reaches only the connections of this process (one API process).
    */
   readonly commands?: Pick<CommandRelayOptions, 'url' | 'replyTimeoutMs' | 'backoff' | 'connect'> | null;
 }
 
-/** The command relay settings: `commands` as given, or AMQP_URL of the environment, or none. */
+/**
+ * What the broker settings are read from: AMQP_URL of the config (the AMQP_URL token, already checked by config.ts) and NODE_ENV of the
+ * process. Never process.env for the broker itself (T-173).
+ */
+export interface BrokerSource {
+  readonly AMQP_URL?: string | undefined;
+  readonly NODE_ENV?: string | undefined;
+}
+
+/** The broker source of the module: the AMQP_URL token and NODE_ENV. */
+function brokerSource(amqpUrl: string | null): BrokerSource {
+  return { AMQP_URL: amqpUrl ?? undefined, NODE_ENV: process.env['NODE_ENV'] };
+}
+
+/** The command relay settings: `commands` as given, or AMQP_URL of the config, or none. */
 export function commandSettings(
   commands: AgentsModuleOptions['commands'],
-  env: Readonly<Record<string, string | undefined>> = process.env,
+  env: BrokerSource,
 ): Pick<CommandRelayOptions, 'url' | 'replyTimeoutMs' | 'backoff' | 'connect'> | null {
   if (commands !== undefined) return commands;
   const url = env['AMQP_URL'];
@@ -45,12 +60,12 @@ export function commandSettings(
 }
 
 /**
- * The handoff settings: `results` as given, or AMQP_URL of the environment, or none. In production (NODE_ENV=production) AMQP_URL is
+ * The handoff settings: `results` as given, or AMQP_URL of the config, or none. In production (NODE_ENV=production) AMQP_URL is
  * required: without it agent results would be stored without the incident engine, so a failing agent check would never page anyone.
  */
 export function handoffSettings(
   results: AgentsModuleOptions['results'],
-  env: Readonly<Record<string, string | undefined>> = process.env,
+  env: BrokerSource,
 ): Pick<HandoffOptions, 'url' | 'confirmTimeoutMs' | 'backoff'> | null {
   if (results !== undefined) return results;
   const url = env['AMQP_URL'];
@@ -77,22 +92,22 @@ export function defineAgentsModule(options: AgentsModuleOptions = {}): Type<unkn
         // check.run_now: this process, else (with a broker) the process holding the agent's connection. The relay starts and stops
         // with the application (AgentCommands onModuleInit / onApplicationShutdown).
         provide: AGENT_COMMANDS,
-        useFactory: (registry: AgentRegistry, logger: Logger): AgentCommands => {
-          const settings = commandSettings(options.commands);
+        useFactory: (registry: AgentRegistry, logger: Logger, amqpUrl: string | null): AgentCommands => {
+          const settings = commandSettings(options.commands, brokerSource(amqpUrl));
           return new AgentCommands(registry, { relay: settings === null ? null : new CommandRelay(settings, logger) });
         },
-        inject: [AGENT_REGISTRY, LOGGER],
+        inject: [AGENT_REGISTRY, LOGGER, AMQP_URL],
       },
       { provide: AGENT_STORE, useFactory: (db: ApiDatabase) => new AgentStore(db, params, engine), inject: [DATABASE] },
       {
-        // The environment is read when the application is created, not when this file is imported.
+        // NODE_ENV is read when the application is created, not when this file is imported.
         provide: AGENT_RESULTS,
-        useFactory: (logger: Logger): AgentResults => {
-          const settings = handoffSettings(options.results);
+        useFactory: (logger: Logger, amqpUrl: string | null): AgentResults => {
+          const settings = handoffSettings(options.results, brokerSource(amqpUrl));
           if (settings === null) logger.warn('agents.results_engine_off', {});
           return new AgentResults(settings === null ? null : new ResultHandoff({ ...settings, logger }), params);
         },
-        inject: [LOGGER],
+        inject: [LOGGER, AMQP_URL],
       },
       {
         provide: AGENT_STATUS,

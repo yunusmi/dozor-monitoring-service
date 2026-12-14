@@ -1,5 +1,5 @@
 // Pure rules of the on-call module: stored rows to core and to the contract, request paths, swap refusals and outbox payloads.
-import { Schedule } from '@dozor/contracts/oncall';
+import { SWAP_STATUSES, Schedule, ScheduleView, SwapRequest } from '@dozor/contracts/oncall';
 import {
   criticalOnlyIntervals,
   effectiveTimeline,
@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError, FoundationError } from '../../app/index.ts';
 import {
   adminsInstead,
+  appliedRestrictions,
   capped,
   coreScheduleOf,
   departedOf,
@@ -26,10 +27,11 @@ import {
   requestField,
   scheduleAnswer,
   storedRestrictions,
+  swapAnswer,
   truncatedWarning,
 } from './rules.ts';
-import type { OverrideRecord, ScheduleRecord } from './store.ts';
-import { SWAP_SOURCE, swapOutboxPayload, swapRefusal } from './swaps.ts';
+import type { OverrideRecord, ScheduleRecord, SwapRecord } from './store.ts';
+import { SWAP_SOURCE, coreSwapOf, swapOutboxPayload, swapRefusal } from './swaps.ts';
 
 const id = (n: number): string => `0190a5b0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const A = id(1);
@@ -125,7 +127,28 @@ describe('stored schedules to core', () => {
     expect(answer.handoff_time).toBe('00:00');
     expect(answer.layers[0]?.restrictions).toEqual({ type: 'critical_only', from: '22:00', to: '08:00' });
     expect(Schedule.safeParse(answer).success).toBe(true);
+    expect(ScheduleView.safeParse(answer).success).toBe(true);
     expect(scheduleAnswer(rec).layers[0]?.restrictions).toBeNull();
+    expect(scheduleAnswer(rec).layers[0]?.restriction_list).toEqual([]);
+  });
+
+  it('restriction_list (T-261): every restriction the engine applies, in stored order; the one record is its first', () => {
+    const night = { type: 'critical_only', from: '22:00', to: '08:00' };
+    const noon = { type: 'critical_only', from: '12:00:30', to: '24:00' };
+    const skipped = [{ type: 'quiet' }, { type: 'critical_only', from: '25:00', to: '08:00' }, { type: 'critical_only', from: '10:00', to: '10:00' }, { ...night, from: 7 }, 'x', null];
+    const stored = [...skipped, night, { ...noon, note: 'an older writer' }];
+    const answer = scheduleAnswer({ ...rec, layers: [{ ...rec.layers[0]!, restrictions: stored }] });
+    expect(answer.layers[0]?.restriction_list).toEqual([night, noon]);
+    expect(answer.layers[0]?.restrictions).toEqual(night);
+    expect(ScheduleView.safeParse(answer).success).toBe(true);
+    // the engine applies the first MAX_RESTRICTIONS elements only: an eleventh is not listed (core reports it)
+    const many = Array.from({ length: 11 }, (_, i) => ({ type: 'critical_only', from: `${String(i).padStart(2, '0')}:00`, to: '23:00' }));
+    expect(appliedRestrictions(many).map((r) => r.from)).toEqual(many.slice(0, 10).map((r) => r.from));
+    expect(ignoredEntries(coreScheduleOf({ ...rec, layers: [{ ...rec.layers[0]!, restrictions: many }] }, [], [], { from: MONDAY, to: MONDAY + DAY }).schedule)).toEqual(['layers[0].restrictions[10]']);
+    // what core would apply and what is listed agree element by element
+    const converted = coreScheduleOf({ ...rec, layers: [{ ...rec.layers[0]!, restrictions: stored }] }, [], [], { from: MONDAY, to: MONDAY + DAY });
+    expect(ignoredEntries(converted.schedule)).toEqual(skipped.map((_, i) => `layers[0].restrictions[${i}]`));
+    for (const column of [null, { type: 'critical_only', from: '22:00', to: '08:00' }, 'x', 5]) expect(appliedRestrictions(column)).toEqual([]);
   });
 });
 
@@ -225,17 +248,32 @@ describe('limits of the answers', () => {
 
 describe('requests', () => {
   it('a restriction is exactly {type: critical_only, from, to}; anything else is refused at its field', () => {
+    const night = { type: 'critical_only', from: '22:00', to: '08:00' };
     expect(storedRestrictions(null, 'f')).toBeNull();
-    expect(storedRestrictions({ type: 'critical_only', from: '22:00', to: '08:00' }, 'f')).toEqual([{ type: 'critical_only', from: '22:00', to: '08:00' }]);
-    for (const bad of [{ type: 'critical_only', from: '22:00' }, { type: 'quiet', from: '1', to: '2' }, { type: 'critical_only', from: '22:00', to: '08:00', extra: 1 }, { type: 'critical_only', from: 1, to: 2 }]) {
-      expect(() => storedRestrictions(bad, 'body.layers[0].restrictions')).toThrow(ApiError);
+    expect(storedRestrictions(night, 'f')).toEqual([night]);
+    for (const bad of [{ type: 'critical_only', from: '22:00' }, { type: 'quiet', from: '1', to: '2' }, { ...night, extra: 1 }, { type: 'critical_only', from: 1, to: 2 }]) {
+      expect(() => storedRestrictions(bad, 'body.layers[0].restrictions')).toThrow(expect.objectContaining({ code: 'validation_failed', field: 'body.layers[0].restrictions' }));
     }
+  });
+
+  it('a list of restrictions (T-261) is stored in its order; an empty list is none', () => {
+    const night = { type: 'critical_only' as const, from: '22:00', to: '08:00' };
+    const noon = { type: 'critical_only' as const, from: '12:00', to: '13:00' };
+    expect(storedRestrictions([night, noon], 'f')).toEqual([night, noon]);
+    expect(storedRestrictions([], 'f')).toBeNull();
+    // the contract lets only this shape through; a value of another shape is still refused here, at the index of the element
+    const extra = { ...noon, extra: 1 };
+    expect(() => storedRestrictions([night, extra], 'body.layers[2].restrictions')).toThrow(expect.objectContaining({ field: 'body.layers[2].restrictions[1]' }));
   });
 
   it('paths of core issues become fields of the request', () => {
     expect(requestField('anchorDate')).toBe('body.anchor_date');
     expect(requestField('layers[1].rotationDays')).toBe('body.layers[1].rotation_days');
     expect(requestField('layers[0].restrictions[3]')).toBe('body.layers[0].restrictions');
+    // a layer that sent a list keeps the index of the element; another layer of the same request does not
+    expect(requestField('layers[1].restrictions[3]', new Set([1]))).toBe('body.layers[1].restrictions[3]');
+    expect(requestField('layers[0].restrictions[3]', new Set([1]))).toBe('body.layers[0].restrictions');
+    expect(requestField('layers[1].restrictions', new Set([1]))).toBe('body.layers[1].restrictions');
     expect(policyField('levels[1].targets[0].userId')).toBe('body.steps[1].targets[0].id');
     expect(policyField('levels[0].delayMin')).toBe('body.steps[0].delay_min');
     expect(policyField('repeatTimes')).toBe('body.repeat_times');
@@ -262,6 +300,24 @@ describe('swaps', () => {
     expect(swapRefusal('oncall.swap.overlaps_pending')).toMatchObject({ code: 'conflict' });
     expect(swapRefusal('oncall.swap.in_past')).toMatchObject({ code: 'validation_failed', field: 'body.starts_at' });
     expect(swapRefusal('oncall.swap.wrong_schedule')).toBeInstanceOf(FoundationError);
+    expect(swapRefusal('oncall.swap.not_requester')).toMatchObject({ code: 'forbidden', status: 403 });
+  });
+
+  it('every stored status is answered (T-261), with when it was made and decided', () => {
+    const base: SwapRecord = { id: id(9), scheduleId: rec.id, fromUserId: A, toUserId: B, startsAt: new Date(MONDAY), endsAt: new Date(MONDAY + DAY), status: 'pending', createdAt: new Date(MONDAY - DAY), decidedAt: null };
+    expect(swapAnswer(base)).toEqual({ id: id(9), schedule_id: rec.id, from_user_id: A, to_user_id: B, starts_at: '2030-01-07T00:00:00.000Z', ends_at: '2030-01-08T00:00:00.000Z', status: 'pending', created_at: '2030-01-06T00:00:00.000Z', decided_at: null });
+    for (const status of SWAP_STATUSES) {
+      const row = { ...base, status, decidedAt: status === 'pending' ? null : new Date(MONDAY - 3_600_000) };
+      const answer = swapAnswer(row);
+      expect(SwapRequest.safeParse(answer).success, status).toBe(true);
+      expect(answer.decided_at).toBe(status === 'pending' ? null : '2030-01-06T23:00:00.000Z');
+    }
+  });
+
+  it('a stored request as core reads it: decidedAt only when decided', () => {
+    const row: SwapRecord = { id: id(9), scheduleId: rec.id, fromUserId: A, toUserId: B, startsAt: new Date(MONDAY), endsAt: new Date(MONDAY + DAY), status: 'pending', createdAt: new Date(5), decidedAt: null };
+    expect(coreSwapOf(row)).toEqual({ id: id(9), scheduleId: rec.id, fromUserId: A, toUserId: B, startsAt: MONDAY, endsAt: MONDAY + DAY, createdAt: 5, status: 'pending' });
+    expect(coreSwapOf({ ...row, status: 'declined', decidedAt: new Date(7) })).toMatchObject({ status: 'declined', decidedAt: 7 });
   });
 });
 

@@ -1,13 +1,14 @@
 // The Telegram webhook against the real database of a slot: the secret header (401 without it or with a wrong one), a forged button
 // that changes nothing, a valid «Беру» that acks as the linked person (event source telegram, audit), a repeat, a personal button of
-// somebody else, a Telegram account that is not linked, and a role that may not ack.
+// somebody else, a Telegram account that is not linked, and a role that may not ack. The X8 banner route (T-300) reads telegram_chat_problems
+// and the queued Telegram deliveries of each channel, of the caller's company only.
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Global, type INestApplication, Module } from '@nestjs/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
+import { addMember, appDatabase, type Company, createCompany, createPerson, itModule, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
@@ -126,7 +127,8 @@ beforeAll(async () => {
     database: db,
     keyring: parseKeyring(KEY),
     logger: createLogger((_level, line) => logs.push(line)),
-    modules: [{ name: 'realtime-spy', module: RealtimeSpy }, telegramModule(() => ({ webhookSecret: SECRET, callbackKeys: KEYS }))],
+    // itModule: the header authenticator (x-test-user) of the banner route
+    modules: [itModule, { name: 'realtime-spy', module: RealtimeSpy }, telegramModule(() => ({ webhookSecret: SECRET, callbackKeys: KEYS }))],
   });
   await app.listen(0, '127.0.0.1');
   base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
@@ -242,5 +244,95 @@ describe('Telegram webhook', () => {
   it('other updates are answered 200 with nothing to do; the logs hold no secret', async () => {
     expect(await post(null)).toEqual({ status: 200, body: {} });
     expect(logs.join('\n')).not.toContain(SECRET);
+  });
+});
+
+describe('GET /api/v1/telegram/problems (X8 banner, T-300)', () => {
+  const get = async (who: Person | null, org: Company = a): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const headers: Record<string, string> = { 'x-dozor-org': org.orgId, ...(who === null ? {} : { 'x-test-user': who.userId }) };
+    const response = await fetch(`${base}/api/v1/telegram/problems`, { headers });
+    const text = await response.text();
+    return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as Record<string, unknown>) };
+  };
+  const channel = async (company: Company, name: string): Promise<string> => {
+    const id = uuidv7();
+    await db.tenant(company.orgId, ({ query }) =>
+      query(`INSERT INTO notification_channels (org_id, id, type, name, config) VALUES ($1, $2, 'telegram', $3, $4)`, [
+        company.orgId,
+        id,
+        name,
+        JSON.stringify({ chat_id: '-100900800', bot_token: { secret: 'telegram-bot-token' } }),
+      ]),
+    );
+    return id;
+  };
+  const problem = (company: Company, channelId: string, kind: string, sinceMs: number): Promise<unknown> =>
+    db.tenant(company.orgId, ({ query }) =>
+      query('INSERT INTO telegram_chat_problems (org_id, channel_id, problem, since, last_seen_at) VALUES ($1, $2, $3, $4, $4)', [
+        company.orgId,
+        channelId,
+        kind,
+        new Date(sinceMs),
+      ]),
+    );
+  /** A pending telegram delivery of the channel, as the fan-out writes it (only what the banner reads matters here). */
+  const queued = (company: Company, channelId: string, payload: Record<string, unknown> = {}, dueAt: Date | null = null): Promise<unknown> =>
+    db.tenant(company.orgId, ({ query }) =>
+      query(`INSERT INTO outbox (org_id, kind, payload, due_at) VALUES ($1, 'notify', $2, $3)`, [
+        company.orgId,
+        JSON.stringify({ v: 1, source: 'delivery', channel: 'telegram', target: { type: 'channel', channelId }, ...payload }),
+        dueAt,
+      ]),
+    );
+
+  it('answers from the table: each refusing chat of the company, oldest first, with its queued deliveries and the minutes left', async () => {
+    expect((await get(engineer)).body).toEqual({ items: [] });
+    const now = Date.now();
+    const removed = await channel(a, 'Дежурные');
+    const silent = await channel(a, 'Релизы');
+    const fine = await channel(a, 'Без проблем');
+    await problem(a, removed, 'bot_removed', now - 20 * MIN);
+    await problem(a, silent, 'topic_not_found', now - 5 * MIN);
+    await queued(a, removed);
+    await queued(a, removed, {}, new Date(now + 10 * MIN));
+    // not counted: another channel, another channel kind, another source, another kind of row
+    await queued(a, fine);
+    await queued(a, removed, { channel: 'email' });
+    await queued(a, removed, { source: 'notice' });
+    await db.tenant(a.orgId, ({ query }) =>
+      query(`INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'webhook', $2)`, [
+        a.orgId,
+        JSON.stringify({ v: 1, source: 'delivery', channel: 'telegram', target: { type: 'channel', channelId: removed } }),
+      ]),
+    );
+    const answer = await get(engineer);
+    expect(answer.status).toBe(200);
+    const items = answer.body['items'] as Record<string, unknown>[];
+    expect(items.map((item) => [item['channel_id'], item['name'], item['problem'], item['queued']])).toEqual([
+      [removed, 'Дежурные', 'bot_removed', 2],
+      [silent, 'Релизы', 'topic_not_found', 0],
+    ]);
+    expect(items[0]?.['since']).toBe(new Date(now - 20 * MIN).toISOString());
+    // the oldest queued delivery was created just now: 60 minutes left at most, at least 59 (the clock moved on)
+    expect(items[0]?.['expires_in_min']).toBeGreaterThanOrEqual(59);
+    expect(items[0]?.['expires_in_min']).toBeLessThanOrEqual(60);
+    expect(items[1]?.['expires_in_min']).toBeNull();
+    // a viewer sees the banner too; no session is 401; a member of another company is refused and sees nothing of A
+    expect((await get(viewer)).status).toBe(200);
+    expect((await get(null)).status).toBe(401);
+    const stranger = await get(outsider);
+    expect(stranger.status).not.toBe(200);
+    expect(JSON.stringify(stranger.body)).not.toContain(removed);
+  });
+
+  it('shows the rows of the caller\'s company only, and a deleted channel takes its banner with it', async () => {
+    const ofB = await channel(b, 'Чат компании B');
+    await problem(b, ofB, 'no_rights', Date.now());
+    const inB = await get(outsider, b);
+    expect((inB.body['items'] as Record<string, unknown>[]).map((item) => item['channel_id'])).toEqual([ofB]);
+    const inA = await get(engineer);
+    expect(JSON.stringify(inA.body)).not.toContain(ofB);
+    await db.tenant(b.orgId, ({ query }) => query('DELETE FROM notification_channels WHERE id = $1', [ofB]));
+    expect((await get(outsider, b)).body).toEqual({ items: [] });
   });
 });

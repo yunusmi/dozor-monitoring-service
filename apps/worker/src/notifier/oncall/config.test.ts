@@ -11,6 +11,7 @@ describe('WORKER_SCHEDULED_SENDS (config.ts)', () => {
     WORKER_NOTIFIER: 'on',
     NOTIFIER_EMAIL: 'off',
     NOTIFIER_WEBHOOK: 'off',
+    NOTIFIER_TELEGRAM: 'off',
   };
 
   it('on and off with the notifier; off by default', () => {

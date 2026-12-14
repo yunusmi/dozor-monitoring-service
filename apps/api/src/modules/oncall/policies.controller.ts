@@ -12,11 +12,10 @@ import {
   type Schedule as CoreSchedule,
   type Severity,
 } from '@dozor/core/oncall';
-import { policiesCreate, policiesList, policiesUpdate } from '@dozor/contracts/policies';
+import { MAX_STEP_WARNINGS, policiesCreate, policiesList, policiesSimulate, policiesUpdate } from '@dozor/contracts/policies';
 import { uuidv7 } from '@dozor/database/client';
 import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
 import { memberOf, notFound, tenantOf, viewed } from './access.ts';
-import { policiesSimulate } from './descriptors.ts';
 import {
   STALE_REFERENCE_CODES,
   adminsInstead,
@@ -47,12 +46,10 @@ import { ONCALL_STORE } from './tokens.ts';
 /** The contract lists at most 200 policies (`list(Policy, 200)`): a company has at most that many. */
 export const MAX_POLICIES = 200;
 /**
- * The severity a simulation assumes when the request names none (TODO-contracts: `severity` in the body of simulate). Critical: a
- * layer restriction (critical_only) mutes nobody, so the answer shows everyone who could be woken. A parameter, not a product rule.
+ * The severity a simulation assumes when the request names none (`severity` of SimulateRequest). Critical: a layer restriction
+ * (critical_only) mutes nobody, so the answer shows everyone who could be woken. A parameter, not a product rule.
  */
 export const SIMULATE_SEVERITY: Severity = 'critical';
-/** The warnings of one simulated step (`list(OnCallWarning, 100)` of the answer). */
-export const MAX_STEP_WARNINGS = 100;
 
 type Body = { readonly service_id: string | null; readonly check_kind: string | null; readonly severity: string | null };
 

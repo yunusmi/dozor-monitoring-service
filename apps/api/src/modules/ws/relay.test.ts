@@ -747,6 +747,47 @@ describe('RealtimeRelay: review round 1 of T-188', () => {
     expect(model.channel.published).toHaveLength(1);
     await relay.stop();
   });
+
+  it('a consumer cancelled by the broker (null message) drops the connection and reconnects, never a silently dead feed (T-360)', async () => {
+    const first = new FakeModel();
+    const second = new FakeModel();
+    const models = [first, second];
+    const resumes = vi.fn();
+    const { relay, lines } = make(() => Promise.resolve(models.shift() ?? second), resumes);
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(relay.connected).toBe(true);
+    first.channel.consumer?.(null);
+    // At once: nothing more is published on the cancelled connection, and it is closed.
+    relay.send(session);
+    expect(first.channel.published).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.closed).toBe(true);
+    expect(relay.connected).toBe(false);
+    expect(lines.some((line) => line.startsWith('ws.relay_consumer_cancelled'))).toBe(true);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(relay.connected).toBe(true);
+    // The feed had a gap: the connections check their access again; the waiting message goes out on the new connection.
+    expect(resumes).toHaveBeenCalledTimes(1);
+    expect(second.channel.published).toHaveLength(1);
+    // The new consumer works.
+    const received = second.channel.acked.length;
+    deliver(second.channel, body({ kind: 'session', user_id: USER }));
+    expect(second.channel.acked).toHaveLength(received + 1);
+    await relay.stop();
+  });
+
+  it('a cancel after stop does nothing more', async () => {
+    const model = new FakeModel();
+    const connect = vi.fn(() => Promise.resolve(model));
+    const { relay } = make(connect);
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    await relay.stop();
+    model.channel.consumer?.(null);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('toWire', () => {

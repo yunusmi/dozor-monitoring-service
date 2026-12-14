@@ -31,6 +31,7 @@ const env = {
   WORKER_SCHEDULED_SENDS: 'on',
   NOTIFIER_EMAIL: 'on',
   NOTIFIER_WEBHOOK: 'off',
+  NOTIFIER_TELEGRAM: 'off',
   SMTP_HOST: '127.0.0.1',
   SMTP_PORT: '10259',
   SMTP_TLS: 'plain-loopback',

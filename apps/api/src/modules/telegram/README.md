@@ -22,10 +22,11 @@
 ## `GET /api/v1/telegram/problems` (X8 banner)
 
 Chats that refuse messages (written by the worker's Telegram sender), with `queued` and `expires_in_min` for
-`NoticeBanner kind="channel"`. **Not registered yet.** `problems.ts`, the descriptor and `TelegramProblemsController` are
-here, but `module.ts` does not list the controller: it reads the table `telegram_chat_problems`, which does not exist yet
-(migration snippet in `apps/worker/src/notifier/telegram/README.md`). T-300 owns `module.ts` from here on, adds the
-migration and registers the controller in the same change, so the route never answers 500 for a missing table.
+`NoticeBanner kind="channel"`. Registered since T-300 with the table it reads, `telegram_chat_problems` (migration 0004-05;
+deploy it before this API). Members with `view` get `{items}`, at most 100, oldest problem first: `channel_id`, `name`, `problem`,
+`since`, `queued` (telegram deliveries of the channel still pending in the outbox) and `expires_in_min` (minutes until the oldest of
+them expires, 60 min after its creation or due time; null when none is queued). Only the caller's company (RLS). The worker marks a row
+when the chat refuses and deletes it when the chat takes a message again; a channel deleted takes its row with it.
 
 ## Variables (PROVISIONAL, Q-24)
 

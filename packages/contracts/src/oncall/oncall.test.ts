@@ -1,6 +1,38 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
+import { z } from 'zod';
+import * as core from '@dozor/core/oncall';
 import type { NobodyReason } from '@dozor/core/oncall';
-import { NOBODY_REASONS, TimelineSegment } from './index.ts';
+import { toClient } from '../common/index.ts';
+import {
+  Layer,
+  LayerInput,
+  LayerMembersRequest,
+  LayerView,
+  MAX_LAYER_MEMBERS,
+  MAX_LISTED_OVERRIDES,
+  MAX_LISTED_VACATIONS,
+  MAX_REPORTED_PATHS,
+  MAX_RESTRICTIONS,
+  MAX_TIMELINE_WARNINGS,
+  NOBODY_REASONS,
+  OverrideItem,
+  SWAP_STATUSES,
+  Schedule,
+  ScheduleView,
+  SwapRequest,
+  Timeline,
+  TimelineSegment,
+  TimelineView,
+  VacationItem,
+  meSwapRequests,
+  schedulesLayersUpdate,
+  schedulesOverridesList,
+  schedulesTimeline,
+  schedulesVacations,
+  swapRequestsAccept,
+  swapRequestsCancel,
+  swapRequestsDecline,
+} from './index.ts';
 
 describe('nobody reasons of a timeline segment', () => {
   it('are exactly the NobodyReason of @dozor/core/oncall', () => {
@@ -23,6 +55,145 @@ describe('GET /me/shift (T-311)', () => {
     expect(MeShift.safeParse({ on_shift: 'yes', until: null }).success).toBe(false);
     expect(MeShift.safeParse({ on_shift: true, until: 'soon' }).success).toBe(false);
     expect([meShift.method, meShift.path, meShift.action, meShift.minRole, meShift.audited]).toEqual(['GET', '/api/v1/me/shift', 'schedules.view', 'viewer', false]);
+  });
+});
+
+const ID = '018f3b5e-7c1a-7b2c-8d3e-4f5a6b7c8d9e';
+const AT = '2030-01-07T00:00:00.000Z';
+const LATER = '2030-01-08T00:00:00.000Z';
+const night = { type: 'critical_only', from: '22:00', to: '08:00' };
+
+describe('T-261: copies of the limits of @dozor/core/oncall', () => {
+  it('restrictions per layer, reported paths, overrides of one question, swap statuses', () => {
+    expect(MAX_RESTRICTIONS).toBe(core.MAX_RESTRICTIONS);
+    expect(MAX_REPORTED_PATHS).toBe(core.MAX_REPORTED_PATHS);
+    expect(MAX_LISTED_OVERRIDES).toBe(core.MAX_OVERRIDES);
+    expectTypeOf<(typeof SWAP_STATUSES)[number]>().toEqualTypeOf<core.SwapStatus>();
+  });
+});
+
+describe('T-261: layer restrictions as a list', () => {
+  const layer = (restrictions: unknown): object => ({ kind: 'primary', rotation_days: 7, members: [ID], offset_days: 0, restrictions });
+  const accepts = (restrictions: unknown): boolean => LayerInput.safeParse(layer(restrictions)).success;
+
+  it('a request sends none, the one record of before, or a list of at most MAX_RESTRICTIONS', () => {
+    expect(accepts(null)).toBe(true);
+    expect(accepts(night)).toBe(true);
+    expect(accepts([])).toBe(true);
+    expect(accepts([night, { type: 'critical_only', from: '12:00:30', to: '24:00' }])).toBe(true);
+    expect(accepts(Array.from({ length: MAX_RESTRICTIONS }, () => night))).toBe(true);
+    expect(accepts(Array.from({ length: MAX_RESTRICTIONS + 1 }, () => night))).toBe(false);
+    expect(accepts(undefined)).toBe(false);
+  });
+
+  it('a list element is exactly {type: critical_only, from, to} with a clock text; the meaning of the times is the engine’s', () => {
+    for (const bad of [
+      { ...night, extra: 1 },
+      { type: 'quiet', from: '22:00', to: '08:00' },
+      { type: 'critical_only', from: '22:00' },
+      { ...night, from: '7:00' },
+      { ...night, from: '22:00:00:00' },
+      { ...night, to: 'ab:cd' },
+      { ...night, to: 2200 },
+      null,
+      'critical_only',
+    ]) {
+      expect(accepts([bad]), JSON.stringify(bad)).toBe(false);
+    }
+    // 25:00 has the shape; core refuses it (bad_restriction), so does from equal to to
+    expect(accepts([{ ...night, from: '25:00' }])).toBe(true);
+  });
+
+  it('the answer keeps the one record and adds restriction_list; a client of Layer reads the new answer unchanged', () => {
+    const answer = { id: ID, kind: 'primary', rotation_days: 7, members: [ID], offset_days: 0, restrictions: night, restriction_list: [night, { ...night, from: '12:00' }] };
+    expect(LayerView.safeParse(answer).success).toBe(true);
+    expect(LayerView.safeParse({ ...answer, restriction_list: undefined }).success).toBe(false);
+    expect(LayerView.safeParse({ ...answer, restriction_list: Array.from({ length: MAX_RESTRICTIONS + 1 }, () => night) }).success).toBe(false);
+    expect(Layer.safeParse(answer).success).toBe(true);
+    expect(toClient(Layer).safeParse(answer).success).toBe(true);
+    // an answer of a server before T-261 still reads as Layer
+    expect(Layer.safeParse({ ...answer, restriction_list: undefined }).success).toBe(true);
+    const schedule = { id: ID, name: 'Backend', team: null, timezone: 'UTC', anchor_date: '2030-01-07', handoff_dow: 1, handoff_time: '00:00', layers: [answer] };
+    expect(ScheduleView.safeParse(schedule).success).toBe(true);
+    expect(ScheduleView.safeParse({ ...schedule, layers: [{ ...answer, restriction_list: undefined }] }).success).toBe(false);
+    expect(toClient(Schedule).safeParse(schedule).success).toBe(true);
+  });
+});
+
+describe('T-261: the timeline warnings, overrides, vacations, rotation order', () => {
+  const timeline = { layers: [{ layer_id: ID, kind: 'primary', segments: [{ user_id: ID, starts_at: AT, ends_at: LATER, source: 'layer' }] }] };
+
+  it('the timeline carries its warnings; an unknown code is not emitted, yet a client keeps it', () => {
+    const ignored = { code: 'ignored_entries', schedule_id: ID, paths: ['layers[0].restrictions[1]'] };
+    const cut = { code: 'overrides_truncated', schedule_id: ID, limit: 2000 };
+    expect(TimelineView.safeParse({ ...timeline, warnings: [] }).success).toBe(true);
+    expect(TimelineView.safeParse({ ...timeline, warnings: [ignored, cut] }).success).toBe(true);
+    expect(TimelineView.safeParse(timeline).success).toBe(false);
+    expect(TimelineView.safeParse({ ...timeline, warnings: [{ code: 'members_truncated', schedule_id: ID }] }).success).toBe(false);
+    expect(TimelineView.safeParse({ ...timeline, warnings: [{ ...ignored, paths: Array.from({ length: MAX_REPORTED_PATHS + 1 }, () => 'x') }] }).success).toBe(false);
+    expect(TimelineView.safeParse({ ...timeline, warnings: [{ ...cut, limit: 0 }] }).success).toBe(false);
+    expect(TimelineView.safeParse({ ...timeline, warnings: Array.from({ length: MAX_TIMELINE_WARNINGS + 1 }, () => cut) }).success).toBe(false);
+    expect(toClient(TimelineView).safeParse({ ...timeline, warnings: [{ code: 'something_new' }] }).success).toBe(true);
+    expect(Timeline.safeParse({ ...timeline, warnings: [cut] }).success).toBe(true);
+    expect(schedulesTimeline.response).toBe(TimelineView);
+  });
+
+  it('an override as listed: the kind, who made it (null when they left), when, the swap that made it', () => {
+    const item = { id: ID, schedule_id: ID, user_id: ID, starts_at: AT, ends_at: LATER, kind: 'swap', created_by: null, created_at: AT, swap_request_id: ID };
+    expect(OverrideItem.safeParse(item).success).toBe(true);
+    expect(OverrideItem.safeParse({ ...item, kind: 'manual', swap_request_id: null, created_by: ID }).success).toBe(true);
+    expect(OverrideItem.safeParse({ ...item, kind: 'vacation' }).success).toBe(false);
+    expect(OverrideItem.safeParse({ ...item, created_at: undefined }).success).toBe(false);
+    expect([schedulesOverridesList.method, schedulesOverridesList.path, schedulesOverridesList.action, schedulesOverridesList.minRole]).toEqual(['GET', '/api/v1/schedules/{id}/overrides', 'schedules.view', 'viewer']);
+  });
+
+  it('vacations: only left_company today (no calendar, Q-106); at most every member of both layers', () => {
+    const v = { user_id: ID, starts_at: AT, ends_at: LATER, reason: 'left_company' };
+    expect(VacationItem.safeParse(v).success).toBe(true);
+    expect(VacationItem.safeParse({ ...v, reason: 'holiday' }).success).toBe(false);
+    expect(z.safeParse(schedulesVacations.response, Array.from({ length: MAX_LISTED_VACATIONS }, () => v)).success).toBe(true);
+    expect(z.safeParse(schedulesVacations.response, Array.from({ length: MAX_LISTED_VACATIONS + 1 }, () => v)).success).toBe(false);
+  });
+
+  it('a new rotation order: 1..MAX_LAYER_MEMBERS people, repeats allowed, nothing else; the layer kind is in the path', () => {
+    expect(LayerMembersRequest.safeParse({ members: [ID, ID] }).success).toBe(true);
+    expect(LayerMembersRequest.safeParse({ members: [] }).success).toBe(false);
+    expect(LayerMembersRequest.safeParse({ members: Array.from({ length: MAX_LAYER_MEMBERS + 1 }, () => ID) }).success).toBe(false);
+    expect(LayerMembersRequest.safeParse({ members: [ID], kind: 'primary' }).success).toBe(false);
+    expect(schedulesLayersUpdate.params.safeParse({ id: ID, kind: 'secondary' }).success).toBe(true);
+    expect(schedulesLayersUpdate.params.safeParse({ id: ID, kind: 'tertiary' }).success).toBe(false);
+    expect([schedulesLayersUpdate.method, schedulesLayersUpdate.action, schedulesLayersUpdate.minRole, schedulesLayersUpdate.audited]).toEqual(['PATCH', 'schedules.manage', 'engineer', true]);
+  });
+});
+
+describe('T-261: swap requests: every status, decline, cancel, my requests', () => {
+  const swap = { id: ID, schedule_id: ID, from_user_id: ID, to_user_id: ID, starts_at: AT, ends_at: LATER, status: 'pending', created_at: AT, decided_at: null };
+
+  it('a request carries its status, when it was made and when it was decided', () => {
+    for (const status of SWAP_STATUSES) expect(SwapRequest.safeParse({ ...swap, status, decided_at: status === 'pending' ? null : LATER }).success, status).toBe(true);
+    expect(SwapRequest.safeParse({ ...swap, status: 'rejected' }).success).toBe(false);
+    expect(SwapRequest.safeParse({ ...swap, created_at: undefined }).success).toBe(false);
+    expect(SwapRequest.safeParse({ ...swap, decided_at: undefined }).success).toBe(false);
+  });
+
+  it('decline and cancel: bodiless POSTs of the same action and role as accept, idempotent and audited', () => {
+    for (const [e, verb] of [[swapRequestsDecline, 'decline'], [swapRequestsCancel, 'cancel'], [swapRequestsAccept, 'accept']] as const) {
+      expect([e.method, e.path, e.action, e.minRole, e.idempotent, e.audited, e.responses[0]?.status], verb).toEqual(['POST', `/api/v1/swap-requests/{id}/${verb}`, 'schedules.manage', 'engineer', true, true, 200]);
+      expect(z.safeParse(e.body, undefined).success).toBe(true);
+      expect(z.safeParse(e.body, { reason: 'busy' }).success).toBe(false);
+      expect(e.response).toBe(SwapRequest);
+    }
+  });
+
+  it('my requests: a viewing route of the person, paged, filtered by status and direction', () => {
+    expect([meSwapRequests.method, meSwapRequests.path, meSwapRequests.action, meSwapRequests.minRole, meSwapRequests.audited]).toEqual(['GET', '/api/v1/me/swap-requests', 'schedules.view', 'viewer', false]);
+    expect(meSwapRequests.query.parse({})).toEqual({ limit: 50 });
+    expect(meSwapRequests.query.parse({ status: 'pending', direction: 'incoming', limit: '200', cursor: 'abc' })).toEqual({ status: 'pending', direction: 'incoming', limit: 200, cursor: 'abc' });
+    for (const bad of [{ status: 'open' }, { direction: 'both' }, { limit: '0' }, { limit: '201' }, { user_id: ID }, { status: ['pending', 'accepted'] }]) {
+      expect(meSwapRequests.query.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    expect(z.safeParse(meSwapRequests.response, { items: [swap], next_cursor: null }).success).toBe(true);
+    expect(z.safeParse(meSwapRequests.response, { items: [swap] }).success).toBe(false);
   });
 });
 

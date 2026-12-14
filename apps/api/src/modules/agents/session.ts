@@ -215,11 +215,17 @@ export class AgentSession implements LiveConnection {
    * built now (the same statement, scope and contract checks as every sync): a new sync is sent first when it changed, so the agent
    * knows the check it is asked to run. Requests waiting together share one build: a build started after a request was made is as
    * fresh as one of its own.
+   *
+   * `signal` (T-360) aborts at the deadline of a request of another process: the wait in the queue and the build may outlast it, so it
+   * is checked when the turn of the request comes (no build is started for it) and again right before `check.run_now` is sent; aborted
+   * means `not_connected` and nothing sent (a config.sync that changed is still sent: the agent needs it anyway).
    */
-  async runNow(checkId: string): Promise<RunNowOutcome> {
+  async runNow(checkId: string, signal?: AbortSignal): Promise<RunNowOutcome> {
     const parsed = CheckRunNow.safeParse({ type: 'check.run_now', check_id: checkId });
     if (!parsed.success) return 'not_assigned';
-    if (this.closed) return 'not_connected';
+    // Read each time (a function, so that no narrowing survives the awaits between the checks).
+    const expired = (): boolean => signal?.aborted === true;
+    if (this.closed || expired()) return 'not_connected';
     if (this.runNowWaiting >= MAX_RUN_NOW_WAITING) return 'busy';
     this.runNowWaiting += 1;
     const id = parsed.data.check_id.toLowerCase();
@@ -227,6 +233,7 @@ export class AgentSession implements LiveConnection {
     const box: { outcome: RunNowOutcome; failure: { readonly error: unknown } | null } = { outcome: 'not_connected', failure: null };
     await this.queue(async () => {
       try {
+        if (expired()) return;
         const shared = this.lastBuilt !== null && this.lastBuilt.seq > askedAt ? this.lastBuilt.result : null;
         const built = shared ?? (await this.sync());
         if (built === 'too_large') {
@@ -238,6 +245,8 @@ export class AgentSession implements LiveConnection {
           box.outcome = 'not_assigned';
           return;
         }
+        // The deadline passed while waiting or building: nobody waits for the answer, and a run sent now would only take the cooldown.
+        if (expired()) return;
         this.socket.send(JSON.stringify({ type: 'check.run_now', check_id: id }));
         box.outcome = 'sent';
       } catch (error) {

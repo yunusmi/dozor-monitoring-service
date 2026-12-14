@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   LIMITS,
   NONE,
+  HeartbeatToken,
   Name,
   NoContent,
   RunFrom,
@@ -221,6 +222,21 @@ export const RunNowOutcome = z.enum(RUN_NOW_OUTCOMES);
 /** One entry per agent location of the check (cloud locations are not run on demand). 202 only when at least one is `sent`. */
 export const RunNowResponse = z.object({ runs: list(z.object({ agent_id: Uuid, outcome: RunNowOutcome }), MAX_RUN_FROM) });
 
+// ---- the ping URL of a heartbeat (GET /checks/{id}/heartbeat-url, T-209) ----
+/**
+ * Where a job sends its signals: the path of `heartbeat.ping` (API.md; Q-05 is open: BUSINESS_LOGIC and X5 say `/hb/{token}`) with the
+ * token, relative to the origin of the API. `/start`, `/finish` and `/fail` are appended to it. The server names the path, so an answer
+ * of Q-05 changes the server only.
+ */
+export const HEARTBEAT_PING_PREFIX = '/api/v1/heartbeat/';
+/**
+ * The ping token and its path, for people who may change the check. Never cached (Cache-Control: no-store) and never stored for an
+ * Idempotency-Key; every answer is an audit entry without the token.
+ */
+export const HeartbeatUrlResponse = z
+  .object({ token: HeartbeatToken, path: text(HEARTBEAT_PING_PREFIX.length + 128, 1) })
+  .check(z.refine((r) => r.path === `${HEARTBEAT_PING_PREFIX}${r.token}`, { message: 'path is the ping path of the token', path: ['path'] }));
+
 const CHECKS = userOrToken('checks:write');
 const CheckIdParams = z.strictObject({ id: Uuid });
 
@@ -264,5 +280,12 @@ export const checksNotRunning = defineEndpoint({ ...NONE, id: 'checks.notRunning
  */
 export const checksRunNow = defineEndpoint({ ...NONE, id: 'checks.runNow', action: 'checks.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/checks/{id}/run', auth: USER, params: CheckIdParams, response: RunNowResponse, status: 202, summary: 'Run a check once now on its agents' });
 
-export const endpoints = [checksList, checksCreate, checksUpdate, checksDelete, checksTest, checksResults, checksNotRunning, checksGet, checksRunNow] as const;
+/**
+ * The ping URL of a heartbeat check, shown again from its encrypted copy (X5, Q-42, T-209). People only, who may change the check
+ * (`checks.manage` on the stored check, so a member limited to some environments must cover all of the check's); a check the caller
+ * does not see, or one that is not a heartbeat, is 404. Every reveal is audited (without the token); the answer is not cached.
+ */
+export const checksHeartbeatUrl = defineEndpoint({ ...NONE, id: 'checks.heartbeatUrl', action: 'checks.manage', minRole: 'engineer', audited: true, idempotent: false, method: 'GET', path: '/api/v1/checks/{id}/heartbeat-url', auth: USER, params: CheckIdParams, response: HeartbeatUrlResponse, summary: 'The ping URL of a heartbeat check' });
+
+export const endpoints = [checksList, checksCreate, checksUpdate, checksDelete, checksTest, checksResults, checksNotRunning, checksGet, checksRunNow, checksHeartbeatUrl] as const;
 

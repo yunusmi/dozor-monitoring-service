@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LIMITS, CheckKind, NONE, Name, Severity, Timestamp, USER, Uuid, defineEndpoint, list } from '../common/index.ts';
+import { LIMITS, CheckKind, NONE, Name, Severity, Timestamp, USER, Uuid, defineEndpoint, list, text } from '../common/index.ts';
 
 /**
  * Ids that an incident keeps in its copy of the policy (the snapshot rule of T-013 step 2): 1..64 characters of
@@ -71,12 +71,68 @@ export const UpdatePolicyRequest = z.strictObject({
   bindings: z.array(BindingInput).max(100).optional(),
 });
 
-/** `POST .../simulate`: when the incident would start (API.md gives no body). */
-export const SimulateRequest = z.strictObject({ start_at: Timestamp.optional() });
+/**
+ * `POST .../simulate` (API.md gives no body): when the incident would start (now when absent) and its severity, which decides whether a
+ * layer restriction (critical_only) mutes the person on call. Without `severity` the server assumes critical, so nobody is muted and the
+ * answer shows everyone who could be woken (interim, orchestrator 2026-12-05; a parameter of the API, not a product rule).
+ */
+export const SimulateRequest = z.strictObject({ start_at: Timestamp.optional(), severity: Severity.optional() });
 export const SimulatedStep = z.object({ at: Timestamp, targets: list(Target, MAX_TARGETS) });
 /** Every step of every cycle: the steps of a policy times its repeats plus the first run (20 x 21 = 420). */
 export const MAX_SIMULATED_STEPS = LIMITS.policySteps * (LIMITS.policyRepeats + 1);
 export const SimulateResponse = list(SimulatedStep, MAX_SIMULATED_STEPS);
+
+/** The ids of recipients and warnings: snapshot ids (uuids here), never anything longer. */
+const RefId = z.string().min(1).max(64);
+/** Copy of NobodyReason of @dozor/core/oncall (the tests compare them; NOBODY_REASONS of the on-call contract is the same list). */
+export const NOBODY_REASONS = ['no_layer', 'invalid_layer', 'invalid_schedule', 'all_on_vacation', 'same_as_primary'] as const;
+/** Why a person is paged instead of nobody (core Fallback reason): nobody was on call there, or the schedule is gone. */
+export const FALLBACK_REASONS = [...NOBODY_REASONS, 'unknown_schedule'] as const;
+/** Why a step names nobody (core Recipient nobody): `invalid_target` and `no_targets` are about the step itself, not a schedule. */
+export const RECIPIENT_NOBODY_REASONS = [...FALLBACK_REASONS, 'invalid_target', 'no_targets'] as const;
+const Via = z.object({ schedule_id: RefId, layer: z.enum(TARGET_LAYERS) });
+/** core Fallback: the person is paged because nobody was on call at `via` (Q-40: the company admins). */
+export const Fallback = z.object({ to: z.enum(['members', 'admins']), reason: z.enum(FALLBACK_REASONS) });
+/**
+ * core/oncall Recipient: a person (through a schedule layer `via`, or named directly with `via` null; `muted` by a layer restriction for
+ * this severity), a channel, or an explicit nobody with the reason.
+ */
+export const Recipient = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('user'), user_id: RefId, via: Via.nullable(), muted: z.boolean(), fallback: Fallback.optional() }),
+  z.object({ type: z.literal('channel'), channel_id: RefId }),
+  z.object({ type: z.literal('nobody'), schedule_id: RefId.nullable(), layer: z.enum(TARGET_LAYERS).nullable(), reason: z.enum(RECIPIENT_NOBODY_REASONS) }),
+]);
+/** Copy of MAX_REPORTED_PATHS of @dozor/core/oncall (the tests compare them). */
+export const MAX_REPORTED_PATHS = 20;
+/** Copy of MAX_OVERRIDES of @dozor/core/oncall (the tests compare them). */
+export const MAX_READ_OVERRIDES = 2000;
+/**
+ * core/oncall ResolveWarning in the words of the API, plus `overrides_truncated` (more overrides touch a schedule of the step than the
+ * engine is given; the newest `limit` were, Q-44). The ignored_entries and overrides_truncated variants are those of the timeline.
+ */
+export const StepWarning = z.discriminatedUnion('code', [
+  z.object({ code: z.literal('ignored_entries'), schedule_id: RefId, paths: list(text(200, 1), MAX_REPORTED_PATHS) }),
+  z.object({ code: z.literal('primary_equals_reserve'), schedule_id: RefId, user_id: RefId }),
+  z.object({ code: z.literal('members_truncated'), schedule_id: RefId }),
+  z.object({ code: z.literal('admins_truncated') }),
+  z.object({ code: z.literal('overrides_truncated'), schedule_id: RefId, limit: z.int().min(1).max(MAX_READ_OVERRIDES) }),
+]);
+/** At most every member of every schedule of a step plus the admins; far below this. */
+export const MAX_RECIPIENTS = 2000;
+export const MAX_STEP_WARNINGS = 100;
+/** A simulated step as the server answers since T-261. A client of `SimulatedStep` reads it unchanged. */
+export const SimulatedStepView = SimulatedStep.extend({
+  /** 0 for the first pass, 1.. for the repeats. */
+  cycle: z.int().min(0).max(MAX_REPEAT),
+  /** 1-based level inside the cycle. */
+  level: z.int().min(1).max(MAX_STEPS),
+  /** Minutes since the start. */
+  offset_min: z.int().min(0),
+  /** Who is paged at this step, in core's order (the person paged through a layer, the channel, or why nobody). */
+  recipients: list(Recipient, MAX_RECIPIENTS),
+  warnings: list(StepWarning, MAX_STEP_WARNINGS),
+});
+export const SimulateView = list(SimulatedStepView, MAX_SIMULATED_STEPS);
 
 const IdParams = z.strictObject({ id: SnapshotRefId });
 
@@ -90,6 +146,6 @@ export const policiesCreate = defineEndpoint({ ...NONE, id: 'policies.create', a
 export const policiesUpdate = defineEndpoint({ ...NONE, id: 'policies.update', action: 'policies.manage', minRole: 'engineer', method: 'PATCH', path: '/api/v1/escalation-policies/{id}', auth: USER, params: IdParams, body: UpdatePolicyRequest, response: Policy, summary: 'Change a policy' });
 
 /** Who is notified and when */
-export const policiesSimulate = defineEndpoint({ ...NONE, id: 'policies.simulate', action: 'policies.view', audited: false, idempotent: false, method: 'POST', path: '/api/v1/escalation-policies/{id}/simulate', auth: USER, params: IdParams, body: SimulateRequest, response: SimulateResponse, status: 200, summary: 'Who is notified and when' });
+export const policiesSimulate = defineEndpoint({ ...NONE, id: 'policies.simulate', action: 'policies.view', audited: false, idempotent: false, method: 'POST', path: '/api/v1/escalation-policies/{id}/simulate', auth: USER, params: IdParams, body: SimulateRequest, response: SimulateView, status: 200, summary: 'Who is notified and when' });
 
 export const endpoints = [policiesList, policiesCreate, policiesUpdate, policiesSimulate] as const;

@@ -4,9 +4,10 @@
 // Changing (`checks.manage`): canChange / tokenCanChange with the stored check and the stored environments of its service, read and
 // locked in the transaction of the change (service first, then the check), checked before the secrets the check names are read. The
 // test (`checks.test`) is create-shaped (core rbac.ts), bounded per caller and process (gate.ts), audited when it uses secrets, and
-// probes outside the transaction of its request (app/probe-steps.ts, T-202).
+// probes outside the transaction of its request (app/probe-steps.ts, T-202). No answer of a check carries the heartbeat token: only
+// GET /checks/{id}/heartbeat-url shows it, to people who may change the check, audited (T-209).
 import { Controller, Inject, Optional } from '@nestjs/common';
-import { checksCreate, checksDelete, checksGet, checksList, checksNotRunning, checksResults, checksRunNow, checksTest, checksUpdate, MAX_NOT_RUNNING } from '@dozor/contracts/checks';
+import { checksCreate, checksDelete, checksGet, checksHeartbeatUrl, checksList, checksNotRunning, checksResults, checksRunNow, checksTest, checksUpdate, HEARTBEAT_PING_PREFIX, MAX_NOT_RUNNING } from '@dozor/contracts/checks';
 import { decrypt, encrypt } from '@dozor/crypto/envelope';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { Secret as Hidden } from '@dozor/crypto/redact';
@@ -34,12 +35,6 @@ import { checkAudit, checkLabel, checkView } from './view.ts';
 export const MAX_CHECKS_PER_SERVICE = 1000;
 /** At most this many checks are looked at for the not-running list; more and the answer says `truncated`. */
 const NOT_RUNNING_SCAN = 20_000;
-/**
- * Who sees the ping URL of a heartbeat (the token, Q-42: stored hashed and encrypted so it can be shown again). The contract says "only
- * for roles that may see the ping URL" without naming them: T-166 shows it to members who may manage checks (engineer and up), never
- * to an API token. A product parameter, listed in the report.
- */
-const HEARTBEAT_TOKEN_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'engineer']);
 
 interface Fields {
   readonly kind: CheckKind;
@@ -206,16 +201,10 @@ export class ChecksController {
     @Optional() @Inject(AGENT_COMMANDS) private readonly commands?: AgentCommands,
   ) {}
 
-  /** The heartbeat token for a caller who may see the ping URL, else null. */
-  private token(ctx: RequestContext, tenant: Tenant, check: StoredCheck): string | null {
-    if (check.kind !== 'heartbeat' || check.heartbeatTokenEnc === null || ctx.member === null || !HEARTBEAT_TOKEN_ROLES.has(ctx.member.role)) return null;
-    return decrypt(this.keyring, { purpose: 'heartbeat-token', orgId: tenant.orgId, checkId: check.id }, check.heartbeatTokenEnc).expose();
-  }
-
-  /** The answer for one check as this caller sees it (only the environments in view of an own list). */
-  private shown(ctx: RequestContext, tenant: Tenant, check: StoredCheck, service: StoredService, envIds: readonly string[]): Record<string, unknown> {
+  /** The answer for one check as this caller sees it (only the environments in view of an own list). Never the heartbeat token. */
+  private shown(ctx: RequestContext, check: StoredCheck, service: StoredService, envIds: readonly string[]): Record<string, unknown> {
     const view = seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds);
-    return checkView(check, callerScope(ctx) === null ? null : view.envIds, this.token(ctx, tenant, check));
+    return checkView(check, callerScope(ctx) === null ? null : view.envIds);
   }
 
   /** A stored check and its service the caller sees, else a 404 (as if it did not exist). Locks: the service, then the check. */
@@ -241,7 +230,7 @@ export class ChecksController {
       const view = seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds);
       // Every count and filter goes by what the caller sees: a check outside the scope is not there, `env` narrows the visible ones.
       if (!view.visible || (env !== undefined && !view.envIds.includes(env))) continue;
-      out.push(checkView(check, callerScope(ctx) === null ? null : view.envIds, this.token(ctx, tenant, check)));
+      out.push(checkView(check, callerScope(ctx) === null ? null : view.envIds));
     }
     return out;
   }
@@ -252,7 +241,29 @@ export class ChecksController {
     const envIds = await companyEnvIds(tenant);
     listScope(ctx, envIds);
     const { check, service } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'none');
-    return this.shown(ctx, tenant, check, service, envIds);
+    return this.shown(ctx, check, service, envIds);
+  }
+
+  /**
+   * The ping URL of a heartbeat, shown again from its encrypted copy (X5, Q-42, T-209). People only (the descriptor), who may change the
+   * check: canChange with the stored check on both sides, as POST /checks/{id}/run, so a member limited to some environments must cover
+   * every environment of the check (a ping marks the job alive in all of them). A check the caller does not see, or one that is not a
+   * heartbeat, is 404. The audit entry (without the token) is written in the transaction of the answer, so a reveal that is not
+   * recorded is never sent; the pipeline answers with Cache-Control: no-store and stores nothing for a key (the route takes none).
+   */
+  @Route(checksHeartbeatUrl)
+  async heartbeatUrl(@Ctx() ctx: RequestContext<typeof checksHeartbeatUrl>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const envIds = await companyEnvIds(tenant);
+    const { check, service } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'none');
+    const object = checkObject(check.envIds, serviceEnvIdsOf(service), envIds);
+    await assertMayChangeCheck(ctx, tenant, 'checks.manage', { before: object, after: object }, envIds);
+    if (check.kind !== 'heartbeat') throw new ApiError('not_found', 'not a heartbeat check');
+    // The database keeps the hash and the envelope of every heartbeat together; one without its envelope is a broken row, not a 404.
+    if (check.heartbeatTokenEnc === null) throw new FoundationError('a heartbeat check without the envelope of its token');
+    await ctx.audit.record({ objectType: 'check', objectId: check.id, after: { kind: check.kind, service_id: check.serviceId } });
+    const token = decrypt(this.keyring, { purpose: 'heartbeat-token', orgId: tenant.orgId, checkId: check.id }, check.heartbeatTokenEnc).expose();
+    return { token, path: `${HEARTBEAT_PING_PREFIX}${token}` };
   }
 
   /**
@@ -402,7 +413,7 @@ export class ChecksController {
     if (created === null) throw new FoundationError('a check written in this transaction is missing');
     await ctx.audit.record({ objectType: 'check', objectId: created.id, after: checkAudit(created) });
     await this.addSslChecks(ctx, tenant, created, service, envIds);
-    return this.shown(ctx, tenant, created, service, envIds);
+    return this.shown(ctx, created, service, envIds);
   }
 
   @Route(checksUpdate)
@@ -458,7 +469,7 @@ export class ChecksController {
     await ctx.audit.record({ objectType: 'check', objectId: stored.id, before: checkAudit(stored), after: checkAudit(after) });
     // The SSL checks of the https hosts are judged against the limits, so only when the reach changed (and the company row is held).
     if (reach) await this.addSslChecks(ctx, tenant, after, service, envIds);
-    return this.shown(ctx, tenant, after, service, envIds);
+    return this.shown(ctx, after, service, envIds);
   }
 
   @Route(checksDelete)

@@ -115,9 +115,21 @@ const rowOf = async (c: Company, id: string): Promise<{ status: unknown; attempt
   return { status: row?.['status'], attempts: row?.['attempts'], due: row?.['due'] === true };
 };
 
-/** The backoff is over: what the clock would do, written as the relay's role. */
+/**
+ * The backoff is over: what the clock would do, written as the relay's role (which may not write created_at). The attempt and its
+ * end move back by the delay and 5 s: core decideSend computes the end of a wait from last_attempt_at + retry_delay_ms and writes it
+ * back over next_retry_at, so moving next_retry_at alone keeps the row waiting. The first delay is 30 s, so the attempt stays within
+ * CLOCK_SKEW_MS (60 s) of created_at and core sees no clock jump.
+ */
 const backoffOver = (id: string): Promise<unknown> =>
-  system.system(async ({ query }) => query("UPDATE outbox SET next_retry_at = now() - interval '1 second' WHERE id = $1", [id]));
+  system.system(async ({ query }) =>
+    query(
+      `UPDATE outbox SET last_attempt_at = last_attempt_at - shift, next_retry_at = next_retry_at - shift
+         FROM (SELECT interval '1 millisecond' * (retry_delay_ms + 5000) AS shift FROM outbox WHERE id = $1) AS moved
+        WHERE id = $1`,
+      [id],
+    ),
+  );
 
 describe('invite mail through the outbox', () => {
   it('SMTP down at invite time: the row waits with a backoff, the letter leaves at the next attempt, once', async () => {
@@ -185,34 +197,49 @@ describe('invite mail through the outbox', () => {
     // A's own row is done already (its letter is not what this test is about); A's invite stays pending and valid
     await system.system(async ({ query }) => query("UPDATE outbox SET status = 'expired' WHERE id = $1", [letter.outboxId]));
     const [sealedForA] = await app.tenant(c.orgId, async ({ query }) => query("SELECT payload->>'token' AS token FROM outbox WHERE org_id = $1 AND id = $2", [c.orgId, letter.outboxId]));
-    // 1) A's sealed token copied into a row of B: the envelope is bound to A, so B's row cannot open it
-    // 2) a token sealed for B that names A's invite id: B's transaction does not see A's invite
+    const inviteOfA = async (): Promise<Record<string, unknown> | undefined> => {
+      const [row] = await app.tenant(c.orgId, async ({ query }) => query('SELECT accepted_at, token_hash FROM invites WHERE org_id = $1 AND id = $2', [c.orgId, inviteId]));
+      return row;
+    };
+    const before = await inviteOfA();
+    const rowOfB = async (token: string): Promise<string> => {
+      const [row] = await app.tenant(other.orgId, async ({ query }) =>
+        query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'invite_email', $2::jsonb) RETURNING id", [other.orgId, JSON.stringify({ v: 1, inviteId, locale: 'en', token })]),
+      );
+      return String(row?.['id']);
+    };
+    // The invite is read first, in B's transaction (mail.ts), and B does not see A's invite, so neither row opens its token:
+    // 1) A's sealed token copied into a row of B;
+    // 2) a token sealed for B that names A's invite id.
+    const replayed = await rowOfB(String(sealedForA?.['token']));
     const sealedForB = encrypt(keyring, { purpose: 'invite-token', orgId: other.orgId, inviteId }, issueToken('invite').token).toString('base64');
-    const foreignIds = await app.tenant(other.orgId, async ({ query }) => {
-      const ids: string[] = [];
-      for (const token of [String(sealedForA?.['token']), sealedForB]) {
-        const [row] = await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'invite_email', $2::jsonb) RETURNING id", [
-          other.orgId,
-          JSON.stringify({ v: 1, inviteId, locale: 'en', token }),
-        ]);
-        ids.push(String(row?.['id']));
-      }
-      return ids;
-    });
-    const [replayed = '', named = ''] = foreignIds;
+    const named = await rowOfB(sealedForB);
     const run = instances();
     await run.pass();
     expect(run.sent).toEqual([]);
     expect(run.server.tries).toBe(0);
-    expect(await rowOf(other, replayed)).toMatchObject({ status: 'failed', attempts: 1 });
+    expect(await rowOf(other, replayed)).toMatchObject({ status: 'expired', attempts: 0 });
     expect(await rowOf(other, named)).toMatchObject({ status: 'expired', attempts: 0 });
-    const lines = run.logger.lines;
-    expect(lines.some((line) => line.event === 'notifier.attempt_failed' && line.fields['outboxId'] === replayed && line.fields['reason'] === 'token_unreadable')).toBe(true);
-    expect(lines.some((line) => line.event === 'notifier.cancelled' && line.fields['outboxId'] === named && line.fields['reason'] === 'invite_gone')).toBe(true);
+    const cancelled = (id: string): boolean => run.logger.lines.some((line) => line.event === 'notifier.cancelled' && line.fields['outboxId'] === id && line.fields['reason'] === 'invite_gone');
+    expect(cancelled(replayed)).toBe(true);
+    expect(cancelled(named)).toBe(true);
+    // 3) B has an invite of its own under the same id (the key is (org_id, id)): A's sealed token copied into a row of B now meets an
+    // invite, and the envelope, bound to A, does not open in B: the row fails at once, nothing is sent and B's invite is not mailed.
+    const ownOfB = await writeInvite(other, inviteId, `invitee-${randomUUID().slice(0, 8)}@example.test`);
+    await system.system(async ({ query }) => query("UPDATE outbox SET status = 'expired' WHERE id = $1", [ownOfB.outboxId]));
+    const replayedOnB = await rowOfB(String(sealedForA?.['token']));
+    await run.pass();
+    expect(run.sent).toEqual([]);
+    expect(run.server.tries).toBe(0);
+    expect(await rowOf(other, replayedOnB)).toMatchObject({ status: 'failed', attempts: 1 });
+    expect(
+      run.logger.lines.some((line) => line.event === 'notifier.attempt_failed' && line.fields['outboxId'] === replayedOnB && line.fields['reason'] === 'token_unreadable'),
+    ).toBe(true);
     // A's invite is untouched: still there, not accepted, the same hash
-    const [invite] = await app.tenant(c.orgId, async ({ query }) => query('SELECT accepted_at, token_hash FROM invites WHERE org_id = $1 AND id = $2', [c.orgId, inviteId]));
-    expect(invite?.['accepted_at']).toBeNull();
-    expect(invite?.['token_hash']).toBeTruthy();
-    expect(JSON.stringify(lines)).not.toContain(address);
+    const after = await inviteOfA();
+    expect(after?.['accepted_at']).toBeNull();
+    expect(after?.['token_hash']).toBeTruthy();
+    expect(after?.['token_hash']).toEqual(before?.['token_hash']);
+    expect(JSON.stringify(run.logger.lines)).not.toContain(address);
   });
 });

@@ -2,7 +2,9 @@
 // here or an optional variable with a default. Messages name the variable and the problem, never a part of the value.
 // Optional (T-146, Q-72 open): PORT, HOST; TRUSTED_PROXIES (addresses or CIDR blocks of the proxies whose X-Forwarded-For is read);
 // DATABASE_CA_FILE (PEM file of the authority of a remote database with a private CA); RATE_LIMIT_ADDRESS_PER_MINUTE,
-// RATE_LIMIT_CALLER_PER_MINUTE, CALLER_MAX_IN_FLIGHT, MACHINE_MAX_IN_FLIGHT (limits of ONE process, see rate-limit.ts).
+// RATE_LIMIT_CALLER_PER_MINUTE, CALLER_MAX_IN_FLIGHT, MACHINE_MAX_IN_FLIGHT (limits of ONE process, see rate-limit.ts);
+// AMQP_URL (T-173: the broker of the realtime relay between API processes, the same rule as the worker: amqp:// only on this
+// machine, amqps:// for a remote host). The list with defaults: README.md here and apps/api/.env.example.
 import { readFileSync, statSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { type Keyring, KeyringError, parseKeyring } from '@dozor/crypto/keyring';
@@ -23,7 +25,17 @@ export interface ApiConfig {
   /** Proxies whose X-Forwarded-For is trusted; empty: the address of the socket is the client's. */
   readonly trustedProxies: readonly string[];
   readonly limits: ApiLimits;
+  /** The broker (AMQP_URL); null: none, one API process. It may carry a password: never logged. */
+  readonly amqpUrl: string | null;
+  /**
+   * Why the API apparently runs behind a proxy while TRUSTED_PROXIES is empty (every client then shares the proxy's address bucket);
+   * null when TRUSTED_PROXIES is set or nothing in the configuration says so. Logged as a warning at the start.
+   */
+  readonly proxyHint: ProxyHint | null;
 }
+
+/** `loopback_host`: HOST is an address of this machine only, so every request comes through a local proxy. */
+export type ProxyHint = 'loopback_host';
 
 /** Limits of one process (rate-limit.ts). */
 export interface ApiLimits {
@@ -141,6 +153,30 @@ function keyring(value: string): Keyring {
   }
 }
 
+/**
+ * AMQP_URL, optional: unset or empty is no broker. Otherwise the rule of the worker (apps/worker/src/config.ts `brokerUrl`): a URL,
+ * amqp: or amqps:, and amqps: for any host that is not this machine (a remote broker without TLS would get the password in clear).
+ */
+export function amqpUrl(value: string | undefined): string | null {
+  if (value === undefined || value === '') return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ConfigError('AMQP_URL: not a URL');
+  }
+  if (url.protocol !== 'amqp:' && url.protocol !== 'amqps:') throw new ConfigError('AMQP_URL: protocol must be one of amqp:, amqps:');
+  const brokerHost = url.hostname.replace(/^\[|\]$/g, '');
+  if (!LOCAL_HOSTS.has(brokerHost) && url.protocol !== 'amqps:') throw new ConfigError('AMQP_URL: a remote host needs TLS');
+  return value;
+}
+
+/** See ApiConfig.proxyHint. A forwarded header seen at run time is the other sign (rate-limit.ts `ForwardedHeaderWarning`). */
+export function proxyHint(listenHost: string, proxies: readonly string[]): ProxyHint | null {
+  if (proxies.length > 0) return null;
+  return LOCAL_HOSTS.has(listenHost.replace(/^\[|\]$/g, '')) ? 'loopback_host' : null;
+}
+
 function port(value: string | undefined): number {
   if (value === undefined || value === '') return 3000;
   if (!/^\d{1,5}$/.test(value) || Number(value) < 1 || Number(value) > 65_535) throw new ConfigError('PORT: not a port number');
@@ -158,12 +194,16 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
   for (const name of REQUIRED_ENV) {
     if ((env[name] ?? '').trim() === '') throw new ConfigError(`${name} is not set`);
   }
+  const listenHost = host(env['HOST']);
+  const proxies = trustedProxies(env['TRUSTED_PROXIES']);
   return {
     database: databaseOptions(env['DATABASE_URL'] ?? '', env['DATABASE_CA_FILE']),
     keyring: keyring(env['ENCRYPTION_KEY'] ?? ''),
-    host: host(env['HOST']),
+    host: listenHost,
     port: port(env['PORT']),
-    trustedProxies: trustedProxies(env['TRUSTED_PROXIES']),
+    trustedProxies: proxies,
     limits: limits(env),
+    amqpUrl: amqpUrl(env['AMQP_URL']),
+    proxyHint: proxyHint(listenHost, proxies),
   };
 }

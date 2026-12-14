@@ -878,9 +878,10 @@ describe('0004-06: dozor_system deletes expired idempotency keys only (T-358)', 
   });
 });
 
-describe('0004-07: indexes of the service history reads (T-349)', () => {
-  const FILE = '0004-07-history-indexes.cjs';
-  const migration = () => frame.migration(FILE, stepsOf(FILE));
+describe('0004-07 and 0004-08: indexes of the service history reads (T-349)', () => {
+  /** 0004-07: incidents and maintenance windows; 0004-08: the deleted checks of the audit log, alone (no lock of another table). */
+  const FILES = { incidents: '0004-07-history-indexes.cjs', audit: '0004-08-history-deleted-checks-idx.cjs' } as const;
+  const migration = (file: string) => frame.migration(file, stepsOf(file));
   const org = '00000000-0000-4000-8000-000000000349';
   const envs = ['00000000-0000-4000-8000-0000000003e1', '00000000-0000-4000-8000-0000000003e2'];
   /** The services of the test company: 50, `00000000-0000-4000-8349-000000000001` and on. */
@@ -1032,24 +1033,41 @@ describe('0004-07: indexes of the service history reads (T-349)', () => {
     expect(await indexes()).toEqual(INDEXES);
   });
 
-  it('on a company with data the history statements read them; after down they cannot; up again', async () => {
+  it('the build of the audit log locks no other table: 0004-08 names audit_log only, 0004-07 never names it', () => {
+    const tables = (file: string): string[] => [...new Set([...JSON.stringify(stepsOf(file)).matchAll(/public\.([a-z_]+)/g)].map((m) => m[1] ?? ''))].sort();
+    expect(tables(FILES.audit)).toEqual(['audit_log', 'audit_log_check_deleted_idx']);
+    expect(tables(FILES.incidents)).toEqual(['incidents', 'incidents_root_service_idx', 'maintenance_windows', 'maintenance_windows_starts_idx']);
+  });
+
+  it('on a company with data the history statements read them; each down takes its own away; up again', async () => {
     await withRows(async () => {
       expectServed(await plans());
       const qi = queryInterface();
-      await migration().down(qi);
+      await migration(FILES.audit).down(qi);
       try {
-        expect(await indexes()).toEqual([]);
-        const without = await plans();
-        for (const text of Object.values(without)) expect(text).not.toMatch(/_root_service_idx|_starts_idx|_check_deleted_idx/);
-        // without them no index holds the order of the incidents of a service: they are sorted after a walk of the company's window
-        expect(without.incidents).toMatch(/\bSort\b/);
+        expect(await indexes()).toEqual(INDEXES.slice(1));
+        const withoutAudit = await plans();
+        expect(withoutAudit.gone).not.toMatch(/_check_deleted_idx/);
+        expect(withoutAudit.incidents).toMatch(/Index Scan using incidents_root_service_idx/);
+        expect(withoutAudit.maintenance).toMatch(/Index Scan using maintenance_windows_starts_idx/);
+        await migration(FILES.incidents).down(qi);
+        try {
+          expect(await indexes()).toEqual([]);
+          const without = await plans();
+          for (const text of Object.values(without)) expect(text).not.toMatch(/_root_service_idx|_starts_idx|_check_deleted_idx/);
+          // without them no index holds the order of the incidents of a service: they are sorted after a walk of the company's window
+          expect(without.incidents).toMatch(/\bSort\b/);
+        } finally {
+          await migration(FILES.incidents).up(qi);
+        }
+        expect(await indexes()).toEqual(INDEXES.slice(1));
       } finally {
-        await migration().up(qi);
+        await migration(FILES.audit).up(qi);
       }
       expect(await indexes()).toEqual(INDEXES);
       expectServed(await plans());
     });
-    expect(await applied()).toContain(FILE);
+    expect(await applied()).toEqual(expect.arrayContaining([FILES.incidents, FILES.audit]));
   });
 });
 

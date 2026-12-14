@@ -245,5 +245,5 @@ export const migrations: Readonly<Record<string, string>> = {
   "0004-02-device-claims.cjs": "70c47af37d49d0ee2842a954df2bb9f14b8e032e1fa0566677396296b02bbd9e",
   "0004-03-outbox-invite-mail.cjs": "867f3b5e9a0083ec53a10fdb644da87489389abc9c6cd6c90f6c553b1b0c0ed0",
   "0004-05-telegram-chat-problems.cjs": "a2480d568e53cdc597a348ed4d00f0012762a8523e74d66fdbb7f3de605420d1",
-  "0004-07-history-indexes.cjs": "3a5c6407ebb25790ff9c7fff049e2e522f4db9112e0423570c2b30793d1b20bd"
+  "0004-07-history-indexes.cjs": "2c8b40cbc65a1002d3c3f912b1041fe3208b2e72db613354bb65affe981eb189"
 };

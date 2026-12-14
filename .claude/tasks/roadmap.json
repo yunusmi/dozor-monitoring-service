@@ -12881,7 +12881,7 @@
         "apps/worker/src/notifier/core/audience.ts",
         "apps/worker/src/notifier/core/audience.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a push company channel on a step either delivers per the spec or reports a dedicated code, never the email code",
         "unit tests",
@@ -12891,8 +12891,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T13:43:59.929Z"
     }
   ]
 }

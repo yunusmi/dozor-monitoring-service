@@ -271,7 +271,7 @@
 | T-361 | Mobile apps take escalation_level from the push contract (found during T-312): iOS PushPayload.swift and Android AlertPush.kt treat the field as contractual (Android strict regex ^(0\|[1-9]\d{0,5})$ … | mobile | T-312 | ⬜ TODO |  |  |
 | T-362 | Invites red on main (found during the 2026-12-14 verification run): API orgs.integration invite create answers 500 (34 failures in orgs.integration.ts), worker invite.integration 2 of 4 fail (SMTP-do… | backend | T-251 | ⚙️ CONFIGURED | orchestrator on fresh slots t902a/b: worker invite.integration 4/4, api orgs integration 2 files 59/59; implementer: worker unit 1253, api unit 1348, typecheck+lint green; check-diff OK 2 files; test… |  |
 | T-363 | Telegram X8 banner does not go stale (found during the T-300 review): GET /api/v1/telegram/problems ignores disabled channels, and a channel disable or a chat/topic/bot edit clears its telegram_chat_… | backend | T-300 | 🟡 IN_PROGRESS |  |  |
-| T-364 | A company push channel on a rule or policy step pages nobody (found during T-333, data correctness): notifier core audience.ts addChannel lets type push fall into the email branch, reports notifier.e… | backend | T-300 | ⬜ TODO |  |  |
+| T-364 | A company push channel on a rule or policy step pages nobody (found during T-333, data correctness): notifier core audience.ts addChannel lets type push fall into the email branch, reports notifier.e… | backend | T-300 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

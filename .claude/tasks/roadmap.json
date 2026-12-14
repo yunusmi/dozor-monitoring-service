@@ -11037,18 +11037,20 @@
         "apps/web/src/features/auth/validation.ts",
         "apps/web/src/features/auth/auth.test.tsx"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "legacy link shows the expired text (test)",
         "readTokenOnce gone",
         "web tests, tsc, lint green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web 85 files 2260/2260, typecheck 0, lint 0, check-diff OK 4 files, gate GREEN; test failed before the fix"
+      ],
+      "review": "APPROVED by an Opus reviewer (r1), 2 minors to MINORS",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-14T18:46:35.237Z"
     },
     {
       "id": "T-309",
@@ -12414,14 +12416,16 @@
         "packages/database/migrations/0004-08-*",
         "apps/api/src/modules/services/history.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a reversible migration adds the indexes",
         "EXPLAIN of the T-342 history statements uses them on a slot with data",
         "catalog and migration tests green"
       ],
-      "evidence": [],
-      "review": "reviewer acaa89a45138ab9b8 r1: lock order deadlocks with audited incident writes (incidents UPDATE then audit INSERT); split the audit_log index into 0004-08; API mutations fail after the 30 s scope lock_timeout during the build",
+      "evidence": [
+        "full DB integration on dozor_t349a/b 14 files 2254/2254 (incl. recorded hashes, 0004-07/0004-08 up/down/up), catalog 126/126, api services integration 48/48, database 558/558, api unit 1402/1402, lint/typecheck 0, check-diff OK 6 files"
+      ],
+      "review": "r1 CHANGES_REQUESTED (lock-order deadlock), r2 APPROVED by the same Opus reviewer; minors to MINORS",
       "blockers": [],
       "retries": 1,
       "claimedBy": "implementer",

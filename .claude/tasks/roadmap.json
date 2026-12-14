@@ -10850,7 +10850,8 @@
         "T-300"
       ],
       "owns": [
-        "apps/web/src/features/states/**"
+        "apps/web/src/features/states/**",
+        "apps/web/src/features/overview/OverviewPage.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12904,6 +12905,33 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-14T13:43:59.929Z"
+    },
+    {
+      "id": "T-365",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web contracts boundary test red on main (found during T-303): features/heartbeat/fake.ts imports @dozor/contracts/checks directly since T-209; move the import behind features/heartbeat/contract.ts (or app/public) so src/app/api/contracts-boundary.test.ts is green",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-209"
+      ],
+      "owns": [
+        "apps/web/src/features/heartbeat/fake.ts",
+        "apps/web/src/features/heartbeat/contract.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "contracts-boundary.test.ts green",
+        "heartbeat tests green",
+        "web typecheck and lint green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T15:00:53.882Z"
     }
   ]
 }

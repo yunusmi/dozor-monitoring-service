@@ -12682,7 +12682,7 @@
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "expired idempotency_keys rows are deleted by the janitor in bounded batches, live ones never",
         "dozor_system gets only the grants it needs (reversible migration, up-down-up)",

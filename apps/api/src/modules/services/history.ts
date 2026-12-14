@@ -1,12 +1,16 @@
 // GET /services/{id}/history (S3/K6, T-342): the day cells of the window and one timeline of the incidents, deploys, maintenance
 // windows and check changes of a service. Read only from what exists (results aggregates, incidents, deploys, maintenance_windows,
 // audit_log of checks), with raw statements of the scope under the RLS of the company. Every source returns a keyset page of at most
-// `limit + 1` rows, and the few rows are merged here. Not every read is bounded by an index (indexes follow in T-349):
-// - deploys (deploys_service_idx) and the entries of known checks (audit_log_object_idx, per check id) are;
-// - incidents have no index on root_service_id: the company's incidents of the window are walked by incidents_started_idx;
-// - maintenance windows have no index on service_ids: the company's windows are filtered;
-// - deleted checks have no index on the service of their snapshot: the company's check entries since `from` are filtered
-//   (at most MAX_GONE_CHECKS deleted checks).
+// `limit + 1` rows, and the few rows are merged here. Every source reads one range of an index in its own order (no sort of the company's
+// rows); under RLS only leakproof conditions are index conditions, so what is not leakproof is filtered row by row on that range
+// (migrations 0004-07 and 0004-08, T-349):
+// - deploys: deploys_service_idx; the entries of known checks: audit_log_object_idx, per check id;
+// - incidents: incidents_root_service_idx (org_id, root_service_id, started_at DESC, id DESC), the environments filtered;
+// - maintenance windows: maintenance_windows_starts_idx (org_id, starts_at DESC, id DESC); the service is filtered row by row
+//   (`= ANY (service_ids)` cannot use an index, and the array operators are not leakproof);
+// - deleted checks: audit_log_check_deleted_idx, the deletion entries of checks of the company by (at, id) since `from`; the service of
+//   their snapshot is filtered row by row (->> is not leakproof), at most MAX_GONE_CHECKS deleted checks.
+// A later page reads from the top of the range down to the cursor: the cursor condition (an OR) is a filter, not an index condition.
 import { CHECK_KINDS, type CheckKind, isBoundedJsonObject } from '@dozor/contracts/common';
 import { HISTORY_DEFAULT_DAYS, HISTORY_KINDS, type HistoryKind, MAX_HISTORY_SPAN_DAYS, type HistoryItem } from '@dozor/contracts/services';
 import { objectView, type Subject } from '@dozor/core/config';

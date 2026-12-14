@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { type Dialer, type DnsQuery, systemClock } from '@dozor/checkers/cloud';
 import { parseKeyring } from '@dozor/crypto/keyring';
+import { verifyToken } from '@dozor/crypto/tokens';
 import { insertResults, type NewResult } from '@dozor/database/models/ops';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
@@ -39,6 +40,7 @@ class AuthModule {}
 interface Answer {
   readonly status: number;
   readonly retryAfter: string | null;
+  readonly cacheControl: string | null;
   readonly body: Record<string, unknown> & { error?: { code: string; field?: string } };
 }
 
@@ -81,7 +83,7 @@ async function call(path: string, options: { method?: string; body?: unknown; us
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(`${base}/api/v1${path}`, { method, headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }) });
   const text = await response.text();
-  return { status: response.status, retryAfter: response.headers.get('retry-after'), body: text === '' ? {} : (JSON.parse(text) as Answer['body']) };
+  return { status: response.status, retryAfter: response.headers.get('retry-after'), cacheControl: response.headers.get('cache-control'), body:text === '' ? {} : (JSON.parse(text) as Answer['body']) };
 }
 
 async function newService(name: string, envs: { env_id: string; base_url: string | null; enabled: boolean }[]): Promise<string> {
@@ -175,15 +177,25 @@ describe('CRUD and SSL per https host', () => {
     expect(ok.body).toMatchObject({ config: { host: 'mail.example.com', port: 25 } });
   });
 
-  it('heartbeat: the token is shown to an engineer and up, never to a viewer; it is not in the stored config', async () => {
+  it('heartbeat (T-209): no creation, read, list or change carries the token, whoever asks; it is not in the stored config', async () => {
     const svc = await newService('cron', [{ env_id: a.envId, base_url: null, enabled: true }]);
     const created = await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'heartbeat', config: { cron: '0 2 * * *', tz: 'Europe/Berlin' } } });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
-    expect(String((created.body['config'] as Record<string, unknown>)['token'])).toMatch(/^dz_hb_/);
-    const seen = (await listOf(svc, viewer))[0];
-    expect(seen?.config).not.toHaveProperty('token');
-    const stored = await db.tenant(a.orgId, ({ models, transaction }) => models.Check.findOne({ where: { id: created.body['id'] as string }, transaction }));
+    const id = created.body['id'] as string;
+    expect(created.body['config']).toEqual({ cron: '0 2 * * *', tz: 'Europe/Berlin', grace_min: 15 });
+    const changed = await call(`/checks/${id}`, { method: 'PATCH', body: { kind: 'heartbeat', config: { cron: '0 3 * * *', tz: 'UTC', grace_min: 5 } } });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    expect(changed.body['config']).toEqual({ cron: '0 3 * * *', tz: 'UTC', grace_min: 5 });
+    for (const user of [owner, viewer]) {
+      expect((await call(`/checks/${id}`, { user })).body['config']).not.toHaveProperty('token');
+      expect((await listOf(svc, user))[0]?.config).not.toHaveProperty('token');
+    }
+    const stored = await db.tenant(a.orgId, ({ models, transaction }) => models.Check.findOne({ where: { id }, transaction }));
     expect(stored?.config).not.toHaveProperty('token');
+    // the token exists (the reveal shows it): none of the answers above contains it
+    const revealed = (await call(`/checks/${id}/heartbeat-url`)).body['token'] as string;
+    expect(revealed).toMatch(/^dz_hb_/);
+    for (const answer of [created, changed]) expect(JSON.stringify(answer.body)).not.toContain(revealed);
     expect((await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'heartbeat', config: { cron: '0 0 31 2 *', tz: 'UTC' } } })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.config.cron' });
   });
 
@@ -196,11 +208,93 @@ describe('CRUD and SSL per https host', () => {
     const read = await call(`/checks/${id}`, { token });
     expect(read.status, JSON.stringify(read.body)).toBe(200);
     expect(read.body['config']).not.toHaveProperty('token');
-    // The control: the owner sees it on the same check.
-    expect(String(((await call(`/checks/${id}`)).body['config'] as Record<string, unknown>)['token'])).toMatch(/^dz_hb_/);
     const own = await call(`/services/${svc}/checks`, { method: 'POST', token, body: { kind: 'heartbeat', config: { cron: '0 4 * * *', tz: 'UTC' } } });
     expect(own.status, JSON.stringify(own.body)).toBe(201);
     expect(own.body['config']).not.toHaveProperty('token');
+  });
+});
+
+describe('GET /checks/{id}/heartbeat-url (T-209)', () => {
+  const reveals = (id: string) =>
+    db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findAll({ where: { action: 'checks.heartbeatUrl', objectId: id }, order: [['at', 'ASC'], ['id', 'ASC']], transaction }));
+  const heartbeat = async (svc: string, envIds: string[] | null = null): Promise<string> => {
+    const created = await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'heartbeat', config: { cron: '0 2 * * *', tz: 'UTC' }, env_ids: envIds } });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    return created.body['id'] as string;
+  };
+
+  it('engineer and up get the issued token and its ping path, never cached; every reveal is audited without the token', async () => {
+    const svc = await newService('reveal', [{ env_id: a.envId, base_url: null, enabled: true }]);
+    const id = await heartbeat(svc);
+    const engineer = await createPerson(db);
+    await addMember(db, a, engineer, 'engineer');
+    const first = await call(`/checks/${id}/heartbeat-url`);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.cacheControl).toBe('no-store');
+    const token = first.body['token'] as string;
+    expect(first.body).toEqual({ token, path: `/api/v1/heartbeat/${token}` });
+    // the very token whose hash the heartbeat receiver looks up
+    const stored = await db.tenant(a.orgId, ({ models, transaction }) => models.Check.findOne({ where: { id }, transaction }));
+    expect(verifyToken(token, 'heartbeat', stored?.heartbeatTokenHash)).toBe(true);
+    const second = await call(`/checks/${id}/heartbeat-url`, { user: engineer });
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    expect(second.body['token']).toBe(token);
+    const rows = await reveals(id);
+    expect(rows.map((row) => [row.actorType, row.actorId, row.objectType])).toEqual([
+      ['user', owner.userId, 'check'],
+      ['user', engineer.userId, 'check'],
+    ]);
+    expect(rows[0]?.diff).toEqual({ after: { kind: 'heartbeat', service_id: svc } });
+    const audit = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findAll({ transaction }));
+    expect(JSON.stringify(audit.map((row) => row.diff))).not.toContain(token);
+    expect(JSON.stringify(audit.map((row) => row.diff))).not.toContain(token.slice(6, 30));
+  });
+
+  it('a viewer, an API token, another company, a check that is not a heartbeat and an unknown id are refused; nothing is audited', async () => {
+    const svc = await newService('reveal-refused', [{ env_id: a.envId, base_url: 'https://reveal.example.com', enabled: true }]);
+    const id = await heartbeat(svc);
+    const httpCheck = (await call(`/services/${svc}/checks`, { method: 'POST', body: http() })).body['id'] as string;
+    const made = await call(`/orgs/${a.orgId}/api-tokens`, { method: 'POST', body: { name: 'TF reveal', scopes: ['checks:write'], env_scope: null, expires_at: null } });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const other = await createPerson(db);
+    const company = await createCompany(db, other);
+    const before = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { action: 'checks.heartbeatUrl' }, transaction }));
+
+    const viewerAnswer = await call(`/checks/${id}/heartbeat-url`, { user: viewer });
+    expect([viewerAnswer.status, viewerAnswer.body.error?.code]).toEqual([403, 'forbidden']);
+    const tokenAnswer = await call(`/checks/${id}/heartbeat-url`, { token: made.body['token'] as string });
+    expect(tokenAnswer.status, JSON.stringify(tokenAnswer.body)).toBe(401);
+    expect(JSON.stringify(tokenAnswer.body)).not.toMatch(/dz_hb_/);
+    // the owner of another company asks for a check of this one in their own company: as if it did not exist
+    expect((await call(`/checks/${id}/heartbeat-url`, { user: other, org: company })).status).toBe(404);
+    expect((await call(`/checks/${httpCheck}/heartbeat-url`)).body.error?.code).toBe('not_found');
+    expect((await call(`/checks/${randomUUID()}/heartbeat-url`)).status).toBe(404);
+    expect((await call('/checks/not-a-uuid/heartbeat-url')).status).toBe(400);
+
+    const after = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { action: 'checks.heartbeatUrl' }, transaction }));
+    expect(after).toBe(before);
+    expect(await db.tenant(company.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { action: 'checks.heartbeatUrl' }, transaction }))).toBe(0);
+  });
+
+  it('a member limited to some environments gets the URL only of a check whose every environment it covers (the run-now rule)', async () => {
+    const svc = await newService('reveal-envs', [
+      { env_id: a.envId, base_url: null, enabled: true },
+      { env_id: devEnv, base_url: null, enabled: true },
+    ]);
+    const devOnlyCheck = await heartbeat(svc, [devEnv]);
+    const everywhere = await heartbeat(svc);
+    const prodOnly = await heartbeat(svc, [a.envId]);
+    const covered = await call(`/checks/${devOnlyCheck}/heartbeat-url`, { user: devOnly });
+    expect(covered.status, JSON.stringify(covered.body)).toBe(200);
+    expect(covered.body['token']).toMatch(/^dz_hb_/);
+    expect((await reveals(devOnlyCheck)).map((row) => row.actorId)).toEqual([devOnly.userId]);
+    // it sees the check (dev), but the URL would mark the job alive in production too
+    expect((await call(`/checks/${everywhere}`, { user: devOnly })).status).toBe(200);
+    const partial = await call(`/checks/${everywhere}/heartbeat-url`, { user: devOnly });
+    expect([partial.status, partial.body.error?.code]).toEqual([403, 'env_scope_denied']);
+    expect((await call(`/checks/${prodOnly}/heartbeat-url`, { user: devOnly })).status).toBe(404);
+    expect(await reveals(everywhere)).toEqual([]);
+    expect(await reveals(prodOnly)).toEqual([]);
   });
 });
 
@@ -1035,7 +1129,7 @@ describe('the scan cap of the count fails closed', () => {
         headers: { 'x-dozor-org': org.slug, [USER_HEADER]: owner.userId, 'idempotency-key': randomUUID(), 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
-      return { status: response.status, retryAfter: null, body: (await response.json()) as Answer['body'] };
+      return { status: response.status, retryAfter: null, cacheControl: null, body: (await response.json()) as Answer['body'] };
     };
     return { app: capped, send };
   }

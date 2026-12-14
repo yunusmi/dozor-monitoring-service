@@ -1,5 +1,5 @@
 import { toClient } from '@dozor/contracts/common';
-import { HeartbeatConfig, RawResultPoint } from '@dozor/contracts/checks';
+import { HEARTBEAT_PING_PREFIX, HeartbeatConfig, HeartbeatUrlResponse, RawResultPoint } from '@dozor/contracts/checks';
 import { Service } from '@dozor/contracts/services';
 import type { useApi } from '../../app/public';
 
@@ -9,26 +9,26 @@ import type { useApi } from '../../app/public';
  *
  * What the contract has:
  *   GET   /services/{id}                 -> Service                       the name of the service
- *   GET   /services/{id}/checks          -> Check[]                       a heartbeat is a check of kind `heartbeat`; there is no
- *                                                                          GET of a single check, so the token is read from this list
- *                                                                          {config: {cron, tz, grace_min, token?}}
+ *   GET   /services/{id}/checks          -> Check[]                       a heartbeat is a check of kind `heartbeat`
+ *                                                                          {config: {cron, tz, grace_min}}: never the token (T-209)
  *   PATCH /checks/{id} {kind:'heartbeat', config:{cron, tz, grace_min}}   -> Check   engineer; the config is replaced as a whole
  *   GET   /checks/{id}/results           -> raw points {time, ok, latency_ms, error}   the last runs
+ *   GET   /checks/{id}/heartbeat-url     -> {token, path}                 who may change the check (checks.manage), people only;
+ *                                                                          every call is an audit entry, the answer is not cached
  *
- * THE PING TOKEN IS A SECRET (Q-42): the URL of a ping lets anybody mark the job alive. The answer carries `config.token` only for
- * roles that may see the URL. Here it is cut off the check before anything is cached (`toHeartbeat`): the list only knows
- * `hasToken`. The URL is built on demand (`revealPingUrl`), lives in the state of the component that shows it, and is masked again
- * after a time. Creating the heartbeat check (the one answer to show the URL right away) belongs to the check form of the services screen.
+ * THE PING TOKEN IS A SECRET (Q-42): the URL of a ping lets anybody mark the job alive. No read of a check carries it; the screen asks
+ * the reveal route only on a click (`revealPath`), keeps the path in the state of the component that shows it, and masks it again after
+ * a time. The path is never put into a query, a cache or storage. A new heartbeat gets its URL here too: the answer of its creation
+ * has no token.
  *
  * CONTRACT GAPS (ASSUMED, one place to change when the backend decides):
  *   1. The path of a ping: API.md has /api/v1/heartbeat/{token} (contract `heartbeat.ping`), BUSINESS_LOGIC and the mockup X5
- *      say /hb/{token} (Q-05 is open). PING_PATH is the contract's; the origin is the one of the page (same origin as the API).
+ *      say /hb/{token} (Q-05 is open). The server names the path; the origin is the one of the page (same origin as the API).
  *   2. There is no state of the heartbeat (ok, late, missed, failed, running) in a check and no "next expected signal": the screen
  *      shows the last runs from the results and the schedule as it is. The evaluation of core `evaluateHeartbeat` needs events and
  *      a DST policy (Q-35 is open), neither of which the web has.
  *   3. A result of a heartbeat is a raw point; `latency_ms` is the duration of a run that sent /start and /finish, otherwise null.
  */
-export const PING_PATH = '/api/v1/heartbeat';
 export const RUNS_SHOWN = 20;
 
 export interface HeartbeatCheck {
@@ -38,8 +38,6 @@ export interface HeartbeatCheck {
   readonly tz: string;
   readonly graceMin: number;
   readonly envIds: readonly string[] | null;
-  /** Whether the answer carried the ping token (the role may see the URL). The token itself is not kept. */
-  readonly hasToken: boolean;
 }
 export interface HeartbeatPage {
   readonly serviceName: string;
@@ -63,8 +61,8 @@ export interface ScheduleInput {
 export interface HeartbeatSource {
   load(serviceId: string, signal: AbortSignal): Promise<HeartbeatPage>;
   runs(checkId: string, signal: AbortSignal): Promise<readonly HeartbeatRun[]>;
-  /** The ping token of the check, or null when the role may not see it. Never cached by the screens. */
-  revealToken(serviceId: string, checkId: string): Promise<string | null>;
+  /** The ping path of the check (`/api/v1/heartbeat/<token>`), from the audited reveal. Never cached by the screens. */
+  revealPath(checkId: string): Promise<string>;
   updateSchedule(checkId: string, input: ScheduleInput): Promise<HeartbeatCheck>;
 }
 
@@ -82,19 +80,13 @@ const str = (v: unknown): string => {
 };
 
 /** A row of the list of checks of a service. Only a heartbeat is read in full (an unknown kind is skipped, never a crash). */
-function readRow(row: unknown): { readonly check: HeartbeatCheck; readonly token: string | null } | null {
+function readRow(row: unknown): HeartbeatCheck | null {
   if (!isRecord(row) || row['kind'] !== 'heartbeat') return null;
+  // only the known fields are taken: a stray `token` of an older server is dropped here, so nothing downstream can cache it
   const config = CONFIG.parse(row['config']);
   const envs = row['env_ids'];
   if (envs !== null && !(Array.isArray(envs) && envs.every((e) => typeof e === 'string'))) throw new TypeError('check: env_ids is not a list');
-  // CONFIG has validated `token` (the contract's HeartbeatToken) when it is there; it is read from the raw config
-  const rawToken = isRecord(row['config']) ? row['config']['token'] : undefined;
-  const token = typeof rawToken === 'string' && rawToken !== '' ? rawToken : null;
-  // the token is cut off HERE: nothing downstream of this function can cache it
-  return {
-    check: { id: str(row['id']), serviceId: str(row['service_id']), cron: config.cron, tz: config.tz, graceMin: config.grace_min, envIds: envs === null ? null : [...envs], hasToken: token !== null },
-    token,
-  };
+  return { id: str(row['id']), serviceId: str(row['service_id']), cron: config.cron, tz: config.tz, graceMin: config.grace_min, envIds: envs === null ? null : [...envs] };
 }
 
 function rowsOf(raw: unknown): readonly unknown[] {
@@ -106,17 +98,22 @@ function rowsOf(raw: unknown): readonly unknown[] {
 export function parseChecks(raw: unknown): HeartbeatCheck[] {
   return rowsOf(raw).flatMap((row) => {
     const found = readRow(row);
-    return found === null ? [] : [found.check];
+    return found === null ? [] : [found];
   });
 }
 
-/** The token of one heartbeat check out of the list of the checks of its service (there is no GET of a single check). */
-export function tokenOf(raw: unknown, checkId: string): string | null {
-  for (const row of rowsOf(raw)) {
-    const found = readRow(row);
-    if (found !== null && found.check.id === checkId) return found.token;
-  }
-  return null;
+const REVEAL = toClient(HeartbeatUrlResponse);
+const TOKEN_CHARS = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * The answer of the reveal: the ping path, only when it is the contract's prefix followed by exactly the token (letters, digits, `_`,
+ * `-`): anything else could put another address or shell syntax into the command the user copies. The error names no value.
+ */
+export function parseRevealPath(raw: unknown): string {
+  const answer = REVEAL.parse(raw);
+  const token = answer.token;
+  if (!TOKEN_CHARS.test(token) || answer.path !== `${HEARTBEAT_PING_PREFIX}${token}`) throw new TypeError('heartbeat-url: the answer is not a ping path');
+  return answer.path;
 }
 
 export function parseRuns(raw: unknown): HeartbeatRun[] {
@@ -129,14 +126,22 @@ export function parseRuns(raw: unknown): HeartbeatRun[] {
   });
 }
 
-/** The full URL of a ping for a token, built from the page origin. */
-export function pingUrl(origin: string, token: string): string {
-  return `${origin}${PING_PATH}/${encodeURIComponent(token)}`;
+/** The full URL of a ping, the path of the reveal on the page origin (the API has the same origin). */
+export function pingUrl(origin: string, path: string): string {
+  return `${origin}${path}`;
 }
 
 /** The same URL with the token replaced by dots: it tells where to put the secret, never what it is. */
 export function maskedPingUrl(origin: string): string {
-  return `${origin}${PING_PATH}/${'•'.repeat(8)}`;
+  return `${origin}${HEARTBEAT_PING_PREFIX}${'•'.repeat(8)}`;
+}
+
+/**
+ * The command for the end of the job. A ping is a POST (the receiver takes no GET) without a body: `-d` is not needed and would only
+ * make curl send a form. The URL is always single-quoted, so whatever it holds stays one word of the shell.
+ */
+export function pingCommand(url: string): string {
+  return `curl -fsS -m 10 -X POST '${url.replaceAll("'", `'\\''`)}'`;
 }
 
 export function createHttpHeartbeatSource(api: ReturnType<typeof useApi>): HeartbeatSource {
@@ -150,7 +155,7 @@ export function createHttpHeartbeatSource(api: ReturnType<typeof useApi>): Heart
       return { serviceName: service.name, serviceEnvIds: service.envs.map((e) => e.env_id), checks };
     },
     runs: (checkId, signal) => api.request({ path: `/checks/${id(checkId)}/results`, query: { limit: RUNS_SHOWN }, signal, parse: parseRuns }),
-    revealToken: (serviceId, checkId) => api.request({ path: `/services/${id(serviceId)}/checks`, parse: (raw) => tokenOf(raw, checkId) }),
+    revealPath: (checkId) => api.request({ path: `/checks/${id(checkId)}/heartbeat-url`, parse: parseRevealPath }),
     updateSchedule: (checkId, input) =>
       api.request({
         method: 'PATCH',
@@ -159,7 +164,7 @@ export function createHttpHeartbeatSource(api: ReturnType<typeof useApi>): Heart
         parse: (raw) => {
           const found = readRow(raw);
           if (found === null) throw new TypeError('the answer is not a heartbeat check');
-          return found.check;
+          return found;
         },
       }),
   };

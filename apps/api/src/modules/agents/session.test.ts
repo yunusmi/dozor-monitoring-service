@@ -4,6 +4,7 @@ import { getHeapStatistics } from 'node:v8';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../../app/logger.ts';
 import { INTERIM_AGENT_PARAMS } from './params.ts';
+import type { CommandFanout, CommandHandler } from './command-relay.ts';
 import { AgentCommands } from './commands.ts';
 import { defineAgentGateway } from './gateway.ts';
 import { AGENT_CLOSE, AgentRegistry, limitsForHeap, maxConnectionsForHeap } from './registry.ts';
@@ -887,6 +888,72 @@ describe('check.run_now', () => {
     expect(await session.runNow(CHECK)).toBe('sync_too_large');
     expect(socket.sent).toEqual([]);
     expect(socket.closedWith).toBeNull();
+  });
+
+  it('a request of another process that starts in time but whose config.sync build outlasts its deadline: nothing sent, cooldown given back (T-360)', async () => {
+    let release: () => void = () => undefined;
+    let builds = 0;
+    const configSync = (): Promise<BuiltSync> => {
+      builds += 1;
+      // The build for the request stalls (a slow store) until the test lets it go.
+      if (builds === 2) return new Promise<BuiltSync>((resolve) => (release = () => resolve(syncWith([CHECK]))));
+      return Promise.resolve(syncWith([CHECK]));
+    };
+    const registry = new AgentRegistry();
+    const { socket, session } = start(fakeStore([], { configSync }), Date.now, registry);
+    await session.idle();
+    const served: { handler: CommandHandler | null } = { handler: null };
+    const fanout: CommandFanout = {
+      serve: (handler) => {
+        served.handler = handler;
+      },
+      start: () => undefined,
+      stop: () => Promise.resolve(),
+      ask: () => Promise.resolve('not_connected'),
+    };
+    const commands = new AgentCommands(registry, { relay: fanout });
+    const serve = served.handler;
+    expect(serve).not.toBeNull();
+    if (serve === null) return;
+    const request = { orgId: AGENT.orgId, agentId: AGENT.agentId, checkId: CHECK };
+    const deadline = new AbortController();
+    const handled = serve(request, deadline.signal);
+    // In time: the cooldown is reserved and the build started.
+    expect(commands.cooldowns).toBe(1);
+    await vi.waitFor(() => expect(builds).toBe(2));
+    deadline.abort();
+    release();
+    expect(await handled).toBe('not_connected');
+    expect(socket.sent.filter((text) => text.includes('check.run_now'))).toEqual([]);
+    expect(commands.cooldowns).toBe(0);
+    // The config.sync it built went out (the agent needs it anyway); the next request in time is sent at once.
+    expect(await serve(request, new AbortController().signal)).toBe('sent');
+    expect(socket.sent.filter((text) => text.includes('check.run_now'))).toHaveLength(1);
+  });
+
+  it('a request already past its deadline, or whose deadline passes while it waits for its turn, starts no build (T-360)', async () => {
+    let builds = 0;
+    let gate: () => void = () => undefined;
+    const configSync = (): Promise<BuiltSync> => {
+      builds += 1;
+      if (builds === 2) return new Promise<BuiltSync>((resolve) => (gate = () => resolve(syncWith([CHECK]))));
+      return Promise.resolve(syncWith([CHECK]));
+    };
+    const { socket, session } = start(fakeStore([], { configSync }));
+    await session.idle();
+    expect(await session.runNow(CHECK, AbortSignal.abort())).toBe('not_connected');
+    expect(builds).toBe(1);
+    // The first waits on a build; the second waits behind it and its deadline passes meanwhile.
+    const first = session.runNow(CHECK);
+    await vi.waitFor(() => expect(builds).toBe(2));
+    const later = new AbortController();
+    const second = session.runNow(CHECK, later.signal);
+    later.abort();
+    gate();
+    expect(await first).toBe('sent');
+    expect(await second).toBe('not_connected');
+    expect(builds).toBe(2);
+    expect(socket.sent.filter((text) => text.includes('check.run_now'))).toHaveLength(1);
   });
 
   it('AgentCommands asks only a live connection of the same company', async () => {

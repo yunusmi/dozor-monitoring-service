@@ -49,7 +49,10 @@ export const AGENT_REGISTRY = Symbol('dozor.agents.registry');
 export type RunNowOutcome =
   /** Sent on the live connection, after a config.sync that contains the check. */
   | 'sent'
-  /** No live connection of this agent (of this company) in this process, or it closed meanwhile. */
+  /**
+   * No live connection of this agent (of this company) in this process, or it closed meanwhile; or the `signal` of the request aborted
+   * (its deadline passed) before it was sent: nobody waits for the answer, nothing was sent.
+   */
   | 'not_connected'
   /** Not a check of this agent as its config.sync has it (other agent, other company, disabled, archived, malformed id). */
   | 'not_assigned'
@@ -63,7 +66,8 @@ export interface LiveConnection {
   close(code: number, reason: string): void;
   /** The global backlog crossed a mark: the connection pauses or resumes its reading. */
   pressureChanged(): void;
-  runNow(checkId: string): Promise<RunNowOutcome>;
+  /** `signal`: aborts at the deadline of a request of another process (T-360); once aborted, nothing more is sent for it. */
+  runNow(checkId: string, signal?: AbortSignal): Promise<RunNowOutcome>;
 }
 
 /** Close codes of the gateway towards an agent. */

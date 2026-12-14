@@ -1,10 +1,15 @@
 // Answers and audit snapshots of checks. A limited reader sees only the environments in view of an own list (Q-51); a list that is
-// null (all of the service) stays null. The heartbeat token is never in the config of the row: it is added from its envelope only
-// for those who may see the ping URL (see HEARTBEAT_TOKEN_MIN_ROLE).
+// null (all of the service) stays null. The heartbeat token is never in an answer of a check (T-209): the row keeps it as a hash and an
+// envelope (the database refuses it in `config`), and only GET /checks/{id}/heartbeat-url shows it, audited (checks.controller.ts `heartbeatUrl`).
 import type { StoredCheck } from './store.ts';
 
-/** `shownEnvIds`: the environments in view (objectView); null for a caller of every environment. `token`: the heartbeat token or null. */
-export function checkView(check: StoredCheck, shownEnvIds: readonly string[] | null, token: string | null = null): Record<string, unknown> {
+/** A heartbeat config without a `token` key, whatever the row holds: a read never carries the ping token. */
+function withoutToken(config: StoredCheck['config']): StoredCheck['config'] {
+  return Object.fromEntries(Object.entries(config).filter(([key]) => key !== 'token'));
+}
+
+/** `shownEnvIds`: the environments in view (objectView); null for a caller of every environment. */
+export function checkView(check: StoredCheck, shownEnvIds: readonly string[] | null): Record<string, unknown> {
   const envIds = check.envIds === null || shownEnvIds === null ? check.envIds : check.envIds.filter((id) => shownEnvIds.includes(id));
   const common = {
     id: check.id,
@@ -16,7 +21,7 @@ export function checkView(check: StoredCheck, shownEnvIds: readonly string[] | n
     created_at: check.createdAt.toISOString(),
     updated_at: check.updatedAt.toISOString(),
   };
-  if (check.kind === 'heartbeat') return { ...common, config: token === null ? check.config : { ...check.config, token } };
+  if (check.kind === 'heartbeat') return { ...common, config: withoutToken(check.config) };
   return {
     ...common,
     config: check.config,

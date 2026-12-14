@@ -11805,7 +11805,7 @@
         "apps/api/src/modules/alerting/alerting.integration.ts",
         "apps/worker/src/notifier/channel-test/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no test reaches a target the caller could not save",
         "shared bot stays refused until Q-114",
@@ -11816,8 +11816,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T13:29:38.522Z"
     },
     {
       "id": "T-334",
@@ -12842,7 +12842,7 @@
         "apps/api/src/modules/alerting/channels.integration.ts",
         "apps/api/src/modules/telegram/telegram.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "disabled channel: no banner item",
         "disable or address edit deletes the problem row in the same transaction",
@@ -12852,8 +12852,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T13:29:38.805Z"
     }
   ]
 }

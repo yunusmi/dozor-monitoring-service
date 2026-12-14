@@ -370,13 +370,18 @@ describe('not running: services are loaded in one statement', () => {
 });
 
 describe('answers', () => {
-  it('a limited reader sees only the environments in view of an own list; null stays null; the token only when given', () => {
+  it('a limited reader sees only the environments in view of an own list; null stays null; a heartbeat never with a token', () => {
     expect(checkView(check({ envIds: [E1, E2] }), [E1])['env_ids']).toEqual([E1]);
     expect(checkView(check({ envIds: null }), [E1])['env_ids']).toBeNull();
-    const hb = check({ kind: 'heartbeat', config: { cron: '* * * * *', tz: 'UTC', grace_min: 15 }, runFrom: [] });
-    expect(checkView(hb, null)['config']).not.toHaveProperty('token');
-    expect(checkView(hb, null, 'dz_hb_x')['config']).toMatchObject({ token: 'dz_hb_x' });
+    const config = { cron: '* * * * *', tz: 'UTC', grace_min: 15 };
+    const hb = check({ kind: 'heartbeat', config, runFrom: [] });
+    expect(checkView(hb, null)['config']).toEqual(config);
     expect(checkView(hb, null)).not.toHaveProperty('interval_s');
+    // T-209: even a row that held one (the database refuses it) answers without the token; the row itself is not changed
+    const odd = check({ kind: 'heartbeat', config: { ...config, token: 'dz_hb_x' }, runFrom: [] });
+    expect(checkView(odd, null)['config']).toEqual(config);
+    expect(JSON.stringify(checkView(odd, null))).not.toContain('dz_hb_x');
+    expect(odd.config).toHaveProperty('token', 'dz_hb_x');
   });
 
   it('labels', () => {

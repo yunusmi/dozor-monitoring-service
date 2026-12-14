@@ -1,7 +1,8 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { z } from 'zod';
 import { CHECK_KINDS } from '../common/index.ts';
-import { CONFIGS, Check, CheckSpec, CreateCheckRequest, HttpPath, MAX_RUN_FROM, NotRunningResponse, RUN_NOW_OUTCOMES, RunNowResponse, TestCheckRequest, UpdateCheckRequest, checksGet, checksNotRunning, checksRunNow } from './index.ts';
+import { heartbeatPing } from '../heartbeat/index.ts';
+import { CONFIGS, Check, CheckSpec, CreateCheckRequest, HEARTBEAT_PING_PREFIX, HeartbeatUrlResponse, HttpPath, MAX_RUN_FROM, NotRunningResponse, RUN_NOW_OUTCOMES, RunNowResponse, TestCheckRequest, UpdateCheckRequest, checksGet, checksHeartbeatUrl, checksNotRunning, checksRunNow } from './index.ts';
 
 const ID = '018f3b5e-7c1a-7b2c-8d3e-4f5a6b7c8d9e';
 const common = { run_from: ['fra', 'hel'] };
@@ -206,11 +207,13 @@ describe('check config is a discriminated union over every kind of DATA_MODEL', 
       expect(mk({ token: 'abc_DEF-123' })).toBe(false);
       expect(UpdateCheckRequest.safeParse({ kind: 'heartbeat', config: { ...sample('heartbeat'), token: 'abc' } }).success).toBe(false);
     });
-    it('a response carries the token for the roles that may see it, and parses without it', () => {
+    it('a read of the check never carries the token (T-209): the schema has no such field, a stray one is dropped', () => {
       const base = { id: ID, service_id: ID, kind: 'heartbeat', severity: 'critical', env_ids: null, created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-01T10:00:00Z' };
-      const withToken = Check.parse({ ...base, config: { ...sample('heartbeat'), token: 'abc_DEF-123' } });
-      expect(withToken.kind === 'heartbeat' && 'token' in withToken.config ? withToken.config.token : null).toBe('abc_DEF-123');
       expect(Check.safeParse({ ...base, config: sample('heartbeat') }).success).toBe(true);
+      const stray = Check.parse({ ...base, config: { ...sample('heartbeat'), token: 'abc_DEF-123' } });
+      expect(stray.config).not.toHaveProperty('token');
+      expect(Object.keys(CONFIGS.heartbeat('res').shape).sort()).toEqual(['cron', 'grace_min', 'tz']);
+      expectTypeOf<Extract<z.output<typeof Check>, { kind: 'heartbeat' }>['config']>().toEqualTypeOf<{ cron: string; tz: string; grace_min: number }>();
     });
     it('has no locations, interval or flapping window; cron, time zone and grace are bounded', () => {
       expect(mk({}, { run_from: ['fra'] })).toBe(false);
@@ -347,5 +350,34 @@ describe('POST /checks/{id}/run (T-253)', () => {
     expect(RunNowResponse.safeParse({ runs: [{ agent_id: ID, outcome: 'queued' }] }).success).toBe(false);
     expect(RunNowResponse.safeParse({ runs: [{ agent_id: 'x', outcome: 'sent' }] }).success).toBe(false);
     expect(RunNowResponse.safeParse({ runs: Array.from({ length: MAX_RUN_FROM + 1 }, () => ({ agent_id: ID, outcome: 'sent' })) }).success).toBe(false);
+  });
+});
+
+describe('GET /checks/{id}/heartbeat-url (T-209)', () => {
+  const token = 'dz_hb_abc_DEF-123';
+  it('people only, engineer, checks.manage, a GET that is audited, no Idempotency-Key and nothing stored', () => {
+    expect(checksHeartbeatUrl.auth.map((a) => a.kind)).toEqual(['session', 'bearer']);
+    expect([checksHeartbeatUrl.method, checksHeartbeatUrl.path, checksHeartbeatUrl.status]).toEqual(['GET', '/api/v1/checks/{id}/heartbeat-url', 200]);
+    expect([checksHeartbeatUrl.minRole, checksHeartbeatUrl.action, checksHeartbeatUrl.audited, checksHeartbeatUrl.idempotent, checksHeartbeatUrl.storeResponse]).toEqual(['engineer', 'checks.manage', true, false, false]);
+    expect(checksHeartbeatUrl.params.safeParse({ id: ID }).success).toBe(true);
+    expect(checksHeartbeatUrl.params.safeParse({ id: 'x' }).success).toBe(false);
+  });
+  it('the path is the ping path of heartbeat.ping with the token', () => {
+    expect(`${HEARTBEAT_PING_PREFIX}{token}`).toBe(heartbeatPing.path);
+    expect(HeartbeatUrlResponse.safeParse({ token, path: `${HEARTBEAT_PING_PREFIX}${token}` }).success).toBe(true);
+  });
+  it('refuses a path of another token, another prefix, a malformed token or a missing field', () => {
+    for (const bad of [
+      { token, path: `${HEARTBEAT_PING_PREFIX}dz_hb_other` },
+      { token, path: `/hb/${token}` },
+      { token, path: `${HEARTBEAT_PING_PREFIX}${token}/start` },
+      { token: 'a b', path: `${HEARTBEAT_PING_PREFIX}a b` },
+      { token: '', path: HEARTBEAT_PING_PREFIX },
+      { token: 'x'.repeat(129), path: `${HEARTBEAT_PING_PREFIX}${'x'.repeat(129)}` },
+      { token },
+      { path: `${HEARTBEAT_PING_PREFIX}${token}` },
+    ]) {
+      expect(HeartbeatUrlResponse.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
   });
 });

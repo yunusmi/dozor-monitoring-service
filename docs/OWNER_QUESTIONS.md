@@ -120,3 +120,7 @@ Interim choices are already built and recorded in docs/DECISIONS.md; each item s
 - Who may press it: engineer and up with the right to change the check, people only. Allow API tokens with checks write? Allow viewers? Recommendation: keep as is.
 - Interim numbers: 10 per person and 60 per company per minute (per API process), at once 1 per person / 4 per company / 20 per process, one run per agent and check per 10 s, 5 s wait for the holding process. Confirm or change.
 - Should a manual run feed the incident engine and the flapping guard like a scheduled result, and should the app be told when the result arrives (WebSocket) or only after a refresh?
+
+## T-209 (heartbeat ping URL)
+- A member limited to some environments sees the ping URL only when they cover every environment of the check (the same rule as «Проверить сейчас»). Recommendation: keep.
+- Creating a heartbeat no longer returns its URL; it is shown only through the audited reveal (one audit entry per click in X5). Recommendation: keep.

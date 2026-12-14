@@ -3,7 +3,7 @@
 // A config that is saved must be runnable: what no checker could ever run is refused here, not at the first failure.
 import { z } from 'zod';
 import { hasControl, hasUnsafeSegments, isCidr, isForbiddenHeader, isHeaderText, isValidJsonPath } from './check-rules.ts';
-import { DnsName, HeartbeatToken, HttpsUrl, Hostname, IanaTimeZone, Port, SecretName, Url, obj, text, withDefault, type Mode } from './primitives.ts';
+import { DnsName, HttpsUrl, Hostname, IanaTimeZone, Port, SecretName, Url, obj, text, withDefault, type Mode } from './primitives.ts';
 
 const secretRef = (m: Mode) => obj(m, { secret: SecretName });
 
@@ -217,13 +217,11 @@ export const NodeConfig = (m: Mode) =>
 
 // ---- heartbeat ----
 /**
- * The ping token is issued by the server and never accepted in a request. A response carries it only for roles that
- * may see the ping URL (the token is stored as a hash plus an encrypted copy, Q-42).
+ * The ping token is issued by the server and is neither accepted in a request nor returned by a read of the check (T-209): it is
+ * stored as a hash plus an encrypted copy (Q-42) and shown only by GET /checks/{id}/heartbeat-url, which audits every reveal.
  */
-const heartbeatToken = (m: Mode) => (m === 'res' ? { token: HeartbeatToken.optional() } : {});
 export const HeartbeatConfig = (m: Mode) =>
   obj(m, {
-    ...heartbeatToken(m),
     cron: text(100, 9).regex(/^[0-9A-Za-z*/,?#LW\s-]+$/),
     tz: IanaTimeZone,
     grace_min: withDefault(m, z.int().min(0).max(1440), 15),

@@ -6516,9 +6516,17 @@
         "apps/api/.env.example",
         "apps/api/src/app/config.ts",
         "apps/api/src/app/rate-limit.ts",
-        "apps/api/src/modules/ws/module.ts"
+        "apps/api/src/modules/ws/module.ts",
+        "apps/api/src/app/idempotency.ts",
+        "apps/api/src/app/bootstrap.ts",
+        "apps/api/src/app/tokens.ts",
+        "apps/api/src/app/index.ts",
+        "apps/api/src/modules/imports/idempotency.test.ts",
+        "apps/api/src/modules/imports/imports.integration.ts",
+        "apps/api/src/modules/agents/module.ts",
+        "apps/api/src/modules/ws/module-relay.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "stored hashes of bodies with secret values cannot be dictionary-searched",
         "an old SHA-256 row still matches for 24h",
@@ -6529,8 +6537,10 @@
         "at start, log a warning when the API apparently runs behind a proxy (X-Forwarded-For seen or config hint) without TRUSTED_PROXIES: all anonymous clients then share one in-flight bucket of the proxy address; also in the README deployment notes",
         "AMQP_URL of the API is read in app/config.ts (ConfigError, same brokerUrl rule as the worker) and the ws module takes it from config, not process.env (T-172 review); the rate-limit.ts comment about WebSocket upgrades keying by the socket address is updated (they key by the forwarded address since T-172)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "crypto 1444/1444; api typecheck+lint green; api unit 1366/1366; api integration api.integration+imports+ws+agents 81/81 on t173a/b; imports.integration rerun by orchestrator 21/21; check-diff OK 20 files"
+      ],
+      "review": "reviewer a94b45c91f6c2cb27 APPROVED r1; 5 minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
@@ -10730,7 +10740,18 @@
         "apps/worker/.env.example",
         "packages/database/migrations/0004-05-*",
         "packages/database/src/models/ops/**",
-        "apps/api/src/modules/telegram/module.ts"
+        "apps/api/src/modules/telegram/module.ts",
+        ".env.example",
+        "apps/worker/src/notifier/oncall/config.test.ts",
+        "apps/worker/src/integration/notifier-wiring.integration.ts",
+        "apps/worker/src/notifier/oncall/worker.integration.ts",
+        "apps/worker/src/notifier/realtime/wiring.integration.ts",
+        "apps/worker/src/integration/telegram-wiring.integration.ts",
+        "apps/api/src/modules/telegram/telegram.integration.ts",
+        "apps/api/src/modules/telegram/README.md",
+        "apps/worker/src/notifier/telegram/README.md",
+        "apps/worker/src/notifier/core/index.ts",
+        "apps/worker/src/notifier/telegram/sender.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -11127,16 +11148,20 @@
         "apps/worker/src/notifier/push/payload.ts",
         "apps/worker/src/notifier/push/payload.test.ts",
         "apps/worker/src/notifier/push/sender.ts",
-        "packages/contracts/src/push/index.ts"
+        "packages/contracts/src/push/index.ts",
+        "apps/worker/src/notifier/push/push.integration.ts",
+        "apps/worker/src/notifier/push/sender.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "level present on pages with a token (test)",
         "contracts additive",
         "worker checks green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worker typecheck+lint green; contracts 341/341; worker notifier unit 486/486; push unit 82/82; push.integration 7/7 on t312a; check-diff OK 6 files"
+      ],
+      "review": "reviewer abb2c38310299f0ac APPROVED r1; 4 minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
@@ -12738,6 +12763,62 @@
       "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-14T11:15:01.456Z"
+    },
+    {
+      "id": "T-361",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Mobile apps take escalation_level from the push contract (found during T-312): iOS PushPayload.swift and Android AlertPush.kt treat the field as contractual (Android strict regex ^(0|[1-9]\\d{0,5})$ instead of toIntOrNull), PushActions/AlertActions comments and behaviour without a level, tests for '+3', '03', '1000000', READMEs",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-312"
+      ],
+      "owns": [
+        "apps/ios/Notifications/**",
+        "apps/android/app/src/main/java/dev/dozor/alerts/**",
+        "apps/android/app/src/test/java/dev/dozor/alerts/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "level parsed strictly per contract on both apps",
+        "a page without a level keeps the current fallback",
+        "parser tests for malformed values",
+        "stale 'not in the contract yet' comments gone"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-362",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invites red on main (found during the 2026-12-14 verification run): API orgs.integration invite create answers 500 (34 failures in orgs.integration.ts), worker invite.integration 2 of 4 fail (SMTP-down retry sends nothing; a foreign row leaves the invite 'expired' instead of 'failed'); find the cause and fix it",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-251"
+      ],
+      "owns": [
+        "apps/api/src/modules/orgs/**",
+        "apps/worker/src/notifier/invite/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "orgs.integration.ts and invite.integration.ts green on a fresh slot",
+        "root cause named",
+        "regression covered"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T12:23:12.747Z"
     }
   ]
 }

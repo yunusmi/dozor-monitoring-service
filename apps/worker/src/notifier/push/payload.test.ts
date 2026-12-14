@@ -1,6 +1,17 @@
-import { ApnsPayload, FcmDataMessage } from '@dozor/contracts/push';
+import { ApnsPayload, FcmDataMessage, PushData } from '@dozor/contracts/push';
 import { describe, expect, it } from 'vitest';
-import { apnsMessage, clip, fcmMessage, MAX_PUSH_BYTES, type PushContent } from './payload.ts';
+import {
+  ALERT_BODY_MAX,
+  ALERT_TITLE_MAX,
+  apnsMessage,
+  clip,
+  fcmMessage,
+  INCIDENT_TITLE_MAX,
+  MAX_PUSH_BYTES,
+  type PageOrigin,
+  pageLevel,
+  type PushContent,
+} from './payload.ts';
 
 const INCIDENT = {
   id: '0190a5b2-0000-7000-8000-000000000001',
@@ -224,5 +235,106 @@ describe('against the contracts of the mobile apps (T-304: action_token, categor
     expect(FcmDataMessage.safeParse({ data }).success).toBe(true);
     // an incident push still needs its incident fields on the APNs side
     expect(ApnsPayload.safeParse({ aps: { alert: { title: 't', body: 'b' }, 'interruption-level': 'active' }, dozor: { severity: 'critical' } }).success).toBe(false);
+  });
+});
+
+describe('the escalation level of the page (T-312): with the action token, the app sends it as expect_level', () => {
+  const USER = '0190a5b2-0000-7000-8000-0000000000aa';
+
+  it('APNs and FCM carry it as a string beside the token, and both validate for the apps', () => {
+    const page = content({ incident: { ...INCIDENT, escalationLevel: 2 } });
+    const apns = apnsMessage(page, true).payload;
+    expect(apns['dozor']).toMatchObject({ action_token: TOKEN, escalation_level: '2' });
+    expect(ApnsPayload.parse(apns).dozor?.escalation_level).toBe('2');
+    const { data } = fcmMessage(page);
+    expect(data).toMatchObject({ action_token: TOKEN, escalation_level: '2' });
+    expect(FcmDataMessage.parse({ data }).data.escalation_level).toBe('2');
+  });
+
+  it('level 0 (nobody escalated yet) is a level too', () => {
+    const page = content({ incident: { ...INCIDENT, escalationLevel: 0 } });
+    expect(apnsMessage(page, true).payload['dozor']).toMatchObject({ escalation_level: '0' });
+    expect(fcmMessage(page).data['escalation_level']).toBe('0');
+  });
+
+  it('no token, no level: a recovery or a resolved incident has nothing to escalate', () => {
+    const page = content({ event: 'recovery', actionToken: null, incident: { ...INCIDENT, escalationLevel: 2 } });
+    expect(apnsMessage(page, true).payload['dozor']).not.toHaveProperty('escalation_level');
+    expect(fcmMessage(page).data).not.toHaveProperty('escalation_level');
+  });
+
+  it('a page without an incident (round_invalid, a notice) carries none', () => {
+    const page = content({ event: 'round_invalid', incident: null, actionToken: null, recipient: USER });
+    expect(JSON.stringify(apnsMessage(page, true).payload)).not.toContain('escalation_level');
+    expect(fcmMessage(page).data).not.toHaveProperty('escalation_level');
+  });
+
+  it.each([null, undefined, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 1_000_000, Number.MAX_SAFE_INTEGER + 1])(
+    'a level not known or not a whole number within the contract (%s) is left out, and the page still validates',
+    (bad) => {
+      // undefined: a builder that does not state the level at all
+      const page = content({ incident: bad === undefined ? INCIDENT : { ...INCIDENT, escalationLevel: bad } });
+      const apns = apnsMessage(page, true).payload;
+      expect(apns['dozor']).not.toHaveProperty('escalation_level');
+      expect(apns['dozor']).toHaveProperty('action_token', TOKEN);
+      expect(ApnsPayload.safeParse(apns).success).toBe(true);
+      const { data } = fcmMessage(page);
+      expect(data).not.toHaveProperty('escalation_level');
+      expect(FcmDataMessage.safeParse({ data }).success).toBe(true);
+    },
+  );
+
+  it('the largest page (every field at its limit, 3-byte characters, the longest token) fits in 4 KB with the level on board', () => {
+    const page = content({
+      alertTitle: '漢'.repeat(ALERT_TITLE_MAX * 2),
+      alertBody: '漢'.repeat(ALERT_BODY_MAX * 10),
+      incident: { ...INCIDENT, number: 9_999_999_999, title: '漢'.repeat(INCIDENT_TITLE_MAX * 2), escalationLevel: 999_999 },
+      actionToken: 'T'.repeat(512),
+      recipient: USER,
+    });
+    const apns = apnsMessage(page, true).payload;
+    expect(Buffer.byteLength(JSON.stringify(apns))).toBeLessThanOrEqual(MAX_PUSH_BYTES);
+    expect(ApnsPayload.parse(apns).dozor).toMatchObject({ escalation_level: '999999', recipient: USER, action_token: 'T'.repeat(512) });
+    const { data } = fcmMessage(page);
+    expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThanOrEqual(MAX_PUSH_BYTES);
+    expect(FcmDataMessage.parse({ data }).data).toMatchObject({ escalation_level: '999999', recipient: USER });
+  });
+
+  it('contracts: additive (a push without it parses), a decimal string of at most 6 digits', () => {
+    const data = { incident_id: INCIDENT.id, number: '42', severity: 'critical', title: 'x', env_id: INCIDENT.envId, action_token: TOKEN };
+    expect(PushData.parse(data)).not.toHaveProperty('escalation_level');
+    for (const good of ['0', '1', '17', '999999']) expect(PushData.parse({ ...data, escalation_level: good }).escalation_level).toBe(good);
+    for (const bad of ['', '-1', '01', '1.5', ' 1', '1 ', '1e3', '1000000', 'x', 1, null]) {
+      expect(PushData.safeParse({ ...data, escalation_level: bad }).success).toBe(false);
+    }
+  });
+});
+
+describe('pageLevel: the level of the page, never a later one', () => {
+  const origin = (o: Partial<PageOrigin> = {}): PageOrigin => ({ audience: 'step0', index: null, steppedSince: false, ...o });
+
+  it('an escalation page: the index its step set, whatever the incident did later', () => {
+    expect(pageLevel(origin({ audience: 'escalation', index: 1 }), 1)).toBe(1);
+    expect(pageLevel(origin({ audience: 'escalation', index: 1, steppedSince: true }), 3)).toBe(1);
+  });
+
+  it('an escalation page whose index is above the stored level (a row nobody wrote) or malformed: none', () => {
+    expect(pageLevel(origin({ audience: 'escalation', index: 2 }), 1)).toBeNull();
+    for (const index of [-1, 0.5, Number.NaN]) expect(pageLevel(origin({ audience: 'escalation', index }), 3)).toBeNull();
+  });
+
+  it('any other page: the stored level while no escalation was written after it; none once one was', () => {
+    for (const audience of ['step0', 'repeat', 'incident', 'admins', 'escalation']) {
+      expect(pageLevel(origin({ audience }), 2)).toBe(2);
+      expect(pageLevel(origin({ audience, steppedSince: true }), 2)).toBeNull();
+    }
+  });
+
+  it('no origin, or a stored level that is not a whole number >= 0: none (fails closed)', () => {
+    expect(pageLevel(null, 2)).toBeNull();
+    for (const current of [null, undefined, '2', -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(pageLevel(origin(), current)).toBeNull();
+      expect(pageLevel(origin({ audience: 'escalation', index: 0 }), current)).toBeNull();
+    }
   });
 });

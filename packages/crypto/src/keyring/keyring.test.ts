@@ -195,6 +195,7 @@ describe('subkeys', () => {
       'dozor/v1/envelope/invite-token': '25685656cf43cae691e989cc2d1e01fbd7c19d4d99a305ab42f8f4b659d22688',
       'dozor/v1/mac/email-code': 'e831c559314b4753dbd69244986853c543b8bf7f1c1e7e60b21ca211dd569901',
       'dozor/v1/mac/backup-code': '96cba6f60800603a03387d3e53f45970ad9c4120e1f523d4c7becd28e5868acf',
+      'dozor/v1/mac/idempotency': 'f35388b1ec3801783205cf81e46f43394c2ee9e1f36ee02169e92eff3d75d689',
     };
     for (const label of KEY_LABELS) {
       const bytes = subkeyOf(fixed, 'k1', label)?.export() ?? Buffer.alloc(0);

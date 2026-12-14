@@ -33,7 +33,7 @@ UPDATE (it is deleted).
 | `/me/shift` | live in the oncall module (T-311) |
 | `/integrations` | contract only (T-311): no table to keep the switches (a migration) and no integration exists yet (owner question) |
 | test of a shared-bot telegram channel | refused without sending (INTERIM Q-114, T-311) |
-| test of a company-bot telegram, email and push channel | not sent yet: `{ok: false}` (T-311 report: how to send them) |
+| test of a company-bot telegram, email and push channel | live (T-333): the bot's message from the API, email from the API to members' verified sign-in emails, push through the outbox to the caller's phones (worker notifier/channel-test); integration tests |
 | default template text | live (T-334): a never-saved template answers the built-in default of core in the caller's language |
 
 Personal rules (T-311): `user_rules` rows are the caller's own and name nothing of the company, so a member limited to some environments
@@ -68,15 +68,33 @@ shown or changed); a dedicated core action for personal settings should replace 
 
 Step 1 reads the channel and the value it signs/sends with (default value, else that of the first environment by id); step 2 runs
 with no transaction (app/probe-steps.ts, caps `channels.test`: 4 per process, 2 per company, 1 per caller, 10 s, PLACEHOLDER);
-nothing is written (the contract: not audited, not idempotent).
+nothing is written but the outbox row of a push test (the contract: not audited, not idempotent).
 
 - webhook: one POST through the HTTP checker of `@dozor/checkers` (public addresses only, https on port 443, no redirects), headers
   `X-Dozor-Event: test`, `X-Dozor-Delivery: dozor-test-<uuid>`, `X-Dozor-Signature` over an EMPTY body (the checker sends no body).
   A webhook the worker may reach (other port, http allowed by NOTIFIER_WEBHOOK_SCHEMES) can fail the test.
 - telegram of the shared Dozor bot (no `bot_token`): `{ok: false, error: TEST_ERRORS.sharedBot}`, nothing is sent (INTERIM Q-114: no
   proof that the chat belongs to the company; a test must never reach a target the caller could not rightly save).
-- telegram of a company bot, email, push: `{ok: false, error: "a test of this channel type is not available yet"}` (T-311 open). A company bot gets its
-  webhook registered first. The senders live in the worker; a test there needs an outbox source of its own.
+- telegram of a company bot (T-333): its webhook is registered first, then the bot sends the fixed `TELEGRAM_TEST_TEXT` (Russian, like
+  every company channel, T-264) to the saved chat and topic (`sendTelegramTest`: one sendMessage to https://api.telegram.org, the
+  token checked against the BotFather form first, no redirects, nothing logged). A chat not of the worker's form answers
+  `chatMalformed`; Telegram's answer becomes `botRefused` (401, 404), `chatRefused` (400, 403), `telegramBusy` (429) or
+  `telegramUnreachable`. Without a webhook configuration (`pendingTelegramBots`) the message is still sent: it needs the token only.
+- email (T-333): step 1 reads the addresses of the channel that are, without case, the verified sign-in email (`users.email_verified_at`)
+  of a current member of the company (`memberSignInAddresses`); any other address never gets a test (an admin may save any address,
+  a test must not mail strangers). Step 2 mails the fixed `EMAIL_TEST_TEXT` to each, one after the other (the process mailer is shared
+  with the sign-in mail), within the 10 s. PARAMETER `TEST_COOLDOWN.cooldownMs` = 60 s per channel (shared with Telegram), in the memory of the process
+  (`TestCooldown`, monotonic clock, bounded, fails closed; with N processes up to N tests, as every limit of Q-72), claimed before the
+  first send and kept whatever the outcome. Answers: `emailNoMember` (nothing sent, no cooldown taken), `mailOff` (no SMTP_URL),
+  `cooldown`, `mailFailed` (refused or no answer), `emailSomeSkipped` (the members got it, the other addresses did not: `ok: false`,
+  so the web shows why), else `ok: true`.
+- push (T-333): a push channel has no address, so a test goes to the CALLER's own iOS and Android devices. Step 1 (`queuePushTest`)
+  takes the company row FOR KEY SHARE and the channel FOR NO KEY UPDATE (two tests of one channel are serialised), answers
+  `pushNoDevice` when the caller has none, `cooldown` when a test row of the same channel and caller is younger than
+  `PUSH_TEST.cooldownMs` (60 s; read from the newest `scanRows` = 1000 outbox rows of the company, bounded), and otherwise writes one
+  outbox row `{v: 1, source: 'channel_test', channel: 'push', channelId, userId}` (kind notify, 3 attempts) and answers `ok: true`
+  (queued). The worker's push sender reads the channel and the membership again when it sends (apps/worker/src/notifier/channel-test).
+  Deploy order: the worker first (an older worker fails such a row as unreadable: that test is lost), then the API.
 - a company bot whose registration fails answers why instead (`telegramRegisterError`, T-316): `TEST_ERRORS.botRefused` when Telegram
   refused the token (4xx), `TEST_ERRORS.botUnreachable` when it did not answer, answered 5xx or not `ok: true`. The sentences are
   English, like every `error` of this file; the web shows them as the reason (a Russian copy belongs to the web, not here).

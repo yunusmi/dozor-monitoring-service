@@ -233,7 +233,7 @@ function useDemoSources(): { overview: OverviewSource; notices: NoticeSource } |
     if (!demo) return;
     void Promise.all([import('./fake'), import('../states/fakeNotices')]).then(([m, n]) => {
       const sample = n.sampleNotices(Date.now(), envIds);
-      setSources({ overview: m.createFakeOverviewSource(m.SAMPLE_OVERVIEW), notices: n.createFakeNoticeSource(sample.agents, sample.secrets) });
+      setSources({ overview: m.createFakeOverviewSource(m.SAMPLE_OVERVIEW), notices: n.createFakeNoticeSource(sample.agents, sample.secrets, { telegram: sample.telegram }) });
     });
   }, [demo, envIds]);
   return sources;

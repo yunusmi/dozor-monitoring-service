@@ -46,6 +46,7 @@ export function personMessage(message: Message): PersonMessage | null {
     case 'round_invalid':
     case 'delivery':
     case 'notice':
+    case 'channel_test':
       return null;
   }
 }

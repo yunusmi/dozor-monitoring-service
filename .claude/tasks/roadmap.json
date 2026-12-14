@@ -10791,9 +10791,25 @@
         "packages/crypto/src/**",
         "apps/api/src/modules/telegram/**",
         "apps/worker/src/notifier/telegram/**",
-        "packages/core/src/notify/outbox.ts"
+        "packages/core/src/notify/outbox.ts",
+        "packages/contracts/src/contract.test.ts",
+        "packages/openapi/src/endpoints/index.ts",
+        "apps/api/src/modules/alerting/telegram.ts",
+        "apps/api/src/modules/alerting/module.ts",
+        "apps/api/src/modules/alerting/alerting.test.ts",
+        "apps/api/src/modules/alerting/alerting.integration.ts",
+        "apps/api/src/modules/alerting/README.md",
+        "apps/api/src/modules/alerting/channels.controller.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/src/notifier/core/audience.test.ts",
+        "apps/worker/README.md",
+        "apps/worker/.env.example",
+        ".env.example",
+        "packages/database/src/models/ops/values.ts",
+        "apps/worker/src/integration/telegram-wiring.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "one callback codec",
         "keyring rotation tested",
@@ -10808,8 +10824,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T14:39:11.635Z"
     },
     {
       "id": "T-302",
@@ -10850,20 +10866,23 @@
         "T-300"
       ],
       "owns": [
-        "apps/web/src/features/states/**"
+        "apps/web/src/features/states/**",
+        "apps/web/src/features/overview/OverviewPage.tsx"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "banner shows when items exist",
         "fake and real sources",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web typecheck+lint green; web test 85 files 2260 passed (after main merge with T-365); reviewer targeted states+overview+boundary 128/128; check-diff OK 9 files"
+      ],
+      "review": "reviewer ac0ab96bcdef69910 r1 CHANGES_REQUESTED (I1), r2 APPROVED; minors in docs/MINORS.md",
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 1,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T14:39:11.819Z"
     },
     {
       "id": "T-304",
@@ -11817,15 +11836,17 @@
         "apps/worker/src/notifier/push/README.md",
         "apps/api/src/modules/alerting/channels.controller.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "no test reaches a target the caller could not save",
         "shared bot stays refused until Q-114",
         "cooldown tested",
         "no secret or address logged"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "orchestrator after main merge: api alerting+channels integration 50/50 on t333a/b, worker channel-test+push integration 11/11 on t333a; implementer: api unit 1402, worker unit 1289, typecheck+lint green; check-diff OK 20 files"
+      ],
+      "review": "reviewer afd64302d1128618a APPROVED r1; post-review commit ae4b6cf6 CONFIRMED; minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
@@ -12689,21 +12710,22 @@
       ],
       "owns": [
         "apps/worker/src/jobs/janitor/**",
-        "packages/database/migrations/0004-04-*",
         "packages/database/src/models/core/access.ts",
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/client/integration/migrations.integration.ts",
         "packages/database/migrations/0004-06-*",
         "packages/database/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "expired idempotency_keys rows are deleted by the janitor in bounded batches, live ones never",
         "dozor_system gets only the grants it needs (reversible migration, up-down-up)",
         "tests"
       ],
-      "evidence": [],
-      "review": "reviewer aa4233d915f776924 APPROVED r1 with minors; orchestrator asks the renumber 0004-04 -> 0004-06 (T-177 precedent: rollback would undo 0004-05 telegram first), README grant table, janitor.ts header, re-take wait assert",
+      "evidence": [
+        "orchestrator: full database integration 14 files 2246/2246 on t358a/b (incl. migrations up/down/up, 0004-03 fix, 0004-06 case, catalog); worker janitor.integration 22/22 on t358a; implementer: database unit 556, worker unit 1285, typecheck+lint green; check-diff OK 14 files"
+      ],
+      "review": "reviewer aa4233d915f776924 APPROVED r1; renumber commit df8bb367 CONFIRMED; minors in docs/MINORS.md",
       "blockers": [],
       "retries": 1,
       "claimedBy": "implementer",
@@ -12797,14 +12819,16 @@
         "apps/android/app/src/main/java/dev/dozor/alerts/**",
         "apps/android/app/src/test/java/dev/dozor/alerts/**"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "level parsed strictly per contract on both apps",
         "a page without a level keeps the current fallback",
         "parser tests for malformed values",
         "stale 'not in the contract yet' comments gone"
       ],
-      "evidence": [],
+      "evidence": [
+        "owner 2026-12-14: moved to docs/MINORS.md (not a security or data finding)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -12900,6 +12924,35 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-14T13:43:59.929Z"
+    },
+    {
+      "id": "T-365",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web contracts boundary test red on main (found during T-303): features/heartbeat/fake.ts imports @dozor/contracts/checks directly since T-209; move the import behind features/heartbeat/contract.ts (or app/public) so src/app/api/contracts-boundary.test.ts is green",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-209"
+      ],
+      "owns": [
+        "apps/web/src/features/heartbeat/fake.ts",
+        "apps/web/src/features/heartbeat/contract.ts"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "contracts-boundary.test.ts green",
+        "heartbeat tests green",
+        "web typecheck and lint green"
+      ],
+      "evidence": [
+        "web typecheck+lint green; web test 84 files 2222 passed incl. contracts-boundary 8/8 and heartbeat 19/19; check-diff OK 2 files"
+      ],
+      "review": "reviewer ab04ae482938eda34 APPROVED r1, no findings",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T15:00:53.882Z"
     }
   ]
 }

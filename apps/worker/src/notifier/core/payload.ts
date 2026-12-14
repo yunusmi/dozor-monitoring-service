@@ -10,6 +10,7 @@
 //   kind notify, source digest | shift_reminder | slo_burn
 //                                      the scheduled sends of T-328 (schemas in ../digest/payload.ts, delivered by T-340: notifier/oncall)
 //   kind notify, source notice         one notice to one address or contact (a child of a swap notice or a scheduled send, T-340)
+//   kind notify, source channel_test   the push test of a channel to the phones of the person who asked (T-333, ../channel-test/payload.ts)
 //
 // Payloads hold keys; a child of an email channel also holds the address (the channel may change later, the message was meant for the
 // address it had). No payload is ever logged.
@@ -28,6 +29,7 @@ import {
   type SloBurn,
   SloBurnSchema,
 } from '../digest/payload.ts';
+import { type ChannelTestMessage, readChannelTest } from '../channel-test/payload.ts';
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 const epochMs = z.number().int().min(0).max(8.64e15);
@@ -219,7 +221,9 @@ export type Message =
   | { readonly kind: 'digest'; readonly payload: DigestNotify }
   | { readonly kind: 'shift_reminder'; readonly payload: ShiftReminder }
   | { readonly kind: 'slo_burn'; readonly payload: SloBurn }
-  | { readonly kind: 'notice'; readonly payload: Notice };
+  | { readonly kind: 'notice'; readonly payload: Notice }
+  /** T-333: sent by the push sender to the phones of the person who asked (../channel-test/push.ts). */
+  | ChannelTestMessage;
 
 /** The kinds of message a person-addressed planner (notifier/oncall) turns into notices. */
 export type PersonMessage = Extract<Message, { kind: 'oncall_swap' | 'digest' | 'shift_reminder' | 'slo_burn' }>;
@@ -249,6 +253,8 @@ export function readMessage(kind: string, payload: unknown): Message | null {
     const parsed = NoticeSchema.safeParse(payload);
     return parsed.success ? { kind: 'notice', payload: parsed.data } : null;
   }
+  // T-333: the reader of the channel test module (kind notify only)
+  if (source === 'channel_test') return readChannelTest(kind, payload);
   // digest, shift_reminder, slo_burn: the reader of their writer (T-328), null for anything else
   return readScheduledMessage(kind, payload);
 }

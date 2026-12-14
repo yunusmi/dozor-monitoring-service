@@ -11803,7 +11803,18 @@
         "apps/api/src/modules/alerting/channel-test.ts",
         "apps/api/src/modules/alerting/telegram.ts",
         "apps/api/src/modules/alerting/alerting.integration.ts",
-        "apps/worker/src/notifier/channel-test/**"
+        "apps/worker/src/notifier/channel-test/**",
+        "apps/api/src/modules/alerting/module.ts",
+        "apps/api/src/modules/alerting/channel-test.test.ts",
+        "apps/api/src/modules/alerting/telegram.test.ts",
+        "apps/api/src/modules/alerting/README.md",
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/consumer.ts",
+        "apps/worker/src/notifier/core/index.ts",
+        "apps/worker/src/notifier/core/README.md",
+        "apps/worker/src/notifier/oncall/planner.ts",
+        "apps/worker/src/notifier/push/sender.ts",
+        "apps/worker/src/notifier/push/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12682,7 +12693,7 @@
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "expired idempotency_keys rows are deleted by the janitor in bounded batches, live ones never",
         "dozor_system gets only the grants it needs (reversible migration, up-down-up)",
@@ -12840,7 +12851,8 @@
         "apps/api/src/modules/telegram/problems.ts",
         "apps/api/src/modules/alerting/channels-store.ts",
         "apps/api/src/modules/alerting/channels.integration.ts",
-        "apps/api/src/modules/telegram/telegram.integration.ts"
+        "apps/api/src/modules/telegram/telegram.integration.ts",
+        "apps/api/src/modules/alerting/channels.controller.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -12854,6 +12866,33 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-14T13:29:38.805Z"
+    },
+    {
+      "id": "T-364",
+      "phase": 1,
+      "priority": "P2",
+      "title": "A company push channel on a rule or policy step pages nobody (found during T-333, data correctness): notifier core audience.ts addChannel lets type push fall into the email branch, reports notifier.email_channel_malformed and writes no delivery; route it per the handoff (push to whom: the on-call people / the policy's people, or refuse it as unsupported at save) and test it",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-300"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/audience.ts",
+        "apps/worker/src/notifier/core/audience.test.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "a push company channel on a step either delivers per the spec or reports a dedicated code, never the email code",
+        "unit tests",
+        "no other channel type changes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T13:43:59.929Z"
     }
   ]
 }

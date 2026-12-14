@@ -9,6 +9,8 @@ import { INTERIM_NOTICE_PARAMS, type ChannelProblemSignal, type NoticeParams } f
 
 const NOW = Date.parse('2026-12-14T12:00:00Z');
 const REGION = 'Состояние Dozor';
+/** The environments of the test company: the agents of the sample belong to all of them, so to the one in view. */
+const ENV_IDS = (snapshotWithRole('owner').companies[0]?.environments ?? []).map((e) => e.id);
 
 beforeEach(() => {
   localStorage.clear();
@@ -44,14 +46,23 @@ describe('X8: the Telegram banner fed by GET /telegram/problems', () => {
     await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/settings/notifications'); });
   });
 
-  it.each(['viewer', 'engineer', 'admin'])('every member reads it, a limited %s too (a `view` read of the company); below admin there is no button', async (r) => {
+  it.each(['viewer', 'engineer', 'admin', 'owner'])('a limited %s neither reads it nor gets a banner (company-wide data, like GET /channels)', async (r) => {
     const source = createFakeNoticeSource([], [], { telegram: [problem(1)] });
     await mount(source, { role: r, unrestrictedScope: false });
+    await screen.findByRole('heading', { name: 'Проба' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(source.channelCalls.telegram).toBe(0);
+    expect(source.calls).toEqual({ agents: 0, secrets: 0 });
+    expect(screen.queryByRole('region', { name: REGION })).toBeNull();
+    expect(screen.queryByText(/Telegram/)).toBeNull();
+  });
+
+  it.each([['viewer', 0], ['engineer', 0], ['admin', 1], ['owner', 1]] as const)('an unrestricted %s sees the banner; the button only from admin up', async (r, buttons) => {
+    const source = createFakeNoticeSource([], [], { telegram: [problem(1)] });
+    await mount(source, { role: r, unrestrictedScope: true });
     const region = await screen.findByRole('region', { name: REGION });
     expect(within(region).getByText('Telegram не принимает сообщения · chat-1')).toBeTruthy();
-    expect(within(region).queryAllByRole('button')).toHaveLength(r === 'admin' ? 1 : 0);
-    // the limited member's other reads stay off (GET /agents and GET /secrets are refused to a limited scope)
-    expect(source.calls).toEqual({ agents: 0, secrets: 0 });
+    expect(within(region).queryAllByRole('button', { name: 'Проверить канал' })).toHaveLength(buttons);
     expect(source.channelCalls.telegram).toBe(1);
   });
 
@@ -94,8 +105,18 @@ describe('X8: the Telegram banner fed by GET /telegram/problems', () => {
     expect(within(region).getByText('Ещё 1 канал Telegram не принимает сообщения')).toBeTruthy();
   });
 
+  it('a cap of 0 agents still says how many agents are offline (the section shows with the count alone)', async () => {
+    const sample = sampleNotices(NOW, ENV_IDS);
+    const source = createFakeNoticeSource(sample.agents, [], {});
+    await mount(source, { role: 'viewer', unrestrictedScope: true }, { ...INTERIM_NOTICE_PARAMS, maxAgents: 0 });
+    const region = await screen.findByRole('region', { name: REGION });
+    expect(within(region).getByText('Ещё 1 агент не на связи')).toBeTruthy();
+    expect(within(region).queryByText(/^Агент /)).toBeNull();
+    expect(region.querySelectorAll('.dz-banner')).toHaveLength(0);
+  });
+
   it('the order of the mockup: agent, Telegram, secret', async () => {
-    const sample = sampleNotices(NOW, (snapshotWithRole('owner').companies[0]?.environments ?? []).map((e) => e.id));
+    const sample = sampleNotices(NOW, ENV_IDS);
     const source = createFakeNoticeSource(sample.agents, sample.secrets, { telegram: sample.telegram });
     await mount(source, { role: 'owner', unrestrictedScope: true });
     const region = await screen.findByRole('region', { name: REGION });

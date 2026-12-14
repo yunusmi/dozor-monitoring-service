@@ -11,8 +11,8 @@ import type { NoticeBannerProps } from './Banners';
  *                     behind one agent (the banner says "the checks behind it" without a number).
  *   secret expiring   GET /secrets (contract `secretsList`, admin with unrestricted scope): `ca_expires_at` within `secretWithinDays`, or past; the
  *                     text counts `used_by`. GAP: `used_by` holds check ids, not names, so the checks are counted, not named.
- *   channel refuses   GET /telegram/problems (registered by T-300; enabled channels only, T-363; action `view`, so every member of the
- *                     company, RLS): `{items}`, at most 100, oldest problem first, each `channel_id`, `name`, `problem`, `since`, `queued`
+ *   channel refuses   GET /telegram/problems (registered by T-300; enabled channels only, T-363; read only by members with the whole
+ *                     company in scope: channels are company-wide data like GET /channels, T-303 review): `{items}`, at most 100, oldest problem first, each `channel_id`, `name`, `problem`, `since`, `queued`
  *                     and `expires_in_min` (null when nothing is queued). Not in the contracts yet (TODO-contracts of
  *                     apps/api/src/modules/telegram/descriptors.ts), so it is read by hand (zod is not a dependency of the web app): an
  *                     item missing a field is skipped, never shown half-read; a problem kind this client does not know is still shown,
@@ -114,7 +114,7 @@ export function channelNotices(problems: readonly ChannelProblemSignal[], max: n
     return true;
   });
   const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0;
-  const shown = unique.slice(0, limit).map((p): ChannelNotice => ({ kind: 'channel', name: p.name, problem: p.problem, queued: p.queued, minutes: p.expiresInMin }));
+  const shown = unique.slice(0, limit).map((p): ChannelNotice => ({ kind: 'channel', channelId: p.channelId, name: p.name, problem: p.problem, queued: p.queued, minutes: p.expiresInMin }));
   return { shown, more: unique.length - shown.length };
 }
 

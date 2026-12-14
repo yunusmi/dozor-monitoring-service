@@ -47,8 +47,9 @@ export type NoticeBannerProps =
   /**
    * A Telegram channel whose chat refuses messages (GET /telegram/problems): its `name`, the `problem` kind (an unknown one gets a
    * general text), the alerts `queued` for it and the `minutes` until the oldest of them is dropped (null: none waits, or not known).
+   * `channelId` identifies it in a list (never shown).
    */
-  | { kind: 'channel'; name: string; problem: string; queued: number; minutes: number | null; to?: string }
+  | { kind: 'channel'; channelId?: string; name: string; problem: string; queued: number; minutes: number | null; to?: string }
   /** `days` left (0 or less: expired); `checks` that use it (`used_by` of GET /secrets). */
   | { kind: 'secret'; name: string; days: number; checks: number; to?: string }
   | { kind: 'updated'; version: string; text: string; to?: string };

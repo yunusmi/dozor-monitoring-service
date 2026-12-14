@@ -55,15 +55,15 @@ describe('channelNotices', () => {
   it('every channel the API lists, in its order (oldest problem first), capped, the rest counted', () => {
     const out = channelNotices([problem('b', { queued: 0, expiresInMin: null }), problem('a', { problem: 'no_rights' }), problem('c')], 2);
     expect(out.shown).toEqual([
-      { kind: 'channel', name: 'n-b', problem: 'bot_removed', queued: 0, minutes: null },
-      { kind: 'channel', name: 'n-a', problem: 'no_rights', queued: 3, minutes: 60 },
+      { kind: 'channel', channelId: 'b', name: 'n-b', problem: 'bot_removed', queued: 0, minutes: null },
+      { kind: 'channel', channelId: 'a', name: 'n-a', problem: 'no_rights', queued: 3, minutes: 60 },
     ]);
     expect(out.more).toBe(1);
   });
 
   it('nothing listed is nothing to show; a channel listed twice is one banner; a cap of 0, below or not a number shows none and counts all', () => {
     expect(channelNotices([], 3)).toEqual({ shown: [], more: 0 });
-    expect(channelNotices([problem('a'), problem('a', { queued: 9 })], 3).shown).toEqual([{ kind: 'channel', name: 'n-a', problem: 'bot_removed', queued: 3, minutes: 60 }]);
+    expect(channelNotices([problem('a'), problem('a', { queued: 9 })], 3).shown).toEqual([{ kind: 'channel', channelId: 'a', name: 'n-a', problem: 'bot_removed', queued: 3, minutes: 60 }]);
     expect(channelNotices([problem('a'), problem('b')], 0)).toEqual({ shown: [], more: 2 });
     expect(channelNotices([problem('a')], -1)).toEqual({ shown: [], more: 1 });
     expect(channelNotices([problem('a')], Number.NaN)).toEqual({ shown: [], more: 1 });

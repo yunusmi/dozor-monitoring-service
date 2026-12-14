@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { createNetworkPolicy, type DnsQuery, nodeDialer, systemClock } from '@dozor/checkers/cloud';
+import { idempotencyMac } from '@dozor/crypto/hmac';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { DbError } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -374,14 +375,17 @@ describe('URL imports: fetched outside the transaction, SSRF-safe', () => {
     expect(await servicesOf(a)).toEqual(services);
     // Whether a token was sent is part of the request: without one it is another request.
     expect((await call('/imports/grafana/apply', { body: { url: url() }, key })).body.error?.code).toBe('idempotency_conflict');
-    // The stored hash is the one of the body with the marker: it equals no hash of a body with any of the tokens.
+    // The stored hash is the keyed MAC (T-173) of the body with the marker: it equals no hash, keyed or bare, of a body with any token.
     const row = await db.tenant(a.orgId, async ({ models, transaction }) => models.IdempotencyKey.findOne({ where: { keyHash: sha256(key) }, transaction }));
-    const hash = (token: string): Buffer => requestHash('imports.apply', { params: { source: 'grafana' }, query: {}, body: { url: url(), token } });
+    const hash = (token: string): Buffer => requestHash(parseKeyring(KEY), 'imports.apply', { params: { source: 'grafana' }, query: {}, body: { url: url(), token } }).stored;
     const stored = row?.requestHash;
     expect(stored?.equals(hash(UNHASHED_VALUE))).toBe(true);
+    expect(stored?.equals(sha256(canonicalJson({ endpoint: 'imports.apply', params: { source: 'grafana' }, query: {}, body: { url: url(), token: UNHASHED_VALUE } })))).toBe(false);
     for (const token of [TOKEN, 'wrong-token-1', 'another-token-2']) {
       const plain = sha256(canonicalJson({ endpoint: 'imports.apply', params: { source: 'grafana' }, query: {}, body: { url: url(), token } }));
       expect(stored?.equals(plain)).toBe(false);
+      // requestHash would replace the token again: the MAC of the canonical text WITH the token, as a keyed search would try it.
+      expect(stored?.equals(idempotencyMac(parseKeyring(KEY), canonicalJson({ endpoint: 'imports.apply', params: { source: 'grafana' }, query: {}, body: { url: url(), token } })))).toBe(false);
     }
   });
 

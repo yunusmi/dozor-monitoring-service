@@ -5,8 +5,17 @@
 // Q-54 (open), PLACEHOLDER until answered: a repeated key whose answer was not stored (a one-time secret, or an answer over
 // MAX_STORED_BYTES) gets 409 `idempotency_in_progress` with the same neutral message as a request that is still running. It says
 // neither that the request was done nor what it returned; the answer of Q-54 replaces `notRepeatable` only.
+// The request hash (T-173) is an HMAC under the keyring label dozor/v1/mac/idempotency (@dozor/crypto/hmac): a body may carry a
+// secret value, and a bare hash kept for a day could be searched with a list of candidates. Rows written before T-173 hold the bare
+// SHA-256 of the same canonical text; `RequestHash.matches` still accepts it. Every row expires IDEMPOTENCY_TTL_MS after its insert
+// (expired rows are deleted before any compare), so 24 h after the last instance of the old release stopped writing, only MACs are
+// left and the legacy compare never matches again; it can then be deleted. During a rolling deploy an instance of the OLD release
+// compares its SHA-256 against a MAC row written by a new one: a retry of the same request that reaches it gets 409
+// `idempotency_conflict` (README.md, "Idempotency-Key and the keyring").
 import { createHash } from 'node:crypto';
 import { IdempotencyKey as IdempotencyKeyHeader } from '@dozor/contracts/common';
+import { idempotencyMac, matchesIdempotencyMac } from '@dozor/crypto/hmac';
+import type { Keyring } from '@dozor/crypto/keyring';
 import { DbError, type TenantScope, type UserScope } from '@dozor/database/client';
 import type { Json } from '@dozor/database/models/core';
 import { ApiError } from './errors.ts';
@@ -56,8 +65,9 @@ export const sha256 = (text: string): Buffer => createHash('sha256').update(text
 
 /**
  * Body fields whose VALUE never enters the request hash, by endpoint id (T-319): a credential of a third party that the request only
- * passes on, the token of a URL import (Grafana, Prometheus, PagerDuty). The request hash is a bare SHA-256 (T-173 will key it) and a
- * row is kept at least IDEMPOTENCY_TTL_MS: the hash of a body whose only unknown is a token could be searched with a list of tokens.
+ * passes on, the token of a URL import (Grafana, Prometheus, PagerDuty). Before T-173 the request hash was a bare SHA-256 kept at least
+ * IDEMPOTENCY_TTL_MS: the hash of a body whose only unknown is a token could be searched with a list of tokens. The hash is keyed now;
+ * the token stays out of it all the same (a leaked keyring would otherwise reopen that search).
  * Such a field is replaced by UNHASHED_VALUE when the body has it as its own key: whether it was sent still counts, its value does not.
  * Only these top-level keys of these endpoints change; every other field and every other endpoint is hashed exactly as sent.
  * Semantics: a repeated key with the same request and ANOTHER token is the same request. Its stored answer is replayed (the key
@@ -86,8 +96,43 @@ export function hashedBody(endpointId: string, body: unknown): unknown {
   return copy;
 }
 
-export function requestHash(endpointId: string, input: { params: unknown; query: unknown; body: unknown }): Buffer {
-  return sha256(canonicalJson({ endpoint: endpointId, params: input.params, query: input.query, body: hashedBody(endpointId, input.body) }));
+export interface HashedInput {
+  readonly params: unknown;
+  readonly query: unknown;
+  readonly body: unknown;
+}
+
+/** The request as one canonical text: endpoint, params, query and the body with its unhashed fields replaced. */
+export function canonicalRequest(endpointId: string, input: HashedInput): string {
+  return canonicalJson({ endpoint: endpointId, params: input.params, query: input.query, body: hashedBody(endpointId, input.body) });
+}
+
+/** The hash rows held before T-173: the bare SHA-256 of the canonical request. Only compared, never written. */
+export function legacyRequestHash(endpointId: string, input: HashedInput): Buffer {
+  return sha256(canonicalRequest(endpointId, input));
+}
+
+/** The hash of one request: `stored` is written to a new row; `matches` checks the hash of an existing row. */
+export class RequestHash {
+  readonly #keyring: Keyring;
+  readonly #canonical: string;
+  /** The MAC under the active key of the keyring (32 bytes, the column checks the length). */
+  readonly stored: Buffer;
+
+  constructor(keyring: Keyring, canonical: string) {
+    this.#keyring = keyring;
+    this.#canonical = canonical;
+    this.stored = idempotencyMac(keyring, canonical);
+  }
+
+  /** The MAC under any key of the keyring (rows from before a rotation), or the legacy SHA-256 (rows from before T-173). */
+  matches(stored: Buffer): boolean {
+    return matchesIdempotencyMac(this.#keyring, this.#canonical, stored) || sha256(this.#canonical).equals(stored);
+  }
+}
+
+export function requestHash(keyring: Keyring, endpointId: string, input: HashedInput): RequestHash {
+  return new RequestHash(keyring, canonicalRequest(endpointId, input));
 }
 
 interface KeyRow {
@@ -105,10 +150,10 @@ export class IdempotentCall {
   readonly #owner: IdempotencyOwner;
   readonly #keyHash: Buffer;
   readonly #endpointId: string;
-  readonly #requestHash: Buffer;
+  readonly #requestHash: RequestHash;
   readonly #now: Date;
 
-  constructor(owner: IdempotencyOwner, key: string, endpointId: string, hash: Buffer, now: Date) {
+  constructor(owner: IdempotencyOwner, key: string, endpointId: string, hash: RequestHash, now: Date) {
     this.#owner = owner;
     this.#keyHash = sha256(key);
     this.#endpointId = endpointId;
@@ -129,7 +174,7 @@ export class IdempotentCall {
     const row = {
       keyHash: this.#keyHash,
       endpoint: this.#endpointId,
-      requestHash: this.#requestHash,
+      requestHash: this.#requestHash.stored,
       expiresAt: new Date(this.#now.getTime() + IDEMPOTENCY_TTL_MS),
     };
     await owner.scope.savepoint(async () => {
@@ -166,7 +211,7 @@ export class IdempotentCall {
         await row.destroy({ transaction: this.#owner.scope.transaction });
         continue;
       }
-      if (row.endpoint !== this.#endpointId || !row.requestHash.equals(this.#requestHash)) {
+      if (row.endpoint !== this.#endpointId || !this.#requestHash.matches(row.requestHash)) {
         throw new ApiError('idempotency_conflict', 'this Idempotency-Key was used for another request', { field: 'header.idempotency-key' });
       }
       if (row.completedAt === null || row.responseStatus === null) {
@@ -184,7 +229,7 @@ export class IdempotentCall {
    */
   async abandon(): Promise<void> {
     const { models, transaction } = this.#owner.scope;
-    const options = { where: { ...this.#where(), completedAt: null, endpoint: this.#endpointId, requestHash: this.#requestHash }, transaction };
+    const options = { where: { ...this.#where(), completedAt: null, endpoint: this.#endpointId, requestHash: this.#requestHash.stored }, transaction };
     if (this.#owner.table === 'company') await models.IdempotencyKey.destroy(options);
     else await models.AccountIdempotencyKey.destroy(options);
   }

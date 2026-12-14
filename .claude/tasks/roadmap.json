@@ -7686,7 +7686,7 @@
         "packages/contracts/src/common/check-config.ts",
         "apps/web/src/features/heartbeat/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "every reveal is audited without the token",
         "the list and get of checks no longer carry the token",
@@ -7695,7 +7695,9 @@
         "the X5 snippet uses curl -fsS -X POST without -d (T-074 review)",
         "T-074 review 2 minors: heartbeat.integration.ts pending() treats done-within-500 ms as proof (await the DELETE with a longer timeout instead), the comment at :315 and the 429/404 test name at :263; signals.ts header mentions the org lock"
       ],
-      "evidence": [],
+      "evidence": [
+        "review APPROVED (no other path returns the token; RBAC, audit before decrypt, no-store, web keeps the path in state only); contracts 341, api unit 1322, web heartbeat+checks 232, api integration checks+heartbeat 68/68 on t209a/b (implementer); reviewer reruns 98/30/19; tsc and eslint clean; check-diff OK 19 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

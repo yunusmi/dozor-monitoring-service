@@ -11134,7 +11134,9 @@
         "apps/worker/src/notifier/push/payload.ts",
         "apps/worker/src/notifier/push/payload.test.ts",
         "apps/worker/src/notifier/push/sender.ts",
-        "packages/contracts/src/push/index.ts"
+        "packages/contracts/src/push/index.ts",
+        "apps/worker/src/notifier/push/push.integration.ts",
+        "apps/worker/src/notifier/push/sender.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

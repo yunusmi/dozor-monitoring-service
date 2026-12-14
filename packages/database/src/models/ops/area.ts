@@ -140,6 +140,12 @@ async function companyRows(query: Query, ids: CompanyIds): Promise<void> {
     json({ chat_id: '-100123', bot_token: { secret: 'telegram-bot' } }),
   ]);
   await run(`INSERT INTO routes (org_id, event, channel_id) VALUES ($1, 'critical', $2)`, [orgId, channelId]);
+  // the X8 banner of that channel (T-300)
+  await run(`INSERT INTO telegram_chat_problems (org_id, channel_id, problem, since, last_seen_at) VALUES ($1, $2, 'bot_removed', $3, $3)`, [
+    orgId,
+    channelId,
+    now,
+  ]);
   await run(`INSERT INTO message_templates (org_id, event, channel, body) VALUES ($1, 'critical', 'telegram', 'Down: {{title}}')`, [orgId]);
   await run(`INSERT INTO user_rules (org_id, user_id, severity, steps, quiet_hours, only_on_shift) VALUES ($1, $2, 'critical', $3, $4, true)`, [
     orgId,

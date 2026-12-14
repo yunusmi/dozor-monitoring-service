@@ -40,7 +40,7 @@ runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_
 | Variable | Value |
 |---|---|
 | `WORKER_NOTIFIER` | `on` / `off`, **required, no default** (a missing value stops the start): this process runs the outbox relay and the delivery consumer. **At least one worker of a deployment must run with `WORKER_NOTIFIER=on`, otherwise nothing is delivered**; several may (claim and take, [src/notifier/core/README.md](src/notifier/core/README.md)). |
-| `NOTIFIER_EMAIL`, `NOTIFIER_WEBHOOK` | `on` / `off`, **both required** with `WORKER_NOTIFIER=on` (no default): the senders of this instance. A delivery of a channel without a sender here waits for an instance that has one (`notifier.no_sender`, bounded by the 60 min expiry). |
+| `NOTIFIER_EMAIL`, `NOTIFIER_WEBHOOK` | `on` / `off`, **both required** with `WORKER_NOTIFIER=on` (no default), like `NOTIFIER_TELEGRAM` (T-300, below): the senders of this instance. A delivery of a channel without a sender here waits for an instance that has one (`notifier.no_sender`, bounded by the 60 min expiry). |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_FROM`, `NOTIFIER_MESSAGE_ID_DOMAIN` | required with `NOTIFIER_EMAIL=on`, and only then. `SMTP_TLS`: `tls`, `starttls` (demanded) or `plain-loopback` (a loopback IP only). The Message-ID domain is a host name of at least two labels. The dev stand's Mailpit is SMTP `127.0.0.1:10259` (UI `127.0.0.1:18259`). **Provisional (Q-24, open):** where the operator's SMTP credentials live is not decided; `SMTP_*` from the environment is interim. |
 | `ENCRYPTION_KEY` | **required with `NOTIFIER_EMAIL=on`** (T-251, the invite letters): the keyring of the API, see above. |
 | `PUBLIC_URL` | optional, **provisional (Q-24, open)**: the origin of the web app, the same name and rules as the API's (an origin only, `https`, or `http` on a loopback host). The invite letter links to `<PUBLIC_URL>/invites/accept#token=...`; without it the letter carries the invite code. |
@@ -70,6 +70,38 @@ invite code. All mail of one instance (email deliveries, status page mail, invit
 (`ENCRYPTION_KEY: missing (required with ... NOTIFIER_EMAIL=on)`) and never becomes ready, so the old replicas keep running. Add the key to the environment of every such worker
 BEFORE rolling out this version. Order: migration 0004-03, then this worker on every instance, then the API (a worker of before T-251
 fails an `invite_email` row at once as unreadable).
+
+### Telegram (T-300, wiring of T-053)
+
+| Variable | Value |
+|---|---|
+| `NOTIFIER_TELEGRAM` | `on` / `off`, **required** with `WORKER_NOTIFIER=on` (no default): this instance sends telegram deliveries ([src/notifier/telegram/README.md](src/notifier/telegram/README.md)). Off: they wait for an instance that has the sender (60 min expiry). |
+| `TELEGRAM_CALLBACK_KEYS` | **required with `NOTIFIER_TELEGRAM=on`**, **provisional (Q-24)**: base64 of 32 random bytes, comma separated (at most 8), the first one signs the «Беру» buttons; the API holds the same list. |
+| `ENCRYPTION_KEY` | **required with `NOTIFIER_TELEGRAM=on`**: the token of a company bot is an encrypted secret of the company. |
+| `TELEGRAM_BOT_TOKEN` | optional, **provisional (Q-24), INTERIM Q-11**: the shared Dozor bot (`<id>:<secret>`), checked when set. **Unused while Q-114 is open** (below). |
+| `PUBLIC_URL` | (above) an `https` origin gives the messages the «Открыть» button; `http` or unset: no button (Telegram refuses such a URL). |
+
+Errors name the variable, never the value; the token and the keys are kept in a `Secret` (masked in JSON and inspect) and never logged.
+
+**INTERIM Q-114 (open): the shared bot writes to nobody.** Nothing proves yet that the chat of a channel on the shared Dozor bot belongs
+to the company (a company could make the Dozor bot post its template text into another company's group), and a person's telegram contact
+cannot be linked yet (T-302). Until the owner answers, `SHARED_BOT_INTERIM_Q114 = 'none'` (`src/notifier/core/audience.ts`):
+
+- the fan-out writes a telegram delivery only for an enabled channel whose config names its own bot (`bot_token: {secret: "<name>"}`);
+- a channel of the shared bot is left out and logged in `notifier.fanout_problems` as `notifier.telegram_shared_bot_channel`, a personal
+  telegram step or contact (always the shared bot) as `notifier.telegram_shared_bot_contact`, a malformed config as
+  `notifier.telegram_channel_malformed` (codes only, never a chat id or a text);
+- the sender gets no shared token, so a channel whose config lost its own bot after the fan-out fails at send (`telegram.no_shared_bot`)
+  instead of being written by the shared bot. Every start of a Telegram sender logs `notifier.telegram_shared_bot_off`.
+
+The answer of the owner is a change of `SHARED_BOT_INTERIM_Q114` to `'all'` (and nothing else). The sender marks and clears the X8 banner
+in `telegram_chat_problems` (migration 0004-05), which `GET /api/v1/telegram/problems` of the API reads.
+
+**Rolling deploy of T-300:** order: migration 0004-05, then this worker on every notifier instance, then the API (its banner route reads
+the table). `NOTIFIER_TELEGRAM` has no default: add it (and with `on` `TELEGRAM_CALLBACK_KEYS` and `ENCRYPTION_KEY`) to the environment of
+every worker with `WORKER_NOTIFIER=on` BEFORE rolling out; a replica without it exits at start with `ConfigError` and never becomes ready.
+A notifier of before T-300 fails a telegram delivery row as unreadable, so finish the rollout of every notifier instance quickly: a row
+written by a new fan-out and taken by an old consumer is lost (`failed`).
 
 ## Design
 

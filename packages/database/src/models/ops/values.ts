@@ -31,6 +31,12 @@ export const DEPLOY_SOURCES = ['ci', 'manual'] as const;
 /** Once-only sends across workers (T-310). */
 export const SCHEDULED_SEND_KINDS = ['digest', 'shift_reminder', 'slo_burn'] as const;
 
+/**
+ * Why a Telegram chat of the company refuses messages (T-300, migration 0004-05): CHAT_PROBLEMS of the worker (notifier/telegram/api.ts)
+ * and CHAT_PROBLEM_KINDS of the API (modules/telegram/descriptors.ts) hold the same list.
+ */
+export const TELEGRAM_CHAT_PROBLEMS = ['bot_removed', 'no_rights', 'chat_not_found', 'topic_not_found', 'chat_migrated', 'bot_token_invalid'] as const;
+
 /** Which column takes its values from which list: `table.column`. */
 export const COLUMN_VALUES: Readonly<Record<string, readonly string[]>> = {
   'check_rounds.verdict': ROUND_VERDICTS,
@@ -63,6 +69,7 @@ export const COLUMN_VALUES: Readonly<Record<string, readonly string[]>> = {
   'deploys.source': DEPLOY_SOURCES,
   'scheduled_sends.kind': SCHEDULED_SEND_KINDS,
   'agent_discoveries.kind': SERVICE_TYPES,
+  'telegram_chat_problems.problem': TELEGRAM_CHAT_PROBLEMS,
 };
 
 /** NOT NULL columns the database fills (`now()`): no default in the model. */

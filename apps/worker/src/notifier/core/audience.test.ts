@@ -1,8 +1,28 @@
+import { randomBytes } from 'node:crypto';
 import type { Recipient } from '@dozor/core/oncall';
+import { encrypt } from '@dozor/crypto/envelope';
+import { parseKeyring } from '@dozor/crypto/keyring';
+import { Secret } from '@dozor/crypto/redact';
 import { describe, expect, it } from 'vitest';
-import { type ChannelRow, emailAddresses, type IncidentPlanInput, type NotifierPolicy, type Person, planAdminPage, planIncident } from './audience.ts';
+import type { TelegramFetch } from '../telegram/api.ts';
+import { TelegramSender } from '../telegram/sender.ts';
+import type { ChatProblemStore } from '../telegram/state.ts';
+import {
+  type ChannelRow,
+  emailAddresses,
+  type IncidentPlanInput,
+  type NotifierPolicy,
+  type Person,
+  planAdminPage,
+  planIncident,
+  SHARED_BOT_INTERIM_Q114,
+  type SharedBotUse,
+  sharedBotTokenFor,
+} from './audience.ts';
+import type { TakenRow } from './consumer.ts';
+import { fakeQuery, fakeTenant, memoryLogger } from './fakes.test-support.ts';
 import { eventOf, stepIndexOf } from './fanout.ts';
-import { DeliverySchema, readMessage, roundInvalidPayload } from './payload.ts';
+import { type Delivery, DeliverySchema, kindOf, readMessage, roundInvalidPayload } from './payload.ts';
 
 const ORG = '01890000-0000-7000-8000-000000000001';
 const INCIDENT = '01890000-0000-7000-8000-000000000002';
@@ -244,5 +264,223 @@ describe('audience', () => {
     expect(eventOf('escalation', 'warning')).toBe('escalation');
     expect(eventOf('recovery', 'critical')).toBe('recovery');
     expect(eventOf('step0', 'critical')).toBe('critical');
+  });
+});
+
+// ---- Telegram (T-300) ----
+
+const CHAT = '-1001234567890';
+const PERSON_CHAT = '555000111';
+const TG_CONTACT = '01890000-0000-7000-8000-0000000000c3';
+const SECRET_ID = '01890000-0000-7000-8000-0000000000d1';
+const SHARED = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ';
+const COMPANY = '987654321:BBHdqTcvCH1vGWJxfSeofSAs0K5PALDsawZ';
+const KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => i + 11));
+/** A channel with a bot of its own: config `bot_token: {secret}` (contracts TelegramConfig). */
+const companyBot: ChannelRow = { id: TG, type: 'telegram', enabled: true, config: { chat_id: CHAT, topic_id: 7, bot_token: { secret: 'telegram-bot-token' } } };
+/** A channel of the shared Dozor bot: no `bot_token`. */
+const sharedBot: ChannelRow = { id: TG, type: 'telegram', enabled: true, config: { chat_id: CHAT } };
+const telegramOnly = (channel: ChannelRow, over: Partial<IncidentPlanInput> = {}): IncidentPlanInput =>
+  input({ channels: [channel], routes: [{ event: 'critical', channelId: TG }], recipients: [], stepTargets: null, senders: new Set(['telegram'] as const), ...over });
+const tgRule = [{ severity: 'critical' as const, steps: [{ channel: 'telegram' as const, delayS: 0 }], quietHours: null, onlyOnShift: false }];
+const tgPerson = (over: Partial<Person> = {}): Person =>
+  person({ rules: tgRule, contacts: [{ id: TG_CONTACT, type: 'telegram', value: PERSON_CHAT, verifiedAtMs: AT - 1000 }], ...over });
+
+describe('Telegram in the fan-out (INTERIM Q-114: the shared bot writes to nobody)', () => {
+  it('the interim answer is `none`, and the sender then gets no shared token whatever TELEGRAM_BOT_TOKEN is', () => {
+    expect(SHARED_BOT_INTERIM_Q114).toBe('none');
+    expect(sharedBotTokenFor('none', SHARED)).toBeNull();
+    expect(sharedBotTokenFor('all', SHARED)).toBe(SHARED);
+    expect(sharedBotTokenFor('all', null)).toBeNull();
+  });
+
+  it('a channel with a bot of its own gets one telegram delivery, in a row of kind notify', () => {
+    const plan = planIncident(telegramOnly(companyBot));
+    expect(plan.problems).toEqual([]);
+    expect(plan.deliveries).toHaveLength(1);
+    const payload = plan.deliveries[0]?.payload;
+    expect(payload).toMatchObject({ channel: 'telegram', event: 'critical', target: { type: 'channel', channelId: TG }, cancelOnAck: false });
+    expect(plan.deliveries[0]?.dueAtMs).toBeNull();
+    expect(payload === undefined ? null : DeliverySchema.parse(payload)).toEqual(payload);
+    expect(payload === undefined ? null : kindOf(payload)).toBe('notify');
+    expect(readMessage('notify', payload)?.kind).toBe('delivery');
+    expect(readMessage('webhook', payload)).toBeNull();
+  });
+
+  it('a channel of the shared bot is left out and reported (a code, never the chat); with `all` it is paged', () => {
+    const plan = planIncident(telegramOnly(sharedBot));
+    expect(plan.deliveries).toEqual([]);
+    expect(plan.problems).toEqual(['notifier.telegram_shared_bot_channel']);
+    expect(JSON.stringify(plan.problems)).not.toContain(CHAT);
+    // `bot_token: null` is the shared bot too
+    expect(planIncident(telegramOnly({ ...sharedBot, config: { chat_id: CHAT, bot_token: null } })).problems).toEqual(['notifier.telegram_shared_bot_channel']);
+    const open = planIncident(telegramOnly(sharedBot, { sharedBot: 'all' }));
+    expect(open.deliveries.map((d) => [d.payload.channel, d.payload.target])).toEqual([['telegram', { type: 'channel', channelId: TG }]]);
+    // the explicit interim value is the default
+    expect(planIncident(telegramOnly(sharedBot, { sharedBot: 'none' }))).toEqual(plan);
+  });
+
+  it('a malformed telegram config is reported and gets nothing, whatever the bot', () => {
+    const configs: unknown[] = [
+      null,
+      'x',
+      [],
+      {},
+      { chat_id: 12345 },
+      { chat_id: '' },
+      { chat_id: 'not a chat' },
+      { chat_id: CHAT, topic_id: 0 },
+      { chat_id: CHAT, topic_id: 1.5 },
+      { chat_id: CHAT, topic_id: '7' },
+      { chat_id: CHAT, topic_id: 2_147_483_648 },
+      { chat_id: CHAT, bot_token: 'a-token-in-clear' },
+      { chat_id: CHAT, bot_token: { secret: '' } },
+      { chat_id: CHAT, bot_token: { secret: 'x'.repeat(201) } },
+      { chat_id: CHAT, bot_token: { name: 'telegram-bot-token' } },
+    ];
+    for (const config of configs) {
+      for (const use of ['none', 'all'] as const satisfies readonly SharedBotUse[]) {
+        const plan = planIncident(telegramOnly({ ...companyBot, config }, { sharedBot: use }));
+        expect([config, use, plan.deliveries.length, plan.problems]).toEqual([config, use, 0, ['notifier.telegram_channel_malformed']]);
+      }
+    }
+    // the bounds themselves pass
+    for (const config of [
+      { chat_id: CHAT, topic_id: 1, bot_token: { secret: 'b' } },
+      { chat_id: '@ops_channel', topic_id: 2_147_483_647, bot_token: { secret: 'x'.repeat(200) } },
+    ]) {
+      expect(planIncident(telegramOnly({ ...companyBot, config })).deliveries).toHaveLength(1);
+    }
+  });
+
+  it('a disabled telegram channel gets nothing; an instance list without telegram reports it unsupported', () => {
+    expect(planIncident(telegramOnly({ ...companyBot, enabled: false })).deliveries).toEqual([]);
+    const plan = planIncident(telegramOnly(companyBot, { senders: new Set(['email'] as const) }));
+    expect(plan.deliveries).toEqual([]);
+    expect(plan.problems).toContain('notifier.channel_unsupported.telegram');
+  });
+
+  it('the company bot channel next to email and webhook: one delivery each, distinct keys', () => {
+    const plan = planIncident(input({ channels: [channels[0]!, channels[1]!, companyBot], senders: new Set(['email', 'webhook', 'telegram'] as const) }));
+    expect(plan.deliveries.map((d) => d.payload.channel)).toEqual(['email', 'email', 'webhook', 'telegram', 'email']);
+    expect(new Set(plan.deliveries.map((d) => d.payload.key)).size).toBe(5);
+    expect(plan.problems).not.toContain('notifier.channel_unsupported.telegram');
+  });
+
+  it('a personal telegram step (always the shared bot) is skipped and reported; with `all` it is a contact delivery', () => {
+    const over = { routes: [], people: new Map([[USER, tgPerson()]]), senders: new Set(['telegram', 'email'] as const) };
+    const plan = planIncident(input(over));
+    expect(plan.deliveries).toEqual([]);
+    expect(plan.problems).toEqual(['notifier.telegram_shared_bot_contact']);
+    expect(JSON.stringify(plan.problems)).not.toContain(PERSON_CHAT);
+    const open = planIncident(input({ ...over, sharedBot: 'all' }));
+    expect(open.deliveries.map((d) => [d.payload.channel, d.payload.target])).toEqual([['telegram', { type: 'contact', userId: USER, contactId: TG_CONTACT }]]);
+    // a person without a rule (all verified contacts): the email contact still goes, the telegram one is reported
+    const both = person({ contacts: [...person().contacts, { id: TG_CONTACT, type: 'telegram', value: PERSON_CHAT, verifiedAtMs: AT - 1000 }] });
+    const mixed = planIncident(input({ routes: [], people: new Map([[USER, both]]), senders: new Set(['telegram', 'email'] as const) }));
+    expect(mixed.deliveries.map((d) => d.payload.channel)).toEqual(['email']);
+    expect(mixed.problems).toContain('notifier.telegram_shared_bot_contact');
+  });
+
+  it('the page of the admins skips a telegram contact the same way', () => {
+    const subject = { type: 'round_invalid' as const, checkId: INCIDENT, envId: ENV, roundAt: AT, field: 'incident.status' };
+    const page = { orgId: ORG, parentId: '7', subject, event: 'round_invalid' as const, admins: [tgPerson()], senders: new Set(['telegram'] as const) };
+    const plan = planAdminPage(page);
+    expect(plan.deliveries).toEqual([]);
+    expect(plan.problems).toEqual(['notifier.telegram_shared_bot_contact']);
+    expect(planAdminPage({ ...page, sharedBot: 'all' }).deliveries.map((d) => d.payload.target)).toEqual([{ type: 'contact', userId: USER, contactId: TG_CONTACT }]);
+  });
+});
+
+describe('a planned telegram delivery through the TelegramSender (fake database, fake Telegram)', () => {
+  /** The sender as worker.ts builds it: the shared token only when `use` allows the shared bot. */
+  function setup(stored: ChannelRow, use: SharedBotUse = SHARED_BOT_INTERIM_Q114) {
+    const keyring = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
+    const envelope = encrypt(keyring, { purpose: 'secret-value', orgId: ORG, secretId: SECRET_ID, environmentId: null }, new Secret(COMPANY));
+    const { query } = fakeQuery(
+      () => AT,
+      (sql) => {
+        if (sql.includes('FROM notification_channels')) return [{ id: stored.id, type: stored.type, enabled: stored.enabled, config: stored.config }];
+        if (sql.includes('FROM secrets')) return [{ secret_id: SECRET_ID, env_id: null, value_enc: envelope }];
+        if (sql.includes('SELECT timezone FROM orgs')) return [{ timezone: 'Europe/Moscow' }];
+        if (sql.includes('FROM incidents i'))
+          return [
+            {
+              id: INCIDENT,
+              number: 12,
+              title: 'API down',
+              status: 'triggered',
+              severity: 'critical',
+              env_id: ENV,
+              env_name: 'Prod',
+              service_name: 'API',
+              started_at: new Date(AT),
+              escalation_policy_snapshot: {},
+              escalation_plan_base: 0,
+              escalation_level: 0,
+            },
+          ];
+        return undefined;
+      },
+    );
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const fetch: TelegramFetch = (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) as Record<string, unknown> });
+      return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 }));
+    };
+    const marks: string[] = [];
+    const store: ChatProblemStore = {
+      mark: (_q, _org, channelId, problem) => Promise.resolve(void marks.push(`mark:${channelId}:${problem}`)),
+      clear: (_q, _org, channelId) => Promise.resolve(void marks.push(`clear:${channelId}`)),
+    };
+    const logger = memoryLogger();
+    const sender = new TelegramSender({
+      app: fakeTenant(query),
+      logger,
+      keyring,
+      fetch,
+      chatProblems: store,
+      settings: { sharedBotToken: sharedBotTokenFor(use, SHARED), callbackKeys: [KEY], openUrlBase: 'https://app.dozor.example' },
+    });
+    return { sender, calls, marks, logger };
+  }
+
+  /** The row the relay hands over: the payload read back through readMessage, as the consumer does. */
+  function taken(payload: Delivery): TakenRow {
+    const message = readMessage(kindOf(payload), payload);
+    if (message === null) throw new Error('the planned payload is not readable');
+    return { orgId: ORG, id: '91', kind: kindOf(payload), message, attempts: 0, maxAttempts: 5, createdAtMs: AT, dueAtMs: null, nowMs: AT };
+  }
+  const signal = new AbortController().signal;
+  const planned = (channel: ChannelRow, use: SharedBotUse = SHARED_BOT_INTERIM_Q114): Delivery => {
+    const payload = planIncident(telegramOnly(channel, { sharedBot: use })).deliveries[0]?.payload;
+    if (payload === undefined) throw new Error('nothing planned');
+    return payload;
+  };
+
+  it('a step to a company bot channel is sent by that bot to the chat and topic of the channel; the banner is cleared', async () => {
+    const t = setup(companyBot);
+    expect(await t.sender.handle(taken(planned(companyBot)), signal)).toEqual({ kind: 'sent' });
+    expect(t.calls).toHaveLength(1);
+    expect(t.calls[0]?.url).toBe(`https://api.telegram.org/bot${COMPANY}/sendMessage`);
+    expect(t.calls[0]?.body).toMatchObject({ chat_id: CHAT, message_thread_id: 7, parse_mode: 'HTML' });
+    expect(String(t.calls[0]?.body['text'])).toContain('API down');
+    expect(t.marks).toEqual([`clear:${TG}`]);
+  });
+
+  it('a channel that lost its own bot after the fan-out is never written by the shared bot: failed, nothing sent, nothing of the chat logged', async () => {
+    const t = setup(sharedBot);
+    expect(await t.sender.handle(taken(planned(companyBot)), signal)).toEqual({ kind: 'failed', reason: 'telegram.no_shared_bot' });
+    expect(t.calls).toEqual([]);
+    expect(t.logger.events()).toEqual(['notifier.telegram_unusable']);
+    const logged = JSON.stringify(t.logger.lines);
+    for (const secret of [CHAT, SHARED, COMPANY, 'API down']) expect(logged).not.toContain(secret);
+  });
+
+  it('with `all` (the owner allows the shared bot) a shared-bot channel is planned and sent by the shared bot', async () => {
+    const t = setup(sharedBot, 'all');
+    expect(await t.sender.handle(taken(planned(sharedBot, 'all')), signal)).toEqual({ kind: 'sent' });
+    expect(t.calls[0]?.url).toBe(`https://api.telegram.org/bot${SHARED}/sendMessage`);
+    expect(t.calls[0]?.body).toMatchObject({ chat_id: CHAT });
   });
 });

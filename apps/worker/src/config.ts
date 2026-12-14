@@ -8,8 +8,9 @@
 //   WORKER_SCHEDULER     'on' (default) or 'off'
 //   WORKER_PREFETCH      unacknowledged runs per location, 1..256, default 16 (capped by the runner's threads, see worker.ts)
 //   ENCRYPTION_KEY       the keyring of the API (packages/crypto keyring): the check runner decrypts the secrets a check references,
-//                        the webhook sender the HMAC secrets of webhook channels, the invite mail the token of an invite (T-251).
-//                        Required when WORKER_LOCATIONS is set, NOTIFIER_WEBHOOK=on or NOTIFIER_EMAIL=on; checked whenever it is set
+//                        the webhook sender the HMAC secrets of webhook channels, the invite mail the token of an invite (T-251),
+//                        the Telegram sender the tokens of company bots (T-300).
+//                        Required when WORKER_LOCATIONS is set, NOTIFIER_WEBHOOK=on, NOTIFIER_EMAIL=on or NOTIFIER_TELEGRAM=on; checked whenever it is set
 //                        (a typo never waits for the first run).
 //
 // The cloud probe (T-203, T-355; read by cloudProbeSettings of @dozor/checkers/cloud, the same names and rules as the API, see
@@ -84,6 +85,16 @@
 //   APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, APNS_PRIVATE_KEY   PROVISIONAL Q-17/Q-24  the APNs provider (.p8 key) for iOS
 //   APNS_ENVIRONMENT                                              PROVISIONAL Q-17       production (default) or sandbox
 //   FCM_SERVICE_ACCOUNT                                           PROVISIONAL Q-17/Q-24  the JSON key of a Google service account (Android)
+//
+// Telegram (T-300, wired from T-053; read by telegramSettingsFromEnv, notifier/telegram/settings.ts). Never in an error or a log.
+//   NOTIFIER_TELEGRAM        'on' or 'off', required with WORKER_NOTIFIER=on: this instance sends telegram deliveries (then
+//                            TELEGRAM_CALLBACK_KEYS and ENCRYPTION_KEY are required: the token of a company bot is an encrypted secret)
+//   TELEGRAM_CALLBACK_KEYS   PROVISIONAL Q-24  base64 of 32 random bytes, comma separated, the first one signs the «Беру» buttons; the
+//                            API has the same list
+//   TELEGRAM_BOT_TOKEN       PROVISIONAL Q-24, INTERIM Q-11  optional, the shared Dozor bot (`<id>:<secret>`), checked when set. UNUSED while
+//                            Q-114 is open (notifier/core/audience.ts SHARED_BOT_INTERIM_Q114): only channels with a bot of their own are
+//                            paged; the worker logs notifier.telegram_shared_bot_off at every start
+//   PUBLIC_URL               (above) an https origin gives the messages the «Открыть» button; http or unset: no button
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
 import {
   type CloudProbeSettings,
@@ -96,11 +107,13 @@ import {
   withCloudDenyList,
 } from '@dozor/checkers/cloud';
 import { type Keyring, KeyringError, parseKeyring } from '@dozor/crypto/keyring';
+import { Secret } from '@dozor/crypto/redact';
 import { type DatabaseOptions, DatabaseConfigError, parseDatabaseUrl } from '@dozor/database/client';
 import { type MailerConfig, MailerError, secret, type TlsMode, validateConfig } from '@dozor/mailer/mailer';
 import { CLOUD_POLICY } from './checks/rules.ts';
 import { INTERIM_REVERIFY_PARAMS, validParams } from './domains/params.ts';
 import { type PushConfig, PushConfigError, pushConfigFromEnv } from './notifier/push/index.ts';
+import { type TelegramSettings, TelegramSettingsError, telegramSettingsFromEnv } from './notifier/telegram/index.ts';
 import { EMAIL_BODY_LIMIT, MAIL_TOTAL_TIMEOUT_MS } from './notifier/core/params.ts';
 import { LinkKeyError, publicOrigin, readLinkKeys, type StatusLinks } from './notifier/status/links.ts';
 import { type CloudLocation, isCloudLocation } from './schedule/slots.ts';
@@ -202,6 +215,21 @@ export interface NotifierConfig {
    * (configurations built before T-251).
    */
   readonly invites?: InviteMailConfig | null;
+  /**
+   * The Telegram sender (T-300). null: NOTIFIER_TELEGRAM=off, telegram deliveries wait for an instance that has the sender (they expire
+   * after 60 min). loadConfig always sets it; absent is null (configurations built before T-300).
+   */
+  readonly telegram?: TelegramConfig | null;
+}
+
+export interface TelegramConfig {
+  /**
+   * TELEGRAM_BOT_TOKEN (shared bot, unused while Q-114 is open), TELEGRAM_CALLBACK_KEYS, PUBLIC_URL. A Secret: the token and the keys never
+   * reach a log, an error or the JSON of the configuration; worker.ts exposes it once, for the sender.
+   */
+  readonly settings: Secret<TelegramSettings>;
+  /** Decrypts the token of a company bot (secret-value). Its JSON and inspect forms show ids only, never key material. */
+  readonly keyring: Keyring;
 }
 
 export interface InviteMailConfig {
@@ -515,6 +543,16 @@ function push(env: Readonly<Record<string, string | undefined>>): PushConfig {
   }
 }
 
+/** TelegramSettingsError names the variable and the rule, never the value: its message is kept as it is. */
+function telegram(env: Readonly<Record<string, string | undefined>>, keyring: Keyring): TelegramConfig {
+  try {
+    return { settings: new Secret(telegramSettingsFromEnv(env)), keyring };
+  } catch (error) {
+    if (error instanceof TelegramSettingsError) throw new ConfigError(error.message);
+    throw new ConfigError('TELEGRAM_*: invalid');
+  }
+}
+
 function janitor(env: Readonly<Record<string, string | undefined>>): JanitorConfig {
   const days = integer('JANITOR_HEARTBEAT_RUNS_DAYS', env['JANITOR_HEARTBEAT_RUNS_DAYS'], HEARTBEAT_RUNS_DAYS_INTERIM_Q120, 1, 3650);
   return {
@@ -529,9 +567,13 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
   const notifierOn = requiredFlag('WORKER_NOTIFIER', env['WORKER_NOTIFIER'], null);
   const emailOn = notifierOn && requiredFlag('NOTIFIER_EMAIL', env['NOTIFIER_EMAIL'], 'WORKER_NOTIFIER=on');
   const webhookOn = notifierOn && requiredFlag('NOTIFIER_WEBHOOK', env['NOTIFIER_WEBHOOK'], 'WORKER_NOTIFIER=on');
-  const needsKey = [runs.length > 0 ? 'WORKER_LOCATIONS' : null, webhookOn ? 'NOTIFIER_WEBHOOK=on' : null, emailOn ? 'NOTIFIER_EMAIL=on' : null].filter(
-    (name) => name !== null,
-  );
+  const telegramOn = notifierOn && requiredFlag('NOTIFIER_TELEGRAM', env['NOTIFIER_TELEGRAM'], 'WORKER_NOTIFIER=on');
+  const needsKey = [
+    runs.length > 0 ? 'WORKER_LOCATIONS' : null,
+    webhookOn ? 'NOTIFIER_WEBHOOK=on' : null,
+    emailOn ? 'NOTIFIER_EMAIL=on' : null,
+    telegramOn ? 'NOTIFIER_TELEGRAM=on' : null,
+  ].filter((name) => name !== null);
   // checked whenever it is set (a typo never waits for the first invite)
   const publicUrl = webPublicUrl(env['PUBLIC_URL']);
   const scheduler = flag('WORKER_SCHEDULER', env['WORKER_SCHEDULER'], true);
@@ -569,6 +611,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
       statusLinks: emailOn ? statusLinks(env) : null,
       // readKeyring refused a missing key above when the email sender is on
       invites: emailOn && keyring !== null ? { keyring, publicUrl } : null,
+      // readKeyring refused a missing key above when the Telegram sender is on
+      telegram: telegramOn && keyring !== null ? telegram(env, keyring) : null,
     },
   };
 }

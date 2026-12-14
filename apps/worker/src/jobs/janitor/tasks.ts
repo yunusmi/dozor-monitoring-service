@@ -1,4 +1,5 @@
 // The work of the janitor in the scope of ONE company (dozor_app, RLS): each function is one bounded step in the caller's transaction.
+// Except the idempotency keys (T-358): dozor_system, across companies and accounts.
 // The caller (janitor.ts) computes every cutoff from the clock of the database and repeats a step while it comes back full.
 import type { Row } from '@dozor/database/client';
 import { type AckOnResolve, type Closure, decideOrphanClosures, type OrphanCandidate } from '@dozor/core/incidents';
@@ -9,8 +10,10 @@ import {
   LOCK_ARCHIVED_ENV_SQL,
   ORPHANS_SQL,
   OVER_AGE_SQL,
+  PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL,
   PRUNE_ACK_TOKENS_SQL,
   PRUNE_HEARTBEAT_RUNS_SQL,
+  PRUNE_IDEMPOTENCY_KEYS_SQL,
   PRUNE_INVITES_SQL,
   PRUNE_ROUNDS_SQL,
   PURGE_SECRET_VALUES_SQL,
@@ -55,6 +58,16 @@ export async function pruneAckTokens(query: Query, orgId: string, cutoff: Date, 
 /** Invites that expired or were accepted before `cutoff`. */
 export async function pruneInvites(query: Query, orgId: string, cutoff: Date, limit: number): Promise<number> {
   return await deleted(query, PRUNE_INVITES_SQL, [orgId, checkCutoff(cutoff), checkLimit(limit)]);
+}
+
+/** dozor_system (T-358): idempotency keys of every company that expired before `cutoff`. */
+export async function pruneIdempotencyKeys(query: Query, cutoff: Date, limit: number): Promise<number> {
+  return await deleted(query, PRUNE_IDEMPOTENCY_KEYS_SQL, [checkCutoff(cutoff), checkLimit(limit)]);
+}
+
+/** dozor_system (T-358): idempotency keys of every account that expired before `cutoff`. */
+export async function pruneAccountIdempotencyKeys(query: Query, cutoff: Date, limit: number): Promise<number> {
+  return await deleted(query, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL, [checkCutoff(cutoff), checkLimit(limit)]);
 }
 
 /**

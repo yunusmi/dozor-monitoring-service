@@ -7,13 +7,25 @@ import { encrypt } from '@dozor/crypto/envelope';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { Secret } from '@dozor/crypto/redact';
 import { uuidv7 } from '@dozor/database/client';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { type App, appDatabase, type Company, createCompany, type System, systemDatabase } from '../../integration/support.ts';
 import { silentLogger } from '../../logger.ts';
 import { Janitor, janitorDatabases } from './janitor.ts';
 import { ANSWERED_JANITOR_PARAMS, ARCHIVED_ENV_PURGE_AFTER_MS, DAY_MS } from './params.ts';
 import { CLOCK_SQL } from './statements.ts';
-import { closeOrphans, closeOverAge, companyLifecycle, pruneAckTokens, pruneHeartbeatRuns, pruneInvites, pruneRounds, purgeArchivedEnv, type Query } from './tasks.ts';
+import {
+  closeOrphans,
+  closeOverAge,
+  companyLifecycle,
+  pruneAccountIdempotencyKeys,
+  pruneAckTokens,
+  pruneHeartbeatRuns,
+  pruneIdempotencyKeys,
+  pruneInvites,
+  pruneRounds,
+  purgeArchivedEnv,
+  type Query,
+} from './tasks.ts';
 
 const keyring = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
 const MIN = 60_000;
@@ -464,6 +476,190 @@ describe('archived environments (Q-65: more than 30 days, purged from 31 days)',
   });
 });
 
+// ---- idempotency keys (T-358, migration 0004-04) ----
+const sysQuery = <T>(fn: (query: Query) => Promise<T>): Promise<T> => system.system(({ query }) => fn(query));
+const hash = (): Buffer => randomBytes(32);
+const hex = (v: unknown): string => (Buffer.isBuffer(v) ? v.toString('hex') : 'not bytes');
+/** A key of the company as the API writes it; `done` with a stored answer. Returns the hex of its key hash. */
+async function companyKey(c: Company, actorId: string, expiresAt: number, done = false): Promise<string> {
+  const k = hash();
+  await tenant(c, (q) =>
+    q(
+      `INSERT INTO idempotency_keys (org_id, actor_type, actor_id, key_hash, endpoint, request_hash, response_status, response_body,
+         completed_at, expires_at)
+       VALUES ($1, 'user', $2, $3, 'services.create', $4, $5, $6::jsonb, $7, $8)`,
+      [c.orgId, actorId, k, hash(), done ? 201 : null, done ? JSON.stringify({ name: 'a person' }) : null, done ? d(expiresAt - DAY_MS) : null, d(expiresAt)],
+    ),
+  );
+  return k.toString('hex');
+}
+async function accountKey(userId: string, expiresAt: number): Promise<string> {
+  const k = hash();
+  await app.user(userId, ({ query }) =>
+    query("INSERT INTO account_idempotency_keys (user_id, key_hash, endpoint, request_hash, expires_at) VALUES ($1, $2, 'me.update', $3, $4)", [
+      userId,
+      k,
+      hash(),
+      d(expiresAt),
+    ]),
+  );
+  return k.toString('hex');
+}
+const companyKeys = (c: Company): Promise<string[]> =>
+  tenant(c, async (q) => (await q('SELECT key_hash FROM idempotency_keys WHERE org_id = $1', [c.orgId])).map((r) => hex(r['key_hash'])).sort());
+const accountKeys = (userId: string): Promise<string[]> =>
+  app.user(userId, async ({ query }) =>
+    (await query('SELECT key_hash FROM account_idempotency_keys WHERE user_id = $1', [userId])).map((r) => hex(r['key_hash'])).sort(),
+  );
+
+describe('expired idempotency keys (T-358)', () => {
+  // The cutoffs of these cases lie 400 days back: no key of another test of the slot is that old, and every case deletes what it left
+  // (the deletes are across companies), so the counts are exact.
+  const made: { companies: Company[]; users: string[] } = { companies: [], users: [] };
+  const company = async (): Promise<Company> => {
+    const c = await createCompany(app, 0);
+    made.companies.push(c);
+    return c;
+  };
+  const person = async (c: Company): Promise<string> => {
+    const userId = await memberOf(c);
+    made.users.push(userId);
+    return userId;
+  };
+  afterEach(async () => {
+    for (const c of made.companies.splice(0)) await tenant(c, (q) => q('DELETE FROM idempotency_keys WHERE org_id = $1', [c.orgId]));
+    for (const userId of made.users.splice(0)) {
+      await app.user(userId, ({ query }) => query('DELETE FROM account_idempotency_keys WHERE user_id = $1', [userId]));
+    }
+  });
+  it('deletes the keys of every company that expired before the cutoff, done or still in progress; keeps the boundary and younger ones', async () => {
+    const c = await company();
+    const actor = uuidv7();
+    const now = await dbNow(c);
+    const cutoff = now - 400 * DAY_MS;
+    const before = await companyKey(c, actor, cutoff - 1);
+    const beforeDone = await companyKey(c, actor, cutoff - DAY_MS, true);
+    const at = await companyKey(c, actor, cutoff);
+    const after = await companyKey(c, actor, cutoff + 1, true);
+    const live = await companyKey(c, actor, now + DAY_MS);
+    expect(await companyKeys(c)).toEqual([before, beforeDone, at, after, live].sort());
+    const audit = await auditCount(c);
+
+    expect(await sysQuery((q) => pruneIdempotencyKeys(q, d(cutoff), 500))).toBe(2);
+    expect(await companyKeys(c)).toEqual([at, after, live].sort());
+    expect(await sysQuery((q) => pruneIdempotencyKeys(q, d(cutoff), 500))).toBe(0);
+    expect(await auditCount(c)).toBe(audit);
+  });
+
+  it('deletes the keys of every account the same way', async () => {
+    const c = await company();
+    const userId = await person(c);
+    const now = await dbNow(c);
+    const cutoff = now - 400 * DAY_MS;
+    await accountKey(userId, cutoff - 1);
+    const at = await accountKey(userId, cutoff);
+    const live = await accountKey(userId, now + DAY_MS);
+    expect(await sysQuery((q) => pruneAccountIdempotencyKeys(q, d(cutoff), 500))).toBe(1);
+    expect(await accountKeys(userId)).toEqual([at, live].sort());
+    expect(await sysQuery((q) => pruneAccountIdempotencyKeys(q, d(cutoff), 500))).toBe(0);
+  });
+
+  it('deletes in bounded batches, oldest first', async () => {
+    const c = await company();
+    const actor = uuidv7();
+    const cutoff = (await dbNow(c)) - 400 * DAY_MS;
+    const keys: string[] = [];
+    for (let i = 5; i >= 1; i -= 1) keys.push(await companyKey(c, actor, cutoff - i * MIN));
+    const step = (): Promise<number> => sysQuery((q) => pruneIdempotencyKeys(q, d(cutoff), 2));
+    expect(await step()).toBe(2);
+    expect(await companyKeys(c)).toEqual(keys.slice(2).sort());
+    expect([await step(), await step(), await step()]).toEqual([2, 1, 0]);
+    expect(await companyKeys(c)).toEqual([]);
+  });
+
+  it('two workers: the second waits for the first and deletes nothing twice', async () => {
+    const c = await company();
+    const actor = uuidv7();
+    const cutoff = (await dbNow(c)) - 400 * DAY_MS;
+    for (let i = 1; i <= 3; i += 1) await companyKey(c, actor, cutoff - i * MIN);
+    const held = gate();
+    const done = gate();
+    const first = sysQuery(async (q) => {
+      const n = await pruneIdempotencyKeys(q, d(cutoff), 500);
+      done.open();
+      await held.wait;
+      return n;
+    });
+    await done.wait;
+    let settled = false;
+    const second = sysQuery((q) => pruneIdempotencyKeys(q, d(cutoff), 500)).finally(() => {
+      settled = true;
+    });
+    await sleep(300);
+    // no SKIP LOCKED (dozor_system has no UPDATE right): it waits for the rows the first one deletes
+    expect(settled).toBe(false);
+    held.open();
+    expect([await first, await second]).toEqual([3, 0]);
+    expect(await companyKeys(c)).toEqual([]);
+  });
+
+  it('a request that takes an expired key again in flight keeps its new key: the janitor waits and does not delete it', async () => {
+    const c = await company();
+    const actor = uuidv7();
+    const now = await dbNow(c);
+    const cutoff = now - 400 * DAY_MS;
+    const key = await companyKey(c, actor, cutoff - MIN);
+    const held = gate();
+    const replaced = gate();
+    // what IdempotentCall.begin does with an expired row: delete it and insert the key again, in the transaction of the request
+    const request = tenant(c, async (q) => {
+      await q('DELETE FROM idempotency_keys WHERE org_id = $1 AND actor_type = $2 AND actor_id = $3 AND key_hash = $4', [
+        c.orgId,
+        'user',
+        actor,
+        Buffer.from(key, 'hex'),
+      ]);
+      await q(
+        `INSERT INTO idempotency_keys (org_id, actor_type, actor_id, key_hash, endpoint, request_hash, expires_at)
+         VALUES ($1, 'user', $2, $3, 'services.create', $4, $5)`,
+        [c.orgId, actor, Buffer.from(key, 'hex'), hash(), d(now + DAY_MS)],
+      );
+      replaced.open();
+      await held.wait;
+    });
+    await replaced.wait;
+    const janitorStep = sysQuery((q) => pruneIdempotencyKeys(q, d(cutoff), 500));
+    await sleep(200);
+    held.open();
+    await request;
+    expect(await janitorStep).toBe(0);
+    expect(await companyKeys(c)).toEqual([key]);
+  });
+
+  it('dozor_system may delete expired keys only and read nothing but the key and its expiry; the API still gives up a live key', async () => {
+    const c = await company();
+    const userId = await person(c);
+    const actor = uuidv7();
+    const now = await dbNow(c);
+    const live = await companyKey(c, actor, now + DAY_MS, true);
+    const liveAccount = await accountKey(userId, now + DAY_MS);
+    const denied = { code: 'permission_denied' };
+    // trigger <table>_delete_expired_only (42501), whatever the statement
+    await expect(sysQuery((q) => q('DELETE FROM idempotency_keys WHERE org_id = $1', [c.orgId]))).rejects.toMatchObject(denied);
+    await expect(sysQuery((q) => q('DELETE FROM account_idempotency_keys WHERE user_id = $1', [userId]))).rejects.toMatchObject(denied);
+    await expect(sysQuery((q) => pruneIdempotencyKeys(q, d(now + 2 * DAY_MS), 5000))).rejects.toMatchObject(denied);
+    // the grants: no answer, no hash of a request, no change
+    await expect(sysQuery((q) => q('SELECT response_body FROM idempotency_keys LIMIT 1'))).rejects.toMatchObject(denied);
+    await expect(sysQuery((q) => q('SELECT request_hash FROM account_idempotency_keys LIMIT 1'))).rejects.toMatchObject(denied);
+    await expect(sysQuery((q) => q('UPDATE idempotency_keys SET expires_at = $2 WHERE org_id = $1', [c.orgId, d(now)]))).rejects.toMatchObject(denied);
+    expect(await companyKeys(c)).toEqual([live]);
+    expect(await accountKeys(userId)).toEqual([liveAccount]);
+    // dozor_app is not limited by the trigger (IdempotentCall.abandon deletes a live key)
+    await tenant(c, (q) => q('DELETE FROM idempotency_keys WHERE org_id = $1', [c.orgId]));
+    expect(await companyKeys(c)).toEqual([]);
+  });
+});
+
 describe('Janitor.tick with the real roles', () => {
   it('runs every statement of a tick as dozor_system and dozor_app without a failed step, and closes an orphan of this company', async () => {
     const c = await createCompany(app, 1);
@@ -474,6 +670,14 @@ describe('Janitor.tick with the real roles', () => {
     const env = await addEnv(c, 'old');
     await secretFor(c, [env]);
     await archive(c, env, at - 32 * DAY_MS);
+    // keys (T-358): two hours past their expiry go, half an hour past stays (the margin of an hour), a live one stays
+    const userId = await memberOf(c);
+    const actor = uuidv7();
+    await companyKey(c, actor, at - 2 * 60 * MIN, true);
+    await accountKey(userId, at - 2 * 60 * MIN);
+    const inMargin = await companyKey(c, actor, at - 30 * MIN);
+    const live = await companyKey(c, actor, at + DAY_MS);
+    const accountInMargin = await accountKey(userId, at - 30 * MIN);
     const janitor = new Janitor({
       db: janitorDatabases(app, system, 30_000),
       logger: silentLogger,
@@ -486,6 +690,10 @@ describe('Janitor.tick with the real roles', () => {
     expect(report.orphansClosed).toBeGreaterThanOrEqual(1);
     expect((await incidentState(c, id)).status).toBe('resolved');
     expect(await valuesOf(c)).toEqual([]);
+    expect(report.idempotencyKeys).toBeGreaterThanOrEqual(1);
+    expect(report.accountIdempotencyKeys).toBeGreaterThanOrEqual(1);
+    expect(await companyKeys(c)).toEqual([inMargin, live].sort());
+    expect(await accountKeys(userId)).toEqual([accountInMargin]);
   });
 });
 

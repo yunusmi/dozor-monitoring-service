@@ -2,7 +2,7 @@ import type { Row } from '@dozor/database/client';
 import { describe, expect, it } from 'vitest';
 import { DAY_MS } from './params.ts';
 import { LIFECYCLE_RULES_SQL, ORPHANS_SQL, OVER_AGE_SQL } from './statements.ts';
-import { closeOrphans, closeOverAge, companyLifecycle, MAX_LIFECYCLE_ENVS, MAX_ROWS_PER_STATEMENT, pruneAckTokens, pruneHeartbeatRuns, pruneInvites, pruneRounds, purgeArchivedEnv } from './tasks.ts';
+import { closeOrphans, closeOverAge, companyLifecycle, MAX_LIFECYCLE_ENVS, MAX_ROWS_PER_STATEMENT, pruneAccountIdempotencyKeys, pruneAckTokens, pruneHeartbeatRuns, pruneIdempotencyKeys, pruneInvites, pruneRounds, purgeArchivedEnv } from './tasks.ts';
 
 const ORG = '01900000-0000-7000-8000-0000000000aa';
 const INC = '01900000-0000-7000-8000-0000000000c1';
@@ -120,7 +120,11 @@ describe('the delete steps', () => {
     ['pruneHeartbeatRuns', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneHeartbeatRuns(q, ORG, c, l)],
     ['pruneAckTokens', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneAckTokens(q, ORG, c, l)],
     ['pruneInvites', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneInvites(q, ORG, c, l)],
+    ['pruneIdempotencyKeys', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneIdempotencyKeys(q, c, l)],
+    ['pruneAccountIdempotencyKeys', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneAccountIdempotencyKeys(q, c, l)],
   ] as const;
+  /** No UPDATE right for a row lock: these DELETEs lock their rows themselves (statements.ts). */
+  const withoutRowLock: readonly string[] = ['pruneHeartbeatRuns', 'pruneIdempotencyKeys', 'pruneAccountIdempotencyKeys'];
 
   it.each(steps)('%s counts the deleted rows and passes the cutoff and the limit', async (name, step) => {
     const fake = recorder(() => [{ deleted: 1 }, { deleted: 1 }]);
@@ -128,8 +132,7 @@ describe('the delete steps', () => {
     expect(fake.calls).toHaveLength(1);
     expect(fake.calls[0]?.values).toContain(cutoff);
     expect(fake.calls[0]?.values.at(-1)).toBe(2);
-    // heartbeat_runs has no UPDATE right for a row lock: its DELETE locks the rows itself (statements.ts)
-    if (name !== 'pruneHeartbeatRuns') expect(fake.calls[0]?.sql).toMatch(/FOR UPDATE (OF [a-z] )?SKIP LOCKED/);
+    if (!withoutRowLock.includes(name)) expect(fake.calls[0]?.sql).toMatch(/FOR UPDATE (OF [a-z] )?SKIP LOCKED/);
     else expect(fake.calls[0]?.sql).not.toMatch(/FOR UPDATE/);
     expect(fake.calls[0]?.sql).not.toMatch(/audit_log/);
   });
@@ -144,6 +147,18 @@ describe('the delete steps', () => {
       const fake = recorder(() => []);
       await expect(step(fake.query, c, l)).rejects.toThrow(RangeError);
       expect(fake.calls).toHaveLength(0);
+    }
+  });
+
+  it('the idempotency keys are deleted by their expiry only, strictly before the cutoff, across companies (T-358)', async () => {
+    for (const step of [pruneIdempotencyKeys, pruneAccountIdempotencyKeys]) {
+      const fake = recorder(() => []);
+      expect(await step(fake.query, cutoff, 500)).toBe(0);
+      expect(fake.calls[0]?.values).toEqual([cutoff, 500]);
+      // the CTE and the DELETE both state the rule; nothing narrows by company, nothing else decides
+      expect(fake.calls[0]?.sql.match(/expires_at < \$1/g)).toHaveLength(2);
+      expect(fake.calls[0]?.sql).not.toMatch(/<=|completed_at|org_id = \$/);
+      expect(fake.calls[0]?.sql).toMatch(/ORDER BY expires_at, /);
     }
   });
 

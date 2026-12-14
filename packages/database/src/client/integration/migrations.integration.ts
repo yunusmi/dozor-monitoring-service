@@ -759,6 +759,112 @@ describe('0004-03: the outbox kind invite_email (T-251)', () => {
   });
 });
 
+describe('0004-04: dozor_system deletes expired idempotency keys only (T-358)', () => {
+  const FILE = '0004-04-idempotency-janitor.cjs';
+  const migration = () => frame.migration(FILE, stepsOf(FILE));
+  const org = '00000000-0000-4000-8000-000000000358';
+  const user = '00000000-0000-4000-8000-0000000003a8';
+  const actor = '00000000-0000-4000-8000-0000000003b8';
+  /** Runs `work` in one transaction of `role` with the company and the person of the test as context. */
+  const scoped = async <T>(role: Role, work: (client: pg.Client) => Promise<T>): Promise<T> =>
+    withClient(role, async (client) => {
+      await client.query('BEGIN');
+      try {
+        await client.query(`SELECT set_config('app.org_id', $1, true), set_config('app.user_id', $2, true)`, [org, user]);
+        const result = await work(client);
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      }
+    });
+  const code = (promise: Promise<unknown>): Promise<string | null> =>
+    promise.then(
+      () => null,
+      (error: unknown) => String(Reflect.get(error as object, 'code')),
+    );
+  /** One company key and one account key per name, expired a day ago or live for a day, written by the app. */
+  async function withKeys(work: () => Promise<void>): Promise<void> {
+    await scoped('dozor_app', async (app) => {
+      await app.query(`INSERT INTO public.orgs (id, name, slug, region, timezone) VALUES ($1, 'T-358', 'test-t358-keys', 'ru', 'UTC')`, [org]);
+      await app.query(`INSERT INTO public.users (id, email, locale, timezone) VALUES ($1, 't358@example.invalid', 'ru', 'UTC')`, [user]);
+      for (const [name, offset] of [['expired', '-1 day'], ['live', '1 day']] as const) {
+        const hash = `sha256('${name}'::bytea)`;
+        await app.query(
+          `INSERT INTO public.idempotency_keys (org_id, actor_type, actor_id, key_hash, endpoint, request_hash, expires_at)
+           VALUES ($1, 'user', $2, ${hash}, 'test', ${hash}, now() + interval '${offset}')`,
+          [org, actor],
+        );
+        await app.query(
+          `INSERT INTO public.account_idempotency_keys (user_id, key_hash, endpoint, request_hash, expires_at)
+           VALUES ($1, ${hash}, 'test', ${hash}, now() + interval '${offset}')`,
+          [user],
+        );
+      }
+    });
+    try {
+      await work();
+    } finally {
+      // As the owner without FORCE (the frame's withoutForce, in one transaction): the slot stays empty. The keys go with the cascades.
+      await withClient('dozor_owner', async (owner) => {
+        const q: Run = async (sql) => {
+          const result = await owner.query(sql);
+          return [result.rows as Record<string, unknown>[], result];
+        };
+        await owner.query('BEGIN');
+        try {
+          await frame.withoutForce(q, ['orgs', 'users'], async (run) => {
+            await run(`DELETE FROM public.orgs WHERE id = '${org}'`);
+            await run(`DELETE FROM public.users WHERE id = '${user}'`);
+          });
+          await owner.query('COMMIT');
+        } catch (error) {
+          await owner.query('ROLLBACK');
+          throw error;
+        }
+      });
+    }
+  }
+  /** What dozor_system gets for a DELETE of the key `name` of each table, in one transaction rolled back (the key stays). */
+  const systemDelete = (name: string): Promise<(string | number | null)[]> =>
+    withClient('dozor_system', async (system) => {
+      const out: (string | number | null)[] = [];
+      for (const table of ['idempotency_keys', 'account_idempotency_keys']) {
+        await system.query('BEGIN');
+        const result = await system.query(`DELETE FROM public.${table} WHERE key_hash = sha256($1::bytea)`, [name]).then(
+          (r) => r.rowCount,
+          (error: unknown) => String(Reflect.get(error as object, 'code')),
+        );
+        await system.query('ROLLBACK');
+        out.push(result);
+      }
+      return out;
+    });
+
+  it('up: dozor_system deletes an expired key and is refused a live one; down takes every right back; up gives them again', async () => {
+    await withKeys(async () => {
+      expect(await systemDelete('expired')).toEqual([1, 1]);
+      expect(await systemDelete('live')).toEqual(['42501', '42501']);
+      // only the key and its expiry can be read
+      expect(await code(withClient('dozor_system', (s) => s.query('SELECT response_body FROM public.idempotency_keys')))).toBe('42501');
+      const qi = queryInterface();
+      await migration().down(qi);
+      try {
+        expect(await systemDelete('expired')).toEqual(['42501', '42501']);
+        expect(await code(withClient('dozor_system', (s) => s.query('SELECT expires_at FROM public.idempotency_keys')))).toBe('42501');
+      } finally {
+        await migration().up(qi);
+      }
+      expect(await systemDelete('expired')).toEqual([1, 1]);
+      expect(await systemDelete('live')).toEqual(['42501', '42501']);
+      // the app still gives up a live key of its own (IdempotentCall.abandon), the trigger does not stop it
+      expect(await scoped('dozor_app', async (app) => (await app.query(`DELETE FROM public.idempotency_keys WHERE org_id = $1`, [org])).rowCount)).toBe(2);
+    });
+    expect(await applied()).toContain(FILE);
+  });
+});
+
 describe('what a migration runs', () => {
   it.each(migrationFiles())('%s is what was recorded', (file) => {
     const recorded = AREAS.flatMap(({ area }) => area.migrations[file] ?? []);

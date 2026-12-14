@@ -12721,14 +12721,16 @@
         "apps/api/src/modules/agents/session.ts",
         "apps/api/src/modules/agents/session.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "own replies are delivered while 32 foreign asks hang",
         "a holder drops an ask past its deadline without reserving the cooldown",
         "a consumer cancel triggers a reconnect in both relays",
         "unit tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review r1 CHANGES_REQUESTED (deadline signal never reached the session) -> r2 APPROVED (87b14f2d); agents+ws unit 323/323 (implementer x3, reviewer rerun), integration run-now+agents+ws 40/40 on t360a/b (implementer); api tsc clean (orchestrator), eslint clean; check-diff OK 10 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 1,

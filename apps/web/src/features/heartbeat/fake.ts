@@ -1,5 +1,5 @@
-import { HEARTBEAT_PING_PREFIX } from '@dozor/contracts/checks';
 import { ApiError } from '../../app/public';
+import { HEARTBEAT_PING_PREFIX } from './contract';
 import type { HeartbeatCheck, HeartbeatPage, HeartbeatRun, HeartbeatSource, ScheduleInput } from './source';
 
 export const SERVICE_ID = '5b1f6f3a-8d3e-4c63-9a52-0d3b6f1c2a11';

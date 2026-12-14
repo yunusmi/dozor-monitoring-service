@@ -11138,14 +11138,16 @@
         "apps/worker/src/notifier/push/push.integration.ts",
         "apps/worker/src/notifier/push/sender.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "level present on pages with a token (test)",
         "contracts additive",
         "worker checks green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worker typecheck+lint green; contracts 341/341; worker notifier unit 486/486; push unit 82/82; push.integration 7/7 on t312a; check-diff OK 6 files"
+      ],
+      "review": "reviewer abb2c38310299f0ac APPROVED r1; 4 minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",

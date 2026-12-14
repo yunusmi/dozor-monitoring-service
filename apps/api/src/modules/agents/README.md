@@ -157,9 +157,14 @@ which the asking process answers as `unreachable`. At most 1,000 requests of a p
 
 **Deadline (T-360).** The holder takes `min(expires_at - now, its own reply timeout)`. A request at or past its deadline (or a broken
 clock) is dropped before the handler runs (`expired`): nothing is sent to the agent and no cooldown is reserved, since the asker has
-given up. The handler gets an AbortSignal that aborts at the deadline; `runLocal` checks it before reserving. A handler still running
-at the deadline is given up: the request is acked (its prefetch slot is free again) and nothing is answered (`handler_timeout`); a
-run_now already handed to the connection is not taken back, and if it is sent the cooldown stays. The deadline is a wall-clock time
+given up. A request that arrives in time reserves the cooldown at once (`runLocal`), and the slow part comes after: the wait in the
+connection's queue and the config.sync build from the store. So the handler gets an AbortSignal that aborts at the deadline and
+passes it to `LiveConnection.runNow`; the session (session.ts) checks it when the turn of the request comes (no build is started)
+and right before `check.run_now` is sent. Aborted means `not_connected` and nothing sent, and `runLocal` gives the reservation back
+like for any run that was not sent (a config.sync that changed is still sent: the agent needs it anyway). A handler still running at
+the deadline is given up by the relay: the request is acked (its prefetch slot is free again), nothing is answered
+(`handler_timeout`, counted once, also when the handler fails later). Only a run_now actually sent before the deadline keeps the
+cooldown. The deadline is a wall-clock time
 of another process: the clocks of the API processes must agree well within the reply timeout (NTP); a holder whose clock is ahead by
 more than 5 s drops every request of the others, one behind is bounded by its own reply timeout. The cooldown itself runs on a
 monotonic clock (`performance.now`).

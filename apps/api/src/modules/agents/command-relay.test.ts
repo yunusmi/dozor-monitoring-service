@@ -18,6 +18,7 @@ import {
   MAX_COMMAND_BYTES,
   MAX_WAITING,
   PREFETCH,
+  REPLY_PREFETCH,
   parseReply,
   parseRequest,
   RUN_NOW_KEY,
@@ -384,9 +385,53 @@ describe('T-360: hanging requests, deadlines, cancelled consumers', () => {
     expect(await patient.ask(request)).toBe('sent');
     expect(Date.now() - started).toBeLessThan(1_500);
     expect(new Set(await Promise.all(hanging))).toEqual(new Set(['not_connected']));
-    expect(holder.dropped('handler_timeout')).toBe(PREFETCH);
+    // The first freed slot already let the request in; under load the other deadlines may fire a little later.
+    await until(() => holder.dropped('handler_timeout') === PREFETCH);
     // Only the request in time was answered.
     expect(broker.routed.filter((d) => d.exchange === '')).toHaveLength(1);
+  });
+
+  it('the request consumer takes at most PREFETCH at once and the reply consumer REPLY_PREFETCH (order of basic.qos and consume)', async () => {
+    const broker = new FakeBroker();
+    let started = 0;
+    await relayOn(
+      broker,
+      () => {
+        started += 1;
+        return never();
+      },
+      2_000,
+    );
+    const requests = broker.requestQueue(0);
+    const replies = broker.queuesOf(0).find((q) => q !== requests) ?? '';
+    expect(broker.queues.get(requests)?.consumer?.prefetch).toBe(PREFETCH);
+    expect(broker.queues.get(replies)?.consumer?.prefetch).toBe(REPLY_PREFETCH);
+    for (let i = 0; i < PREFETCH + 5; i += 1) broker.put(requests, requestTo('amq.gen-x1', 1_000));
+    await until(() => started === PREFETCH);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(started).toBe(PREFETCH);
+  });
+
+  it('a handler that fails after its deadline is counted once, as handler_timeout, not also as handler_failed', async () => {
+    const broker = new FakeBroker();
+    let failedLate = false;
+    const holder = await relayOn(
+      broker,
+      () =>
+        new Promise((_resolve, reject) =>
+          setTimeout(() => {
+            failedLate = true;
+            reject(new Error('database down'));
+          }, 120),
+        ),
+      50,
+    );
+    broker.put(broker.requestQueue(0), requestTo('amq.gen-x1', 1_000));
+    await until(() => holder.dropped('handler_timeout') === 1);
+    await until(() => failedLate);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(holder.dropped('handler_failed')).toBe(0);
+    expect(broker.routed).toEqual([]);
   });
 
   it('a deadline far in the future is cut to the reply timeout of the holder', async () => {
@@ -611,6 +656,23 @@ class FakeLive implements LiveConnection {
   }
 }
 
+/** A live connection that holds every run until `release`, then answers like session.ts: not sent once the signal aborted. */
+class StallingLive implements LiveConnection {
+  readonly signals: AbortSignal[] = [];
+  #gate: () => void = () => undefined;
+  constructor(readonly agent: { readonly agentId: string; readonly orgId: string }) {}
+  close(): void {}
+  pressureChanged(): void {}
+  async runNow(_checkId: string, signal?: AbortSignal): Promise<RunNowOutcome> {
+    if (signal !== undefined) this.signals.push(signal);
+    await new Promise<void>((resolve) => (this.#gate = resolve));
+    return signal?.aborted === true ? 'not_connected' : 'sent';
+  }
+  release(): void {
+    this.#gate();
+  }
+}
+
 describe('AgentCommands over the relay: the agent is held by another API process', () => {
   async function process_(broker: FakeBroker, now: () => number = Date.now): Promise<{ registry: AgentRegistry; commands: AgentCommands; relay: CommandRelay }> {
     const registry = new AgentRegistry();
@@ -635,6 +697,24 @@ describe('AgentCommands over the relay: the agent is held by another API process
     expect(await c.commands.runNow(ORG, AGENT, CHECK)).toBe('rate_limited');
     expect(await b.commands.runNow(ORG, AGENT, CHECK)).toBe('rate_limited');
     expect(live.calls).toBe(1);
+  });
+
+  it('a request that starts in time and stalls in the connection past its deadline: the connection is told, the cooldown is given back (T-360)', async () => {
+    const broker = new FakeBroker();
+    const b = await process_(broker);
+    const live = new StallingLive({ agentId: AGENT, orgId: ORG });
+    b.registry.add(AGENT, live);
+    broker.put(broker.requestQueue(0), requestTo('amq.gen-x1', 60_000));
+    // Started in time: the cooldown is reserved while the connection works on it.
+    await until(() => live.signals.length === 1);
+    expect(b.commands.cooldowns).toBe(1);
+    expect(live.signals[0]?.aborted).toBe(false);
+    // The reply timeout of the holder (300 ms) passes: the relay gives up and the signal of the connection aborts.
+    await until(() => b.relay.dropped('handler_timeout') === 1);
+    expect(live.signals[0]?.aborted).toBe(true);
+    live.release();
+    await until(() => b.commands.cooldowns === 0);
+    expect(broker.routed).toEqual([]);
   });
 
   it('an ask that reached the holder after its deadline sends nothing and reserves no cooldown (T-360)', async () => {

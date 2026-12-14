@@ -13,7 +13,8 @@
 //     like any other (it asked its registry first, so it stays silent unless the agent connected to it meanwhile).
 //   - a request at or past its deadline is dropped unread by the handler (`expired`): the asking process has given up, so nothing is
 //     sent to the agent and no cooldown is reserved for it. A handler still running at the deadline (at most the reply timeout of the
-//     holder, whatever the request says) is given up: the request is acked, nothing is answered (`handler_timeout`). The deadline is a
+//     holder, whatever the request says) is given up: the request is acked, nothing is answered (`handler_timeout`), and the signal
+//     of the handler aborts, so the connection does not send it later (its queue or the config.sync build was slower). The deadline is a
 //     wall-clock time of another process: clocks of the API processes are assumed to agree well within the reply timeout (NTP); a
 //     holder whose clock is ahead by more than that drops every request of the others.
 //   - a consumer cancelled by the broker (basic.cancel: its queue was deleted) closes the connection, and the reconnect follows.
@@ -467,9 +468,11 @@ export class CommandRelay implements CommandFanout {
     const timer = setTimeout(() => deadline.abort(), left);
     timer.unref();
     const expired = new Promise<'expired'>((resolve) => deadline.signal.addEventListener('abort', () => resolve('expired'), { once: true }));
-    // The store of the holder failed: the asking process hears it at once instead of waiting for the timeout.
+    // The store of the holder failed: the asking process hears it at once instead of waiting for the timeout. A failure after the
+    // deadline was already counted as handler_timeout, not twice.
+    const given = { up: false };
     const failed = (): 'failed' => {
-      this.#drop('handler_failed');
+      if (!given.up) this.#drop('handler_failed');
       return 'failed';
     };
     let run: Promise<RemoteOutcome | 'not_connected'>;
@@ -481,7 +484,9 @@ export class CommandRelay implements CommandFanout {
     const outcome = await Promise.race([run, expired]);
     clearTimeout(timer);
     if (outcome === 'expired') {
-      // The asking process has given up; whatever the handler still does is not answered (its end is not awaited).
+      // The asking process has given up; whatever the handler still does is not answered (its end is not awaited). The handler got
+      // the aborted signal: the connection sends nothing more for it (session.ts runNow).
+      given.up = true;
       this.#drop('handler_timeout');
       return;
     }

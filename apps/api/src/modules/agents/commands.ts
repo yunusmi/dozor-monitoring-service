@@ -79,8 +79,11 @@ export class AgentCommands {
 
   /**
    * The holder side: only a live connection of this process, of the same company. Used for requests of other processes too, with
-   * `signal` aborted at the deadline of the request: past it nothing is sent and no cooldown is reserved (`not_connected`, nothing is
-   * answered). A request already handed to the connection is not taken back.
+   * `signal` aborted at the deadline of the request (T-360). The relay drops a request that arrives past its deadline before calling
+   * this, so the stall that matters is inside the connection (its queue, the config.sync build from the store): the signal goes to
+   * `connection.runNow`, which checks it when the turn of the request comes and right before sending, and answers `not_connected`
+   * without sending; the cooldown reserved here is then given back like for any run that was not sent. Only a run_now actually sent
+   * keeps the cooldown, also when it was sent a moment before the deadline and the asker heard nothing.
    */
   async runLocal(orgId: string, agentId: string, checkId: string, signal?: AbortSignal): Promise<CommandOutcome> {
     if (signal?.aborted === true) return 'not_connected';
@@ -97,7 +100,7 @@ export class AgentCommands {
     this.#reserve(key, now);
     let outcome: RunNowOutcome;
     try {
-      outcome = await connection.runNow(check);
+      outcome = await connection.runNow(check, signal);
     } catch (error) {
       this.#release(key, now);
       throw error;

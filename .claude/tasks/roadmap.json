@@ -12856,14 +12856,16 @@
         "apps/api/src/modules/telegram/telegram.integration.ts",
         "apps/api/src/modules/alerting/channels.controller.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "disabled channel: no banner item",
         "disable or address edit deletes the problem row in the same transaction",
         "integration tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "orchestrator after main merge: api telegram + channels integration 30/30 on t363a/b; api typecheck+lint green, unit 1375/1375; check-diff OK 5 files"
+      ],
+      "review": "reviewer a9c5c255d4b31b01f APPROVED r1 (on condition of the integration run, done by the orchestrator); minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",

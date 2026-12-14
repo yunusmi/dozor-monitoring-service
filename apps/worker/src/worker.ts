@@ -3,7 +3,8 @@
 // environments, T-238, and the re-verification of confirmed domains, T-277; all of them need no leader), run consumers and the consumer of agent results (dozor_app, T-215) and the notifier (outbox relay and delivery consumer, T-052, wired by T-221) on one
 // reconnecting AMQP connection. The result writer runs the incident engine. startWorker owns the check runner it is given: it closes it after
 // the consumers stopped (and when the start fails). With WORKER_SCHEDULED_SENDS=on the jobs of the scheduled sends (T-328: digest, shift
-// reminders, SLO burn alerts) run next to the relay (T-340); the notifier delivers their rows and the swap notices (notifier/oncall).
+// reminders, SLO burn alerts) run next to the relay (T-340); the notifier delivers their rows and the swap notices (notifier/oncall). With
+// NOTIFIER_TELEGRAM=on the Telegram sender (T-300) delivers telegram rows.
 import { type CloudProbeSettings, cloudDnsTransport, cloudProbeSettings, createNetworkPolicy, type DnsTransport, nodeDnsTransport } from '@dozor/checkers/cloud';
 import { type AppDatabase, createAppDatabase, createSystemDatabase, type SystemDatabase } from '@dozor/database/client';
 import { createMailer, type Mailer, type MailerConfig } from '@dozor/mailer/mailer';
@@ -30,6 +31,7 @@ import { prefetchWithin, RunConsumer } from './jobs/consumer.ts';
 import type { Logger } from './logger.ts';
 import type { InviteHandler, MessageHandler, StatusHandler } from './notifier/core/consumer.ts';
 import { type NotifierPolicy, type PersonNoticePolicy, type RunningNotifier, startNotifier } from './notifier/core/index.ts';
+import { SHARED_BOT_INTERIM_Q114, sharedBotTokenFor } from './notifier/core/audience.ts';
 import { INTERIM_NOTIFIER_POLICY, WEBHOOK_TIMEOUT_MS } from './notifier/core/params.ts';
 import type { DeliveryChannel } from './notifier/core/payload.ts';
 import { DigestJob, INTERIM_BURN_POLICY, INTERIM_DIGEST_POLICY, ShiftReminderJob, SloBurnJob } from './notifier/digest/index.ts';
@@ -39,6 +41,7 @@ import { createPushChannel, logPushStart, type PushChannel, type PushDeps, pushE
 import { PushOffHandler } from './notifier/push/off.ts';
 import { InviteMailSender } from './notifier/invite/mail.ts';
 import { StatusMailSender } from './notifier/status/mail.ts';
+import { SQL_CHAT_PROBLEMS, type TelegramFetch, TelegramSender } from './notifier/telegram/index.ts';
 import { WebhookSender } from './notifier/webhook/webhook.ts';
 import { RealtimeRelay, realtimePublisher } from './notifier/realtime/relay.ts';
 import { SwapExpirySweep } from './oncall/expiry.ts';
@@ -96,6 +99,8 @@ export interface WorkerDeps {
   readonly webhookDns?: DnsTransport;
   /** Transports of the push providers (default: HTTP/2 to APNs, the global fetch for FCM). Tests pass fakes. Closed by the worker. */
   readonly push?: Pick<PushDeps, 'fetch' | 'apnsTransport'>;
+  /** What the Telegram sender asks the Bot API over (default globalThis.fetch). Tests pass a fake Telegram. */
+  readonly telegramFetch?: TelegramFetch;
   /** Spacing of the notifier.push_off_cancelled warning of an instance without push credentials (default 15 min, notifier/push/off.ts). */
   readonly pushOffWarnEveryMs?: number;
   /** Tick of the swap expiry sweep (default 30 s, oncall/params.ts). */
@@ -270,6 +275,9 @@ export function webhookDnsOf(config: WorkerConfig, direct: DnsTransport = nodeDn
 /**
  * The senders this instance has: one per channel, the mail of status pages (T-271; only with email on and the status links set) and the
  * letters of invites (T-251; with email on). All mail of the instance goes through ONE mailer (one SMTP pool, one close at shutdown).
+ * Telegram (T-300): the sender writes the X8 banner (telegram_chat_problems, migration 0004-05) and gets the shared bot's token only when
+ * SHARED_BOT_INTERIM_Q114 allows the shared bot (open Q-114: it does not), so a channel whose config lost its own bot after the fan-out
+ * fails at send (telegram.no_shared_bot) instead of being written by the shared bot.
  */
 function senders(
   config: NotifierConfig,
@@ -309,6 +317,18 @@ function senders(
     if (invites !== null) {
       inviteMail = new InviteMailSender({ app: app(), mailer, keyring: invites.keyring, publicUrl: invites.publicUrl, messageIdDomain: config.email.messageIdDomain });
     }
+  }
+  const telegram = config.telegram ?? null;
+  if (telegram !== null) {
+    const settings = telegram.settings.expose();
+    handlers.telegram = new TelegramSender({
+      app: app(),
+      logger: deps.logger,
+      settings: { ...settings, sharedBotToken: sharedBotTokenFor(SHARED_BOT_INTERIM_Q114, settings.sharedBotToken) },
+      keyring: telegram.keyring,
+      fetch: deps.telegramFetch ?? globalThis.fetch,
+      chatProblems: SQL_CHAT_PROBLEMS,
+    });
   }
   const push = createPushChannel(config.push, { app: app(), logger: deps.logger, ...deps.push });
   if (push === null) {
@@ -585,11 +605,14 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
           email: config.notifier.email !== null,
           webhook: config.notifier.webhook !== null,
           push: pushEnabled(config.notifier.push),
+          telegram: (config.notifier.telegram ?? null) !== null,
           statusEmail: config.notifier.email !== null && (config.notifier.statusLinks ?? null) !== null,
         };
   // Plain http for webhooks is an explicit choice of the deployment (the owner's, open question); it is said once at every start.
   if (config.notifier?.webhook?.schemes.includes('http:') === true) logger.warn('notifier.webhook_plain_http', {});
   if (config.notifier !== null) logPushStart(config.notifier.push, logger);
+  // INTERIM Q-114: the shared Telegram bot writes to nobody (only channels with a bot of their own are paged); said once at every start.
+  if ((config.notifier?.telegram ?? null) !== null) logger.warn('notifier.telegram_shared_bot_off', { question: 'Q-114', use: SHARED_BOT_INTERIM_Q114 });
   // The scheduled sends are off unless switched on: said once at every start of a notifier, so a deployment never misses them silently.
   if (config.notifier !== null && config.scheduledSends !== true) logger.warn('notifier.scheduled_sends_off', {});
   // Without the status links this instance sends no status page mail: said once at every start (those rows wait for another instance).

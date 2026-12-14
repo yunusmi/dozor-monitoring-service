@@ -19,8 +19,10 @@
 //
 // Notices (T-340: swap notices, digests, shift reminders, SLO burn alerts; source notice) go the same way to a person's private chat or
 // a chat of the company, with the plain built-in text of notifier/oncall texts.ts (escaped, the subject in bold) and no keyboard. A
-// company bot is read with the common value of its secret (a notice has no environment). Not wired yet: telegram is not among the
-// notice channels of the composition (core/index.ts NOTICE_SENDERS) until the sender itself is wired (README.md, T-053 follow-ups).
+// company bot is read with the common value of its secret (a notice has no environment). Not written yet: telegram is not among the
+// notice channels of the composition (core/index.ts NOTICE_SENDERS) while Q-114 is open (the planner of notices does not tell a company
+// bot from the shared one). The sender is wired for deliveries since T-300 (worker.ts, NOTIFIER_TELEGRAM): the fan-out writes them for
+// channels with a bot of their own only, and the composition passes no shared token (core/audience.ts SHARED_BOT_INTERIM_Q114).
 import { decrypt, DecryptError } from '@dozor/crypto/envelope';
 import type { Keyring } from '@dozor/crypto/keyring';
 import type { Logger } from '../../logger.ts';
@@ -51,17 +53,17 @@ export interface TelegramOptions {
   readonly keyring: Keyring;
   /** globalThis.fetch in production; tests inject a fake Telegram. */
   readonly fetch: TelegramFetch;
-  /** The X8 banner state; null until the table exists (state.ts). */
+  /** The X8 banner state (state.ts); worker.ts passes SQL_CHAT_PROBLEMS (migration 0004-05, T-300). null: a refusal is only logged. */
   readonly chatProblems: ChatProblemStore | null;
   readonly timeoutMs?: number;
 }
 
-/** A Delivery of the telegram channel. core/payload.ts lists `telegram` in DELIVERY_CHANNELS with the follow-up of T-053. */
+/** A Delivery of the telegram channel (core/payload.ts DELIVERY_CHANNELS, T-300). */
 type TelegramDelivery = Omit<Delivery, 'channel'> & { readonly channel: 'telegram' };
 
 function asTelegram(delivery: Delivery): TelegramDelivery | null {
-  const channel: unknown = Reflect.get(delivery, 'channel');
-  return channel === 'telegram' ? (delivery as unknown as TelegramDelivery) : null;
+  const { channel } = delivery;
+  return channel === 'telegram' ? { ...delivery, channel } : null;
 }
 
 type Bot = { readonly kind: 'shared' } | { readonly kind: 'company'; readonly token: string };

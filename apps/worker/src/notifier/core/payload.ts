@@ -5,6 +5,7 @@
 //   kind notify, source round_invalid  a round whose input is invalid (engine log incident.round_invalid): pages the company admins
 //   kind notify, source delivery       one email to one address (a child of a fan-out)
 //   kind webhook, source delivery      one webhook request to one channel (a child of a fan-out)
+//   kind notify, source delivery       one push or Telegram message (a child of a fan-out; telegram since T-300)
 //   kind notify, source oncall_swap    a notice of an on-call swap to one person (T-260, delivered by T-340: notifier/oncall)
 //   kind notify, source digest | shift_reminder | slo_burn
 //                                      the scheduled sends of T-328 (schemas in ../digest/payload.ts, delivered by T-340: notifier/oncall)
@@ -110,7 +111,12 @@ export const TargetSchema = z.discriminatedUnion('type', [
 ]);
 export type Target = z.infer<typeof TargetSchema>;
 
-export const DELIVERY_CHANNELS = ['email', 'webhook', 'push'] as const;
+/**
+ * Channels of a delivery. `telegram` (T-300): one message to a telegram channel of the company or a person's private chat (notifier/telegram);
+ * the fan-out writes it for a channel with a bot of its own only while Q-114 is open (audience.ts SHARED_BOT_INTERIM_Q114). An old consumer
+ * fails a telegram row as unreadable: deploy every notifier instance before the fan-out of a new one writes such rows (worker README).
+ */
+export const DELIVERY_CHANNELS = ['email', 'webhook', 'push', 'telegram'] as const;
 export type DeliveryChannel = (typeof DELIVERY_CHANNELS)[number];
 
 export const DeliverySchema = z.strictObject({

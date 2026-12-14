@@ -110,7 +110,7 @@ describe('realtime relay wiring (T-287)', () => {
     const started = vi.spyOn(RealtimeRelay.prototype, 'start');
     const published = publishSpies();
     await noPendingRealtime();
-    const worker = await startWorker(loadConfig(env({ WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off' })), {
+    const worker = await startWorker(loadConfig(env({ WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off', NOTIFIER_TELEGRAM: 'off' })), {
       logger: memoryLogger(),
       runner: null,
       relayTickMs: 50,

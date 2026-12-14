@@ -169,6 +169,9 @@ export const access: AreaAccess = {
     // ---- agents (T-252) ----
     // The gateway replaces an agent's list: DELETE and INSERT, never UPDATE.
     agent_discoveries: tenant(sid(['org_id', 'agent_id', 'kind', 'host', 'port', 'seen_at'])),
+    // ---- Telegram (T-300) ----
+    // The X8 banner: the worker's Telegram sender marks a chat that refuses (upsert) and deletes the row when it takes a message again.
+    telegram_chat_problems: tenant(siud(['org_id', 'channel_id', 'problem', 'since', 'last_seen_at'], ['problem', 'since', 'last_seen_at'])),
   },
   withoutRls: { check_results: RESULT },
   views: {

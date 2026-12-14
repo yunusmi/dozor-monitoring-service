@@ -32,7 +32,7 @@ export interface NotifierDeps {
   readonly policy: NotifierPolicy;
   /** The open choices of the person-addressed notices (notifier/oncall/params.ts): INTERIM_PERSON_NOTICE_POLICY until the owner answers. */
   readonly notices: PersonNoticePolicy;
-  /** The senders of this deployment (EmailSender, WebhookSender, PushSender; Telegram is not wired yet, T-053). */
+  /** The senders of this deployment (EmailSender, WebhookSender, PushSender, TelegramSender since T-300). */
   readonly senders: Partial<Readonly<Record<DeliveryChannel, MessageHandler>>>;
   /** The mail to a subscriber of a status page (StatusMailSender); null: those rows wait for an instance that has it. */
   readonly statusMail?: StatusHandler | null;
@@ -54,8 +54,9 @@ export interface RunningNotifier {
 }
 
 /**
- * The notice channels the planner writes notices for: those with a sender in the composition (worker.ts: email, push). Telegram has a
- * sender branch (notifier/telegram) but no wiring yet (T-053 follow-up), so it is left out like in the fan-out of incidents.
+ * The notice channels the planner writes notices for: email and push. Telegram has a sender (notifier/telegram, wired for deliveries by
+ * T-300) but is left out here while Q-114 is open: the planner of notices would write to channels and contacts of the shared bot, which
+ * the fan-out of incidents does not page either (core/audience.ts SHARED_BOT_INTERIM_Q114).
  */
 export const NOTICE_SENDERS: ReadonlySet<NoticeChannel> = new Set<NoticeChannel>(['email', 'push']);
 

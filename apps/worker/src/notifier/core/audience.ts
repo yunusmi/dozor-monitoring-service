@@ -4,6 +4,7 @@
 //
 // Open product questions are explicit parameters without a default (NotifierPolicy): Q-21 (how the sources combine), Q-30 (shift and
 // quiet hours), and two readings of this file (a paged person without a personal rule; whether the paged people hear of a recovery).
+// Q-114 (whether the shared Telegram bot may write to a chat nobody proved the company owns) is SharedBotUse below.
 import {
   type Channel,
   type ChannelRef,
@@ -25,6 +26,7 @@ import {
 } from '@dozor/core/notify';
 import type { Recipient, Target as OncallTarget } from '@dozor/core/oncall';
 import { MAX_DELIVERIES_PER_MESSAGE, MAX_WAIT_MS, PERSONAL_LIMITS } from './params.ts';
+import { channelAddress } from '../telegram/sender.ts';
 import { type Delivery, type DeliveryChannel, DELIVERY_CHANNELS, type MessageEvent, type Subject } from './payload.ts';
 
 export interface NotifierPolicy {
@@ -51,6 +53,28 @@ export interface AdminsPagePolicy {
 
 /** INTERIM Q-103: personal rules apply and the severity of the incident is used. */
 export const ADMINS_PAGE_INTERIM_Q103: AdminsPagePolicy = { adminsPageRules: 'personal_rules', adminsPageSeverity: 'incident' };
+
+/**
+ * What the shared Dozor bot (TELEGRAM_BOT_TOKEN, INTERIM Q-11) may be used for by the notifier.
+ *   `none`: nothing. A telegram channel is paged only when it has a bot of its own (config `bot_token: {secret}`); a channel of the shared
+ *           bot is left out and reported as `notifier.telegram_shared_bot_channel`, a personal telegram contact (always the shared bot) as
+ *           `notifier.telegram_shared_bot_contact`. Codes only: never a chat id or a text.
+ *   `all`:  channels of the shared bot and personal contacts are paged too (the composition then gives the sender the shared token).
+ */
+export type SharedBotUse = 'none' | 'all';
+
+/**
+ * INTERIM Q-114 (open, T-053 review I4): nothing proves yet that the chat of a channel on the shared bot belongs to the company, so a
+ * company could make the Dozor bot post into the chat of another one; and a person's telegram contact cannot be linked yet (T-302). Until
+ * the owner answers, the shared bot sends nothing. The answer changes two places: this value (worker.ts reads it too, for the token of the
+ * sender) and `NOTICE_SENDERS` in core/index.ts, which leaves telegram out of the notices while Q-114 is open.
+ */
+export const SHARED_BOT_INTERIM_Q114: SharedBotUse = 'none';
+
+/** The token of the shared bot the Telegram sender gets: none unless `use` allows the shared bot (a second line behind the fan-out). */
+export function sharedBotTokenFor(use: SharedBotUse, token: string | null): string | null {
+  return use === 'all' ? token : null;
+}
 
 export interface ChannelRow {
   readonly id: string;
@@ -112,6 +136,8 @@ export interface IncidentPlanInput {
    * and every other person are paged as before.
    */
   readonly snoozed?: ReadonlySet<string>;
+  /** What the shared Dozor bot may be used for; absent: SHARED_BOT_INTERIM_Q114 (open). */
+  readonly sharedBot?: SharedBotUse;
 }
 
 const isDeliveryChannel = (value: string): value is DeliveryChannel => DELIVERY_CHANNELS.some((channel) => channel === value);
@@ -153,6 +179,7 @@ interface Common {
   readonly subject: Subject;
   readonly event: MessageEvent;
   readonly senders: ReadonlySet<DeliveryChannel>;
+  readonly sharedBot: SharedBotUse;
 }
 
 const subjectId = (subject: Subject): string =>
@@ -188,6 +215,21 @@ function addChannel(c: Common, out: Collector, channel: ChannelRow): void {
   if (type === 'webhook') {
     const key = dedupKey(c, `channel:${channel.id}`, 0);
     out.add({ payload: { ...base, key, channel: 'webhook', target: { type: 'channel', channelId: channel.id } }, dueAtMs: null });
+    return;
+  }
+  if (type === 'telegram') {
+    // the config as the sender reads it (contracts TelegramConfig): the chat, its forum topic, and the bot that writes to it
+    const read = channelAddress(channel.config);
+    if (read === 'malformed') {
+      out.problems.add('notifier.telegram_channel_malformed');
+      return;
+    }
+    if (read.botSecret === null && c.sharedBot !== 'all') {
+      out.problems.add('notifier.telegram_shared_bot_channel');
+      return;
+    }
+    const key = dedupKey(c, `channel:${channel.id}`, 0);
+    out.add({ payload: { ...base, key, channel: 'telegram', target: { type: 'channel', channelId: channel.id } }, dueAtMs: null });
     return;
   }
   const { addresses, malformed } = emailAddresses(channel.config);
@@ -272,7 +314,14 @@ export function toCoreChannels(rows: readonly ChannelRow[]): Channel[] {
 /** Deliveries of an incident message. */
 export function planIncident(input: IncidentPlanInput): Plan {
   const out = new Collector();
-  const c: Common = { orgId: input.orgId, parentId: input.parentId, subject: input.subject, event: input.event, senders: input.senders };
+  const c: Common = {
+    orgId: input.orgId,
+    parentId: input.parentId,
+    subject: input.subject,
+    event: input.event,
+    senders: input.senders,
+    sharedBot: input.sharedBot ?? SHARED_BOT_INTERIM_Q114,
+  };
   if (input.event === 'escalation_invalid') return planAdminsOfIncident(input, out, c);
   const event = input.event;
   const channels = toCoreChannels(input.channels);
@@ -346,6 +395,11 @@ function addPerson(c: Common, out: Collector, person: PersonSteps, allowed: Read
       out.problems.add(`notifier.channel_unsupported.${step.channel}`);
       continue;
     }
+    // a person's private chat is written by the shared bot only
+    if (step.channel === 'telegram' && c.sharedBot !== 'all') {
+      out.problems.add('notifier.telegram_shared_bot_contact');
+      continue;
+    }
     const due = step.sendAtMs === null || step.sendAtMs <= atMs ? null : step.sendAtMs;
     // The outbox caps a wait at MAX_WAIT_MS (Q-52): a step later than that (postponed past long quiet hours) would arrive early.
     if (due !== null && due - atMs > MAX_WAIT_MS) {
@@ -381,12 +435,21 @@ export interface AdminPlanInput {
   readonly event: 'round_invalid' | 'escalation_invalid';
   readonly admins: readonly Person[];
   readonly senders: ReadonlySet<DeliveryChannel>;
+  /** What the shared Dozor bot may be used for; absent: SHARED_BOT_INTERIM_Q114 (open). */
+  readonly sharedBot?: SharedBotUse;
 }
 
 /** A page of the company admins: every verified contact of every admin, at once, whatever their rules (a check is not monitored). */
 export function planAdminPage(input: AdminPlanInput): Plan {
   const out = new Collector();
-  const c: Common = { orgId: input.orgId, parentId: input.parentId, subject: input.subject, event: input.event, senders: input.senders };
+  const c: Common = {
+    orgId: input.orgId,
+    parentId: input.parentId,
+    subject: input.subject,
+    event: input.event,
+    senders: input.senders,
+    sharedBot: input.sharedBot ?? SHARED_BOT_INTERIM_Q114,
+  };
   if (input.admins.length === 0) out.problems.add('notifier.no_admins');
   for (const admin of input.admins) {
     const verified = admin.contacts.filter(verifiedContact);
@@ -394,6 +457,10 @@ export function planAdminPage(input: AdminPlanInput): Plan {
     for (const contact of verified) {
       if (!isDeliveryChannel(contact.type) || !input.senders.has(contact.type)) {
         out.problems.add(`notifier.channel_unsupported.${contact.type}`);
+        continue;
+      }
+      if (contact.type === 'telegram' && c.sharedBot !== 'all') {
+        out.problems.add('notifier.telegram_shared_bot_contact');
         continue;
       }
       out.add({

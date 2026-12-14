@@ -13,7 +13,8 @@ Open product question. Both stay possible:
 
 - a channel whose config names `bot_token: {secret: "<name>"}` (contracts `TelegramConfig`) sends with that **company bot**;
   the token is an encrypted secret of the company (`secrets`/`secret_values`, per environment, mockup name `telegram-bot-token`);
-- every other channel and every personal contact sends with the **shared Dozor bot** (`TELEGRAM_BOT_TOKEN`).
+- every other channel and every personal contact sends with the **shared Dozor bot** (`TELEGRAM_BOT_TOKEN`). Unused while Q-114 is open
+  (below): the composition gives the sender no shared token.
 
 The API side has the same split in its webhook path (`/api/v1/telegram/webhook/shared` or `/<channel id>`).
 
@@ -45,26 +46,23 @@ test vector.
 
 Logs carry org, outbox, channel ids and codes only: never the token (it is in the URL path), the chat id or the text.
 
-## Not wired yet (follow-ups of T-053)
+## Wiring (T-300)
 
-- `core/payload.ts`: `telegram` in `DELIVERY_CHANNELS`; `core/audience.ts`: one delivery per telegram channel.
-- `worker.ts` / `config.ts`: `NOTIFIER_TELEGRAM=on|off` builds `TelegramSender` with `telegramSettingsFromEnv(env)`, the keyring and `globalThis.fetch`.
-- the table `telegram_chat_problems` (below); until then pass `chatProblems: null`.
+- `core/payload.ts` lists `telegram` in `DELIVERY_CHANNELS`; `core/audience.ts` writes one delivery per enabled telegram channel.
+- `worker.ts` / `config.ts`: `NOTIFIER_TELEGRAM=on|off` (required with `WORKER_NOTIFIER=on`) builds `TelegramSender` with
+  `telegramSettingsFromEnv(env)` (kept in a `Secret`), the keyring (`ENCRYPTION_KEY`, required with it), `globalThis.fetch` (tests:
+  `startWorker(..., { telegramFetch })`) and `SQL_CHAT_PROBLEMS`. Variables: [the worker README](../../../README.md), section Telegram.
+- The X8 banner lives in `telegram_chat_problems` (migration `packages/database/migrations/0004-05-telegram-chat-problems.cjs`: one row per
+  channel, RLS tenant policy, `dozor_app` selects, inserts, updates the problem and its times, deletes). The API reads it in
+  `GET /api/v1/telegram/problems`.
 
-```sql
-CREATE TABLE public.telegram_chat_problems (
-  org_id uuid NOT NULL CONSTRAINT telegram_chat_problems_org_fkey REFERENCES public.orgs (id) ON DELETE CASCADE,
-  channel_id uuid NOT NULL,
-  problem text NOT NULL CONSTRAINT telegram_chat_problems_problem_check
-    CHECK (problem IN ('bot_removed', 'no_rights', 'chat_not_found', 'topic_not_found', 'chat_migrated', 'bot_token_invalid')),
-  since timestamptz NOT NULL,
-  last_seen_at timestamptz NOT NULL,
-  CONSTRAINT telegram_chat_problems_pkey PRIMARY KEY (org_id, channel_id),
-  CONSTRAINT telegram_chat_problems_channel_fkey FOREIGN KEY (org_id, channel_id)
-    REFERENCES public.notification_channels (org_id, id) ON DELETE CASCADE
-);
--- rls + tenantPolicy of config/migration.cjs
-GRANT SELECT, INSERT (org_id, channel_id, problem, since, last_seen_at), UPDATE (problem, since, last_seen_at), DELETE
-  ON public.telegram_chat_problems TO dozor_app;
--- down: DROP TABLE public.telegram_chat_problems;
-```
+## INTERIM Q-114: the shared bot writes to nobody
+
+Nothing proves yet that the chat of a channel on the shared bot belongs to the company, and a person's telegram contact cannot be linked
+yet (T-302). While Q-114 is open (`SHARED_BOT_INTERIM_Q114 = 'none'`, `core/audience.ts`):
+
+- only a channel whose config names its own bot (`bot_token: {secret}`) gets a delivery; a channel of the shared bot is reported as
+  `notifier.telegram_shared_bot_channel`, a personal telegram step or contact as `notifier.telegram_shared_bot_contact` (codes only);
+- the composition passes `sharedBotToken: null`, so a channel whose config lost its own bot after the fan-out fails with
+  `telegram.no_shared_bot` instead of being written by the shared bot;
+- telegram is not among the notice channels (`core/index.ts` `NOTICE_SENDERS`).

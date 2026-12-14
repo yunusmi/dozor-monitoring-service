@@ -112,6 +112,91 @@ function answerOk(text: string): boolean {
   }
 }
 
+// ---- the test message of a company bot (T-333) ----
+//
+// `POST /channels/{id}/test` of a channel with a bot of its own: the bot sends TELEGRAM_TEST_TEXT to the saved chat (and topic). Only a
+// company bot: the bot belongs to the company (its token is a secret of the company), so it reaches only chats the company added it to.
+// The shared Dozor bot never sends a test (INTERIM Q-114, channel-test.ts). One sendMessage, the same guards as setWebhook: the
+// token checked against the BotFather form before it becomes a part of the path, redirects refused, nothing of the request or the
+// answer logged or returned (the path holds the token, the answer may echo the chat).
+
+/** The text of a test: fixed, Russian like every company channel (DECISIONS T-264), nothing of the company, the caller or the chat. */
+export const TELEGRAM_TEST_TEXT = 'Dozor: тестовое сообщение. Канал уведомлений работает.';
+/** The chat of a channel as the worker reads it (notifier/telegram format.ts CHAT_ID): a numeric id or an @username. */
+export const TELEGRAM_CHAT_ID = /^(?:-?[1-9][0-9]{0,19}|@[A-Za-z][A-Za-z0-9_]{3,31})$/;
+/** The largest forum topic id (contracts TelegramConfig topic_id). */
+export const TELEGRAM_MAX_TOPIC = 2_147_483_647;
+/** One sendMessage, connection to answer. */
+export const SEND_TIMEOUT_MS = 10_000;
+
+export interface TelegramChat {
+  readonly chatId: string;
+  readonly topicId: number | null;
+}
+
+/** The chat and topic of a stored telegram config, or null when they are not of the form the worker sends to. */
+export function telegramChatOf(config: unknown): TelegramChat | null {
+  if (typeof config !== 'object' || config === null || Array.isArray(config)) return null;
+  const chatId: unknown = Reflect.get(config, 'chat_id');
+  const topicId: unknown = Reflect.get(config, 'topic_id');
+  if (typeof chatId !== 'string' || !TELEGRAM_CHAT_ID.test(chatId)) return null;
+  if (topicId === undefined || topicId === null) return { chatId, topicId: null };
+  if (typeof topicId !== 'number' || !Number.isSafeInteger(topicId) || topicId < 1 || topicId > TELEGRAM_MAX_TOPIC) return null;
+  return { chatId, topicId };
+}
+
+/**
+ * Why a test message was not sent: the token refused (401, 404: Telegram knows no such bot), the chat refused (400, 403: no such chat,
+ * the bot is not in it or was removed), Telegram asks to wait (429), or no answer, a 5xx or anything else.
+ */
+export type SendFailure = 'token_refused' | 'chat_refused' | 'rate_limited' | 'unreachable';
+export type SendResult = { readonly ok: true } | { readonly ok: false; readonly reason: SendFailure };
+
+export interface TelegramSendOptions {
+  /** TELEGRAM_API_ORIGIN; tests pass the origin of a fake. */
+  readonly apiOrigin?: string;
+  readonly fetch?: RegisterFetch;
+}
+
+/** The body of the sendMessage of a test (no token in it). */
+export function testMessageBody(chat: TelegramChat): Record<string, unknown> {
+  return {
+    chat_id: chat.chatId,
+    ...(chat.topicId === null ? {} : { message_thread_id: chat.topicId }),
+    text: TELEGRAM_TEST_TEXT,
+    link_preview_options: { is_disabled: true },
+  };
+}
+
+/** The class of a sendMessage answer. */
+export function sendOutcome(status: number, text: string): SendResult {
+  if (status >= 200 && status < 300) return answerOk(text) ? { ok: true } : { ok: false, reason: 'unreachable' };
+  if (status === 401 || status === 404) return { ok: false, reason: 'token_refused' };
+  if (status === 400 || status === 403) return { ok: false, reason: 'chat_refused' };
+  if (status === 429) return { ok: false, reason: 'rate_limited' };
+  return { ok: false, reason: 'unreachable' };
+}
+
+/** One test message of a company bot to the chat of its channel. Ends within SEND_TIMEOUT_MS, stops when `signal` aborts; never throws. */
+export async function sendTelegramTest(botToken: Hidden<string>, chat: TelegramChat, signal: AbortSignal, options: TelegramSendOptions = {}): Promise<SendResult> {
+  const token = botToken.expose();
+  if (!BOT_TOKEN.test(token)) return { ok: false, reason: 'token_refused' };
+  const fetch = options.fetch ?? globalThis.fetch;
+  try {
+    const answer = await fetch(`${options.apiOrigin ?? TELEGRAM_API_ORIGIN}/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(testMessageBody(chat)),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(SEND_TIMEOUT_MS)]),
+      redirect: 'error',
+    });
+    return sendOutcome(answer.status, (await answer.text()).slice(0, MAX_ANSWER_CHARS));
+  } catch {
+    // The error of fetch may carry the URL (and so the token): it is dropped, only the class is kept.
+    return { ok: false, reason: 'unreachable' };
+  }
+}
+
 /** The https origin of PUBLIC_URL, or null (absent, unreadable, or not https: Telegram refuses other webhooks). */
 export function httpsOrigin(value: string | undefined): string | null {
   if (value === undefined || value === '') return null;

@@ -8,9 +8,13 @@
 //    resolved through the public resolvers of the cloud, never the resolver of the API machine, and checked on every DNS answer,
 //    Dozor's own addresses refused: CLOUD_PROBE_RESOLVERS, CLOUD_PROBE_DENY_CIDRS, T-203/T-355), headers `X-Dozor-Event: test`, `X-Dozor-Delivery: dozor-test-<uuid>` and, with a secret, the
 //    signature of the worker's scheme over an EMPTY body (the checker sends no body). 2xx is ok.
-//  - telegram: a company bot gets its webhook registered (TelegramBots, telegram.ts); a registration that fails answers why
-//    (`telegramRegisterError`: the token refused, Telegram unreachable); a test message itself waits for T-311.
-//  - email, push: the senders live in the worker (T-052, T-054); the API cannot send them yet (T-311): `ok: false` with that reason.
+//  - telegram (T-333): a company bot gets its webhook registered (TelegramBots, telegram.ts); a registration that fails answers why
+//    (`telegramRegisterError`: the token refused, Telegram unreachable); then the bot sends the fixed TELEGRAM_TEST_TEXT to the saved
+//    chat (telegram.ts sendTelegramTest). The shared Dozor bot sends nothing (INTERIM Q-114: TEST_ERRORS.sharedBot).
+//  - email (T-333): only to the addresses of the channel that are the verified sign-in email of a current member (memberSignInAddresses,
+//    read in step 1), with the fixed EMAIL_TEST_TEXT through the SMTP mailer of the process, once per channel per EMAIL_TEST.cooldownMs.
+//  - push (T-333): an outbox row of source `channel_test` written in step 1 (queuePushTest); the worker sends it to the caller's own
+//    phones (apps/worker/src/notifier/channel-test). `ok: true` means the test was queued.
 import { randomUUID } from 'node:crypto';
 import { webhookCanonicalString } from '@dozor/core/notify';
 import { signWebhook } from '@dozor/crypto/hmac';
@@ -30,11 +34,27 @@ import {
 } from '@dozor/checkers/cloud';
 import type { ProbeCaps } from '../../app/index.ts';
 import { cloudProbeSettings } from '../checks/probe.ts';
-import type { RegisterFailure } from './telegram.ts';
+import type { SmtpTransport } from '../mail/mailer.ts';
+import type { Tenant } from './store.ts';
+import { type RegisterFailure, type SendFailure, sendTelegramTest, type TelegramChat, type TelegramSendOptions } from './telegram.ts';
+
+/** A company bot and the chat of its channel (telegram.ts telegramChatOf); the token is read in step 1. */
+export interface TelegramBotTarget {
+  readonly token: Hidden<string>;
+  readonly chat: TelegramChat;
+}
 
 export type TestRequest =
   | { readonly type: 'webhook'; readonly url: string; readonly secret: Hidden<string> | null }
-  | { readonly type: 'telegram' | 'email' | 'push'; readonly channelId: string };
+  /** `bot` absent: nothing to send with (answered `unsupported`). The shared bot never gets here (Q-114, the caller answers sharedBot). */
+  | { readonly type: 'telegram'; readonly channelId: string; readonly bot?: TelegramBotTarget }
+  /**
+   * `to`: the addresses of the channel that are the verified sign-in email of a current member (memberSignInAddresses, step 1);
+   * `skipped`: the channel has other addresses, which get no test. `to` absent: answered `unsupported`.
+   */
+  | { readonly type: 'email'; readonly channelId: string; readonly to?: readonly string[]; readonly skipped?: boolean }
+  /** A push test is an outbox row written in step 1 (queuePushTest); the tester itself sends none. */
+  | { readonly type: 'push'; readonly channelId: string };
 
 export interface TestResult {
   readonly ok: boolean;
@@ -63,6 +83,26 @@ export const TEST_ERRORS = Object.freeze({
   botRefused: 'Telegram refused the bot token of the channel: check the token in its secret',
   /** A company bot: Telegram did not answer setWebhook, answered 5xx, or the connection failed. */
   botUnreachable: 'Telegram could not be reached to register the webhook of the bot',
+  /** The chat id or topic of the channel is not of the form Telegram takes (telegram.ts telegramChatOf). */
+  chatMalformed: 'the chat of the channel is not a Telegram chat id or @username',
+  /** sendMessage answered 400 or 403: no such chat, or the bot is not a member of it. */
+  chatRefused: 'Telegram refused the message: check the chat id and that the bot is in the chat',
+  /** sendMessage answered 429. */
+  telegramBusy: 'Telegram asked to wait before the next message: try again later',
+  /** sendMessage did not answer, answered 5xx, or the connection failed. */
+  telegramUnreachable: 'Telegram could not be reached to send the test message',
+  /** No SMTP_URL on this server (mail/mailer.ts SMTP_MAILER is null). */
+  mailOff: 'mail is not configured on this server',
+  /** None of the addresses is the verified sign-in email of a member of the company: nothing is sent. */
+  emailNoMember: 'a test goes only to addresses that are the verified sign-in email of a member of the company: this channel has none',
+  /** The members' addresses got the test, the others did not. */
+  emailSomeSkipped: 'the test went only to the addresses that are the verified sign-in email of a member; the other addresses got none',
+  /** The per-channel cooldown of EMAIL_TEST (or PUSH_TEST, per channel and caller) has not run out. */
+  cooldown: 'a test of this channel was sent a moment ago: wait a minute before the next one',
+  /** The mail server refused the test or did not answer for at least one address. */
+  mailFailed: 'the mail server did not accept the test',
+  /** The caller has no iOS or Android device with the Dozor app (devices of the caller). */
+  pushNoDevice: 'a push test goes to your own phones: sign in to the Dozor app on a phone first',
 });
 
 /** The answer of a company bot's test whose webhook was not registered (telegram.ts RegisterResult): the reason, never the token. */
@@ -79,6 +119,147 @@ export function telegramRegisterError(reason: RegisterFailure): TestResult {
       // a reason this file does not know: still a failed test, never `ok`
       return { ok: false, error: TEST_ERRORS.botUnreachable };
   }
+}
+
+/** The answer of a company bot's test message that was not sent (telegram.ts SendResult): the reason, never the token or the chat. */
+export function telegramSendError(reason: SendFailure): TestResult {
+  switch (reason) {
+    case 'token_refused':
+      return { ok: false, error: TEST_ERRORS.botRefused };
+    case 'chat_refused':
+      return { ok: false, error: TEST_ERRORS.chatRefused };
+    case 'rate_limited':
+      return { ok: false, error: TEST_ERRORS.telegramBusy };
+    default:
+      return { ok: false, error: TEST_ERRORS.telegramUnreachable };
+  }
+}
+
+/**
+ * PARAMETER (not in the spec; BUSINESS_LOGIC 12 asks for a rate limit of test requests): one email test per channel a minute, in the
+ * memory of this process like every limit of the API (app/rate-limit.ts, Q-72): with N API processes a channel gets up to N tests a
+ * minute. At most 20 addresses (contracts EmailConfig), sent one after the other (the process mailer is shared with the sign-in mail).
+ */
+export const EMAIL_TEST = Object.freeze({ cooldownMs: 60_000, maxCooldowns: 10_000 });
+
+/** The test mail: fixed, Russian like every company channel (DECISIONS T-264), nothing of the company, the channel or the caller. */
+export const EMAIL_TEST_TEXT = Object.freeze({
+  subject: 'Dozor: тестовое письмо',
+  text: 'Это тестовое письмо канала уведомлений Dozor. Если вы его получили, канал работает.\n\nВаш адрес указан в канале уведомлений компании, в которой вы состоите.\n',
+});
+
+/**
+ * One claim per key until `cooldownMs` has passed, on a monotonic clock (a wall clock set back would lock a channel out). Bounded: the
+ * claims are kept in the order they were made, expired ones are dropped from the front; with `max` live claims a new key is refused
+ * (fails closed), never an old one forgotten early. A clock that gives no finite number refuses too.
+ */
+export class TestCooldown {
+  readonly #until = new Map<string, number>();
+  readonly #ms: number;
+  readonly #max: number;
+  readonly #now: () => number;
+
+  constructor(cooldownMs: number, options: { readonly max?: number; readonly now?: () => number } = {}) {
+    const max = options.max ?? EMAIL_TEST.maxCooldowns;
+    if (!Number.isSafeInteger(cooldownMs) || cooldownMs < 1) throw new RangeError('cooldownMs must be a positive integer');
+    if (!Number.isSafeInteger(max) || max < 1) throw new RangeError('max must be a positive integer');
+    this.#ms = cooldownMs;
+    this.#max = max;
+    this.#now = options.now ?? (() => performance.now());
+  }
+
+  /** true: the key may run now and is claimed for the cooldown; false: claimed less than the cooldown ago (or no room, or no clock). */
+  claim(key: string): boolean {
+    const now = this.#now();
+    if (!Number.isFinite(now)) return false;
+    for (const [held, until] of this.#until) {
+      if (until > now) break;
+      this.#until.delete(held);
+    }
+    const until = this.#until.get(key);
+    if (until !== undefined && until > now) return false;
+    if (this.#until.size >= this.#max) return false;
+    // a key claimed again goes to the end, so the map stays in the order of expiry (one cooldown for every key)
+    this.#until.delete(key);
+    this.#until.set(key, now + this.#ms);
+    return true;
+  }
+}
+
+/** The addresses of an email channel config (contracts EmailConfig), lower-cased and without repeats; null when it is not that shape. */
+export function channelAddresses(config: unknown): string[] | null {
+  const list: unknown = typeof config === 'object' && config !== null ? Reflect.get(config, 'addresses') : undefined;
+  if (!Array.isArray(list) || list.length === 0 || list.length > 20) return null;
+  const out = new Set<string>();
+  for (const value of list) {
+    if (typeof value !== 'string' || value.length < 3 || value.length > 254) return null;
+    out.add(value.toLowerCase());
+  }
+  return [...out];
+}
+
+/**
+ * Step 1 of an email test, in the transaction of the request: the addresses of the channel that are, compared without case (users.email is
+ * citext), the verified sign-in email (users.email_verified_at set) of a current member of the company. `to` holds the address as the
+ * account stores it, sorted; `skipped` tells whether the channel had other addresses. null: the config is not an email config.
+ * A channel address that is not such an email never gets a test: an admin may save any address, but a test must not become a way to
+ * mail strangers (T-333).
+ */
+export async function memberSignInAddresses(t: Tenant, config: unknown): Promise<{ readonly to: string[]; readonly skipped: boolean } | null> {
+  const addresses = channelAddresses(config);
+  if (addresses === null) return null;
+  const rows = await t.query(
+    `SELECT u.email::text AS email FROM memberships m JOIN users u ON u.id = m.user_id
+      WHERE m.org_id = $1 AND u.email_verified_at IS NOT NULL AND lower(u.email::text) = ANY($2::text[])
+      ORDER BY 1 LIMIT 20`,
+    [t.orgId, addresses],
+  );
+  const to = rows.flatMap((row) => {
+    const email: unknown = row['email'];
+    return typeof email === 'string' && addresses.includes(email.toLowerCase()) ? [email] : [];
+  });
+  return { to, skipped: to.length < addresses.length };
+}
+
+/**
+ * PARAMETER (not in the spec): a push test of one caller on one channel once a minute; the cooldown is read from the outbox (the newest
+ * `scanRows` rows of the company, so the read is bounded whatever the size of the outbox: a company that wrote more rows than that within
+ * the minute may get one test more, to the caller's own phones). A test row has `maxAttempts` attempts within the outbox expiry.
+ */
+export const PUSH_TEST = Object.freeze({ cooldownMs: 60_000, scanRows: 1_000, maxAttempts: 3 });
+
+/** The payload of a push test row (worker notifier/channel-test/payload.ts ChannelTestSchema; channel-test.test.ts pins both). */
+export function pushTestPayload(channelId: string, userId: string): { v: 1; source: 'channel_test'; channel: 'push'; channelId: string; userId: string } {
+  return { v: 1, source: 'channel_test', channel: 'push', channelId: channelId.toLowerCase(), userId: userId.toLowerCase() };
+}
+
+/**
+ * Step 1 of a push test, in the transaction of the request: one outbox row (kind notify, source channel_test) the worker sends to the
+ * iOS and Android devices of the CALLER (a push channel has no address; the caller's own phones are the only target a test may reach).
+ * Locks: the company row FOR KEY SHARE (the outbox row references it), then the channel FOR NO KEY UPDATE, so two tests of one channel
+ * are serialised and the second sees the first row (PUSH_TEST cooldown). Answers without writing when the caller has no device or the
+ * cooldown has not run out, and `null` when the channel is gone (the caller answers 404).
+ */
+export async function queuePushTest(t: Tenant, channelId: string, userId: string): Promise<TestResult | null> {
+  await t.query('SELECT id FROM orgs WHERE id = $1 FOR KEY SHARE', [t.orgId]);
+  const channel = await t.query("SELECT id FROM notification_channels WHERE org_id = $1 AND id = $2 AND type = 'push' FOR NO KEY UPDATE", [t.orgId, channelId]);
+  if (channel.length === 0) return null;
+  const devices = await t.query("SELECT 1 FROM devices WHERE user_id = $1 AND platform IN ('ios', 'android') LIMIT 1", [userId]);
+  if (devices.length === 0) return { ok: false, error: TEST_ERRORS.pushNoDevice };
+  const recent = await t.query(
+    `SELECT 1 FROM (SELECT kind, payload, created_at FROM outbox WHERE org_id = $1 ORDER BY id DESC LIMIT $2) newest
+      WHERE kind = 'notify' AND payload->>'source' = 'channel_test' AND payload->>'channelId' = $3 AND payload->>'userId' = $4
+        AND created_at > now() - $5::float8 * interval '1 millisecond'
+      LIMIT 1`,
+    [t.orgId, PUSH_TEST.scanRows, channelId.toLowerCase(), userId.toLowerCase(), PUSH_TEST.cooldownMs],
+  );
+  if (recent.length > 0) return { ok: false, error: TEST_ERRORS.cooldown };
+  await t.query("INSERT INTO outbox (org_id, kind, payload, max_attempts) VALUES ($1, 'notify', $2::jsonb, $3)", [
+    t.orgId,
+    JSON.stringify(pushTestPayload(channelId, userId)),
+    PUSH_TEST.maxAttempts,
+  ]);
+  return { ok: true, error: null };
 }
 
 const WEBHOOK_OPTIONS: Omit<HttpCheckOptions, 'timeoutMs'> = {
@@ -126,12 +307,27 @@ export interface TesterNetwork {
   /** What the public resolvers are asked over (default the c-ares transport of the checkers); tests give a fake. */
   readonly direct?: DnsTransport;
   readonly dialer?: Dialer;
+  /** Where a company bot's test message goes (default https://api.telegram.org and the global fetch); tests give a fake. */
+  readonly telegram?: TelegramSendOptions;
+}
+
+/** What a tester sends mail with: the SMTP mailer of the process (mail/mailer.ts SMTP_MAILER; null: no SMTP_URL) and the cooldown. */
+export interface TesterMail {
+  readonly transport: SmtpTransport | null;
+  /** Default: a TestCooldown of EMAIL_TEST.cooldownMs for this tester. */
+  readonly cooldown?: TestCooldown;
 }
 
 export class ProductionChannelTester implements ChannelTester {
   readonly #env: ProbeEnv;
+  readonly #telegram: TelegramSendOptions;
+  readonly #mail: SmtpTransport | null;
+  readonly #cooldown: TestCooldown;
 
-  constructor(network: TesterNetwork = {}) {
+  constructor(network: TesterNetwork = {}, mail: TesterMail = { transport: null }) {
+    this.#telegram = network.telegram ?? {};
+    this.#mail = mail.transport;
+    this.#cooldown = mail.cooldown ?? new TestCooldown(EMAIL_TEST.cooldownMs);
     // NODE_ENV=production without CLOUD_PROBE_DENY_CIDRS does not start (as the test runs of checks/probe.ts)
     const cloud = cloudProbeSettings(network.env ?? process.env);
     this.#env = Object.freeze<ProbeEnv>({
@@ -147,7 +343,49 @@ export class ProductionChannelTester implements ChannelTester {
   }
 
   async test(request: TestRequest, signal: AbortSignal): Promise<TestResult> {
-    if (request.type !== 'webhook') return { ok: false, error: TEST_ERRORS.unsupported };
+    switch (request.type) {
+      case 'webhook':
+        return this.#webhook(request, signal);
+      case 'telegram': {
+        if (request.bot === undefined) return { ok: false, error: TEST_ERRORS.unsupported };
+        const sent = await sendTelegramTest(request.bot.token, request.bot.chat, signal, this.#telegram);
+        return sent.ok ? { ok: true, error: null } : telegramSendError(sent.reason);
+      }
+      case 'email':
+        return request.to === undefined ? { ok: false, error: TEST_ERRORS.unsupported } : this.#email(request.channelId, request.to, request.skipped === true, signal);
+      default:
+        // push: the row of the worker is written in step 1 (queuePushTest), nothing is sent from here
+        return { ok: false, error: TEST_ERRORS.unsupported };
+    }
+  }
+
+  /**
+   * The test mail to each member address, one after the other, within TEST_TIMEOUT_MS. The cooldown of the channel is claimed before
+   * the first send and kept whatever the outcome (a server that refuses is not asked again at once). Nothing of a failure is returned or
+   * logged but its class.
+   */
+  async #email(channelId: string, to: readonly string[], skipped: boolean, signal: AbortSignal): Promise<TestResult> {
+    if (to.length === 0) return { ok: false, error: TEST_ERRORS.emailNoMember };
+    const mail = this.#mail;
+    if (mail === null) return { ok: false, error: TEST_ERRORS.mailOff };
+    if (!this.#cooldown.claim(channelId.toLowerCase())) return { ok: false, error: TEST_ERRORS.cooldown };
+    const stop = AbortSignal.any([signal, AbortSignal.timeout(TEST_TIMEOUT_MS)]);
+    for (const address of to) {
+      if (stop.aborted) return { ok: false, error: TEST_ERRORS.timedOut };
+      try {
+        await mail.mailer.send(
+          { to: address, subject: EMAIL_TEST_TEXT.subject, text: EMAIL_TEST_TEXT.text, messageId: `<dozor-test-${randomUUID()}@${mail.domain}>`, kind: 'notification' },
+          { signal: stop },
+        );
+      } catch {
+        // a MailerError (refused, busy, unknown) or an abort: the class of the outcome only, never the address or the answer of the server
+        return { ok: false, error: stop.aborted ? TEST_ERRORS.timedOut : TEST_ERRORS.mailFailed };
+      }
+    }
+    return skipped ? { ok: false, error: TEST_ERRORS.emailSomeSkipped } : { ok: true, error: null };
+  }
+
+  async #webhook(request: Extract<TestRequest, { type: 'webhook' }>, signal: AbortSignal): Promise<TestResult> {
     const split = splitUrl(request.url);
     if (split === null) return { ok: false, error: TEST_ERRORS.refused };
     let headers;

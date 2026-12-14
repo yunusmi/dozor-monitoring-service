@@ -52,8 +52,9 @@ const capture: InviteDelivery = {
     const [row] = await scope.query('SELECT email, invited_by FROM invites WHERE id = $1', [letter.inviteId]);
     const invitedBy = row?.['invited_by'];
     const captured = { ...letter, email: String(row?.['email']), invitedBy: typeof invitedBy === 'string' ? invitedBy : null };
-    // like the outbox row: only a committed invite has a letter
-    scope.transaction.afterCommit(() => void letters.push(captured));
+    // Kept when written: a tenant scope has no commit hook (@dozor/database refuses transaction.afterCommit, forbidden_statement), and
+    // deliver is the last write of create and resend, so a request that fails before it (failDelivery included) keeps no letter.
+    letters.push(captured);
   },
 };
 const logs: string[] = [];

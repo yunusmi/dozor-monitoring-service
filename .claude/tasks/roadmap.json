@@ -11743,14 +11743,14 @@
       "owns": [
         "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each listed minor fixed or documented with a test that fails without the fix"
       ],
       "evidence": [],
-      "review": null,
+      "review": "r1 CHANGES_REQUESTED: purge memory trusts a short SKIP LOCKED page (secret retention, Q-65)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-14T21:46:29.550Z"
     },

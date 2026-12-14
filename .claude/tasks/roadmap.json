@@ -12936,7 +12936,7 @@
         "apps/web/src/features/heartbeat/fake.ts",
         "apps/web/src/features/heartbeat/contract.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "contracts-boundary.test.ts green",
         "heartbeat tests green",

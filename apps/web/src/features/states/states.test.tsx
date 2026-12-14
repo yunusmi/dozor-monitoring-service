@@ -207,7 +207,7 @@ describe('X8 banners', () => {
     const node = (
       <>
         <NoticeBanner kind="agent" name="dev-box" minutes={14} checks={6} />
-        <NoticeBanner kind="channel" queued={3} minutes={60} />
+        <NoticeBanner kind="channel" name="Дежурные" problem="bot_removed" queued={3} minutes={60} />
         <NoticeBanner kind="secret" name="yc-root-ca" days={20} checks={2} />
         <NoticeBanner kind="updated" version="1.3" text="Исправление ретраев webhook и новые проверки Kafka." />
       </>
@@ -216,7 +216,10 @@ describe('X8 banners', () => {
     const agent = (await screen.findByText('Агент dev-box не на связи 14 мин')).closest('.dz-banner');
     expect(agent?.className).toContain('dz-banner-problem');
     expect(screen.getByText(/6 проверок за ним помечены «нет данных»/)).toBeTruthy();
-    expect(screen.getByText(/3 алерта ждут в очереди/)).toBeTruthy();
+    const channel = screen.getByText('Telegram не принимает сообщения · Дежурные').closest('.dz-banner');
+    expect(channel?.className).toContain('dz-banner-problem');
+    // the mockup's text
+    expect(screen.getByText('Бота удалили из чата. 3 алерта ждут в очереди и будут погашены через 60 мин.')).toBeTruthy();
     expect(screen.getByText('От него зависят 2 проверки.')).toBeTruthy();
     const secret = screen.getByText('Секрет yc-root-ca истекает через 20 дней').closest('.dz-banner');
     expect(secret?.className).not.toContain('dz-banner-problem');
@@ -255,6 +258,50 @@ describe('X8 banners: what the signals of the API can say', () => {
     expect(screen.getByText('Проверки его сейчас не используют.')).toBeTruthy();
     expect(screen.getByText('Секрет soon истекает через 1 день')).toBeTruthy();
     expect(screen.getByText('От него зависят 5 проверок.')).toBeTruthy();
+  });
+
+  it('a Telegram channel: the reason per problem kind, a kind of a newer server, and what happens to the queue', async () => {
+    const app = await renderProbe(
+      <>
+        <NoticeBanner kind="channel" name="c1" problem="no_rights" queued={1} minutes={59} />
+        <NoticeBanner kind="channel" name="c2" problem="chat_not_found" queued={5} minutes={1} />
+        <NoticeBanner kind="channel" name="c3" problem="topic_not_found" queued={0} minutes={null} />
+        <NoticeBanner kind="channel" name="c4" problem="chat_migrated" queued={2} minutes={0} />
+        <NoticeBanner kind="channel" name="c5" problem="bot_token_invalid" queued={21} minutes={null} />
+        <NoticeBanner kind="channel" name="c6" problem="flood_wait" queued={Number.NaN} minutes={Number.NaN} />
+        <NoticeBanner kind="channel" name="c7" problem="bot_removed" queued={4} minutes={-3} />
+        <NoticeBanner kind="channel" name="c8" problem="bot_removed" queued={-2} minutes={30} />
+      </>,
+      role('admin'),
+    );
+    const text = (name: string): string | null | undefined => screen.getByText(`Telegram не принимает сообщения · ${name}`).closest('.dz-banner')?.textContent;
+    await screen.findByText('Telegram не принимает сообщения · c1');
+    expect(text('c1')).toContain('У бота нет прав писать в чат. 1 алерт ждёт в очереди и будет погашен через 59 мин.');
+    expect(text('c2')).toContain('Чат не найден. 5 алертов ждут в очереди и будут погашены через 1 мин.');
+    expect(text('c3')).toContain('Тема в чате не найдена. Новые алерты в этот канал не дойдут, пока его не исправят.');
+    expect(text('c4')).toContain('Группа стала супергруппой, у чата новый адрес. 2 алерта ждут в очереди и будут погашены в ближайшую минуту.');
+    expect(text('c5')).toContain('Токен бота отозван или неверен. 21 алерт ждёт в очереди.');
+    expect(text('c6')).toContain('Чат не принимает сообщения бота. Новые алерты в этот канал не дойдут, пока его не исправят.');
+    expect(text('c7')).toContain('Бота удалили из чата. 4 алерта ждут в очереди и будут погашены в ближайшую минуту.');
+    expect(text('c8')).toContain('Бота удалили из чата. Новые алерты в этот канал не дойдут, пока его не исправят.');
+    // every one is a problem with the administrator's button to the notification settings
+    expect(within(screen.getByRole('main')).getAllByRole('button', { name: 'Проверить канал' })).toHaveLength(8);
+    fireEvent.click(within(screen.getByRole('main')).getAllByRole('button', { name: 'Проверить канал' })[0] as HTMLElement);
+    await waitFor(() => { expect(path(app)).toBe('/settings/notifications'); });
+  });
+
+  it('a Telegram channel in English', async () => {
+    await renderProbe(
+      <>
+        <NoticeBanner kind="channel" name="ops" problem="bot_removed" queued={1} minutes={60} />
+        <NoticeBanner kind="channel" name="dev" problem="no_rights" queued={0} minutes={null} />
+      </>,
+      { role: 'viewer', locale: 'en' },
+    );
+    expect(await screen.findByText('Telegram does not accept messages · ops')).toBeTruthy();
+    expect(screen.getByText('The bot was removed from the chat. 1 alert waits in the queue and will be dropped in 60 min.')).toBeTruthy();
+    expect(screen.getByText('The bot has no right to post in the chat. New alerts will not reach this channel until it is fixed.')).toBeTruthy();
+    expect(within(screen.getByRole('main')).queryByRole('button')).toBeNull();
   });
 });
 

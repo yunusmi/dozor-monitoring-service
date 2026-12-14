@@ -6,7 +6,7 @@ import { useSession } from '../../app/services';
 import { hasRole } from '../../app/session/types';
 import { NoticeBanner } from './Banners';
 import { messages } from './messages';
-import { agentNotices, secretNotices, type NoticeParams, type NoticeSource } from './notices';
+import { agentNotices, channelNotices, secretNotices, type NoticeParams, type NoticeSource } from './notices';
 import './states.css';
 
 /** How often the signals are read again while the screen is open (a hidden tab does not poll); the `agent.status` event also refreshes them. */
@@ -15,7 +15,9 @@ export const NOTICE_POLL_MS = 60_000;
 const retryOnce = (count: number, error: unknown): boolean => count < 1 && isRetryable(error);
 
 /**
- * X8 on the overview: a banner per agent that went offline (the environment in view; members with the whole company in scope) and
+ * X8 on the overview: a banner per agent that went offline (the environment in view; members with the whole company in scope), per
+ * Telegram channel whose chat refuses messages (every member: GET /telegram/problems is a `view` read of the company; the button to the
+ * channel settings is the administrator's) and
  * per CA secret that expires soon (only for an administrator with the whole company in scope: GET /secrets is theirs, and they renew it). The banners are an aid next to the screen's own data: a
  * signal that cannot be read shows no banner and no error of its own (the overview stays usable), and the next poll tries again.
  */
@@ -30,15 +32,20 @@ export function DozorNotices({ source, now, params }: { source: NoticeSource; no
   const maySecrets = mayAgents && hasRole(company.role, 'admin');
   const agents = useQuery({ queryKey: queryKey(scope, 'agents', 'notices'), queryFn: ({ signal }) => source.agents(signal), retry: retryOnce, refetchInterval: NOTICE_POLL_MS, enabled: mayAgents });
   const secrets = useQuery({ queryKey: queryKey(scope, 'secrets', 'notices'), queryFn: ({ signal }) => source.secrets(signal), retry: retryOnce, refetchInterval: NOTICE_POLL_MS, enabled: maySecrets });
+  // under the `channels` resource: a change of a channel on the notifications page (which invalidates `channels`) reads it again
+  const telegram = useQuery({ queryKey: queryKey(scope, 'channels', 'telegram-problems'), queryFn: ({ signal }) => source.telegram(signal), retry: retryOnce, refetchInterval: NOTICE_POLL_MS, enabled: orgId !== '' });
 
   const at = now();
   const offline = !mayAgents || agents.data === undefined ? { shown: [], more: 0 } : agentNotices(agents.data, environment?.id ?? null, at, params.maxAgents);
+  const refusing = orgId === '' || telegram.data === undefined ? { shown: [], more: 0 } : channelNotices(telegram.data, params.maxChannels);
   const expiring = maySecrets && secrets.data !== undefined ? secretNotices(secrets.data, at, params.secretWithinDays) : [];
-  if (offline.shown.length === 0 && expiring.length === 0) return null;
+  if (offline.shown.length === 0 && offline.more === 0 && refusing.shown.length === 0 && refusing.more === 0 && expiring.length === 0) return null;
   return (
     <section className="states-notices" aria-label={t('noticesLabel')}>
       {offline.shown.map((n, i) => <NoticeBanner key={`agent-${String(i)}-${n.name}`} {...n} />)}
       {offline.more > 0 && <p className="states-more dz-text-muted">{t('agentsMore', { count: offline.more })}</p>}
+      {refusing.shown.map((n, i) => <NoticeBanner key={`channel-${String(i)}-${n.name}`} {...n} />)}
+      {refusing.more > 0 && <p className="states-more dz-text-muted">{t('channelsMore', { count: refusing.more })}</p>}
       {expiring.map((n, i) => <NoticeBanner key={`secret-${String(i)}-${n.name}`} {...n} />)}
     </section>
   );

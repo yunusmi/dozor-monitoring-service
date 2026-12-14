@@ -5,6 +5,8 @@
 //    (an incident that is not resolved, any event but recovery) a one-time ACTION TOKEN is made (`dz_ack_`, 256 random bits), and only
 //    its SHA-256 is stored in ack_tokens, bound to the incident and the member, valid for ACK_TOKEN_TTL_MS, actions ACK, ESCALATE, SNOOZE.
 //    The API (apps/api/src/modules/push) takes it once, for that incident only. Every attempt makes a token of its own.
+//    Beside the token goes the escalation level of the page (T-312, payload.ts pageLevel), read in the same transaction from the fan-out
+//    message of the delivery and the outbox after it; when it is not known exactly, none is sent (the app reads the incident instead).
 // 2. After the commit: one request per device, in parallel (apns.ts, fcm.ts). No transaction waits for Apple or Google.
 // 3. A device the provider calls invalid (APNs 410, FCM UNREGISTERED; never BadDeviceToken) is removed in a scope of the member
 //    (app.user_id: the `self` policy of devices), only while it still holds the token that was refused.
@@ -23,13 +25,13 @@ import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
 import { loadContact, loadRoundPlace, loadTemplate, loadUserLocale } from '../core/load.ts';
 import { MAX_VALUE_LENGTH, SCOPE_TIMEOUT_MS } from '../core/params.ts';
-import type { Delivery, Notice, Target } from '../core/payload.ts';
+import { type Delivery, type Notice, readMessage, type Target } from '../core/payload.ts';
 import { builtInText, type MessageFacts, normaliseTemplate, subjectOf, templateContext } from '../core/render.ts';
 import type { Query } from '../core/rows.ts';
 import { noticeTexts } from '../oncall/texts.ts';
 import type { ApnsClient } from './apns.ts';
 import type { FcmClient } from './fcm.ts';
-import { apnsMessage, fcmMessage, type PushContent, type PushIncident } from './payload.ts';
+import { apnsMessage, fcmMessage, type PageOrigin, pageLevel, type PushContent, type PushIncident } from './payload.ts';
 import type { ProviderResult } from './provider.ts';
 
 /**
@@ -244,6 +246,7 @@ export class PushSender implements MessageHandler {
     const builtIn = delivery.event === 'round_invalid' || delivery.event === 'escalation_invalid';
     const texts = pushTexts(facts, builtIn ? null : await loadTemplate(query, orgId, delivery.event, 'push'));
     let token: string | null = null;
+    let level: number | null = null;
     let expiresAtMs = now + NOTICE_TTL_MS;
     // Something to act on: an incident that is not resolved, and not the message of its recovery.
     if (incident !== null && incident.status !== 'resolved' && delivery.event !== 'recovery') {
@@ -255,13 +258,27 @@ export class PushSender implements MessageHandler {
       );
       token = issued.token;
       expiresAtMs = ms(rows[0]?.['expires_at']) ?? now + ACK_TOKEN_TTL_MS;
+      // T-312: the level of this page travels with its token (the app's expect_level); read in this transaction, with the token. The
+      // incident row was read before the outbox: an escalation committed in between is seen by the outbox read, so no level is sent.
+      level = pageLevel(await loadPageOrigin(query, orgId, delivery), incident.currentLevel);
     }
     const content: PushContent = {
       event: delivery.event,
       severity: incident?.severity ?? facts.severity,
       alertTitle: texts.title,
       alertBody: texts.body,
-      incident: incident === null ? null : { id: incident.id, number: incident.number, severity: incident.severity, title: incident.title, envId: incident.envId, escalateAtMs: incident.escalateAtMs },
+      incident:
+        incident === null
+          ? null
+          : {
+              id: incident.id,
+              number: incident.number,
+              severity: incident.severity,
+              title: incident.title,
+              envId: incident.envId,
+              escalateAtMs: incident.escalateAtMs,
+              escalationLevel: level,
+            },
       actionToken: token,
       // T-314: the person paged, so the app of another account on the same phone refuses the page and its token (T-317).
       recipient: userId,
@@ -314,17 +331,45 @@ export async function loadDevices(query: Query, userId: string): Promise<DeviceR
   });
 }
 
-/** The incident as a push needs it: core/load.ts loadIncident plus the escalation time (iOS Live Activity). */
+/** The incident as a push needs it: core/load.ts loadIncident plus the escalation time (iOS Live Activity) and level. */
 export interface PushIncidentRow extends PushIncident {
   readonly status: string;
   readonly envName: string;
   readonly serviceName: string | null;
   readonly startedAtMs: number | null;
+  /** The stored escalation_level now, as read (pageLevel accepts only a whole number >= 0); not necessarily the level of the page. */
+  readonly currentLevel: unknown;
+}
+
+/**
+ * Where the page came from (pageLevel): the fan-out message of the delivery (its parent outbox row) and whether an escalation message of
+ * the same incident was written after it. null when the parent is gone, unreadable or about another incident or audience: no level then.
+ * Only `escalation` messages of the incident are looked for, from the parent on, by the key of the outbox (org_id, id).
+ */
+export async function loadPageOrigin(query: Query, orgId: string, delivery: Delivery): Promise<PageOrigin | null> {
+  const { subject } = delivery;
+  if (subject.type !== 'incident') return null;
+  const rows = await query('SELECT kind, payload FROM outbox WHERE org_id = $1 AND id = $2', [orgId, delivery.parent]);
+  const row = rows[0];
+  if (row === undefined) return null;
+  const message = readMessage(str(row['kind']), row['payload']);
+  if (message?.kind !== 'incident' || message.payload.incidentId !== subject.incidentId || message.payload.audience !== subject.audience) return null;
+  const { audience, index } = message.payload;
+  if (audience === 'escalation' && index !== undefined) return { audience, index, steppedSince: false };
+  const later = await query(
+    `SELECT 1 FROM outbox
+      WHERE org_id = $1 AND id > $2 AND kind = 'notify' AND payload->>'source' = 'incident' AND payload->>'incidentId' = $3
+        AND payload->>'audience' = 'escalation'
+      LIMIT 1`,
+    [orgId, delivery.parent, subject.incidentId],
+  );
+  return { audience, index: index ?? null, steppedSince: later.length > 0 };
 }
 
 export async function loadPushIncident(query: Query, orgId: string, incidentId: string): Promise<PushIncidentRow | null> {
   const rows = await query(
-    `SELECT i.id, i.number, i.title, i.status, i.severity, i.env_id, i.started_at, i.escalate_at, e.name AS env_name, s.name AS service_name
+    `SELECT i.id, i.number, i.title, i.status, i.severity, i.env_id, i.started_at, i.escalate_at, i.escalation_level,
+            e.name AS env_name, s.name AS service_name
        FROM incidents i
        JOIN environments e ON e.org_id = i.org_id AND e.id = i.env_id
        LEFT JOIN services s ON s.org_id = i.org_id AND s.id = i.root_service_id
@@ -344,5 +389,6 @@ export async function loadPushIncident(query: Query, orgId: string, incidentId: 
     serviceName: typeof row['service_name'] === 'string' ? row['service_name'] : null,
     startedAtMs: ms(row['started_at']),
     escalateAtMs: ms(row['escalate_at']),
+    currentLevel: row['escalation_level'],
   };
 }

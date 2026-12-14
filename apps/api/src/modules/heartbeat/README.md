@@ -9,4 +9,6 @@ sweep (`apps/worker/src/checks/heartbeat`) judges the runs and writes the result
   never recorded, so a job whose signals are all refused is reported as a missed heartbeat.
   **Risk:** customers behind one NAT or proxy share the address window; behind a proxy list it in TRUSTED_PROXIES or the whole proxy is
   one address. Raise `address` in `heartbeatModule(rules)` for such a deployment.
-- Not here: `/hb/{token}` (Q-05), an audited reveal of the URL (needs a contract endpoint), retention of `heartbeat_runs`.
+- The ping URL is shown again by `GET /api/v1/checks/{id}/heartbeat-url` of the checks module (T-209: people who may change the check,
+  audited without the token); no answer of a check carries the token.
+- Not here: `/hb/{token}` (Q-05), retention of `heartbeat_runs`.

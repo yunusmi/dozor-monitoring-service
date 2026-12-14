@@ -1,6 +1,8 @@
 // What one signal of a job does in the transaction of its request:
-//  1. the check is read again with a KEY SHARE lock (a deletion waits, a token replaced since the guard is seen) and the token of the
-//     path is compared with the stored hash in constant time; anything else is the one `not_found` of the authenticator;
+//  1. the company row is locked FOR KEY SHARE first (backend.md, Row locks: company, then check: a signal waiting behind a lock of the
+//     whole company holds no lock on the check), then the check is read again with a KEY SHARE lock (a deletion waits, a token replaced
+//     since the guard is seen) and the token of the path is compared with the stored hash in constant time; anything else is the one
+//     `not_found` of the authenticator;
 //  2. one row of heartbeat_runs (the time is the database's);
 //  3. for a signal that can change the verdict (not /start, which satisfies nothing under the provisional rules of Q-35) the check is
 //     due now: the heartbeat sweep of the worker (apps/worker/src/checks/heartbeat) judges it at once and writes the result of the round

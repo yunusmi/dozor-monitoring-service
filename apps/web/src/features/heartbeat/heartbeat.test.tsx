@@ -2,10 +2,11 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { mount, type Who } from '../agents/harness.test-utils';
-import { createFakeHeartbeatSource, SERVICE_ID } from './fake';
+import { ApiError } from '../../app/public';
+import { createFakeHeartbeatSource, notFound, SERVICE_ID } from './fake';
 import { HeartbeatView, REVEAL_MS } from './HeartbeatPage';
-import { canEditHeartbeat, scheduleProblems } from './rules';
-import { maskedPingUrl, parseChecks, parseRuns, pingUrl, tokenOf } from './source';
+import { canEditHeartbeat, canRevealPingUrl, scheduleProblems } from './rules';
+import { maskedPingUrl, parseChecks, parseRevealPath, parseRuns, pingCommand, pingUrl } from './source';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -28,15 +29,36 @@ async function page(source = createFakeHeartbeatSource(), who: Who = ENG) {
 }
 
 const UUID = '5b1f6f3a-8d3e-4c63-9a52-0d3b6f1c2a11';
-const row = (extra: object = {}) => ({ id: UUID, service_id: UUID, kind: 'heartbeat', severity: 'critical', env_ids: null, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', config: { cron: '0 2 * * *', tz: 'Europe/Moscow', grace_min: 15, token: SECRET }, ...extra });
+const row = (extra: object = {}) => ({ id: UUID, service_id: UUID, kind: 'heartbeat', severity: 'critical', env_ids: null, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', config: { cron: '0 2 * * *', tz: 'Europe/Moscow', grace_min: 15 }, ...extra });
+const PATH = `/api/v1/heartbeat/${SECRET}`;
 
 describe('source', () => {
-  it('cuts the token off the checks that are cached, and finds it on demand', () => {
+  it('reads a heartbeat without a token; a stray token of an older server is dropped before anything is cached', () => {
     const [check] = parseChecks([row()]);
-    expect(check).toMatchObject({ cron: '0 2 * * *', hasToken: true });
-    expect(JSON.stringify(check)).not.toContain('SECRET');
-    expect(tokenOf([row()], UUID)).toBe(SECRET);
-    expect(tokenOf([row({ config: { cron: '0 2 * * *', tz: 'UTC', grace_min: 1 } })], UUID)).toBeNull();
+    expect(check).toEqual({ id: UUID, serviceId: UUID, cron: '0 2 * * *', tz: 'Europe/Moscow', graceMin: 15, envIds: null });
+    const [stray] = parseChecks([row({ config: { cron: '0 2 * * *', tz: 'Europe/Moscow', grace_min: 15, token: SECRET } })]);
+    expect(JSON.stringify(stray)).not.toContain('SECRET');
+  });
+  it('the reveal answer gives the ping path only when it is the ping prefix and exactly its token', () => {
+    expect(parseRevealPath({ token: SECRET, path: PATH })).toBe(PATH);
+    for (const bad of [
+      { token: SECRET, path: `/api/v1/heartbeat/other` },
+      { token: SECRET, path: `https://evil.test/api/v1/heartbeat/${SECRET}` },
+      { token: "a';rm -rf ~;'", path: "/api/v1/heartbeat/a';rm -rf ~;'" },
+      { token: '', path: '/api/v1/heartbeat/' },
+      { token: SECRET },
+      null,
+    ]) {
+      expect(() => parseRevealPath(bad), JSON.stringify(bad)).toThrow();
+      // the error names no value of the answer
+      try { parseRevealPath(bad); } catch (error) { expect(String(error)).not.toContain('SECRET'); }
+    }
+  });
+  it('the command is a POST without a body, the URL always single-quoted', () => {
+    expect(pingCommand(`https://x.test${PATH}`)).toBe(`curl -fsS -m 10 -X POST 'https://x.test${PATH}'`);
+    expect(pingCommand(`https://x.test${PATH}`)).not.toContain(' -d');
+    expect(pingCommand("https://x.test/a'b")).toBe(`curl -fsS -m 10 -X POST 'https://x.test/a'\\''b'`);
+    expect(pingUrl('https://x.test', PATH)).toBe(`https://x.test${PATH}`);
   });
   it('skips other kinds and aggregated points', () => {
     expect(parseChecks([{ ...row(), kind: 'http' }, { kind: 'novel', id: 'x' }])).toEqual([]);
@@ -45,12 +67,19 @@ describe('source', () => {
   });
   it('the masked URL has no part of the token', () => {
     expect(maskedPingUrl('https://x.test')).not.toContain(SECRET.slice(0, 2));
-    expect(pingUrl('https://x.test', 'a b')).toBe('https://x.test/api/v1/heartbeat/a%20b');
+    expect(maskedPingUrl('https://x.test')).toMatch(/^https:\/\/x\.test\/api\/v1\/heartbeat\/•+$/);
   });
 });
 
 describe('rules', () => {
-  const check = { id: 'c', serviceId: 's', cron: '', tz: '', graceMin: 1, envIds: null, hasToken: true };
+  const check = { id: 'c', serviceId: 's', cron: '', tz: '', graceMin: 1, envIds: null };
+  it('the ping URL follows the rule of the server: whoever may change the check (T-209)', () => {
+    const limited = { role: 'engineer', unrestrictedScope: false, environmentIds: ['e1'], companyEnvironmentIds: ['e1', 'e2'] };
+    expect(canRevealPingUrl(limited, check, ['e1'])).toBe(true);
+    expect(canRevealPingUrl(limited, check, ['e1', 'e2'])).toBe(false);
+    expect(canRevealPingUrl({ role: 'viewer', unrestrictedScope: true, environmentIds: [], companyEnvironmentIds: ['e1'] }, check, ['e1'])).toBe(false);
+    expect(canRevealPingUrl({ role: 'admin', unrestrictedScope: true, environmentIds: [], companyEnvironmentIds: ['e1'] }, check, ['e1'])).toBe(true);
+  });
   it('env_ids null means the environments of the service, not all: a limited member must cover them', () => {
     const limited = { role: 'engineer', unrestrictedScope: false, environmentIds: ['e1'], companyEnvironmentIds: ['e1', 'e2'] };
     expect(canEditHeartbeat({ role: 'engineer', unrestrictedScope: true, environmentIds: [], companyEnvironmentIds: ['e1', 'e2'] }, check, ['e1', 'e2'])).toBe(true);
@@ -73,12 +102,14 @@ describe('X5 heartbeat', () => {
     const source = await page();
     expect(document.body.textContent).not.toContain(SECRET);
     // the masked URL holds characters a shell would treat as syntax, so it is quoted
-    expect(screen.getByLabelText('Адрес скрыт').textContent).toMatch(/curl -fsS -m 10 'http/);
+    expect(screen.getByLabelText('Адрес скрыт').textContent).toMatch(/curl -fsS -m 10 -X POST 'http/);
+    // nothing is asked of the audited reveal until the button is pressed
+    expect(source.calls).not.toContain('revealPath');
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     click(screen.getByRole('button', { name: 'Показать адрес' }));
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    expect(source.calls).toContain('revealToken');
-    expect(document.body.textContent).toContain(SECRET);
+    expect(source.calls.filter((c) => c === 'revealPath')).toHaveLength(1);
+    expect(document.body.textContent).toContain(`curl -fsS -m 10 -X POST '${window.location.origin}${PATH}'`);
     act(() => { vi.advanceTimersByTime(REVEAL_MS + 1); });
     expect(document.body.textContent).not.toContain(SECRET);
     expect(screen.getByRole('button', { name: 'Показать адрес' })).toBeTruthy();
@@ -100,9 +131,9 @@ describe('X5 heartbeat', () => {
     expect(everything()).not.toContain(SECRET);
     click(screen.getByRole('button', { name: 'Показать адрес' }));
     await screen.findByRole('button', { name: 'Скрыть адрес' });
-    // the shown URL is a safe shell word (no quotes needed), and it is in no cache, storage or URL
-    expect(document.body.textContent).toContain(`curl -fsS -m 10 http`);
-    expect(document.body.textContent).not.toContain(`curl -fsS -m 10 'http`);
+    // the shown command is a POST without a body, and the secret is in no cache, storage or URL
+    expect(document.body.textContent).toContain(`curl -fsS -m 10 -X POST '${window.location.origin}${PATH}'`);
+    expect(document.body.textContent).not.toMatch(/curl[^\n]* -d /);
     expect(everything()).not.toContain(SECRET);
     click(screen.getByRole('button', { name: 'Скрыть адрес' }));
     expect(document.body.innerHTML).not.toContain(SECRET);
@@ -110,18 +141,58 @@ describe('X5 heartbeat', () => {
     for (const spy of logs) expect(JSON.stringify(spy.mock.calls)).not.toContain(SECRET);
   });
 
-  it('a role that may not see the URL gets no button, and the secret is never fetched', async () => {
-    const source = await page(createFakeHeartbeatSource({ token: null }));
-    expect(screen.getByText('Адрес скрыт для вашей роли.')).toBeTruthy();
+  it('a viewer gets no button, and the reveal is never asked', async () => {
+    const source = await page(createFakeHeartbeatSource(), { role: 'viewer' });
+    expect(screen.getByText(/Адрес видят те, кто может менять эту проверку/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Показать адрес' })).toBeNull();
-    expect(source.calls).not.toContain('revealToken');
+    expect(source.calls).not.toContain('revealPath');
   });
 
-  it('a failed reveal says so and keeps the URL masked', async () => {
-    await page(createFakeHeartbeatSource({ fail: (c) => (c === 'revealToken' ? new Error('x') : null) }));
+  it('an engineer limited to one of the environments of the check gets no button (the run-now rule); one covering them all does', async () => {
+    const env = { id: 'e1', key: 'prod', name: 'Prod' };
+    const limited: Who = { role: 'engineer', unrestrictedScope: false, environments: [env] };
+    const wide = await page(createFakeHeartbeatSource({ serviceEnvIds: ['e1', 'e2'] }), limited);
+    expect(screen.queryByRole('button', { name: 'Показать адрес' })).toBeNull();
+    expect(wide.calls).not.toContain('revealPath');
+    cleanup();
+    await page(createFakeHeartbeatSource({ serviceEnvIds: ['e1'] }), limited);
+    expect(screen.getByRole('button', { name: 'Показать адрес' })).toBeTruthy();
+  });
+
+  it('every click asks the audited reveal again: the path is not kept between showings', async () => {
+    const source = await page();
+    click(screen.getByRole('button', { name: 'Показать адрес' }));
+    click(await screen.findByRole('button', { name: 'Скрыть адрес' }));
+    click(screen.getByRole('button', { name: 'Показать адрес' }));
+    await screen.findByRole('button', { name: 'Скрыть адрес' });
+    expect(source.calls.filter((c) => c === 'revealPath')).toHaveLength(2);
+  });
+
+  it('a failed reveal says so and keeps the URL masked; 404 and 403 have their own words', async () => {
+    await page(createFakeHeartbeatSource({ fail: (c) => (c === 'revealPath' ? new Error('x') : null) }));
     click(screen.getByRole('button', { name: 'Показать адрес' }));
     expect(await screen.findByText('Не удалось получить адрес. Попробуйте ещё раз.')).toBeTruthy();
     expect(document.body.textContent).not.toContain(SECRET);
+    cleanup();
+    await page(createFakeHeartbeatSource({ fail: (c) => (c === 'revealPath' ? notFound() : null) }));
+    click(screen.getByRole('button', { name: 'Показать адрес' }));
+    expect(await screen.findByText('Адрес недоступен для этой проверки.')).toBeTruthy();
+    cleanup();
+    const denied = new ApiError({ code: 'env_scope_denied', status: 403, message: 'no' });
+    await page(createFakeHeartbeatSource({ fail: (c) => (c === 'revealPath' ? denied : null) }));
+    click(screen.getByRole('button', { name: 'Показать адрес' }));
+    expect(await screen.findByText(/Нет прав смотреть адрес этой проверки/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain(SECRET);
+  });
+
+  it('a reveal that arrives after the screen is gone is dropped without an error', async () => {
+    const source = createFakeHeartbeatSource({ delayMs: 50 });
+    await page(source);
+    click(screen.getByRole('button', { name: 'Показать адрес' }));
+    cleanup();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(source.calls).toContain('revealPath');
+    expect(document.body.innerHTML).not.toContain(SECRET);
   });
 
   it('lists the last runs; only a failure is marked', async () => {

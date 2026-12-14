@@ -17,6 +17,13 @@ export function canEditHeartbeat(actor: Actor, check: HeartbeatCheck, serviceEnv
   return canChange(subjectOf(actor), 'checks.manage', { before: object, after: object }, actor.companyEnvironmentIds);
 }
 
+/**
+ * Whether the actor may see the ping URL: the rule of GET /checks/{id}/heartbeat-url (T-209), the same as changing the check. A member
+ * limited to some environments must cover every environment of the check, since a ping marks the job alive in all of them. Only
+ * decides whether the button is shown; the server decides again and audits every reveal.
+ */
+export const canRevealPingUrl = canEditHeartbeat;
+
 export type CronProblem = 'empty' | 'tooLong' | 'invalid' | 'never';
 export type ScheduleProblem = { readonly cron: CronProblem | null; readonly tz: boolean; readonly grace: boolean };
 

@@ -10869,14 +10869,16 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/overview/OverviewPage.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "banner shows when items exist",
         "fake and real sources",
         "tests"
       ],
-      "evidence": [],
-      "review": "reviewer ac0ab96bcdef69910 r1: I1 limited-scope admin sees a CTA to a page they cannot open; Telegram problems are company-wide like /channels (Q-51 p3) - gate the query on unrestrictedScope",
+      "evidence": [
+        "web typecheck+lint green; web test 85 files 2260 passed (after main merge with T-365); reviewer targeted states+overview+boundary 128/128; check-diff OK 9 files"
+      ],
+      "review": "reviewer ac0ab96bcdef69910 r1 CHANGES_REQUESTED (I1), r2 APPROVED; minors in docs/MINORS.md",
       "blockers": [],
       "retries": 1,
       "claimedBy": "implementer",

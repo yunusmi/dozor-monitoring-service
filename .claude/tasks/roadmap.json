@@ -10869,16 +10869,16 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/overview/OverviewPage.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "banner shows when items exist",
         "fake and real sources",
         "tests"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer ac0ab96bcdef69910 r1: I1 limited-scope admin sees a CTA to a page they cannot open; Telegram problems are company-wide like /channels (Q-51 p3) - gate the query on unrestrictedScope",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-14T14:39:11.819Z"
     },

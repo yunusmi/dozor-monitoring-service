@@ -6526,7 +6526,7 @@
         "apps/api/src/modules/agents/module.ts",
         "apps/api/src/modules/ws/module-relay.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "stored hashes of bodies with secret values cannot be dictionary-searched",
         "an old SHA-256 row still matches for 24h",

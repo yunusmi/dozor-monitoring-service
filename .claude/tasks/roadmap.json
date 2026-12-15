@@ -8972,15 +8972,17 @@
         "apps/api/src/modules/tokens/access.ts",
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "one reader of created_by",
         "incidents uses TokenAccess.creatorId",
         "tests",
         "T-055 review round 2 minors: unit test assertMayChange refused unlimited token on a live env -> forbidden; waitForLockWait filters datname and the FOR NO KEY UPDATE query; loadTokenAccess before lockIncident (company -> membership/token -> incident) to avoid the repeat-ack vs member-removal deadlock; resolve passes the user (not the token) as actor or a comment ties it to ackOnResolve leave_null"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "API integration incidents+tokens+orgs on dozor_t248a/b 5 files 129/129 (orchestrator run), api 1430, lint/typecheck 0, gate GREEN, check-diff OK 9 files; the deadlock integration case failed with 'deadlock' before the fix"
+      ],
+      "review": "APPROVED by an Opus reviewer with security and lock-order lenses (r1); minors to MINORS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

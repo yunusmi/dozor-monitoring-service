@@ -10859,15 +10859,17 @@
         "packages/crypto/src/keyring/**",
         "packages/openapi/src/endpoints/index.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "code single-purpose, expires, bound to the user",
         "replay and forgery refused",
         "tests",
         "contract row (with T-301)"
       ],
-      "evidence": [],
-      "review": "r1 APPROVED with one regression fixed before merge: the new webhook message schema can refuse an update (Telegram retries it, delaying ack presses)",
+      "evidence": [
+        "API integration telegram+me+alerting on dozor_t302a/b 6 files 104/104, contracts 362, api typecheck 0 (orchestrator runs); crypto 1477, openapi 55, api unit 1410, gate GREEN at abfdbcb2, check-diff OK 20 files; new tests failed before each fix"
+      ],
+      "review": "r1 APPROVED with one regression fixed before merge (webhook message refused the update), r2 APPROVED by the same Opus reviewer with a security lens; minors to MINORS, owner questions recorded",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

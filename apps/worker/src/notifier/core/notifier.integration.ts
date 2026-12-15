@@ -5,6 +5,8 @@
 // T-340: the person-addressed messages (swap notices, among them the expiry rows of the T-260 sweep, the digest, the shift reminder and the
 // SLO burn alert) go through the router to the planner and become one mail each, in the recipient's language; a stale swap notice and an
 // unknown source send nothing.
+// T-326: the language of a recipient as the senders read it (loadUserLocale, and the push sender's membership row): the stored value of
+// a member, in the scope of their company only.
 import type { MailMessage } from '@dozor/mailer/mailer';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -34,11 +36,13 @@ import { EmailSender } from '../email/email.ts';
 import { INTERIM_PERSON_NOTICE_POLICY } from '../oncall/params.ts';
 import { PersonNoticePlanner } from '../oncall/planner.ts';
 import type { NotifierPolicy } from './audience.ts';
-import { DeliveryConsumer, type MessageHandler } from './consumer.ts';
+import { DeliveryConsumer, type MessageHandler, type TakenRow } from './consumer.ts';
 import { memoryLogger } from './fakes.test-support.ts';
+import { PushSender } from '../push/sender.ts';
 import { FanoutHandler } from './fanout.ts';
 import { MessageRouter } from './index.ts';
-import { oncallSwapPayload } from './payload.ts';
+import { loadUserLocale } from './load.ts';
+import { type Delivery, oncallSwapPayload } from './payload.ts';
 import { OutboxRelay } from './relay.ts';
 import type { Query, SystemRunner } from './rows.ts';
 import { assertNotifierTopology, DELIVER_QUEUE } from './topology.ts';
@@ -646,5 +650,107 @@ describe('notifier and members who left (T-335)', () => {
     const { users, problems } = await fanout(c, await warningIncident(c, [{ type: 'user', userId: leaves }]));
     expect(users).toEqual([owner]);
     expect(problems).toContain('notifier.departed_targets');
+  });
+});
+
+// ---- T-326: the language of a recipient, read in the scope of the company (RLS) ----
+
+describe('the language of a recipient (T-326)', () => {
+  const IOS_TOKEN = 'cd'.repeat(32);
+
+  /** A member of `c` with users.locale `locale`, a verified push contact and one iOS device (the scope of the user who joins). */
+  async function member(c: Company, locale: 'ru' | 'en'): Promise<{ userId: string; contactId: string }> {
+    const userId = uuidv7();
+    const contactId = uuidv7();
+    await app.tenant(c.orgId, { userId }, async ({ query }) => {
+      await query("INSERT INTO users (id, email, locale, timezone) VALUES ($1, $2, $3, 'UTC')", [userId, `${userId}@example.invalid`, locale]);
+      await query("INSERT INTO memberships (org_id, user_id, role, scope_kind, env_scope) VALUES ($1, $2, 'engineer', 'all', '{}')", [c.orgId, userId]);
+      await query("INSERT INTO user_contacts (user_id, id, type, value, verified_at) VALUES ($1, $2, 'push', 'devices', now())", [userId, contactId]);
+      await query("INSERT INTO devices (user_id, id, platform, push_token, critical_allowed) VALUES ($1, $2, 'ios', $3, true)", [userId, uuidv7(), IOS_TOKEN]);
+    });
+    return { userId, contactId };
+  }
+
+  const localeIn = (scope: Company, orgId: string, userId: string): Promise<string | null> => app.tenant(scope.orgId, ({ query }) => loadUserLocale(query, orgId, userId));
+
+  it('loadUserLocale: the stored value of a member; nobody for another company, also when its scope names the first one; nobody once left', async () => {
+    const a = await createCompany(app, 0);
+    const b = await createCompany(app, 0);
+    const english = await member(a, 'en');
+    const russian = await member(a, 'ru');
+    expect(await localeIn(a, a.orgId, english.userId)).toBe('en');
+    expect(await localeIn(a, a.orgId, russian.userId)).toBe('ru');
+    // the member of A is nobody in B: no language, so the texts there are Russian
+    expect(await localeIn(b, b.orgId, english.userId)).toBeNull();
+    // the scope of B never reads a membership of A, whatever company the statement names (RLS)
+    expect(await localeIn(b, a.orgId, english.userId)).toBeNull();
+    // a scope of B as that very person: the self policy shows their own users row, the membership of B still decides
+    expect(await app.tenant(b.orgId, { userId: english.userId }, ({ query }) => loadUserLocale(query, b.orgId, english.userId))).toBeNull();
+    // the language is the person's, not the company's: joining B, they read English there too
+    await app.tenant(b.orgId, { userId: english.userId }, async ({ query }) =>
+      query("INSERT INTO memberships (org_id, user_id, role, scope_kind, env_scope) VALUES ($1, $2, 'engineer', 'all', '{}')", [b.orgId, english.userId]),
+    );
+    expect(await localeIn(b, b.orgId, english.userId)).toBe('en');
+    await app.tenant(a.orgId, async ({ query }) => query('DELETE FROM memberships WHERE org_id = $1 AND user_id = $2', [a.orgId, english.userId]));
+    expect(await localeIn(a, a.orgId, english.userId)).toBeNull();
+  });
+
+  it('the push sender reads the language with the share-locked membership: en gets English, ru Russian, under the grants and RLS of dozor_app', async () => {
+    const c = await createCompany(app, 1);
+    const incidentId = uuidv7();
+    await app.tenant(c.orgId, async ({ query }) =>
+      query(
+        `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, status, title, started_at,
+           escalate_at, escalation_level, escalation_policy_snapshot, opened_round_at)
+         VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'check', $3, $4, $5, 'critical', 'triggered',
+           'gateway down', now(), now() + interval '5 minutes', 0, '{}'::jsonb, now())`,
+        [c.orgId, incidentId, c.envId, c.checkIds[0], c.serviceId],
+      ),
+    );
+    const apsFor = async (locale: 'ru' | 'en'): Promise<unknown> => {
+      const m = await member(c, locale);
+      const sent: unknown[] = [];
+      const sender = new PushSender({
+        app,
+        logger: memoryLogger(),
+        apns: {
+          send: (_token, message) => {
+            sent.push(message.payload['aps']);
+            return Promise.resolve({ kind: 'sent' });
+          },
+        },
+        fcm: null,
+      });
+      const payload = {
+        v: 1,
+        source: 'delivery',
+        parent: '1',
+        key: `push:${m.userId}`,
+        channel: 'push',
+        event: 'critical',
+        subject: { type: 'incident', incidentId, envId: c.envId, severity: 'critical', reason: 'opened', audience: 'step0' },
+        target: { type: 'contact', userId: m.userId, contactId: m.contactId },
+        cancelOnAck: false,
+      } as unknown as Delivery;
+      const taken: TakenRow = { orgId: c.orgId, id: '1', kind: 'notify', message: { kind: 'delivery', payload }, attempts: 0, maxAttempts: 5, createdAtMs: Date.now(), dueAtMs: null, nowMs: Date.now() };
+      expect(await sender.handle(taken, new AbortController().signal)).toEqual({ kind: 'sent' });
+      expect(sent).toHaveLength(1);
+      return sent[0];
+    };
+    /** title and body of the `aps.alert` of an APNs payload ('' when missing). */
+    const alertOf = (aps: unknown): { readonly title: string; readonly body: string } => {
+      const alert: unknown = typeof aps === 'object' && aps !== null ? Reflect.get(aps, 'alert') : null;
+      const field = (name: string): string => {
+        const value: unknown = typeof alert === 'object' && alert !== null ? Reflect.get(alert, name) : null;
+        return typeof value === 'string' ? value : '';
+      };
+      return { title: field('title'), body: field('body') };
+    };
+    const english = alertOf(await apsFor('en'));
+    expect(english.title).toMatch(/^Critical incident #\d+: gateway down$/);
+    expect(english.body).toContain('Service: gateway');
+    const russian = alertOf(await apsFor('ru'));
+    expect(russian.title).toMatch(/^Критический инцидент #\d+: gateway down$/);
+    expect(russian.body).toContain('Сервис: gateway');
   });
 });

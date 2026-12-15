@@ -51,6 +51,7 @@ function setup(options: Setup = {}) {
       if (sql.includes('FROM schedules')) return [{ name: 'Backend & Ops' }];
       if (sql.includes('FROM secrets')) return [{ secret_id: SECRET_ID, env_id: null, value_enc: envelope }];
       if (sql.includes('SELECT timezone FROM orgs')) return [{ timezone: 'Europe/Moscow' }];
+      if (sql.includes('FROM environments e')) return [{ service_name: 'gateway', env_name: 'Prod' }];
       if (sql.includes('FROM incidents i'))
         return [
           {
@@ -171,6 +172,29 @@ describe('TelegramSender', () => {
       await t.sender.handle(row(toContact), signal);
       expect(String(t.calls[0]?.body['text'])).toContain('<b>Критический инцидент #12: API down</b>\nСервис: API');
     }
+  });
+
+  // T-326: the round branch builds its facts apart from the incident branch; both carry the language of the person
+  it('a round_invalid page to a person is in their language and has no keyboard; to a chat of the company it is Russian', async () => {
+    const subject = { type: 'round_invalid', checkId: INCIDENT, envId: ENV, roundAt: NOW, field: 'incident.status' } as const;
+    const round = (target: Delivery['target']): TakenRow => {
+      const base = row(target, { event: 'round_invalid' });
+      if (base.message.kind !== 'delivery') throw new Error('a delivery was expected');
+      return { ...base, message: { kind: 'delivery', payload: { ...base.message.payload, subject } } };
+    };
+    const english = setup({ locale: 'en' });
+    expect(await english.sender.handle(round(toContact), signal)).toEqual({ kind: 'sent' });
+    expect(String(english.calls[0]?.body['text'])).toBe(
+      '<b>Check is not working: invalid round data: gateway</b>\nService: gateway\nEnvironment: Prod\nStarted: 2026-12-05T12:00:00.000Z',
+    );
+    expect(english.calls[0]?.body).not.toHaveProperty('reply_markup');
+    const russian = setup({ locale: 'ru' });
+    await russian.sender.handle(round(toContact), signal);
+    expect(String(russian.calls[0]?.body['text'])).toMatch(/^<b>Проверка не работает: неверные данные раунда: gateway<\/b>\nСервис: gateway/);
+    const chat = setup({ locale: 'en' });
+    await chat.sender.handle(round(toChannel), signal);
+    expect(String(chat.calls[0]?.body['text'])).toMatch(/^<b>Проверка не работает: неверные данные раунда: gateway<\/b>/);
+    expect(chat.statements.some((s) => s.sql.includes('FROM users u'))).toBe(false);
   });
 
   it('a company chat has no language: Russian, and no user locale is read', async () => {

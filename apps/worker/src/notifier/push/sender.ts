@@ -1,7 +1,7 @@
 // Push deliveries (T-054): one row is one push contact of one member; the push goes to every iOS and Android device of that member.
 //
 // 1. In ONE transaction of the company (dozor_app): the contact (verified, of type push), the membership (FOR KEY SHARE, after the
-//    company row FOR KEY SHARE: the token row references both), the devices, the incident and the texts. When the push asks for action
+//    company row FOR KEY SHARE: the token row references both; the member's users.locale is read with it), the devices, the incident and the texts. When the push asks for action
 //    (an incident that is not resolved, any event but recovery) a one-time ACTION TOKEN is made (`dz_ack_`, 256 random bits), and only
 //    its SHA-256 is stored in ack_tokens, bound to the incident and the member, valid for ACK_TOKEN_TTL_MS, actions ACK, ESCALATE, SNOOZE.
 //    The API (apps/api/src/modules/push) takes it once, for that incident only. Every attempt makes a token of its own.
@@ -28,7 +28,7 @@ import { uuidv7 } from '@dozor/database/client';
 import type { Logger } from '../../logger.ts';
 import { prepareChannelTestPush } from '../channel-test/push.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
-import { loadContact, loadRoundPlace, loadTemplate, loadUserLocale } from '../core/load.ts';
+import { loadContact, loadRoundPlace, loadTemplate } from '../core/load.ts';
 import { MAX_VALUE_LENGTH, SCOPE_TIMEOUT_MS } from '../core/params.ts';
 import { type Delivery, type Notice, readMessage, type Target } from '../core/payload.ts';
 import { builtInText, type MessageFacts, normaliseTemplate, subjectOf, templateContext } from '../core/render.ts';
@@ -177,22 +177,34 @@ export class PushSender implements MessageHandler {
     return device.platform === 'ios' ? this.#o.apns !== null : this.#o.fcm !== null;
   }
 
-  /** The member of a push contact and their devices this instance can reach, or why there is nothing to send. */
-  async #devices(query: Query, orgId: string, target: Target): Promise<{ readonly userId: string; readonly reachable: readonly DeviceRow[] } | Exclude<Prepared, Ready>> {
+  /** The member of a push contact, their language and their devices this instance can reach, or why there is nothing to send. */
+  async #devices(
+    query: Query,
+    orgId: string,
+    target: Target,
+  ): Promise<{ readonly userId: string; readonly locale: string | null; readonly reachable: readonly DeviceRow[] } | Exclude<Prepared, Ready>> {
     // A company channel of type push has no address; pushes go to the devices of members.
     if (target.type !== 'contact') return { status: 'fail', reason: 'push.channel_target' };
     const contact = await loadContact(query, target.userId, target.contactId);
     if (contact === null || contact.type !== 'push' || contact.verifiedAtMs === null) return { status: 'cancel', reason: 'recipient_gone' };
     await query('SELECT id FROM orgs WHERE id = $1 FOR KEY SHARE', [orgId]);
-    const member = await query('SELECT user_id FROM memberships WHERE org_id = $1 AND user_id = $2 FOR KEY SHARE', [orgId, target.userId]);
-    if (member.length === 0) return { status: 'cancel', reason: 'recipient_gone' };
+    // The membership the token row references, share-locked; its users.locale comes with it (T-326: no statement of its own, the same
+    // rule as core/load.ts loadUserLocale). Only the membership is locked; the user row is only read.
+    const member = await query(
+      `SELECT m.user_id, u.locale FROM memberships m LEFT JOIN users u ON u.id = m.user_id
+        WHERE m.org_id = $1 AND m.user_id = $2 FOR KEY SHARE OF m`,
+      [orgId, target.userId],
+    );
+    const found = member[0];
+    if (found === undefined) return { status: 'cancel', reason: 'recipient_gone' };
+    const locale = typeof found['locale'] === 'string' ? found['locale'] : null;
     const devices = await loadDevices(query, target.userId);
     if (devices.length === 0) return { status: 'cancel', reason: 'no_device' };
     const reachable = devices.filter((device) => this.#reaches(device));
     // This instance lacks the provider of every device of the member (APNs only, FCM only): another instance with other credentials
     // may have it, so the row is retried (bounded by its attempts and its expiry), no token is made. Instances may differ in providers.
     if (reachable.length === 0) return { status: 'retry', reason: 'push.no_provider_for_devices' };
-    return { userId: target.userId, reachable };
+    return { userId: target.userId, locale, reachable };
   }
 
   /** A notice: the built-in text in the member's language, no action token, no incident. */
@@ -219,10 +231,9 @@ export class PushSender implements MessageHandler {
     const { subject } = delivery;
     const found = await this.#devices(query, orgId, delivery.target);
     if ('status' in found) return found;
-    const { userId, reachable } = found;
+    const { userId, locale, reachable } = found;
     const now = await databaseNow(query);
     const timeZone = await orgTimeZone(query, orgId);
-    const locale = await loadUserLocale(query, orgId, userId);
     let facts: MessageFacts;
     let incident: PushIncidentRow | null = null;
     if (subject.type === 'incident') {

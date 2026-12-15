@@ -263,7 +263,7 @@ describe('requests are strict and bounded', () => {
     }
   });
 
-  it('the Telegram Update carries a message (T-302: /start <code>), its unknown fields dropped; a known field out of bounds is refused', () => {
+  it('the Telegram Update carries a message (T-302: /start <code>), its unknown fields dropped', () => {
     const body = ALL.find((e) => e.id === TELEGRAM_WEBHOOK)?.body ?? z.never();
     const message = { message_id: 5, date: 1, from: { id: 7001, is_bot: false, first_name: 'A', username: 'a' }, chat: { id: 7001, type: 'private', first_name: 'A' }, text: '/start abc', entities: [{ type: 'bot_command' }] };
     const parsed = z.safeParse(body, { update_id: 2, message });
@@ -271,9 +271,34 @@ describe('requests are strict and bounded', () => {
     expect(parsed.data).toEqual({ update_id: 2, message: { message_id: 5, from: { id: 7001, is_bot: false }, chat: { id: 7001, type: 'private' }, text: '/start abc' } });
     // a message without a text or a sender (a photo, a channel-like chat) still parses: the webhook answers it with nothing
     expect(z.safeParse(body, { update_id: 3, message: { message_id: 6, chat: { id: -100, type: 'group' } } }).success).toBe(true);
-    for (const bad of [{ ...message, text: 'x'.repeat(4097) }, { ...message, chat: { id: 2 ** 53, type: 'private' } }, { ...message, from: { id: 'x' } }]) {
-      expect(z.safeParse(body, { update_id: 4, message: bad }).success).toBe(false);
+  });
+
+  // T-302 review r1: before T-302 a message was dropped; a refused update is sent by Telegram again and again and holds up the «Беру»
+  // presses of that bot behind it. So a message the webhook cannot read never refuses the update: it is dropped (undefined).
+  it('a message out of bounds or malformed never refuses the update: the update is accepted and the message dropped', () => {
+    const body = ALL.find((e) => e.id === TELEGRAM_WEBHOOK)?.body ?? z.never();
+    const message = { message_id: 5, from: { id: 7001, is_bot: false, language_code: 'ru' }, chat: { id: 7001, type: 'private' }, text: '/start abc' };
+    for (const [name, bad] of [
+      ['text of 4097 characters', { ...message, text: 'x'.repeat(4097) }],
+      ['text of 4097 emoji (zod counts code points)', { ...message, text: '😀'.repeat(4097) }],
+      ['chat.type of 21', { ...message, chat: { id: 7001, type: 'x'.repeat(21) } }],
+      ['from.language_code of 36', { ...message, from: { id: 7001, language_code: 'x'.repeat(36) } }],
+      ['chat id beyond 2^52', { ...message, chat: { id: 2 ** 53, type: 'private' } }],
+      ['from.id a string', { ...message, from: { id: 'x' } }],
+      ['no chat', { message_id: 5, text: '/start abc' }],
+      ['text a number', { ...message, text: 42 }],
+      ['a string', 'hello'],
+      ['null', null],
+      ['an array', [message]],
+    ] as const) {
+      const parsed = z.safeParse(body, { update_id: 4, message: bad });
+      expect(parsed.success, name).toBe(true);
+      expect(parsed.data, name).toEqual({ update_id: 4 });
     }
+    // the press next to such a message is still read exactly as before (T-301 strictness of callback_query)
+    const press = { id: 'q', from: { id: 7001 }, data: 'd' };
+    expect(z.safeParse(body, { update_id: 5, message: { ...message, text: 'x'.repeat(5000) }, callback_query: press }).data).toEqual({ update_id: 5, callback_query: press });
+    expect(z.safeParse(body, { update_id: 6, message, callback_query: { ...press, data: 'x'.repeat(65) } }).success).toBe(false);
   });
 });
 

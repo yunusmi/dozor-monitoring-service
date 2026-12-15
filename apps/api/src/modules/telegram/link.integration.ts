@@ -297,6 +297,37 @@ describe('/start <code> on the shared bot', () => {
     expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: TEXT.linked });
   });
 
+  // T-302 review r1: an update Telegram would send again and again if it were refused (it holds up the presses of that bot behind it)
+  it('a message out of bounds or malformed is answered 200 with nothing, on the shared and a company bot path, and links nothing', async () => {
+    const { person, code } = await withLink();
+    const tg = tgId();
+    const channelId = uuidv7();
+    const good = { message_id: 1, from: { id: tg, is_bot: false, language_code: 'ru' }, chat: { id: tg, type: 'private' }, text: `/start ${code}` };
+    const post = async (message: unknown, bot: string, secret: string): Promise<{ status: number; body: unknown }> => {
+      const response = await fetch(`${base}/api/v1/telegram/webhook/${bot}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [SECRET_HEADER]: secret },
+        body: JSON.stringify({ update_id: Math.floor(Math.random() * 1e9), message }),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    for (const message of [
+      { ...good, text: `/start ${code} ${'😀'.repeat(3000)}` },
+      { ...good, from: { ...good.from, language_code: 'x'.repeat(36) } },
+      { ...good, chat: { id: tg, type: 'x'.repeat(21) } },
+      { ...good, text: 42 },
+      { text: good.text },
+      'hello',
+    ]) {
+      expect(await post(message, 'shared', SECRET), JSON.stringify(message).slice(0, 60)).toEqual({ status: 200, body: {} });
+      expect(await post(message, channelId, telegramWebhookSecret(KEYRING, channelId).expose())).toEqual({ status: 200, body: {} });
+    }
+    expect(await contacts(person)).toEqual([]);
+    expect(await audit(person, 'telegram.link')).toHaveLength(0);
+    // the code was not used up by any of them
+    expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: TEXT.linked });
+  });
+
   it("a company bot's path takes no link (its bot never writes to persons): no answer, the code is not used up", async () => {
     const { person, code } = await withLink();
     const channelId = uuidv7();

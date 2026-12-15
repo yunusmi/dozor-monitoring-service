@@ -23,8 +23,14 @@ export const TelegramUpdate = z.object({
   /**
    * A message to the bot (T-302): only `/start <code>` in a private chat of the shared bot is read (linking a Telegram account), every
    * other message is answered with nothing. Telegram's text is at most 4096 characters; `from` is missing in some chats.
+   * NEVER refuses the update (T-302 review r1): a message that is malformed or out of bounds (a long emoji text in a company bot's
+   * group, a field Telegram widens one day) becomes undefined, exactly what it was before T-302. A refused update is sent by Telegram
+   * again and again and holds up the presses of that bot behind it. The link handler caps the text again and ignores what it cannot use.
    */
-  message: z.object({ message_id: TgCounter, from: TgUser.optional(), chat: TgChat, text: z.string().max(4096).optional() }).optional(),
+  message: z
+    .object({ message_id: TgCounter, from: TgUser.optional(), chat: TgChat, text: z.string().max(4096).optional() })
+    .optional()
+    .catch(undefined),
   callback_query: z
     .object({
       id: z.string().min(1).max(100),

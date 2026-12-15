@@ -80,6 +80,7 @@ Nothing. Every task started on Windows is merged; no worktree there holds unmerg
   - redact `/api/v1/heartbeat/*` in proxy logs; admin app CSP (T-206);
   - migrations 0003-21, 0003-70 and 0003-94 build plain indexes (quiet window; 0003-94 only after the T-287 worker runs everywhere);
   - migrations 0004-07 and 0004-08 build plain indexes (T-349): quiet window; time 0004-08 on a copy of audit_log first, audited writes fail with 55P03 after 30 s while it builds;
+  - migration 0004-09 builds a plain index on incident_alerts (T-186): quiet window; worker engine writes wait up to their 10 s scope timeout, then retry;
   - every worker sets `WORKER_NOTIFIER=on|off`; status mail needs `STATUS_LINK_KEYS` and `STATUS_PUBLIC_URL`; scheduled sends
     `WORKER_SCHEDULED_SENDS`; domain re-verification `DOMAIN_REVERIFY_*` (T-277);
   - `CLOUD_PROBE_DENY_CIDRS` is required on every API and worker (T-355; egress UDP/TCP 53 to `CLOUD_PROBE_RESOLVERS`);

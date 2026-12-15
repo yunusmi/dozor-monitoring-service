@@ -6970,14 +6970,16 @@
         "packages/database/src/models/ops/recorded.ts",
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reversible migration adds the index",
         "up-down-up on a slot DB",
         "recorded migration hash updated"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "full DB integration on dozor_t186a/b 14 files 2260/2260 (incl. recorded hashes and the 0004-09 up/down/up EXPLAIN block), catalog 126/126, database unit 559, lint/typecheck 0, check-diff OK 3 files; manual up/down/up on dozor_t186a"
+      ],
+      "review": "APPROVED by an Opus reviewer (r1); minors to MINORS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

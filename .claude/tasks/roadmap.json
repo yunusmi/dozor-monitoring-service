@@ -7163,9 +7163,13 @@
         "T-186"
       ],
       "owns": [
-        "packages/database/migrations/**"
+        "packages/database/migrations/0004-10-*",
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "apps/worker/src/checks/heartbeat/**",
+        "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration adds the index",
         "up-down-up on a slot DB",
@@ -7177,8 +7181,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T02:45:46.427Z"
     },
     {
       "id": "T-193",

@@ -7087,7 +7087,7 @@
         "scripts/harness/tests/gate.*.test.mjs",
         "scripts/harness/tests/gate-shard.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "gate.test.mjs finishes in under 60 s on an idle machine (174 s at T-176)",
         "no test loses coverage",

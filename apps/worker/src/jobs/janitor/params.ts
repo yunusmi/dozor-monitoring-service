@@ -24,6 +24,13 @@ export const ARCHIVED_ENV_PURGE_AFTER_MS = 31 * DAY_MS;
  * 3 x max(flap_n, flap_m) rounds back from the first undecided one (incidents/engine.ts historyLimitOf), and flap_m <= 20 (checks_flap_check).
  */
 export const KEEP_NEWEST_ROUNDS = 60;
+/**
+ * Technical (T-358): idempotency keys are deleted this long after their expires_at. The API writes expires_at = its clock + 24 h
+ * (IDEMPOTENCY_TTL_MS, apps/api/src/app/idempotency.ts) and replays a key while expires_at > its clock; the janitor judges by the clock
+ * of the database. The margin covers a database clock ahead of an API clock (seconds) and a request that started just before expiry
+ * and is still running; a key stays at most this much longer than its 24 h.
+ */
+export const IDEMPOTENCY_KEYS_GRACE_MS = 60 * 60_000;
 /** What the incident engine stores for a closing without an acknowledgement (incidents/params.ts INTERIM_ENGINE_PARAMS, Q-55). */
 export const ORPHAN_ACK_ON_RESOLVE: AckOnResolve = 'leave_null';
 
@@ -43,6 +50,8 @@ export interface JanitorParams {
   readonly endedTokensRetentionMs: number;
   /** Archived longer than this: the per-environment rows the janitor may delete go (never shorter than the restore window). */
   readonly archivedEnvPurgeAfterMs: number;
+  /** Idempotency keys (both tables) are deleted this long after their expires_at (at least a minute, at most a day). */
+  readonly idempotencyKeysGraceMs: number;
 }
 
 /** Every answered value; the wiring adds the open ones (`heartbeatRunsRetentionMs`). */
@@ -53,6 +62,7 @@ export const ANSWERED_JANITOR_PARAMS: Omit<JanitorParams, 'heartbeatRunsRetentio
   keepNewestRounds: KEEP_NEWEST_ROUNDS,
   endedTokensRetentionMs: ENDED_TOKENS_RETENTION_MS,
   archivedEnvPurgeAfterMs: ARCHIVED_ENV_PURGE_AFTER_MS,
+  idempotencyKeysGraceMs: IDEMPOTENCY_KEYS_GRACE_MS,
 });
 
 /** At most 10 years: a window longer than that is a unit mistake (seconds for milliseconds), never a choice. */
@@ -74,6 +84,7 @@ export function checkJanitorParams(params: JanitorParams): JanitorParams {
     ['heartbeatRunsRetentionMs', wholeIn(params.heartbeatRunsRetentionMs, DAY_MS, MAX_WINDOW_MS)],
     ['endedTokensRetentionMs', wholeIn(params.endedTokensRetentionMs, DAY_MS, MAX_WINDOW_MS)],
     ['archivedEnvPurgeAfterMs', wholeIn(params.archivedEnvPurgeAfterMs, ARCHIVED_ENV_PURGE_AFTER_MS, MAX_WINDOW_MS)],
+    ['idempotencyKeysGraceMs', wholeIn(params.idempotencyKeysGraceMs, 60_000, DAY_MS)],
   ];
   const wrong = fields.find(([, ok]) => !ok);
   if (wrong !== undefined) throw new RangeError(`janitor parameter ${wrong[0]} is missing or out of range`);

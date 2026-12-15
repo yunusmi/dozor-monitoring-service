@@ -1,8 +1,8 @@
 import type { Row } from '@dozor/database/client';
 import { describe, expect, it } from 'vitest';
 import { DAY_MS } from './params.ts';
-import { LIFECYCLE_RULES_SQL, ORPHANS_SQL, OVER_AGE_SQL } from './statements.ts';
-import { closeOrphans, closeOverAge, companyLifecycle, MAX_LIFECYCLE_ENVS, MAX_ROWS_PER_STATEMENT, pruneAckTokens, pruneHeartbeatRuns, pruneInvites, pruneRounds, purgeArchivedEnv } from './tasks.ts';
+import { ARCHIVED_ENV_VALUES_LEFT_SQL, LIFECYCLE_RULES_SQL, LOCK_ARCHIVED_ENV_SQL, ORPHANS_SQL, OVER_AGE_SQL, PRUNE_HEARTBEAT_RUNS_SQL, PURGE_SECRET_VALUES_SQL } from './statements.ts';
+import { closeOrphanPage, closeOrphans, closeOverAge, closeOverAgePage, companyLifecycle, MAX_LIFECYCLE_ENVS, MAX_ROWS_PER_STATEMENT, pruneAccountIdempotencyKeys, pruneAckTokens, pruneHeartbeatRuns, pruneIdempotencyKeys, pruneInvites, pruneRounds, purgeArchivedEnv, purgeArchivedEnvStep } from './tasks.ts';
 
 const ORG = '01900000-0000-7000-8000-0000000000aa';
 const INC = '01900000-0000-7000-8000-0000000000c1';
@@ -65,7 +65,7 @@ describe('closeOrphans', () => {
     const fake = recorder((sql) => (sql === ORPHANS_SQL ? [incidentRow(AT - 7 * DAY_MS)] : [{ id: INC }]));
     const step = await closeOrphans(fake.query, ORG, input);
     expect(step).toEqual({ closed: 1, corruptIds: [], read: 1 });
-    expect(fake.calls[0]?.values).toEqual([ORG, new Date(AT - 7 * DAY_MS), 50, [], []]);
+    expect(fake.calls[0]?.values).toEqual([ORG, new Date(AT - 7 * DAY_MS), 50, [], [], null]);
     const update = fake.calls[1];
     expect(update?.sql).toMatch(/^UPDATE incidents SET status = \$3, resolved_at = \$4, escalate_at = \$5, closed_round_at = \$6 WHERE org_id = \$1 AND id = \$2 AND status IS NOT DISTINCT FROM \$7 RETURNING id$/);
     expect(update?.values).toEqual([ORG, INC, 'resolved', new Date(AT), null, null, 'triggered']);
@@ -100,12 +100,23 @@ describe('closeOrphans', () => {
     await expect(closeOrphans(fake.query, ORG, input)).rejects.toThrow(/changed under its lock/);
   });
 
+  it('reads after the cursor and returns the id of the last candidate read, also of a corrupt one (T-330)', async () => {
+    const after = '01900000-0000-7000-8000-0000000000b0';
+    const fake = recorder(() => [incidentRow(AT - 8 * DAY_MS, { status: 'paused' })]);
+    expect(await closeOrphanPage(fake.query, ORG, { ...input, after })).toEqual({ closed: 0, corruptIds: [INC], read: 1, lastId: INC });
+    expect(fake.calls[0]?.values[5]).toBe(after);
+    const none = recorder(() => []);
+    expect(await closeOrphanPage(none.query, ORG, { ...input, after })).toEqual({ closed: 0, corruptIds: [], read: 0, lastId: null });
+  });
+
   it.each([
     ['at', { at: Number.NaN }],
     ['orphanDays', { orphanDays: 0 }],
     ['orphanDays', { orphanDays: Number.NaN }],
     ['limit', { limit: 0 }],
     ['limit', { limit: MAX_ROWS_PER_STATEMENT + 1 }],
+    ['after', { after: 'not-an-id' }],
+    ['after', { after: '' }],
   ])('refuses a malformed %s before any statement', async (_, over) => {
     const fake = recorder(() => []);
     await expect(closeOrphans(fake.query, ORG, { ...input, ...over })).rejects.toThrow(RangeError);
@@ -120,7 +131,11 @@ describe('the delete steps', () => {
     ['pruneHeartbeatRuns', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneHeartbeatRuns(q, ORG, c, l)],
     ['pruneAckTokens', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneAckTokens(q, ORG, c, l)],
     ['pruneInvites', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneInvites(q, ORG, c, l)],
+    ['pruneIdempotencyKeys', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneIdempotencyKeys(q, c, l)],
+    ['pruneAccountIdempotencyKeys', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneAccountIdempotencyKeys(q, c, l)],
   ] as const;
+  /** No UPDATE right for a row lock: these DELETEs lock their rows themselves (statements.ts). */
+  const withoutRowLock: readonly string[] = ['pruneHeartbeatRuns', 'pruneIdempotencyKeys', 'pruneAccountIdempotencyKeys'];
 
   it.each(steps)('%s counts the deleted rows and passes the cutoff and the limit', async (name, step) => {
     const fake = recorder(() => [{ deleted: 1 }, { deleted: 1 }]);
@@ -128,8 +143,7 @@ describe('the delete steps', () => {
     expect(fake.calls).toHaveLength(1);
     expect(fake.calls[0]?.values).toContain(cutoff);
     expect(fake.calls[0]?.values.at(-1)).toBe(2);
-    // heartbeat_runs has no UPDATE right for a row lock: its DELETE locks the rows itself (statements.ts)
-    if (name !== 'pruneHeartbeatRuns') expect(fake.calls[0]?.sql).toMatch(/FOR UPDATE (OF [a-z] )?SKIP LOCKED/);
+    if (!withoutRowLock.includes(name)) expect(fake.calls[0]?.sql).toMatch(/FOR UPDATE (OF [a-z] )?SKIP LOCKED/);
     else expect(fake.calls[0]?.sql).not.toMatch(/FOR UPDATE/);
     expect(fake.calls[0]?.sql).not.toMatch(/audit_log/);
   });
@@ -145,6 +159,49 @@ describe('the delete steps', () => {
       await expect(step(fake.query, c, l)).rejects.toThrow(RangeError);
       expect(fake.calls).toHaveLength(0);
     }
+  });
+
+  it('the idempotency keys are deleted by their expiry only, strictly before the cutoff, across companies (T-358)', async () => {
+    for (const step of [pruneIdempotencyKeys, pruneAccountIdempotencyKeys]) {
+      const fake = recorder(() => []);
+      expect(await step(fake.query, cutoff, 500)).toBe(0);
+      expect(fake.calls[0]?.values).toEqual([cutoff, 500]);
+      // the CTE and the DELETE both state the rule; nothing narrows by company, nothing else decides
+      expect(fake.calls[0]?.sql.match(/expires_at < \$1/g)).toHaveLength(2);
+      expect(fake.calls[0]?.sql).not.toMatch(/<=|completed_at|org_id = \$/);
+      expect(fake.calls[0]?.sql).toMatch(/ORDER BY expires_at, /);
+    }
+  });
+
+  it('pruneHeartbeatRuns asks once per check, not per start, whether an end signal came (T-330: not quadratic for start-only jobs)', () => {
+    // the end signals are looked up in the lateral of the check (correlated to c), never in a subquery correlated to the candidate x
+    expect(PRUNE_HEARTBEAT_RUNS_SQL).not.toMatch(/event IN \('ping', 'finish', 'fail'\)[^)]*n\.at > x\.at/);
+    expect(PRUNE_HEARTBEAT_RUNS_SQL.match(/event IN \('ping', 'finish', 'fail'\)/g)).toHaveLength(1);
+    expect(PRUNE_HEARTBEAT_RUNS_SQL).toMatch(/n\.check_id = c\.id AND n\.event IN \('ping', 'finish', 'fail'\)/);
+    // and only for a check with a signal past the window
+    expect(PRUNE_HEARTBEAT_RUNS_SQL).toMatch(/WHERE EXISTS \(SELECT 1 FROM heartbeat_runs y WHERE y\.org_id = c\.org_id AND y\.check_id = c\.id AND y\.at < \$2\)/);
+  });
+
+  it('purgeArchivedEnvStep calls an environment empty only when a read without a lock finds no value after a short step (T-330 review)', async () => {
+    const env = '01900000-0000-7000-8000-0000000000e9';
+    const answer = (deleted: number, left: boolean) => (sql: string): Row[] => {
+      if (sql === LOCK_ARCHIVED_ENV_SQL) return [{ id: env }];
+      if (sql === PURGE_SECRET_VALUES_SQL) return Array.from({ length: deleted }, () => ({ deleted: 1 }));
+      return left ? [{ found: 1 }] : [];
+    };
+    const skipped = recorder(answer(1, true));
+    expect(await purgeArchivedEnvStep(skipped.query, ORG, env, cutoff, 10)).toEqual({ deleted: 1, empty: false });
+    expect(skipped.calls.map((c) => c.sql)).toEqual([LOCK_ARCHIVED_ENV_SQL, PURGE_SECRET_VALUES_SQL, ARCHIVED_ENV_VALUES_LEFT_SQL]);
+    expect(skipped.calls[2]?.values).toEqual([ORG, env]);
+    // the check takes no lock, so a held value is seen
+    expect(ARCHIVED_ENV_VALUES_LEFT_SQL).not.toMatch(/FOR |SKIP/);
+    expect(await purgeArchivedEnvStep(recorder(answer(0, false)).query, ORG, env, cutoff, 10)).toEqual({ deleted: 0, empty: true });
+    const full = recorder(answer(10, false));
+    expect(await purgeArchivedEnvStep(full.query, ORG, env, cutoff, 10)).toEqual({ deleted: 10, empty: false });
+    expect(full.calls).toHaveLength(2);
+    const gone = recorder(() => []);
+    expect(await purgeArchivedEnvStep(gone.query, ORG, env, cutoff, 10)).toBeNull();
+    expect(gone.calls).toHaveLength(1);
   });
 
   it('pruneRounds refuses a keep below one', async () => {
@@ -174,7 +231,7 @@ describe('closeOrphans with the alert rules per environment (T-339)', () => {
     const fake = recorder((sql) => (sql === ORPHANS_SQL ? [incidentRow(AT - 3 * DAY_MS)] : [{ id: INC }]));
     const step = await closeOrphans(fake.query, ORG, { ...input, envDays: new Map([[ENV1, 3], [ENV2, 30]]) });
     expect(step).toEqual({ closed: 1, corruptIds: [], read: 1 });
-    expect(fake.calls[0]?.values).toEqual([ORG, new Date(AT - 7 * DAY_MS), 50, [ENV1, ENV2], [new Date(AT - 3 * DAY_MS), new Date(AT - 30 * DAY_MS)]]);
+    expect(fake.calls[0]?.values).toEqual([ORG, new Date(AT - 7 * DAY_MS), 50, [ENV1, ENV2], [new Date(AT - 3 * DAY_MS), new Date(AT - 30 * DAY_MS)], null]);
   });
 
   it('one millisecond inside the days of the environment: open', async () => {
@@ -211,16 +268,26 @@ describe('closeOverAge (max_open_days, T-339)', () => {
     const fake = recorder((sql) => (sql === OVER_AGE_SQL ? [started(30 * DAY_MS)] : [{ id: INC }]));
     const step = await closeOverAge(fake.query, ORG, { ...age, maxOpenDays: null, envMaxOpenDays: new Map<string, number | null>([[ENV1, 30], [ENV2, null]]) });
     expect(step).toEqual({ closed: 1, corruptIds: [], read: 1 });
-    expect(fake.calls[0]?.values).toEqual([ORG, null, [ENV1, ENV2], [new Date(AT - 30 * DAY_MS), null], 50]);
+    expect(fake.calls[0]?.values).toEqual([ORG, null, [ENV1, ENV2], [new Date(AT - 30 * DAY_MS), null], 50, null]);
     expect(fake.calls[1]?.values.slice(2, 4)).toEqual(['resolved', new Date(AT)]);
     expect(JSON.parse(String(fake.calls[2]?.values[5]))).toMatchObject({ reason: 'orphaned' });
     expect(fake.calls.some((c) => /outbox/i.test(c.sql))).toBe(false);
   });
 
+  it('reads after the cursor (T-330) and refuses a malformed one before any statement', async () => {
+    const after = '01900000-0000-7000-8000-0000000000b0';
+    const fake = recorder(() => [started(40 * DAY_MS, { status: 'paused' })]);
+    expect(await closeOverAgePage(fake.query, ORG, { ...age, maxOpenDays: 30, envMaxOpenDays: new Map(), after })).toEqual({ closed: 0, corruptIds: [INC], read: 1, lastId: INC });
+    expect(fake.calls[0]?.values[5]).toBe(after);
+    const bad = recorder(() => []);
+    await expect(closeOverAge(bad.query, ORG, { ...age, maxOpenDays: 30, envMaxOpenDays: new Map(), after: 'x' })).rejects.toThrow(RangeError);
+    expect(bad.calls).toHaveLength(0);
+  });
+
   it('one millisecond younger than max_open_days: open (core decides again)', async () => {
     const fake = recorder(() => [started(30 * DAY_MS - 1)]);
     expect(await closeOverAge(fake.query, ORG, { ...age, maxOpenDays: 30, envMaxOpenDays: new Map() })).toMatchObject({ closed: 0, read: 1 });
-    expect(fake.calls[0]?.values).toEqual([ORG, new Date(AT - 30 * DAY_MS), [], [], 50]);
+    expect(fake.calls[0]?.values).toEqual([ORG, new Date(AT - 30 * DAY_MS), [], [], 50, null]);
   });
 
   it('a row of an environment without a limit is a defect: the step throws (rolls back)', async () => {

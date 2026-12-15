@@ -702,6 +702,29 @@ describe('0003-98: the latency histograms of hours and days without the results 
   });
 });
 
+/**
+ * Statements of the owner on tables with FORCE ROW LEVEL SECURITY, through the frame's withoutForce in one transaction. Plain, the owner
+ * sees no row of such a table (every policy is TO dozor_app): a SELECT returns nothing and a DELETE deletes nothing, silently.
+ */
+async function asOwnerWithoutForce(tables: string[], statements: readonly string[]): Promise<void> {
+  await withClient('dozor_owner', async (owner) => {
+    const q: Run = async (sql) => {
+      const result = await owner.query(sql);
+      return [result.rows as Record<string, unknown>[], result];
+    };
+    await owner.query('BEGIN');
+    try {
+      await frame.withoutForce(q, tables, async (run) => {
+        for (const sql of statements) await run(sql);
+      });
+      await owner.query('COMMIT');
+    } catch (error) {
+      await owner.query('ROLLBACK');
+      throw error;
+    }
+  });
+}
+
 describe('0004-03: the outbox kind invite_email (T-251)', () => {
   const FILE = '0004-03-outbox-invite-mail.cjs';
   const migration = () => frame.migration(FILE, stepsOf(FILE));
@@ -720,9 +743,9 @@ describe('0004-03: the outbox kind invite_email (T-251)', () => {
         throw error;
       }
     });
-  /** The kinds of the outbox rows of the test company, in order. */
+  /** The kinds of the outbox rows of the test company, in order, as the app reads them (the owner sees no row under FORCE). */
   const kinds = (): Promise<string[]> =>
-    scoped('dozor_owner', async (owner) => (await owner.query<{ kind: string }>('SELECT kind FROM public.outbox WHERE org_id = $1 ORDER BY id', [org])).rows.map((r) => r.kind));
+    scoped('dozor_app', async (app) => (await app.query<{ kind: string }>('SELECT kind FROM public.outbox WHERE org_id = $1 ORDER BY id', [org])).rows.map((r) => r.kind));
   /** A company with one notify row and one invite letter, written by the app; deleted afterwards (the slot stays empty). */
   async function withRows(work: () => Promise<void>): Promise<void> {
     await scoped('dozor_app', async (app) => {
@@ -732,7 +755,8 @@ describe('0004-03: the outbox kind invite_email (T-251)', () => {
     try {
       await work();
     } finally {
-      await scoped('dozor_owner', (owner) => owner.query('DELETE FROM public.orgs WHERE id = $1', [org]));
+      // the outbox rows go with the cascade of the company
+      await asOwnerWithoutForce(['orgs'], [`DELETE FROM public.orgs WHERE id = '${org}'`]);
     }
   }
   const insertLetter = (): Promise<string | null> =>
@@ -754,6 +778,444 @@ describe('0004-03: the outbox kind invite_email (T-251)', () => {
       }
       expect(await insertLetter()).toBeNull();
       expect(await kinds()).toEqual(['notify', 'invite_email']);
+    });
+    // the company and its rows are gone again
+    expect(await kinds()).toEqual([]);
+    expect(await applied()).toContain(FILE);
+  });
+});
+
+describe('0004-06: dozor_system deletes expired idempotency keys only (T-358)', () => {
+  const FILE = '0004-06-idempotency-janitor.cjs';
+  const migration = () => frame.migration(FILE, stepsOf(FILE));
+  const org = '00000000-0000-4000-8000-000000000358';
+  const user = '00000000-0000-4000-8000-0000000003a8';
+  const actor = '00000000-0000-4000-8000-0000000003b8';
+  /** Runs `work` in one transaction of `role` with the company and the person of the test as context. */
+  const scoped = async <T>(role: Role, work: (client: pg.Client) => Promise<T>): Promise<T> =>
+    withClient(role, async (client) => {
+      await client.query('BEGIN');
+      try {
+        await client.query(`SELECT set_config('app.org_id', $1, true), set_config('app.user_id', $2, true)`, [org, user]);
+        const result = await work(client);
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      }
+    });
+  const code = (promise: Promise<unknown>): Promise<string | null> =>
+    promise.then(
+      () => null,
+      (error: unknown) => String(Reflect.get(error as object, 'code')),
+    );
+  /** One company key and one account key per name, expired a day ago or live for a day, written by the app. */
+  async function withKeys(work: () => Promise<void>): Promise<void> {
+    await scoped('dozor_app', async (app) => {
+      await app.query(`INSERT INTO public.orgs (id, name, slug, region, timezone) VALUES ($1, 'T-358', 'test-t358-keys', 'ru', 'UTC')`, [org]);
+      await app.query(`INSERT INTO public.users (id, email, locale, timezone) VALUES ($1, 't358@example.invalid', 'ru', 'UTC')`, [user]);
+      for (const [name, offset] of [['expired', '-1 day'], ['live', '1 day']] as const) {
+        const hash = `sha256('${name}'::bytea)`;
+        await app.query(
+          `INSERT INTO public.idempotency_keys (org_id, actor_type, actor_id, key_hash, endpoint, request_hash, expires_at)
+           VALUES ($1, 'user', $2, ${hash}, 'test', ${hash}, now() + interval '${offset}')`,
+          [org, actor],
+        );
+        await app.query(
+          `INSERT INTO public.account_idempotency_keys (user_id, key_hash, endpoint, request_hash, expires_at)
+           VALUES ($1, ${hash}, 'test', ${hash}, now() + interval '${offset}')`,
+          [user],
+        );
+      }
+    });
+    try {
+      await work();
+    } finally {
+      // the slot stays empty; the keys go with the cascades
+      await asOwnerWithoutForce(['orgs', 'users'], [`DELETE FROM public.orgs WHERE id = '${org}'`, `DELETE FROM public.users WHERE id = '${user}'`]);
+    }
+  }
+  /** What dozor_system gets for a DELETE of the key `name` of each table, in one transaction rolled back (the key stays). */
+  const systemDelete = (name: string): Promise<(string | number | null)[]> =>
+    withClient('dozor_system', async (system) => {
+      const out: (string | number | null)[] = [];
+      for (const table of ['idempotency_keys', 'account_idempotency_keys']) {
+        await system.query('BEGIN');
+        const result = await system.query(`DELETE FROM public.${table} WHERE key_hash = sha256($1::bytea)`, [name]).then(
+          (r) => r.rowCount,
+          (error: unknown) => String(Reflect.get(error as object, 'code')),
+        );
+        await system.query('ROLLBACK');
+        out.push(result);
+      }
+      return out;
+    });
+
+  it('up: dozor_system deletes an expired key and is refused a live one; down takes every right back; up gives them again', async () => {
+    await withKeys(async () => {
+      expect(await systemDelete('expired')).toEqual([1, 1]);
+      expect(await systemDelete('live')).toEqual(['42501', '42501']);
+      // only the key and its expiry can be read
+      expect(await code(withClient('dozor_system', (s) => s.query('SELECT response_body FROM public.idempotency_keys')))).toBe('42501');
+      const qi = queryInterface();
+      await migration().down(qi);
+      try {
+        expect(await systemDelete('expired')).toEqual(['42501', '42501']);
+        expect(await code(withClient('dozor_system', (s) => s.query('SELECT expires_at FROM public.idempotency_keys')))).toBe('42501');
+      } finally {
+        await migration().up(qi);
+      }
+      expect(await systemDelete('expired')).toEqual([1, 1]);
+      expect(await systemDelete('live')).toEqual(['42501', '42501']);
+      // the app still gives up a live key of its own (IdempotentCall.abandon), the trigger does not stop it
+      expect(await scoped('dozor_app', async (app) => (await app.query(`DELETE FROM public.idempotency_keys WHERE org_id = $1`, [org])).rowCount)).toBe(2);
+    });
+    // the company, the person and the account keys are gone again
+    const left = 'SELECT (SELECT count(*) FROM public.orgs WHERE id = $1)::int + (SELECT count(*) FROM public.account_idempotency_keys WHERE user_id = $2)::int AS n';
+    expect(await scoped('dozor_app', async (app) => (await app.query<{ n: number }>(left, [org, user])).rows[0]?.n)).toBe(0);
+    expect(await applied()).toContain(FILE);
+  });
+});
+
+describe('0004-07 and 0004-08: indexes of the service history reads (T-349)', () => {
+  /** 0004-07: incidents and maintenance windows; 0004-08: the deleted checks of the audit log, alone (no lock of another table). */
+  const FILES = { incidents: '0004-07-history-indexes.cjs', audit: '0004-08-history-deleted-checks-idx.cjs' } as const;
+  const migration = (file: string) => frame.migration(file, stepsOf(file));
+  const org = '00000000-0000-4000-8000-000000000349';
+  const envs = ['00000000-0000-4000-8000-0000000003e1', '00000000-0000-4000-8000-0000000003e2'];
+  /** The services of the test company: 50, `00000000-0000-4000-8349-000000000001` and on. */
+  const service = (n: number): string => `00000000-0000-4000-8349-${String(n).padStart(12, '0')}`;
+  const SERVICE_SQL = (n: string): string => `('00000000-0000-4000-8349-' || lpad((${n})::text, 12, '0'))::uuid`;
+  const NAMES = ['audit_log_check_deleted_idx', 'incidents_root_service_idx', 'maintenance_windows_starts_idx'];
+  const INDEXES = [
+    "CREATE INDEX audit_log_check_deleted_idx ON public.audit_log USING btree (org_id, at, id) WHERE ((object_type = 'check'::text) AND " +
+      "((diff -> 'after'::text) IS NULL) AND (jsonb_typeof((diff -> 'before'::text)) = 'object'::text) AND (object_id IS NOT NULL))",
+    'CREATE INDEX incidents_root_service_idx ON public.incidents USING btree (org_id, root_service_id, started_at DESC, id DESC)',
+    'CREATE INDEX maintenance_windows_starts_idx ON public.maintenance_windows USING btree (org_id, starts_at DESC, id DESC)',
+  ];
+  const indexes = (): Promise<string[]> =>
+    withClient('dozor_owner', async (owner) =>
+      (
+        await owner.query<{ def: string }>(
+          `SELECT pg_get_indexdef(c.oid) AS def FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relname = ANY ($1::text[]) ORDER BY c.relname`,
+          [NAMES],
+        )
+      ).rows.map((row) => row.def),
+    );
+
+  /**
+   * The three statements of GET /services/{id}/history as they are in the source of the API (a change of them makes this red instead of
+   * testing a copy), on the first page (no cursor: `${page}` is TRUE) and with the limit as the last parameter.
+   */
+  function historyStatements(): { incidents: string; maintenance: string; gone: string } {
+    const repository = path.resolve(realpathSync(path.join(PACKAGE, 'node_modules')), '..', '..', '..');
+    const source = readFileSync(path.join(repository, 'apps', 'api', 'src', 'modules', 'services', 'history.ts'), 'utf8');
+    const statements = [...source.matchAll(/`(SELECT [^`]+)`/g)].map((match) => match[1] ?? '');
+    const one = (marker: string, parameters: number): string => {
+      const found = statements.filter((sql) => sql.includes(marker));
+      if (found.length !== 1) throw new Error(`apps/api/src/modules/services/history.ts: ${String(found.length)} statements with ${marker}`);
+      const sql = (found[0] ?? '').replace('${page}', 'TRUE').replace('$${String(params.length)}', `$${String(parameters)}`);
+      if (sql.includes('${')) throw new Error(`a part of the statement with ${marker} is not known here: ${sql}`);
+      return sql;
+    };
+    return {
+      incidents: one('FROM public.incidents', 6),
+      maintenance: one('FROM public.maintenance_windows', 5),
+      gone: one("diff->'before'->>'service_id'", 4),
+    };
+  }
+  const SQL = historyStatements();
+  /** The parameters of the API, for service 7 (incidents, windows) and 10 (deleted checks), over the default window of 91 days. */
+  const window = (): [Date, Date] => [new Date(Date.now() - 91 * 86_400_000), new Date()];
+  const read = (): Record<keyof typeof SQL, unknown[]> => {
+    const [from, to] = window();
+    return {
+      incidents: [org, service(7), envs, from, to, 51],
+      maintenance: [org, service(7), from, to, 51],
+      gone: [org, from, service(10), 5000],
+    };
+  };
+  /** The plans of the three statements as the API runs them: dozor_app in the scope of the company, under row level security. */
+  const plans = (): Promise<Record<keyof typeof SQL, string>> =>
+    withClient('dozor_app', async (app) => {
+      await app.query('BEGIN');
+      try {
+        await app.query(`SELECT set_config('app.org_id', $1, true)`, [org]);
+        const params = read();
+        const out = { incidents: '', maintenance: '', gone: '' };
+        for (const name of ['incidents', 'maintenance', 'gone'] as const) {
+          const { rows } = await app.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${SQL[name]}`, params[name]);
+          out[name] = rows.map((row) => row['QUERY PLAN']).join('\n');
+        }
+        return out;
+      } finally {
+        await app.query('ROLLBACK');
+      }
+    });
+  /**
+   * A company with 2 environments, 50 services, 20000 incidents, 2000 maintenance windows naming 2 services each and 10000 entries of the
+   * audit log (a third of checks, one in twenty a deletion of a check), spread over 393 days; analysed, so the planner chooses by real
+   * counts. Deleted afterwards and analysed again: the slot stays empty.
+   */
+  async function withRows(work: () => Promise<void>): Promise<void> {
+    await withClient('dozor_app', async (app) => {
+      await app.query('BEGIN');
+      try {
+        await app.query(`SELECT set_config('app.org_id', $1, true)`, [org]);
+        await app.query(`INSERT INTO public.orgs (id, name, slug, region, timezone) VALUES ($1, 'T-349', 'test-t349-history', 'ru', 'UTC')`, [org]);
+        await app.query(`INSERT INTO public.environments (org_id, id, name, key, oncall_enabled) VALUES ($1, $2, 'Prod', 'prod', true), ($1, $3, 'Dev', 'dev', false)`, [
+          org,
+          ...envs,
+        ]);
+        await app.query(`INSERT INTO public.services (org_id, id, name, type) SELECT $1, ${SERVICE_SQL('n')}, 'svc-' || n, 'http' FROM generate_series(1, 50) n`, [org]);
+        await app.query(
+          `INSERT INTO public.incidents (org_id, id, number, kind, env_id, root_service_id, severity, status, title, started_at, resolved_at, escalation_policy_snapshot)
+           SELECT $1, gen_random_uuid(), n, 'check', CASE WHEN n % 2 = 0 THEN $2::uuid ELSE $3::uuid END, ${SERVICE_SQL('1 + n % 50')}, 'critical', 'resolved',
+                  'INC ' || n, now() - make_interval(secs => n * 1700), now() - make_interval(secs => n * 1700 - 60), '{}'::jsonb
+             FROM generate_series(1, 20000) n`,
+          [org, ...envs],
+        );
+        await app.query(
+          `INSERT INTO public.maintenance_windows (org_id, id, title, starts_at, ends_at, service_ids, message, suppress_alerts)
+           SELECT $1, gen_random_uuid(), 'works ' || n, now() - make_interval(secs => n * 17000), now() - make_interval(secs => n * 17000 - 1200),
+                  ARRAY[${SERVICE_SQL('1 + n % 50')}, ${SERVICE_SQL('1 + (n + 7) % 50')}], '', true
+             FROM generate_series(1, 2000) n`,
+          [org],
+        );
+        await app.query('COMMIT');
+      } catch (error) {
+        await app.query('ROLLBACK');
+        throw error;
+      }
+    });
+    try {
+      // The app cannot write `at` (the time of the database): the owner spreads the entries over the days, without FORCE for a moment.
+      await asOwnerWithoutForce(
+        ['audit_log'],
+        [
+          `INSERT INTO public.audit_log (org_id, id, actor_type, actor_id, action, object_type, object_id, diff, source, at)
+           SELECT '${org}', gen_random_uuid(), 'user', '00000000-0000-4000-8000-0000000003a9', 'test', CASE WHEN n % 3 = 0 OR n % 20 = 0 THEN 'check' ELSE 'service' END,
+                  gen_random_uuid()::text,
+                  CASE WHEN n % 20 = 0 THEN jsonb_build_object('before', jsonb_build_object('service_id', ${SERVICE_SQL('1 + (n / 20) % 50')}, 'kind', 'http', 'env_ids', NULL))
+                       ELSE jsonb_build_object('before', jsonb_build_object('interval', 60), 'after', jsonb_build_object('interval', 30)) END,
+                  'web', now() - make_interval(secs => n * 3400)
+             FROM generate_series(1, 10000) n`,
+        ],
+      );
+      await withClient('dozor_owner', (owner) => owner.query('ANALYZE public.incidents, public.maintenance_windows, public.audit_log'));
+      await work();
+    } finally {
+      // every row of the test goes with the cascade of the company
+      await asOwnerWithoutForce(['orgs'], [`DELETE FROM public.orgs WHERE id = '${org}'`]);
+      await withClient('dozor_owner', (owner) => owner.query('ANALYZE public.incidents, public.maintenance_windows, public.audit_log'));
+    }
+  }
+  /** Each statement reads its own index by an index condition on its key, in the order of the statement (no Sort above it). */
+  function expectServed(plan: Record<keyof typeof SQL, string>): void {
+    expect(plan.incidents).toMatch(/Index Scan using incidents_root_service_idx on incidents\s.*\n\s+Index Cond: \(\(org_id = .*\) AND \(root_service_id = /);
+    expect(plan.maintenance).toMatch(/Index Scan using maintenance_windows_starts_idx on maintenance_windows\s.*\n\s+Index Cond: \(\(org_id = .*\) AND \(starts_at >= /);
+    expect(plan.gone).toMatch(/Index Scan using audit_log_check_deleted_idx on audit_log\s.*\n\s+Index Cond: \(\(org_id = .*\) AND \(at >= /);
+    for (const text of Object.values(plan)) expect(text).not.toMatch(/\bSort\b/);
+  }
+
+  it('the statements of the API say what the indexes need: the keys, and the predicate of the deletions literally', () => {
+    expect(SQL.incidents).toMatch(/WHERE org_id = \$1 AND root_service_id = \$2 AND .* started_at >= \$4 AND started_at < \$5 AND TRUE\s+ORDER BY started_at DESC, id DESC LIMIT \$6$/);
+    expect(SQL.maintenance).toMatch(/WHERE org_id = \$1 AND .* starts_at >= \$3 AND starts_at < \$4 AND TRUE\s+ORDER BY starts_at DESC, id DESC LIMIT \$5$/);
+    for (const part of ["object_type = 'check'", "diff->'after' IS NULL", "jsonb_typeof(diff->'before') = 'object'", 'object_id IS NOT NULL', 'at >= $2']) {
+      expect(SQL.gone).toContain(part);
+    }
+    expect(SQL.gone).toMatch(/ORDER BY at ASC, id ASC LIMIT \$4$/);
+  });
+
+  it('after up the three indexes are there as written', async () => {
+    expect(await indexes()).toEqual(INDEXES);
+  });
+
+  it('the build of the audit log locks no other table: 0004-08 names audit_log only, 0004-07 never names it', () => {
+    const tables = (file: string): string[] => [...new Set([...JSON.stringify(stepsOf(file)).matchAll(/public\.([a-z_]+)/g)].map((m) => m[1] ?? ''))].sort();
+    expect(tables(FILES.audit)).toEqual(['audit_log', 'audit_log_check_deleted_idx']);
+    expect(tables(FILES.incidents)).toEqual(['incidents', 'incidents_root_service_idx', 'maintenance_windows', 'maintenance_windows_starts_idx']);
+  });
+
+  it('on a company with data the history statements read them; each down takes its own away; up again', async () => {
+    await withRows(async () => {
+      expectServed(await plans());
+      const qi = queryInterface();
+      await migration(FILES.audit).down(qi);
+      try {
+        expect(await indexes()).toEqual(INDEXES.slice(1));
+        const withoutAudit = await plans();
+        expect(withoutAudit.gone).not.toMatch(/_check_deleted_idx/);
+        expect(withoutAudit.incidents).toMatch(/Index Scan using incidents_root_service_idx/);
+        expect(withoutAudit.maintenance).toMatch(/Index Scan using maintenance_windows_starts_idx/);
+        await migration(FILES.incidents).down(qi);
+        try {
+          expect(await indexes()).toEqual([]);
+          const without = await plans();
+          for (const text of Object.values(without)) expect(text).not.toMatch(/_root_service_idx|_starts_idx|_check_deleted_idx/);
+          // without them no index holds the order of the incidents of a service: they are sorted after a walk of the company's window
+          expect(without.incidents).toMatch(/\bSort\b/);
+        } finally {
+          await migration(FILES.incidents).up(qi);
+        }
+        expect(await indexes()).toEqual(INDEXES.slice(1));
+      } finally {
+        await migration(FILES.audit).up(qi);
+      }
+      expect(await indexes()).toEqual(INDEXES);
+      expectServed(await plans());
+    });
+    expect(await applied()).toEqual(expect.arrayContaining([FILES.incidents, FILES.audit]));
+  });
+});
+
+describe('0004-09: the index of the alerts of an analytics period (T-186)', () => {
+  const FILE = '0004-09-incident-alerts-first-idx.cjs';
+  const step = frame.migration(FILE, stepsOf(FILE));
+  const org = '00000000-0000-4000-8000-000000000186';
+  const envs = ['00000000-0000-4000-8000-0000000001e1', '00000000-0000-4000-8000-0000000001e2'];
+  const INDEX = 'CREATE INDEX incident_alerts_first_at_idx ON public.incident_alerts USING btree (org_id, first_at, incident_id, check_id)';
+  const index = (): Promise<string[]> =>
+    withClient('dozor_owner', async (owner) =>
+      (
+        await owner.query<{ def: string }>(
+          `SELECT pg_get_indexdef(i.indexrelid) AS def FROM pg_index i WHERE i.indrelid = 'public.incident_alerts'::regclass AND NOT i.indisprimary`,
+        )
+      ).rows.map((row) => row.def),
+    );
+
+  /**
+   * The statement of `alerts` as it is in the source of the API (a change of it makes this red instead of testing a copy), once for a
+   * caller that sees every environment and once for one limited to some, with the parts the store adds in the place of `${env}`.
+   */
+  function alertStatements(): { all: string; limited: string } {
+    const repository = path.resolve(realpathSync(path.join(PACKAGE, 'node_modules')), '..', '..', '..');
+    const source = readFileSync(path.join(repository, 'apps', 'api', 'src', 'modules', 'analytics', 'store.ts'), 'utf8');
+    const file = 'apps/api/src/modules/analytics/store.ts';
+    const found = [...source.matchAll(/`(SELECT [^`]+)`/g)].map((match) => match[1] ?? '').filter((sql) => sql.includes('FROM incident_alerts'));
+    if (found.length !== 1) throw new Error(`${file}: ${String(found.length)} statements reading incident_alerts`);
+    const notArchived = /export const NOT_ARCHIVED = '([^'`$]+)';/.exec(source)?.[1];
+    const limitedEnv = /env: `( AND i\.env_id = ANY \(\$\$\{values\.length\}::uuid\[\]\))\$\{NOT_ARCHIVED\}`/.exec(source)?.[1];
+    if (notArchived === undefined || limitedEnv === undefined) throw new Error(`${file}: the environment parts of the statements are not known here`);
+    const sql = found[0] ?? '';
+    const all = sql.replace('${env}', notArchived);
+    const limited = sql.replace('${env}', `${limitedEnv.replace('$${values.length}', '$5')}${notArchived}`);
+    for (const text of [all, limited]) if (text.includes('${')) throw new Error(`a part of the statement is not known here: ${text}`);
+    return { all, limited };
+  }
+  const SQL = alertStatements();
+  /** The plans of both statements as the API runs them: dozor_app in the scope of the company, under row level security, over 30 days. */
+  const plans = (): Promise<Record<keyof typeof SQL, string>> =>
+    withClient('dozor_app', async (app) => {
+      await app.query('BEGIN');
+      try {
+        await app.query(`SELECT set_config('app.org_id', $1, true)`, [org]);
+        const from = new Date(Date.now() - 30 * 86_400_000);
+        const to = new Date();
+        // MAX_ROWS + 1 of apps/api/src/modules/analytics/module.ts
+        const limit = 100_001;
+        const params = { all: [org, from, to, limit], limited: [org, from, to, limit, [envs[0]]] };
+        const out = { all: '', limited: '' };
+        for (const name of ['all', 'limited'] as const) {
+          const { rows } = await app.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${SQL[name]}`, params[name]);
+          out[name] = rows.map((row) => row['QUERY PLAN']).join('\n');
+        }
+        return out;
+      } finally {
+        await app.query('ROLLBACK');
+      }
+    });
+  /**
+   * A company with 2 environments and 20000 incidents of 2 alerts each, spread over 393 days; analysed, so the planner chooses by real
+   * counts. Deleted afterwards and analysed again: the slot stays empty.
+   */
+  async function withRows(work: () => Promise<void>): Promise<void> {
+    await withClient('dozor_app', async (app) => {
+      await app.query('BEGIN');
+      try {
+        await app.query(`SELECT set_config('app.org_id', $1, true)`, [org]);
+        await app.query(`INSERT INTO public.orgs (id, name, slug, region, timezone) VALUES ($1, 'T-186', 'test-t186-analytics', 'ru', 'UTC')`, [org]);
+        await app.query(`INSERT INTO public.environments (org_id, id, name, key, oncall_enabled) VALUES ($1, $2, 'Prod', 'prod', true), ($1, $3, 'Dev', 'dev', false)`, [
+          org,
+          ...envs,
+        ]);
+        await app.query(
+          `INSERT INTO public.incidents (org_id, id, number, kind, env_id, severity, status, title, started_at, resolved_at, escalation_policy_snapshot)
+           SELECT $1, gen_random_uuid(), n, 'check', CASE WHEN n % 2 = 0 THEN $2::uuid ELSE $3::uuid END, 'critical', 'resolved',
+                  'INC ' || n, now() - make_interval(secs => n * 1700), now() - make_interval(secs => n * 1700 - 60), '{}'::jsonb
+             FROM generate_series(1, 20000) n`,
+          [org, ...envs],
+        );
+        await app.query(
+          `INSERT INTO public.incident_alerts (org_id, incident_id, check_id, first_at, last_at, count, wake)
+           SELECT i.org_id, i.id, gen_random_uuid(), i.started_at + make_interval(secs => k), i.started_at + make_interval(secs => k + 30), 1, 'done'
+             FROM public.incidents i, generate_series(0, 1) k WHERE i.org_id = $1`,
+          [org],
+        );
+        await app.query('COMMIT');
+      } catch (error) {
+        await app.query('ROLLBACK');
+        throw error;
+      }
+    });
+    try {
+      await withClient('dozor_owner', (owner) => owner.query('ANALYZE public.incidents, public.incident_alerts, public.environments'));
+      await work();
+    } finally {
+      // every row of the test goes with the cascade of the company
+      await asOwnerWithoutForce(['orgs'], [`DELETE FROM public.orgs WHERE id = '${org}'`]);
+      await withClient('dozor_owner', (owner) => owner.query('ANALYZE public.incidents, public.incident_alerts, public.environments'));
+    }
+  }
+  /**
+   * The alerts are one range of the index, by an index condition on org_id and first_at, and the only read of incident_alerts. Whether
+   * the planner keeps the order of the index or hashes the few thousand alerts of a period and sorts them is its choice by cost.
+   */
+  function expectServed(plan: Record<keyof typeof SQL, string>): void {
+    for (const text of Object.values(plan)) {
+      expect(text).toMatch(/Index (Only )?Scan using incident_alerts_first_at_idx on incident_alerts a\s.*\n\s+Index Cond: \(\(org_id = .*\) AND \(first_at >= .*\) AND \(first_at < /);
+      expect(text.match(/ on incident_alerts /g)).toHaveLength(1);
+    }
+  }
+
+  it('the statement of the API says what the index needs: the company, the period of first_at and the order of the key', () => {
+    for (const sql of Object.values(SQL)) {
+      expect(sql).toMatch(/FROM incident_alerts AS a JOIN incidents AS i ON /);
+      expect(sql).toMatch(/WHERE a\.org_id = \$1 AND a\.first_at >= \$2 AND a\.first_at < \$3 AND /);
+      expect(sql).toMatch(/ORDER BY a\.first_at, a\.incident_id, a\.check_id LIMIT \$4$/);
+    }
+    expect(SQL.limited).toContain('AND i.env_id = ANY ($5::uuid[]) AND NOT EXISTS');
+  });
+
+  it('after up the index is there as written', async () => {
+    expect(await index()).toEqual([INDEX]);
+  });
+
+  it('the build locks no other table: 0004-09 names incident_alerts only', () => {
+    const tables = [...new Set([...JSON.stringify(stepsOf(FILE)).matchAll(/public\.([a-z_]+)/g)].map((m) => m[1] ?? ''))].sort();
+    expect(tables).toEqual(['incident_alerts', 'incident_alerts_first_at_idx']);
+  });
+
+  it('on a company with data the analytics read the alerts of the period through it; down takes it away; up again', async () => {
+    await withRows(async () => {
+      expectServed(await plans());
+      const qi = queryInterface();
+      await step.down(qi);
+      try {
+        expect(await index()).toEqual([]);
+        const without = await plans();
+        for (const text of Object.values(without)) {
+          expect(text).not.toMatch(/incident_alerts_first_at_idx/);
+          // without it no index bounds the period: every alert of the company is read and the period is a filter of each row
+          expect(text).toMatch(/(Seq Scan on incident_alerts a|Index (Only )?Scan using incident_alerts_pkey on incident_alerts a)\s.*\n(\s+Index Cond: .*\n)?\s+Filter: .*first_at >= /);
+        }
+      } finally {
+        await step.up(qi);
+      }
+      expect(await index()).toEqual([INDEX]);
+      expectServed(await plans());
     });
     expect(await applied()).toContain(FILE);
   });

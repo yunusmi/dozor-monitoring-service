@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentNotices, createHttpNoticeSource, secretNotices, type AgentSignal, type SecretSignal } from './notices';
+import { agentNotices, channelNotices, createHttpNoticeSource, MAX_TELEGRAM_PROBLEMS, readTelegramProblems, secretNotices, type AgentSignal, type ChannelProblemSignal, type SecretSignal } from './notices';
 
 const NOW = Date.parse('2026-12-03T12:00:00Z');
 const MIN = 60_000;
@@ -49,7 +49,84 @@ describe('secretNotices', () => {
   });
 });
 
+describe('channelNotices', () => {
+  const problem = (channelId: string, over: Partial<ChannelProblemSignal> = {}): ChannelProblemSignal => ({ channelId, name: `n-${channelId}`, problem: 'bot_removed', queued: 3, expiresInMin: 60, ...over });
+
+  it('every channel the API lists, in its order (oldest problem first), capped, the rest counted', () => {
+    const out = channelNotices([problem('b', { queued: 0, expiresInMin: null }), problem('a', { problem: 'no_rights' }), problem('c')], 2);
+    expect(out.shown).toEqual([
+      { kind: 'channel', channelId: 'b', name: 'n-b', problem: 'bot_removed', queued: 0, minutes: null },
+      { kind: 'channel', channelId: 'a', name: 'n-a', problem: 'no_rights', queued: 3, minutes: 60 },
+    ]);
+    expect(out.more).toBe(1);
+  });
+
+  it('nothing listed is nothing to show; a channel listed twice is one banner; a cap of 0, below or not a number shows none and counts all', () => {
+    expect(channelNotices([], 3)).toEqual({ shown: [], more: 0 });
+    expect(channelNotices([problem('a'), problem('a', { queued: 9 })], 3).shown).toEqual([{ kind: 'channel', channelId: 'a', name: 'n-a', problem: 'bot_removed', queued: 3, minutes: 60 }]);
+    expect(channelNotices([problem('a'), problem('b')], 0)).toEqual({ shown: [], more: 2 });
+    expect(channelNotices([problem('a')], -1)).toEqual({ shown: [], more: 1 });
+    expect(channelNotices([problem('a')], Number.NaN)).toEqual({ shown: [], more: 1 });
+    expect(channelNotices([problem('a'), problem('b')], 1.9).shown).toHaveLength(1);
+  });
+});
+
+describe('readTelegramProblems (GET /telegram/problems, read by hand)', () => {
+  const ID = '00000000-0000-4000-8000-00000000000a';
+  const item = (over: Record<string, unknown> = {}): Record<string, unknown> => ({ channel_id: ID, name: 'Дежурные', problem: 'bot_removed', since: '2026-12-14T10:00:00Z', queued: 3, expires_in_min: 60, ...over });
+
+  it('reads the fields of the banner; nothing else (no chat id or token) is kept', () => {
+    expect(readTelegramProblems({ items: [item({ chat_id: '-100123', bot_token: 'x' })] })).toEqual([{ channelId: ID, name: 'Дежурные', problem: 'bot_removed', queued: 3, expiresInMin: 60 }]);
+    expect(readTelegramProblems({ items: [item({ queued: 0, expires_in_min: null })] })).toEqual([{ channelId: ID, name: 'Дежурные', problem: 'bot_removed', queued: 0, expiresInMin: null }]);
+    expect(readTelegramProblems({ items: [] })).toEqual([]);
+  });
+
+  it('a problem kind of a newer server is kept (the banner gives a general reason); a name is trimmed and cut to the contract', () => {
+    expect(readTelegramProblems({ items: [item({ problem: 'flood_wait' })] })[0]?.problem).toBe('flood_wait');
+    expect(readTelegramProblems({ items: [item({ name: `  ${'x'.repeat(200)}  ` })] })[0]?.name).toBe('x'.repeat(120));
+  });
+
+  it.each([
+    ['no object', null],
+    ['a channel id that is not a UUID', item({ channel_id: '1; drop' })],
+    ['no name', item({ name: undefined })],
+    ['a blank name', item({ name: '   ' })],
+    ['no problem', item({ problem: undefined })],
+    ['an empty problem', item({ problem: '' })],
+    ['a problem too long', item({ problem: 'p'.repeat(65) })],
+    ['a queue that is not a count', item({ queued: '3' })],
+    ['a negative queue', item({ queued: -1 })],
+    ['a fractional queue', item({ queued: 1.5 })],
+    ['a queue of NaN', item({ queued: Number.NaN })],
+    ['an expiry missing (not null)', item({ expires_in_min: undefined })],
+    ['a negative expiry', item({ expires_in_min: -5 })],
+    ['an expiry of Infinity', item({ expires_in_min: Number.POSITIVE_INFINITY })],
+  ])('an item with %s is skipped, never shown half-read; the others stay', (_what, bad) => {
+    const out = readTelegramProblems({ items: [bad, item({ channel_id: '00000000-0000-4000-8000-00000000000b' })] });
+    expect(out.map((p) => p.channelId)).toEqual(['00000000-0000-4000-8000-00000000000b']);
+  });
+
+  it('an answer that is not a page is an error; a page longer than the API answers is cut', () => {
+    for (const raw of [null, [], {}, { items: null }, { items: {} }, 'items']) expect(() => readTelegramProblems(raw)).toThrow(TypeError);
+    const many = Array.from({ length: MAX_TELEGRAM_PROBLEMS + 50 }, () => item());
+    expect(readTelegramProblems({ items: many })).toHaveLength(MAX_TELEGRAM_PROBLEMS);
+  });
+});
+
 describe('the HTTP source of the signals', () => {
+  it('reads GET /telegram/problems; an answer that is not a page is an error', async () => {
+    const ID = '00000000-0000-4000-8000-000000000001';
+    let answer: unknown = { items: [{ channel_id: ID, name: 'ops', problem: 'no_rights', since: '2026-12-14T10:00:00Z', queued: 1, expires_in_min: 7 }] };
+    const paths: string[] = [];
+    const api = { request: (o: { path: string; parse: (r: unknown) => unknown }) => { paths.push(o.path); return Promise.resolve().then(() => o.parse(answer)); } };
+    const source = createHttpNoticeSource(api as never);
+    const signal = new AbortController().signal;
+    expect(await source.telegram(signal)).toEqual([{ channelId: ID, name: 'ops', problem: 'no_rights', queued: 1, expiresInMin: 7 }]);
+    expect(paths).toEqual(['/telegram/problems']);
+    answer = [];
+    await expect(source.telegram(signal)).rejects.toThrow(TypeError);
+  });
+
   const ID = '00000000-0000-4000-8000-000000000001';
   it('reads GET /agents and GET /secrets of the contract; an answer that does not match is an error', async () => {
     const answers: Record<string, unknown> = {

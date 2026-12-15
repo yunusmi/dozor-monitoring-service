@@ -6966,20 +6966,24 @@
         "T-153"
       ],
       "owns": [
-        "packages/database/migrations/**"
+        "packages/database/migrations/0004-09-*",
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "reversible migration adds the index",
         "up-down-up on a slot DB",
         "recorded migration hash updated"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "full DB integration on dozor_t186a/b 14 files 2260/2260 (incl. recorded hashes and the 0004-09 up/down/up EXPLAIN block), catalog 126/126, database unit 559, lint/typecheck 0, check-diff OK 3 files; manual up/down/up on dozor_t186a"
+      ],
+      "review": "APPROVED by an Opus reviewer (r1); minors to MINORS",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-14T21:46:29.363Z"
     },
     {
       "id": "T-187",
@@ -7159,9 +7163,13 @@
         "T-186"
       ],
       "owns": [
-        "packages/database/migrations/**"
+        "packages/database/migrations/0004-10-*",
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "apps/worker/src/checks/heartbeat/**",
+        "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration adds the index",
         "up-down-up on a slot DB",
@@ -7173,8 +7181,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T02:45:46.427Z"
     },
     {
       "id": "T-193",
@@ -10809,7 +10817,7 @@
         "packages/database/src/models/ops/values.ts",
         "apps/worker/src/integration/telegram-wiring.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one callback codec",
         "keyring rotation tested",
@@ -10869,16 +10877,18 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/overview/OverviewPage.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "banner shows when items exist",
         "fake and real sources",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web typecheck+lint green; web test 85 files 2260 passed (after main merge with T-365); reviewer targeted states+overview+boundary 128/128; check-diff OK 9 files"
+      ],
+      "review": "reviewer ac0ab96bcdef69910 r1 CHANGES_REQUESTED (I1), r2 APPROVED; minors in docs/MINORS.md",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-14T14:39:11.819Z"
     },
@@ -11035,18 +11045,20 @@
         "apps/web/src/features/auth/validation.ts",
         "apps/web/src/features/auth/auth.test.tsx"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "legacy link shows the expired text (test)",
         "readTokenOnce gone",
         "web tests, tsc, lint green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web 85 files 2260/2260, typecheck 0, lint 0, check-diff OK 4 files, gate GREEN; test failed before the fix"
+      ],
+      "review": "APPROVED by an Opus reviewer (r1), 2 minors to MINORS",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-14T18:46:35.237Z"
     },
     {
       "id": "T-309",
@@ -11737,16 +11749,18 @@
       "owns": [
         "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "each listed minor fixed or documented with a test that fails without the fix"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worker integration janitor+heartbeat on t330a 3 files 37/37 (orchestrator run), worker unit 1322, lint/typecheck 0, check-diff OK 7 files; new tests failed on 68896bc4"
+      ],
+      "review": "r1 CHANGES_REQUESTED (purge memory trusted a short SKIP LOCKED page), r2 APPROVED by the same Opus reviewer; minors to MINORS",
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 1,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-14T21:46:29.550Z"
     },
     {
       "id": "T-331",
@@ -12405,23 +12419,27 @@
         "T-252"
       ],
       "owns": [
-        "packages/database/migrations/0003-97-*",
+        "packages/database/migrations/0004-07-*",
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/models/ops/recorded.ts",
-        "packages/database/src/client/integration/migrations.integration.ts"
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "packages/database/migrations/0004-08-*",
+        "apps/api/src/modules/services/history.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "a reversible migration adds the indexes",
         "EXPLAIN of the T-342 history statements uses them on a slot with data",
         "catalog and migration tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "full DB integration on dozor_t349a/b 14 files 2254/2254 (incl. recorded hashes, 0004-07/0004-08 up/down/up), catalog 126/126, api services integration 48/48, database 558/558, api unit 1402/1402, lint/typecheck 0, check-diff OK 6 files"
+      ],
+      "review": "r1 CHANGES_REQUESTED (lock-order deadlock), r2 APPROVED by the same Opus reviewer; minors to MINORS",
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 1,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-14T16:53:19.597Z"
     },
     {
       "id": "T-350",
@@ -12708,21 +12726,22 @@
       ],
       "owns": [
         "apps/worker/src/jobs/janitor/**",
-        "packages/database/migrations/0004-04-*",
         "packages/database/src/models/core/access.ts",
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/client/integration/migrations.integration.ts",
         "packages/database/migrations/0004-06-*",
         "packages/database/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "expired idempotency_keys rows are deleted by the janitor in bounded batches, live ones never",
         "dozor_system gets only the grants it needs (reversible migration, up-down-up)",
         "tests"
       ],
-      "evidence": [],
-      "review": "reviewer aa4233d915f776924 APPROVED r1 with minors; orchestrator asks the renumber 0004-04 -> 0004-06 (T-177 precedent: rollback would undo 0004-05 telegram first), README grant table, janitor.ts header, re-take wait assert",
+      "evidence": [
+        "orchestrator: full database integration 14 files 2246/2246 on t358a/b (incl. migrations up/down/up, 0004-03 fix, 0004-06 case, catalog); worker janitor.integration 22/22 on t358a; implementer: database unit 556, worker unit 1285, typecheck+lint green; check-diff OK 14 files"
+      ],
+      "review": "reviewer aa4233d915f776924 APPROVED r1; renumber commit df8bb367 CONFIRMED; minors in docs/MINORS.md",
       "blockers": [],
       "retries": 1,
       "claimedBy": "implementer",
@@ -12936,14 +12955,16 @@
         "apps/web/src/features/heartbeat/fake.ts",
         "apps/web/src/features/heartbeat/contract.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "contracts-boundary.test.ts green",
         "heartbeat tests green",
         "web typecheck and lint green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web typecheck+lint green; web test 84 files 2222 passed incl. contracts-boundary 8/8 and heartbeat 19/19; check-diff OK 2 files"
+      ],
+      "review": "reviewer ab04ae482938eda34 APPROVED r1, no findings",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",

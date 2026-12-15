@@ -1,16 +1,20 @@
 // The work of the janitor in the scope of ONE company (dozor_app, RLS): each function is one bounded step in the caller's transaction.
+// Except the idempotency keys (T-358): dozor_system, across companies and accounts.
 // The caller (janitor.ts) computes every cutoff from the clock of the database and repeats a step while it comes back full.
 import type { Row } from '@dozor/database/client';
 import { type AckOnResolve, type Closure, decideOrphanClosures, type OrphanCandidate } from '@dozor/core/incidents';
 import { changeStatement, eventsStatement, ms, toIncident } from '../../incidents/rows.ts';
 import { type AlertRules, INTERIM_ALERT_RULES, type ParsedPart, parseRulesPart, resolveRules, type RulesProblem } from '../../incidents/alert-rules.ts';
 import {
+  ARCHIVED_ENV_VALUES_LEFT_SQL,
   LIFECYCLE_RULES_SQL,
   LOCK_ARCHIVED_ENV_SQL,
   ORPHANS_SQL,
   OVER_AGE_SQL,
+  PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL,
   PRUNE_ACK_TOKENS_SQL,
   PRUNE_HEARTBEAT_RUNS_SQL,
+  PRUNE_IDEMPOTENCY_KEYS_SQL,
   PRUNE_INVITES_SQL,
   PRUNE_ROUNDS_SQL,
   PURGE_SECRET_VALUES_SQL,
@@ -30,6 +34,15 @@ function checkLimit(limit: number): number {
 function checkCutoff(cutoff: Date): Date {
   if (!(cutoff instanceof Date) || !Number.isFinite(cutoff.getTime())) throw new RangeError('janitor cutoff is not a time');
   return cutoff;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The cursor of a walk over incidents: null, or an id (anything else would turn the filter off or fail in the statement). */
+function checkAfter(after: string | null | undefined): string | null {
+  if (after === null || after === undefined) return null;
+  if (!UUID.test(after)) throw new RangeError('janitor incident cursor is not an id');
+  return after;
 }
 
 async function deleted(query: Query, sql: string, values: readonly unknown[]): Promise<number> {
@@ -57,6 +70,16 @@ export async function pruneInvites(query: Query, orgId: string, cutoff: Date, li
   return await deleted(query, PRUNE_INVITES_SQL, [orgId, checkCutoff(cutoff), checkLimit(limit)]);
 }
 
+/** dozor_system (T-358): idempotency keys of every company that expired before `cutoff`. */
+export async function pruneIdempotencyKeys(query: Query, cutoff: Date, limit: number): Promise<number> {
+  return await deleted(query, PRUNE_IDEMPOTENCY_KEYS_SQL, [checkCutoff(cutoff), checkLimit(limit)]);
+}
+
+/** dozor_system (T-358): idempotency keys of every account that expired before `cutoff`. */
+export async function pruneAccountIdempotencyKeys(query: Query, cutoff: Date, limit: number): Promise<number> {
+  return await deleted(query, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL, [checkCutoff(cutoff), checkLimit(limit)]);
+}
+
 /**
  * One step of the purge of an environment archived before `cutoff`: null when it is not (any more) archived that long, or a restore
  * holds its row; otherwise the per-environment secret values deleted by this step. A second purge shares the row lock and skips the
@@ -69,6 +92,28 @@ export async function purgeArchivedEnv(query: Query, orgId: string, envId: strin
   return await deleted(query, PURGE_SECRET_VALUES_SQL, values);
 }
 
+export interface PurgeStep {
+  /** Secret values deleted by this step. */
+  readonly deleted: number;
+  /**
+   * True only after a short step whose plain read (ARCHIVED_ENV_VALUES_LEFT_SQL, no lock) found no value left: a value skipped as locked
+   * by SKIP LOCKED keeps it false, so the environment is visited again.
+   */
+  readonly empty: boolean;
+}
+
+/**
+ * purgeArchivedEnv, and after a short step (fewer than `limit` deleted) in the same transaction the check without a lock whether any value
+ * is left (T-330 review). Null: not archived that long any more, or a restore holds it.
+ */
+export async function purgeArchivedEnvStep(query: Query, orgId: string, envId: string, cutoff: Date, limit: number): Promise<PurgeStep | null> {
+  const deleted = await purgeArchivedEnv(query, orgId, envId, cutoff, limit);
+  if (deleted === null) return null;
+  if (deleted >= limit) return { deleted, empty: false };
+  const left = await query(ARCHIVED_ENV_VALUES_LEFT_SQL, [orgId, envId]);
+  return { deleted, empty: left.length === 0 };
+}
+
 export interface OrphanStep {
   /** Incidents closed (resolved, reason `orphaned`, no recovery message). */
   readonly closed: number;
@@ -77,6 +122,14 @@ export interface OrphanStep {
   /** Candidates read (a full page means: run the step again). */
   readonly read: number;
 }
+
+/** A step of the walk of janitor.ts over the incidents of a company (T-330): the step and where the next page starts. */
+export interface OrphanPage extends OrphanStep {
+  /** The id of the last candidate read, corrupt or not (the `after` of the next page); null when none was read. */
+  readonly lastId: string | null;
+}
+
+const stepOf = (page: OrphanPage): OrphanStep => ({ closed: page.closed, corruptIds: page.corruptIds, read: page.read });
 
 export interface OrphanInput {
   /** The time of the closing, from the clock of the database in this transaction. */
@@ -88,6 +141,8 @@ export interface OrphanInput {
   readonly ackOnResolve: AckOnResolve;
   readonly limit: number;
   readonly newId: () => string;
+  /** Only incidents after this id (the walk of the caller, T-330); null or absent: from the first. */
+  readonly after?: string | null;
 }
 
 /**
@@ -97,6 +152,11 @@ export interface OrphanInput {
  * change that matches nothing is a defect and rolls the step back.
  */
 export async function closeOrphans(query: Query, orgId: string, input: OrphanInput): Promise<OrphanStep> {
+  return stepOf(await closeOrphanPage(query, orgId, input));
+}
+
+/** closeOrphans, with the id of the last candidate read (T-330). */
+export async function closeOrphanPage(query: Query, orgId: string, input: OrphanInput): Promise<OrphanPage> {
   const { at, orphanDays } = input;
   if (!Number.isFinite(at)) throw new RangeError('janitor clock is not a time');
   const envDays = input.envDays ?? new Map<string, number>();
@@ -110,6 +170,7 @@ export async function closeOrphans(query: Query, orgId: string, input: OrphanInp
     checkLimit(input.limit),
     envs,
     envs.map((env) => new Date(at - (envDays.get(env) ?? orphanDays) * DAY_MS)),
+    checkAfter(input.after),
   ]);
   const candidates = rows.map((row) => ({
     incident: toIncident(row),
@@ -130,7 +191,7 @@ async function closeByCore(
   input: Pick<OrphanInput, 'at' | 'ackOnResolve' | 'newId'>,
   candidates: readonly OrphanCandidate[],
   daysOf: (envId: string) => number,
-): Promise<OrphanStep> {
+): Promise<OrphanPage> {
   const groups = new Map<number, OrphanCandidate[]>();
   for (const candidate of candidates) {
     const days = daysOf(candidate.incident.envId);
@@ -151,7 +212,9 @@ async function closeByCore(
     const events = eventsStatement(orgId, change.incidentId, change.events, input.newId);
     if (events !== null) await query(events.sql, events.values);
   }
-  return { closed: closed.length, corruptIds, read: candidates.length };
+  // The id comes from the row as the driver gave it (core reads the rest): a primary key, never null.
+  const lastId = candidates.at(-1)?.incident.id;
+  return { closed: closed.length, corruptIds, read: candidates.length, lastId: typeof lastId === 'string' ? lastId : null };
 }
 
 export interface OverAgeInput {
@@ -164,6 +227,8 @@ export interface OverAgeInput {
   readonly ackOnResolve: AckOnResolve;
   readonly limit: number;
   readonly newId: () => string;
+  /** Only incidents after this id (the walk of the caller, T-330); null or absent: from the first. */
+  readonly after?: string | null;
 }
 
 /**
@@ -173,6 +238,11 @@ export interface OverAgeInput {
  * of its own for the age), timers off, no recovery message, no audit row, like every closing of the janitor.
  */
 export async function closeOverAge(query: Query, orgId: string, input: OverAgeInput): Promise<OrphanStep> {
+  return stepOf(await closeOverAgePage(query, orgId, input));
+}
+
+/** closeOverAge, with the id of the last candidate read (T-330). */
+export async function closeOverAgePage(query: Query, orgId: string, input: OverAgeInput): Promise<OrphanPage> {
   const { at, maxOpenDays, envMaxOpenDays } = input;
   if (!Number.isFinite(at)) throw new RangeError('janitor clock is not a time');
   for (const days of [maxOpenDays, ...envMaxOpenDays.values()]) {
@@ -180,8 +250,15 @@ export async function closeOverAge(query: Query, orgId: string, input: OverAgeIn
   }
   const cutoff = (days: number | null): Date | null => (days === null ? null : new Date(at - days * DAY_MS));
   const envs = [...envMaxOpenDays.keys()];
-  if (maxOpenDays === null && envs.every((env) => envMaxOpenDays.get(env) === null)) return { closed: 0, corruptIds: [], read: 0 };
-  const rows = await query(OVER_AGE_SQL, [orgId, cutoff(maxOpenDays), envs, envs.map((env) => cutoff(envMaxOpenDays.get(env) ?? null)), checkLimit(input.limit)]);
+  if (maxOpenDays === null && envs.every((env) => envMaxOpenDays.get(env) === null)) return { closed: 0, corruptIds: [], read: 0, lastId: null };
+  const rows = await query(OVER_AGE_SQL, [
+    orgId,
+    cutoff(maxOpenDays),
+    envs,
+    envs.map((env) => cutoff(envMaxOpenDays.get(env) ?? null)),
+    checkLimit(input.limit),
+    checkAfter(input.after),
+  ]);
   const daysOf = (envId: string): number | null => (envMaxOpenDays.has(envId) ? (envMaxOpenDays.get(envId) ?? null) : maxOpenDays);
   const candidates = rows.map((row) => {
     const incident = toIncident(row);

@@ -7,13 +7,19 @@
 //     2. decided check_rounds past the results retention (keeping the newest the engine may read);
 //     3. heartbeat_runs past their window (keeping what the heartbeat sweep reads);
 //     4. ack tokens and invites ended more than 90 days ago (Q-62);
-//   then the environments archived more than 30 days ago (Q-65): their per-environment secret values.
-// Two workers at the same time walk the same companies (they do not split the work); FOR UPDATE / FOR NO KEY UPDATE SKIP LOCKED in every
-// statement (statements.ts) makes that safe, never doing a thing twice: every rule is evaluated again by the statement that changes the row. A failed step is logged and the next one goes
-// on; it is tried again on a later pass. A tick visits companies after a cursor until its time budget is spent (T-260, T-058 review
-// m2: a pass over many companies takes more ticks, not a fixed number of companies per tick), and `rounds` goes on past `stepsPerTask`
-// while the budget lasts. A stop ends the tick after the step in flight; the cursor stays at the last company visited, and the
-// archived environments are not listed after a stop.
+//   then the environments archived more than 30 days ago (Q-65): their per-environment secret values (one a read without a lock
+//   confirmed empty is remembered with its archived_at and not visited again, T-330);
+//   then, as dozor_system across companies and accounts (T-358, migration 0004-06), the idempotency keys an hour past their expiry
+//   (params.ts IDEMPOTENCY_KEYS_GRACE_MS), each table at most `stepsPerTask` statements of `rowsPerStatement` keys per tick.
+// Two workers at the same time walk the same companies (they do not split the work); that is safe, never doing a thing twice, because
+// every rule is evaluated again by the statement that changes the row (statements.ts). Most statements lock FOR UPDATE / FOR NO KEY UPDATE
+// SKIP LOCKED; the deletes of heartbeat_runs and of the idempotency keys cannot (their role has no UPDATE right, which a row lock needs):
+// they lock their rows themselves, so a second worker waits for one bounded statement and deletes nothing twice. A failed step is logged
+// and the next one goes on; it is tried again on a later pass. A tick visits companies after a cursor until its time budget is spent
+// (T-260, T-058 review m2: a pass over many companies takes more ticks, not a fixed number of companies per tick), and `rounds` and the
+// two walks over incidents (orphans, max_open: after the last incident of a full page, so corrupt rows never hide later ones, T-330)
+// go on past `stepsPerTask` while the budget lasts. A stop ends the tick after the step in flight; the cursor stays at the last company
+// finished (the company the stop cut is taken again, T-330), and the archived environments are not listed after a stop.
 // Wired by T-260 into worker.ts (runs with the scheduler).
 // The janitor reads audit_log times and never writes or deletes an audit row. Every cutoff comes from the clock of the database, read
 // once per tick: a slow tick only deletes less, never more.
@@ -24,16 +30,19 @@ import type { Logger } from '../../logger.ts';
 import { checkJanitorParams, type JanitorParams } from './params.ts';
 import { ARCHIVED_ENVS_SQL, CLOCK_SQL, COMPANIES_SQL } from './statements.ts';
 import {
-  closeOrphans,
-  closeOverAge,
+  closeOrphanPage,
+  closeOverAgePage,
   type CompanyLifecycle,
   companyLifecycle,
   MAX_ROWS_PER_STATEMENT,
+  type OrphanPage,
+  pruneAccountIdempotencyKeys,
   pruneAckTokens,
   pruneHeartbeatRuns,
+  pruneIdempotencyKeys,
   pruneInvites,
   pruneRounds,
-  purgeArchivedEnv,
+  purgeArchivedEnvStep,
   type Query,
 } from './tasks.ts';
 
@@ -79,7 +88,16 @@ export interface JanitorOptions {
   readonly newId?: () => string;
 }
 
-export type Task = 'orphans' | 'max_open' | 'rounds' | 'heartbeat_runs' | 'ack_tokens' | 'invites' | 'archived_env';
+export type Task =
+  | 'orphans'
+  | 'max_open'
+  | 'rounds'
+  | 'heartbeat_runs'
+  | 'ack_tokens'
+  | 'invites'
+  | 'archived_env'
+  | 'idempotency_keys'
+  | 'account_idempotency_keys';
 
 export interface JanitorReport {
   readonly companies: number;
@@ -93,6 +111,9 @@ export interface JanitorReport {
   readonly ackTokens: number;
   readonly invites: number;
   readonly secretValues: number;
+  /** Expired idempotency keys of companies (idempotency_keys) and of accounts (account_idempotency_keys) deleted (T-358). */
+  readonly idempotencyKeys: number;
+  readonly accountIdempotencyKeys: number;
   /** Steps that threw (logged; tried again on a later pass). */
   readonly failed: number;
 }
@@ -105,12 +126,21 @@ const positive = (name: string, value: number | undefined, fallback: number, max
   return v;
 };
 
-/** A ceiling of the steps of one budgeted task (rounds) in one tick, whatever the clock says: 1000 x 500 rows. */
+/** A ceiling of the steps of one budgeted task (rounds, the incident walks) in one tick, whatever the clock says: 1000 x 500 rows. */
 const MAX_BUDGET_STEPS = 1_000;
+/**
+ * Archived environments remembered as purged (T-330), about 100 bytes each. When full, no further one is added (an eviction would make
+ * a pass over more environments than this forget each one just before it comes round again): only those beyond the bound are visited
+ * on every pass, as before T-330, never a purge missed.
+ */
+export const MAX_PURGED_ENVS = 100_000;
 
 const ClockRow = z.object({ now_at: z.date() });
 const CompanyRow = z.object({ id: z.guid() });
-const EnvRow = z.object({ org_id: z.guid(), id: z.guid() });
+const EnvRow = z.object({ org_id: z.guid(), id: z.guid(), archived_at: z.date() });
+
+/** The walks over incidents that keep a cursor per company (T-330). */
+type Walk = 'orphans' | 'max_open';
 
 export class Janitor {
   readonly #db: JanitorDatabases;
@@ -128,6 +158,19 @@ export class Janitor {
   #deadline = Number.POSITIVE_INFINITY;
   #companyCursor: string | null = null;
   #envCursor: { orgId: string; id: string } | null = null;
+  /**
+   * The walks over the incidents of a company that a spent budget or a stop cut after a full page (T-330): `walk:orgId` -> the last
+   * incident read. The next visit of the company goes on after it; a short page ends the walk and drops the entry, so only companies
+   * with more candidates than one visit reads are held here.
+   */
+  readonly #walks = new Map<string, string>();
+  /**
+   * Archived environments whose purge finished (T-330): `orgId/id` -> the archived_at it was done for. They stay listed (the row is
+   * kept), and are skipped while archived_at is the same; archived again after a restore, they are purged again. Lives as long as the
+   * process (a restart visits each once more), at most MAX_PURGED_ENVS entries. An entry of an environment restored for good, or of a
+   * deleted company, stays until the restart.
+   */
+  readonly #purged = new Map<string, number>();
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<unknown> | null = null;
   #stopped = true;
@@ -184,6 +227,8 @@ export class Janitor {
       ackTokens: 0,
       invites: 0,
       secretValues: 0,
+      idempotencyKeys: 0,
+      accountIdempotencyKeys: 0,
       failed: 0,
     };
     const now = await this.#db.system(async (query) => ClockRow.parse((await query(CLOCK_SQL))[0]).now_at.getTime());
@@ -192,6 +237,7 @@ export class Janitor {
     const runsCutoff = new Date(now - p.heartbeatRunsRetentionMs);
     const tokensCutoff = new Date(now - p.endedTokensRetentionMs);
     const envCutoff = new Date(now - p.archivedEnvPurgeAfterMs);
+    const keysCutoff = new Date(now - p.idempotencyKeysGraceMs);
 
     // Companies page by page after the cursor until the budget is spent, a stop is asked for, or a short page ends the pass. The cursor
     // moves to each company as it is visited: a spent budget or a stop leaves it at the last one, so the next tick goes on after it and
@@ -209,6 +255,12 @@ export class Janitor {
           break;
         }
         await this.#company(c, orgId, p, { roundsCutoff, runsCutoff, tokensCutoff });
+        // A stop that came while the company ran may have cut its tasks: the cursor stays before it, and the next start takes it again
+        // (every step is idempotent), also when it was the last company of a short page (T-330).
+        if (this.#stopRequested) {
+          visitedAll = false;
+          break;
+        }
         this.#companyCursor = orgId;
       }
       if (visitedAll && companies.length < this.#companiesPerTick) {
@@ -227,28 +279,66 @@ export class Janitor {
     const envs = await this.#db.system(async (query) =>
       (await query(ARCHIVED_ENVS_SQL, [envCutoff, after?.orgId ?? null, after?.id ?? null, this.#environmentsPerTick])).map((row) => {
         const env = EnvRow.parse(row);
-        return { orgId: env.org_id, id: env.id };
+        return { orgId: env.org_id, id: env.id, archivedAt: env.archived_at.getTime() };
       }),
     );
-    this.#envCursor = envs.length < this.#environmentsPerTick ? null : (envs.at(-1) ?? null);
+    const last = envs.at(-1);
+    this.#envCursor = envs.length < this.#environmentsPerTick || last === undefined ? null : { orgId: last.orgId, id: last.id };
     for (const env of envs) {
       if (this.#stopRequested) break;
+      const key = `${env.orgId}/${env.id}`;
+      // Purged already (T-330): no transaction of its own on every pass.
+      if (this.#purged.get(key) === env.archivedAt) continue;
       c.environments += 1;
+      let done = false;
       await this.#repeat(
         c,
         env.orgId,
         'archived_env',
-        (query) => purgeArchivedEnv(query, env.orgId, env.id, envCutoff, this.#rows),
-        (n) => {
-          if (n === null) return false;
-          c.secretValues += n;
-          return n === this.#rows;
+        (query) => purgeArchivedEnvStep(query, env.orgId, env.id, envCutoff, this.#rows),
+        (step) => {
+          // null: not archived that long any more, or a restore holds it; looked at again on the next pass
+          if (step === null) return false;
+          c.secretValues += step.deleted;
+          // Remembered only when a read without a lock found no value left (T-330 review): a short page of SKIP LOCKED is no proof, a
+          // value held by a transaction that may roll back (the API deleting its secret) would otherwise outlive the purge.
+          done = step.empty;
+          return step.deleted === this.#rows;
         },
         { envId: env.id },
       );
+      if (done) this.#rememberPurged(key, env.archivedAt);
     }
+    await this.#system(c, 'idempotency_keys', 'idempotencyKeys', (query) => pruneIdempotencyKeys(query, keysCutoff, this.#rows));
+    await this.#system(c, 'account_idempotency_keys', 'accountIdempotencyKeys', (query) =>
+      pruneAccountIdempotencyKeys(query, keysCutoff, this.#rows),
+    );
     if (c.failed > 0 || c.orphansClosed > 0 || c.overAgeClosed > 0 || c.secretValues > 0) this.#logger.info('janitor.tick', { ...c });
     return c;
+  }
+
+  /**
+   * A delete of dozor_system across companies (T-358), each statement its own transaction, repeated while it comes back full, at most
+   * `stepsPerTask` times and never after a stop. A throw is logged and counted and ends the task for this tick.
+   */
+  async #system(
+    c: Counters,
+    task: Task,
+    field: 'idempotencyKeys' | 'accountIdempotencyKeys',
+    step: (query: Query) => Promise<number>,
+  ): Promise<void> {
+    for (let i = 0; i < this.#steps && !this.#stopRequested; i += 1) {
+      let n: number;
+      try {
+        n = await this.#db.system(step);
+      } catch (error) {
+        c.failed += 1;
+        this.#logger.error('janitor.step_failed', error, { task });
+        return;
+      }
+      c[field] += n;
+      if (n !== this.#rows) return;
+    }
   }
 
   /** The lifecycle rules of the company in this transaction; unusable documents logged by part and field (never content). */
@@ -256,6 +346,25 @@ export class Janitor {
     const lifecycle = await companyLifecycle(query, orgId, p.orphanCloseDays);
     for (const problem of lifecycle.problems) this.#logger.warn('janitor.alert_rules_unusable', { orgId, ...problem });
     return lifecycle;
+  }
+
+  #rememberPurged(key: string, archivedAt: number): void {
+    if (this.#purged.has(key) || this.#purged.size < MAX_PURGED_ENVS) this.#purged.set(key, archivedAt);
+  }
+
+  /**
+   * One step of a walk over the incidents of a company (T-330): after the incident its last full page ended with, from this or an
+   * earlier visit. A full page goes on (past `stepsPerTask` while the budget lasts), so rows core refuses to read never hide the ones
+   * after them; a short page ends the walk, and the next visit starts from the first incident again.
+   */
+  #walkStep(walk: Walk, orgId: string, step: OrphanPage): boolean {
+    const key = `${walk}:${orgId}`;
+    if (step.read === this.#rows && step.lastId !== null) {
+      this.#walks.set(key, step.lastId);
+      return true;
+    }
+    this.#walks.delete(key);
+    return false;
   }
 
   #within(): boolean {
@@ -282,22 +391,24 @@ export class Janitor {
       async (query) => {
         const at = ClockRow.parse((await query(CLOCK_SQL))[0]).now_at.getTime();
         const rules = await lifecycleOf(query);
-        return closeOrphans(query, orgId, {
+        return closeOrphanPage(query, orgId, {
           at,
           orphanDays: rules.fallback.orphanDays,
           envDays: new Map([...rules.byEnv].map(([env, l]) => [env, l.orphanDays])),
           ackOnResolve: p.ackOnResolve,
           limit: this.#rows,
           newId: this.#newId,
+          after: this.#walks.get(`orphans:${orgId}`) ?? null,
         });
       },
       (step) => {
         c.orphansClosed += step.closed;
         c.orphansCorrupt += step.corruptIds.length;
         if (step.corruptIds.length > 0) this.#logger.warn('janitor.orphan_corrupt', { orgId, incidentIds: step.corruptIds });
-        // A page of corrupt rows only would come back the same: the next pass looks again.
-        return step.read === this.#rows && step.closed > 0;
+        return this.#walkStep('orphans', orgId, step);
       },
+      {},
+      true,
     );
     await this.#repeat(
       c,
@@ -306,21 +417,24 @@ export class Janitor {
       async (query) => {
         const at = ClockRow.parse((await query(CLOCK_SQL))[0]).now_at.getTime();
         const rules = await lifecycleOf(query);
-        return closeOverAge(query, orgId, {
+        return closeOverAgePage(query, orgId, {
           at,
           maxOpenDays: rules.fallback.maxOpenDays,
           envMaxOpenDays: new Map([...rules.byEnv].map(([env, l]) => [env, l.maxOpenDays])),
           ackOnResolve: p.ackOnResolve,
           limit: this.#rows,
           newId: this.#newId,
+          after: this.#walks.get(`max_open:${orgId}`) ?? null,
         });
       },
       (step) => {
         c.overAgeClosed += step.closed;
         c.orphansCorrupt += step.corruptIds.length;
         if (step.corruptIds.length > 0) this.#logger.warn('janitor.orphan_corrupt', { orgId, incidentIds: step.corruptIds });
-        return step.read === this.#rows && step.closed > 0;
+        return this.#walkStep('max_open', orgId, step);
       },
+      {},
+      true,
     );
     await this.#prune(c, orgId, 'rounds', 'rounds', (query) => pruneRounds(query, orgId, roundsCutoff, p.keepNewestRounds, this.#rows));
     await this.#prune(c, orgId, 'heartbeat_runs', 'heartbeatRuns', (query) => pruneHeartbeatRuns(query, orgId, runsCutoff, this.#rows));

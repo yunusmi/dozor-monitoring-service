@@ -5,6 +5,7 @@ import {
   checkJanitorParams,
   DAY_MS,
   ENDED_TOKENS_RETENTION_MS,
+  IDEMPOTENCY_KEYS_GRACE_MS,
   type JanitorParams,
   KEEP_NEWEST_ROUNDS,
   ORPHAN_CLOSE_DAYS,
@@ -21,6 +22,8 @@ describe('janitor parameters', () => {
     expect(ARCHIVED_ENV_PURGE_AFTER_MS).toBe(31 * 86_400_000);
     // 3 x max(flap_n, flap_m), flap_m <= 20: what the engine may read back
     expect(KEEP_NEWEST_ROUNDS).toBe(60);
+    // technical (T-358): an hour past the 24 h of a key
+    expect(IDEMPOTENCY_KEYS_GRACE_MS).toBe(3_600_000);
     expect('heartbeatRunsRetentionMs' in ANSWERED_JANITOR_PARAMS).toBe(false);
     expect(checkJanitorParams(valid)).toEqual(valid);
   });
@@ -55,6 +58,13 @@ describe('janitor parameters', () => {
     ['endedTokensRetentionMs', 3651 * DAY_MS],
     // never inside the restore window of an archived environment
     ['archivedEnvPurgeAfterMs', ARCHIVED_ENV_PURGE_AFTER_MS - 1],
+    // a key is never deleted at (or before) its expiry by the clock of the database, nor kept for days
+    ['idempotencyKeysGraceMs', 0],
+    ['idempotencyKeysGraceMs', 59_999],
+    ['idempotencyKeysGraceMs', -3_600_000],
+    ['idempotencyKeysGraceMs', DAY_MS + 1],
+    ['idempotencyKeysGraceMs', Number.NaN],
+    ['idempotencyKeysGraceMs', undefined],
   ];
   it.each(wrong)('refuses %s = %s', (field, value) => {
     expect(() => checkJanitorParams({ ...valid, [field]: value })).toThrow(new RegExp(field));
@@ -69,7 +79,9 @@ describe('janitor parameters', () => {
         keepNewestRounds: KEEP_NEWEST_ROUNDS,
         heartbeatRunsRetentionMs: DAY_MS,
         archivedEnvPurgeAfterMs: ARCHIVED_ENV_PURGE_AFTER_MS,
+        idempotencyKeysGraceMs: 60_000,
       }),
     ).not.toThrow();
+    expect(() => checkJanitorParams({ ...valid, idempotencyKeysGraceMs: DAY_MS })).not.toThrow();
   });
 });

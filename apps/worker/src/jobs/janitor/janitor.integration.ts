@@ -7,13 +7,26 @@ import { encrypt } from '@dozor/crypto/envelope';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { Secret } from '@dozor/crypto/redact';
 import { uuidv7 } from '@dozor/database/client';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { type App, appDatabase, type Company, createCompany, type System, systemDatabase } from '../../integration/support.ts';
 import { silentLogger } from '../../logger.ts';
-import { Janitor, janitorDatabases } from './janitor.ts';
+import { Janitor, type JanitorDatabases, janitorDatabases } from './janitor.ts';
 import { ANSWERED_JANITOR_PARAMS, ARCHIVED_ENV_PURGE_AFTER_MS, DAY_MS } from './params.ts';
-import { CLOCK_SQL } from './statements.ts';
-import { closeOrphans, closeOverAge, companyLifecycle, pruneAckTokens, pruneHeartbeatRuns, pruneInvites, pruneRounds, purgeArchivedEnv, type Query } from './tasks.ts';
+import { ARCHIVED_ENVS_SQL, CLOCK_SQL, COMPANIES_SQL, ORPHANS_SQL } from './statements.ts';
+import {
+  closeOrphanPage,
+  closeOrphans,
+  closeOverAge,
+  companyLifecycle,
+  pruneAccountIdempotencyKeys,
+  pruneAckTokens,
+  pruneHeartbeatRuns,
+  pruneIdempotencyKeys,
+  pruneInvites,
+  pruneRounds,
+  purgeArchivedEnv,
+  type Query,
+} from './tasks.ts';
 
 const keyring = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
 const MIN = 60_000;
@@ -184,6 +197,82 @@ describe('orphaned incidents (BUSINESS_LOGIC 4: closed after 7 days)', () => {
     expect(second).toEqual({ closed: 0, corruptIds: [], read: 0 });
     expect((await incidentState(c, id)).events).toHaveLength(1);
   });
+
+  it('closes the incident of a check that no longer runs in its environment (env_ids), keeps one whose env_ids lists it (T-330)', async () => {
+    const c = await createCompany(app, 2);
+    const [elsewhere, here] = c.checkIds as [string, string];
+    const at = await dbNow(c);
+    await tenant(c, async (q) => {
+      await q('UPDATE checks SET env_ids = $3::uuid[] WHERE org_id = $1 AND id = $2', [c.orgId, elsewhere, [c.disabledEnvId]]);
+      await q('UPDATE checks SET env_ids = $3::uuid[] WHERE org_id = $1 AND id = $2', [c.orgId, here, [c.envId]]);
+    });
+    const gone = await openIncident(c, elsewhere, c.envId, at - 9 * DAY_MS, at - 8 * DAY_MS);
+    const kept = await openIncident(c, here, c.envId, at - 9 * DAY_MS, at - 8 * DAY_MS);
+    expect(await tenant(c, (q) => closeOrphans(q, c.orgId, orphanInput(at)))).toEqual({ closed: 1, corruptIds: [], read: 1 });
+    expect((await incidentState(c, gone)).status).toBe('resolved');
+    expect((await incidentState(c, kept)).status).toBe('triggered');
+  });
+
+  it('leaves a resolved incident of a deleted check alone, for the orphans and for the age (T-330)', async () => {
+    const c = await createCompany(app, 1);
+    const check = c.checkIds[0] ?? '';
+    const at = await dbNow(c);
+    const id = await openIncident(c, check, c.envId, at - 40 * DAY_MS, at - 40 * DAY_MS);
+    await tenant(c, async (q) => {
+      await q("UPDATE incidents SET status = 'resolved', resolved_at = $3, escalate_at = NULL WHERE org_id = $1 AND id = $2", [c.orgId, id, d(at - 39 * DAY_MS)]);
+      await q('DELETE FROM checks WHERE org_id = $1 AND id = $2', [c.orgId, check]);
+    });
+    const none = { closed: 0, corruptIds: [], read: 0 };
+    expect(await tenant(c, (q) => closeOrphans(q, c.orgId, orphanInput(at)))).toEqual(none);
+    const age = { at, maxOpenDays: 1, envMaxOpenDays: new Map<string, number | null>(), ackOnResolve: 'leave_null' as const, limit: 100, newId: uuidv7 };
+    expect(await tenant(c, (q) => closeOverAge(q, c.orgId, age))).toEqual(none);
+    expect(await incidentState(c, id)).toMatchObject({ status: 'resolved', resolvedAt: at - 39 * DAY_MS, events: [] });
+  });
+
+  it('reads after the cursor of the walk: an incident at or before it waits for the next walk (T-330)', async () => {
+    const c = await createCompany(app, 2);
+    const [a, b] = c.checkIds as [string, string];
+    const at = await dbNow(c);
+    const first = await openIncident(c, a, c.envId, at - 9 * DAY_MS, at - 8 * DAY_MS);
+    const second = await openIncident(c, b, c.envId, at - 9 * DAY_MS, at - 8 * DAY_MS);
+    expect(first < second).toBe(true);
+    await tenant(c, (q) => q('DELETE FROM checks WHERE org_id = $1', [c.orgId]));
+    expect(await tenant(c, (q) => closeOrphanPage(q, c.orgId, { ...orphanInput(at), after: first }))).toEqual({ closed: 1, corruptIds: [], read: 1, lastId: second });
+    expect([(await incidentState(c, first)).status, (await incidentState(c, second)).status]).toEqual(['triggered', 'resolved']);
+    expect(await tenant(c, (q) => closeOrphanPage(q, c.orgId, { ...orphanInput(at), after: second }))).toMatchObject({ read: 0, lastId: null });
+  });
+
+  it('the re-enable race (statements.ts ORPHANS_SQL, accepted): a switch-on committed after the read neither waits nor stops the closing (T-330)', async () => {
+    const c = await createCompany(app, 1);
+    const check = c.checkIds[0] ?? '';
+    const at = await dbNow(c);
+    // the service is switched off in disabledEnvId (createCompany) since long before the 7 days
+    const id = await openIncident(c, check, c.disabledEnvId, at - 20 * DAY_MS, at - 20 * DAY_MS);
+    const switchOn = (): Promise<unknown> =>
+      tenant(c, (q) => q('UPDATE service_envs SET enabled = true WHERE org_id = $1 AND service_id = $2 AND env_id = $3', [c.orgId, c.serviceId, c.disabledEnvId]));
+    const step = await tenant(c, (q) =>
+      closeOrphans(
+        async (sql, values) => {
+          const rows = await q(sql, values);
+          // between the read and the closing: the switch-on takes no lock the janitor holds, and commits at once
+          if (sql === ORPHANS_SQL) await within(switchOn(), 5_000);
+          return rows;
+        },
+        c.orgId,
+        orphanInput(at),
+      ),
+    );
+    expect(step).toMatchObject({ closed: 1, read: 1 });
+    expect(await incidentState(c, id)).toMatchObject({ status: 'resolved', events: [{ type: 'resolved', actor: null, data: { reason: 'orphaned', mttrMs: 20 * DAY_MS } }] });
+    const enabled = await tenant(c, async (q) =>
+      (await q('SELECT enabled FROM service_envs WHERE org_id = $1 AND service_id = $2 AND env_id = $3', [c.orgId, c.serviceId, c.disabledEnvId]))[0]?.['enabled'],
+    );
+    expect(enabled).toBe(true);
+    // the check runs there again: a later pass finds nothing to close
+    const later = await openIncident(c, check, c.disabledEnvId, at - 20 * DAY_MS, at - 20 * DAY_MS);
+    expect(await tenant(c, (q) => closeOrphans(q, c.orgId, orphanInput(at)))).toMatchObject({ closed: 0, read: 0 });
+    expect((await incidentState(c, later)).status).toBe('triggered');
+  });
 });
 
 /** Inserts decided rounds (verdict given) or undecided ones (null) and sets the cursor to the newest. */
@@ -259,6 +348,22 @@ describe('check_rounds retention (T-050 review I5)', () => {
     expect([await first, second]).toEqual([2, 4]);
     expect(await roundTimes(c, check, c.envId)).toEqual(recent.map(([at]) => at));
   });
+
+  it('keeps a decided round ahead of the round cursor however old, even with 60 newer decided ones (T-330)', async () => {
+    const c = await createCompany(app, 1);
+    const check = c.checkIds[0] ?? '';
+    const cutoff = (await dbNow(c)) - 30 * DAY_MS;
+    // 70 decided rounds, all older than the cutoff: the oldest 10 have 60 newer ones
+    const old = Array.from({ length: 70 }, (_, i) => [cutoff - (100 - i) * MIN, 'ok'] as const);
+    await rounds(c, check, c.envId, old);
+    const cursorAt = old[5]?.[0] ?? Number.NaN;
+    await tenant(c, (q) =>
+      q('UPDATE round_cursors SET last_round_at = $4 WHERE org_id = $1 AND check_id = $2 AND env_id = $3', [c.orgId, check, c.envId, d(cursorAt)]),
+    );
+    // only the six at or behind the cursor go; rounds 7 to 10 are ahead of it
+    expect(await tenant(c, (q) => pruneRounds(q, c.orgId, d(cutoff), 60, 500))).toBe(6);
+    expect(await roundTimes(c, check, c.envId)).toEqual(old.slice(6).map(([at]) => at));
+  });
 });
 
 async function addHeartbeat(c: Company): Promise<string> {
@@ -285,9 +390,60 @@ async function signal(c: Company, checkId: string, event: 'ping' | 'start' | 'fi
 }
 const runs = (c: Company, checkId: string): Promise<string[]> =>
   tenant(c, async (q) => (await q('SELECT event FROM heartbeat_runs WHERE org_id = $1 AND check_id = $2 ORDER BY at', [c.orgId, checkId])).map((r) => String(r['event'])));
+const runTimes = (c: Company, checkId: string): Promise<number[]> =>
+  tenant(c, async (q) =>
+    (await q('SELECT at FROM heartbeat_runs WHERE org_id = $1 AND check_id = $2 ORDER BY at', [c.orgId, checkId])).map((r) =>
+      r['at'] instanceof Date ? r['at'].getTime() : Number.NaN,
+    ),
+  );
+
+/**
+ * What heartbeat/sweep.ts (SNAPSHOT_SQL, not exported) reads of the log of a check: the newest signal of each event and the first start
+ * of the run in progress, the same lookups. The janitor must leave all of them as they were.
+ */
+const SWEEP_VIEW_SQL = `WITH c AS (
+    SELECT date_trunc('milliseconds', created_at) AS since_at FROM checks WHERE org_id = $1 AND id = $2 AND kind = 'heartbeat'
+  ), l AS (
+    SELECT
+      (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
+        WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'ping' AND r.at >= c.since_at ORDER BY r.at DESC LIMIT 1) AS last_ping,
+      (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
+        WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'start' AND r.at >= c.since_at ORDER BY r.at DESC LIMIT 1) AS last_start,
+      (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
+        WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'finish' AND r.at >= c.since_at ORDER BY r.at DESC LIMIT 1) AS last_finish,
+      (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
+        WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'fail' AND r.at >= c.since_at ORDER BY r.at DESC LIMIT 1) AS last_fail
+    FROM c
+  )
+  SELECT l.last_ping, l.last_start, l.last_finish, l.last_fail,
+         (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
+           WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'start'
+             AND r.at >= coalesce(greatest(l.last_ping, l.last_finish, l.last_fail) + interval '1 millisecond', c.since_at)
+             AND r.at >= c.since_at
+           ORDER BY r.at ASC LIMIT 1) AS first_start
+    FROM c CROSS JOIN l`;
+interface SweepView {
+  readonly lastPing: number | null;
+  readonly lastStart: number | null;
+  readonly lastFinish: number | null;
+  readonly lastFail: number | null;
+  readonly firstStart: number | null;
+}
+const sweepView = (c: Company, checkId: string): Promise<SweepView> =>
+  tenant(c, async (q) => {
+    const row = (await q(SWEEP_VIEW_SQL, [c.orgId, checkId]))[0];
+    const t = (v: unknown): number | null => (v instanceof Date ? v.getTime() : null);
+    return {
+      lastPing: t(row?.['last_ping']),
+      lastStart: t(row?.['last_start']),
+      lastFinish: t(row?.['last_finish']),
+      lastFail: t(row?.['last_fail']),
+      firstStart: t(row?.['first_start']),
+    };
+  });
 
 describe('heartbeat_runs retention (found during T-074)', () => {
-  it('deletes old signals the sweep no longer reads; keeps the newest of each event, the starts of the open run and the boundary', async () => {
+  it('deletes old signals the sweep no longer reads; keeps the newest of each event, the first start of the open run and the boundary', async () => {
     const c = await createCompany(app, 0);
     const check = await addHeartbeat(c);
     const p1 = await signal(c, check, 'ping');
@@ -303,6 +459,79 @@ describe('heartbeat_runs retention (found during T-074)', () => {
     expect(await tenant(c, (q) => pruneHeartbeatRuns(q, c.orgId, d(s3 + 1), 500))).toBe(1);
     expect(await runs(c, check)).toEqual(['finish', 'ping', 'start', 'start']);
     expect(await tenant(c, (q) => pruneHeartbeatRuns(q, c.orgId, d(s3 + 1), 500))).toBe(0);
+  });
+
+  it('a job that only sends /start: old starts go except the first of the run in progress and the newest; the sweep reads the same (T-330)', async () => {
+    const c = await createCompany(app, 0);
+    const check = await addHeartbeat(c);
+    const starts: number[] = [];
+    for (let i = 0; i < 6; i += 1) starts.push(await signal(c, check, 'start'));
+    const newest = starts.at(-1) ?? Number.NaN;
+    const view = await sweepView(c, check);
+    expect(view).toMatchObject({ lastStart: newest, firstStart: starts[0] });
+
+    expect(await tenant(c, (q) => pruneHeartbeatRuns(q, c.orgId, d(newest + 1), 500))).toBe(4);
+    expect(await runTimes(c, check)).toEqual([starts[0], newest]);
+    expect(await sweepView(c, check)).toEqual(view);
+    expect(await tenant(c, (q) => pruneHeartbeatRuns(q, c.orgId, d(newest + 1), 500))).toBe(0);
+  });
+
+  it('a run in progress after an end signal keeps its first start and the newest; a later end frees them (T-330)', async () => {
+    const c = await createCompany(app, 0);
+    const check = await addHeartbeat(c);
+    const p = await signal(c, check, 'ping');
+    const a = await signal(c, check, 'start'); // first start of the run in progress
+    await signal(c, check, 'start'); // b: neither first nor newest
+    const s3 = await signal(c, check, 'start');
+    const before = await sweepView(c, check);
+    expect(before).toMatchObject({ lastPing: p, lastStart: s3, firstStart: a });
+    expect(await tenant(c, (q) => pruneHeartbeatRuns(q, c.orgId, d(s3 + 1), 500))).toBe(1);
+    expect(await runTimes(c, check)).toEqual([p, a, s3]);
+    expect(await sweepView(c, check)).toEqual(before);
+
+    const f = await signal(c, check, 'finish');
+    const s4 = await signal(c, check, 'start');
+    const after = await sweepView(c, check);
+    expect(after).toMatchObject({ lastFinish: f, lastStart: s4, firstStart: s4 });
+    expect(await tenant(c, (q) => pruneHeartbeatRuns(q, c.orgId, d(s4 + 1), 500))).toBe(2);
+    expect(await runTimes(c, check)).toEqual([p, f, s4]);
+    expect(await sweepView(c, check)).toEqual(after);
+  });
+
+  it('keeps the newest fail however old, deletes the older ones (T-330)', async () => {
+    const c = await createCompany(app, 0);
+    const check = await addHeartbeat(c);
+    await signal(c, check, 'fail');
+    const f2 = await signal(c, check, 'fail');
+    const p = await signal(c, check, 'ping');
+    expect(await tenant(c, (q) => pruneHeartbeatRuns(q, c.orgId, d(p + 1), 500))).toBe(1);
+    expect(await runTimes(c, check)).toEqual([f2, p]);
+    expect(await runs(c, check)).toEqual(['fail', 'ping']);
+  });
+
+  it('two workers: the second waits for the first (no SKIP LOCKED without an UPDATE right) and deletes nothing twice (T-330)', async () => {
+    const c = await createCompany(app, 0);
+    const check = await addHeartbeat(c);
+    let newest = 0;
+    for (let i = 0; i < 4; i += 1) newest = await signal(c, check, 'ping');
+    const held = gate();
+    const done = gate();
+    const first = tenant(c, async (q) => {
+      const n = await pruneHeartbeatRuns(q, c.orgId, d(newest + 1), 500);
+      done.open();
+      await held.wait;
+      return n;
+    });
+    await done.wait;
+    let settled = false;
+    const second = tenant(c, (q) => pruneHeartbeatRuns(q, c.orgId, d(newest + 1), 500)).finally(() => {
+      settled = true;
+    });
+    await sleep(300);
+    expect(settled).toBe(false);
+    held.open();
+    expect([await first, await second]).toEqual([3, 0]);
+    expect(await runTimes(c, check)).toEqual([newest]);
   });
 });
 
@@ -464,6 +693,220 @@ describe('archived environments (Q-65: more than 30 days, purged from 31 days)',
   });
 });
 
+// ---- idempotency keys (T-358, migration 0004-06) ----
+const sysQuery = <T>(fn: (query: Query) => Promise<T>): Promise<T> => system.system(({ query }) => fn(query));
+const hash = (): Buffer => randomBytes(32);
+const hex = (v: unknown): string => (Buffer.isBuffer(v) ? v.toString('hex') : 'not bytes');
+/** A key of the company as the API writes it; `done` with a stored answer. Returns the hex of its key hash. */
+async function companyKey(c: Company, actorId: string, expiresAt: number, done = false): Promise<string> {
+  const k = hash();
+  await tenant(c, (q) =>
+    q(
+      `INSERT INTO idempotency_keys (org_id, actor_type, actor_id, key_hash, endpoint, request_hash, response_status, response_body,
+         completed_at, expires_at)
+       VALUES ($1, 'user', $2, $3, 'services.create', $4, $5, $6::jsonb, $7, $8)`,
+      [c.orgId, actorId, k, hash(), done ? 201 : null, done ? JSON.stringify({ name: 'a person' }) : null, done ? d(expiresAt - DAY_MS) : null, d(expiresAt)],
+    ),
+  );
+  return k.toString('hex');
+}
+async function accountKey(userId: string, expiresAt: number): Promise<string> {
+  const k = hash();
+  await app.user(userId, ({ query }) =>
+    query("INSERT INTO account_idempotency_keys (user_id, key_hash, endpoint, request_hash, expires_at) VALUES ($1, $2, 'me.update', $3, $4)", [
+      userId,
+      k,
+      hash(),
+      d(expiresAt),
+    ]),
+  );
+  return k.toString('hex');
+}
+const companyKeys = (c: Company): Promise<string[]> =>
+  tenant(c, async (q) => (await q('SELECT key_hash FROM idempotency_keys WHERE org_id = $1', [c.orgId])).map((r) => hex(r['key_hash'])).sort());
+const accountKeys = (userId: string): Promise<string[]> =>
+  app.user(userId, async ({ query }) =>
+    (await query('SELECT key_hash FROM account_idempotency_keys WHERE user_id = $1', [userId])).map((r) => hex(r['key_hash'])).sort(),
+  );
+
+describe('expired idempotency keys (T-358)', () => {
+  // The cutoffs of these cases lie 400 days back: no key of another test of the slot is that old, and every case deletes what it left
+  // (the deletes are across companies), so the counts are exact.
+  const made: { companies: Company[]; users: string[] } = { companies: [], users: [] };
+  const company = async (): Promise<Company> => {
+    const c = await createCompany(app, 0);
+    made.companies.push(c);
+    return c;
+  };
+  const person = async (c: Company): Promise<string> => {
+    const userId = await memberOf(c);
+    made.users.push(userId);
+    return userId;
+  };
+  afterEach(async () => {
+    for (const c of made.companies.splice(0)) await tenant(c, (q) => q('DELETE FROM idempotency_keys WHERE org_id = $1', [c.orgId]));
+    for (const userId of made.users.splice(0)) {
+      await app.user(userId, ({ query }) => query('DELETE FROM account_idempotency_keys WHERE user_id = $1', [userId]));
+    }
+  });
+  it('deletes the keys of every company that expired before the cutoff, done or still in progress; keeps the boundary and younger ones', async () => {
+    const c = await company();
+    const actor = uuidv7();
+    const now = await dbNow(c);
+    const cutoff = now - 400 * DAY_MS;
+    const before = await companyKey(c, actor, cutoff - 1);
+    const beforeDone = await companyKey(c, actor, cutoff - DAY_MS, true);
+    const at = await companyKey(c, actor, cutoff);
+    const after = await companyKey(c, actor, cutoff + 1, true);
+    const live = await companyKey(c, actor, now + DAY_MS);
+    expect(await companyKeys(c)).toEqual([before, beforeDone, at, after, live].sort());
+    const audit = await auditCount(c);
+
+    expect(await sysQuery((q) => pruneIdempotencyKeys(q, d(cutoff), 500))).toBe(2);
+    expect(await companyKeys(c)).toEqual([at, after, live].sort());
+    expect(await sysQuery((q) => pruneIdempotencyKeys(q, d(cutoff), 500))).toBe(0);
+    expect(await auditCount(c)).toBe(audit);
+  });
+
+  it('deletes the keys of every account the same way', async () => {
+    const c = await company();
+    const userId = await person(c);
+    const now = await dbNow(c);
+    const cutoff = now - 400 * DAY_MS;
+    await accountKey(userId, cutoff - 1);
+    const at = await accountKey(userId, cutoff);
+    const live = await accountKey(userId, now + DAY_MS);
+    expect(await sysQuery((q) => pruneAccountIdempotencyKeys(q, d(cutoff), 500))).toBe(1);
+    expect(await accountKeys(userId)).toEqual([at, live].sort());
+    expect(await sysQuery((q) => pruneAccountIdempotencyKeys(q, d(cutoff), 500))).toBe(0);
+  });
+
+  it('deletes in bounded batches, oldest first', async () => {
+    const c = await company();
+    const actor = uuidv7();
+    const cutoff = (await dbNow(c)) - 400 * DAY_MS;
+    const keys: string[] = [];
+    for (let i = 5; i >= 1; i -= 1) keys.push(await companyKey(c, actor, cutoff - i * MIN));
+    const step = (): Promise<number> => sysQuery((q) => pruneIdempotencyKeys(q, d(cutoff), 2));
+    expect(await step()).toBe(2);
+    expect(await companyKeys(c)).toEqual(keys.slice(2).sort());
+    expect([await step(), await step(), await step()]).toEqual([2, 1, 0]);
+    expect(await companyKeys(c)).toEqual([]);
+  });
+
+  it('two workers: the second waits for the first and deletes nothing twice', async () => {
+    const c = await company();
+    const actor = uuidv7();
+    const cutoff = (await dbNow(c)) - 400 * DAY_MS;
+    for (let i = 1; i <= 3; i += 1) await companyKey(c, actor, cutoff - i * MIN);
+    const held = gate();
+    const done = gate();
+    const first = sysQuery(async (q) => {
+      const n = await pruneIdempotencyKeys(q, d(cutoff), 500);
+      done.open();
+      await held.wait;
+      return n;
+    });
+    await done.wait;
+    let settled = false;
+    const second = sysQuery((q) => pruneIdempotencyKeys(q, d(cutoff), 500)).finally(() => {
+      settled = true;
+    });
+    await sleep(300);
+    // no SKIP LOCKED (dozor_system has no UPDATE right): it waits for the rows the first one deletes
+    expect(settled).toBe(false);
+    held.open();
+    expect([await first, await second]).toEqual([3, 0]);
+    expect(await companyKeys(c)).toEqual([]);
+  });
+
+  it('a request that takes an expired key again in flight keeps its new key: the janitor waits and does not delete it', async () => {
+    const c = await company();
+    const actor = uuidv7();
+    const now = await dbNow(c);
+    const cutoff = now - 400 * DAY_MS;
+    const key = await companyKey(c, actor, cutoff - MIN);
+    const held = gate();
+    const replaced = gate();
+    // what IdempotentCall.begin does with an expired row: delete it and insert the key again, in the transaction of the request
+    const request = tenant(c, async (q) => {
+      await q('DELETE FROM idempotency_keys WHERE org_id = $1 AND actor_type = $2 AND actor_id = $3 AND key_hash = $4', [
+        c.orgId,
+        'user',
+        actor,
+        Buffer.from(key, 'hex'),
+      ]);
+      await q(
+        `INSERT INTO idempotency_keys (org_id, actor_type, actor_id, key_hash, endpoint, request_hash, expires_at)
+         VALUES ($1, 'user', $2, $3, 'services.create', $4, $5)`,
+        [c.orgId, actor, Buffer.from(key, 'hex'), hash(), d(now + DAY_MS)],
+      );
+      replaced.open();
+      await held.wait;
+    });
+    await replaced.wait;
+    let settled = false;
+    const janitorStep = sysQuery((q) => pruneIdempotencyKeys(q, d(cutoff), 500)).finally(() => {
+      settled = true;
+    });
+    await sleep(300);
+    // the janitor waits for the request that holds the old row (no SKIP LOCKED), it does not delete around it
+    expect(settled).toBe(false);
+    held.open();
+    await request;
+    expect(await janitorStep).toBe(0);
+    expect(await companyKeys(c)).toEqual([key]);
+  });
+
+  it('dozor_system may delete expired keys only and read nothing but the key and its expiry; the API still gives up a live key', async () => {
+    const c = await company();
+    const userId = await person(c);
+    const actor = uuidv7();
+    const now = await dbNow(c);
+    const live = await companyKey(c, actor, now + DAY_MS, true);
+    const liveAccount = await accountKey(userId, now + DAY_MS);
+    const denied = { code: 'permission_denied' };
+    // trigger <table>_delete_expired_only (42501), whatever the statement
+    await expect(sysQuery((q) => q('DELETE FROM idempotency_keys WHERE org_id = $1', [c.orgId]))).rejects.toMatchObject(denied);
+    await expect(sysQuery((q) => q('DELETE FROM account_idempotency_keys WHERE user_id = $1', [userId]))).rejects.toMatchObject(denied);
+    await expect(sysQuery((q) => pruneIdempotencyKeys(q, d(now + 2 * DAY_MS), 5000))).rejects.toMatchObject(denied);
+    // the grants: no answer, no hash of a request, no change
+    await expect(sysQuery((q) => q('SELECT response_body FROM idempotency_keys LIMIT 1'))).rejects.toMatchObject(denied);
+    await expect(sysQuery((q) => q('SELECT request_hash FROM account_idempotency_keys LIMIT 1'))).rejects.toMatchObject(denied);
+    await expect(sysQuery((q) => q('UPDATE idempotency_keys SET expires_at = $2 WHERE org_id = $1', [c.orgId, d(now)]))).rejects.toMatchObject(denied);
+    expect(await companyKeys(c)).toEqual([live]);
+    expect(await accountKeys(userId)).toEqual([liveAccount]);
+    // dozor_app is not limited by the trigger (IdempotentCall.abandon deletes a live key)
+    await tenant(c, (q) => q('DELETE FROM idempotency_keys WHERE org_id = $1', [c.orgId]));
+    expect(await companyKeys(c)).toEqual([]);
+  });
+});
+
+/**
+ * The databases of the janitor limited to the companies of one test (T-330): the lists of dozor_system run as they are (their grants are
+ * part of the test), then only the companies `own` and their environments are handed on, and any other company is refused. A tick of a
+ * test never touches what other tests left in the slot. The idempotency keys stay across companies (their statements have no company):
+ * they only delete keys more than an hour past their expiry.
+ */
+function ownCompanies(db: JanitorDatabases, own: readonly string[]): JanitorDatabases {
+  const mine = new Set(own);
+  return {
+    system: (fn) =>
+      db.system((query) =>
+        fn(async (sql, values) => {
+          const rows = await query(sql, values);
+          if (sql === COMPANIES_SQL) {
+            const after = typeof values?.[0] === 'string' ? values[0] : '';
+            return [...mine].sort().filter((id) => id > after).slice(0, Number(values?.[1])).map((id) => ({ id }));
+          }
+          if (sql === ARCHIVED_ENVS_SQL) return rows.filter((row) => mine.has(String(row['org_id'])));
+          return rows;
+        }),
+      ),
+    tenant: (orgId, fn) => (mine.has(orgId) ? db.tenant(orgId, fn) : Promise.reject(new Error('a company of another test'))),
+  };
+}
+
 describe('Janitor.tick with the real roles', () => {
   it('runs every statement of a tick as dozor_system and dozor_app without a failed step, and closes an orphan of this company', async () => {
     const c = await createCompany(app, 1);
@@ -474,18 +917,65 @@ describe('Janitor.tick with the real roles', () => {
     const env = await addEnv(c, 'old');
     await secretFor(c, [env]);
     await archive(c, env, at - 32 * DAY_MS);
+    // keys (T-358): two hours past their expiry go, half an hour past stays (the margin of an hour), a live one stays
+    const userId = await memberOf(c);
+    const actor = uuidv7();
+    await companyKey(c, actor, at - 2 * 60 * MIN, true);
+    await accountKey(userId, at - 2 * 60 * MIN);
+    const inMargin = await companyKey(c, actor, at - 30 * MIN);
+    const live = await companyKey(c, actor, at + DAY_MS);
+    const accountInMargin = await accountKey(userId, at - 30 * MIN);
     const janitor = new Janitor({
-      db: janitorDatabases(app, system, 30_000),
+      db: ownCompanies(janitorDatabases(app, system, 30_000), [c.orgId]),
       logger: silentLogger,
       params: { ...ANSWERED_JANITOR_PARAMS, heartbeatRunsRetentionMs: 30 * DAY_MS },
       companiesPerTick: 100_000,
       environmentsPerTick: 100_000,
     });
     const report = await janitor.tick();
-    expect(report.failed).toBe(0);
-    expect(report.orphansClosed).toBeGreaterThanOrEqual(1);
+    // this company and its archived environment only (T-330)
+    expect(report).toMatchObject({ failed: 0, companies: 1, environments: 1, orphansClosed: 1, secretValues: 1 });
     expect((await incidentState(c, id)).status).toBe('resolved');
     expect(await valuesOf(c)).toEqual([]);
+    expect(report.idempotencyKeys).toBeGreaterThanOrEqual(1);
+    expect(report.accountIdempotencyKeys).toBeGreaterThanOrEqual(1);
+    expect(await companyKeys(c)).toEqual([inMargin, live].sort());
+    expect(await accountKeys(userId)).toEqual([accountInMargin]);
+  });
+
+  it('a value another transaction holds during the purge (a secret delete that rolls back) is purged by a later tick, not forgotten (T-330 review)', async () => {
+    const c = await createCompany(app, 0);
+    const env = await addEnv(c, 'held');
+    await secretFor(c, [env]);
+    await secretFor(c, [env]);
+    await archive(c, env, (await dbNow(c)) - 32 * DAY_MS);
+    const janitor = new Janitor({
+      db: ownCompanies(janitorDatabases(app, system, 30_000), [c.orgId]),
+      logger: silentLogger,
+      params: { ...ANSWERED_JANITOR_PARAMS, heartbeatRunsRetentionMs: 30 * DAY_MS },
+    });
+    // what the API secret delete does: it locks the values of its secret (here one of the two) and may still roll back
+    const held = gate();
+    const locked = gate();
+    const rolledBack = new Error('rolled back on purpose');
+    const request = tenant(c, async (q) => {
+      const rows = await q('SELECT id FROM secret_values WHERE org_id = $1 AND env_id = $2 ORDER BY id LIMIT 1 FOR UPDATE', [c.orgId, env]);
+      expect(rows).toHaveLength(1);
+      locked.open();
+      await held.wait;
+      throw rolledBack;
+    });
+    await locked.wait;
+    // the purge skips the held value without waiting and deletes the other one
+    expect(await within(janitor.tick(), 10_000)).toMatchObject({ failed: 0, environments: 1, secretValues: 1 });
+    held.open();
+    await expect(request).rejects.toBe(rolledBack);
+    expect(await valuesOf(c)).toEqual([env]);
+    // the environment was not remembered as purged: the next tick visits it again and deletes the value
+    expect(await janitor.tick()).toMatchObject({ failed: 0, environments: 1, secretValues: 1 });
+    expect(await valuesOf(c)).toEqual([]);
+    // now it is empty, and remembered
+    expect(await janitor.tick()).toMatchObject({ environments: 0 });
   });
 });
 
@@ -565,15 +1055,12 @@ describe('lifecycle of the alert rules per environment (T-339)', () => {
     expect(l.problems).toEqual([{ part: 'defaults', field: 'max_open_days', envId: null }]);
     await tenant(c, (q) => q('UPDATE alert_rules SET defaults = $2::jsonb WHERE org_id = $1', [c.orgId, JSON.stringify({ max_open_days: 1 })]));
     const janitor = new Janitor({
-      db: janitorDatabases(app, system, 20_000),
+      db: ownCompanies(janitorDatabases(app, system, 20_000), [c.orgId]),
       logger: silentLogger,
       params: { ...ANSWERED_JANITOR_PARAMS, heartbeatRunsRetentionMs: 30 * DAY_MS },
-      budgetMs: 60_000,
-      companiesPerTick: 1_000,
     });
-    let closed = 0;
-    for (let i = 0; i < 20 && (await incidentState(c, old)).status !== 'resolved'; i += 1) closed += (await janitor.tick()).overAgeClosed;
+    // one tick, this company only (T-330)
+    expect(await janitor.tick()).toMatchObject({ companies: 1, overAgeClosed: 1, failed: 0 });
     expect((await incidentState(c, old)).status).toBe('resolved');
-    expect(closed).toBeGreaterThanOrEqual(1);
   });
 });

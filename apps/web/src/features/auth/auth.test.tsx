@@ -511,11 +511,15 @@ describe('invitation (A5)', () => {
     expect(screen.getByRole('button', { name: 'Присоединиться' })).toBeTruthy();
   });
 
-  it('an old ?token= invitation link is a dead end and is never sent to the server (Q-88)', async () => {
+  it('an old ?token= invitation link is shown as expired and is never sent to the server (Q-88)', async () => {
     const source = createFakeAuthSource();
     const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=old-secret' });
-    expect(await screen.findByRole('heading', { name: 'Приглашение недействительно' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Приглашение устарело' })).toBeTruthy();
+    expect(screen.getByText(/Попросите администратора/)).toBeTruthy();
     await waitFor(() => { expect(app.app.router.state.location.href).not.toContain('old-secret'); });
+    // the cleaned address must not turn the screen into "invalid": the legacy state is read once, before the address is cleaned
+    expect(screen.getByRole('heading', { name: 'Приглашение устарело' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Приглашение недействительно' })).toBeNull();
     expect(source.state.calls.filter((c) => c.startsWith('invite'))).toEqual([]);
     expect(screen.queryByRole('button', { name: 'Присоединиться' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Ко входу' })).toBeTruthy();

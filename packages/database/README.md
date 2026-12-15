@@ -113,12 +113,14 @@ table. I and U are for named columns: never `created_at`, `updated_at`, `at`; U 
 | Table | dozor_app | dozor_system |
 |---|---|---|
 | users, user_credentials, sessions, refresh_tokens, email_codes, password_reset_tokens, pairing_codes | S I U | |
-| backup_codes, account_idempotency_keys | S I U D | |
+| backup_codes | S I U D | |
+| account_idempotency_keys | S I U D | S (user_id, key_hash, expires_at) D, expired keys only (0004-06) |
 | user_identities | S I D | |
 | orgs | S I U | S (id) |
 | org_settings | S I U, not `sign_in_only` | S (org_id, retention) |
 | environments | S I U D (U also archived_at, 0002-06) | S (org_id, id, archived_at) |
-| memberships, invites, api_tokens, domain_verifications, secrets, service_deps, idempotency_keys | S I U D (invites, api_tokens: U env_scope narrow-only, 0003-95) | |
+| memberships, invites, api_tokens, domain_verifications, secrets, service_deps | S I U D (invites, api_tokens: U env_scope narrow-only, 0003-95) | |
+| idempotency_keys | S I U D | S (org_id, actor_type, actor_id, key_hash, expires_at) D, expired keys only (0004-06) |
 | secret_values | S I (org_id, id, secret_id, env_id, value_enc, not_after) U (value_enc, not_after) D; not_after since 0003-03 | |
 | services | S I U D | S (org_id, id, type) |
 | service_envs | S I U D | S |
@@ -128,7 +130,10 @@ table. I and U are for named columns: never `created_at`, `updated_at`, `at`; U 
 
 Nothing for PUBLIC, no default privileges, no SECURITY DEFINER, no executable function: trigger functions need no EXECUTE. The extensions leave
 326 functions executable by PUBLIC (`src/client/extension-functions.ts`); they belong to the superuser, the owner cannot revoke them. Deletion
-of companies, accounts and expired rows has no grant yet (T-058, Q-62); the columns it needs have an index on `expires_at`.
+of companies, accounts and most expired rows has no grant yet (T-058, Q-62); the columns it needs have an index on `expires_at`. Expired
+idempotency keys are the exception (T-358, 0004-06): dozor_system may read the key and its expiry and DELETE, and the trigger
+`<table>_delete_expired_only` (function `idempotency_delete_expired_only`) refuses it (42501) any key with `expires_at >= now()`; the
+janitor of the worker deletes them an hour past their expiry (apps/worker/src/jobs/janitor).
 
 ### Sign-in lookups, before the company is known
 
@@ -172,7 +177,8 @@ NULL means "running". An answer is nullable: which answers are stored and what a
 carries a one-time secret (a new API token, an agent token, the URL of a heartbeat) is never stored in clear: not at all, or as an envelope of
 `@dozor/crypto` (Q-54). `response_body` is left out of `toJSON` and of printing, like a hash. The policy separates companies only; that the key
 of one person or token is not found by another is the lookup of the API by `actor_type` and `actor_id` (Q-54). Calls without an account (sign-up,
-login) have no table, there is nobody a key could belong to. Expired rows are ignored and deleted by the caller.
+login) have no table, there is nobody a key could belong to. Expired rows are ignored and deleted by the caller,
+and the janitor of the worker deletes them as dozor_system an hour past their expiry (T-358, 0004-06, see the grants above).
 
 ### Times
 

@@ -294,12 +294,6 @@ export function clearPendingSignupPassword(): void {
   pendingSignup = null;
 }
 
-/** The `token` of the address (invitation), trimmed; null when there is none. */
-export function readTokenOnce(searchStr: string): string | null {
-  const raw = new URLSearchParams(searchStr).get('token');
-  return raw !== null && raw.trim() !== '' ? raw.trim() : null;
-}
-
 /** The most tries a person can be told about; anything larger is not a counter of this server. */
 const ATTEMPTS_LEFT_MAX = 20;
 

@@ -9025,7 +9025,12 @@
         "packages/contracts/src/orgs/**",
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts",
-        "apps/api/src/modules/orgs/**"
+        "apps/api/src/modules/orgs/**",
+        "packages/database/src/models/core/access.ts",
+        "apps/api/src/modules/audit/export.ts",
+        "apps/api/src/modules/audit/audit.test.ts",
+        "apps/api/src/modules/audit/audit.integration.ts",
+        "apps/web/src/features/team/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

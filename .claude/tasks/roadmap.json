@@ -10817,7 +10817,7 @@
         "packages/database/src/models/ops/values.ts",
         "apps/worker/src/integration/telegram-wiring.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one callback codec",
         "keyring rotation tested",

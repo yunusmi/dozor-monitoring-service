@@ -1,9 +1,10 @@
 // Incidents (T-055, T-233): list, one incident with its timeline and alerts, manual creation, ack, resolve (with the release of the
 // incidents absorbed into it), manual escalation, notes, postmortem. See README.md.
 // Reading (`incidents.view`, reach `objects`): viewScope with the environments of the company read in the request; the list filters by
-// it, one incident goes through objectView and is a 404 when not visible. Changing: company KEY SHARE, incident FOR NO KEY UPDATE, a
-// 404 when not visible, canChange / tokenCanChange, then core decides and ONE conditional UPDATE writes it; audited in the same
-// transaction. Idempotency-Key replays are the pipeline's; a repeat without a key is a no-change of core (same answer, nothing written).
+// it, one incident goes through objectView and is a 404 when not visible. Changing (lock.ts): company KEY SHARE, the token and its
+// creator SHARE, incident FOR NO KEY UPDATE, a 404 when not visible, canChange / tokenCanChange, then core decides and ONE conditional
+// UPDATE writes it; audited in the same transaction. Idempotency-Key replays are the pipeline's; a repeat without a key is a no-change
+// of core (same answer, nothing written).
 import { Controller, Inject } from '@nestjs/common';
 import {
   incidentsAck,
@@ -27,11 +28,12 @@ import { tenantOf } from '../services/access.ts';
 import { companyEnvIds } from '../services/store.ts';
 import { evictSnapshots } from '../public/pages.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
-import { invalidActionToken, type PushAction, useActionToken } from '../push/authenticator.ts';
-import { type Actor, assertMayChange, assertMayCreate, assertMayPublish, assertOwnIncident, assertScopeAlive, type IncidentAction, incidentNotFound, incidentView as seeIncident, listScope, placeOf, userOf } from './access.ts';
+import type { PushAction } from '../push/authenticator.ts';
+import { type Actor, assertMayCreate, assertMayPublish, callerTokenAccess, assertOwnIncident, assertScopeAlive, type IncidentAction, incidentNotFound, incidentView as seeIncident, listScope, placeOf, userOf } from './access.ts';
 import { applyAck, applyResolve, type ActionOutcome } from './actions.ts';
-import { INTERIM_MANUAL_PARAMS, lockIncident, type ManualOutcome, manualEscalate, type Query, shareCompany } from './escalate.ts';
+import { INTERIM_MANUAL_PARAMS, type ManualOutcome, manualEscalate, type Query } from './escalate.ts';
 import { INTERIM_MANUAL_OPEN_PARAMS, openManual, readNewPlace, serialiseOpenings } from './open.ts';
+import { type Locked, lockedForChange, lockForChange } from './lock.ts';
 import { listIncidents, readAlerts, readEvents, readIncident } from './reads.ts';
 import { releaseAbsorbed } from './release.ts';
 import { eventView, incidentAudit, incidentView, type Row } from './rows.ts';
@@ -41,12 +43,6 @@ import { assertPublishable, INCIDENT_PAGE_PARAMS, publishIncidentUpdate, targetP
 type Tenant = ReturnType<typeof tenantOf>;
 
 const iso = (value: unknown): string | null => (value instanceof Date ? value.toISOString() : null);
-
-interface Locked {
-  readonly incident: Incident;
-  readonly before: Row;
-  readonly actor: Actor;
-}
 
 @Controller()
 export class IncidentsController {
@@ -105,6 +101,10 @@ export class IncidentsController {
   async resolve(@Ctx() ctx: RequestContext<typeof incidentsResolve>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     return this.transition(ctx, 'incidents.resolve', async (q, orgId, incident, actor, now) => {
+      // The event actor, not userOf(actor): a resolve names its actor in the `resolved` event only (an API token: the token, Q-100
+      // interim, as every event of a token). core `resolve` never writes acked_by, also with ackOnResolve `set_resolved_at` (acked_at
+      // alone; the interim is `leave_null`, actions.ts), so a token id never reaches that column (actions.test.ts pins both). Should a
+      // resolve ever set acked_by, pass userOf(actor) here, as the ack does.
       const outcome = await applyResolve(q, orgId, incident, actor.eventActorId, now, uuidv7);
       if (outcome.kind === 'changed') await this.releaseChildren(ctx, tenant, incident.id, incident.envId, now);
       return outcome;
@@ -124,9 +124,11 @@ export class IncidentsController {
     assertScopeAlive(ctx, envIds);
     const envId = ctx.body.env_id.toLowerCase();
     const serviceId = ctx.body.service_id === null ? null : ctx.body.service_id.toLowerCase();
-    // The environment and the service KEY SHARE (the insert names the environment), the token and its creator SHARE.
+    // The token and its creator SHARE (before any object, as every change: lock.ts), then the environment and the service KEY SHARE
+    // (the insert names the environment).
+    const access = await callerTokenAccess(ctx);
     const place = await readNewPlace(query, orgId, envId, serviceId);
-    const actorId = await assertMayCreate(ctx, place, envIds);
+    const actorId = assertMayCreate(ctx, place, envIds, access);
     const id = uuidv7();
     const opened = await openManual({
       query,
@@ -235,13 +237,11 @@ export class IncidentsController {
     if (ctx.body.message.trim() === '') throw new ApiError('validation_failed', 'the message of a status page update must not be blank', { field: 'body.message' });
     const id = ctx.params.id.toLowerCase();
     assertOwnIncident(ctx, id);
-    if (!(await shareCompany(tenant.query, tenant.orgId))) throw incidentNotFound();
-    const envIds = await companyEnvIds(tenant);
-    const locked = await lockIncident(tenant.query, tenant.orgId, id);
-    if (locked === null) throw incidentNotFound();
+    // The locks of every change (lock.ts): company, then the token and its creator, then the incident.
+    const { envIds, access, locked } = await lockForChange(ctx, tenant, id);
     const place = await placeOf(tenant.query, tenant.orgId, locked.incident.envId, locked.incident.rootServiceId);
     if (!seeIncident(ctx, place, envIds).visible) throw incidentNotFound();
-    const actorId = await assertMayPublish(ctx, place, envIds);
+    const actorId = assertMayPublish(ctx, place, envIds, access);
     await assertPublishable(tenant.query, tenant.orgId, locked.incident.envId, INCIDENT_PAGE_PARAMS);
     const targets = await targetPages(tenant.query, tenant.orgId, locked.incident.rootServiceId, INCIDENT_PAGE_PARAMS);
     if (targets.pages.length === 0) throw new ApiError('invalid_state', 'no status page shows the service of this incident');
@@ -327,31 +327,14 @@ export class IncidentsController {
     return { row, shown: view.envIds };
   }
 
-  /** Locks (company KEY SHARE, incident FOR NO KEY UPDATE), then seeing (404) and changing (canChange) the stored incident. */
-  private async lockedForChange(
+  /** lock.ts: the locks, seeing (404) and changing (canChange) of the stored incident of the path. */
+  private lockedForChange(
     ctx: RequestContext<typeof incidentsAck | typeof incidentsResolve | typeof incidentsEscalate | typeof incidentsNote | typeof incidentsPostmortemPut | typeof incidentsSnooze>,
     tenant: Tenant,
     action: IncidentAction,
-    /** The action a push/Telegram token must be made for on this route; null: the route never takes one (refused, fail closed). */
     pushAction: PushAction | null = null,
   ): Promise<Locked> {
-    const id = ctx.params.id.toLowerCase();
-    assertOwnIncident(ctx, id);
-    if (ctx.principal.kind === 'action_token' && pushAction === null) throw invalidActionToken();
-    if (!(await shareCompany(tenant.query, tenant.orgId))) throw incidentNotFound();
-    const envIds = await companyEnvIds(tenant);
-    assertScopeAlive(ctx, envIds);
-    const locked = await lockIncident(tenant.query, tenant.orgId, id);
-    if (locked === null) throw incidentNotFound();
-    const before = await readIncident(tenant.query, tenant.orgId, id);
-    if (before === null) throw incidentNotFound();
-    const place = await placeOf(tenant.query, tenant.orgId, locked.incident.envId, locked.incident.rootServiceId);
-    if (!seeIncident(ctx, place, envIds).visible) throw incidentNotFound();
-    const actor = await assertMayChange(ctx, action, place, envIds);
-    // A push/Telegram action token is used up here, in this transaction, after the incident lock (a second request with the same token
-    // waits for it, then finds the token used): a refusal after this point (409, a fault) rolls it back with the action (T-239).
-    if (ctx.principal.kind === 'action_token' && pushAction !== null) await useActionToken(tenant.query, tenant.orgId, ctx.principal, pushAction);
-    return { incident: locked.incident, before, actor };
+    return lockedForChange(ctx, tenant, ctx.params.id.toLowerCase(), action, pushAction);
   }
 
   private async transition(

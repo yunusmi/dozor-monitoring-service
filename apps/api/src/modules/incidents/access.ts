@@ -5,7 +5,7 @@
 // further bound to its own incident (assertOwnIncident, T-239).
 import { can, canChange, type ChangedObject, type ObjectView, objectView, type Subject, tokenCan, tokenCanChange } from '@dozor/core/config';
 import { ApiError, FoundationError, type RequestContext, tokenViewScope, viewScope } from '../../app/index.ts';
-import { loadTokenAccess } from '../tokens/access.ts';
+import { type LoadedTokenAccess, loadTokenAccess } from '../tokens/access.ts';
 import type { Query } from './escalate.ts';
 
 const TOKEN_SCOPE = 'incidents:write';
@@ -87,11 +87,31 @@ function isLimited(ctx: RequestContext): boolean {
  * Who acts on an incident.
  *  - `eventActorId`: actor_id of the events written (a person: the user; an API token: the token id).
  *  - `userId`: the user an incident column may name (acked_by references memberships). A person: the user. An API token: the user who
- *    created it, while still a member (orchestrator interim until Q-100 is answered); null when the creator left.
+ *    created it, while still a member (orchestrator interim until Q-100 is answered); null when the creator left. It comes with the
+ *    token access (TokenAccess creatorId, T-248): this module never reads api_tokens itself.
  */
 export interface Actor {
   readonly eventActorId: string;
   readonly userId: string | null;
+}
+
+/**
+ * The API token of the request read again with a share lock (tokens module: the membership of its creator, then the token row); null
+ * for any other caller (a member's membership was share-locked by the pipeline). Called BEFORE the incident row is locked (T-248, review
+ * of T-055): the lock order of a change is company, then membership and token, then the incident, as the removal of a member takes them
+ * (company, membership, then the token and incidents.acked_by its ON DELETE SET NULL updates). A change that held the incident and then
+ * waited for the membership would deadlock with that removal (incidents.integration.ts, lock.test.ts).
+ */
+export async function callerTokenAccess(ctx: RequestContext): Promise<LoadedTokenAccess | null> {
+  if (ctx.principal.kind !== 'token' || ctx.tenant === null) return null;
+  return loadTokenAccess(ctx.tenant, ctx.principal, 'share');
+}
+
+/** The token access read for this request (callerTokenAccess); a token caller without it is a defect of the route (fail closed). */
+function tokenAccessOf(ctx: RequestContext, access: LoadedTokenAccess | null): LoadedTokenAccess | null {
+  if (ctx.principal.kind !== 'token') return null;
+  if (access === null || access.tokenId !== ctx.principal.tokenId) throw new FoundationError('a token change reads the token (callerTokenAccess) before the incident');
+  return access;
 }
 
 /** A limited caller none of whose environments still exists: refused before any incident is looked at (as on the viewing routes). */
@@ -101,23 +121,22 @@ export function assertScopeAlive(ctx: RequestContext, companyEnvIds: readonly st
 }
 
 /**
- * Every change of a stored incident (an update in core's terms: before and after are the same incident, nothing moves it). A token is
- * read again with a share lock. Refused: a limited caller gets `env_scope_denied`; an unlimited one `forbidden` (its role, or the
- * rights of the creator of a token), or `invalid_state` when the environment of the incident is archived or gone (Q-65).
+ * Every change of a stored incident (an update in core's terms: before and after are the same incident, nothing moves it). A token
+ * comes as `access`, read by callerTokenAccess before the incident was locked (null for any other caller). Refused: a limited caller
+ * gets `env_scope_denied`; an unlimited one `forbidden` (its role, or the rights of the creator of a token), or `invalid_state` when
+ * the environment of the incident is archived or gone (Q-65).
  */
-export async function assertMayChange(ctx: RequestContext, action: IncidentAction, place: IncidentPlace, companyEnvIds: readonly string[]): Promise<Actor> {
+export function assertMayChange(ctx: RequestContext, action: IncidentAction, place: IncidentPlace, companyEnvIds: readonly string[], access: LoadedTokenAccess | null): Actor {
   const object = incidentObject(place, companyEnvIds);
   const change = { before: object, after: object };
   let actor: Actor | null = null;
   if (ctx.member !== null) {
     if (canChange(ctx.member, action, change, companyEnvIds)) actor = { eventActorId: ctx.member.userId, userId: ctx.member.userId };
-  } else if (ctx.principal.kind === 'token' && ctx.tenant !== null) {
-    const access = await loadTokenAccess(ctx.tenant, ctx.principal, 'share');
-    if (tokenCanChange(access.token, TOKEN_SCOPE, action, ctx.now.getTime(), change, companyEnvIds, access.creator)) {
-      // The membership of the creator is share-locked by loadTokenAccess: it stays while this transaction runs.
-      const rows = await ctx.tenant.query('SELECT created_by FROM api_tokens WHERE org_id = $1 AND id = $2', [ctx.tenant.orgId, access.tokenId]);
-      const createdBy = rows[0]?.['created_by'];
-      actor = { eventActorId: access.tokenId, userId: access.creator !== null && typeof createdBy === 'string' ? createdBy : null };
+  } else {
+    const token = tokenAccessOf(ctx, access);
+    if (token !== null && tokenCanChange(token.token, TOKEN_SCOPE, action, ctx.now.getTime(), change, companyEnvIds, token.creator)) {
+      // The membership of the creator is share-locked by callerTokenAccess: it stays while this transaction runs.
+      actor = { eventActorId: token.tokenId, userId: token.creator === null ? null : token.creatorId };
     }
   }
   if (actor !== null) return actor;
@@ -134,16 +153,16 @@ export async function assertMayChange(ctx: RequestContext, action: IncidentActio
  *  - an API token (`incidents:write`): read again with a share lock; it must still be active, and its creator must still be a member who
  *    may manage status pages in person (a token never does what its creator may not, Q-39).
  * The environment of the incident must still be live: an archived one is `invalid_state` (Q-65, as the other changes).
- * Returns the actor_id of the event: the user, or the token id (Q-100 interim).
+ * Returns the actor_id of the event: the user, or the token id (Q-100 interim). A token comes as `access` (callerTokenAccess, read
+ * before the incident was locked).
  */
-export async function assertMayPublish(ctx: RequestContext, place: IncidentPlace, companyEnvIds: readonly string[]): Promise<string> {
+export function assertMayPublish(ctx: RequestContext, place: IncidentPlace, companyEnvIds: readonly string[], token: LoadedTokenAccess | null): string {
   let actorId: string | null = null;
   if (ctx.member !== null) {
     if (can(ctx.member, 'status_page.manage')) actorId = ctx.member.userId;
-  } else if (ctx.principal.kind === 'token' && ctx.tenant !== null) {
-    const access = await loadTokenAccess(ctx.tenant, ctx.principal, 'share');
-    const live = tokenCan(access.token, TOKEN_SCOPE, ctx.now.getTime(), { envIds: [place.envId] }, access.creator);
-    if (live && access.token.envScope === null && access.creator !== null && can(access.creator, 'status_page.manage')) actorId = access.tokenId;
+  } else {
+    const access = tokenAccessOf(ctx, token);
+    if (access !== null) actorId = publisherToken(ctx, place, access);
   }
   if (actorId === null) {
     if (isLimited(ctx)) throw scopeDenied();
@@ -151,6 +170,12 @@ export async function assertMayPublish(ctx: RequestContext, place: IncidentPlace
   }
   if (!companyEnvIds.includes(place.envId)) throw new ApiError('invalid_state', 'the environment of this incident is archived');
   return actorId;
+}
+
+/** The token id when the token may publish for this incident now, else null. */
+function publisherToken(ctx: RequestContext, place: IncidentPlace, access: LoadedTokenAccess): string | null {
+  const live = tokenCan(access.token, TOKEN_SCOPE, ctx.now.getTime(), { envIds: [place.envId] }, access.creator);
+  return live && access.token.envScope === null && access.creator !== null && can(access.creator, 'status_page.manage') ? access.tokenId : null;
 }
 
 /** Where a manual incident is to be opened, as read in the transaction of the request. */
@@ -177,9 +202,10 @@ function seer(ctx: RequestContext): Subject | null {
  *  3. an environment that does not exist: validation_failed; an archived one: invalid_state (Q-65, the engine's env_archived);
  *  4. an environment that is not one of the service (T1, the engine's env_not_in_service): validation_failed (body.env_id);
  *  5. core decides with canChange / tokenCanChange (role, rights of the token's creator).
- * Returns the actor of the events: the user, or the token id (Q-100 interim).
+ * Returns the actor of the events: the user, or the token id (Q-100 interim). A token comes as `access` (callerTokenAccess, read before
+ * the environment and the service are locked: company, then membership and token, then the objects, as for every change).
  */
-export async function assertMayCreate(ctx: RequestContext, place: NewIncidentPlace, companyEnvIds: readonly string[]): Promise<string> {
+export function assertMayCreate(ctx: RequestContext, place: NewIncidentPlace, companyEnvIds: readonly string[], access: LoadedTokenAccess | null): string {
   const subject = seer(ctx);
   if (subject === null) throw new ApiError('forbidden', 'not a member of the company');
   const { serviceEnvIds } = place;
@@ -199,9 +225,9 @@ export async function assertMayCreate(ctx: RequestContext, place: NewIncidentPla
   const change = { before: 'new', after } as const;
   if (ctx.member !== null) {
     if (canChange(ctx.member, 'incidents.create', change, companyEnvIds)) return ctx.member.userId;
-  } else if (ctx.principal.kind === 'token' && ctx.tenant !== null) {
-    const access = await loadTokenAccess(ctx.tenant, ctx.principal, 'share');
-    if (tokenCanChange(access.token, TOKEN_SCOPE, 'incidents.create', ctx.now.getTime(), change, companyEnvIds, access.creator)) return access.tokenId;
+  } else {
+    const token = tokenAccessOf(ctx, access);
+    if (token !== null && tokenCanChange(token.token, TOKEN_SCOPE, 'incidents.create', ctx.now.getTime(), change, companyEnvIds, token.creator)) return token.tokenId;
   }
   if (isLimited(ctx)) throw scopeDenied();
   throw new ApiError('forbidden', 'your role does not allow this');

@@ -165,7 +165,7 @@ beforeAll(async () => {
     keyring: KEYRING,
     logger: createLogger((_level, line) => logs.push(line)),
     // itModule: the header authenticator (x-test-user) of the banner route
-    modules: [itModule, { name: 'realtime-spy', module: RealtimeSpy }, telegramModule(() => ({ sharedBotSecret: SECRET, legacyCallbackKeys: LEGACY_KEYS }))],
+    modules: [itModule, { name: 'realtime-spy', module: RealtimeSpy }, telegramModule(() => ({ sharedBotSecret: SECRET, legacyCallbackKeys: LEGACY_KEYS, botUsername: null }))],
   });
   await app.listen(0, '127.0.0.1');
   base = (await app.getUrl()).replace('[::1]', '127.0.0.1');

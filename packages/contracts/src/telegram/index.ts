@@ -3,7 +3,8 @@
 //    this descriptor is used (apps/api modules/telegram secret.ts), so the route is public in the sense of "no session or token". The
 //    body is Telegram's format, not ours: the Bot API adds fields at any time, so unknown keys are dropped, never refused (a refused
 //    update would be sent again and again). The answer may carry one Bot API method (answerCallbackQuery), which Telegram runs for the
-//    bot of the webhook, so the API never needs a bot token.
+//    bot of the webhook, so the API never needs a bot token. T-302: a `/start <code>` message of the shared bot links a Telegram
+//    account (code from me.telegram.link) and is answered with one sendMessage into that private chat.
 //  - telegram.problems: the X8 banner «Telegram не принимает сообщения» (features/states NoticeBanner kind `channel`: queued, minutes).
 import { z } from 'zod';
 import { NONE, PUBLIC, Timestamp, USER, Uuid, defineEndpoint, list, text } from '../common/index.ts';
@@ -19,6 +20,11 @@ const TgChat = z.object({ id: TgId, type: z.string().max(20) });
 /** The part of an Update the webhook reads; other keys are dropped, other kinds of update are answered and ignored. */
 export const TelegramUpdate = z.object({
   update_id: TgCounter,
+  /**
+   * A message to the bot (T-302): only `/start <code>` in a private chat of the shared bot is read (linking a Telegram account), every
+   * other message is answered with nothing. Telegram's text is at most 4096 characters; `from` is missing in some chats.
+   */
+  message: z.object({ message_id: TgCounter, from: TgUser.optional(), chat: TgChat, text: z.string().max(4096).optional() }).optional(),
   callback_query: z
     .object({
       id: z.string().min(1).max(100),
@@ -35,6 +41,8 @@ export const TelegramUpdate = z.object({
  */
 export const WebhookAnswer = z.union([
   z.object({ method: z.literal('answerCallbackQuery'), callback_query_id: z.string().max(100), text: text(200), show_alert: z.boolean() }),
+  /** T-302: the answer to `/start <code>`, only into the private chat of the person who sent it (chat id = that person's id). */
+  z.object({ method: z.literal('sendMessage'), chat_id: TgId, text: text(200) }),
   z.object({}),
 ]);
 

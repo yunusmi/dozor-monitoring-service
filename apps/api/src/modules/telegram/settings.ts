@@ -7,6 +7,10 @@
 //                            had (base64 of 32 bytes, comma separated). Buttons sent by those workers still verify while it is set;
 //                            the workers of T-301 sign under the keyring and no longer read it. Remove it from the API once the old
 //                            buttons no longer matter (DECISIONS T-301); an old button then answers «Кнопка недействительна».
+//   TELEGRAM_BOT_USERNAME    T-302: the username of the shared Dozor bot without `@` (Telegram: 5..32 of [A-Za-z0-9_], ending in
+//                            `bot`), the bot of the link of me.telegram.link (`https://t.me/<username>?start=<code>`). The `/start`
+//                            of that link reaches /webhook/shared, so the link is issued only while TELEGRAM_WEBHOOK_SECRET is set
+//                            too; without either, me.telegram.link answers 503 `unavailable`.
 // The webhooks of company bots need neither: their secrets and the MAC of new buttons come from the keyring (ENCRYPTION_KEY).
 import { TELEGRAM_CALLBACK_LEGACY_KEY_BYTES } from '@dozor/crypto/hmac';
 
@@ -22,7 +26,12 @@ export interface TelegramWebhookSettings {
   readonly sharedBotSecret: string | null;
   /** LEGACY (T-053 buttons during the rolling deploy of T-301); empty: only buttons signed under the keyring verify. */
   readonly legacyCallbackKeys: readonly Buffer[];
+  /** TELEGRAM_BOT_USERNAME (T-302), the shared bot of the link of a Telegram account; null: no link is issued. */
+  readonly botUsername: string | null;
 }
+
+/** Telegram's rule for bot usernames: 5..32 characters, a letter first, `bot` at the end. */
+export const BOT_USERNAME = /^[A-Za-z][A-Za-z0-9_]{1,28}[Bb][Oo][Tt]$/;
 
 export const WEBHOOK_SECRET = /^[A-Za-z0-9_-]{32,256}$/;
 const MAX_KEYS = 8;
@@ -42,6 +51,14 @@ function legacyKeys(value: string): Buffer[] {
 export function telegramSettingsFromEnv(env: Readonly<Record<string, string | undefined>>): TelegramWebhookSettings {
   const secret = env['TELEGRAM_WEBHOOK_SECRET'] ?? '';
   const callback = env['TELEGRAM_CALLBACK_KEYS'] ?? '';
+  const username = env['TELEGRAM_BOT_USERNAME'] ?? '';
   if (secret !== '' && !WEBHOOK_SECRET.test(secret)) throw new TelegramSettingsError('TELEGRAM_WEBHOOK_SECRET: 32..256 characters of A-Z a-z 0-9 _ - (Q-48)');
-  return { sharedBotSecret: secret === '' ? null : secret, legacyCallbackKeys: callback.trim() === '' ? [] : legacyKeys(callback) };
+  if (username !== '' && !BOT_USERNAME.test(username)) {
+    throw new TelegramSettingsError('TELEGRAM_BOT_USERNAME: the username of the bot without @, 5..32 characters of A-Z a-z 0-9 _, ending in bot');
+  }
+  return {
+    sharedBotSecret: secret === '' ? null : secret,
+    legacyCallbackKeys: callback.trim() === '' ? [] : legacyKeys(callback),
+    botUsername: username === '' ? null : username,
+  };
 }

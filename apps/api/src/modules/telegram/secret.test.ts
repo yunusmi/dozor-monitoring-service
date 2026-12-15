@@ -97,12 +97,22 @@ describe('telegram settings of the API', () => {
   const key2b = Buffer.from(Array.from({ length: 32 }, (_, i) => i * 5 + 2)).toString('base64');
 
   it('both optional and independent (T-301); Q-48: a secret shorter than 32 characters is refused', () => {
-    expect(telegramSettingsFromEnv({})).toEqual({ sharedBotSecret: null, legacyCallbackKeys: [] });
-    expect(telegramSettingsFromEnv({ TELEGRAM_WEBHOOK_SECRET: MASTER })).toEqual({ sharedBotSecret: MASTER, legacyCallbackKeys: [] });
+    expect(telegramSettingsFromEnv({})).toEqual({ sharedBotSecret: null, legacyCallbackKeys: [], botUsername: null });
+    expect(telegramSettingsFromEnv({ TELEGRAM_WEBHOOK_SECRET: MASTER })).toEqual({ sharedBotSecret: MASTER, legacyCallbackKeys: [], botUsername: null });
     const legacy = telegramSettingsFromEnv({ TELEGRAM_CALLBACK_KEYS: `${key}, ${key2b}` });
     expect(legacy.sharedBotSecret).toBeNull();
     expect(legacy.legacyCallbackKeys.map((k) => k.toString('base64'))).toEqual([key, key2b]);
-    expect(telegramSettingsFromEnv({ TELEGRAM_WEBHOOK_SECRET: '', TELEGRAM_CALLBACK_KEYS: '  ' })).toEqual({ sharedBotSecret: null, legacyCallbackKeys: [] });
+    expect(telegramSettingsFromEnv({ TELEGRAM_WEBHOOK_SECRET: '', TELEGRAM_CALLBACK_KEYS: '  ' })).toEqual({ sharedBotSecret: null, legacyCallbackKeys: [], botUsername: null });
+  });
+
+  it('TELEGRAM_BOT_USERNAME (T-302): the username of a bot, without @; unset or empty is null', () => {
+    expect(telegramSettingsFromEnv({ TELEGRAM_BOT_USERNAME: 'dozor_bot' }).botUsername).toBe('dozor_bot');
+    expect(telegramSettingsFromEnv({ TELEGRAM_BOT_USERNAME: 'DozorAlertsBot' }).botUsername).toBe('DozorAlertsBot');
+    expect(telegramSettingsFromEnv({ TELEGRAM_BOT_USERNAME: `a${'b'.repeat(28)}bot` }).botUsername).toHaveLength(32);
+    expect(telegramSettingsFromEnv({ TELEGRAM_BOT_USERNAME: '' }).botUsername).toBeNull();
+    for (const bad of ['@dozor_bot', 'dozor', 'abot', `a${'b'.repeat(29)}bot`, '1dozor_bot', 'dozor-bot', 'dozor bot', 'dozor_bot/x', 'dozor_bot?start=x']) {
+      expect(() => telegramSettingsFromEnv({ TELEGRAM_BOT_USERNAME: bad }), bad).toThrow(/^TELEGRAM_BOT_USERNAME:/);
+    }
   });
 
   it('a bad value names the variable, never the value', () => {
@@ -114,6 +124,7 @@ describe('telegram settings of the API', () => {
       [{ TELEGRAM_CALLBACK_KEYS: `${key},${secret}` }, 'TELEGRAM_CALLBACK_KEYS'],
       [{ TELEGRAM_CALLBACK_KEYS: Buffer.alloc(32, 7).toString('base64') }, 'TELEGRAM_CALLBACK_KEYS'],
       [{ TELEGRAM_CALLBACK_KEYS: Array.from({ length: 9 }, () => key).join(',') }, 'TELEGRAM_CALLBACK_KEYS'],
+      [{ TELEGRAM_BOT_USERNAME: secret }, 'TELEGRAM_BOT_USERNAME'],
     ] as const) {
       let message = '';
       try {

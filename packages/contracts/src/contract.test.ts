@@ -167,6 +167,8 @@ describe('endpoint descriptors', () => {
     const neverStore = [
       'auth.verifyEmail', 'auth.login', 'auth.mfa', 'auth.oauthCallback', 'invites.accept', 'me.mfa.setup', 'me.mfa.enable',
       'me.pairingCode', 'auth.refresh', 'auth.pairing', 'me.mfa.backupCodes', 'orgs.apiTokens.create', 'agents.create',
+      // T-302: the link carries a code that links any Telegram account to the caller until it is used
+      'me.telegram.link',
     ];
     for (const id of neverStore) expect(ALL.find((e) => e.id === id)?.storeResponse, id).toBe(false);
     for (const e of ALL) if (!e.idempotent) expect(e.storeResponse, e.id).toBe(false);
@@ -258,6 +260,19 @@ describe('requests are strict and bounded', () => {
     expect(JSON.stringify(parsed.data)).not.toMatch(/"(?:new_kind|chat_instance|first_name|title|date)"/);
     for (const bad of [{ update_id: -1 }, { update_id: 2 ** 53 }, { ...update, callback_query: { ...update.callback_query, data: 'x'.repeat(65) } }, {}]) {
       expect(z.safeParse(body, bad).success, JSON.stringify(bad).slice(0, 60)).toBe(false);
+    }
+  });
+
+  it('the Telegram Update carries a message (T-302: /start <code>), its unknown fields dropped; a known field out of bounds is refused', () => {
+    const body = ALL.find((e) => e.id === TELEGRAM_WEBHOOK)?.body ?? z.never();
+    const message = { message_id: 5, date: 1, from: { id: 7001, is_bot: false, first_name: 'A', username: 'a' }, chat: { id: 7001, type: 'private', first_name: 'A' }, text: '/start abc', entities: [{ type: 'bot_command' }] };
+    const parsed = z.safeParse(body, { update_id: 2, message });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({ update_id: 2, message: { message_id: 5, from: { id: 7001, is_bot: false }, chat: { id: 7001, type: 'private' }, text: '/start abc' } });
+    // a message without a text or a sender (a photo, a channel-like chat) still parses: the webhook answers it with nothing
+    expect(z.safeParse(body, { update_id: 3, message: { message_id: 6, chat: { id: -100, type: 'group' } } }).success).toBe(true);
+    for (const bad of [{ ...message, text: 'x'.repeat(4097) }, { ...message, chat: { id: 2 ** 53, type: 'private' } }, { ...message, from: { id: 'x' } }]) {
+      expect(z.safeParse(body, { update_id: 4, message: bad }).success).toBe(false);
     }
   });
 });

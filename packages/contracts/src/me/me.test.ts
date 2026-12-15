@@ -47,3 +47,15 @@ describe('personal notification rules (T-311)', () => {
     }
   });
 });
+
+describe('me.telegram.link (T-302)', () => {
+  it('is an account endpoint that never stores its answer (the code links any Telegram account until it is used)', async () => {
+    const { meTelegramLink, TelegramLink } = await import('./index.ts');
+    expect(meTelegramLink).toMatchObject({ method: 'POST', path: '/api/v1/me/telegram/link', minRole: 'user', status: 200, storeResponse: false, audited: true });
+    expect(endpoints.map((e) => e.id)).toContain('me.telegram.link');
+    const url = `https://t.me/dozor_bot?start=${'A'.repeat(60)}`;
+    expect(TelegramLink.safeParse({ url, expires_at: '2026-12-15T10:10:00Z' }).success).toBe(true);
+    expect(TelegramLink.safeParse({ url }).success).toBe(false);
+    expect(TelegramLink.safeParse({ url: '', expires_at: '2026-12-15T10:10:00Z' }).success).toBe(false);
+  });
+});

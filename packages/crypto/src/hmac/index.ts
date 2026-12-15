@@ -26,4 +26,6 @@ export {
   verifyTelegramCallback,
 } from './telegram-callback.ts';
 export type { DecodedTelegramCallback, TelegramCallbackClaim, TelegramCallbackFormat, TelegramCallbackKind } from './telegram-callback.ts';
+export { signTelegramLinkCode, TELEGRAM_LINK_CODE_LENGTH, TELEGRAM_LINK_MAX_TTL_MS, verifyTelegramLinkCode } from './telegram-link.ts';
+export type { TelegramLinkCheck, TelegramLinkIssue } from './telegram-link.ts';
 export { IDEMPOTENCY_MAC_BYTES, idempotencyMac, matchesIdempotencyMac } from './idempotency.ts';

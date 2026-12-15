@@ -11830,15 +11830,17 @@
         "packages/contracts/src/actions.test.ts",
         "apps/api/src/app/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a personal-settings action with reach self in core",
         "both descriptors use it",
         "endpoint-table rows and fingerprints updated",
         "a limited member can use it, nobody reaches another person's rules"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "API integration alerting+me+orgs on dozor_t332a/b 5 files 131/131 (orchestrator run), core 1176, contracts 363, api 1410, openapi 85, lint/typecheck 0, gate GREEN, check-diff OK 9 files"
+      ],
+      "review": "APPROVED by an Opus reviewer with a security lens (r1); minors to MINORS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

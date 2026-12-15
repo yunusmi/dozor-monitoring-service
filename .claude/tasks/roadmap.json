@@ -8725,7 +8725,7 @@
         "apps/worker/src/notifier/oncall/instants.ts",
         "apps/worker/src/incidents/pure.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "both apps import the same statements",
         "no behaviour change",

@@ -21,6 +21,12 @@ import type { RoundInvalid } from '../notifier/core/payload.ts';
 import type { NotifyPayload } from './notifications.ts';
 import type { BindingRow, OpeningPolicy, PolicyRows } from './policy.ts';
 import type { KnownStamps, RulesRead, StoredRulesDoc } from './rules-cache.ts';
+import {
+  INCIDENT_INTO,
+  INCIDENT_ROW,
+  incidentValues as sharedIncidentValues,
+  notifyOutboxStatement,
+} from '@dozor/database/incidents';
 import { changeStatement, eventsStatement, INCIDENT_COLUMNS, INCIDENT_NULLS, ms, toIncident, toRound } from './rows.ts';
 
 export type Query = (sql: string, values?: readonly unknown[]) => Promise<Row[]>;
@@ -255,16 +261,10 @@ const adminsSql = (env: string): string =>
     WHERE org_id = $1 AND role IN ('owner', 'admin') AND (scope_kind = 'all' OR ${env}::uuid = ANY (env_scope))
     ORDER BY role = 'owner' DESC, user_id LIMIT 100`;
 
-/**
- * The one INSERT of an incident (IncidentStore.insertIncident, openIncident): $1 the company, then incidentValues from $2. The number is
- * max + 1 of the company; the caller holds the company row FOR NO KEY UPDATE, in an EARLIER statement than this one.
- */
-const INCIDENT_INTO = `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, agent_id, severity, status,
-   title, started_at, acked_at, acked_by, resolved_at, escalated, escalation_level, escalation_plan_base, last_notified_at, last_step_at,
-   last_alert_at, policy_id, escalate_at, escalation_waits, maintenance, grouped_into, opened_round_at, closed_round_at,
-   escalation_policy_snapshot)`;
-const INCIDENT_ROW = `$1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), $3, $4, $5, $6, $7, $8, $9, $10, $11,
-   $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28::jsonb`;
+// The one INSERT of an incident (IncidentStore.insertIncident, openIncident) is INCIDENT_INTO ... INCIDENT_ROW of @dozor/database/incidents
+// (T-240, the API's manual opening writes the same): $1 the company, then incidentValues from $2. The number is max + 1 of the company;
+// the caller holds the company row FOR NO KEY UPDATE, in an EARLIER statement than this one.
+
 /** Whether the environment of incidentValues ($4) is a live (not archived) environment of the company ($1): insertIncident's condition. */
 const LIVE_ENV = 'SELECT 1 FROM environments e WHERE e.org_id = $1 AND e.id = $4 AND e.archived_at IS NULL';
 
@@ -277,40 +277,7 @@ const OPENING_PLACE = `SELECT e.archived_at IS NOT NULL AS archived,
     FROM environments e WHERE e.org_id = $1 AND e.id = $4`;
 
 /** The values $1..$28 of an incident insert (INCIDENT_INTO ... INCIDENT_ROW). */
-function incidentValues(orgId: string, n: NewIncident): unknown[] {
-  const i = n.incident;
-  const t = (v: number | null): Date | null => (v === null ? null : date(v));
-  return [
-    orgId,
-    i.id,
-    i.kind,
-    i.envId,
-    i.rootCheckId,
-    i.rootServiceId,
-    i.agentId,
-    i.severity,
-    i.status,
-    n.title,
-    date(i.startedAt),
-    t(i.ackedAt),
-    i.ackedBy,
-    t(i.resolvedAt),
-    i.escalated,
-    i.escalationLevel,
-    i.planBase,
-    t(i.lastNotifiedAt),
-    t(i.lastStepAt),
-    t(i.lastAlertAt),
-    n.policy.policyId,
-    t(i.escalateAt),
-    i.escalationWaits,
-    i.maintenance,
-    i.groupedInto,
-    t(i.openedRoundAt),
-    t(i.closedRoundAt),
-    JSON.stringify(n.policy.snapshot),
-  ];
-}
+const incidentValues = (orgId: string, n: NewIncident): unknown[] => sharedIncidentValues(orgId, n.incident, n.title, n.policy);
 
 /** The one query of the windows that suppress alerts and have not ended at the parameter `at` (IncidentStore.windows, decisionContext). */
 const windowsSql = (at: string): string =>
@@ -837,11 +804,10 @@ export class IncidentStore {
   }
 
   async notify(payloads: readonly NotifyPayload[]): Promise<void> {
+    // The shared statement text (T-240); like before, the payload is not checked against the notifier's schema here.
     for (const payload of payloads) {
-      await this.#query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", [
-        this.#orgId,
-        JSON.stringify(payload),
-      ]);
+      const { sql, values } = notifyOutboxStatement(this.#orgId, payload);
+      await this.#query(sql, values);
     }
   }
 

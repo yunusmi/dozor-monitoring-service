@@ -11830,7 +11830,7 @@
         "packages/contracts/src/actions.test.ts",
         "apps/api/src/app/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a personal-settings action with reach self in core",
         "both descriptors use it",

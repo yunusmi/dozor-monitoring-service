@@ -9556,14 +9556,16 @@
         "apps/api/src/modules/incidents/release.ts",
         "apps/api/src/modules/incidents/release.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "one definition used by the API",
         "core vectors cover first_notice, muted stays absorbed, timer from own policy copy",
         "api tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "API integration incidents on dozor_t265a/b 51/51 and core tests green (orchestrator run), core 1186, api 1430, lint/typecheck 0, 13 mutants killed, gate GREEN, check-diff OK 6 files"
+      ],
+      "review": "APPROVED by an Opus reviewer (r1); minors to MINORS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

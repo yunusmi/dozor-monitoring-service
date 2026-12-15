@@ -8972,7 +8972,7 @@
         "apps/api/src/modules/tokens/access.ts",
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "one reader of created_by",
         "incidents uses TokenAccess.creatorId",
@@ -8983,8 +8983,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T05:11:42.181Z"
     },
     {
       "id": "T-249",
@@ -11824,7 +11824,7 @@
         "packages/contracts/src/me/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a personal-settings action with reach self in core",
         "both descriptors use it",
@@ -11835,8 +11835,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T05:11:42.395Z"
     },
     {
       "id": "T-333",

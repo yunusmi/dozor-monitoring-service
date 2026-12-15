@@ -10849,9 +10849,17 @@
       ],
       "owns": [
         "apps/api/src/modules/telegram/**",
-        "apps/api/src/modules/me/**"
+        "apps/api/src/modules/me/**",
+        "packages/contracts/src/me/**",
+        "packages/contracts/src/telegram/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/all-endpoints.ts",
+        "packages/contracts/src/contract.test.ts",
+        "packages/crypto/src/hmac/**",
+        "packages/crypto/src/keyring/**",
+        "packages/openapi/src/endpoints/index.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "code single-purpose, expires, bound to the user",
         "replay and forgery refused",
@@ -10862,8 +10870,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T02:53:18.189Z"
     },
     {
       "id": "T-303",

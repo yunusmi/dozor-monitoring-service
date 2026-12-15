@@ -11822,7 +11822,13 @@
       "owns": [
         "packages/core/src/access/**",
         "packages/contracts/src/me/**",
-        "packages/contracts/src/endpoint-table.ts"
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts",
+        "apps/api/src/modules/alerting/alerting.integration.ts",
+        "apps/api/src/app/access.test.ts",
+        "packages/contracts/src/actions.test.ts",
+        "apps/api/src/app/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

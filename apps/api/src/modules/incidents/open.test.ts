@@ -3,7 +3,8 @@
 // engine.ts and store.ts insertIncident), except what a check gives (root_check_id, opened_round_at, the data of `opened`). The
 // statement text and the notify payloads are pinned against the worker's (pure.test.ts "rows" and "notifications"; integration
 // "opens after flap_n of flap_m ..."). A change of either side must change both.
-import { decideRound, type EscalationGap, type Round, type RoundParams } from '@dozor/core/incidents';
+import { decideRound, type EscalationGap, type Round } from '@dozor/core/incidents';
+import { INTERIM_ROUND_PARAMS } from '@dozor/database/incidents';
 import { describe, expect, it } from 'vitest';
 import { CLOCK_SQL, type Query } from './escalate.ts';
 import { decideManualOpening, INTERIM_MANUAL_OPEN_PARAMS, insertStatement, type ManualOpeningInput, openManual } from './open.ts';
@@ -18,18 +19,8 @@ const ACTOR = '0190a1b2-c3d4-7e5f-8a9b-00000000bbb1';
 const T0 = Date.UTC(2026, 11, 5, 10, 0, 0);
 const MIN = 60_000;
 
-/** The round parameters of the engine (apps/worker/src/incidents/params.ts INTERIM_ENGINE_PARAMS.round), value for value. */
-const ENGINE_ROUND: RoundParams = {
-  severityRaise: { mode: 'ignore' },
-  ownVsGrouping: 'own_first',
-  groupIntoMutedRoot: 'group',
-  muteExistingDuringWindow: true,
-  groupThroughHealthyService: true,
-  unconfirmedCountsAs: 'ok',
-  windowAfterClose: 'keep',
-  recoveryForMaintenance: false,
-  ackOnResolve: 'leave_null',
-};
+/** The round parameters of the engine: the one object apps/worker/src/incidents/params.ts INTERIM_ENGINE_PARAMS.round is (T-240). */
+const ENGINE_ROUND = INTERIM_ROUND_PARAMS;
 
 const cloud = (location: string) => ({ location, source: 'cloud' as const, offline: false });
 const failing = (at: number, verdict: Round['verdict'] = null): Round => ({
@@ -190,7 +181,7 @@ describe('statements', () => {
     ]);
   });
 
-  it('outbox: the payload goes through the notifier schema (a copy of IncidentNotifySchema), a broken one is refused', () => {
+  it('outbox: the payload goes through the notifier schema (@dozor/contracts/incidents IncidentNotifySchema, T-240), a broken one is refused', () => {
     const payload = { v: 1, source: 'incident', incidentId: NEW_ID, envId: ENV, severity: 'critical', reason: 'opened', audience: 'step0' } as const;
     expect(outboxStatement(ORG, payload)).toEqual({ sql: "INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", values: [ORG, JSON.stringify(payload)] });
     expect(() => outboxStatement(ORG, { ...payload, incidentId: 'inc-1' })).toThrow();

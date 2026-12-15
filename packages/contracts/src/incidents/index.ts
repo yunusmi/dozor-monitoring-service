@@ -163,3 +163,6 @@ export const incidentsPostmortemDraft = defineEndpoint({ ...NONE, id: 'incidents
 
 export const endpoints = [incidentsList, incidentsCreate, incidentsGet, incidentsAck, incidentsEscalate, incidentsSnooze, incidentsNote, incidentsResolve, incidentsStatusPage, incidentsPostmortemGet, incidentsPostmortemPut, incidentsPostmortemDraft] as const;
 
+
+// The outbox payload of an incident message (T-240): not an endpoint, shared by the writers in apps/api and apps/worker and the notifier.
+export * from './notify.ts';

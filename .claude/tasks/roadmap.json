@@ -7169,7 +7169,7 @@
         "apps/worker/src/checks/heartbeat/**",
         "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reversible migration adds the index",
         "up-down-up on a slot DB",
@@ -7177,7 +7177,9 @@
         "heartbeat snapshot query uses it (EXPLAIN in the test or README)",
         "the heartbeat snapshot uses top-1 lookups per event so the index serves it (T-171 review I2)"
       ],
-      "evidence": [],
+      "evidence": [
+        "Full DB integration suite on dozor_t192 slots 14 files 2266/2266 (incl. migrations 0004-10 up/down/up and data blocks); worker integration heartbeat+janitor 42/42; reviewer approved (aa3d871a000108b77)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

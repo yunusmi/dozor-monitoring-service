@@ -10817,7 +10817,7 @@
         "packages/database/src/models/ops/values.ts",
         "apps/worker/src/integration/telegram-wiring.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "one callback codec",
         "keyring rotation tested",
@@ -10828,8 +10828,10 @@
         "from the T-053 review (M1): packages/core/src/notify/outbox.ts:224 says a removed bot is retryable false, while X8 retries a refused chat; align the comment (or the behaviour) and record which rule holds",
         "from the T-061 review: two channels (maybe two companies) with the same bot token - the last setWebhook wins; once the path is bound to the company, refuse a bot token already used by another channel or document the rule"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "API integration telegram+alerting on dozor_t301a/b 4 files 78/78, worker integration telegram-wiring+channel-test on t301a 8/8, contracts 358, openapi 55 (orchestrator runs); crypto 1463, worker 1287, api 1402 (+1 unrelated flake), lint/typecheck 0, check-diff OK 49 files"
+      ],
+      "review": "APPROVED by an Opus reviewer with a security lens (r1); minors to MINORS, owner questions recorded",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",

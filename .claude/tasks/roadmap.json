@@ -8722,7 +8722,8 @@
         "apps/worker/src/incidents/notifications.decision.test.ts",
         "apps/worker/src/incidents/params.ts",
         "apps/worker/src/escalation/store.ts",
-        "apps/worker/src/notifier/oncall/instants.ts"
+        "apps/worker/src/notifier/oncall/instants.ts",
+        "apps/worker/src/incidents/pure.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

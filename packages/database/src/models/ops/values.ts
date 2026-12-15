@@ -33,7 +33,7 @@ export const SCHEDULED_SEND_KINDS = ['digest', 'shift_reminder', 'slo_burn'] as 
 
 /**
  * Why a Telegram chat of the company refuses messages (T-300, migration 0004-05): CHAT_PROBLEMS of the worker (notifier/telegram/api.ts)
- * and CHAT_PROBLEM_KINDS of the API (modules/telegram/descriptors.ts) hold the same list.
+ * and CHAT_PROBLEM_KINDS of the contracts (@dozor/contracts/telegram, T-301) hold the same list.
  */
 export const TELEGRAM_CHAT_PROBLEMS = ['bot_removed', 'no_rights', 'chat_not_found', 'topic_not_found', 'chat_migrated', 'bot_token_invalid'] as const;
 

@@ -6,8 +6,9 @@
 //    the bearer API token with the scope(s) of the endpoint.
 //  - 'all': the whole REST API (sessions, mobile bearer, agent, public status endpoints too).
 import { ErrorResponseTolerant, IDEMPOTENCY_KEY_HEADER, IdempotencyKey, type AuthMethod, type Endpoint, type ResponseSpec } from '@dozor/contracts/common';
-import { ALL_ENDPOINTS, AREAS } from '../endpoints/index.ts';
+import { ALL_ENDPOINTS, AREAS, type Area, CONTRACT_MODULES } from '../endpoints/index.ts';
 import { type Json, type JsonObject, isList, isObject, toJson } from '../json/index.ts';
+import { contractNames } from '../names/index.ts';
 import { shareSchemas } from '../share/index.ts';
 import { add, hoistDefinitions, isEmptyObjectSchema, toSchema } from '../schema/index.ts';
 import { MANAGED_BY_FIELD, TERRAFORM_RESOURCES, type TerraformResource, missingRoles, terraformIndex } from '../terraform/index.ts';
@@ -20,6 +21,11 @@ export interface BuildOptions {
   readonly origin?: string;
   /** `info.version`: the version of the DOCUMENT (it follows the contracts, not the URL prefix `v1`). */
   readonly version?: string;
+  /**
+   * The contracts to describe; default every area of @dozor/contracts. For tests and tools that check how a contract the
+   * repository does not have (yet) would be written. Shared schemas are still named after the exports of the real contracts.
+   */
+  readonly areas?: readonly Area[];
 }
 
 export const DEFAULT_ORIGIN = 'https://dozor.dev';
@@ -126,25 +132,32 @@ function withNumericHints(input: JsonObject, output: JsonObject): JsonObject {
   return { ...input, properties: props };
 }
 
+// Keywords of a params/query object schema that parameters can carry: one parameter per property, nothing else.
+const PARAMETER_OBJECT_KEYS = new Set(['type', 'properties', 'required', 'additionalProperties', '$defs', 'description', 'title']);
+
 function parametersOf(where: 'path' | 'query', schema: JsonObject, opId: string, components: Map<string, Json>): Json[] {
   if (isEmptyObjectSchema(schema)) return [];
   const props = schema['properties'];
-  if (schema['type'] !== 'object' || !isObject(props)) throw new Error(`${opId}: ${where} parameters must be an object schema`);
+  const extra = schema['additionalProperties'];
+  // Fail closed: free keys (a record, a catch-all), a combinator or a pattern cannot be written as named parameters.
+  if (schema['type'] !== 'object' || !isObject(props) || !Object.keys(schema).every((k) => PARAMETER_OBJECT_KEYS.has(k)) || (extra !== undefined && extra !== false)) {
+    throw new Error(`${opId}: ${where} parameters must be named properties of an object schema`);
+  }
   const required = new Set(isList(schema['required']) ? schema['required'].filter((r): r is string => typeof r === 'string') : []);
+  // Definitions (a recursive parameter type) are hoisted once for the whole object; `#` would mean the whole object, which no
+  // single parameter can refer to, so it is refused.
   const defs = schema['$defs'];
+  const hoisted = hoistDefinitions(defs === undefined ? { properties: props } : { properties: props, $defs: defs }, `${opId}.${where}`, components, { rootRef: 'refuse' });
   const out: Json[] = [];
-  for (const [name, raw] of Object.entries(props)) {
+  for (const [name, raw] of Object.entries(isObject(hoisted['properties']) ? hoisted['properties'] : {})) {
     if (!isObject(raw)) throw new Error(`${opId}: parameter ${name} is not a schema`);
     const { description, ...rest } = raw;
-    // Definitions of the parent schema travel with the parameter that uses them (rare: a recursive parameter type).
-    const holder: JsonObject = defs === undefined ? { ...rest } : { ...rest, $defs: defs };
-    const schemaOut = hoistDefinitions(holder, `${opId}.${where}.${name}`, components);
     out.push({
       name,
       in: where,
       required: where === 'path' ? true : required.has(name),
       ...(typeof description === 'string' ? { description } : {}),
-      schema: schemaOut,
+      schema: rest,
     });
   }
   return out;
@@ -285,11 +298,20 @@ function terraformSummary(included: ReadonlySet<string>, byId: ReadonlyMap<strin
   };
 }
 
+let names: ReadonlyMap<string, string> | undefined;
+/** Built once: the exports of the contracts do not change while the process runs. */
+function sharedNames(): ReadonlyMap<string, string> {
+  names ??= contractNames(CONTRACT_MODULES);
+  return names;
+}
+
 export function buildOpenApiDocument(options: BuildOptions): JsonObject {
   const origin = options.origin ?? DEFAULT_ORIGIN;
   if (!/^https?:\/\/[^/]+$/.test(origin)) throw new Error('origin is a scheme and a host without a path');
   const audience = options.audience;
-  const operations = ALL_ENDPOINTS.filter(({ endpoint }) => audience === 'all' || endpoint.auth.some((a) => a.kind === 'api_token'));
+  const areas = options.areas ?? AREAS;
+  const all = areas.flatMap((a) => a.endpoints.map((endpoint) => ({ area: a.name, endpoint })));
+  const operations = all.filter(({ endpoint }) => audience === 'all' || endpoint.auth.some((a) => a.kind === 'api_token'));
   const components = new Map<string, Json>();
   const tfIndex = terraformIndex();
   const paths: Record<string, JsonObject> = {};
@@ -308,7 +330,7 @@ export function buildOpenApiDocument(options: BuildOptions): JsonObject {
     item[method] = operationOf(op, audience, components, tfIndex);
   }
 
-  const sharedPaths = shareSchemas(paths, components);
+  const sharedPaths = shareSchemas(paths, components, sharedNames());
 
   // Shared parts: the error body from the contract, the Idempotency-Key header, error responses.
   const errorSchema = hoistDefinitions(toSchema(ErrorResponseTolerant, 'output', { open: true }).schema, 'ErrorResponse', components);
@@ -365,7 +387,7 @@ export function buildOpenApiDocument(options: BuildOptions): JsonObject {
       description: INFO_DESCRIPTION,
     },
     servers: [{ url: `${origin}${API_PREFIX}` }],
-    tags: AREAS.filter((a) => usedAreas.has(a.name)).map((a) => ({ name: a.name })),
+    tags: areas.filter((a) => usedAreas.has(a.name)).map((a) => ({ name: a.name })),
     paths: sortedPaths,
     components: { schemas: sortedComponents, responses, parameters, securitySchemes },
     'x-dozor-terraform': terraformSummary(ids, byId, audience),

@@ -7169,7 +7169,7 @@
         "apps/worker/src/checks/heartbeat/**",
         "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration adds the index",
         "up-down-up on a slot DB",
@@ -8972,7 +8972,7 @@
         "apps/api/src/modules/tokens/access.ts",
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "one reader of created_by",
         "incidents uses TokenAccess.creatorId",
@@ -8983,8 +8983,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T05:11:42.181Z"
     },
     {
       "id": "T-249",
@@ -10817,7 +10817,7 @@
         "packages/database/src/models/ops/values.ts",
         "apps/worker/src/integration/telegram-wiring.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "one callback codec",
         "keyring rotation tested",
@@ -10828,8 +10828,10 @@
         "from the T-053 review (M1): packages/core/src/notify/outbox.ts:224 says a removed bot is retryable false, while X8 retries a refused chat; align the comment (or the behaviour) and record which rule holds",
         "from the T-061 review: two channels (maybe two companies) with the same bot token - the last setWebhook wins; once the path is bound to the company, refuse a bot token already used by another channel or document the rule"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "API integration telegram+alerting on dozor_t301a/b 4 files 78/78, worker integration telegram-wiring+channel-test on t301a 8/8, contracts 358, openapi 55 (orchestrator runs); crypto 1463, worker 1287, api 1402 (+1 unrelated flake), lint/typecheck 0, check-diff OK 49 files"
+      ],
+      "review": "APPROVED by an Opus reviewer with a security lens (r1); minors to MINORS, owner questions recorded",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
@@ -10847,21 +10849,31 @@
       ],
       "owns": [
         "apps/api/src/modules/telegram/**",
-        "apps/api/src/modules/me/**"
+        "apps/api/src/modules/me/**",
+        "packages/contracts/src/me/**",
+        "packages/contracts/src/telegram/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/all-endpoints.ts",
+        "packages/contracts/src/contract.test.ts",
+        "packages/crypto/src/hmac/**",
+        "packages/crypto/src/keyring/**",
+        "packages/openapi/src/endpoints/index.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "code single-purpose, expires, bound to the user",
         "replay and forgery refused",
         "tests",
         "contract row (with T-301)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "API integration telegram+me+alerting on dozor_t302a/b 6 files 104/104, contracts 362, api typecheck 0 (orchestrator runs); crypto 1477, openapi 55, api unit 1410, gate GREEN at abfdbcb2, check-diff OK 20 files; new tests failed before each fix"
+      ],
+      "review": "r1 APPROVED with one regression fixed before merge (webhook message refused the update), r2 APPROVED by the same Opus reviewer with a security lens; minors to MINORS, owner questions recorded",
       "blockers": [],
-      "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "retries": 1,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T02:53:18.189Z"
     },
     {
       "id": "T-303",
@@ -11593,18 +11605,20 @@
       "owns": [
         "packages/openapi/src/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "each listed gap has a test that fails without the fix",
         "shared component names stay stable across unrelated contract changes",
         "from T-094 round 2: the no-closed-response test resolves $ref before checking; the test name at build.test.ts:232 no longer mentions fingerprints"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "openapi 85/85 (orchestrator run, after merging main), contracts 362, lint/typecheck 0, gate GREEN, check-diff OK 11 files"
+      ],
+      "review": "APPROVED by an Opus reviewer (r1); minors to MINORS",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T04:10:07.001Z"
     },
     {
       "id": "T-326",
@@ -11627,18 +11641,23 @@
         "apps/worker/src/notifier/email/email.ts",
         "apps/worker/src/notifier/email/email.test.ts",
         "apps/worker/src/notifier/telegram/sender.test.ts",
-        "apps/worker/src/notifier/core/notifier.integration.ts"
+        "apps/worker/src/notifier/core/notifier.integration.ts",
+        "apps/worker/src/notifier/telegram/sender.ts",
+        "packages/core/src/notify/builtin.ts",
+        "packages/core/src/notify/builtin.test.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "each listed minor fixed with a test that fails without it"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worker integration notifier+telegram-wiring on t326a 10 files 37/37 (orchestrator run), worker unit 1326, core 1175, lint/typecheck 0, gate GREEN, check-diff OK 13 files; new tests failed before the fixes"
+      ],
+      "review": "APPROVED by an Opus reviewer (r1); minors to MINORS",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T04:10:07.228Z"
     },
     {
       "id": "T-327",
@@ -11805,7 +11824,7 @@
         "packages/contracts/src/me/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a personal-settings action with reach self in core",
         "both descriptors use it",
@@ -11816,8 +11835,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T05:11:42.395Z"
     },
     {
       "id": "T-333",

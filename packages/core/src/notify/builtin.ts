@@ -54,9 +54,10 @@ export const BUILT_IN_WORDS: Readonly<Record<TextLocale, BuiltInWords>> = Object
       escalation: 'Escalation',
       recovery: 'Recovered',
       round_invalid: 'Check is not working: invalid round data',
-      escalation_invalid: 'Escalation policy copy of incident',
+      // a sentence like the Russian one (T-326): "The escalation policy copy of incident #N is corrupted, ..."
+      escalation_invalid: 'The escalation policy copy of incident',
     },
-    tail: { escalation_invalid: ' is damaged, the escalation timer is stopped, handle the incident manually' },
+    tail: { escalation_invalid: ' is corrupted, the escalation timer has stopped, handle the incident manually' },
     fallbackTitle: 'untitled',
     service: 'Service',
     environment: 'Environment',

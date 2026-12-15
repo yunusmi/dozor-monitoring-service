@@ -1,6 +1,8 @@
 // Pure rules of the alerting module: routes, templates (normaliseTemplate), personal rules with the limits of Q-52, channel answers and
 // audit snapshots, the webhook test headers, and the Telegram webhook constants.
-import { verifyWebhook } from '@dozor/crypto/hmac';
+import { randomBytes } from 'node:crypto';
+import { telegramWebhookSecret, verifyTelegramWebhookSecret, verifyWebhook } from '@dozor/crypto/hmac';
+import { parseKeyring } from '@dozor/crypto/keyring';
 import { Secret } from '@dozor/crypto/redact';
 import { describe, expect, it } from 'vitest';
 import { ApiError, type Member } from '../../app/index.ts';
@@ -8,7 +10,6 @@ import { splitUrl, telegramRegisterError, testHeaders, TEST_ERRORS, webhookResul
 import { channelAnswer, channelAudit, maskedUrl, revealsUrls, secretRefsOf, testPlace } from './channels.ts';
 import { normaliseTemplate, PERSONAL_LIMITS, requestedRoutes, routesAnswer, routesDiff, templateToStore, userRulesAnswer, userRulesToStore } from './documents.ts';
 import { HttpTelegramBots, httpsOrigin, pendingTelegramBots, TELEGRAM_ALLOWED_UPDATES, telegramBotsFromEnv, telegramWebhookPath } from './telegram.ts';
-import { webhookSecretFor } from '../telegram/secret.ts';
 
 const C1 = '0190a5b0-0000-7000-8000-000000000001';
 const C2 = '0190a5b0-0000-7000-8000-000000000002';
@@ -208,18 +209,24 @@ describe('telegram (T-053 interface)', () => {
   });
 
   const MASTER = 'm'.repeat(40);
-  const KEYS = Buffer.from(Array.from({ length: 32 }, (_, i) => i + 1)).toString('base64');
+  const KEYRING = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
 
-  it('registered only with TELEGRAM_WEBHOOK_SECRET and an https PUBLIC_URL (Telegram takes https webhooks only)', () => {
-    expect(telegramBotsFromEnv({})).toBe(pendingTelegramBots);
-    expect(telegramBotsFromEnv({ TELEGRAM_WEBHOOK_SECRET: MASTER, TELEGRAM_CALLBACK_KEYS: KEYS })).toBe(pendingTelegramBots);
-    expect(telegramBotsFromEnv({ TELEGRAM_WEBHOOK_SECRET: MASTER, TELEGRAM_CALLBACK_KEYS: KEYS, PUBLIC_URL: 'http://127.0.0.1:5173' })).toBe(pendingTelegramBots);
-    expect(telegramBotsFromEnv({ TELEGRAM_WEBHOOK_SECRET: MASTER, TELEGRAM_CALLBACK_KEYS: KEYS, PUBLIC_URL: 'https://dozor.example.com' }).enabled).toBe(true);
+  it('registered with an https PUBLIC_URL (Telegram takes https webhooks only); TELEGRAM_WEBHOOK_SECRET is not needed (T-301)', () => {
+    expect(telegramBotsFromEnv({}, KEYRING)).toBe(pendingTelegramBots);
+    expect(telegramBotsFromEnv({ TELEGRAM_WEBHOOK_SECRET: MASTER }, KEYRING)).toBe(pendingTelegramBots);
+    expect(telegramBotsFromEnv({ PUBLIC_URL: 'http://127.0.0.1:5173' }, KEYRING)).toBe(pendingTelegramBots);
+    expect(telegramBotsFromEnv({ PUBLIC_URL: 'https://dozor.example.com' }, KEYRING).enabled).toBe(true);
+    expect(telegramBotsFromEnv({ TELEGRAM_WEBHOOK_SECRET: MASTER, PUBLIC_URL: 'https://dozor.example.com' }, KEYRING).enabled).toBe(true);
     expect(httpsOrigin('https://dozor.example.com/')).toBe('https://dozor.example.com');
   });
 
-  it('the body of setWebhook: the URL of the channel, the secret of T-053, the updates; no token', () => {
-    const bots = new HttpTelegramBots({ master: MASTER, publicOrigin: 'https://dozor.example.com' });
-    expect(bots.webhookRequest(C1)).toEqual({ url: `https://dozor.example.com/api/v1/telegram/webhook/${C1}`, secret_token: webhookSecretFor(MASTER, C1), allowed_updates: ['callback_query', 'message'] });
+  it('the body of setWebhook: the URL of the channel, its keyring secret (T-301), the updates; no token', () => {
+    const bots = new HttpTelegramBots({ keyring: KEYRING, publicOrigin: 'https://dozor.example.com' });
+    const request = bots.webhookRequest(C1);
+    expect(request).toEqual({ url: `https://dozor.example.com/api/v1/telegram/webhook/${C1}`, secret_token: telegramWebhookSecret(KEYRING, C1).expose(), allowed_updates: ['callback_query', 'message'] });
+    // what the webhook gate checks: this channel's secret, not another channel's
+    expect(verifyTelegramWebhookSecret(KEYRING, C1, request.secret_token)).toBe(true);
+    expect(verifyTelegramWebhookSecret(KEYRING, C2, request.secret_token)).toBe(false);
+    expect(request.secret_token).not.toContain(MASTER);
   });
 });

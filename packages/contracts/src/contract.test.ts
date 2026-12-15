@@ -15,8 +15,14 @@ const SRC = dirname(fileURLToPath(import.meta.url));
 const DOMAINS = [
   'common', 'auth', 'me', 'orgs', 'environments', 'services', 'checks', 'secrets', 'agents', 'heartbeat', 'incidents',
   'analytics', 'maintenance', 'oncall', 'policies', 'alerting', 'channels', 'routes', 'templates', 'digest', 'slo',
-  'deploys', 'status-pages', 'public', 'imports', 'ws', 'agent-protocol', 'push',
+  'deploys', 'status-pages', 'public', 'imports', 'ws', 'agent-protocol', 'push', 'telegram',
 ] as const;
+
+/**
+ * The Telegram webhook (T-301): public, because Telegram has no session or token of ours (its secret header is checked by the API
+ * before the pipeline), and its body is Telegram's Update, whose new fields are dropped, never refused (a refused update comes again).
+ */
+const TELEGRAM_WEBHOOK = 'telegram.webhook';
 
 function isEndpoint(value: unknown): value is Endpoint {
   return typeof value === 'object' && value !== null && 'id' in value && 'method' in value && 'path' in value && 'responses' in value;
@@ -153,7 +159,7 @@ describe('endpoint descriptors', () => {
   it('public endpoints are public only; session and token endpoints never are', () => {
     for (const e of ALL) {
       const isPublic = e.auth.some((a) => a.kind === 'public');
-      expect(isPublic, e.id).toBe(e.path.startsWith('/public/') || e.id.startsWith('auth.') || e.id === 'invites.accept' || e.id === 'invites.preview');
+      expect(isPublic, e.id).toBe(e.path.startsWith('/public/') || e.id.startsWith('auth.') || e.id === 'invites.accept' || e.id === 'invites.preview' || e.id === TELEGRAM_WEBHOOK);
     }
   });
 
@@ -161,6 +167,8 @@ describe('endpoint descriptors', () => {
     const neverStore = [
       'auth.verifyEmail', 'auth.login', 'auth.mfa', 'auth.oauthCallback', 'invites.accept', 'me.mfa.setup', 'me.mfa.enable',
       'me.pairingCode', 'auth.refresh', 'auth.pairing', 'me.mfa.backupCodes', 'orgs.apiTokens.create', 'agents.create',
+      // T-302: the link carries a code that links any Telegram account to the caller until it is used
+      'me.telegram.link',
     ];
     for (const id of neverStore) expect(ALL.find((e) => e.id === id)?.storeResponse, id).toBe(false);
     for (const e of ALL) if (!e.idempotent) expect(e.storeResponse, e.id).toBe(false);
@@ -197,12 +205,15 @@ const isBoundedString = (n: ReturnType<typeof nodeOf>): boolean =>
 describe('requests are strict and bounded', () => {
   it('reject unknown keys in every object', () => {
     const bad: string[] = [];
+    const loose: string[] = [];
     for (const { id, schema } of requestSchemas()) {
       walk(schema, (n, path) => {
-        if (n.type === 'object' && !isStrictObject(n)) bad.push(`${id} ${path}`);
+        if (n.type === 'object' && !isStrictObject(n)) (id === `${TELEGRAM_WEBHOOK}.body` ? loose : bad).push(`${id} ${path}`);
       });
     }
     expect(bad).toEqual([]);
+    // the one exception is really loose (the Update and every object in it), and nothing else is
+    expect(loose.length).toBeGreaterThan(0);
   });
 
   it('bound every string, array, record and number', () => {
@@ -230,9 +241,64 @@ describe('requests are strict and bounded', () => {
   it('actually reject an unknown key at runtime', () => {
     for (const e of ALL) {
       const node = nodeOf(e.body);
-      if (node?.type !== 'object') continue;
+      if (node?.type !== 'object' || e.id === TELEGRAM_WEBHOOK) continue;
       expect(z.safeParse(e.body, { __unknown_key__: 1 }).success, e.id).toBe(false);
     }
+  });
+
+  it('the Telegram Update (the one loose body) takes new fields of the Bot API and drops them; a wrong known field is still refused', () => {
+    const webhook = ALL.find((e) => e.id === TELEGRAM_WEBHOOK);
+    expect(webhook).toBeDefined();
+    const body = webhook?.body ?? z.never();
+    const update = {
+      update_id: 1,
+      new_kind: { x: 1 },
+      callback_query: { id: 'q', chat_instance: '1', from: { id: 7001, first_name: 'A', is_bot: false }, message: { message_id: 3, date: 1, chat: { id: -100500, type: 'supergroup', title: 'T' } }, data: 'd' },
+    };
+    const parsed = z.safeParse(body, update);
+    expect(parsed.success).toBe(true);
+    expect(JSON.stringify(parsed.data)).not.toMatch(/"(?:new_kind|chat_instance|first_name|title|date)"/);
+    for (const bad of [{ update_id: -1 }, { update_id: 2 ** 53 }, { ...update, callback_query: { ...update.callback_query, data: 'x'.repeat(65) } }, {}]) {
+      expect(z.safeParse(body, bad).success, JSON.stringify(bad).slice(0, 60)).toBe(false);
+    }
+  });
+
+  it('the Telegram Update carries a message (T-302: /start <code>), its unknown fields dropped', () => {
+    const body = ALL.find((e) => e.id === TELEGRAM_WEBHOOK)?.body ?? z.never();
+    const message = { message_id: 5, date: 1, from: { id: 7001, is_bot: false, first_name: 'A', username: 'a' }, chat: { id: 7001, type: 'private', first_name: 'A' }, text: '/start abc', entities: [{ type: 'bot_command' }] };
+    const parsed = z.safeParse(body, { update_id: 2, message });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({ update_id: 2, message: { message_id: 5, from: { id: 7001, is_bot: false }, chat: { id: 7001, type: 'private' }, text: '/start abc' } });
+    // a message without a text or a sender (a photo, a channel-like chat) still parses: the webhook answers it with nothing
+    expect(z.safeParse(body, { update_id: 3, message: { message_id: 6, chat: { id: -100, type: 'group' } } }).success).toBe(true);
+  });
+
+  // T-302 review r1: before T-302 a message was dropped; a refused update is sent by Telegram again and again and holds up the «Беру»
+  // presses of that bot behind it. So a message the webhook cannot read never refuses the update: it is dropped (undefined).
+  it('a message out of bounds or malformed never refuses the update: the update is accepted and the message dropped', () => {
+    const body = ALL.find((e) => e.id === TELEGRAM_WEBHOOK)?.body ?? z.never();
+    const message = { message_id: 5, from: { id: 7001, is_bot: false, language_code: 'ru' }, chat: { id: 7001, type: 'private' }, text: '/start abc' };
+    for (const [name, bad] of [
+      ['text of 4097 characters', { ...message, text: 'x'.repeat(4097) }],
+      ['text of 4097 emoji (zod counts code points)', { ...message, text: '😀'.repeat(4097) }],
+      ['chat.type of 21', { ...message, chat: { id: 7001, type: 'x'.repeat(21) } }],
+      ['from.language_code of 36', { ...message, from: { id: 7001, language_code: 'x'.repeat(36) } }],
+      ['chat id beyond 2^52', { ...message, chat: { id: 2 ** 53, type: 'private' } }],
+      ['from.id a string', { ...message, from: { id: 'x' } }],
+      ['no chat', { message_id: 5, text: '/start abc' }],
+      ['text a number', { ...message, text: 42 }],
+      ['a string', 'hello'],
+      ['null', null],
+      ['an array', [message]],
+    ] as const) {
+      const parsed = z.safeParse(body, { update_id: 4, message: bad });
+      expect(parsed.success, name).toBe(true);
+      expect(parsed.data, name).toEqual({ update_id: 4 });
+    }
+    // the press next to such a message is still read exactly as before (T-301 strictness of callback_query)
+    const press = { id: 'q', from: { id: 7001 }, data: 'd' };
+    expect(z.safeParse(body, { update_id: 5, message: { ...message, text: 'x'.repeat(5000) }, callback_query: press }).data).toEqual({ update_id: 5, callback_query: press });
+    expect(z.safeParse(body, { update_id: 6, message, callback_query: { ...press, data: 'x'.repeat(65) } }).success).toBe(false);
   });
 });
 

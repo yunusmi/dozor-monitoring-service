@@ -1,11 +1,14 @@
 // The Telegram webhook against the real database of a slot: the secret header (401 without it or with a wrong one), a forged button
 // that changes nothing, a valid «Беру» that acks as the linked person (event source telegram, audit), a repeat, a personal button of
-// somebody else, a Telegram account that is not linked, and a role that may not ack. The X8 banner route (T-300) reads telegram_chat_problems
+// somebody else, a Telegram account that is not linked, and a role that may not ack. T-301: buttons signed under the keyring, a T-053
+// button verified with the legacy keys during the rolling deploy, and a company bot's path bound to a telegram channel of the button's
+// company (a channel of another company, of another type or gone is refused). The X8 banner route (T-300) reads telegram_chat_problems
 // and the queued Telegram deliveries of each channel, of the caller's company only, and leaves out a disabled channel (T-363).
 import 'reflect-metadata';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { Global, type INestApplication, Module } from '@nestjs/common';
-import { parseKeyring } from '@dozor/crypto/keyring';
+import { signTelegramCallback, type TelegramCallbackClaim, telegramWebhookSecret } from '@dozor/crypto/hmac';
+import { type Keyring, parseKeyring } from '@dozor/crypto/keyring';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, itModule, KEY, type Person } from '../../../test/support.ts';
@@ -13,13 +16,16 @@ import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
-import { signCallback } from './callback.ts';
 import { telegramModule } from './module.ts';
-import { SECRET_HEADER, webhookSecretFor } from './secret.ts';
+import { SECRET_HEADER } from './secret.ts';
 
 const SECRET = 'dz_tg_integration_0123456789abcdefghijABCDEF';
-const KEYS = [Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 13 + 5) % 256))];
-const FORGER = [Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 17 + 9) % 256))];
+/** The keyring of the API (and of the workers that sign the buttons). */
+const KEYRING = parseKeyring(KEY);
+/** Somebody else's keyring: what a forger could sign with. */
+const FORGER = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
+/** LEGACY: the TELEGRAM_CALLBACK_KEYS of the T-053 workers, still set on the API during the rolling deploy. */
+const LEGACY_KEYS = [Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 13 + 5) % 256))];
 const MIN = 60_000;
 const T = Math.floor(Date.now() / MIN) * MIN - 30 * MIN;
 
@@ -33,11 +39,15 @@ let owner: Person;
 let engineer: Person;
 let twin: Person;
 let viewer: Person;
+/** A viewer of company A limited to one environment (T-301, from the T-303 review). */
+let limitedViewer: Person;
 let outsider: Person;
 let serviceId: string;
 const TG = { engineer: 7001, viewer: 7002, stranger: 7003, outsider: 7004, twins: 7005 };
-/** The channel of a company bot (INTERIM Q-11): the webhook path names it, its secret is derived from the master. */
-const COMPANY_BOT = uuidv7();
+/** Telegram channels (INTERIM Q-11, company bots): of company A, of company B, and a channel of A that is not a telegram channel. */
+let botOfA: string;
+let botOfB: string;
+let emailOfA: string;
 
 /** Realtime events as published after COMMIT (the ws module's REALTIME, replaced by a spy that keeps them). */
 const published: { type: string; incidentId: unknown }[] = [];
@@ -99,7 +109,29 @@ const state = async (id: string) => {
   return { status: row?.['status'], ackedBy: row?.['acked_by'] ?? null, events, audit };
 };
 
-const chatButton = (incidentId: string, keys = KEYS) => signCallback(keys, { kind: 'chat', orgId: a.orgId, incidentId }, null);
+const chatButton = (incidentId: string, keyring: Keyring = KEYRING) => signTelegramCallback(keyring, { kind: 'chat', orgId: a.orgId, incidentId }, null);
+
+/** A button as a T-053 worker signed it (its codec, removed by T-301): kind 0x01/0x02, domain v1, a key of TELEGRAM_CALLBACK_KEYS. */
+function legacyButton(claim: TelegramCallbackClaim, userId: string | null, key: Buffer): string {
+  const kind = Buffer.from([claim.kind === 'chat' ? 0x01 : 0x02]);
+  const id = (uuid: string): Buffer => Buffer.from(uuid.replaceAll('-', ''), 'hex');
+  const fields = [Buffer.from('dozor/telegram-callback/v1'), kind, id(claim.orgId), id(claim.incidentId), userId === null ? Buffer.alloc(0) : id(userId)];
+  const input = Buffer.concat(fields.flatMap((field) => [Buffer.from([0, 0, 0, field.length]), field]));
+  const mac = createHmac('sha256', key).update(input).digest().subarray(0, 12);
+  return Buffer.concat([kind, id(claim.orgId), id(claim.incidentId), mac]).toString('base64url');
+}
+
+/** A notification channel as the channels API stores it. */
+async function addChannel(company: Company, type: 'telegram' | 'email', name: string): Promise<string> {
+  const id = uuidv7();
+  const config = type === 'telegram' ? { chat_id: '-100900800', bot_token: { secret: 'telegram-bot-token' } } : { addresses: ['ops@example.com'] };
+  await db.tenant(company.orgId, ({ query }) =>
+    query('INSERT INTO notification_channels (org_id, id, type, name, config) VALUES ($1, $2, $3, $4, $5)', [company.orgId, id, type, name, JSON.stringify(config)]),
+  );
+  return id;
+}
+
+const botSecret = (channelId: string): string => telegramWebhookSecret(KEYRING, channelId).expose();
 const eventsOf = (id: string) => published.filter((event) => event.incidentId === id).map((event) => event.type);
 
 beforeAll(async () => {
@@ -114,6 +146,8 @@ beforeAll(async () => {
   await addMember(db, a, engineer, 'engineer');
   await addMember(db, a, twin, 'engineer');
   await addMember(db, a, viewer, 'viewer');
+  limitedViewer = await createPerson(db);
+  await addMember(db, a, limitedViewer, 'viewer', [a.envId]);
   await link(engineer, TG.engineer);
   await link(viewer, TG.viewer);
   // the owner of company B only, with a verified contact: a stranger to company A
@@ -121,14 +155,17 @@ beforeAll(async () => {
   // one Telegram account on two accounts of company A
   await link(owner, TG.twins);
   await link(twin, TG.twins);
+  botOfA = await addChannel(a, 'telegram', 'Бот компании A');
+  botOfB = await addChannel(b, 'telegram', 'Бот компании B');
+  emailOfA = await addChannel(a, 'email', 'Почта A');
   serviceId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Service.create({ orgId, name: 'api', type: 'http' }, { transaction })).id);
   logs = [];
   app = await createApi({
     database: db,
-    keyring: parseKeyring(KEY),
+    keyring: KEYRING,
     logger: createLogger((_level, line) => logs.push(line)),
     // itModule: the header authenticator (x-test-user) of the banner route
-    modules: [itModule, { name: 'realtime-spy', module: RealtimeSpy }, telegramModule(() => ({ webhookSecret: SECRET, callbackKeys: KEYS }))],
+    modules: [itModule, { name: 'realtime-spy', module: RealtimeSpy }, telegramModule(() => ({ sharedBotSecret: SECRET, legacyCallbackKeys: LEGACY_KEYS, botUsername: null }))],
   });
   await app.listen(0, '127.0.0.1');
   base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
@@ -205,28 +242,75 @@ describe('Telegram webhook', () => {
     expect(await state(id)).toMatchObject({ status: 'triggered', ackedBy: null, events: [], audit: [] });
   });
 
-  it('INTERIM Q-11, company bot path /webhook/<channel id>: only its derived secret opens it, and its button acks', async () => {
+  it('INTERIM Q-11, a company bot path /webhook/<channel id> of company A: only its keyring secret opens it, and its button acks', async () => {
     const id = await newIncident();
-    const derived = webhookSecretFor(SECRET, COMPANY_BOT);
+    const derived = botSecret(botOfA);
     const press = { data: chatButton(id), from: TG.engineer };
-    // the master secret does not open a company bot's path, the company bot's secret does not open the shared one
-    expect((await post(press, { [SECRET_HEADER]: SECRET }, COMPANY_BOT)).status).toBe(401);
+    // the shared bot's secret does not open a company bot's path, the company bot's secret does not open the shared one or another bot's
+    expect((await post(press, { [SECRET_HEADER]: SECRET }, botOfA)).status).toBe(401);
     expect((await post(press, { [SECRET_HEADER]: derived }, 'shared')).status).toBe(401);
-    expect((await post(press, { [SECRET_HEADER]: webhookSecretFor(SECRET, uuidv7()) }, COMPANY_BOT)).status).toBe(401);
+    expect((await post(press, { [SECRET_HEADER]: botSecret(botOfB) }, botOfA)).status).toBe(401);
+    // T-053 review I3: the T-053 derivation from TELEGRAM_WEBHOOK_SECRET opens nothing any more
+    const t053 = createHmac('sha256', SECRET).update(`dozor/telegram-webhook/v1\n${botOfA}`).digest('base64url');
+    expect((await post(press, { [SECRET_HEADER]: t053 }, botOfA)).status).toBe(401);
     expect(await state(id)).toMatchObject({ status: 'triggered', audit: [] });
-    const answer = await post(press, { [SECRET_HEADER]: derived }, COMPANY_BOT);
+    const answer = await post(press, { [SECRET_HEADER]: derived }, botOfA);
     expect(answer).toMatchObject({ status: 200, body: { text: 'Принято: инцидент ваш' } });
     expect(await state(id)).toMatchObject({ status: 'acknowledged', ackedBy: engineer.userId });
     expect(eventsOf(id)).toEqual(['incident.acked']);
   });
 
+  it('T-301: a bot path bound to another company, to a channel of another type, or to no channel refuses the button of A', async () => {
+    const id = await newIncident();
+    const press = { data: chatButton(id), from: TG.engineer };
+    const gone = uuidv7();
+    // each path is opened by its own valid secret: the gate passes, the handler refuses
+    for (const bot of [botOfB, emailOfA, gone]) {
+      const answer = await post(press, { [SECRET_HEADER]: botSecret(bot) }, bot);
+      expect(answer, bot).toMatchObject({ status: 200, body: { method: 'answerCallbackQuery', text: 'Кнопка недействительна', show_alert: true } });
+    }
+    // a personal button through the bot of company B: refused before the person is even looked for
+    const personal = signTelegramCallback(KEYRING, { kind: 'personal', orgId: a.orgId, incidentId: id }, engineer.userId);
+    const viaB = await post({ data: personal, from: TG.engineer, chat: { id: TG.engineer, type: 'private' } }, { [SECRET_HEADER]: botSecret(botOfB) }, botOfB);
+    expect(viaB.body).toMatchObject({ text: 'Кнопка недействительна' });
+    expect(await state(id)).toMatchObject({ status: 'triggered', ackedBy: null, events: [], audit: [] });
+    expect(eventsOf(id)).toEqual([]);
+    // the control: the same button through the bot of company A acks; a disabled telegram channel of A still binds (one bot, two chats)
+    await db.tenant(a.orgId, ({ query }) => query('UPDATE notification_channels SET enabled = false WHERE id = $1', [botOfA]));
+    try {
+      expect((await post(press, { [SECRET_HEADER]: botSecret(botOfA) }, botOfA)).body).toMatchObject({ text: 'Принято: инцидент ваш' });
+    } finally {
+      await db.tenant(a.orgId, ({ query }) => query('UPDATE notification_channels SET enabled = true WHERE id = $1', [botOfA]));
+    }
+    expect(await state(id)).toMatchObject({ status: 'acknowledged', ackedBy: engineer.userId });
+  });
+
+  it('LEGACY (rolling deploy of T-301): a button a T-053 worker signed with TELEGRAM_CALLBACK_KEYS still acks while the API has the keys', async () => {
+    const id = await newIncident();
+    const claim = { kind: 'chat', orgId: a.orgId, incidentId: id } as const;
+    // another legacy key than the API's: refused
+    const otherKey = Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 7 + 1) % 256));
+    expect((await post({ data: legacyButton(claim, null, otherKey), from: TG.engineer })).body).toMatchObject({ text: 'Кнопка недействительна' });
+    expect(await state(id)).toMatchObject({ status: 'triggered', audit: [] });
+    const [legacyKey] = LEGACY_KEYS;
+    if (legacyKey === undefined) throw new Error('no legacy key');
+    expect((await post({ data: legacyButton(claim, null, legacyKey), from: TG.engineer })).body).toMatchObject({ text: 'Принято: инцидент ваш' });
+    expect(await state(id)).toMatchObject({ status: 'acknowledged', ackedBy: engineer.userId });
+    // a personal legacy button, bound to its person
+    const next = await newIncident();
+    const personal = { kind: 'personal', orgId: a.orgId, incidentId: next } as const;
+    const inPrivate = { id: TG.engineer, type: 'private' };
+    expect((await post({ data: legacyButton(personal, owner.userId, legacyKey), from: TG.engineer, chat: inPrivate })).body).toMatchObject({ text: 'Кнопка недействительна' });
+    expect((await post({ data: legacyButton(personal, engineer.userId, legacyKey), from: TG.engineer, chat: inPrivate })).body).toMatchObject({ text: 'Принято: инцидент ваш' });
+  });
+
   it('a personal button acks only as its person, only in that private chat', async () => {
     const id = await newIncident();
-    const mine = signCallback(KEYS, { kind: 'personal', orgId: a.orgId, incidentId: id }, owner.userId);
+    const mine = signTelegramCallback(KEYRING, { kind: 'personal', orgId: a.orgId, incidentId: id }, owner.userId);
     // bound to the owner, pressed by the engineer in the engineer's private chat
     const other = await post({ data: mine, from: TG.engineer, chat: { id: TG.engineer, type: 'private' } });
     expect(other.body).toMatchObject({ text: 'Кнопка недействительна' });
-    const own = signCallback(KEYS, { kind: 'personal', orgId: a.orgId, incidentId: id }, engineer.userId);
+    const own = signTelegramCallback(KEYRING, { kind: 'personal', orgId: a.orgId, incidentId: id }, engineer.userId);
     // the right button in a group: refused (a personal button belongs to the private chat)
     expect((await post({ data: own, from: TG.engineer })).body).toMatchObject({ text: 'Кнопка недействительна' });
     expect((await state(id)).status).toBe('triggered');
@@ -243,7 +327,8 @@ describe('Telegram webhook', () => {
 
   it('other updates are answered 200 with nothing to do; the logs hold no secret', async () => {
     expect(await post(null)).toEqual({ status: 200, body: {} });
-    expect(logs.join('\n')).not.toContain(SECRET);
+    const logged = logs.join('\n');
+    for (const secret of [SECRET, botSecret(botOfA), botSecret(botOfB)]) expect(logged).not.toContain(secret);
   });
 });
 
@@ -334,6 +419,18 @@ describe('GET /api/v1/telegram/problems (X8 banner, T-300)', () => {
     expect(JSON.stringify(inA.body)).not.toContain(ofB);
     await db.tenant(b.orgId, ({ query }) => query('DELETE FROM notification_channels WHERE id = $1', [ofB]));
     expect((await get(outsider, b)).body).toEqual({ items: [] });
+  });
+
+  it('T-301 (T-303 review): company-wide like GET /channels: a viewer limited to some environments gets env_scope_denied, an unrestricted one 200', async () => {
+    const ofA = await channel(a, 'Только для всей компании');
+    await problem(a, ofA, 'no_rights', Date.now());
+    const refused = await get(limitedViewer);
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ error: { code: 'env_scope_denied' } });
+    expect(JSON.stringify(refused.body)).not.toContain(ofA);
+    const shown = await get(viewer);
+    expect(shown.status).toBe(200);
+    expect((shown.body['items'] as Record<string, unknown>[]).map((item) => item['channel_id'])).toContain(ofA);
   });
 
   it('T-363: a disabled channel shows no banner item, even with its row still there; enabled again, it shows', async () => {

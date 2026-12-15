@@ -69,6 +69,24 @@ describe('keyboard of N5', () => {
     expect(keyboardOf({ ...base, openUrlBase: null })?.[0]?.map((b) => b.text)).toEqual([ACK_LABEL]);
     expect(keyboardOf({ ...base, event: 'round_invalid', incidentStatus: null, incidentId: null, ackData: null })).toBeNull();
   });
+
+  // T-326: the buttons of a private chat follow the person's users.locale, like the text above them
+  it('the buttons are in the language of the contact: en gives «Take it» / «Open», the web app and iOS words', () => {
+    expect(keyboardOf({ ...base, locale: 'en' })).toEqual([
+      [
+        { text: 'Take it', callback_data: 'A'.repeat(60) },
+        { text: 'Open', url: `https://app.dozor.example/incidents/${INCIDENT}` },
+      ],
+    ]);
+    expect(keyboardOf({ ...base, locale: 'en', incidentStatus: 'acknowledged' })?.[0]?.map((b) => b.text)).toEqual(['Open']);
+  });
+
+  it('no locale (a chat of the company), ru, or anything but the exact en keeps «Беру» / «Открыть»', () => {
+    for (const locale of [undefined, null, '', 'ru', 'EN', 'en ', 'en-US', 'de']) {
+      expect(keyboardOf({ ...base, locale })?.[0]?.map((b) => b.text)).toEqual(['Беру', 'Открыть']);
+    }
+    expect([ACK_LABEL, OPEN_LABEL]).toEqual(['Беру', 'Открыть']);
+  });
 });
 
 describe('sendMessage body', () => {

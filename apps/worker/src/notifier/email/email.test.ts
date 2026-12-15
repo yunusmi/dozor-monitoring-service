@@ -36,6 +36,7 @@ function setup(options: { addresses: readonly string[]; status?: string; title?:
       if (sql.includes('FROM user_contacts')) return [{ id: CONTACT, type: 'email', value: 'person@example.test', verified_at: new Date(NOW - 1000) }];
       if (sql.includes('FROM users u')) return [{ locale: options.locale }];
       if (sql.includes('SELECT timezone FROM orgs')) return [{ timezone: 'Europe/Moscow' }];
+      if (sql.includes('FROM environments e')) return [{ service_name: 'gateway', env_name: 'Prod' }];
       if (sql.includes('FROM incidents i'))
         return [
           {
@@ -100,10 +101,18 @@ const row = (address: string, cancelOnAck = false, event: 'critical' | 'escalati
 
 const signal = new AbortController().signal;
 
-const personRow = (): TakenRow => {
-  const base = row('person@example.test');
+const personRow = (cancelOnAck = false): TakenRow => {
+  const base = row('person@example.test', cancelOnAck);
   if (base.message.kind !== 'delivery') throw new Error('a delivery was expected');
   return { ...base, message: { kind: 'delivery', payload: { ...base.message.payload, target: { type: 'contact', userId: USER, contactId: CONTACT } } } };
+};
+
+/** A round_invalid page (no incident) to a person or to an address of a channel. */
+const roundRow = (target: 'person' | 'channel'): TakenRow => {
+  const base = target === 'person' ? personRow() : row('a@example.test');
+  if (base.message.kind !== 'delivery') throw new Error('a delivery was expected');
+  const subject = { type: 'round_invalid', checkId: INCIDENT, envId: ENV, roundAt: NOW, field: 'incident.status' } as const;
+  return { ...base, message: { kind: 'delivery', payload: { ...base.message.payload, event: 'round_invalid', subject } } };
 };
 
 describe('EmailSender', () => {
@@ -147,6 +156,35 @@ describe('EmailSender', () => {
     await t.sender.handle(row('a@example.test'), signal);
     expect(t.sent[0]?.subject).toBe('Критический инцидент #12: API down');
     expect(t.statements.some((s) => s.sql.includes('FROM users u'))).toBe(false);
+  });
+
+  // T-326: the round branch builds its facts apart from the incident branch; both carry the language of the person
+  it('a round_invalid page to a person is in their language; to an address of a channel it is Russian', async () => {
+    const english = setup({ addresses: [], locale: 'en' });
+    expect(await english.sender.handle(roundRow('person'), signal)).toEqual({ kind: 'sent' });
+    expect(english.sent[0]?.subject).toBe('Check is not working: invalid round data: gateway');
+    expect(english.sent[0]?.text).toBe('Check is not working: invalid round data: gateway\nService: gateway\nEnvironment: Prod\nStarted: 2026-12-05T12:00:00.000Z');
+    const russian = setup({ addresses: [], locale: 'ru' });
+    await russian.sender.handle(roundRow('person'), signal);
+    expect(russian.sent[0]?.subject).toBe('Проверка не работает: неверные данные раунда: gateway');
+    const channel = setup({ addresses: ['a@example.test'], locale: 'en' });
+    await channel.sender.handle(roundRow('channel'), signal);
+    expect(channel.sent[0]?.subject).toBe('Проверка не работает: неверные данные раунда: gateway');
+    expect(channel.statements.some((s) => s.sql.includes('FROM users u'))).toBe(false);
+  });
+
+  // T-326: a delivery cancelled by the acknowledgement reads nothing it does not need, the language among it
+  it('the language is read after the acknowledgement check: a cancelled personal step never reads it', async () => {
+    const t = setup({ addresses: [], status: 'acknowledged', locale: 'en' });
+    expect(await t.sender.handle(personRow(true), signal)).toEqual({ kind: 'cancelled', reason: 'incident_acknowledged' });
+    expect(t.statements.some((s) => s.sql.includes('FROM users u'))).toBe(false);
+    // the control: a step that goes out reads it once, after the incident
+    const sent = setup({ addresses: [], locale: 'en' });
+    expect(await sent.sender.handle(personRow(true), signal)).toEqual({ kind: 'sent' });
+    const order = sent.statements.map((s) => s.sql);
+    expect(order.filter((sql) => sql.includes('FROM users u'))).toHaveLength(1);
+    expect(order.findIndex((sql) => sql.includes('FROM users u'))).toBeGreaterThan(order.findIndex((sql) => sql.includes('FROM incidents i')));
+    expect(sent.sent[0]?.subject).toBe('Critical incident #12: API down');
   });
 
   it('an address removed from the channel meanwhile gets nothing', async () => {

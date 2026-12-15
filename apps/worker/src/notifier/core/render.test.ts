@@ -139,7 +139,7 @@ describe('locale of the built-in texts', () => {
     expect(subjectOf(facts({ locale: 'en' }))).toBe('Critical incident #12: API down');
     expect(subjectOf(facts({ event: 'recovery', locale: 'en' }))).toBe('Recovered #12: API down');
     expect(subjectOf(facts({ event: 'escalation_invalid', locale: 'en' }))).toBe(
-      'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: API down',
+      'The escalation policy copy of incident #12 is corrupted, the escalation timer has stopped, handle the incident manually: API down',
     );
   });
 
@@ -377,6 +377,7 @@ const EXPECTED_BUILT_IN: Readonly<Record<'ru' | 'en', Readonly<Record<string, Bu
       pushBody: 'Сервис: ' + S40 + '\nОкружение: Production\nНачало: 2026-12-05T10:00:00.000Z',
     },
   },
+  // T-326 changed the English escalation_invalid wording on purpose (the rows escalation_invalid/* below); everything else is as taken
   en: {
     'warning/full': {
       subject: 'Warning #12: API down',
@@ -529,33 +530,33 @@ const EXPECTED_BUILT_IN: Readonly<Record<'ru' | 'en', Readonly<Record<string, Bu
       pushBody: 'Service: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
     },
     'escalation_invalid/full': {
-      subject: 'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: API down',
-      text: 'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: API down\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
-      telegram: '<b>Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: API down</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      subject: 'The escalation policy copy of incident #12 is corrupted, the escalation timer has stopped, handle the incident manually: API down',
+      text: 'The escalation policy copy of incident #12 is corrupted, the escalation timer has stopped, handle the incident manually: API down\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>The escalation policy copy of incident #12 is corrupted, the escalation timer has stopped, handle the incident manually: API down</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
       pushBody: 'Service: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
     },
     'escalation_invalid/sparse': {
-      subject: 'Escalation policy copy of incident is damaged, the escalation timer is stopped, handle the incident manually: API down',
-      text: 'Escalation policy copy of incident is damaged, the escalation timer is stopped, handle the incident manually: API down',
-      telegram: '<b>Escalation policy copy of incident is damaged, the escalation timer is stopped, handle the incident manually: API down</b>',
+      subject: 'The escalation policy copy of incident is corrupted, the escalation timer has stopped, handle the incident manually: API down',
+      text: 'The escalation policy copy of incident is corrupted, the escalation timer has stopped, handle the incident manually: API down',
+      telegram: '<b>The escalation policy copy of incident is corrupted, the escalation timer has stopped, handle the incident manually: API down</b>',
       pushBody: '',
     },
     'escalation_invalid/blank': {
-      subject: 'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: untitled',
-      text: 'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: untitled\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
-      telegram: '<b>Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: untitled</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      subject: 'The escalation policy copy of incident #12 is corrupted, the escalation timer has stopped, handle the incident manually: untitled',
+      text: 'The escalation policy copy of incident #12 is corrupted, the escalation timer has stopped, handle the incident manually: untitled\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>The escalation policy copy of incident #12 is corrupted, the escalation timer has stopped, handle the incident manually: untitled</b>\nService: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
       pushBody: 'Service: gateway\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
     },
     'escalation_invalid/hostile': {
-      subject: 'Escalation policy copy of incident #7 is damaged, the escalation timer is stopped, handle the incident manually: api Bcc: x@y <b>&"\'',
-      text: 'Escalation policy copy of incident #7 is damaged, the escalation timer is stopped, handle the incident manually: api Bcc: x@y <b>&"\'\nService: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
-      telegram: '<b>Escalation policy copy of incident #7 is damaged, the escalation timer is stopped, handle the incident manually: api Bcc: x@y &lt;b&gt;&amp;&quot;&#39;</b>\nService: a b c&lt;i&gt;\nEnvironment: P&amp;Q\nStarted: 2026-12-05T10:00:00.000Z',
+      subject: 'The escalation policy copy of incident #7 is corrupted, the escalation timer has stopped, handle the incident manually: api Bcc: x@y <b>&"\'',
+      text: 'The escalation policy copy of incident #7 is corrupted, the escalation timer has stopped, handle the incident manually: api Bcc: x@y <b>&"\'\nService: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>The escalation policy copy of incident #7 is corrupted, the escalation timer has stopped, handle the incident manually: api Bcc: x@y &lt;b&gt;&amp;&quot;&#39;</b>\nService: a b c&lt;i&gt;\nEnvironment: P&amp;Q\nStarted: 2026-12-05T10:00:00.000Z',
       pushBody: 'Service: a b c<i>\nEnvironment: P&Q\nStarted: 2026-12-05T10:00:00.000Z',
     },
     'escalation_invalid/long': {
-      subject: 'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: ' + 'Ж'.repeat(85) + '…',
-      text: 'Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: ' + 'Ж'.repeat(85) + '…\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
-      telegram: '<b>Escalation policy copy of incident #12 is damaged, the escalation timer is stopped, handle the incident manually: ' + 'Ж'.repeat(85) + '…</b>\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      subject: 'The escalation policy copy of incident #12 is corrupted, the escalation timer has stopped, handle the incident manually: ' + 'Ж'.repeat(78) + '…',
+      text: 'The escalation policy copy of incident #12 is corrupted, the escalation timer has stopped, handle the incident manually: ' + 'Ж'.repeat(78) + '…\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
+      telegram: '<b>The escalation policy copy of incident #12 is corrupted, the escalation timer has stopped, handle the incident manually: ' + 'Ж'.repeat(78) + '…</b>\nService: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
       pushBody: 'Service: ' + S40 + '\nEnvironment: Production\nStarted: 2026-12-05T10:00:00.000Z',
     },
   },

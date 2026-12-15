@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { encrypt } from '@dozor/crypto/envelope';
+import { decodeTelegramCallback, verifyTelegramCallback } from '@dozor/crypto/hmac';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { Secret } from '@dozor/crypto/redact';
 import { describe, expect, it } from 'vitest';
@@ -8,7 +9,6 @@ import { fakeQuery, fakeTenant, memoryLogger } from '../core/fakes.test-support.
 import { type Delivery, type Notice, oncallSwapPayload } from '../core/payload.ts';
 import { digestPayload } from '../digest/payload.ts';
 import type { TelegramFetch } from './api.ts';
-import { decodeCallback, verifyCallback } from './callback.ts';
 import { CHAT_REFUSED_RETRY_MS, TelegramSender } from './sender.ts';
 import type { ChatProblemStore } from './state.ts';
 
@@ -22,7 +22,8 @@ const SECRET_ID = '01890000-0000-7000-8000-0000000000d1';
 const NOW = Date.UTC(2026, 11, 5, 12, 0);
 const SHARED = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ';
 const COMPANY = '987654321:BBHdqTcvCH1vGWJxfSeofSAs0K5PALDsawZ';
-const KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => i + 11));
+/** A key of the T-053 TELEGRAM_CALLBACK_KEYS: since T-301 the worker never signs with it. */
+const LEGACY_KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => i + 11));
 const KEYRING = `k1:active:${randomBytes(32).toString('base64')}`;
 const CHAT = '-1001234567890';
 const PERSON_CHAT = '555000111';
@@ -50,6 +51,7 @@ function setup(options: Setup = {}) {
       if (sql.includes('FROM schedules')) return [{ name: 'Backend & Ops' }];
       if (sql.includes('FROM secrets')) return [{ secret_id: SECRET_ID, env_id: null, value_enc: envelope }];
       if (sql.includes('SELECT timezone FROM orgs')) return [{ timezone: 'Europe/Moscow' }];
+      if (sql.includes('FROM environments e')) return [{ service_name: 'gateway', env_name: 'Prod' }];
       if (sql.includes('FROM incidents i'))
         return [
           {
@@ -94,7 +96,7 @@ function setup(options: Setup = {}) {
     keyring,
     fetch,
     chatProblems: store,
-    settings: { sharedBotToken: options.sharedBot === undefined ? SHARED : options.sharedBot, callbackKeys: [KEY], openUrlBase: 'https://app.dozor.example' },
+    settings: { sharedBotToken: options.sharedBot === undefined ? SHARED : options.sharedBot, openUrlBase: 'https://app.dozor.example' },
   });
   return { sender, calls, marks, logger, statements };
 }
@@ -141,9 +143,11 @@ describe('TelegramSender', () => {
     const [ack, open] = (body['reply_markup'] as { inline_keyboard: { text: string; callback_data?: string; url?: string }[][] }).inline_keyboard[0] ?? [];
     expect(ack?.text).toBe('Беру');
     expect(open).toEqual({ text: 'Открыть', url: `https://app.dozor.example/incidents/${INCIDENT}` });
-    const claim = decodeCallback(ack?.callback_data);
-    expect(claim).toMatchObject({ kind: 'chat', orgId: ORG, incidentId: INCIDENT });
-    expect(claim !== null && verifyCallback([KEY], claim, null)).toBe(true);
+    // T-301: signed under the keyring of the worker (the same ENCRYPTION_KEY as the API's), never with a legacy key
+    const claim = decodeTelegramCallback(ack?.callback_data);
+    expect(claim).toMatchObject({ format: 'keyring', kind: 'chat', orgId: ORG, incidentId: INCIDENT });
+    expect(claim !== null && verifyTelegramCallback(parseKeyring(KEYRING), claim, null)).toBe(true);
+    expect(claim !== null && verifyTelegramCallback(parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`), claim, null, [LEGACY_KEY])).toBe(false);
     expect(t.marks).toEqual([{ kind: 'clear', channelId: CHANNEL }]);
   });
 
@@ -152,10 +156,10 @@ describe('TelegramSender', () => {
     expect(await t.sender.handle(row(toContact), signal)).toEqual({ kind: 'sent' });
     expect(t.calls[0]?.body['chat_id']).toBe(PERSON_CHAT);
     const markup = t.calls[0]?.body['reply_markup'] as { inline_keyboard: { callback_data?: string }[][] };
-    const claim = decodeCallback(markup.inline_keyboard[0]?.[0]?.callback_data);
-    expect(claim?.kind).toBe('personal');
-    expect(claim !== null && verifyCallback([KEY], claim, USER)).toBe(true);
-    expect(claim !== null && verifyCallback([KEY], claim, '01890000-0000-7000-8000-0000000000b2')).toBe(false);
+    const claim = decodeTelegramCallback(markup.inline_keyboard[0]?.[0]?.callback_data);
+    expect(claim).toMatchObject({ format: 'keyring', kind: 'personal' });
+    expect(claim !== null && verifyTelegramCallback(parseKeyring(KEYRING), claim, USER)).toBe(true);
+    expect(claim !== null && verifyTelegramCallback(parseKeyring(KEYRING), claim, '01890000-0000-7000-8000-0000000000b2')).toBe(false);
   });
 
   it('a person gets the text in their language: en is English, ru and anything else Russian', async () => {
@@ -168,6 +172,58 @@ describe('TelegramSender', () => {
       await t.sender.handle(row(toContact), signal);
       expect(String(t.calls[0]?.body['text'])).toContain('<b>Критический инцидент #12: API down</b>\nСервис: API');
     }
+  });
+
+  // T-326: the buttons follow the language of the person, like the text above them
+  it('an en contact gets «Take it» / «Open»; a ru contact and a chat of the company keep «Беру» / «Открыть»', async () => {
+    const labels = (t: ReturnType<typeof setup>): unknown =>
+      (t.calls[0]?.body['reply_markup'] as { inline_keyboard: { text: string }[][] } | undefined)?.inline_keyboard[0]?.map((b) => b.text);
+    const english = setup({ locale: 'en' });
+    expect(await english.sender.handle(row(toContact), signal)).toEqual({ kind: 'sent' });
+    expect(labels(english)).toEqual(['Take it', 'Open']);
+    const russian = setup({ locale: 'ru' });
+    await russian.sender.handle(row(toContact), signal);
+    expect(labels(russian)).toEqual(['Беру', 'Открыть']);
+    const chat = setup({ locale: 'en' });
+    await chat.sender.handle(row(toChannel), signal);
+    expect(labels(chat)).toEqual(['Беру', 'Открыть']);
+  });
+
+  // T-326: a delivery cancelled by the acknowledgement reads nothing it does not need, the language among it
+  it('the language is read after the acknowledgement check: a cancelled personal step never reads it', async () => {
+    const t = setup({ status: 'acknowledged', locale: 'en' });
+    expect(await t.sender.handle(row(toContact, { cancelOnAck: true }), signal)).toEqual({ kind: 'cancelled', reason: 'incident_acknowledged' });
+    expect(t.statements.some((s) => s.sql.includes('FROM users u'))).toBe(false);
+    expect(t.calls).toEqual([]);
+    // the control: a step that goes out reads it once, after the incident
+    const sent = setup({ locale: 'en' });
+    expect(await sent.sender.handle(row(toContact, { cancelOnAck: true }), signal)).toEqual({ kind: 'sent' });
+    const order = sent.statements.map((s) => s.sql);
+    expect(order.filter((sql) => sql.includes('FROM users u'))).toHaveLength(1);
+    expect(order.findIndex((sql) => sql.includes('FROM users u'))).toBeGreaterThan(order.findIndex((sql) => sql.includes('FROM incidents i')));
+  });
+
+  // T-326: the round branch builds its facts apart from the incident branch; both carry the language of the person
+  it('a round_invalid page to a person is in their language and has no keyboard; to a chat of the company it is Russian', async () => {
+    const subject = { type: 'round_invalid', checkId: INCIDENT, envId: ENV, roundAt: NOW, field: 'incident.status' } as const;
+    const round = (target: Delivery['target']): TakenRow => {
+      const base = row(target, { event: 'round_invalid' });
+      if (base.message.kind !== 'delivery') throw new Error('a delivery was expected');
+      return { ...base, message: { kind: 'delivery', payload: { ...base.message.payload, subject } } };
+    };
+    const english = setup({ locale: 'en' });
+    expect(await english.sender.handle(round(toContact), signal)).toEqual({ kind: 'sent' });
+    expect(String(english.calls[0]?.body['text'])).toBe(
+      '<b>Check is not working: invalid round data: gateway</b>\nService: gateway\nEnvironment: Prod\nStarted: 2026-12-05T12:00:00.000Z',
+    );
+    expect(english.calls[0]?.body).not.toHaveProperty('reply_markup');
+    const russian = setup({ locale: 'ru' });
+    await russian.sender.handle(round(toContact), signal);
+    expect(String(russian.calls[0]?.body['text'])).toMatch(/^<b>Проверка не работает: неверные данные раунда: gateway<\/b>\nСервис: gateway/);
+    const chat = setup({ locale: 'en' });
+    await chat.sender.handle(round(toChannel), signal);
+    expect(String(chat.calls[0]?.body['text'])).toMatch(/^<b>Проверка не работает: неверные данные раунда: gateway<\/b>/);
+    expect(chat.statements.some((s) => s.sql.includes('FROM users u'))).toBe(false);
   });
 
   it('a company chat has no language: Russian, and no user locale is read', async () => {

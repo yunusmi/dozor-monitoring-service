@@ -1,10 +1,14 @@
 // z.toJSONSchema inlines every reused schema (an id, an enum, the check configuration), so the same large subtree appears under
 // many operations. This pass moves each large subtree that occurs more than once to `components.schemas` and replaces it with a
-// `$ref`. It is mechanical (the name is a content hash, so the same input gives the same document) and changes no meaning.
-import { type Json, type JsonObject, isList, isObject, shortHashLong, text } from '../json/index.ts';
+// `$ref`. It is mechanical (the same input gives the same document) and changes no meaning. Two subtrees are the same when their
+// JSON is equal up to the order of object keys; a description or a format is part of the meaning and keeps them apart.
+import { type Json, type JsonObject, canonicalKey, isList, isObject, shortHashLong, text } from '../json/index.ts';
 
 /** Smaller subtrees stay inline: a `$ref` would not pay off. */
 export const MIN_SHARED_SIZE = 300;
+
+/** The name of a shared subtree that is not a named contract export: `Shared.` and the first 12 hex digits of its content hash. */
+export const SHARED_PREFIX = 'Shared.';
 
 // Keywords whose value is a schema, a list of schemas, or a map of schemas. Everything else (enum, const, default, examples, ...) is data.
 const SCHEMA_KEYS = new Set(['items', 'additionalProperties', 'not', 'if', 'then', 'else', 'propertyNames', 'contains', 'unevaluatedItems', 'unevaluatedProperties']);
@@ -60,13 +64,23 @@ function mapOperation(op: JsonObject, fn: (schema: JsonObject, hint: string) => 
   return out;
 }
 
-export function shareSchemas(paths: Readonly<Record<string, JsonObject>>, components: Map<string, Json>): Record<string, JsonObject> {
-  // Pass 1: how often does each large subtree occur?
+/**
+ * `names` maps the canonical key (`canonicalKey`) of a schema to the name of the contract export it is (see ../names). A shared
+ * subtree found there is called by that name; any other is `Shared.<content hash>`. Neither depends on where the subtree occurs or
+ * on the order of the operations, so a change elsewhere in the contracts does not rename it.
+ */
+export function shareSchemas(
+  paths: Readonly<Record<string, JsonObject>>,
+  components: Map<string, Json>,
+  names: ReadonlyMap<string, string> = new Map(),
+): Record<string, JsonObject> {
+  const before = [...components.entries()];
+  // Pass 1: how often does each large subtree occur? The key ignores the key order: the same schema is the same subtree.
   const counts = new Map<string, number>();
   const count = (s: JsonObject, hint: string): Json => {
     void hint;
     if (s['$ref'] === undefined && sizeOf(s) >= MIN_SHARED_SIZE) {
-      const key = JSON.stringify(s);
+      const key = canonicalKey(s);
       const seen = counts.get(key) ?? 0;
       counts.set(key, seen + 1);
       // A repeat is not walked again: what sits inside it is counted once, so a part that only ever occurs inside a shared
@@ -85,11 +99,12 @@ export function shareSchemas(paths: Readonly<Record<string, JsonObject>>, compon
   // Pass 2: replace the repeated ones, outermost first; the body of a shared schema is processed too.
   const shared = new Map<string, string>();
   const rewrite = (s: JsonObject, hint: string): Json => {
-    const key = JSON.stringify(s);
+    void hint;
+    const key = canonicalKey(s);
     if (s['$ref'] === undefined && (counts.get(key) ?? 0) > 1) {
       const known = shared.get(key);
       if (known !== undefined) return { $ref: `#/components/schemas/${known}` };
-      const name = `Shared.${hint.replace(/[^A-Za-z0-9_-]/g, '_')}.${shortHashLong(s)}`;
+      const name = names.get(key) ?? `${SHARED_PREFIX}${shortHashLong(s)}`;
       if (components.has(name)) throw new Error(`shared schema name ${name} collides`);
       shared.set(key, name);
       components.set(name, mapChildren(s, rewrite));
@@ -103,8 +118,9 @@ export function shareSchemas(paths: Readonly<Record<string, JsonObject>>, compon
     for (const [k, v] of Object.entries(item)) next[k] = k !== 'servers' && isObject(v) ? mapOperation(v, rewrite) : v;
     out[p] = next;
   }
-  for (const [name, c] of [...components.entries()]) {
-    if (isObject(c) && !name.startsWith('Shared.')) components.set(name, mapChildren(c, rewrite));
+  // The components that existed before this pass (hoisted definitions) get their repeats replaced too; the shared ones are done.
+  for (const [name, c] of before) {
+    if (isObject(c)) components.set(name, mapChildren(c, rewrite));
   }
   return out;
 }

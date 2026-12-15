@@ -88,9 +88,9 @@
 //
 // Telegram (T-300, wired from T-053; read by telegramSettingsFromEnv, notifier/telegram/settings.ts). Never in an error or a log.
 //   NOTIFIER_TELEGRAM        'on' or 'off', required with WORKER_NOTIFIER=on: this instance sends telegram deliveries (then
-//                            TELEGRAM_CALLBACK_KEYS and ENCRYPTION_KEY are required: the token of a company bot is an encrypted secret)
-//   TELEGRAM_CALLBACK_KEYS   PROVISIONAL Q-24  base64 of 32 random bytes, comma separated, the first one signs the «Беру» buttons; the
-//                            API has the same list
+//                            ENCRYPTION_KEY is required: the token of a company bot is an encrypted secret, and the «Беру» buttons are
+//                            signed under the keyring, label dozor/v1/mac/telegram-callback, T-301). TELEGRAM_CALLBACK_KEYS (T-053) is
+//                            no longer read here; only the API keeps it for a while, verify only (API telegram README)
 //   TELEGRAM_BOT_TOKEN       PROVISIONAL Q-24, INTERIM Q-11  optional, the shared Dozor bot (`<id>:<secret>`), checked when set. UNUSED while
 //                            Q-114 is open (notifier/core/audience.ts SHARED_BOT_INTERIM_Q114): only channels with a bot of their own are
 //                            paged; the worker logs notifier.telegram_shared_bot_off at every start
@@ -224,11 +224,11 @@ export interface NotifierConfig {
 
 export interface TelegramConfig {
   /**
-   * TELEGRAM_BOT_TOKEN (shared bot, unused while Q-114 is open), TELEGRAM_CALLBACK_KEYS, PUBLIC_URL. A Secret: the token and the keys never
+   * TELEGRAM_BOT_TOKEN (shared bot, unused while Q-114 is open) and PUBLIC_URL. A Secret: the token never
    * reach a log, an error or the JSON of the configuration; worker.ts exposes it once, for the sender.
    */
   readonly settings: Secret<TelegramSettings>;
-  /** Decrypts the token of a company bot (secret-value). Its JSON and inspect forms show ids only, never key material. */
+  /** Decrypts the token of a company bot (secret-value) and signs the «Беру» buttons (T-301). Its JSON and inspect forms show ids only, never key material. */
   readonly keyring: Keyring;
 }
 

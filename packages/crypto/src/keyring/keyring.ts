@@ -55,6 +55,12 @@ export const KEY_LABELS = [
   'dozor/v1/mac/backup-code',
   // T-173: the request hash of an Idempotency-Key row; a body may carry a secret value, a bare hash could be searched with a list.
   'dozor/v1/mac/idempotency',
+  // T-301: the MAC of the «Беру» callback data of a Telegram message (signed by the worker, checked by the API).
+  'dozor/v1/mac/telegram-callback',
+  // T-301: the webhook secret_token of a company Telegram bot, derived per channel (not from TELEGRAM_WEBHOOK_SECRET).
+  'dozor/v1/mac/telegram-webhook',
+  // T-302: the code of a «Подключить Telegram» link (t.me/<bot>?start=<code>), issued by the API and checked by its webhook.
+  'dozor/v1/mac/telegram-link',
 ] as const;
 export type KeyLabel = (typeof KEY_LABELS)[number];
 

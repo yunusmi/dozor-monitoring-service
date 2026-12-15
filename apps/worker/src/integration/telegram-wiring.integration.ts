@@ -4,9 +4,11 @@
 // the channel. INTERIM Q-114: the channel of the shared bot routed next to it gets nothing (reported as a code in the fan-out problems),
 // the shared token set in TELEGRAM_BOT_TOKEN is never used (a delivery to that channel that reaches the sender anyway fails with
 // telegram.no_shared_bot: the composition gives the sender no shared token). A chat that refuses marks the X8 banner (telegram_chat_problems) and the
-// delivery waits for the next try.
+// delivery waits for the next try. T-301: the «Беру» button is signed under the keyring of the worker (ENCRYPTION_KEY), which the API
+// shares; TELEGRAM_CALLBACK_KEYS is no longer read by the worker (set here on purpose, it changes nothing).
 import { randomBytes } from 'node:crypto';
 import { encrypt } from '@dozor/crypto/envelope';
+import { decodeTelegramCallback, verifyTelegramCallback } from '@dozor/crypto/hmac';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { Secret } from '@dozor/crypto/redact';
 import { uuidv7 } from '@dozor/database/client';
@@ -24,6 +26,7 @@ import { startWorker } from '../worker.ts';
 import { AMQP_URL, type App, appDatabase, type Company, createCompany, DATABASE, REDIS_URL, removeAllChecks, type System, systemDatabase, waitFor } from './support.ts';
 
 const KEY = `k1:active:${randomBytes(32).toString('base64')}`;
+/** The T-053 variable, still set in some environments: the worker of T-301 ignores it (never signs with it, never logs it). */
 const CALLBACK_KEY = randomBytes(32).toString('base64');
 const SHARED = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ';
 const COMPANY = '987654321:BBHdqTcvCH1vGWJxfSeofSAs0K5PALDsawZ';
@@ -152,8 +155,13 @@ describe('Telegram wiring (T-300)', () => {
       expect(telegram.calls).toHaveLength(1);
       expect(telegram.calls[0]?.url).toBe(`https://api.telegram.org/bot${COMPANY}/sendMessage`);
       expect(telegram.calls[0]?.body).toMatchObject({ chat_id: COMPANY_CHAT, message_thread_id: 7, parse_mode: 'HTML' });
-      const keyboard = (telegram.calls[0]?.body['reply_markup'] as { inline_keyboard: { text: string }[][] }).inline_keyboard[0] ?? [];
+      const keyboard = (telegram.calls[0]?.body['reply_markup'] as { inline_keyboard: { text: string; callback_data?: string }[][] }).inline_keyboard[0] ?? [];
       expect(keyboard.map((button) => button.text)).toEqual(['Беру', 'Открыть']);
+      // T-301: the button verifies under the keyring the API has, as a chat button of this company, and not under the legacy key
+      const claim = decodeTelegramCallback(keyboard[0]?.callback_data);
+      expect(claim).toMatchObject({ format: 'keyring', kind: 'chat', orgId: c.orgId });
+      expect(claim !== null && verifyTelegramCallback(parseKeyring(KEY), claim, null)).toBe(true);
+      expect(claim !== null && verifyTelegramCallback(parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`), claim, null, [Buffer.from(CALLBACK_KEY, 'base64')])).toBe(false);
       expect(telegram.calls.some((call) => call.url.includes(SHARED) || call.body['chat_id'] === SHARED_CHAT)).toBe(false);
       // the shared bot channel is reported as a code (the policy of the test company has no on-call targets: that is the other code);
       // the start says the shared bot is off

@@ -9016,12 +9016,18 @@
         "T-158"
       ],
       "owns": [
-        "packages/database/migrations/0003-5*",
+        "packages/database/migrations/0004-11-*",
+        "packages/database/src/models/core/recorded.ts",
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/models/core/company.ts",
+        "packages/database/src/models/core/values.ts",
+        "packages/database/src/client/integration/migrations.integration.ts",
         "packages/contracts/src/orgs/**",
         "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts",
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration with catalog",
         "reviewed endpoint-table row",
@@ -9032,8 +9038,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T09:04:41.877Z"
     },
     {
       "id": "T-250",
@@ -9241,7 +9247,11 @@
         "T-222"
       ],
       "owns": [
-        "packages/database/src/client/**"
+        "packages/database/src/client/*.ts",
+        "packages/database/src/client/integration/scopes.integration.ts",
+        "packages/database/src/client/integration/support.ts",
+        "packages/database/src/client/integration/scope-*.integration.ts",
+        "apps/worker/src/results/writer.statements.integration.ts"
       ],
       "status": "TODO",
       "acceptance": [

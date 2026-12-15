@@ -8712,7 +8712,7 @@
         "apps/worker/src/incidents/store.ts",
         "apps/worker/src/notifier/core/payload.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "both apps import the same statements",
         "no behaviour change",
@@ -8722,8 +8722,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T06:38:41.004Z"
     },
     {
       "id": "T-241",

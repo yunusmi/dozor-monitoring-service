@@ -5,7 +5,7 @@
 // too (alerting channels-store.ts clearTelegramProblemOnChange), this filter also covers a row marked again after that.
 import { SPEC_OUTBOX_POLICY } from '@dozor/core/notify';
 import type { Query } from '../incidents/escalate.ts';
-import { CHAT_PROBLEM_KINDS } from './descriptors.ts';
+import { CHAT_PROBLEM_KINDS } from '@dozor/contracts/telegram';
 
 export interface ProblemView {
   readonly channel_id: string;

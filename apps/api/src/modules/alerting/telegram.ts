@@ -1,17 +1,17 @@
 // The webhook of a company Telegram bot (INTERIM Q-11: a channel whose config names `bot_token: {secret}`). When such a channel is
 // created, its config changed, or tested, Telegram is told where to send the presses of «Беру»: one `setWebhook` with
 //   url             = <PUBLIC_URL>/api/v1/telegram/webhook/<channel id>
-//   secret_token    = webhookSecretFor(TELEGRAM_WEBHOOK_SECRET, channel id)      (telegram/secret.ts of T-053, see `channelSecret`)
+//   secret_token    = telegramWebhookSecret(keyring, channel id)                   (@dozor/crypto/hmac, T-301, see `channelSecret`)
 //   allowed_updates = ["callback_query", "message"]                              (T-053 review M3)
 // The request goes to https://api.telegram.org only (a constant; tests pass a fake origin), redirects are refused, and nothing of the
 // request or the answer is logged or returned: the path holds the token. Errors become one of three codes.
 //
 // ASSUMPTION: PUBLIC_URL (auth/settings.ts) is also the public origin of the API: the mobile app is paired with it as its server
 // (me.controller.ts, QR payload) and calls `<PUBLIC_URL>/api/v1/...`. Telegram takes https webhooks only, so without PUBLIC_URL, with an
-// http one, or without TELEGRAM_WEBHOOK_SECRET nothing is registered (`pendingTelegramBots`).
+// http one nothing is registered (`pendingTelegramBots`). TELEGRAM_WEBHOOK_SECRET is not needed (T-301): it is the shared bot's only.
+import { telegramWebhookSecret } from '@dozor/crypto/hmac';
+import type { Keyring } from '@dozor/crypto/keyring';
 import type { Secret as Hidden } from '@dozor/crypto/redact';
-import { webhookSecretFor } from '../telegram/secret.ts';
-import { telegramSettingsFromEnv } from '../telegram/settings.ts';
 
 export const TELEGRAM_API_ORIGIN = 'https://api.telegram.org';
 export const TELEGRAM_ALLOWED_UPDATES: readonly string[] = Object.freeze(['callback_query', 'message']);
@@ -24,18 +24,18 @@ const MAX_ANSWER_CHARS = 64 * 1024;
 export const telegramWebhookPath = (channelId: string): string => `/api/v1/telegram/webhook/${channelId.toLowerCase()}`;
 
 /**
- * The secret_token of the webhook of a channel's bot. The ONE call of the derivation in this module: T-301 moves it to a keyring label
- * of its own, and only this function changes.
+ * The secret_token of the webhook of a channel's bot (T-301): keyring label dozor/v1/mac/telegram-webhook, active key; the API's webhook
+ * gate (telegram/secret.ts) accepts it under any key of the keyring. The ONE call of the derivation in this module.
  */
-export function channelSecret(master: string, channelId: string): string {
-  return webhookSecretFor(master, channelId);
+export function channelSecret(keyring: Keyring, channelId: string): string {
+  return telegramWebhookSecret(keyring, channelId).expose();
 }
 
 export type RegisterFailure = 'not_configured' | 'refused' | 'unreachable';
 export type RegisterResult = { readonly ok: true } | { readonly ok: false; readonly reason: RegisterFailure };
 
 export interface TelegramBots {
-  /** Whether a webhook can be registered at all (TELEGRAM_WEBHOOK_SECRET and an https PUBLIC_URL). */
+  /** Whether a webhook can be registered at all (an https PUBLIC_URL; the secrets come from the keyring, T-301). */
   readonly enabled: boolean;
   /** `setWebhook` for the bot of this channel. Ends within REGISTER_TIMEOUT_MS, stops when `signal` aborts; never throws. */
   register(channelId: string, botToken: Hidden<string>, signal: AbortSignal): Promise<RegisterResult>;
@@ -54,8 +54,8 @@ export type RegisterFetch = (
 ) => Promise<Pick<Response, 'status' | 'text'>>;
 
 export interface HttpTelegramBotsOptions {
-  /** TELEGRAM_WEBHOOK_SECRET: the master of the per-bot secrets. */
-  readonly master: string;
+  /** The keyring of the API: the per-bot secrets (T-301). */
+  readonly keyring: Keyring;
   /** https origin the API is reached at from the Internet (PUBLIC_URL). */
   readonly publicOrigin: string;
   /** TELEGRAM_API_ORIGIN; tests pass the origin of a fake. */
@@ -73,7 +73,7 @@ export class HttpTelegramBots implements TelegramBots {
 
   /** The body of setWebhook for a channel (no token in it). */
   webhookRequest(channelId: string): { url: string; secret_token: string; allowed_updates: readonly string[] } {
-    return { url: `${this.#o.publicOrigin}${telegramWebhookPath(channelId)}`, secret_token: channelSecret(this.#o.master, channelId), allowed_updates: TELEGRAM_ALLOWED_UPDATES };
+    return { url: `${this.#o.publicOrigin}${telegramWebhookPath(channelId)}`, secret_token: channelSecret(this.#o.keyring, channelId), allowed_updates: TELEGRAM_ALLOWED_UPDATES };
   }
 
   async register(channelId: string, botToken: Hidden<string>, signal: AbortSignal): Promise<RegisterResult> {
@@ -208,9 +208,8 @@ export function httpsOrigin(value: string | undefined): string | null {
   }
 }
 
-/** The registrar of the running API: real when TELEGRAM_WEBHOOK_SECRET and an https PUBLIC_URL are set, else nothing is registered. */
-export function telegramBotsFromEnv(env: Readonly<Record<string, string | undefined>>): TelegramBots {
-  const master = telegramSettingsFromEnv(env).webhookSecret;
+/** The registrar of the running API: real with an https PUBLIC_URL (the secrets come from the keyring), else nothing is registered. */
+export function telegramBotsFromEnv(env: Readonly<Record<string, string | undefined>>, keyring: Keyring): TelegramBots {
   const publicOrigin = httpsOrigin(env['PUBLIC_URL']);
-  return master === null || publicOrigin === null ? pendingTelegramBots : new HttpTelegramBots({ master, publicOrigin });
+  return publicOrigin === null ? pendingTelegramBots : new HttpTelegramBots({ keyring, publicOrigin });
 }

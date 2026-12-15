@@ -76,8 +76,7 @@ fails an `invite_email` row at once as unreadable).
 | Variable | Value |
 |---|---|
 | `NOTIFIER_TELEGRAM` | `on` / `off`, **required** with `WORKER_NOTIFIER=on` (no default): this instance sends telegram deliveries ([src/notifier/telegram/README.md](src/notifier/telegram/README.md)). Off: they wait for an instance that has the sender (60 min expiry). |
-| `TELEGRAM_CALLBACK_KEYS` | **required with `NOTIFIER_TELEGRAM=on`**, **provisional (Q-24)**: base64 of 32 random bytes, comma separated (at most 8), the first one signs the «Беру» buttons; the API holds the same list. |
-| `ENCRYPTION_KEY` | **required with `NOTIFIER_TELEGRAM=on`**: the token of a company bot is an encrypted secret of the company. |
+| `ENCRYPTION_KEY` | **required with `NOTIFIER_TELEGRAM=on`**: the token of a company bot is an encrypted secret of the company, and the «Беру» buttons are signed under the keyring (label `dozor/v1/mac/telegram-callback`, T-301; the API verifies with the same `ENCRYPTION_KEY`). `TELEGRAM_CALLBACK_KEYS` (T-053) is not read any more. |
 | `TELEGRAM_BOT_TOKEN` | optional, **provisional (Q-24), INTERIM Q-11**: the shared Dozor bot (`<id>:<secret>`), checked when set. **Unused while Q-114 is open** (below). |
 | `PUBLIC_URL` | (above) an `https` origin gives the messages the «Открыть» button; `http` or unset: no button (Telegram refuses such a URL). |
 
@@ -99,7 +98,7 @@ changes two places: `SHARED_BOT_INTERIM_Q114` to `'all'` and telegram added to `
 in `telegram_chat_problems` (migration 0004-05), which `GET /api/v1/telegram/problems` of the API reads.
 
 **Rolling deploy of T-300:** order: migration 0004-05, then this worker on every notifier instance, then the API (its banner route reads
-the table). `NOTIFIER_TELEGRAM` has no default: add it (and with `on` `TELEGRAM_CALLBACK_KEYS` and `ENCRYPTION_KEY`) to the environment of
+the table). `NOTIFIER_TELEGRAM` has no default: add it (and with `on` `ENCRYPTION_KEY`) to the environment of
 every worker with `WORKER_NOTIFIER=on` BEFORE rolling out; a replica without it exits at start with `ConfigError` and never becomes ready.
 A notifier of before T-300 fails a telegram delivery row as unreadable, so finish the rollout of every notifier instance quickly: a row
 written by a new fan-out and taken by an old consumer is lost (`failed`).

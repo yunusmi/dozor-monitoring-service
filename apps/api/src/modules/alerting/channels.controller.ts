@@ -226,7 +226,8 @@ export class ChannelsController {
         const chat = telegramChatOf(config);
         if (chat === null) return fixed({ ok: false, error: TEST_ERRORS.chatMalformed });
         // A company bot: its webhook is registered again on every test (T-053), by the tester after the cooldown of the channel, then
-        // the test message itself. Without a registrar (no TELEGRAM_WEBHOOK_SECRET or https PUBLIC_URL) the message is still sent.
+        // the test message itself (a test after the T-301 deploy also moves a T-053 webhook to its keyring secret). Without a registrar
+        // (no https PUBLIC_URL) the message is still sent.
         const register = this.telegram.enabled ? (signal: AbortSignal) => this.telegram.register(row.id, token, signal) : null;
         const request: TestRequest = { type: 'telegram', channelId: row.id, bot: { token, chat }, register };
         return (signal) => this.tester.test(request, signal);

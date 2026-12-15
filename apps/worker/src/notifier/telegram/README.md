@@ -23,15 +23,18 @@ The API side has the same split in its webhook path (`/api/v1/telegram/webhook/s
 | Variable | |
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | optional, the shared bot (`<id>:<secret>`) |
-| `TELEGRAM_CALLBACK_KEYS` | required: base64 of 32 random bytes, comma separated, the first signs; the API has the same list |
 | `PUBLIC_URL` | optional, https origin of the web app for «Открыть» |
+
+`TELEGRAM_CALLBACK_KEYS` (T-053) is not read since T-301: the buttons are signed under the keyring (`ENCRYPTION_KEY`, required with
+`NOTIFIER_TELEGRAM=on` anyway). The API keeps that list for a while to verify buttons already sent (API telegram README, rolling deploy).
 
 ## Callback data («Беру»)
 
-`callback.ts`: 60 characters, base64url of kind + company id + incident id + 12 bytes of HMAC-SHA256. Kind `chat` (any
-linked member of the company may press), kind `personal` (the MAC covers the person's id: only that person, in their private
-chat). Nothing stored; a forged or altered button fails the MAC in the API. The API holds a copy of the file and the same
-test vector.
+`@dozor/crypto/hmac` `signTelegramCallback` (T-301, one codec for the worker and the API): 60 characters, base64url of kind +
+company id + incident id + 12 bytes of HMAC-SHA256 under the keyring label `dozor/v1/mac/telegram-callback` (active key; the API
+accepts every key of the keyring, so a rotation of `ENCRYPTION_KEY` keeps sent buttons valid until the old key is removed). Kind
+`chat` (any linked member of the company may press), kind `personal` (the MAC covers the person's id: only that person, in their
+private chat). Nothing stored; a forged or altered button fails the MAC in the API.
 
 ## Outcomes
 

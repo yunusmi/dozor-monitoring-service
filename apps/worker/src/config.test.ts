@@ -342,10 +342,8 @@ describe('the root .env.example', () => {
 });
 
 describe('Telegram (T-300, PROVISIONAL Q-24, INTERIM Q-11/Q-114)', () => {
-  const callbackKey = randomBytes(32).toString('base64');
-  const otherKey = randomBytes(32).toString('base64');
   const token = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ';
-  const telegramOn = { ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off', NOTIFIER_TELEGRAM: 'on', ENCRYPTION_KEY: KEY, TELEGRAM_CALLBACK_KEYS: callbackKey };
+  const telegramOn = { ...base, WORKER_NOTIFIER: 'on', NOTIFIER_EMAIL: 'off', NOTIFIER_WEBHOOK: 'off', NOTIFIER_TELEGRAM: 'on', ENCRYPTION_KEY: KEY };
 
   it('NOTIFIER_TELEGRAM is required with WORKER_NOTIFIER=on and is exactly on or off', () => {
     for (const value of [undefined, '']) {
@@ -355,60 +353,52 @@ describe('Telegram (T-300, PROVISIONAL Q-24, INTERIM Q-11/Q-114)', () => {
   });
 
   it('off: no sender, and nothing of it is required or read; WORKER_NOTIFIER=off reads nothing of it either', () => {
-    const off = { ...telegramOn, NOTIFIER_TELEGRAM: 'off', ENCRYPTION_KEY: undefined, TELEGRAM_CALLBACK_KEYS: 'nonsense', TELEGRAM_BOT_TOKEN: 'nonsense' };
+    const off = { ...telegramOn, NOTIFIER_TELEGRAM: 'off', ENCRYPTION_KEY: undefined, TELEGRAM_BOT_TOKEN: 'nonsense' };
     expect(loadConfig(off).notifier?.telegram).toBeNull();
     expect(loadConfig({ ...off, WORKER_NOTIFIER: 'off', NOTIFIER_TELEGRAM: 'on' }).notifier).toBeNull();
   });
 
-  it('on: the callback keys, the shared token (kept, but unused while Q-114 is open) and the «Открыть» origin, with the keyring', () => {
-    const config = loadConfig({ ...telegramOn, TELEGRAM_CALLBACK_KEYS: `${callbackKey}, ${otherKey}`, TELEGRAM_BOT_TOKEN: token, PUBLIC_URL: 'https://app.dozor.example' });
+  it('on: the shared token (kept, but unused while Q-114 is open) and the «Открыть» origin, with the keyring that signs the buttons', () => {
+    const config = loadConfig({ ...telegramOn, TELEGRAM_BOT_TOKEN: token, PUBLIC_URL: 'https://app.dozor.example' });
     const telegram = config.notifier?.telegram;
     expect(telegram?.keyring.activeKeyId).toBe('k1');
-    const settings = telegram?.settings.expose();
-    expect(settings?.callbackKeys.map((key) => key.toString('base64'))).toEqual([callbackKey, otherKey]);
-    expect(settings?.sharedBotToken).toBe(token);
-    expect(settings?.openUrlBase).toBe('https://app.dozor.example');
+    expect(telegram?.settings.expose()).toEqual({ sharedBotToken: token, openUrlBase: 'https://app.dozor.example' });
     // no shared token, an http origin on loopback (allowed by PUBLIC_URL, refused by Telegram in a button): no button
     const plain = loadConfig({ ...telegramOn, PUBLIC_URL: 'http://127.0.0.1:5173' }).notifier?.telegram?.settings.expose();
-    expect(plain?.sharedBotToken).toBeNull();
-    expect(plain?.openUrlBase).toBeNull();
+    expect(plain).toEqual({ sharedBotToken: null, openUrlBase: null });
   });
 
-  it('on needs ENCRYPTION_KEY (company bot tokens are encrypted secrets) and TELEGRAM_CALLBACK_KEYS', () => {
+  it('on needs ENCRYPTION_KEY (company bot tokens are encrypted secrets, the buttons are signed under the keyring)', () => {
     expect(failure({ ...telegramOn, ENCRYPTION_KEY: undefined })).toBe('ENCRYPTION_KEY: missing (required with NOTIFIER_TELEGRAM=on)');
     expect(failure({ ...telegramOn, NOTIFIER_WEBHOOK: 'on', ENCRYPTION_KEY: ' ' })).toBe('ENCRYPTION_KEY: missing (required with NOTIFIER_WEBHOOK=on or NOTIFIER_TELEGRAM=on)');
-    for (const value of [undefined, '', '  ']) expect(failure({ ...telegramOn, TELEGRAM_CALLBACK_KEYS: value })).toBe('TELEGRAM_CALLBACK_KEYS: not set');
+  });
+
+  it('T-301: TELEGRAM_CALLBACK_KEYS is not needed and not read any more, whatever it holds', () => {
+    for (const value of [undefined, '', 'nonsense', randomBytes(32).toString('base64')]) {
+      const settings = loadConfig({ ...telegramOn, TELEGRAM_CALLBACK_KEYS: value }).notifier?.telegram?.settings.expose();
+      expect(settings).toEqual({ sharedBotToken: null, openUrlBase: null });
+    }
   });
 
   it('a bad value is a ConfigError that names the variable and never the value', () => {
     const secret = 'Sup3rSecretValue';
-    const short = Buffer.from(secret).toString('base64');
-    const flat = Buffer.alloc(32, 7).toString('base64');
     for (const [change, name] of [
       [{ TELEGRAM_BOT_TOKEN: `12345:${secret}` }, 'TELEGRAM_BOT_TOKEN'],
       [{ TELEGRAM_BOT_TOKEN: secret }, 'TELEGRAM_BOT_TOKEN'],
-      [{ TELEGRAM_CALLBACK_KEYS: short }, 'TELEGRAM_CALLBACK_KEYS'],
-      [{ TELEGRAM_CALLBACK_KEYS: `${callbackKey},${secret}` }, 'TELEGRAM_CALLBACK_KEYS'],
-      [{ TELEGRAM_CALLBACK_KEYS: flat }, 'TELEGRAM_CALLBACK_KEYS'],
-      [{ TELEGRAM_CALLBACK_KEYS: Array.from({ length: 9 }, () => callbackKey).join(',') }, 'TELEGRAM_CALLBACK_KEYS'],
     ] as const) {
       const message = failure({ ...telegramOn, ...change });
       expect(message.startsWith(`${name}:`)).toBe(true);
       expect(message).not.toContain(secret);
-      expect(message).not.toContain(short);
     }
   });
 
-  it('the token and the callback keys never appear in the JSON or the inspected configuration', () => {
+  it('the token and the keyring never appear in the JSON or the inspected configuration', () => {
     const config = loadConfig({ ...telegramOn, TELEGRAM_BOT_TOKEN: token });
     for (const text of [JSON.stringify(config), inspect(config, { depth: 10 })]) {
       expect(text).not.toContain(token);
       expect(text).not.toContain(token.split(':')[1]);
-      expect(text).not.toContain(callbackKey);
       expect(text).not.toContain(KEY.slice('k1:active:'.length));
     }
-    // the bytes of the key, as JSON would write a Buffer
-    expect(JSON.stringify(config)).not.toContain(JSON.stringify([...Buffer.from(callbackKey, 'base64')]).slice(1, -1));
   });
 });
 

@@ -1,6 +1,11 @@
 // A press of «Беру»: the ack of the incident as the linked person, the same rules as POST /incidents/{id}/ack (incidents module).
-//  1. the callback data is decoded; a button of a chat of the company is verified at once (no database), a personal one only in its
-//     private chat (from = chat) and against the person found in step 2. Anything that does not verify does nothing at all.
+//  1. the callback data is decoded (@dozor/crypto telegram-callback, T-301: signed under the keyring; a T-053 button only with the
+//     LEGACY keys of TELEGRAM_CALLBACK_KEYS); a button of a chat of the company is verified at once (no database), a personal one only
+//     in its private chat (from = chat) and against the person found in step 2. Anything that does not verify does nothing at all.
+//  1a. the bot of the webhook path (T-301): a company bot's path `/webhook/<channel id>` must name a telegram channel of the company of
+//     the button, else the press is refused as invalid (a bot token shared with a channel of another company, or a stale webhook of a
+//     deleted channel, never acks anything). Any telegram channel of the company passes, enabled or not: two channels of one company
+//     may share one bot, and the last setWebhook of that bot names one of them (README.md, "One bot token on several channels").
 //  2. the presser is the member of the company whose VERIFIED telegram contact is the Telegram user id of the press (user_contacts);
 //     none: not linked; several (one Telegram account on several Dozor accounts) in a chat of the company: refused as ambiguous.
 //  3. in ONE tenant scope (committed by the pipeline after the answer): company KEY SHARE, member read with a share lock, incident
@@ -18,16 +23,20 @@ import { AuditRecorder } from '../../app/audit.ts';
 import { FoundationError, type PublicScopes } from '../../app/index.ts';
 import { incidentObject, placeOf } from '../incidents/access.ts';
 import { applyDecision } from '../incidents/actions.ts';
-import { lockIncident, shareCompany } from '../incidents/escalate.ts';
+import { lockIncident, type Query, shareCompany } from '../incidents/escalate.ts';
 import { readIncident } from '../incidents/reads.ts';
 import { incidentAudit } from '../incidents/rows.ts';
 import { companyEnvIds } from '../services/store.ts';
 import type { CommitHook, Realtime } from '../ws/module.ts';
-import { type DecodedCallback, decodeCallback, verifyCallback } from './callback.ts';
+import { type DecodedTelegramCallback, decodeTelegramCallback, verifyTelegramCallback } from '@dozor/crypto/hmac';
+import type { Keyring } from '@dozor/crypto/keyring';
+import { SHARED_BOT } from './secret.ts';
 
 export type PressResult = 'acked' | 'already' | 'resolved' | 'invalid' | 'not_linked' | 'ambiguous' | 'forbidden' | 'gone';
 
 export interface Press {
+  /** The bot of the webhook path: `shared` or the id of a company bot's channel, lower case (secret.ts botOf). */
+  readonly bot: string;
   readonly data: string | undefined;
   /** Telegram user id of the presser. */
   readonly fromId: number;
@@ -38,10 +47,11 @@ export interface Press {
 
 export interface PressDeps {
   readonly scopes: PublicScopes;
-  readonly keys: readonly Buffer[];
+  /** The MAC of the buttons (keyring label dozor/v1/mac/telegram-callback). */
+  readonly keyring: Keyring;
+  /** LEGACY: TELEGRAM_CALLBACK_KEYS, verify only, for the buttons of T-053 workers (settings.ts). */
+  readonly legacyKeys: readonly Buffer[];
   readonly now: Date;
-  /** The recorder of the request. Not used since T-152 (the entry is the person's, see the top); telegram.controller.ts still passes it. */
-  readonly audit?: unknown;
   readonly realtime: Realtime;
   readonly hook: CommitHook;
 }
@@ -50,20 +60,28 @@ export interface PressDeps {
 const MAX_LINKED = 5;
 
 /** What is checked before the database: the form of the button, a chat button's MAC, a personal button's private chat. */
-export function precheck(press: Press, keys: readonly Buffer[]): DecodedCallback | null {
+export function precheck(press: Press, deps: Pick<PressDeps, 'keyring' | 'legacyKeys'>): DecodedTelegramCallback | null {
   if (press.fromBot || !Number.isSafeInteger(press.fromId) || press.fromId <= 0) return null;
-  const decoded = decodeCallback(press.data);
+  const decoded = decodeTelegramCallback(press.data);
   if (decoded === null) return null;
-  if (decoded.kind === 'chat') return verifyCallback(keys, decoded, null) ? decoded : null;
+  if (decoded.kind === 'chat') return verifyTelegramCallback(deps.keyring, decoded, null, deps.legacyKeys) ? decoded : null;
   return press.chatType === 'private' && press.chatId === press.fromId ? decoded : null;
 }
 
+/** Step 1a: the bot of the path belongs to the company of the button (the shared bot belongs to every company). */
+async function botOfCompany(query: Query, orgId: string, bot: string): Promise<boolean> {
+  if (bot === SHARED_BOT) return true;
+  const rows = await query(`SELECT 1 FROM notification_channels WHERE org_id = $1 AND id = $2 AND type = 'telegram'`, [orgId, bot]);
+  return rows.length === 1;
+}
+
 export async function pressAck(deps: PressDeps, press: Press): Promise<PressResult> {
-  const decoded = precheck(press, deps.keys);
+  const decoded = precheck(press, deps);
   if (decoded === null) return 'invalid';
   const { orgId, incidentId } = decoded;
   return deps.scopes.tenant(orgId, {}, async (scope) => {
     const { query } = scope;
+    if (!(await botOfCompany(query, orgId, press.bot))) return 'invalid';
     const linked = await query(
       `SELECT c.user_id FROM user_contacts c JOIN memberships m ON m.org_id = $1 AND m.user_id = c.user_id
         WHERE c.type = 'telegram' AND c.value = $2 AND c.verified_at IS NOT NULL ORDER BY c.user_id LIMIT ${MAX_LINKED}`,
@@ -73,7 +91,7 @@ export async function pressAck(deps: PressDeps, press: Press): Promise<PressResu
     let userId: string | undefined;
     if (decoded.kind === 'personal') {
       // every candidate is compared, so the time does not tell which one matched
-      for (const candidate of users) if (verifyCallback(deps.keys, decoded, candidate)) userId = candidate;
+      for (const candidate of users) if (verifyTelegramCallback(deps.keyring, decoded, candidate, deps.legacyKeys)) userId = candidate;
       if (userId === undefined) return users.length === 0 ? 'not_linked' : 'invalid';
     } else {
       if (users.length === 0) return 'not_linked';

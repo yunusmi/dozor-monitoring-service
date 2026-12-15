@@ -65,6 +65,9 @@ const tester: ChannelTester = {
   },
 };
 /** A fake Bot API: every setWebhook it receives, by path and JSON body. */
+/** The keyring of the API: also the secrets of company bots' webhooks (T-301). */
+const KEYRING = parseKeyring(KEY);
+/** TELEGRAM_WEBHOOK_SECRET of the shared bot: since T-301 it opens no company bot's path. */
 const MASTER = 'it-master-0123456789-abcdefghijklmnopqrstuvwxyz';
 const PUBLIC = 'https://dozor.example.com';
 /**
@@ -145,7 +148,7 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => fakeTelegram.listen(0, '127.0.0.1', resolve));
   const address = fakeTelegram.address();
   if (address === null || typeof address === 'string') throw new Error('fake Telegram has no port');
-  telegram = new HttpTelegramBots({ master: MASTER, publicOrigin: PUBLIC, apiOrigin: `http://127.0.0.1:${String(address.port)}` });
+  telegram = new HttpTelegramBots({ keyring: KEYRING, publicOrigin: PUBLIC, apiOrigin: `http://127.0.0.1:${String(address.port)}` });
   const mail: SmtpTransport = {
     domain: 'notify.example.test',
     mailer: {
@@ -167,7 +170,7 @@ beforeAll(async () => {
   await addMember(db, a, engineer, 'engineer');
   app = await createApi({
     database: db,
-    keyring: parseKeyring(KEY),
+    keyring: KEYRING,
     logger: createLogger((_level, line) => logs.push(line)),
     modules: [{ name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator, TokenAuthenticator] }, secretsModule, { name: 'alerting', module: alertingModule({ tester, telegram }) }],
   });
@@ -327,7 +330,7 @@ describe('channels', () => {
     expect((await call(`/api/v1/channels/${hookId}/test`, viewer, { method: 'POST' })).status).toBe(403);
   });
 
-  it('a company Telegram bot: setWebhook after the create commits and again on a test, with the derived secret; no token in logs', async () => {
+  it('a company Telegram bot: setWebhook after the create commits and again on a test, with the keyring secret (T-301); no token in logs', async () => {
     registered.length = 0;
     const created = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Bot', config: { chat_id: '-100200', bot_token: { secret: 'bot' } } } });
     expect(created.status).toBe(201);
@@ -336,9 +339,13 @@ describe('channels', () => {
     expect(registered[0]?.path).toBe(`/bot${BOT_TOKEN}/setWebhook`);
     const secretToken = registered[0]?.body['secret_token'];
     expect(registered[0]?.body).toEqual({ url: `${PUBLIC}/api/v1/telegram/webhook/${id}`, secret_token: secretToken, allowed_updates: ['callback_query', 'message'] });
-    // the secret is the one the webhook of T-053 accepts for this channel, and only for it
-    expect(webhookAllowed({ url: `/api/v1/telegram/webhook/${id}`, headers: { 'x-telegram-bot-api-secret-token': String(secretToken) } }, MASTER)).toBe(true);
-    expect(webhookAllowed({ url: `/api/v1/telegram/webhook/${randomUUID()}`, headers: { 'x-telegram-bot-api-secret-token': String(secretToken) } }, MASTER)).toBe(false);
+    // the secret is the one the webhook gate accepts for this channel, and only for it; it does not depend on TELEGRAM_WEBHOOK_SECRET
+    const gate = { sharedBotSecret: MASTER, keyring: KEYRING };
+    const header = { 'x-telegram-bot-api-secret-token': String(secretToken) };
+    expect(webhookAllowed({ url: `/api/v1/telegram/webhook/${id}`, headers: header }, gate)).toBe(true);
+    expect(webhookAllowed({ url: `/api/v1/telegram/webhook/${id}`, headers: header }, { ...gate, sharedBotSecret: null })).toBe(true);
+    expect(webhookAllowed({ url: `/api/v1/telegram/webhook/${randomUUID()}`, headers: header }, gate)).toBe(false);
+    expect(webhookAllowed({ url: '/api/v1/telegram/webhook/shared', headers: header }, gate)).toBe(false);
     const tested = await call(`/api/v1/channels/${id}/test`, owner, { method: 'POST' });
     expect(tested.body).toEqual({ ok: true, error: null });
     expect(registered).toHaveLength(2);
@@ -358,7 +365,7 @@ describe('channels', () => {
   });
 
   it('the registrar: a closed port is unreachable; a token not of the BotFather form is refused without a request', async () => {
-    const closed = new HttpTelegramBots({ master: MASTER, publicOrigin: PUBLIC, apiOrigin: 'http://127.0.0.1:1' });
+    const closed = new HttpTelegramBots({ keyring: KEYRING, publicOrigin: PUBLIC, apiOrigin: 'http://127.0.0.1:1' });
     const result = await closed.register(randomUUID(), { expose: () => BOT_TOKEN } as never, AbortSignal.timeout(5_000));
     expect(result).toEqual({ ok: false, reason: 'unreachable' });
     expect(await closed.register(randomUUID(), { expose: () => 'not-a-token' } as never, AbortSignal.timeout(5_000))).toEqual({ ok: false, reason: 'refused' });

@@ -15,8 +15,14 @@ const SRC = dirname(fileURLToPath(import.meta.url));
 const DOMAINS = [
   'common', 'auth', 'me', 'orgs', 'environments', 'services', 'checks', 'secrets', 'agents', 'heartbeat', 'incidents',
   'analytics', 'maintenance', 'oncall', 'policies', 'alerting', 'channels', 'routes', 'templates', 'digest', 'slo',
-  'deploys', 'status-pages', 'public', 'imports', 'ws', 'agent-protocol', 'push',
+  'deploys', 'status-pages', 'public', 'imports', 'ws', 'agent-protocol', 'push', 'telegram',
 ] as const;
+
+/**
+ * The Telegram webhook (T-301): public, because Telegram has no session or token of ours (its secret header is checked by the API
+ * before the pipeline), and its body is Telegram's Update, whose new fields are dropped, never refused (a refused update comes again).
+ */
+const TELEGRAM_WEBHOOK = 'telegram.webhook';
 
 function isEndpoint(value: unknown): value is Endpoint {
   return typeof value === 'object' && value !== null && 'id' in value && 'method' in value && 'path' in value && 'responses' in value;
@@ -153,7 +159,7 @@ describe('endpoint descriptors', () => {
   it('public endpoints are public only; session and token endpoints never are', () => {
     for (const e of ALL) {
       const isPublic = e.auth.some((a) => a.kind === 'public');
-      expect(isPublic, e.id).toBe(e.path.startsWith('/public/') || e.id.startsWith('auth.') || e.id === 'invites.accept' || e.id === 'invites.preview');
+      expect(isPublic, e.id).toBe(e.path.startsWith('/public/') || e.id.startsWith('auth.') || e.id === 'invites.accept' || e.id === 'invites.preview' || e.id === TELEGRAM_WEBHOOK);
     }
   });
 
@@ -197,12 +203,15 @@ const isBoundedString = (n: ReturnType<typeof nodeOf>): boolean =>
 describe('requests are strict and bounded', () => {
   it('reject unknown keys in every object', () => {
     const bad: string[] = [];
+    const loose: string[] = [];
     for (const { id, schema } of requestSchemas()) {
       walk(schema, (n, path) => {
-        if (n.type === 'object' && !isStrictObject(n)) bad.push(`${id} ${path}`);
+        if (n.type === 'object' && !isStrictObject(n)) (id === `${TELEGRAM_WEBHOOK}.body` ? loose : bad).push(`${id} ${path}`);
       });
     }
     expect(bad).toEqual([]);
+    // the one exception is really loose (the Update and every object in it), and nothing else is
+    expect(loose.length).toBeGreaterThan(0);
   });
 
   it('bound every string, array, record and number', () => {
@@ -230,8 +239,25 @@ describe('requests are strict and bounded', () => {
   it('actually reject an unknown key at runtime', () => {
     for (const e of ALL) {
       const node = nodeOf(e.body);
-      if (node?.type !== 'object') continue;
+      if (node?.type !== 'object' || e.id === TELEGRAM_WEBHOOK) continue;
       expect(z.safeParse(e.body, { __unknown_key__: 1 }).success, e.id).toBe(false);
+    }
+  });
+
+  it('the Telegram Update (the one loose body) takes new fields of the Bot API and drops them; a wrong known field is still refused', () => {
+    const webhook = ALL.find((e) => e.id === TELEGRAM_WEBHOOK);
+    expect(webhook).toBeDefined();
+    const body = webhook?.body ?? z.never();
+    const update = {
+      update_id: 1,
+      new_kind: { x: 1 },
+      callback_query: { id: 'q', chat_instance: '1', from: { id: 7001, first_name: 'A', is_bot: false }, message: { message_id: 3, date: 1, chat: { id: -100500, type: 'supergroup', title: 'T' } }, data: 'd' },
+    };
+    const parsed = z.safeParse(body, update);
+    expect(parsed.success).toBe(true);
+    expect(JSON.stringify(parsed.data)).not.toMatch(/"(?:new_kind|chat_instance|first_name|title|date)"/);
+    for (const bad of [{ update_id: -1 }, { update_id: 2 ** 53 }, { ...update, callback_query: { ...update.callback_query, data: 'x'.repeat(65) } }, {}]) {
+      expect(z.safeParse(body, bad).success, JSON.stringify(bad).slice(0, 60)).toBe(false);
     }
   });
 });

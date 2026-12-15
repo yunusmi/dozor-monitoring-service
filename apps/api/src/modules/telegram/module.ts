@@ -1,8 +1,9 @@
-// Telegram (T-053, T-300): the webhook of the bot (callback buttons «Беру») and the X8 banner of chats that refuse messages. See README.md.
-// The webhook's secret header is checked by a middleware before the pipeline (secret.ts); the settings come from the environment
-// (settings.ts, PROVISIONAL Q-24). Without TELEGRAM_WEBHOOK_SECRET the webhook answers 401 to everything.
+// Telegram (T-053, T-300, T-301): the webhook of the bot (callback buttons «Беру») and the X8 banner of chats that refuse messages. See
+// README.md. The webhook's secret header is checked by a middleware before the pipeline (secret.ts): the shared bot's against
+// TELEGRAM_WEBHOOK_SECRET (settings.ts, PROVISIONAL Q-24; unset: 401), a company bot's against the keyring of the API.
+import type { Keyring } from '@dozor/crypto/keyring';
 import { Inject, type MiddlewareConsumer, Module, type NestModule } from '@nestjs/common';
-import type { ApiModuleDefinition } from '../../app/index.ts';
+import { type ApiModuleDefinition, KEYRING } from '../../app/index.ts';
 import { webhookGate } from './secret.ts';
 import { TELEGRAM_SETTINGS, type TelegramWebhookSettings, telegramSettingsFromEnv } from './settings.ts';
 import { TelegramProblemsController, TelegramWebhookController } from './telegram.controller.ts';
@@ -16,10 +17,13 @@ export function telegramModule(settings: () => TelegramWebhookSettings = () => t
     providers: [{ provide: TELEGRAM_SETTINGS, useFactory: settings }],
   })
   class TelegramModule implements NestModule {
-    constructor(@Inject(TELEGRAM_SETTINGS) private readonly settings: TelegramWebhookSettings) {}
+    constructor(
+      @Inject(TELEGRAM_SETTINGS) private readonly settings: TelegramWebhookSettings,
+      @Inject(KEYRING) private readonly keyring: Keyring,
+    ) {}
 
     configure(consumer: MiddlewareConsumer): void {
-      consumer.apply(webhookGate(this.settings.webhookSecret)).forRoutes(TelegramWebhookController);
+      consumer.apply(webhookGate({ sharedBotSecret: this.settings.sharedBotSecret, keyring: this.keyring })).forRoutes(TelegramWebhookController);
     }
   }
   return { name: 'telegram', module: TelegramModule };

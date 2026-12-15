@@ -341,7 +341,6 @@ const TG_CONTACT = '01890000-0000-7000-8000-0000000000c3';
 const SECRET_ID = '01890000-0000-7000-8000-0000000000d1';
 const SHARED = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ';
 const COMPANY = '987654321:BBHdqTcvCH1vGWJxfSeofSAs0K5PALDsawZ';
-const KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => i + 11));
 /** A channel with a bot of its own: config `bot_token: {secret}` (contracts TelegramConfig). */
 const companyBot: ChannelRow = { id: TG, type: 'telegram', enabled: true, config: { chat_id: CHAT, topic_id: 7, bot_token: { secret: 'telegram-bot-token' } } };
 /** A channel of the shared Dozor bot: no `bot_token`. */
@@ -506,7 +505,7 @@ describe('a planned telegram delivery through the TelegramSender (fake database,
       keyring,
       fetch,
       chatProblems: store,
-      settings: { sharedBotToken: sharedBotTokenFor(use, SHARED), callbackKeys: [KEY], openUrlBase: 'https://app.dozor.example' },
+      settings: { sharedBotToken: sharedBotTokenFor(use, SHARED), openUrlBase: 'https://app.dozor.example' },
     });
     return { sender, calls, marks, logger };
   }

@@ -24,6 +24,7 @@
 // bot from the shared one). The sender is wired for deliveries since T-300 (worker.ts, NOTIFIER_TELEGRAM): the fan-out writes them for
 // channels with a bot of their own only, and the composition passes no shared token (core/audience.ts SHARED_BOT_INTERIM_Q114).
 import { decrypt, DecryptError } from '@dozor/crypto/envelope';
+import { signTelegramCallback } from '@dozor/crypto/hmac';
 import type { Keyring } from '@dozor/crypto/keyring';
 import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
@@ -33,7 +34,6 @@ import type { Delivery, MessageEvent, Notice, Target } from '../core/payload.ts'
 import type { MessageFacts } from '../core/render.ts';
 import type { Query, TenantRunner } from '../core/rows.ts';
 import { callTelegram, chatProblemOf, type ChatProblem, type TelegramFetch, type TelegramResult, TELEGRAM_TIMEOUT_MS } from './api.ts';
-import { signCallback } from './callback.ts';
 import { CHAT_ID, type ChatAddress, keyboardOf, noticeHtml, sendMessageBody, telegramText, wantsAck } from './format.ts';
 import { BOT_TOKEN, type TelegramSettings } from './settings.ts';
 import type { ChatProblemStore } from './state.ts';
@@ -49,7 +49,7 @@ export interface TelegramOptions {
   readonly app: TenantRunner;
   readonly logger: Logger;
   readonly settings: TelegramSettings;
-  /** Decrypts the token of a company bot (secret values). */
+  /** Decrypts the token of a company bot (secret values) and signs the «Беру» buttons (keyring label dozor/v1/mac/telegram-callback, T-301). */
   readonly keyring: Keyring;
   /** globalThis.fetch in production; tests inject a fake Telegram. */
   readonly fetch: TelegramFetch;
@@ -212,7 +212,6 @@ export class TelegramSender implements MessageHandler {
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > TELEGRAM_TIMEOUT_MS) {
       throw new RangeError(`timeoutMs must be between 1 and ${TELEGRAM_TIMEOUT_MS} ms`);
     }
-    if (options.settings.callbackKeys.length === 0) throw new RangeError('the Telegram sender needs a callback key');
     this.#o = options;
   }
 
@@ -231,8 +230,8 @@ export class TelegramSender implements MessageHandler {
     if (prepared.problems.length > 0) this.#o.logger.warn('notifier.render_problems', { ...where, problems: prepared.problems });
     const ackData =
       prepared.incidentId !== null && wantsAck(prepared.event, prepared.incidentStatus)
-        ? signCallback(
-            this.#o.settings.callbackKeys,
+        ? signTelegramCallback(
+            this.#o.keyring,
             { kind: prepared.userId === null ? 'chat' : 'personal', orgId: row.orgId, incidentId: prepared.incidentId },
             prepared.userId,
           )

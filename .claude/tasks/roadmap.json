@@ -11605,7 +11605,7 @@
       "owns": [
         "packages/openapi/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each listed gap has a test that fails without the fix",
         "shared component names stay stable across unrelated contract changes",
@@ -11639,7 +11639,10 @@
         "apps/worker/src/notifier/email/email.ts",
         "apps/worker/src/notifier/email/email.test.ts",
         "apps/worker/src/notifier/telegram/sender.test.ts",
-        "apps/worker/src/notifier/core/notifier.integration.ts"
+        "apps/worker/src/notifier/core/notifier.integration.ts",
+        "apps/worker/src/notifier/telegram/sender.ts",
+        "packages/core/src/notify/builtin.ts",
+        "packages/core/src/notify/builtin.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

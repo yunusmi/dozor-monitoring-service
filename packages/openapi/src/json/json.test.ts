@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalJson, shortHash, sortKeys, toJson } from './index.ts';
+import { canonicalJson, canonicalKey, shortHash, sortKeys, toJson } from './index.ts';
 
 describe('json helpers', () => {
   it('sorts keys at every depth and keeps array order', () => {
@@ -21,5 +21,20 @@ describe('json helpers', () => {
     expect(() => toJson({ a: () => 1 })).toThrow(/not JSON/);
     expect(() => toJson({ a: 1n })).toThrow(/not JSON/);
     expect(() => toJson([undefined])).toThrow();
+  });
+  // T-325: a cyclic value (an object that contains itself) is refused with a message instead of overflowing the stack.
+  it('toJson refuses a cyclic value and accepts the same object reused in two places', () => {
+    const loop: Record<string, unknown> = { a: 1 };
+    loop['self'] = { inner: loop };
+    expect(() => toJson(loop)).toThrow(/cyclic value at \$\.self\.inner/);
+    const list: unknown[] = [];
+    list.push(list);
+    expect(() => toJson(list)).toThrow(/cyclic value at \$\[0\]/);
+    const shared = { x: 1 };
+    expect(toJson({ a: shared, b: [shared, shared] })).toEqual({ a: { x: 1 }, b: [{ x: 1 }, { x: 1 }] });
+  });
+  it('canonicalKey ignores the key order and keeps every value', () => {
+    expect(canonicalKey({ b: 1, a: { d: 2, c: 3 } })).toBe(canonicalKey({ a: { c: 3, d: 2 }, b: 1 }));
+    expect(canonicalKey({ a: 'x' })).not.toBe(canonicalKey({ a: 'y' }));
   });
 });

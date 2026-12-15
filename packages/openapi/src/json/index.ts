@@ -18,20 +18,34 @@ export function isObject(v: Json | undefined): v is { readonly [key: string]: Js
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** Checks that a value is JSON (no undefined values in arrays, no NaN/Infinity, no functions) and drops undefined object members. */
+/**
+ * Checks that a value is JSON (no undefined values in arrays, no NaN/Infinity, no functions, no cycles) and drops undefined object
+ * members. The same object reused in two places is fine (it is copied twice); an object that contains itself is refused with its
+ * path instead of overflowing the stack.
+ */
 export function toJson(value: unknown, path = '$'): Json {
+  return toJsonIn(value, path, new Set<object>());
+}
+
+function toJsonIn(value: unknown, path: string, ancestors: Set<object>): Json {
   if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new Error(`${path}: a non-finite number cannot be written as JSON`);
     return value;
   }
-  if (Array.isArray(value)) return value.map((item: unknown, i) => toJson(item, `${path}[${String(i)}]`));
   if (typeof value === 'object') {
-    const out: JsonObject = {};
-    for (const [k, v] of Object.entries(value)) {
-      if (v !== undefined) out[k] = toJson(v, `${path}.${k}`);
+    if (ancestors.has(value)) throw new Error(`cyclic value at ${path}: a value that contains itself cannot be written as JSON`);
+    ancestors.add(value);
+    try {
+      if (Array.isArray(value)) return value.map((item: unknown, i) => toJsonIn(item, `${path}[${String(i)}]`, ancestors));
+      const out: JsonObject = {};
+      for (const [k, v] of Object.entries(value)) {
+        if (v !== undefined) out[k] = toJsonIn(v, `${path}.${k}`, ancestors);
+      }
+      return out;
+    } finally {
+      ancestors.delete(value);
     }
-    return out;
   }
   throw new Error(`${path}: ${typeof value} is not JSON`);
 }
@@ -45,6 +59,11 @@ export function sortKeys(value: Json): Json {
     return out;
   }
   return value;
+}
+
+/** Compact text with sorted keys: equal for two values that differ only in the order of object keys (a map key). */
+export function canonicalKey(value: Json): string {
+  return JSON.stringify(sortKeys(value));
 }
 
 /** Canonical text: sorted keys, two-space indent, one trailing newline. */

@@ -11605,7 +11605,7 @@
       "owns": [
         "packages/openapi/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each listed gap has a test that fails without the fix",
         "shared component names stay stable across unrelated contract changes",
@@ -11615,8 +11615,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T04:10:07.001Z"
     },
     {
       "id": "T-326",
@@ -11641,7 +11641,7 @@
         "apps/worker/src/notifier/telegram/sender.test.ts",
         "apps/worker/src/notifier/core/notifier.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each listed minor fixed with a test that fails without it"
       ],
@@ -11649,8 +11649,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T04:10:07.228Z"
     },
     {
       "id": "T-327",

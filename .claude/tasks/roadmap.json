@@ -11646,12 +11646,14 @@
         "packages/core/src/notify/builtin.ts",
         "packages/core/src/notify/builtin.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "each listed minor fixed with a test that fails without it"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worker integration notifier+telegram-wiring on t326a 10 files 37/37 (orchestrator run), worker unit 1326, core 1175, lint/typecheck 0, gate GREEN, check-diff OK 13 files; new tests failed before the fixes"
+      ],
+      "review": "APPROVED by an Opus reviewer (r1); minors to MINORS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

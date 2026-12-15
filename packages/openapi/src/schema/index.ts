@@ -51,10 +51,23 @@ export function toSchema(schema: z.ZodType, io: 'input' | 'output', options: { r
   return { schema: options.open === true ? openObjects(rest) : rest, inputTypeFallback };
 }
 
-/** A schema that accepts nothing but an empty object (the contracts' `Empty`): no parameters, no body. */
+// Keywords that do not let an object schema accept a key. Anything else (additionalProperties other than false, propertyNames,
+// patternProperties, a combinator, $defs, ...) may, so the schema is not empty.
+const EMPTY_OBJECT_KEYS = new Set(['type', 'properties', 'additionalProperties', 'description', 'title']);
+
+/**
+ * A schema without a single key to send (the contracts' `Empty`, `NoBody`, `z.object({})`): no parameters, no body.
+ * A record (`additionalProperties: <schema>`), a catch-all or a loose object accepts keys and is NOT empty.
+ */
 export function isEmptyObjectSchema(s: JsonObject): boolean {
   const props = s['properties'];
-  return s['type'] === 'object' && (props === undefined || (isObject(props) && Object.keys(props).length === 0)) && s['$defs'] === undefined;
+  const extra = s['additionalProperties'];
+  return (
+    s['type'] === 'object' &&
+    Object.keys(s).every((k) => EMPTY_OBJECT_KEYS.has(k)) &&
+    (props === undefined || (isObject(props) && Object.keys(props).length === 0)) &&
+    (extra === undefined || extra === false)
+  );
 }
 
 const REF = /^#\/\$defs\/(.+)$/;
@@ -62,8 +75,16 @@ const REF = /^#\/\$defs\/(.+)$/;
 /**
  * JSON Schema `$defs` and `#` point into the schema they sit in; in OpenAPI they would point into the whole document.
  * The definitions (recursive and reused types) are moved to `components.schemas` under `<prefix>.<name>`, and every `$ref` is rewritten.
+ *
+ * `rootRef: 'refuse'` is for a PART of a larger schema (one query parameter): there `#` means the larger schema, which the part
+ * cannot point to, so it is an error instead of a reference to the part itself.
  */
-export function hoistDefinitions(schema: JsonObject, prefix: string, components: Map<string, Json>): JsonObject {
+export function hoistDefinitions(
+  schema: JsonObject,
+  prefix: string,
+  components: Map<string, Json>,
+  options: { readonly rootRef?: 'hoist' | 'refuse' } = {},
+): JsonObject {
   const defs = schema['$defs'];
   const name = (n: string): string => `${prefix}.${n.replace(/[^A-Za-z0-9._-]/g, '_')}`;
   let usesRoot = false;
@@ -74,6 +95,7 @@ export function hoistDefinitions(schema: JsonObject, prefix: string, components:
     for (const [k, child] of Object.entries(v)) {
       if (k === '$ref' && typeof child === 'string') {
         if (child === '#') {
+          if (options.rootRef === 'refuse') throw new Error(`${prefix}: a reference to the root schema (a recursive type) cannot be expressed here`);
           usesRoot = true;
           out[k] = `#/components/schemas/${prefix}`;
         } else {

@@ -46,6 +46,22 @@ describe('what z.toJSONSchema cannot express', () => {
     expect(isEmptyObjectSchema(toSchema(z.object({ a: z.string() }), 'input').schema)).toBe(false);
     expect(isEmptyObjectSchema(toSchema(z.string(), 'input').schema)).toBe(false);
   });
+
+  // T-325: a z.record body has no `properties`, so it was taken for the empty object and dropped from the document.
+  it('a record, a catch-all or a loose object is not empty: it accepts keys', () => {
+    expect(isEmptyObjectSchema(toSchema(z.record(z.string(), z.number()), 'input').schema)).toBe(false);
+    expect(isEmptyObjectSchema(toSchema(z.object({}).catchall(z.string()), 'input').schema)).toBe(false);
+    expect(isEmptyObjectSchema(toSchema(z.looseObject({}), 'input').schema)).toBe(false);
+    expect(isEmptyObjectSchema({ type: 'object', patternProperties: { '^x': { type: 'string' } } })).toBe(false);
+    expect(isEmptyObjectSchema({ type: 'object', anyOf: [{ required: ['a'] }] })).toBe(false);
+    expect(isEmptyObjectSchema({ type: 'object', properties: {}, additionalProperties: true })).toBe(false);
+  });
+
+  it('the empty contract shapes stay empty (Empty, NoBody, a plain object without keys)', () => {
+    expect(isEmptyObjectSchema(toSchema(z.strictObject({}).optional(), 'input').schema)).toBe(true);
+    expect(isEmptyObjectSchema(toSchema(z.object({}), 'input').schema)).toBe(true);
+    expect(isEmptyObjectSchema({ type: 'object', properties: {}, additionalProperties: false, description: 'nothing' })).toBe(true);
+  });
 });
 
 describe('hoistDefinitions', () => {
@@ -60,6 +76,16 @@ describe('hoistDefinitions', () => {
     expect(body).toContain('"$ref":"#/components/schemas/op.body"');
     expect(body).not.toContain('$defs');
     expect(body).not.toContain('"$ref":"#"');
+  });
+
+  // T-325: a `#` inside a part cut out of a larger schema (one query parameter) means that larger schema, not the part; hoisting
+  // the part under its own name would silently change the meaning, so such a caller refuses it.
+  it('refuses a root reference when asked to (a part of a recursive schema)', () => {
+    const components = new Map<string, Json>();
+    const part = { type: 'array', items: { $ref: '#' } };
+    expect(() => hoistDefinitions(part, 'op.query.a', components, { rootRef: 'refuse' })).toThrow(/op\.query\.a: a reference to the root/);
+    expect(components.size).toBe(0);
+    expect(hoistDefinitions(part, 'op.body', components)).toEqual({ $ref: '#/components/schemas/op.body' });
   });
 
   it('keeps a schema without definitions inline', () => {

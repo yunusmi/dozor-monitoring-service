@@ -54,6 +54,18 @@ describe('built-in texts', () => {
     );
   });
 
+  // T-326: the English page of a broken policy copy reads as a sentence, like the Russian one
+  it('exact English subject of a broken policy copy, with and without the number', () => {
+    assert.equal(
+      builtInSubject(facts({ event: 'escalation_invalid', incidentNumber: 7, title: 'gateway', locale: 'en' })),
+      'The escalation policy copy of incident #7 is corrupted, the escalation timer has stopped, handle the incident manually: gateway',
+    );
+    assert.equal(
+      builtInSubject(facts({ event: 'escalation_invalid', incidentNumber: null, title: 'gateway', locale: 'en' })),
+      'The escalation policy copy of incident is corrupted, the escalation timer has stopped, handle the incident manually: gateway',
+    );
+  });
+
   it('a blank title gets the fallback title of the locale; the subject is one safe line, never longer than the limit', () => {
     assert.equal(builtInSubject(facts({ title: ' \u0000\r\n' })), `Критический инцидент #12: ${fallbackTitleOf('ru')}`);
     assert.equal(builtInSubject(facts({ title: '‮', locale: 'en' })), 'Critical incident #12: untitled');

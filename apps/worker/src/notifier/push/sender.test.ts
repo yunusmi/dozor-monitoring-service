@@ -73,7 +73,9 @@ function database(world: World = {}) {
       if (sql.startsWith('SELECT id, type, value, verified_at FROM user_contacts')) {
         return world.contact === null ? [] : [world.contact ?? { id: CONTACT, type: 'push', value: 'on', verified_at: new Date(NOW - 1000) }];
       }
-      if (sql.startsWith('SELECT user_id FROM memberships')) return world.member === false ? [] : [{ user_id: USER }];
+      // the membership row carries the language of the member (T-326)
+      if (sql.includes('FROM memberships')) return world.member === false ? [] : [{ user_id: USER, locale: world.locale }];
+      if (sql.includes('FROM environments e')) return [{ service_name: 'checkout', env_name: 'Production' }];
       if (sql.includes('FROM devices')) {
         return (
           world.devices ?? [
@@ -168,7 +170,8 @@ describe('PushSender', () => {
     // the rows the token references are share-locked first: company, then membership
     const order = db.statements.map((s) => s.sql);
     const company = order.findIndex((sql) => sql.startsWith('SELECT id FROM orgs WHERE id = $1 FOR KEY SHARE'));
-    const member = order.findIndex((sql) => sql.startsWith('SELECT user_id FROM memberships') && sql.endsWith('FOR KEY SHARE'));
+    // only the membership is share-locked, not the user row it reads the language from
+    const member = order.findIndex((sql) => sql.includes('FROM memberships m') && sql.endsWith('FOR KEY SHARE OF m'));
     expect(company).toBeGreaterThanOrEqual(0);
     expect(member).toBeGreaterThan(company);
     expect(order.findIndex((sql) => sql.startsWith('INSERT INTO ack_tokens'))).toBeGreaterThan(member);
@@ -192,7 +195,9 @@ describe('PushSender', () => {
     expect(p.apnsCalls[0]?.message.payload['aps']).toMatchObject({
       alert: { title: 'Critical incident #12: checkout down', body: 'Service: checkout\nEnvironment: Production\nStarted: 2026-12-05T02:59:00.000Z' },
     });
-    expect(english.statements.filter((s) => s.sql.includes('FROM users u'))).toHaveLength(1);
+    // T-326: the language comes with the membership row the sender locks anyway; no statement of its own
+    expect(english.statements.filter((s) => s.sql.includes('FROM users u'))).toHaveLength(0);
+    expect(english.statements.filter((s) => s.sql.includes('FROM memberships m') && s.sql.includes('u.locale'))).toHaveLength(1);
     for (const locale of ['ru', null, undefined, 'de', 5, 'EN']) {
       const db = database({ locale });
       const q = providers();
@@ -301,6 +306,25 @@ describe('PushSender', () => {
     expect(await new PushSender({ app: db.app, logger: memoryLogger(), apns: p.apns, fcm: p.fcm, issue }).handle(taken(payload), signal())).toEqual({ kind: 'sent' });
     expect(db.statements.some((s) => s.sql.startsWith('INSERT INTO ack_tokens'))).toBe(false);
     expect(p.apnsCalls[0]?.message.payload['dozor']).toBeUndefined();
+  });
+
+  // T-326: the round branch builds its facts apart from the incident branch; both carry the language of the member
+  it('a round_invalid page is in the language of the member: en is English, ru Russian', async () => {
+    const payload = delivery({
+      event: 'round_invalid',
+      subject: { type: 'round_invalid', checkId: INCIDENT, envId: ENV, roundAt: NOW, field: 'incident.status' },
+    });
+    const english = database({ locale: 'en' });
+    const p = providers();
+    expect(await new PushSender({ app: english.app, logger: memoryLogger(), apns: p.apns, fcm: p.fcm, issue }).handle(taken(payload), signal())).toEqual({ kind: 'sent' });
+    expect(p.apnsCalls[0]?.message.payload['aps']).toMatchObject({
+      alert: { title: 'Check is not working: invalid round data: checkout', body: 'Service: checkout\nEnvironment: Production\nStarted: 2026-12-05T03:00:00.000Z' },
+    });
+    expect(p.fcmCalls[0]?.message.data).toMatchObject({ alert_title: 'Check is not working: invalid round data: checkout' });
+    const russian = database({ locale: 'ru' });
+    const q = providers();
+    await new PushSender({ app: russian.app, logger: memoryLogger(), apns: q.apns, fcm: q.fcm, issue }).handle(taken(payload), signal());
+    expect(q.apnsCalls[0]?.message.payload['aps']).toMatchObject({ alert: { title: 'Проверка не работает: неверные данные раунда: checkout' } });
   });
 
   it('refuses a delivery of another channel and a company channel target', async () => {

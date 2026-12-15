@@ -146,15 +146,13 @@ async function prepare(query: Query, orgId: string, delivery: Delivery): Promise
   const to = await address(query, orgId, delivery.target);
   if (to === null) return { status: 'cancel', reason: 'recipient_gone' };
   const timeZone = await orgTimeZone(query, orgId);
-  // only a person has a language; a company channel (an address list) has none and stays Russian
-  const locale = delivery.target.type === 'contact' ? await loadUserLocale(query, orgId, delivery.target.userId) : undefined;
   const { subject } = delivery;
-  let facts: MessageFacts;
+  let about: Omit<MessageFacts, 'timeZone' | 'locale'>;
   if (subject.type === 'incident') {
     const incident = await loadIncident(query, orgId, subject.incidentId);
     if (incident === null) return { status: 'cancel', reason: 'incident_gone' };
     if (delivery.cancelOnAck && incident.status !== 'triggered') return { status: 'cancel', reason: `incident_${incident.status}` };
-    facts = {
+    about = {
       event: delivery.event,
       incidentNumber: Number.isSafeInteger(incident.number) ? incident.number : null,
       title: incident.title,
@@ -162,12 +160,10 @@ async function prepare(query: Query, orgId: string, delivery: Delivery): Promise
       envName: incident.envName,
       serviceName: incident.serviceName,
       startedAtMs: incident.startedAtMs,
-      timeZone,
-      locale,
     };
   } else {
     const place = await loadRoundPlace(query, orgId, subject.checkId, subject.envId);
-    facts = {
+    about = {
       event: 'round_invalid',
       incidentNumber: null,
       title: place.serviceName ?? '',
@@ -175,10 +171,12 @@ async function prepare(query: Query, orgId: string, delivery: Delivery): Promise
       envName: place.envName,
       serviceName: place.serviceName,
       startedAtMs: subject.roundAt,
-      timeZone,
-      locale,
     };
   }
+  // Only a person has a language; a company channel (an address list) has none and stays Russian. Read once the delivery is known to go
+  // out (after the acknowledgement check), for both branches alike (T-326).
+  const locale = delivery.target.type === 'contact' ? await loadUserLocale(query, orgId, delivery.target.userId) : undefined;
+  const facts: MessageFacts = { ...about, timeZone, locale };
   // the pages with a built-in text only never read a tenant template
   const template = delivery.event === 'round_invalid' || delivery.event === 'escalation_invalid' ? null : await loadTemplate(query, orgId, delivery.event, 'email');
   return { status: 'send', to, texts: emailTexts(facts, template) };

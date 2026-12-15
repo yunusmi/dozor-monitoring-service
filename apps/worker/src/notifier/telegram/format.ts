@@ -5,11 +5,20 @@
 import { escapeHtml, N5_VARIABLES, renderTemplate, TELEGRAM_MAX_LENGTH, truncateRenderedHtml } from '@dozor/core/notify';
 import { MAX_VALUE_LENGTH } from '../core/params.ts';
 import type { MessageEvent } from '../core/payload.ts';
-import { builtInText, type MessageFacts, normaliseTemplate, templateContext } from '../core/render.ts';
+import { builtInText, type MessageFacts, normaliseTemplate, type TextLocale, textLocaleOf, templateContext } from '../core/render.ts';
 
-/** Button texts of N5 (Russian first; the bot has no per-person language for a chat of the company). */
+/** Button texts of N5 in Russian: a chat of the company has no language, and Russian is the default of a person (DECISIONS T-264). */
 export const ACK_LABEL = 'Беру';
 export const OPEN_LABEL = 'Открыть';
+
+/**
+ * Button texts per language of the private chat of a person (users.locale, exact 'en' only; T-326). The English words are those of the
+ * web app's N5 preview (btnTake / btnOpen) and of the iOS action "Take it".
+ */
+export const BUTTON_LABELS: Readonly<Record<TextLocale, { readonly ack: string; readonly open: string }>> = Object.freeze({
+  ru: Object.freeze({ ack: ACK_LABEL, open: OPEN_LABEL }),
+  en: Object.freeze({ ack: 'Take it', open: 'Open' }),
+});
 
 export interface TelegramText {
   readonly text: string;
@@ -57,13 +66,16 @@ export interface KeyboardInput {
   readonly ackData: string | null;
   /** Origin of the web app, or null: no «Открыть». */
   readonly openUrlBase: string | null;
+  /** users.locale of the person of a private chat; absent for a chat of the company. Anything but the exact 'en' gives Russian. */
+  readonly locale?: string | null | undefined;
 }
 
 /** One row: «Беру» while the incident waits for somebody, «Открыть» whenever the web app is known. Null: no keyboard. */
 export function keyboardOf(input: KeyboardInput): InlineButton[][] | null {
+  const labels = BUTTON_LABELS[textLocaleOf(input.locale)];
   const row: InlineButton[] = [];
-  if (input.ackData !== null && wantsAck(input.event, input.incidentStatus)) row.push({ text: ACK_LABEL, callback_data: input.ackData });
-  if (input.openUrlBase !== null && input.incidentId !== null) row.push({ text: OPEN_LABEL, url: `${input.openUrlBase}/incidents/${input.incidentId}` });
+  if (input.ackData !== null && wantsAck(input.event, input.incidentStatus)) row.push({ text: labels.ack, callback_data: input.ackData });
+  if (input.openUrlBase !== null && input.incidentId !== null) row.push({ text: labels.open, url: `${input.openUrlBase}/incidents/${input.incidentId}` });
   return row.length === 0 ? null : [row];
 }
 

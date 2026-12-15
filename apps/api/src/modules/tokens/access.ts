@@ -19,6 +19,15 @@ export interface TokenAccess {
   readonly lastUsedAt: Date | null;
 }
 
+/**
+ * A token as `readTokenAccess` / `loadTokenAccess` read it: also the user id of its creator (T-248), so that no other module reads
+ * api_tokens.created_by. Set exactly when `creator` is: the user whose membership was read (and locked, for a locking read); null when
+ * the creator left or is not a member. A separate type so that a stand-in built for the rights alone (deploys tests) stays a TokenAccess.
+ */
+export interface LoadedTokenAccess extends TokenAccess {
+  readonly creatorId: string | null;
+}
+
 type Scope = Pick<TenantScope<ApiModels>, 'models' | 'transaction'>;
 
 const ATTRIBUTES = ['id', 'scopes', 'scopeKind', 'envScope', 'createdBy', 'expiresAt', 'lastUsedAt'] as const;
@@ -31,7 +40,7 @@ const ATTRIBUTES = ['id', 'scopes', 'scopeKind', 'envScope', 'createdBy', 'expir
  * would deadlock with it (40P01). So a locking read finds the creator without a lock, locks the membership, then locks the token
  * and reads created_by again (it is null when the creator left meanwhile).
  */
-export async function readTokenAccess(scope: Scope, tokenId: string, lock: RowLock): Promise<TokenAccess | null> {
+export async function readTokenAccess(scope: Scope, tokenId: string, lock: RowLock): Promise<LoadedTokenAccess | null> {
   const { models, transaction } = scope;
   const find = (locked: boolean) =>
     models.ApiToken.findOne({
@@ -56,6 +65,7 @@ export async function readTokenAccess(scope: Scope, tokenId: string, lock: RowLo
     tokenId: row.id,
     token: { scopes: [...row.scopes], envScope: withoutArchived(toEnvScope(row), archived), expiresAt: row.expiresAt === null ? null : row.expiresAt.getTime() },
     creator: creator === null ? null : { role: creator.role, envScope: withoutArchived(creator.envScope, archived) },
+    creatorId: creator === null ? null : creator.userId,
     expiresAt: row.expiresAt,
     lastUsedAt: row.lastUsedAt,
   };
@@ -88,9 +98,10 @@ export function currentRights(access: TokenAccess): TokenRights {
 
 /**
  * For a handler: the token of the request read again in the transaction of the request (`share` for a change), so that a creator
- * demoted between the authentication and the change is seen. A token revoked meanwhile is refused.
+ * demoted between the authentication and the change is seen. A token revoked meanwhile is refused. With a lock, call it before the
+ * row of the object of the change is locked (company, then membership and token, then the object: incidents/lock.ts, T-248).
  */
-export async function loadTokenAccess(tenant: Scope, principal: Principal, lock: RowLock): Promise<TokenAccess> {
+export async function loadTokenAccess(tenant: Scope, principal: Principal, lock: RowLock): Promise<LoadedTokenAccess> {
   if (principal.kind !== 'token') throw new ApiError('forbidden', 'not an API token');
   const access = await readTokenAccess(tenant, principal.tokenId, lock);
   if (access === null) throw new ApiError('token_invalid', 'the API token is not valid');

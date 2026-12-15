@@ -8710,7 +8710,19 @@
         "apps/api/src/modules/incidents/release.test.ts",
         "apps/worker/src/incidents/policy.ts",
         "apps/worker/src/incidents/store.ts",
-        "apps/worker/src/notifier/core/payload.ts"
+        "apps/worker/src/notifier/core/payload.ts",
+        "packages/database/src/incidents/**",
+        "packages/contracts/src/incidents/notify.ts",
+        "packages/contracts/src/incidents/index.ts",
+        "packages/contracts/src/incidents/notify.test.ts",
+        "apps/api/src/modules/incidents/escalate.ts",
+        "apps/api/src/modules/incidents/README.md",
+        "apps/api/src/modules/incidents/escalate.test.ts",
+        "apps/worker/src/incidents/notifications.ts",
+        "apps/worker/src/incidents/notifications.decision.test.ts",
+        "apps/worker/src/incidents/params.ts",
+        "apps/worker/src/escalation/store.ts",
+        "apps/worker/src/notifier/oncall/instants.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

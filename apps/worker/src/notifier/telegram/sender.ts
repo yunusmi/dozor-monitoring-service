@@ -82,6 +82,8 @@ interface Prepared {
   readonly event: MessageEvent;
   readonly incidentId: string | null;
   readonly incidentStatus: string | null;
+  /** users.locale of the person of a private chat (text and buttons, T-326); undefined for a chat of the company. */
+  readonly locale: string | null | undefined;
 }
 
 type Preparation = Prepared | { readonly status: 'cancel'; readonly reason: string } | { readonly status: 'fail'; readonly reason: string };
@@ -157,13 +159,14 @@ async function orgTimeZone(query: Query, orgId: string): Promise<string> {
   return typeof zone === 'string' ? zone : 'UTC';
 }
 
-/** What the message says, as the email sender reads it. */
+/** What the message says, as the email sender reads it; the language of the recipient is added by the caller (T-326). */
 async function factsOf(
   query: Query,
   orgId: string,
   delivery: TelegramDelivery,
-  locale: string | null | undefined,
-): Promise<{ readonly facts: MessageFacts; readonly incidentId: string | null; readonly incidentStatus: string | null } | { readonly cancel: string }> {
+): Promise<
+  { readonly facts: Omit<MessageFacts, 'locale'>; readonly incidentId: string | null; readonly incidentStatus: string | null } | { readonly cancel: string }
+> {
   const timeZone = await orgTimeZone(query, orgId);
   const { subject } = delivery;
   if (subject.type === 'incident') {
@@ -180,7 +183,6 @@ async function factsOf(
         serviceName: incident.serviceName,
         startedAtMs: incident.startedAtMs,
         timeZone,
-        locale,
       },
       incidentId: incident.id,
       incidentStatus: incident.status,
@@ -197,7 +199,6 @@ async function factsOf(
       serviceName: place.serviceName,
       startedAtMs: subject.roundAt,
       timeZone,
-      locale,
     },
     incidentId: null,
     incidentStatus: null,
@@ -242,6 +243,7 @@ export class TelegramSender implements MessageHandler {
       incidentId: prepared.incidentId,
       ackData,
       openUrlBase: this.#o.settings.openUrlBase,
+      locale: prepared.locale,
     });
     const body = sendMessageBody(prepared.address, prepared.text, keyboard);
     const result = await callTelegram(this.#o.fetch, prepared.token, 'sendMessage', body, signal, this.#o.timeoutMs ?? TELEGRAM_TIMEOUT_MS);
@@ -304,14 +306,15 @@ export class TelegramSender implements MessageHandler {
     const chat = await this.#chat(query, orgId, delivery.target, delivery.subject.envId);
     if ('status' in chat) return chat;
     const { token, address, channelId, userId } = chat;
-    // only a person has a language; a company chat has none and stays Russian
-    const locale = userId === null ? undefined : await loadUserLocale(query, orgId, userId);
-    const facts = await factsOf(query, orgId, delivery, locale);
+    const facts = await factsOf(query, orgId, delivery);
     if ('cancel' in facts) return { status: 'cancel', reason: facts.cancel };
+    // Only a person has a language; a company chat has none and stays Russian. Read once the delivery is known to go out (after the
+    // acknowledgement check, T-326); it decides the text and the buttons.
+    const locale = userId === null ? undefined : await loadUserLocale(query, orgId, userId);
     // the pages with a built-in text only never read a tenant template
     const builtInOnly = delivery.event === 'round_invalid' || delivery.event === 'escalation_invalid';
     const template = builtInOnly ? null : await loadTemplate(query, orgId, delivery.event, 'telegram');
-    const { text, problems } = telegramText(facts.facts, template);
+    const { text, problems } = telegramText({ ...facts.facts, locale }, template);
     return {
       status: 'send',
       token,
@@ -324,6 +327,7 @@ export class TelegramSender implements MessageHandler {
       event: delivery.event,
       incidentId: facts.incidentId,
       incidentStatus: facts.incidentStatus,
+      locale,
     };
   }
 

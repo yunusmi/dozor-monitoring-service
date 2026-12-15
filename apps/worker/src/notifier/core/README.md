@@ -21,11 +21,11 @@ built-in only and stay in the worker.
 private Telegram chat) whose `users.locale` is exactly `en` gets English; any other value, a missing one, a member who left and every
 company channel (an address list, a webhook, a chat of the company) get Russian. There is no company default language (`orgs` has no
 locale). The senders read the locale once per attempt, inside the tenant scope: `loadUserLocale` (a member of this company only; RLS
-hides the memberships of other companies), which the email sender calls only after the acknowledgement check, or, in the push sender,
-the membership row it share-locks anyway (`FOR KEY SHARE OF m`, the user row only read). A database error there retries the attempt
-like any other read. Tenant templates render the same in either language. The Telegram buttons «Беру» / «Открыть» have the English
-counterparts «Take it» / «Open» (`telegram/format.ts` `BUTTON_LABELS`, the words of the web app's N5 preview), chosen by the same rule
-from the `locale` of `keyboardOf`; the Telegram sender does not pass the contact's locale to it yet, so its buttons are still Russian.
+hides the memberships of other companies), which the email and Telegram senders call only after the acknowledgement check, or, in the
+push sender, the membership row it share-locks anyway (`FOR KEY SHARE OF m`, the user row only read). A database error there retries
+the attempt like any other read. Tenant templates render the same in either language. The Telegram buttons «Беру» / «Открыть» of a
+private chat follow the same rule: an `en` person gets «Take it» / «Open» (`telegram/format.ts` `BUTTON_LABELS`, the words of the web
+app's N5 preview); a chat of the company keeps the Russian buttons.
 
 ## 1. Inserting into the outbox (engine and API contract)
 

@@ -26,8 +26,9 @@ interface ActionSpec {
  * - `objects`: looking at services, checks or incidents, which live in environments (T-147). A limited subject may, as
  *   long as one of its environments still exists, and sees only what lies in them: a list is filtered by
  *   `visibleEnvironmentIds`, every object goes through `objectView` (Q-51). Only viewer-level reading actions have it.
- * - `self`: about the subject's own membership, never about an object of the company (leaving it, Q-39 16). Any valid scope
- *   gets it, limited or not, also one whose environments no longer exist or an empty one: nothing of the company is shown or changed.
+ * - `self`: about the subject's own membership, never about an object of the company: leaving it (Q-39 16) and the member's own
+ *   personal settings (T-332). Any valid scope gets it, limited or not, also one whose environments no longer exist or an empty one:
+ *   nothing of the company is shown or changed. The handler touches only the rows of the subject itself (`user_id` = the caller).
  */
 export type ActionReach = 'company' | 'environments' | 'shown' | 'objects' | 'self';
 
@@ -93,6 +94,9 @@ const MATRIX = {
   'checks.test': { minRole: 'engineer', reach: 'environments' },
   // Q-39 16: every member may leave on their own, a limited one too (the last owner may not: validateMemberLeave).
   'org.leave': { minRole: 'viewer', reach: 'self' },
+  // T-332: the member's own personal settings in the company (personal notification rules, DATA_MODEL user_rules). Every member,
+  // a limited one too, keeps their own; nobody reaches another person's through it.
+  'me.settings': { minRole: 'viewer', reach: 'self' },
 } as const satisfies Record<string, ActionSpec>;
 
 export type Action = keyof typeof MATRIX;

@@ -36,12 +36,12 @@ describe('account endpoints that were served before they were in the contract (T
   });
 });
 
-describe('personal notification rules (T-311)', () => {
-  it('name the self action of core: a member limited to some environments passes, a viewer is the lowest role', async () => {
+describe('personal notification rules (T-311, T-332)', () => {
+  it('name the personal-settings action of core (reach self, not leaving): a limited member passes, a viewer is the lowest role', async () => {
     const { actionReach } = await import('@dozor/core/config');
     const { meNotificationRulesGet, meNotificationRulesPut } = await import('./index.ts');
     for (const e of [meNotificationRulesGet, meNotificationRulesPut]) {
-      expect(e.action).toBe('org.leave');
+      expect(e.action).toBe('me.settings');
       expect(actionReach(e.action ?? '')).toBe('self');
       expect(e.minRole).toBe('viewer');
     }

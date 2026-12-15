@@ -7169,7 +7169,7 @@
         "apps/worker/src/checks/heartbeat/**",
         "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration adds the index",
         "up-down-up on a slot DB",
@@ -8972,7 +8972,7 @@
         "apps/api/src/modules/tokens/access.ts",
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one reader of created_by",
         "incidents uses TokenAccess.creatorId",
@@ -11822,17 +11822,25 @@
       "owns": [
         "packages/core/src/access/**",
         "packages/contracts/src/me/**",
-        "packages/contracts/src/endpoint-table.ts"
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts",
+        "apps/api/src/modules/alerting/alerting.integration.ts",
+        "apps/api/src/app/access.test.ts",
+        "packages/contracts/src/actions.test.ts",
+        "apps/api/src/app/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a personal-settings action with reach self in core",
         "both descriptors use it",
         "endpoint-table rows and fingerprints updated",
         "a limited member can use it, nobody reaches another person's rules"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "API integration alerting+me+orgs on dozor_t332a/b 5 files 131/131 (orchestrator run), core 1176, contracts 363, api 1410, openapi 85, lint/typecheck 0, gate GREEN, check-diff OK 9 files"
+      ],
+      "review": "APPROVED by an Opus reviewer with a security lens (r1); minors to MINORS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

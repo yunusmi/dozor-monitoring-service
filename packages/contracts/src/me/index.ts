@@ -137,15 +137,14 @@ export const meMfaDisable = defineEndpoint({ ...NONE, id: 'me.mfa.disable', minR
  * Personal notification rules. They are rules of a MEMBER (`user_rules` has `org_id`, BUSINESS_LOGIC 6), so the
  * level is `viewer` (a membership is checked), not `user`.
  *
- * The action is one of reach `self` of core (T-311): the rows are the member's own (the handler reads and writes only
- * `user_id` = the caller) and name no object of the company, so a member limited to some environments may keep them too;
- * nothing of another person is shown. INTERIM: core has one `self` action, `org.leave` (viewer, "about the subject's own
- * membership"), so both routes name it until core gets an action of its own for personal settings (follow-up of T-311).
+ * The action is `me.settings` of core (T-332), the member's own personal settings, of reach `self`: the rows are the
+ * member's own (the handler reads and writes only `user_id` = the caller) and name no object of the company, so a member
+ * limited to some environments may keep them too; nothing of another person is shown or changed.
  */
-export const meNotificationRulesGet = defineEndpoint({ ...NONE, id: 'me.notificationRules.get', action: 'org.leave', minRole: 'viewer', method: 'GET', path: '/api/v1/me/notification-rules', auth: USER, response: UserRulesResponse, summary: 'Personal notification rules' });
+export const meNotificationRulesGet = defineEndpoint({ ...NONE, id: 'me.notificationRules.get', action: 'me.settings', minRole: 'viewer', method: 'GET', path: '/api/v1/me/notification-rules', auth: USER, response: UserRulesResponse, summary: 'Personal notification rules' });
 
 /** Replace personal notification rules */
-export const meNotificationRulesPut = defineEndpoint({ ...NONE, id: 'me.notificationRules.put', action: 'org.leave', minRole: 'viewer', method: 'PUT', path: '/api/v1/me/notification-rules', auth: USER, body: UserRulesBody, response: UserRulesResponse, summary: 'Replace personal notification rules' });
+export const meNotificationRulesPut = defineEndpoint({ ...NONE, id: 'me.notificationRules.put', action: 'me.settings', minRole: 'viewer', method: 'PUT', path: '/api/v1/me/notification-rules', auth: USER, body: UserRulesBody, response: UserRulesResponse, summary: 'Replace personal notification rules' });
 
 /** A link that connects a Telegram account (T-302); 503 `unavailable` while the server has no shared bot configured. */
 export const meTelegramLink = defineEndpoint({ ...NONE, id: 'me.telegram.link', minRole: 'user', storeResponse: false, method: 'POST', path: '/api/v1/me/telegram/link', auth: USER, response: TelegramLink, status: 200, summary: 'A Telegram link that connects a Telegram account to the own account' });

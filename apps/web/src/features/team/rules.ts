@@ -95,8 +95,8 @@ export function emailProblem(raw: string, members: readonly TeamMember[], invite
 /** One team label: 1 to 80 characters, as `TeamsInput` of the contract and the CHECK of invites.teams. */
 export const TEAM_MAX = 80;
 export { MAX_TEAMS };
-/** The text field holds at most this many characters: every label at its longest with a separator. */
-export const TEAMS_TEXT_MAX = MAX_TEAMS * (TEAM_MAX + 2);
+// The text field has no maxLength: a browser cuts pasted text there silently (a 21st team dropped, a label cut mid-word and saved
+// so). Too many or too long labels are refused visibly by teamsProblem instead.
 export type TeamsProblem = 'tooMany' | 'tooLong' | 'invalid';
 
 /**

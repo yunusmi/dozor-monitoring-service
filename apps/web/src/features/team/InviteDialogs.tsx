@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useNow, useTeamAction } from './data';
 import { messages, type TeamT } from './messages';
 import { ConfirmDialog, FormDialog, ScopePicker, roleLabel } from './parts';
-import { EMAIL_MAX, MAX_TEAMS, TEAM_MAX, TEAMS_TEXT_MAX, emailProblem, parseTeams, teamsProblem, type EmailProblem, type TeamsProblem } from './rules';
+import { EMAIL_MAX, MAX_TEAMS, TEAM_MAX, emailProblem, parseTeams, teamsProblem, type EmailProblem, type TeamsProblem } from './rules';
 import { ASSIGNABLE_ROLES, type AssignableRole, type EnvScope, type InviteInput, type TeamInvite, type TeamMember, type TeamSource } from './source';
 
 const EMAIL_ERROR = {
@@ -74,7 +74,7 @@ export function InviteDialog({ source, members, invites, onClose, onDone }: Invi
         error={teamsError === null ? undefined : t(TEAMS_ERROR[teamsError], { max: teamsError === 'tooMany' ? MAX_TEAMS : TEAM_MAX })}
       >
         {(control) => (
-          <Input {...control} type="text" autoComplete="off" maxLength={TEAMS_TEXT_MAX} value={teamsText} onChange={(e) => { setTeamsText(e.target.value); }} />
+          <Input {...control} type="text" autoComplete="off" value={teamsText} onChange={(e) => { setTeamsText(e.target.value); }} />
         )}
       </Field>
     </FormDialog>

@@ -328,9 +328,18 @@ describe('T2 invites', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Пригласить в команду' });
     const teams = within(dialog).getByLabelText('Команды');
     expect(within(dialog).getByText('Необязательно. Через запятую: человек войдёт в эти команды, когда примет приглашение.')).toBeTruthy();
-    expect(teams.getAttribute('maxlength')).toBe(String(20 * 82));
+    // no maxLength: a browser would cut a pasted list silently (jsdom does not, so the attribute itself is checked)
+    expect(teams.hasAttribute('maxlength')).toBe(false);
     fireEvent.change(within(dialog).getByLabelText(/Эл\. почта/), { target: { value: 'team@padelapp.club' } });
     const send = within(dialog).getByRole('button', { name: 'Отправить приглашение' });
+
+    // 21 labels of 80 characters pasted: the whole value reaches the parser, and the form says "at most 20" instead of dropping one
+    const pasted = Array.from({ length: 21 }, (_, i) => `${i}`.padEnd(80, 'x')).join(', ');
+    fireEvent.change(teams, { target: { value: pasted } });
+    expect(teams).toHaveProperty('value', pasted);
+    expect(await within(dialog).findByText('Не больше 20 команд.')).toBeTruthy();
+    click(send);
+    expect(source.calls).not.toContain('createInvite');
 
     // 21 teams: refused before sending, the field says why
     fireEvent.change(teams, { target: { value: Array.from({ length: 21 }, (_, i) => `t${i}`).join(', ') } });

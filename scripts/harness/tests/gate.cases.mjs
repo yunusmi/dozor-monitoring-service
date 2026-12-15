@@ -4,6 +4,7 @@ import { test as nodeTest } from 'node:test';
 // tests spend their time in child processes. Each gate.test.mjs / gate.<k>.test.mjs imports this module as `gate.cases.mjs?shard=i/n`
 // and registers every n-th test from the i-th; the query also gives each shard its own module instance. Imported without a query
 // (or run directly) it registers every test. gate.test.mjs checks that the shard files cover 0..n-1 exactly once.
+// Register tests ONLY through `test` below, at the top level: `nodeTest`, `describe` or `it` would run in every shard.
 export const SHARDS = 6;
 const shardSpec = new URL(import.meta.url).searchParams.get('shard');
 const [shardIndex, shardCount] = shardSpec === null ? [0, 1] : shardSpec.split('/').map(Number);

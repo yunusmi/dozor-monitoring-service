@@ -9247,13 +9247,24 @@
         "T-222"
       ],
       "owns": [
-        "packages/database/src/client/*.ts",
+        "packages/database/src/client/database.ts",
+        "packages/database/src/client/lease.ts",
+        "packages/database/src/client/providers.ts",
+        "packages/database/src/client/index.ts",
+        "packages/database/src/client/area.ts",
+        "packages/database/src/client/errors.ts",
+        "packages/database/src/client/sql-guard.ts",
+        "packages/database/src/client/sql-guard.test.ts",
+        "packages/database/src/client/op.test.ts",
+        "packages/database/src/client/params.ts",
+        "packages/database/src/client/params.test.ts",
+        "packages/database/src/client/scope*.ts",
         "packages/database/src/client/integration/scopes.integration.ts",
         "packages/database/src/client/integration/support.ts",
         "packages/database/src/client/integration/scope-*.integration.ts",
         "apps/worker/src/results/writer.statements.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "same isolation guarantees (RLS context verified before commit)",
         "statement-count test",
@@ -9263,8 +9274,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T09:05:53.108Z"
     },
     {
       "id": "T-256",

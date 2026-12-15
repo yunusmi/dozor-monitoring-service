@@ -8725,14 +8725,16 @@
         "apps/worker/src/notifier/oncall/instants.ts",
         "apps/worker/src/incidents/pure.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "both apps import the same statements",
         "no behaviour change",
         "worker and api incident tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "API integration incidents+agents on dozor_t240a/b 80/80, worker integration incidents/escalation/notifier/agents/integration on t240a 133/133 (orchestrator runs); contracts 369, database 592, api 1430, worker 1328, gate GREEN, check-diff OK 32 files"
+      ],
+      "review": "APPROVED by an Opus reviewer (r1); out-of-owns drift and minors to MINORS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

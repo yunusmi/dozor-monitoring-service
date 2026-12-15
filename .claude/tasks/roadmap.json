@@ -7082,9 +7082,12 @@
         "T-176"
       ],
       "owns": [
-        "scripts/harness/tests/gate.test.mjs"
+        "scripts/harness/tests/gate.test.mjs",
+        "scripts/harness/tests/gate.cases.mjs",
+        "scripts/harness/tests/gate.*.test.mjs",
+        "scripts/harness/tests/gate-shard.mjs"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "gate.test.mjs finishes in under 60 s on an idle machine (174 s at T-176)",
         "no test loses coverage",
@@ -7094,8 +7097,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-15T10:47:54.930Z"
     },
     {
       "id": "T-191",

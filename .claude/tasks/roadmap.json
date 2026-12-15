@@ -9269,7 +9269,7 @@
         "packages/database/src/client/integration/scope-*.integration.ts",
         "apps/worker/src/results/writer.statements.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "same isolation guarantees (RLS context verified before commit)",
         "statement-count test",

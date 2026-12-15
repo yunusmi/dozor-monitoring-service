@@ -154,6 +154,12 @@ describe('member against action', () => {
     expect(codeOf(() => checkMember({ role: 'admin', envScope: [] }, 'secrets.manage'))).toBe('env_scope_denied');
     // The role comes first: a viewer limited to environments is `forbidden`, not `env_scope_denied`.
     expect(codeOf(() => checkMember({ role: 'viewer', envScope: ['e1'] }, 'services.manage'))).toBe('forbidden');
+    // T-332: personal settings (reach self) pass for any valid limited scope, gone or empty too, never for a limited owner.
+    for (const envScope of [['e1'], ['gone'], []]) {
+      expect(codeOf(() => checkMember({ role: 'viewer', envScope }, 'me.settings')), JSON.stringify(envScope)).toBe('none');
+      expect(codeOf(() => checkMember({ role: 'viewer', envScope }, 'me.settings', []))).toBe('none');
+    }
+    expect(codeOf(() => checkMember({ role: 'owner', envScope: ['e1'] }, 'me.settings'))).toBe('env_scope_denied');
   });
 
   describe('archived environments grant nothing (Q-65, T-238): companyEnvIds are the live environments of the company', () => {
@@ -178,6 +184,7 @@ describe('member against action', () => {
       expect(needsCompanyEnvs({ role: 'viewer', envScope: null }, 'services.view')).toBe(false);
       expect(needsCompanyEnvs({ role: 'admin', envScope: ['e1'] }, 'secrets.manage')).toBe(false);
       expect(needsCompanyEnvs({ role: 'viewer', envScope: ['e1'] }, 'org.leave')).toBe(false);
+      expect(needsCompanyEnvs({ role: 'viewer', envScope: ['e1'] }, 'me.settings')).toBe(false);
       expect(needsCompanyEnvs({ role: 'viewer', envScope: ['e1'] }, null)).toBe(false);
     });
 

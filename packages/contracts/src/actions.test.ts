@@ -56,6 +56,13 @@ describe('the action of every descriptor (T-144)', () => {
     for (const e of objectRoutes) expect([e.method, e.audited, e.idempotent], e.id).toEqual(['GET', false, false]);
   });
 
+  it('a self action (any valid scope, limited too, passes centrally) is only on routes about the caller, each with its own action (T-332)', () => {
+    const selfRoutes = ALL.filter((e) => e.action !== undefined && e.action !== null && actionReach(e.action) === 'self');
+    expect(selfRoutes.map((e) => `${e.id} ${String(e.action)}`).sort()).toEqual(
+      ['me.notificationRules.get me.settings', 'me.notificationRules.put me.settings', 'orgs.leave org.leave'],
+    );
+  });
+
   it('a few actions spelled out (the matrix of BUSINESS_LOGIC 1 and the routes that run on main)', () => {
     const find = (id: string): Endpoint | undefined => ALL.find((e) => e.id === id);
     const expected: Readonly<Record<string, string | null>> = {
@@ -66,6 +73,9 @@ describe('the action of every descriptor (T-144)', () => {
       'orgs.members.remove': 'members.manage',
       'orgs.invites.create': 'members.manage',
       'orgs.leave': 'org.leave',
+      // T-332: personal settings have an action of their own, not the one of leaving the company.
+      'me.notificationRules.get': 'me.settings',
+      'me.notificationRules.put': 'me.settings',
       'orgs.apiTokens.create': 'tokens.manage',
       'orgs.audit': 'audit.view',
       'orgs.export': 'org.export',

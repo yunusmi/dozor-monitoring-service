@@ -14,7 +14,7 @@ import type { ApiDatabase } from '../../app/tokens.ts';
 import type { RequestContext } from '../../app/context.ts';
 import { accessChangesProvider, announceAccessChange, type CommitHook, NoAccessChanges } from './access-changes.ts';
 import { environmentSetError, firstError, memberError } from './errors.ts';
-import { uniqueTeams } from './members.controller.ts';
+import { uniqueTeams } from './data.ts';
 import { inviteSnapshot } from './invites.controller.ts';
 import { acceptThrottleKey } from './accept.controller.ts';
 import { DEFAULT_INVITE_MAIL_LIMITS, InviteCooldown, inviteAddressKey } from './invite-limits.ts';
@@ -301,10 +301,11 @@ describe('the audit snapshot of an invite', () => {
   it('keeps no address, token or hash (PII policy, Q-62 4)', () => {
     const row = {
       id: '0190a5b0-0000-7000-8000-0000000000bb', orgId: '0190a5b0-0000-7000-8000-0000000000aa', email: 'person@example.invalid', role: 'viewer',
-      scopeKind: 'all', envScope: [], invitedBy: null, tokenHash: Buffer.alloc(32, 7), expiresAt: new Date(0), acceptedAt: null, createdAt: new Date(0),
+      scopeKind: 'all', envScope: [], teams: ['SRE'], invitedBy: null, tokenHash: Buffer.alloc(32, 7), expiresAt: new Date(0), acceptedAt: null, createdAt: new Date(0),
     } as unknown as Parameters<typeof inviteSnapshot>[0];
     const snapshot = inviteSnapshot(row);
-    expect(Object.keys(snapshot).sort()).toEqual(['env_scope', 'expires_at', 'id', 'invited_by', 'role']);
+    expect(Object.keys(snapshot).sort()).toEqual(['env_scope', 'expires_at', 'id', 'invited_by', 'role', 'teams']);
+    expect(snapshot['teams']).toEqual(['SRE']);
     expect(JSON.stringify(snapshot)).not.toMatch(/example\.invalid|0707/);
   });
 });

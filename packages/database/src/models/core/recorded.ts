@@ -222,5 +222,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0003-95-archived-env-scopes.cjs": "d394449470d980c5bcdd1da47fc4466bdb7a25a8bab3b5910de7060272d386f1",
   "0003-99-audit-sources.cjs": "6add7dc3c8599d14c52bfb9828b2805fdf5213870d4c0c265ceb36bf70b855bb",
   "0004-06-idempotency-janitor.cjs": "71be0aafce87de24790ad29a1c37e5052b6a34ee2885e70985c344754576bb11",
-  "0004-08-history-deleted-checks-idx.cjs": "a92c7d4572ea40e39c640b80ebbd4cd280f30be676f369c45d2e7e91ba9e24ba"
+  "0004-08-history-deleted-checks-idx.cjs": "a92c7d4572ea40e39c640b80ebbd4cd280f30be676f369c45d2e7e91ba9e24ba",
+  "0004-11-invite-teams.cjs": "e45fbddc412bfdb8476bb2a085169603438ee68079a95b8b1e7a1e4dde390502"
 };

@@ -321,6 +321,52 @@ describe('T2 invites', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it('T-249: names teams, comma-separated: repeats collapse, bounds are said before sending, none is fine', async () => {
+    const source = createFakeTeamSource();
+    await team(source);
+    click(await screen.findByRole('button', { name: 'Пригласить' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Пригласить в команду' });
+    const teams = within(dialog).getByLabelText('Команды');
+    expect(within(dialog).getByText('Необязательно. Через запятую: человек войдёт в эти команды, когда примет приглашение.')).toBeTruthy();
+    expect(teams.getAttribute('maxlength')).toBe(String(20 * 82));
+    fireEvent.change(within(dialog).getByLabelText(/Эл\. почта/), { target: { value: 'team@padelapp.club' } });
+    const send = within(dialog).getByRole('button', { name: 'Отправить приглашение' });
+
+    // 21 teams: refused before sending, the field says why
+    fireEvent.change(teams, { target: { value: Array.from({ length: 21 }, (_, i) => `t${i}`).join(', ') } });
+    expect(await within(dialog).findByText('Не больше 20 команд.')).toBeTruthy();
+    expect(teams.getAttribute('aria-invalid')).toBe('true');
+    click(send);
+    // a name of 81 characters
+    fireEvent.change(teams, { target: { value: `Backend, ${'к'.repeat(81)}` } });
+    expect(await within(dialog).findByText('Название команды — не длиннее 80 символов.')).toBeTruthy();
+    click(send);
+    expect(source.calls).not.toContain('createInvite');
+
+    fireEvent.change(teams, { target: { value: ' Backend, ML,, Backend ' } });
+    await waitFor(() => { expect(within(dialog).queryByText(/Не больше|не длиннее/)).toBeNull(); });
+    expect(teams.getAttribute('aria-invalid')).not.toBe('true');
+    click(send);
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(source.invites.find((i) => i.email === 'team@padelapp.club')).toMatchObject({ teams: ['Backend', 'ML'] });
+
+    // without teams the invite names none
+    click(await screen.findByRole('button', { name: 'Пригласить' }));
+    const second = await screen.findByRole('dialog', { name: 'Пригласить в команду' });
+    fireEvent.change(within(second).getByLabelText(/Эл\. почта/), { target: { value: 'plain@padelapp.club' } });
+    click(within(second).getByRole('button', { name: 'Отправить приглашение' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(source.invites.find((i) => i.email === 'plain@padelapp.club')).toMatchObject({ teams: [] });
+  });
+
+  it('T-249: the teams field speaks English', async () => {
+    await team(createFakeTeamSource(), { role: 'owner', locale: 'en' });
+    click(await screen.findByRole('button', { name: 'Invite' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Invite to the team' });
+    fireEvent.change(within(dialog).getByLabelText('Teams'), { target: { value: 'x'.repeat(81) } });
+    expect(await within(dialog).findByText('A team name has at most 80 characters.')).toBeTruthy();
+  });
+
   const limited = (retryAfter?: string) =>
     new ApiError({ code: 'rate_limited', status: 429, message: 'x', headers: new Headers(retryAfter === undefined ? {} : { 'Retry-After': retryAfter }) });
   async function resendLimited(error: ApiError, who: Who = OWNER) {

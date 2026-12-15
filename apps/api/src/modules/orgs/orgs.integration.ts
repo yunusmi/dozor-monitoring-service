@@ -9,7 +9,7 @@ import { ErrorResponse } from '@dozor/contracts/common';
 import { Invite, InvitePreview, Member, Org } from '@dozor/contracts/orgs';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { decrypt } from '@dozor/crypto/envelope';
-import { parseToken, verifyToken } from '@dozor/crypto/tokens';
+import { issueToken, parseToken, verifyToken } from '@dozor/crypto/tokens';
 import { type TenantScope, uuidv7 } from '@dozor/database/client';
 import { findInviteByHash } from '@dozor/database/models/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -568,6 +568,137 @@ describe('invites', () => {
     expect(await accept(t.company, tokenOf(narrowed.id))).toMatchObject({ envScope: [t.staging] });
     await expect(accept(t.company, tokenOf(gone.id))).rejects.toMatchObject({ code: 'invalid_state' });
   });
+
+  // ---- T-249: teams on an invite (free labels, Q-62 9) ----
+
+  const teamsOf = (company: Company, userId: string): Promise<string[] | null> =>
+    db.tenant(company.orgId, async ({ models, transaction }) => {
+      const row = await models.Membership.findOne({ where: { userId }, transaction });
+      return row === null ? null : [...row.teams];
+    });
+  const storedTeams = (company: Company, inviteId: string): Promise<string[] | null> =>
+    db.tenant(company.orgId, async ({ models, transaction }) => {
+      const row = await models.Invite.findOne({ where: { id: inviteId }, transaction });
+      return row === null ? null : [...row.teams];
+    });
+
+  it('T-249: teams are stored without repeats in the order sent, answered, listed and audited; none and [] are no teams', async () => {
+    const t = await team();
+    const answer = await invite(t, t.admin, { email: email(), role: 'viewer', teams: ['SRE', 'Платформа', 'SRE', 'sre'] });
+    expect(answer.status).toBe(201);
+    const created = Invite.parse(answer.body);
+    // exact labels: `SRE` and `sre` are two teams, as for a member PATCH
+    expect(created.teams).toEqual(['SRE', 'Платформа', 'sre']);
+    expect(await storedTeams(t.company, created.id)).toEqual(['SRE', 'Платформа', 'sre']);
+    const [entry] = await audit(t.company, 'orgs.invites.create');
+    expect(entry?.diff).toMatchObject({ after: { teams: ['SRE', 'Платформа', 'sre'] } });
+    const listed = (await call(`${t.org}/invites`, t.admin)).body as unknown as unknown[];
+    expect(listed.map((row) => Invite.parse(row).teams)).toEqual([['SRE', 'Платформа', 'sre']]);
+
+    for (const body of [{}, { teams: [] }]) {
+      const none = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer', ...body })).body);
+      expect(none.teams).toEqual([]);
+      expect(await storedTeams(t.company, none.id)).toEqual([]);
+    }
+  });
+
+  it('T-249: more than 20, empty, blank, too long or not text: 400 on body.teams, nothing written and no letter', async () => {
+    const t = await team();
+    const twenty = Array.from({ length: 20 }, (_, i) => `team-${i}`);
+    expect((await invite(t, t.admin, { email: email(), role: 'viewer', teams: twenty })).status).toBe(201);
+    const lettersBefore = letters.length;
+    for (const teams of [[...twenty, 'one more'], [''], ['  '], ['к'.repeat(81)], ['ok', 1], 'SRE', null]) {
+      const refused = errorOf(await invite(t, t.admin, { email: email(), role: 'viewer', teams }));
+      expect(refused.code, JSON.stringify(teams)).toBe('validation_failed');
+      expect(refused.field, JSON.stringify(teams)).toMatch(/^body\.teams/);
+    }
+    // 25 entries that collapse to fewer than 20 are refused all the same: the bound is of the request, as for a member PATCH
+    expect(errorOf(await invite(t, t.admin, { email: email(), role: 'viewer', teams: Array.from({ length: 25 }, () => 'SRE') }))).toMatchObject({ code: 'validation_failed' });
+    expect(letters.length).toBe(lettersBefore);
+    expect(await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.count({ transaction }))).toBe(1);
+  });
+
+  it('T-249: acceptance makes the member with the teams of the invite, in the same insert; the audit names them', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'engineer', env_scope: [t.staging], teams: ['SRE', 'Платформа'] })).body);
+    const accepted = (await accept(t.company, tokenOf(created.id))) as { userId: string };
+    expect(await teamsOf(t.company, accepted.userId)).toEqual(['SRE', 'Платформа']);
+    const [entry] = await audit(t.company, 'invites.accept');
+    expect(entry?.diff).toMatchObject({ after: { role: 'engineer', env_scope: [t.staging], teams: ['SRE', 'Платформа'], invite_id: created.id } });
+    const members = Member.array().parse((await call(`${t.org}/members`, t.admin)).body);
+    expect(members.find((m) => m.user_id === accepted.userId)?.teams).toEqual(['SRE', 'Платформа']);
+    // an invite without teams makes a member without teams
+    const plain = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const plainMember = (await accept(t.company, tokenOf(plain.id))) as { userId: string };
+    expect(await teamsOf(t.company, plainMember.userId)).toEqual([]);
+  });
+
+  it('T-249: an acceptance that fails after the insert leaves neither the member nor its teams, and the invite usable', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer', teams: ['SRE'] })).body);
+    const letter = tokenOf(created.id);
+    const parsed = parseToken(letter.token.expose(), 'invite');
+    if (parsed === null) throw new Error('not an invite token');
+    const found = await findInviteByHash(db, parsed.hash);
+    if (found === null) throw noInvite();
+    const userId = uuidv7();
+    // The audit entry is the last write of the acceptance, after the membership insert: its failure rolls the whole transaction back.
+    const failing = (): Promise<void> => Promise.reject(new Error('audit refused'));
+    await expect(
+      db.tenant(t.company.orgId, { userId }, async (scope) => {
+        await scope.models.User.create({ id: userId, email: letter.email, locale: 'ru', timezone: 'Europe/Moscow', name: 'New' }, { transaction: scope.transaction });
+        return acceptInvite(scope, userId, found.inviteId, parsed.hash, new Date(), failing);
+      }),
+    ).rejects.toThrow('audit refused');
+    expect(await teamsOf(t.company, userId)).toBeNull();
+    const row = await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.findOne({ where: { id: created.id }, transaction }));
+    expect(row?.acceptedAt).toBeNull();
+    const accepted = (await accept(t.company, letter)) as { userId: string };
+    expect(await teamsOf(t.company, accepted.userId)).toEqual(['SRE']);
+  });
+
+  it('T-249: an invite made before the column (no teams written) is accepted without teams', async () => {
+    const t = await team();
+    // as the code of before T-249 wrote it: an INSERT without the column, which keeps its default
+    const issued = issueToken('invite');
+    const letter: Captured = { inviteId: uuidv7(), locale: 'ru', token: issued.token, email: email(), invitedBy: t.admin.userId };
+    await db.tenant(t.company.orgId, ({ query, orgId }) =>
+      query(
+        `INSERT INTO invites (org_id, id, email, role, scope_kind, env_scope, invited_by, token_hash, expires_at)
+         VALUES ($1, $2, $3, 'viewer', 'all', '{}', $4, $5, now() + interval '1 day')`,
+        [orgId, letter.inviteId, letter.email, t.admin.userId, Buffer.from(issued.hash)],
+      ),
+    );
+    expect(await storedTeams(t.company, letter.inviteId)).toEqual([]);
+    const accepted = (await accept(t.company, letter)) as { userId: string };
+    expect(await teamsOf(t.company, accepted.userId)).toEqual([]);
+  });
+
+  it('T-249: the teams of an invite are fixed: a resend keeps them, and the resent link joins them', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer', teams: ['Платформа', 'SRE'] })).body);
+    later();
+    const resent = Invite.parse((await call(`${t.org}/invites/${created.id}/resend`, t.owner, { method: 'POST', key: randomUUID() })).body);
+    expect(resent).toMatchObject({ id: created.id, teams: ['Платформа', 'SRE'] });
+    const [entry] = await audit(t.company, 'orgs.invites.resend');
+    // the audit keeps what changed: the sender and the expiry, not the teams
+    expect(entry?.diff).toMatchObject({ before: { invited_by: t.admin.userId }, after: { invited_by: t.owner.userId } });
+    expect(JSON.stringify(entry?.diff)).not.toContain('teams');
+    expect(await storedTeams(t.company, created.id)).toEqual(['Платформа', 'SRE']);
+    const second = letters.filter((l) => l.inviteId === created.id).at(-1);
+    if (second === undefined) throw new Error('no second letter');
+    const accepted = (await accept(t.company, second)) as { userId: string };
+    expect(await teamsOf(t.company, accepted.userId)).toEqual(['Платформа', 'SRE']);
+  });
+
+  it('T-249: the web acceptance (new account) joins the teams too', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer', teams: ['SRE'] })).body);
+    const answer = await acceptCall(tokenOf(created.id).token.expose(), { body: { name: 'Новый', password: PASSWORD } });
+    expect(answer.status).toBe(200);
+    const userId = (answer.body as { user: { id: string } }).user.id;
+    expect(await teamsOf(t.company, userId)).toEqual(['SRE']);
+  });
 // ---- T-158: list, resend, revoke ----
 
   const listOf = async (t: Awaited<ReturnType<typeof team>>, by: Person): Promise<Answer> => call(`${t.org}/invites`, by);
@@ -978,7 +1109,7 @@ describe('invites', () => {
     const t = await team();
     await named(t, 'Падел Клуб', 'Аня Ковалёва');
     const address = email();
-    const created = Invite.parse((await invite(t, t.admin, { email: address, role: 'engineer', env_scope: [t.staging] })).body);
+    const created = Invite.parse((await invite(t, t.admin, { email: address, role: 'engineer', env_scope: [t.staging], teams: ['Платформа', 'SRE'] })).body);
     const token = tokenOf(created.id).token.expose();
     const auditBefore = await db.tenant(t.company.orgId, ({ models, transaction }) => models.AuditLog.count({ transaction }));
 
@@ -987,7 +1118,16 @@ describe('invites', () => {
     expect(answer.headers.get('cache-control')).toBe('no-store');
     const body: unknown = JSON.parse(answer.text);
     expect(InvitePreview.parse(body)).toEqual(body);
-    expect(body).toEqual({ org_name: 'Падел Клуб', email: address, role: 'engineer', env_scope: ['staging'], inviter_name: 'Аня Ковалёва', expires_at: created.expires_at });
+    // T-249: the teams as stored, in their order
+    expect(body).toEqual({
+      org_name: 'Падел Клуб',
+      email: address,
+      role: 'engineer',
+      env_scope: ['staging'],
+      inviter_name: 'Аня Ковалёва',
+      teams: ['Платформа', 'SRE'],
+      expires_at: created.expires_at,
+    });
     for (const hidden of [created.id, t.company.orgId, t.admin.userId, t.admin.email, t.staging, 'dz_inv_', 'hash']) expect(answer.text).not.toContain(hidden);
 
     // A read: no audit entry, the invite unchanged; a second look answers the same; the link is still accepted afterwards.
@@ -998,7 +1138,7 @@ describe('invites', () => {
     // Without a limit: every environment, null; a sender whose account has no name: null.
     await db.user(t.owner.userId, ({ models, transaction }) => models.User.update({ name: null }, { where: { id: t.owner.userId }, transaction }));
     const all = Invite.parse((await invite(t, t.owner, { email: email(), role: 'viewer' })).body);
-    expect(JSON.parse((await previewCall(tokenOf(all.id).token.expose())).text)).toMatchObject({ env_scope: null, role: 'viewer', inviter_name: null });
+    expect(JSON.parse((await previewCall(tokenOf(all.id).token.expose())).text)).toMatchObject({ env_scope: null, role: 'viewer', inviter_name: null, teams: [] });
   });
 
   it('preview: the scope shows the environments acceptance would keep, in their order; an archived one is not shown', async () => {

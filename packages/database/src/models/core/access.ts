@@ -127,7 +127,8 @@ export const access: AreaAccess = {
     },
     invites: tenant(
       siud(
-        ['org_id', 'id', 'email', 'role', 'scope_kind', 'env_scope', 'invited_by', 'token_hash', 'expires_at', 'accepted_at'],
+        // teams (migration 0004-11, T-249): written once with the invite, no UPDATE.
+        ['org_id', 'id', 'email', 'role', 'scope_kind', 'env_scope', 'invited_by', 'token_hash', 'expires_at', 'accepted_at', 'teams'],
         // env_scope (migration 0003-95, T-177): only the janitor of the worker writes it, to strip environments archived > 30 days ago.
         ['token_hash', 'expires_at', 'accepted_at', 'env_scope'],
       ),

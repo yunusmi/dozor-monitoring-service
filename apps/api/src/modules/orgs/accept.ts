@@ -12,7 +12,7 @@
 //   3. core decides (validateInviteAcceptance): expired, used, already a member, a stored role or scope that is no longer valid;
 //   4. environments deleted since are dropped from the scope; a limited invite with none left is invalid (Q-62 2);
 //   5. accepted_at is set by a conditional update (accepted_at IS NULL and not expired): of two acceptances at once exactly one wins;
-//   6. the membership is inserted and audited.
+//   6. the membership is inserted with the role, the scope and the teams of the invite (T-249), and audited.
 // An invite that is expired, used or gone answers exactly like an unknown token (token_invalid): the link says nothing about its state.
 //
 // Locks and the sender leaving (T-031 review): the order here is company row, invite FOR UPDATE, sender's membership FOR SHARE. Deleting
@@ -120,7 +120,9 @@ export async function acceptInvite(
   );
   if (updated !== 1) throw noInvite();
 
-  const member = await models.Membership.create({ orgId, userId, role: invite.role, ...fromEnvScope(envScope) }, { transaction });
+  // The teams of the invite (T-249) go into this same insert: the person joins the company and its teams at once, or not at all. They are
+  // labels without a table (Q-62 9), so nothing about them can have gone since the invite; invites.teams has the CHECK of memberships.teams.
+  const member = await models.Membership.create({ orgId, userId, role: invite.role, ...fromEnvScope(envScope), teams: [...invite.teams] }, { transaction });
   await record(scope, { action: 'invites.accept', objectType: 'member', objectId: userId, after: { ...memberSnapshot(member), invite_id: invite.id } });
   return { orgId, userId, role: member.role, envScope };
 }

@@ -8,6 +8,7 @@ import { type Endpoint, SECRET_NAME_PATTERN, SecretRef, pathParamNames } from '.
 import { boundsOf, isStrictObject, nodeOf, rec, walk } from './common/schema-walk.ts';
 import { ENDPOINT_TABLE } from './endpoint-table.ts';
 import { leakedNames } from './leaks.ts';
+import { Invite, InvitePreview, InviteRequest, MAX_TEAMS, Member, TeamsInput, UpdateMemberRequest, invitesPreview, orgsInvitesCreate } from './orgs/index.ts';
 import { tableRow } from './table-row.ts';
 
 const SRC = dirname(fileURLToPath(import.meta.url));
@@ -327,6 +328,47 @@ describe('responses tolerate additions (mobile clients in the field are older th
       }
     }
     expect(bad).toEqual([]);
+  });
+});
+
+describe('teams on an invite (T-249, Q-62 9)', () => {
+  const invite = { email: 'new@example.com', role: 'viewer' } as const;
+  const twenty = Array.from({ length: MAX_TEAMS }, (_, i) => `team ${i}`);
+  const answered = {
+    id: '00000000-0000-4000-8000-000000000001',
+    email: 'new@example.com',
+    role: 'viewer',
+    env_scope: null,
+    expires_at: '2026-12-22T10:00:00.000Z',
+    accepted_at: null,
+  };
+
+  it('the body takes no teams (an old client), none, up to 20 labels, repeats and any letters', () => {
+    for (const body of [invite, { ...invite, teams: [] }, { ...invite, teams: twenty }, { ...invite, teams: ['SRE', 'SRE'] }, { ...invite, teams: ['Платформа', ' a b '] }]) {
+      expect(orgsInvitesCreate.body.safeParse(body).success, JSON.stringify(body)).toBe(true);
+    }
+  });
+
+  it('the body refuses 21 labels, an empty, blank or 81-character label, a label that is no text, and null', () => {
+    const bad: unknown[] = [[...twenty, 'one more'], [''], [' \t'], ['к'.repeat(81)], ['ok', 7], ['ok', null], null, 'SRE', [['SRE']], ['a\u0000b']];
+    for (const teams of bad) expect(InviteRequest.safeParse({ ...invite, teams }).success, JSON.stringify(teams)).toBe(false);
+    expect(InviteRequest.safeParse({ ...invite, teams: ['к'.repeat(80)] }).success).toBe(true);
+  });
+
+  it('an invite and a member PATCH use one schema of teams, and answers one bound', () => {
+    expect(InviteRequest.shape.teams.unwrap()).toBe(TeamsInput);
+    expect(UpdateMemberRequest.shape.teams.unwrap()).toBe(TeamsInput);
+    expect(Invite.shape.teams).toBe(Member.shape.teams);
+    expect(InvitePreview.shape.teams).toBe(Member.shape.teams);
+  });
+
+  it('an invite and the preview always answer their teams', () => {
+    expect(Invite.safeParse({ ...answered, teams: ['SRE'] }).success).toBe(true);
+    expect(Invite.safeParse(answered).success).toBe(false);
+    expect(Invite.safeParse({ ...answered, teams: [...twenty, 'x'] }).success).toBe(false);
+    const preview = { org_name: 'Acme', email: 'new@example.com', role: 'viewer', env_scope: null, inviter_name: null, expires_at: answered.expires_at };
+    expect(invitesPreview.response.safeParse({ ...preview, teams: [] }).success).toBe(true);
+    expect(invitesPreview.response.safeParse(preview).success).toBe(false);
   });
 });
 

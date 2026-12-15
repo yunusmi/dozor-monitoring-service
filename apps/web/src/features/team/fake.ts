@@ -44,6 +44,8 @@ export function createFakeTeamSource(options: FakeTeamOptions = {}): FakeTeam {
     email: input.email,
     role: input.role,
     env_scope: input.envScope === null ? null : [...input.envScope],
+    // as the server stores them: without repeats, the first kept
+    teams: [...new Set(input.teams)],
     expires_at: new Date(now() + 7 * DAY).toISOString(),
     accepted_at: null,
   });
@@ -154,8 +156,8 @@ export const SAMPLE_MEMBERS: readonly TeamMember[] = [
 
 export function sampleInvites(now: number): TeamInvite[] {
   return [
-    { id: 'inv-dima', email: 'dima@padelapp.club', role: 'engineer', env_scope: null, expires_at: new Date(now + 5 * DAY).toISOString(), accepted_at: null },
-    { id: 'inv-old', email: 'stas@padelapp.club', role: 'viewer', env_scope: [ENV_STAGING], expires_at: new Date(now - 2 * DAY).toISOString(), accepted_at: null },
+    { id: 'inv-dima', email: 'dima@padelapp.club', role: 'engineer', env_scope: null, teams: ['Backend'], expires_at: new Date(now + 5 * DAY).toISOString(), accepted_at: null },
+    { id: 'inv-old', email: 'stas@padelapp.club', role: 'viewer', env_scope: [ENV_STAGING], teams: [], expires_at: new Date(now - 2 * DAY).toISOString(), accepted_at: null },
   ];
 }
 

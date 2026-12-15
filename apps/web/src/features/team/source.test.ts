@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createHttpTeamSource, parseCreatedToken, parseInvites, parseMembers, parseTokens, type TeamSource } from './source';
+import { createHttpTeamSource, parseCreatedToken, parseInvite, parseInvites, parseMembers, parseTokens, type TeamSource } from './source';
 
 const UUID = '5b1f6f3a-8d3e-4c63-9a52-0d3b6f1c2a11';
 const TOKEN_ROW = { id: UUID, name: 'CI', scopes: ['deploys:write'], env_scope: null, expires_at: null, last_used_at: null, created_by: UUID, prefix: 'dz_ci_7f' };
@@ -38,6 +38,26 @@ describe('tolerant list parsing', () => {
   });
 });
 
+describe('invites with teams (T-249)', () => {
+  const INVITE_ROW = { id: UUID, email: 'a@b.cd', role: 'viewer', env_scope: null, expires_at: '2026-12-22T10:00:00.000Z', accepted_at: null };
+  it('reads the teams of an invite, and none when a server of before T-249 leaves them out', () => {
+    expect(parseInvite({ ...INVITE_ROW, teams: ['Backend'] }).teams).toEqual(['Backend']);
+    expect(parseInvite(INVITE_ROW).teams).toEqual([]);
+    expect(parseInvites({ items: [INVITE_ROW, { ...INVITE_ROW, teams: ['ML'] }] }).map((i) => i.teams)).toEqual([[], ['ML']]);
+  });
+  it('still refuses teams that are not a list of text', () => {
+    expect(() => parseInvite({ ...INVITE_ROW, teams: 'Backend' })).toThrow();
+    expect(() => parseInvite({ ...INVITE_ROW, teams: null })).toThrow();
+    expect(() => parseInvite({ ...INVITE_ROW, teams: [1] })).toThrow();
+  });
+  it('the answers of create and resend go through the same reading', async () => {
+    const { source, calls } = http();
+    await source.createInvite({ email: 'a@b.cd', role: 'viewer', envScope: null, teams: [] }, 'key-62345678');
+    await source.resendInvite('i1', 'key-72345678');
+    for (const call of calls) expect(call.parse(INVITE_ROW)).toMatchObject({ teams: [] });
+  });
+});
+
 describe('the HTTP source', () => {
   it('builds company paths, escapes ids and sends the bodies of the contract', async () => {
     const { source, calls } = http();
@@ -46,7 +66,7 @@ describe('the HTTP source', () => {
     await source.updateMember('u/1', { role: 'viewer' });
     await source.updateMember('u1', { envScope: ['e1'] });
     await source.removeMember('u1');
-    await source.createInvite({ email: 'a@b.cd', role: 'engineer', envScope: null }, 'key-12345678');
+    await source.createInvite({ email: 'a@b.cd', role: 'engineer', envScope: null, teams: [] }, 'key-12345678');
     await source.resendInvite('i1', 'key-22345678');
     await source.revokeInvite('i1');
     await source.createToken({ name: 'CI', scopes: ['deploys:write'], envScope: null, expiresAt: null }, 'key-32345678');
@@ -69,6 +89,15 @@ describe('the HTTP source', () => {
     expect(calls[7]).toMatchObject({ idempotencyKey: 'key-32345678', body: { name: 'CI', scopes: ['deploys:write'], env_scope: null, expires_at: null } });
     // only the POSTs carry a key
     expect(calls.filter((c) => c.idempotencyKey !== undefined)).toHaveLength(3);
+  });
+
+  it('T-249: sends the teams of an invite only when there are some (a server of before T-249 refuses an unknown field)', async () => {
+    const { source, calls } = http();
+    await source.createInvite({ email: 'a@b.cd', role: 'viewer', envScope: ['e1'], teams: ['Backend', 'ML'] }, 'key-42345678');
+    await source.createInvite({ email: 'b@b.cd', role: 'viewer', envScope: null, teams: [] }, 'key-52345678');
+    expect(calls[0]?.body).toEqual({ email: 'a@b.cd', role: 'viewer', env_scope: ['e1'], teams: ['Backend', 'ML'] });
+    expect(calls[1]?.body).toEqual({ email: 'b@b.cd', role: 'viewer', env_scope: null });
+    expect(calls[1]?.body).not.toHaveProperty('teams');
   });
 
   it('reads the token answer through parseCreatedToken', async () => {

@@ -65,26 +65,41 @@ export const UpdateOrgRequest = z.strictObject({
 
 export const OrgParams = z.strictObject({ org: OrgRef });
 
+/**
+ * Teams of a member or of an invite: free labels (memberships.teams, invites.teams), no table of teams and no ids (Q-62 9). At most
+ * `MAX_TEAMS`, each 1 to 80 characters and not blank, as the CHECK of both columns. The API stores them without repeats (the first
+ * occurrence is kept, the order of the request otherwise), so a request with a repeat is accepted and answered without it.
+ */
+export const MAX_TEAMS = 20;
+export const TeamsInput = z.array(text(80, 1)).max(MAX_TEAMS);
+/** Teams as answered. */
+export const Teams = list(text(80), MAX_TEAMS);
+
 export const Member = z.object({
   user_id: Uuid,
   email: Email,
   name: text(120).nullable(),
   role: Role,
   env_scope: EnvScope,
-  teams: list(text(80), 20),
+  teams: Teams,
 });
 export const UpdateMemberRequest = z.strictObject({
   role: AssignableRole.optional(),
   env_scope: EnvScope.optional(),
-  teams: z.array(text(80, 1)).max(20).optional(),
+  teams: TeamsInput.optional(),
 });
 
-export const InviteRequest = z.strictObject({ email: Email, role: AssignableRole, env_scope: EnvScope.optional() });
+/**
+ * `teams` (T-249): the teams the person joins when they accept; left out or empty: none. Fixed with the invite (a resend keeps them).
+ */
+export const InviteRequest = z.strictObject({ email: Email, role: AssignableRole, env_scope: EnvScope.optional(), teams: TeamsInput.optional() });
 export const Invite = z.object({
   id: Uuid,
   email: Email,
   role: Role,
   env_scope: EnvScope,
+  /** T-249: the teams of the invite, without repeats; an empty list when it names none (also every invite made before T-249). */
+  teams: Teams,
   expires_at: Timestamp,
   accepted_at: Timestamp.nullable(),
 });
@@ -103,6 +118,7 @@ export const InviteTokenParams = z.strictObject({ token: text(512, 1) });
  *     (open product point, see the orgs module of the API). Masked it is not an address, hence a plain bounded text.
  *   - `env_scope`: the NAMES of the environments the invite is limited to (null: every environment), not their ids.
  *   - `inviter_name`: the display name of the person who sent it; null when their account has none.
+ *   - `teams` (T-249): the teams the person joins (labels, shown as they are stored); an empty list when the invite names none.
  */
 export const InvitePreview = z.object({
   org_name: Name,
@@ -110,6 +126,7 @@ export const InvitePreview = z.object({
   role: Role,
   env_scope: list(Name, MAX_ENV_SCOPE).nullable(),
   inviter_name: text(120).nullable(),
+  teams: Teams,
   expires_at: Timestamp,
 });
 

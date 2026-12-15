@@ -10,7 +10,7 @@ import { fromEnvScope, toEnvScope } from '@dozor/database/models/core';
 import type { TenantScope } from '@dozor/database/client';
 import type { z } from 'zod';
 import { ApiError, type ApiModels, Ctx, findMemberByEmail, type Member, Route, type RequestContext } from '../../app/index.ts';
-import { companyEnvIds, envScopeOf, loadOrg, memberOf, tenantOf } from './data.ts';
+import { companyEnvIds, envScopeOf, loadOrg, memberOf, tenantOf, uniqueTeams } from './data.ts';
 import { refuse } from './errors.ts';
 import { INVITE_DELIVERY, type InviteDelivery, type InviteLocale } from './invite-delivery.ts';
 import { assertCompanyLetterBudget, INVITE_COOLDOWN, INVITE_LIMITS, type InviteCooldown, type InviteMailLimits, rateLimited } from './invite-limits.ts';
@@ -23,6 +23,7 @@ export function inviteResponse(row: InviteRow): z.input<typeof InviteResponse> {
     email: row.email,
     role: row.role,
     env_scope: envScopeOf(row),
+    teams: [...row.teams],
     expires_at: row.expiresAt.toISOString(),
     accepted_at: row.acceptedAt === null ? null : row.acceptedAt.toISOString(),
   };
@@ -33,9 +34,10 @@ export function inviteResponse(row: InviteRow): z.input<typeof InviteResponse> {
  * and outlives the invite row (revoked, replaced, retention of 90 days, Q-62 3); an address there would be personal data of somebody
  * who never joined, beyond the reach of the pseudonym rule of Q-62 4 (which replaces names of accounts). The invite id says which
  * invite it was while the row exists; an accepted invite is tied to the user id of the new member by the `invites.accept` entry.
+ * The teams (T-249) are kept like those of a member (memberSnapshot): labels of the company, no personal data.
  */
 export function inviteSnapshot(row: InviteRow): Record<string, unknown> {
-  return { id: row.id, role: row.role, env_scope: toEnvScope(row), invited_by: row.invitedBy, expires_at: row.expiresAt };
+  return { id: row.id, role: row.role, env_scope: toEnvScope(row), teams: [...row.teams], invited_by: row.invitedBy, expires_at: row.expiresAt };
 }
 
 const noSuchInvite = (): ApiError => new ApiError('not_found', 'no such invite');
@@ -114,16 +116,22 @@ export class InvitesController {
     const actor = memberOf(ctx);
     const { email, role } = ctx.body;
     const envScope = ctx.body.env_scope ?? null;
+    // Free labels (Q-62 9): bounded by the contract and the CHECK of the column, repeats collapsed as for a member PATCH.
+    const teams = uniqueTeams(ctx.body.teams ?? []);
     // The company row first (NO KEY UPDATE: foreign-key inserts are not blocked). A lock on the invites of the address locks nothing
     // when there are none, so two invites to the same new address at once would both stay. An advisory lock per (company, address)
     // would be narrower, but the statement filter of @dozor/database refuses advisory locks.
     await loadOrg(scope, 'change');
     await checkInvite(scope, actor, email, role, envScope);
     const release = await this.#mayMail(scope, scope.orgId, email, ctx.now);
-    return this.#reserved(release, () => this.#create(ctx, actor, email, role, envScope));
+    return this.#reserved(release, () => this.#create(ctx, actor, { email, role, envScope, teams }));
   }
 
-  async #create(ctx: RequestContext<typeof orgsInvitesCreate>, actor: Member, email: string, role: 'admin' | 'engineer' | 'viewer', envScope: readonly string[] | null): Promise<unknown> {
+  async #create(
+    ctx: RequestContext<typeof orgsInvitesCreate>,
+    actor: Member,
+    { email, role, envScope, teams }: { email: string; role: 'admin' | 'engineer' | 'viewer'; envScope: readonly string[] | null; teams: string[] },
+  ): Promise<unknown> {
     const scope = tenantOf(ctx);
     const { models, transaction, orgId } = scope;
     // A new invite to the same address replaces the ones not accepted (the link that was lost is useless, the new one counts): they
@@ -136,7 +144,7 @@ export class InvitesController {
 
     const issued = issueToken('invite');
     const row = await models.Invite.create(
-      { orgId, email, role, ...fromEnvScope(envScope), invitedBy: actor.userId, tokenHash: issued.hash, expiresAt: new Date(inviteExpiresAt(ctx.now.getTime())) },
+      { orgId, email, role, ...fromEnvScope(envScope), teams, invitedBy: actor.userId, tokenHash: issued.hash, expiresAt: new Date(inviteExpiresAt(ctx.now.getTime())) },
       { transaction },
     );
     await ctx.audit.record({ objectType: 'invite', objectId: row.id, after: inviteSnapshot(row) });
@@ -170,7 +178,18 @@ export class InvitesController {
     const issued = issueToken('invite');
     await models.Invite.destroy({ where: { id: old.id }, transaction });
     const row = await models.Invite.create(
-      { orgId, id: old.id, email: old.email, role: old.role, ...fromEnvScope(stored), invitedBy: actor.userId, tokenHash: issued.hash, expiresAt: new Date(inviteExpiresAt(ctx.now.getTime())) },
+      // The teams stay as they were made (T-249): a resend changes the link, the sender and the expiry, nothing the person gets.
+      {
+        orgId,
+        id: old.id,
+        email: old.email,
+        role: old.role,
+        ...fromEnvScope(stored),
+        teams: [...old.teams],
+        invitedBy: actor.userId,
+        tokenHash: issued.hash,
+        expiresAt: new Date(inviteExpiresAt(ctx.now.getTime())),
+      },
       { transaction },
     );
     await ctx.audit.record({ objectType: 'invite', objectId: row.id, before, after: inviteSnapshot(row) });

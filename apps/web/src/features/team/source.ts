@@ -11,7 +11,10 @@ import type { useApi } from '../../app/public';
  *   GET    /orgs/{org}/members                      -> Member[]            any member
  *   PATCH  /orgs/{org}/members/{user}               {role?, env_scope?}    admin
  *   DELETE /orgs/{org}/members/{user}                                      admin
- *   POST   /orgs/{org}/invites                      {email, role, env_scope?} -> Invite   admin
+ *   POST   /orgs/{org}/invites                      {email, role, env_scope?, teams?} -> Invite   admin
+ *          `teams` (T-249): free labels the person joins on acceptance, at most 20 of 1..80 characters; the server collapses repeats.
+ *          Sent only when the form names some, so a server of before T-249 (whose body is strict) still takes an invite without teams.
+ *          `Invite.teams` is read as [] when a server of before T-249 leaves it out.
  *   GET    /orgs/{org}/api-tokens                   -> ApiToken[]          admin
  *   POST   /orgs/{org}/api-tokens                   {name, scopes, env_scope, expires_at} -> CreatedApiToken (the only answer with `token`)
  *   DELETE /orgs/{org}/api-tokens/{id}                                     admin
@@ -21,7 +24,8 @@ import type { useApi } from '../../app/public';
  *                          `{items: Invite[]}` like the other lists of the contract.
  *   2. Resending:         POST   /orgs/{org}/invites/{id}/resend      -> Invite     (admin). New 7-day link, new expires_at.
  *   3. Revoking:          DELETE /orgs/{org}/invites/{id}             -> 204        (admin).
- *   4. Teams of a member are editable on the API (`teams`) but T1 only shows them; no UI for editing them here.
+ *   4. Teams of a member are editable on the API (`teams`) but T1 only shows them; no UI for editing them here. An invite names its
+ *      teams in the invite form (T-249).
  *   5. `Invite.role` may be `owner` in the schema; the UI shows it but never offers it (AssignableRole).
  *
  * Who may see the members at all is Q-57 (open): the members route is company-level for now, like `view` in @dozor/core rbac.
@@ -49,6 +53,8 @@ export interface InviteInput {
   readonly email: string;
   readonly role: AssignableRole;
   readonly envScope: EnvScope;
+  /** The teams the person joins on acceptance (T-249); empty: none. */
+  readonly teams: readonly string[];
 }
 export interface MemberPatch {
   readonly role?: AssignableRole;
@@ -98,10 +104,14 @@ export function parseMembers(raw: unknown): TeamMember[] {
 export function parseTokens(raw: unknown): TeamToken[] {
   return [...TOKENS.parse(rows(raw))];
 }
+/** One invite; `teams` left out (a server of before T-249) is read as none. */
+export function parseInvite(raw: unknown): TeamInvite {
+  return INVITE.parse(isRecord(raw) && !('teams' in raw) ? { ...raw, teams: [] } : raw);
+}
 export function parseInvites(raw: unknown): TeamInvite[] {
   const list = rows(raw);
   if (!Array.isArray(list)) throw new TypeError('invites: the answer is not a list');
-  return list.map((row: unknown) => INVITE.parse(row));
+  return list.map(parseInvite);
 }
 
 /** The token value lives only in the object this returns; the caller must not put it anywhere but the dialog that shows it. */
@@ -130,10 +140,10 @@ export function createHttpTeamSource(api: ReturnType<typeof useApi>, orgId: stri
         method: 'POST',
         idempotencyKey: key,
         path: `${org}/invites`,
-        body: { email: input.email, role: input.role, env_scope: input.envScope },
-        parse: (raw) => INVITE.parse(raw),
+        body: { email: input.email, role: input.role, env_scope: input.envScope, ...(input.teams.length === 0 ? {} : { teams: [...input.teams] }) },
+        parse: parseInvite,
       }),
-    resendInvite: (inviteId, key) => api.request({ method: 'POST', idempotencyKey: key, path: `${org}/invites/${id(inviteId)}/resend`, parse: (raw) => INVITE.parse(raw) }),
+    resendInvite: (inviteId, key) => api.request({ method: 'POST', idempotencyKey: key, path: `${org}/invites/${id(inviteId)}/resend`, parse: parseInvite }),
     revokeInvite: (inviteId) => api.request({ method: 'DELETE', path: `${org}/invites/${id(inviteId)}`, parse: none }),
     listTokens: (signal) => api.request({ path: `${org}/api-tokens`, signal, parse: parseTokens }),
     createToken: (input, key) =>

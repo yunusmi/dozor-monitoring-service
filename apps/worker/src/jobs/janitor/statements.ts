@@ -157,11 +157,14 @@ export const PRUNE_ROUNDS_SQL = `WITH target AS (
  * Not quadratic (T-058 review, T-330): the newest end signal, the newest start and `open_start` are looked up ONCE per check (lateral
  * `e`, `f`; only for a check that has a signal older than $2), never per start. The old rule asked per start whether any end signal
  * followed it, which for a job that only ever sends /start scanned every newer row for every row and deleted nothing, so its starts
- * piled up and every pass read all of them again. An end signal still asks for a newer one of its event (the index is walked from the
- * newest row, where one is found at once unless that event is rare). Candidates are found per heartbeat check along
- * heartbeat_runs_check_idx, oldest first; a check keeps only its newest signals and open_start (one per time) in front of its first
- * candidate. Without an index on the event (sweep.ts names one of T-192; the migrations have only (org_id, check_id, at DESC)) the
- * lookups of `e` walk back to the newest signal of their kind: once per check and statement, linear at worst.
+ * piled up and every pass read all of them again. An end signal still asks for a newer one of its event. Candidates are found per
+ * heartbeat check along heartbeat_runs_check_idx (org_id, check_id, at DESC), oldest first; a check keeps only its newest signals and
+ * open_start (one per time) in front of its first candidate. Every other lookup names one event and is one descent of
+ * heartbeat_runs_event_idx (org_id, check_id, event, at DESC; migration 0004-10, T-192): the newest end signal is the greatest() of the
+ * newest ping, finish and fail (greatest() skips nulls: null only when the check has none), not one lookup of `event IN (...)`, which the
+ * index cannot answer in the order of time and which walked back along heartbeat_runs_check_idx to the newest end, the whole log of a
+ * start-only job; the bound of open_start and the newer signal of an end are index conditions too (leakproof under row level security,
+ * migrations.integration.ts holds the plans).
  * The one statement without SKIP LOCKED: a row lock needs an UPDATE right, and dozor_app has none on heartbeat_runs (S I D). The DELETE
  * locks its rows itself; a second worker deleting the same row waits for the first, finds it gone and deletes nothing, so nothing is done
  * twice (the waits are as short as one bounded statement). Signals are only ever inserted and deleted, so no request waits for it.
@@ -172,9 +175,12 @@ export const PRUNE_HEARTBEAT_RUNS_SQL = `WITH target AS (
     SELECT h.id
       FROM checks c
       CROSS JOIN LATERAL (
-        SELECT (SELECT n.at FROM heartbeat_runs n
-                 WHERE n.org_id = c.org_id AND n.check_id = c.id AND n.event IN ('ping', 'finish', 'fail')
-                 ORDER BY n.at DESC LIMIT 1) AS last_end,
+        SELECT greatest((SELECT n.at FROM heartbeat_runs n
+                          WHERE n.org_id = c.org_id AND n.check_id = c.id AND n.event = 'ping' ORDER BY n.at DESC LIMIT 1),
+                        (SELECT n.at FROM heartbeat_runs n
+                          WHERE n.org_id = c.org_id AND n.check_id = c.id AND n.event = 'finish' ORDER BY n.at DESC LIMIT 1),
+                        (SELECT n.at FROM heartbeat_runs n
+                          WHERE n.org_id = c.org_id AND n.check_id = c.id AND n.event = 'fail' ORDER BY n.at DESC LIMIT 1)) AS last_end,
                (SELECT n.at FROM heartbeat_runs n
                  WHERE n.org_id = c.org_id AND n.check_id = c.id AND n.event = 'start'
                  ORDER BY n.at DESC LIMIT 1) AS last_start

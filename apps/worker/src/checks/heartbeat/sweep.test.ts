@@ -3,7 +3,7 @@
 import type { AppDatabase, Scope, SystemDatabase } from '@dozor/database/client';
 import { describe, expect, it } from 'vitest';
 import type { Logger } from '../../logger.ts';
-import { HeartbeatSweep } from './sweep.ts';
+import { HeartbeatSweep, SNAPSHOT_SQL } from './sweep.ts';
 
 const ORG = '00000000-0000-7000-8000-000000000001';
 const GOOD = '00000000-0000-7000-8000-00000000000a';
@@ -97,5 +97,16 @@ describe('HeartbeatSweep', () => {
     const texts = inserted.map((values) => JSON.stringify(values));
     expect(texts.some((text) => text.includes(BAD) && text.includes('heartbeat_evaluation_failed') && text.includes('no_data'))).toBe(true);
     expect(texts.some((text) => text.includes(GOOD) && text.includes('"ok"'))).toBe(true);
+  });
+
+  it('the snapshot is five lookups of one event each, every bound an index condition (T-192; plans: migrations.integration.ts 0004-10)', () => {
+    const lookups = SNAPSHOT_SQL.match(/FROM heartbeat_runs r\s+WHERE r\.org_id = \$1 AND r\.check_id = \$2 AND r\.event = '(ping|start|finish|fail)'/g) ?? [];
+    expect(lookups).toHaveLength(5);
+    expect(SNAPSHOT_SQL.match(/ORDER BY r\.at DESC LIMIT 1\)/g)).toHaveLength(4);
+    expect(SNAPSHOT_SQL.match(/ORDER BY r\.at ASC LIMIT 1\) AS first_start/g)).toHaveLength(1);
+    // l once (not inlined into first_start), and its bound without coalesce (leaky under row level security: a filter, not a bound)
+    expect(SNAPSHOT_SQL).toContain('), l AS MATERIALIZED (');
+    expect(SNAPSHOT_SQL).not.toMatch(/coalesce|max\(|min\(/i);
+    expect(SNAPSHOT_SQL).toContain("r.at >= greatest(greatest(l.last_ping, l.last_finish, l.last_fail) + interval '1 millisecond', c.since_at)");
   });
 });

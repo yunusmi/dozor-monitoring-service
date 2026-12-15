@@ -174,10 +174,17 @@ describe('the delete steps', () => {
   });
 
   it('pruneHeartbeatRuns asks once per check, not per start, whether an end signal came (T-330: not quadratic for start-only jobs)', () => {
-    // the end signals are looked up in the lateral of the check (correlated to c), never in a subquery correlated to the candidate x
-    expect(PRUNE_HEARTBEAT_RUNS_SQL).not.toMatch(/event IN \('ping', 'finish', 'fail'\)[^)]*n\.at > x\.at/);
-    expect(PRUNE_HEARTBEAT_RUNS_SQL.match(/event IN \('ping', 'finish', 'fail'\)/g)).toHaveLength(1);
-    expect(PRUNE_HEARTBEAT_RUNS_SQL).toMatch(/n\.check_id = c\.id AND n\.event IN \('ping', 'finish', 'fail'\)/);
+    // the newest end signal is looked up in the lateral of the check (correlated to c), never in a subquery correlated to the candidate x:
+    // the greatest of the newest ping, finish and fail, one lookup of one event each (T-192: each one descent of heartbeat_runs_event_idx)
+    expect(PRUNE_HEARTBEAT_RUNS_SQL).not.toMatch(/event IN/);
+    for (const event of ['ping', 'finish', 'fail']) {
+      expect(PRUNE_HEARTBEAT_RUNS_SQL.match(new RegExp(`n\\.event = '${event}'`, 'g'))).toHaveLength(1);
+      expect(PRUNE_HEARTBEAT_RUNS_SQL).toMatch(new RegExp(`n\\.check_id = c\\.id AND n\\.event = '${event}' ORDER BY n\\.at DESC LIMIT 1\\)`));
+    }
+    expect(PRUNE_HEARTBEAT_RUNS_SQL).toMatch(/SELECT greatest\(\(SELECT n\.at FROM heartbeat_runs n\s/);
+    // a candidate asks only for a newer signal of its own event
+    expect(PRUNE_HEARTBEAT_RUNS_SQL.match(/n\.at > x\.at/g)).toHaveLength(1);
+    expect(PRUNE_HEARTBEAT_RUNS_SQL).toMatch(/n\.event = x\.event AND n\.at > x\.at/);
     // and only for a check with a signal past the window
     expect(PRUNE_HEARTBEAT_RUNS_SQL).toMatch(/WHERE EXISTS \(SELECT 1 FROM heartbeat_runs y WHERE y\.org_id = c\.org_id AND y\.check_id = c\.id AND y\.at < \$2\)/);
   });

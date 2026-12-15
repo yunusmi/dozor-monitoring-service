@@ -142,6 +142,7 @@ A member (or an API token) limited to some environments (`envScope` a list) gets
 | `environments` | changes of services, checks, incidents, deploys, rules | passes; the handler decides per object with `canChange` / `tokenCanChange` |
 | `shown` | `policies.view`, `schedules.view`, `status_page.view`, `slo.view`, `maintenance.view` | passes while one of its environments exists |
 | `objects` | `services.view`, `checks.view`, `incidents.view` (T-147) | passes while one of its environments exists; sees only what lies in them |
+| `self` | `org.leave` (Q-39 16), `me.settings` (personal notification rules, T-332) | passes with any valid scope (also empty or gone); the handler touches only the caller's own rows |
 
 - The central check asks core `can` with the member's real scope (a limited owner is a corrupt record and gets nothing). For a
   `shown` or `objects` route of a limited member the pipeline reads the existing environments of the company in the transaction of

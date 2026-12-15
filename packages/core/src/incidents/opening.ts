@@ -4,6 +4,7 @@ import { carriesFor, findRoot } from './grouping.ts';
 import type { DependencyInput } from './grouping.ts';
 import { isSuppressedByMaintenance } from './maintenance.ts';
 import type { MaintenanceWindow } from './maintenance.ts';
+import { releaseChange } from './release.ts';
 import {
   armAfter,
   brokenColumn,
@@ -314,32 +315,6 @@ function ownAgainst(ctx: Ctx, own: Incident | null, root: Incident, rootMuted: b
   return own.groupedInto === null || ctx.ownMuted ? null : release(ctx, own);
 }
 
-// Lifted while it was absorbed: nobody was ever told about it, so its release sends step 0 (escalation.ts, item 10). A
-// labelled incident is never released (it is muted), so the label needs no test here.
-const stepZeroOwed = (i: Incident): boolean => i.lastStepAt === null && i.lastNotifiedAt === null && i.status === 'triggered';
-
-// What a release writes: the pointer, and for a never notified incident its step 0 and the timer after it.
-function released(ctx: Ctx, own: Incident): { patch: IncidentPatch; events: IncidentEventDraft[]; timers: TimerCommand[] } {
-  const { at } = ctx.input;
-  const events: IncidentEventDraft[] = [
-    { type: 'note', at, actorId: null, data: { kind: 'released', rootIncidentId: own.groupedInto } },
-  ];
-  // A released incident does not wait for its root any more: whatever it recorded as its wait is cleared.
-  if (!stepZeroOwed(own)) return { patch: { groupedInto: null, escalationWaits: null }, events, timers: [] };
-  const armed = armAfter(ctx.input.escalation, at);
-  if (armed.problem !== null) ctx.warnings.push(armed.problem);
-  const patch: IncidentPatch = {
-    groupedInto: null,
-    lastNotifiedAt: at,
-    lastStepAt: at,
-    escalateAt: armed.escalateAt,
-    escalationWaits: null,
-  };
-  const cancel: TimerCommand = { kind: 'cancel', incidentId: own.id, name: 'escalate' };
-  const timers = armed.escalateAt === null ? [cancel] : [cancel, scheduleEscalation(own, armed.escalateAt)];
-  return { patch, events: [...events, notified(at, 'first_notice')], timers };
-}
-
 // The timer of the own incident is not touched: while it is absorbed the timer only waits (escalation.ts), so the chain
 // neither starts again nor starves when the dependency flaps.
 function absorb(own: Incident, root: Incident, at: number): IncidentChange {
@@ -354,21 +329,11 @@ function absorb(own: Incident, root: Incident, at: number): IncidentChange {
   };
 }
 
-// The own incident speaks again. Nothing else is sent: its timer was kept (the next step comes when it is due, at once if it
-// is overdue) and its repeats count the cooldown from its last notification.
+// The own incident speaks again (release.ts): step 0 for one never told, otherwise nothing is sent.
 function release(ctx: Ctx, own: Incident): IncidentChange {
-  const { patch, events, timers } = released(ctx, own);
-  const notifies = patch.lastNotifiedAt !== undefined;
-  return {
-    incidentId: own.id,
-    incident: { ...own, ...patch },
-    patch,
-    expect: notifies
-      ? expectOf(own, 'status', 'groupedInto', 'lastNotifiedAt', 'lastStepAt', 'escalateAt')
-      : expectOf(own, 'status', 'groupedInto'),
-    events,
-    timers,
-  };
+  const { change, problem } = releaseChange(own, ctx.input.at, ctx.input.escalation);
+  if (problem !== null) ctx.warnings.push(problem);
+  return change;
 }
 
 function updateOwn(ctx: Ctx, own: Incident): FailureOutcome {
@@ -376,16 +341,16 @@ function updateOwn(ctx: Ctx, own: Incident): FailureOutcome {
   const alert = alertRow(ctx, own.id, () => 'done');
   const raise = raiseSeverity(own, input, ctx.ownMuted);
   // No dependency incident speaks for it any more. While a window mutes it, it stays absorbed, so nothing is lost.
-  const release = own.groupedInto !== null && !ctx.ownMuted ? released(ctx, own) : null;
-  const firstNotice = release?.patch.lastNotifiedAt !== undefined;
+  const freed = own.groupedInto !== null && !ctx.ownMuted ? release(ctx, own) : null;
+  const firstNotice = freed?.patch.lastNotifiedAt !== undefined;
   // touch sets lastNotifiedAt again (to the same instant) together with its event.
-  const patch: IncidentPatch = { ...release?.patch };
+  const patch: IncidentPatch = { ...freed?.patch };
   // A raise in the same round is made, but the first notice is the one message.
   const change = touch(own, input.at, firstNotice ? { ...raise, notify: false } : raise, {
     patch,
-    events: release?.events.filter((e) => e.type !== 'notified') ?? [],
+    events: freed?.events.filter((e) => e.type !== 'notified') ?? [],
     reason: firstNotice ? 'first_notice' : null,
-    timers: release?.timers ?? [],
+    timers: freed?.timers ?? [],
   });
   return { action: 'update', change, alert, notify: notifies(change) };
 }

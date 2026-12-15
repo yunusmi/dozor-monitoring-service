@@ -816,4 +816,72 @@ describe('personal notification rules', () => {
     // company-wide reading is still closed to them
     expect(errorOf(await call('/api/v1/routes', limited))['code']).toBe('env_scope_denied');
   });
+
+  describe('personal settings action (T-332): a limited member uses it, nobody reaches another person\'s rules', () => {
+    /** A viewer limited to one environment and a viewer limited to none (an empty list): both are limited members. */
+    let scopedViewer: Person;
+    let noEnvViewer: Person;
+    const rowsOf = (person: Person): Promise<Record<string, unknown>[]> =>
+      db.tenant(a.orgId, (s) => s.query('SELECT severity, steps FROM user_rules WHERE user_id = $1 ORDER BY severity', [person.userId]));
+    beforeAll(async () => {
+      [scopedViewer, noEnvViewer] = await Promise.all([createPerson(db), createPerson(db)]);
+      await addMember(db, a, scopedViewer, 'viewer', [a.envId]);
+      await addMember(db, a, noEnvViewer, 'viewer', []);
+    });
+
+    it('a viewer limited to some environments, or to none, reads and writes their own rules; company-wide reading stays closed', async () => {
+      for (const person of [scopedViewer, noEnvViewer]) {
+        expect(await call('/api/v1/me/notification-rules', person)).toEqual({ status: 200, body: { rules: [] } });
+        expect(await call('/api/v1/me/notification-rules', person, { method: 'PUT', body: { rules: [rule(45, 'warning')] } })).toEqual({ status: 200, body: { rules: [rule(45, 'warning')] } });
+        expect(await call('/api/v1/me/notification-rules', person)).toEqual({ status: 200, body: { rules: [rule(45, 'warning')] } });
+        expect(await rowsOf(person)).toHaveLength(1);
+        expect(errorOf(await call('/api/v1/routes', person))['code']).toBe('env_scope_denied');
+      }
+    });
+
+    it('naming another person is refused: a user_id in the body or the query is an unknown field; their rows stay as they were', async () => {
+      await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [rule(30)] } });
+      const before = await rowsOf(viewer);
+      expect(before).toHaveLength(1);
+      for (const who of [admin, scopedViewer]) {
+        const put = await call('/api/v1/me/notification-rules', who, { method: 'PUT', body: { user_id: viewer.userId, rules: [rule(5, 'warning')] } });
+        expect(put.status).toBe(400);
+        expect(errorOf(put)).toMatchObject({ code: 'validation_failed', field: 'body.user_id' });
+        const get = await call(`/api/v1/me/notification-rules?user_id=${viewer.userId}`, who);
+        expect(get.status).toBe(400);
+        expect(errorOf(get)).toMatchObject({ code: 'validation_failed', field: 'query.user_id' });
+        expect(JSON.stringify(get.body)).not.toContain('"delay_s":30');
+      }
+      expect(await rowsOf(viewer)).toEqual(before);
+    });
+
+    it('an owner and an admin of every environment read and replace only their own rules, never a member\'s', async () => {
+      await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [rule(30)] } });
+      const viewerRows = await rowsOf(viewer);
+      expect(await call('/api/v1/me/notification-rules', owner, { method: 'PUT', body: { rules: [rule(600)] } })).toEqual({ status: 200, body: { rules: [rule(600)] } });
+      expect(await call('/api/v1/me/notification-rules', admin, { method: 'PUT', body: { rules: [] } })).toEqual({ status: 200, body: { rules: [] } });
+      expect((await call('/api/v1/me/notification-rules', admin)).body).toEqual({ rules: [] });
+      expect((await call('/api/v1/me/notification-rules', owner)).body).toEqual({ rules: [rule(600)] });
+      expect(await rowsOf(viewer)).toEqual(viewerRows);
+      expect((await call('/api/v1/me/notification-rules', viewer)).body).toEqual({ rules: [rule(30)] });
+    });
+
+    it('another company is never reached: a non-member asking with this company gets 404 (hidden) and writes nothing; its own company shows only its own', async () => {
+      const readA = await call('/api/v1/me/notification-rules', bOwner, { org: a.orgId });
+      expect(readA.status).toBe(404);
+      expect(errorOf(readA)['code']).toBe('not_found');
+      expect(readA.body['rules']).toBeUndefined();
+      const writeA = await call('/api/v1/me/notification-rules', bOwner, { org: a.orgId, method: 'PUT', body: { rules: [rule(7)] } });
+      expect(writeA.status).toBe(404);
+      expect(await rowsOf(bOwner)).toEqual([]);
+      // a member of A asking with B, where they are no member, gets nothing of B either
+      expect((await call('/api/v1/me/notification-rules', scopedViewer, { org: b.orgId })).status).toBe(404);
+      // B's owner keeps rules in B only; A's members never see them, and B never sees A's
+      expect(await call('/api/v1/me/notification-rules', bOwner, { org: b.orgId, method: 'PUT', body: { rules: [rule(9)] } })).toEqual({ status: 200, body: { rules: [rule(9)] } });
+      expect((await call('/api/v1/me/notification-rules', bOwner, { org: b.orgId })).body).toEqual({ rules: [rule(9)] });
+      expect((await call('/api/v1/me/notification-rules', scopedViewer)).body).toEqual({ rules: [rule(45, 'warning')] });
+      const bRows = await db.tenant(b.orgId, (s) => s.query('SELECT user_id FROM user_rules'));
+      expect(bRows).toEqual([{ user_id: bOwner.userId }]);
+    });
+  });
 });

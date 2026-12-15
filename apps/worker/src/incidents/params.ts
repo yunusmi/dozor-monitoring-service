@@ -7,6 +7,7 @@
 // Everything else here stays a parameter of the engine: the rules never change an open question.
 import type { FlapWindow, LiftParams, QuorumParams, RepeatParams, RoundParams, SuppressWhen } from '@dozor/core/incidents';
 import type { CheckColumnsVsRules, QuorumAboveLocations } from './alert-rules.ts';
+import { INTERIM_ROUND_PARAMS } from '@dozor/database/incidents';
 
 export interface RulesParams {
   /** OPEN (T-339): the check's own flap_n / flap_m / min_locations against the company rules, see alert-rules.ts. */
@@ -40,25 +41,9 @@ export interface EngineParams {
 }
 
 export const INTERIM_ENGINE_PARAMS: EngineParams = Object.freeze({
-  round: Object.freeze({
-    // Q-16 open: the severity of an open incident is not raised.
-    severityRaise: Object.freeze({ mode: 'ignore' as const }),
-    // BUSINESS_LOGIC 4 opening 4: an open incident of the check is updated (last_alert), it does not move into a dependency incident.
-    ownVsGrouping: 'own_first' as const,
-    // Q-29 open.
-    groupIntoMutedRoot: 'group' as const,
-    muteExistingDuringWindow: true,
-    // BUSINESS_LOGIC 4 opening 3 names "a failed dependency"; a healthy service in between does not cut the chain.
-    groupThroughHealthyService: true,
-    // Q-41 open: an unconfirmed failure counts as a success in the flapping window.
-    unconfirmedCountsAs: 'ok' as const,
-    // Q-27 open: the window is not restarted after a closing.
-    windowAfterClose: 'keep' as const,
-    // Q-31 open: no recovery message for an incident that was opened under the maintenance label.
-    recoveryForMaintenance: false,
-    // MTTA of an incident resolved straight from "triggered" stays empty.
-    ackOnResolve: 'leave_null' as const,
-  }),
+  // Q-16, Q-27, Q-29, Q-31, Q-41 and the closing parameters: the ONE copy of @dozor/database/incidents (T-240), which the API's
+  // tests decide the engine's openings and releases with.
+  round: INTERIM_ROUND_PARAMS,
   quorum: Object.freeze({
     // BUSINESS_LOGIC 3/4: a failure is confirmed by at least min_locations points (Q-20 open). A check with fewer locations never
     // confirms one; the engine reports it once per check (incident.quorum_misconfigured).

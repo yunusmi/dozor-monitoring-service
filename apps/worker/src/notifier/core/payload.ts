@@ -15,11 +15,11 @@
 // Payloads hold keys; a child of an email channel also holds the address (the channel may change later, the message was meant for the
 // address it had). No payload is ever logged.
 import { z } from 'zod';
-// DECISION_AT_* are defined in ../oncall/instants.ts, which ../digest/payload.ts imports too: that module never imports this one, so
-// there is no import cycle and the schemas below are built from set bindings whichever module is loaded first (payload.cycle.test.ts).
-import { DECISION_AT_MAX, DECISION_AT_MIN } from '../oncall/instants.ts';
+// DECISION_AT_* are re-exported through ../oncall/instants.ts, which ../digest/payload.ts imports too: that module never imports this
+// one, so there is no import cycle and the schemas are built from set bindings whichever module is loaded first (payload.cycle.test.ts).
 /** T-212: the plausible range of a decision instant (epoch ms), 2020-01-01 .. 2100-01-01; the writer uses the same bound (isDecisionAt). */
 export { DECISION_AT_MAX, DECISION_AT_MIN } from '../oncall/instants.ts';
+import { type IncidentNotify, IncidentNotifySchema, NOTIFY_AUDIENCES } from '@dozor/contracts/incidents';
 import {
   type DigestNotify,
   DigestNotifySchema,
@@ -36,34 +36,14 @@ const epochMs = z.number().int().min(0).max(8.64e15);
 const severity = z.enum(['warning', 'critical']);
 const outboxId = z.string().regex(/^[1-9][0-9]{0,18}$/);
 
-/** `admins`: the escalation could not decide its timer (reason escalation_invalid); the admins of the environment are paged, not the plan. */
-export const AUDIENCES = ['step0', 'repeat', 'escalation', 'incident', 'recovery', 'admins'] as const;
+/**
+ * The payload of incidents/notifications.ts (NotifyPayload) and of the API's incident writers: ONE schema in @dozor/contracts/incidents
+ * (T-240), with its audiences (`admins`: the escalation could not decide its timer, reason escalation_invalid; the admins of the
+ * environment are paged, not the plan) and its bounds.
+ */
+export { type IncidentNotify, IncidentNotifySchema, isDecisionAt, isPlanBase, PLAN_BASE_MAX } from '@dozor/contracts/incidents';
+export const AUDIENCES = NOTIFY_AUDIENCES;
 export type Audience = (typeof AUDIENCES)[number];
-
-export const isDecisionAt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= DECISION_AT_MIN && v <= DECISION_AT_MAX;
-export const PLAN_BASE_MAX = 1_000_000;
-export const isPlanBase = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= PLAN_BASE_MAX;
-
-/** The payload of incidents/notifications.ts (NotifyPayload). */
-export const IncidentNotifySchema = z.strictObject({
-  v: z.literal(1),
-  source: z.literal('incident'),
-  incidentId: uuid,
-  envId: uuid,
-  severity,
-  reason: z.string().min(1).max(64),
-  audience: z.enum(AUDIENCES),
-  index: z.number().int().min(0).max(1_000_000).optional(),
-  /**
-   * T-212: the decision instant (epoch ms) that wrote the message: who is on call is resolved at it, not when the relay sends. Optional:
-   * a row written before T-212 has none and falls back to the outbox row's created_at. An old consumer rejects a payload that has it
-   * (strict schema); see the deploy note in escalation/README.md.
-   */
-  at: z.number().int().min(DECISION_AT_MIN).max(DECISION_AT_MAX).optional(),
-  /** T-212: the plan base of the incident at the decision (core Incident.planBase, T-051); absent: the stored one is read. */
-  planBase: z.number().int().min(0).max(PLAN_BASE_MAX).optional(),
-});
-export type IncidentNotify = z.infer<typeof IncidentNotifySchema>;
 
 /**
  * The one payload of an incident message for every writer (incident engine, escalation timer): built through the schema the notifier

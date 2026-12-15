@@ -54,20 +54,61 @@ describe('notificationsOf: a dropped stamp value is reported (T-306)', () => {
       const { out, reported } = run(change([told('opened', bad), told('repeat', AT)], { planBase: 3, at: true }));
       expect(out[0]).not.toHaveProperty('at');
       expect(out[0]).toMatchObject({ planBase: 3 });
-      expect(out[1]).toMatchObject({ at: AT, planBase: 3 });
+      // T-240 (DECISIONS T-299): a repeat follows the stored level and base, so it carries `at` but no plan base.
+      expect(out[1]).toMatchObject({ at: AT });
+      expect(out[1]).not.toHaveProperty('planBase');
       expect(reported).toEqual([droppedStamp('at', bad)]);
     }
   });
 
   it('both dropped: both reported, next to an unknown reason', () => {
-    const { reported } = run(change([told('surprise', 5)], { planBase: -2, at: true }));
-    expect(reported).toEqual(['surprise', droppedStamp('planBase', -2), droppedStamp('at', 5)]);
+    const { reported } = run(change([told('surprise', 5), told('opened', 5)], { planBase: -2, at: true }));
+    expect(reported).toEqual(['surprise', droppedStamp('at', 5), droppedStamp('planBase', -2), droppedStamp('at', 5)]);
   });
 
   it('nothing is reported where nothing is dropped: no stamp, no `at` asked for, or no message at all', () => {
     expect(run(change([told('opened', 5)])).reported).toEqual([]);
     expect(run(change([told('opened', 5)], { planBase: 1 })).reported).toEqual([]);
     expect(run(change([{ ...told('opened'), type: 'note' }], { planBase: -1, at: true })).reported).toEqual([]);
+  });
+
+  // T-240: one rule for every writer (DECISIONS 2026-12-10, T-299): the plan base goes only where the fan-out takes the step index from
+  // the payload (step0, an escalation with its index; notifier/core/fanout.ts, pinned by fanout.decision.test.ts "T-212 plan base").
+  // Every other audience follows the stored level and base, so the fan-out pages the same people with or without it there.
+  it('a stamp puts the plan base only on step0 and an escalation with its index (T-240)', () => {
+    const events = [
+      told('opened'),
+      told('maintenance_ended'),
+      told('first_notice'),
+      told('escalation', AT, { index: 2 }),
+      told('escalation'),
+      told('repeat'),
+      told('severity_raised'),
+      told('critical_in_quiet_root'),
+      told('surprise'),
+    ];
+    const { out, reported } = run(change(events, { planBase: 4, at: true }));
+    expect(out.map((p) => [p.reason, p.audience, p.index, p.planBase, p.at])).toEqual([
+      ['opened', 'step0', undefined, 4, AT],
+      ['maintenance_ended', 'step0', undefined, 4, AT],
+      ['first_notice', 'step0', undefined, 4, AT],
+      ['escalation', 'escalation', 2, 4, AT],
+      ['escalation', 'escalation', undefined, undefined, AT],
+      ['repeat', 'repeat', undefined, undefined, AT],
+      ['severity_raised', 'incident', undefined, undefined, AT],
+      ['critical_in_quiet_root', 'incident', undefined, undefined, AT],
+      ['surprise', 'incident', undefined, undefined, AT],
+    ]);
+    for (const p of out) expect('planBase' in p, p.reason).toBe(p.audience === 'step0' || (p.audience === 'escalation' && p.index !== undefined));
+    expect(reported).toEqual(['surprise']);
+  });
+
+  it('a plan base out of range is reported only where it would have been written (T-240)', () => {
+    const unindexed = [told('repeat'), told('escalation'), told('severity_raised')];
+    expect(run(change(unindexed, { planBase: -1, at: true })).reported).toEqual([]);
+    const { out, reported } = run(change([...unindexed, told('escalation', AT, { index: 1 }), told('opened')], { planBase: -1 }));
+    expect(out.every((p) => !('planBase' in p))).toBe(true);
+    expect(reported).toEqual([droppedStamp('planBase', -1)]);
   });
 
   it('the report names the field and the number only', () => {

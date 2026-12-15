@@ -22,6 +22,7 @@ import {
   type Severity,
   type TimerCommand,
 } from '@dozor/core/incidents';
+import { INCIDENT_INTO, INCIDENT_ROW, incidentValues } from '@dozor/database/incidents';
 import type { NewIncidentPlace } from './access.ts';
 import { decisionClock, type Query, windows } from './escalate.ts';
 import { type BindingMatch, type OpeningPolicy, policyForOpening } from './policy.ts';
@@ -120,50 +121,13 @@ export function decideManualOpening(input: ManualOpeningInput): ManualOpening {
   return { incident, events, timers, payloads, problem: problems.length === 0 ? null : problems.join('; ') };
 }
 
-/** The worker's IncidentStore.insertIncident: the number is max + 1 of the company, under the company lock the caller holds. */
+/**
+ * The incident INSERT of every opening (@dozor/database/incidents INCIDENT_INTO, INCIDENT_ROW, incidentValues; T-240): the number is
+ * max + 1 of the company, under the company lock the caller holds. Unlike the worker's insert it has no condition of its own: the caller
+ * has checked the place under that lock (readNewPlace).
+ */
 export function insertStatement(orgId: string, incident: Incident, title: string, policy: Pick<OpeningPolicy, 'policyId' | 'snapshot'>): Statement {
-  const date = (v: number): Date => new Date(v);
-  const t = (v: number | null): Date | null => (v === null ? null : date(v));
-  const i = incident;
-  return {
-    sql: `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, agent_id, severity, status, title,
-         started_at, acked_at, acked_by, resolved_at, escalated, escalation_level, escalation_plan_base, last_notified_at, last_step_at,
-         last_alert_at, policy_id, escalate_at, escalation_waits, maintenance, grouped_into, opened_round_at, closed_round_at,
-         escalation_policy_snapshot)
-       VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-         $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28::jsonb)
-       RETURNING number`,
-    values: [
-      orgId,
-      i.id,
-      i.kind,
-      i.envId,
-      i.rootCheckId,
-      i.rootServiceId,
-      i.agentId,
-      i.severity,
-      i.status,
-      title,
-      date(i.startedAt),
-      t(i.ackedAt),
-      i.ackedBy,
-      t(i.resolvedAt),
-      i.escalated,
-      i.escalationLevel,
-      i.planBase,
-      t(i.lastNotifiedAt),
-      t(i.lastStepAt),
-      t(i.lastAlertAt),
-      policy.policyId,
-      t(i.escalateAt),
-      i.escalationWaits,
-      i.maintenance,
-      i.groupedInto,
-      t(i.openedRoundAt),
-      t(i.closedRoundAt),
-      JSON.stringify(policy.snapshot),
-    ],
-  };
+  return { sql: `${INCIDENT_INTO} VALUES (${INCIDENT_ROW}) RETURNING number`, values: incidentValues(orgId, incident, title, policy) };
 }
 
 /**

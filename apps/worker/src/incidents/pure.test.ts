@@ -280,7 +280,7 @@ describe('messages of the engine (T-212 stamp, T-279)', () => {
     expect(messages).toEqual([
       { v: 1, source: 'incident', incidentId: 'inc-1', envId: ENV, severity: 'critical', reason: 'first_notice', audience: 'step0', planBase: 2 },
       { v: 1, source: 'incident', incidentId: 'inc-1', envId: ENV, severity: 'critical', reason: 'escalation', audience: 'escalation', index: 3, planBase: 2 },
-      { v: 1, source: 'incident', incidentId: 'inc-1', envId: ENV, severity: 'critical', reason: 'repeat', audience: 'repeat', planBase: 2 },
+      { v: 1, source: 'incident', incidentId: 'inc-1', envId: ENV, severity: 'critical', reason: 'repeat', audience: 'repeat' },
     ]);
     for (const message of messages) expect(message).not.toHaveProperty('at');
     expect(engineAbout(incident(), []).stamp).toEqual({ planBase: 0 });

@@ -75,6 +75,8 @@ const EXPECTED: Record<Action, readonly Role[]> = {
   'checks.test': ['owner', 'admin', 'engineer'],
   // Q-39 16: every member may leave.
   'org.leave': ['owner', 'admin', 'engineer', 'viewer'],
+  // T-332: every member keeps their own personal settings (personal notification rules).
+  'me.settings': ['owner', 'admin', 'engineer', 'viewer'],
 };
 
 test('role x action matrix matches BUSINESS_LOGIC 1 and Q-34', () => {
@@ -130,7 +132,7 @@ const COMPANY_WIDE: readonly Action[] = [
 ];
 const SHOWN: readonly Action[] = ['policies.view', 'schedules.view', 'status_page.view', 'slo.view', 'maintenance.view', 'analytics.view'];
 const OBJECTS: readonly Action[] = ['services.view', 'checks.view', 'incidents.view'];
-const SELF: readonly Action[] = ['org.leave'];
+const SELF: readonly Action[] = ['org.leave', 'me.settings'];
 
 test('C1: company-wide actions are denied to every limited subject, whatever the context says', () => {
   assert.deepEqual([...IN_ENVIRONMENTS, ...COMPANY_WIDE, ...SHOWN, ...OBJECTS, ...SELF].sort(), [...ACTIONS].sort());
@@ -1060,6 +1062,19 @@ test('Q-39 16: org.leave is the own membership: every valid scope may, limited, 
   for (const envScope of [undefined, '', 'all', {}, [''], [1]] as unknown as EnvScope[]) assert.equal(can({ role: 'viewer', envScope }, 'org.leave'), false);
   for (const role of ['', 'ghost', null] as unknown as string[]) assert.equal(can({ role, envScope: null }, 'org.leave'), false);
   assert.equal(actionReach('org.leave'), 'self');
+});
+
+test('T-332: me.settings is the own personal settings: every valid scope may, limited, empty or gone; malformed scopes and limited owners may not', () => {
+  for (const role of ['admin', 'engineer', 'viewer']) {
+    for (const scope of [null, ['dev'], ['gone'], []]) {
+      for (const ctx of [{}, envs('prod'), { envIds: 'all' as const }, { companyEnvIds: [] }]) assert.equal(can({ role, envScope: scope }, 'me.settings', ctx), true, `${role} ${JSON.stringify(scope)}`);
+    }
+  }
+  assert.equal(can(all('owner'), 'me.settings'), true);
+  assert.equal(can(limited('owner', ['dev']), 'me.settings'), false);
+  for (const envScope of [undefined, '', 'all', {}, [''], [1]] as unknown as EnvScope[]) assert.equal(can({ role: 'viewer', envScope }, 'me.settings'), false);
+  for (const role of ['', 'ghost', null] as unknown as string[]) assert.equal(can({ role, envScope: null }, 'me.settings'), false);
+  assert.equal(actionReach('me.settings'), 'self');
 });
 
 test('a limited member never gets org-level actions', () => {

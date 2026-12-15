@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DATABASE_PACKAGE, url } from '../../../test/slots.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
-import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
+import { ApiError, type ApiDatabase, type AuthRequest, type Authenticator, type Principal, type RequestContext } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { apiModule as push } from '../push/module.ts';
 import { apiModule as services } from '../services/module.ts';
@@ -19,6 +19,7 @@ import { apiModule as tokens } from '../tokens/module.ts';
 import { apiModule as ws } from '../ws/module.ts';
 import { applyAck } from './actions.ts';
 import { lockIncident, shareCompany } from './escalate.ts';
+import { lockedForChange } from './lock.ts';
 import { apiModule as incidents } from './module.ts';
 
 const USER_HEADER = 'x-test-user';
@@ -143,23 +144,28 @@ async function timerStep(id: string, now: number, signals: { hold?: Promise<void
 }
 
 // The sql guard of the database client refuses pg_* relations, so a plain connection of the same role (pg of the database package; the
-// app role sees the wait events of its own backends) polls pg_stat_activity, as tokens.integration.ts does. Bounded by a deadline.
+// app role sees the wait events of its own backends) polls pg_stat_activity, as tokens.integration.ts does. Bounded by a deadline. Only
+// a backend of THIS slot database (other agents run their slots on the same server) whose statement matches `statement` (a LIKE
+// pattern; by default the incident or company row lock of this module) counts, so another wait never lets a test go on too early.
 interface PgClient {
   connect(): Promise<void>;
-  query(sql: string): Promise<{ rows: { n: number }[] }>;
+  query(sql: string, values: readonly unknown[]): Promise<{ rows: { n: number }[] }>;
   end(): Promise<void>;
 }
 
-async function waitForLockWait(): Promise<void> {
+async function waitForLockWait(statement = '%FOR NO KEY UPDATE%'): Promise<void> {
   const { Client } = createRequire(`${DATABASE_PACKAGE}package.json`)('pg') as { Client: new (options: { connectionString: string }) => PgClient };
   const client = new Client({ connectionString: url('dozor_app') });
   await client.connect();
   try {
     const until = Date.now() + 15_000;
     for (;;) {
-      const { rows } = await client.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock'");
+      const { rows } = await client.query(
+        "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query LIKE $1",
+        [statement],
+      );
       if ((rows[0]?.n ?? 0) > 0) return;
-      if (Date.now() > until) throw new Error('the ack never waited for a lock');
+      if (Date.now() > until) throw new Error(`no statement like ${statement} ever waited for a lock`);
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
   } finally {
@@ -468,6 +474,49 @@ describe('review round 1', () => {
     } finally {
       await q("INSERT INTO service_envs (org_id, service_id, env_id, base_url, enabled) VALUES ($1, $2, $3, 'https://dev.example.com', true)", [a.orgId, serviceId, devEnv]);
     }
+  });
+});
+
+describe('a token change while its creator is removed (T-248, review of T-055)', () => {
+  // The handler's own locks (lock.ts), without the pipeline: the pipeline reads the token again with a share lock before any handler
+  // runs, but the order of the handler must be safe by itself. The removal of a member (orgs members.controller remove) locks the company
+  // row FOR NO KEY UPDATE and the membership FOR UPDATE, then deletes it: ON DELETE SET NULL updates api_tokens.created_by and
+  // incidents.acked_by. A change that held the incident row and then waited for the membership would deadlock with it (40P01).
+  it('a repeat ack by a token whose creator is being removed waits for the membership holding no incident: no deadlock, then forbidden', async () => {
+    const creator = await createPerson(db);
+    await addMember(db, a, creator, 'admin');
+    const { id: tokenId } = await createToken(creator, ['incidents:read', 'incidents:write']);
+    const id = await newIncident({ escalateAt: null });
+    // Acked already, as a first ack of the token leaves it (acked_by = the creator): the removal updates this very row.
+    await q("UPDATE incidents SET status = 'acknowledged', acked_at = $2, acked_by = $3 WHERE org_id = $4 AND id = $1", [id, new Date(T + MIN), creator.userId, a.orgId]);
+    const principal: Principal = { kind: 'token', tokenId, orgId: a.orgId, scopes: ['incidents:read', 'incidents:write'], envScope: null };
+    const held = gate();
+    const locked = gate();
+    const outcome = (error: unknown): string => (error instanceof ApiError ? error.code : error instanceof Error ? `${error.name}: ${error.message}` : 'failed');
+    const removing = db
+      .tenant(a.orgId, async ({ models, transaction, query }) => {
+        await query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [a.orgId]);
+        await models.Membership.findOne({ where: { userId: creator.userId }, transaction, lock: transaction.LOCK.UPDATE });
+        locked.open();
+        await held.wait;
+        await models.Membership.destroy({ where: { userId: creator.userId }, transaction });
+        return 'removed';
+      })
+      .catch(outcome);
+    await locked.wait;
+    const acking = db
+      .tenant(a.orgId, async (scope) => {
+        const ctx = { principal, member: null, tenant: scope, now: new Date() } as unknown as RequestContext;
+        await lockedForChange(ctx, scope, id, 'incidents.ack', null);
+        return 'locked';
+      })
+      .catch(outcome);
+    // The change waits for the membership (the share lock of the token's creator), then the removal deletes it.
+    await waitForLockWait('%memberships%FOR SHARE%');
+    held.open();
+    expect(await removing).toBe('removed');
+    expect(await acking).toBe('forbidden');
+    expect((await stateOf(id)).ackedBy).toBeNull();
   });
 });
 

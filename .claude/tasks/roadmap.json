@@ -7169,7 +7169,7 @@
         "apps/worker/src/checks/heartbeat/**",
         "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reversible migration adds the index",
         "up-down-up on a slot DB",
@@ -7177,7 +7177,9 @@
         "heartbeat snapshot query uses it (EXPLAIN in the test or README)",
         "the heartbeat snapshot uses top-1 lookups per event so the index serves it (T-171 review I2)"
       ],
-      "evidence": [],
+      "evidence": [
+        "Full DB integration suite on dozor_t192 slots 14 files 2266/2266 (incl. migrations 0004-10 up/down/up and data blocks); worker integration heartbeat+janitor 42/42; reviewer approved (aa3d871a000108b77)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -8710,20 +8712,35 @@
         "apps/api/src/modules/incidents/release.test.ts",
         "apps/worker/src/incidents/policy.ts",
         "apps/worker/src/incidents/store.ts",
-        "apps/worker/src/notifier/core/payload.ts"
+        "apps/worker/src/notifier/core/payload.ts",
+        "packages/database/src/incidents/**",
+        "packages/contracts/src/incidents/notify.ts",
+        "packages/contracts/src/incidents/index.ts",
+        "packages/contracts/src/incidents/notify.test.ts",
+        "apps/api/src/modules/incidents/escalate.ts",
+        "apps/api/src/modules/incidents/README.md",
+        "apps/api/src/modules/incidents/escalate.test.ts",
+        "apps/worker/src/incidents/notifications.ts",
+        "apps/worker/src/incidents/notifications.decision.test.ts",
+        "apps/worker/src/incidents/params.ts",
+        "apps/worker/src/escalation/store.ts",
+        "apps/worker/src/notifier/oncall/instants.ts",
+        "apps/worker/src/incidents/pure.test.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "both apps import the same statements",
         "no behaviour change",
         "worker and api incident tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "API integration incidents+agents on dozor_t240a/b 80/80, worker integration incidents/escalation/notifier/agents/integration on t240a 133/133 (orchestrator runs); contracts 369, database 592, api 1430, worker 1328, gate GREEN, check-diff OK 32 files"
+      ],
+      "review": "APPROVED by an Opus reviewer (r1); out-of-owns drift and minors to MINORS",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T06:38:41.004Z"
     },
     {
       "id": "T-241",
@@ -8972,15 +8989,17 @@
         "apps/api/src/modules/tokens/access.ts",
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "one reader of created_by",
         "incidents uses TokenAccess.creatorId",
         "tests",
         "T-055 review round 2 minors: unit test assertMayChange refused unlimited token on a live env -> forbidden; waitForLockWait filters datname and the FOR NO KEY UPDATE query; loadTokenAccess before lockIncident (company -> membership/token -> incident) to avoid the repeat-ack vs member-removal deadlock; resolve passes the user (not the token) as actor or a comment ties it to ackOnResolve leave_null"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "API integration incidents+tokens+orgs on dozor_t248a/b 5 files 129/129 (orchestrator run), api 1430, lint/typecheck 0, gate GREEN, check-diff OK 9 files; the deadlock integration case failed with 'deadlock' before the fix"
+      ],
+      "review": "APPROVED by an Opus reviewer with security and lock-order lenses (r1); minors to MINORS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -9554,18 +9573,20 @@
         "apps/api/src/modules/incidents/release.ts",
         "apps/api/src/modules/incidents/release.test.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "one definition used by the API",
         "core vectors cover first_notice, muted stays absorbed, timer from own policy copy",
         "api tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "API integration incidents on dozor_t265a/b 51/51 and core tests green (orchestrator run), core 1186, api 1430, lint/typecheck 0, 13 mutants killed, gate GREEN, check-diff OK 6 files"
+      ],
+      "review": "APPROVED by an Opus reviewer (r1); minors to MINORS",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-15T06:08:47.608Z"
     },
     {
       "id": "T-266",
@@ -11822,17 +11843,25 @@
       "owns": [
         "packages/core/src/access/**",
         "packages/contracts/src/me/**",
-        "packages/contracts/src/endpoint-table.ts"
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts",
+        "apps/api/src/modules/alerting/alerting.integration.ts",
+        "apps/api/src/app/access.test.ts",
+        "packages/contracts/src/actions.test.ts",
+        "apps/api/src/app/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a personal-settings action with reach self in core",
         "both descriptors use it",
         "endpoint-table rows and fingerprints updated",
         "a limited member can use it, nobody reaches another person's rules"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "API integration alerting+me+orgs on dozor_t332a/b 5 files 131/131 (orchestrator run), core 1176, contracts 363, api 1410, openapi 85, lint/typecheck 0, gate GREEN, check-diff OK 9 files"
+      ],
+      "review": "APPROVED by an Opus reviewer with a security lens (r1); minors to MINORS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

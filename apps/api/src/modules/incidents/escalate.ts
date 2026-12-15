@@ -2,8 +2,9 @@
 // so this is the worker's Escalator.manual (apps/worker/src/escalation/escalator.ts, store.ts, params.ts of T-051) rebuilt with the
 // SAME rules and the same statements: the company row under KEY SHARE, the incident row under FOR NO KEY UPDATE (waiting, never SKIP
 // LOCKED), core/oncall lookupStep in the copy of the policy (Q-56 A), core/incidents `escalate` (byPerson), and ONE conditional UPDATE
-// with its events and one outbox row per "notified" event. escalate.test.ts mirrors the worker's escalator tests case by case, so a
-// drift of either side shows as a failing vector. Changing a parameter below is a product decision: change both places.
+// with its events and one outbox row per "notified" event. The incident lock, the state of its check, the statements and the
+// notification rules are the ONE copy of @dozor/database/incidents (T-240) the worker uses too. escalate.test.ts mirrors the worker's
+// escalator tests case by case, so a drift of either side shows as a failing vector. Changing a parameter below is a product decision: change both places.
 import {
   brokenColumn,
   escalate,
@@ -20,7 +21,7 @@ import {
   type SuppressWhen,
 } from '@dozor/core/incidents';
 import { lookupStep, OnCallError } from '@dozor/core/oncall';
-import { isUuid } from '@dozor/database/client';
+import { checkState, type LockedIncident, lockIncident as sharedLockIncident } from '@dozor/database/incidents';
 import { changeStatement, eventsStatement, INCIDENT_COLUMNS, ms, notificationsOf, type NotifyStamp, outboxStatement, type Row, toIncident } from './rows.ts';
 
 export type Query = (sql: string, values?: readonly unknown[]) => Promise<Row[]>;
@@ -123,17 +124,11 @@ export async function shareCompany(query: Query, orgId: string): Promise<boolean
   return (await query('SELECT 1 AS found FROM orgs WHERE id = $1 FOR KEY SHARE', [orgId])).length > 0;
 }
 
-export interface LockedIncident {
-  readonly incident: Incident;
-  readonly snapshot: unknown;
-}
+export type { LockedIncident } from '@dozor/database/incidents';
 
-/** The incident row under FOR NO KEY UPDATE, waiting for another holder (a person's action never skips). */
+/** The incident row under FOR NO KEY UPDATE, waiting for another holder (a person's action never skips): the shared lock, mode `wait`. */
 export async function lockIncident(query: Query, orgId: string, incidentId: string): Promise<LockedIncident | null> {
-  if (!isUuid(incidentId)) return null;
-  const rows = await query(`SELECT ${INCIDENT_COLUMNS}, escalation_policy_snapshot FROM incidents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE`, [orgId, incidentId]);
-  const row = rows[0];
-  return row === undefined ? null : { incident: toIncident(row), snapshot: row['escalation_policy_snapshot'] };
+  return sharedLockIncident(query, orgId, incidentId, 'wait');
 }
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : []);
@@ -152,21 +147,6 @@ async function plainIncident(query: Query, orgId: string, id: string): Promise<I
   const rows = await query(`SELECT ${INCIDENT_COLUMNS} FROM incidents WHERE org_id = $1 AND id = $2`, [orgId, id]);
   const row = rows[0];
   return row === undefined ? null : toIncident(row);
-}
-
-async function checkState(query: Query, orgId: string, incident: Incident): Promise<{ deleted: boolean; noData: boolean }> {
-  const checkId = incident.rootCheckId;
-  if (incident.kind !== 'check' || checkId === null || !isUuid(checkId)) return { deleted: false, noData: false };
-  const rows = await query(
-    `SELECT EXISTS (SELECT 1 FROM checks c
-                      JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.env_id = $3 AND se.enabled
-                     WHERE c.org_id = $1 AND c.id = $2 AND (c.env_ids IS NULL OR $3::uuid = ANY (c.env_ids))) AS present,
-            (SELECT verdict FROM check_rounds WHERE org_id = $1 AND check_id = $2 AND env_id = $3 AND verdict IS NOT NULL
-              ORDER BY at DESC LIMIT 1) AS verdict`,
-    [orgId, checkId, incident.envId],
-  );
-  const row = rows[0] ?? {};
-  return { deleted: row['present'] !== true, noData: row['verdict'] === 'blind' };
 }
 
 export interface ManualEscalation {

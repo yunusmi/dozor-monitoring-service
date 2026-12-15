@@ -28,10 +28,13 @@ Not built here: `/postmortem/draft` (see "Not done").
   environments of its root service; `service: 'none'` for an agent incident or a service that is gone) and is a 404 when not visible.
   Events and alerts are shown only when the environment of the incident is in objectView().envIds for a limited caller. A token sees
   what a viewer with its environments sees (interim of the services and checks modules, until T-178).
-- **Changing.** Company `FOR KEY SHARE`, then the incident `FOR NO KEY UPDATE` (waiting, never SKIP LOCKED), then seeing (404) and
+- **Changing (`lock.ts`).** Company `FOR KEY SHARE`; for an API token the membership of its creator and the token `FOR SHARE`
+  (tokens/access.ts, with the creator's user id: this module never reads api_tokens); then the incident `FOR NO KEY UPDATE` (waiting,
+  never SKIP LOCKED). The removal of a member locks the membership, then its ON DELETE SET NULL updates the token and incidents.acked_by:
+  a change that held the incident first would deadlock with it (T-248). Then seeing (404) and
   canChange / tokenCanChange with the stored incident (`before` = `after`: core action flow `update`). Then core decides and ONE
-  conditional UPDATE (`changeStatement`, the same text as apps/worker/src/incidents/rows.ts) writes it with its events, audited in the
-  same transaction; realtime `incident.acked|resolved|escalated|event` after COMMIT, only when something changed.
+  conditional UPDATE (`changeStatement` of `@dozor/database/incidents`, the one the worker writes with, T-240) writes it with its
+  events, audited in the same transaction; realtime `incident.acked|resolved|escalated|event` after COMMIT, only when something changed.
 - **Ack.** core `acknowledge`: status, acked_at, acked_by and `escalate_at = NULL` in the same UPDATE, so the ack cancels every timer of
   the incident with the status. The worker timer skips a row an ack holds; an ack waits for a step in progress and commits after it
   (`incidents.integration.ts`, the worker's SQL shape). A repeat is a no-change (200, nothing written); a resolved incident is 409.
@@ -53,10 +56,10 @@ Not built here: `/postmortem/draft` (see "Not done").
   runs again. It cannot happen under today's `own_first`, which never absorbs.
 - **Manual creation (`open.ts`).** An opening of the engine with the same rows (`open.test.ts` pins them against core decideRound
   and the worker's statements): number max + 1 under the company row FOR NO KEY UPDATE; the bound policy copied (Q-56) or the
-  admins copy (`policy.ts`, the worker's policy.ts rebuilt, `policy.test.ts` repeats its cases); events `opened` (actor: the person
-  or the token, `manual: true`) and `notified`; one outbox row of the step-0 audience built through a copy of the notifier's
-  IncidentNotifySchema; escalate_at = now + the wait after step 0. Kind `check` without root_check_id and opened_round_at (the
-  table has no manual kind), no alert row, so no round closes it and it is never grouped into a dependency incident. It HAS a
+  admins copy (the rules of `@dozor/database/incidents`, shared with the worker, T-240); events `opened` (actor: the person
+  or the token, `manual: true`) and `notified`; one outbox row of the step-0 audience checked by the notifier's
+  IncidentNotifySchema (`@dozor/contracts/incidents`); escalate_at = now + the wait after step 0. Kind `check` without
+  root_check_id and opened_round_at (the table has no manual kind), no alert row, so no round closes it and it is never grouped into a dependency incident. It HAS a
   root_service_id, so it becomes a grouping root for alerts of the services that depend on its service, and it never closes on its
   own: only a person's resolve ends it (listed under Q-107). The company row FOR NO KEY UPDATE is taken FIRST, before every check: an
   environment is archived under the same row (archived_at is a non-key update that KEY SHARE does not stop), so a check made before

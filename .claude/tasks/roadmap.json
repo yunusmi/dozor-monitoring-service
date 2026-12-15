@@ -10859,7 +10859,7 @@
         "packages/crypto/src/keyring/**",
         "packages/openapi/src/endpoints/index.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "code single-purpose, expires, bound to the user",
         "replay and forgery refused",
@@ -10867,9 +10867,9 @@
         "contract row (with T-301)"
       ],
       "evidence": [],
-      "review": null,
+      "review": "r1 APPROVED with one regression fixed before merge: the new webhook message schema can refuse an update (Telegram retries it, delaying ack presses)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-15T02:53:18.189Z"
     },

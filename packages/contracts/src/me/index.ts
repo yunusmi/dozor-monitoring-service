@@ -70,6 +70,13 @@ export const Device = z.object({
 /** `expires_at`: until when `auth.pairing` takes the code (single use). Always sent by the server; optional here so older clients parse. */
 export const PairingCode = z.object({ qr_payload: text(4096, 1), expires_at: Timestamp.optional() });
 
+/**
+ * `POST /me/telegram/link` (T-302): `https://t.me/<bot>?start=<code>` of the shared Dozor bot. Opening it in Telegram and pressing
+ * «Start» links that Telegram account to the caller (the bot's webhook gets `/start <code>`). The code is signed (person, link id,
+ * expiry), works once, and only the newest link of the person works. A bearer credential until then: never stored for a replay.
+ */
+export const TelegramLink = z.object({ url: text(200, 1), expires_at: Timestamp });
+
 /** A current TOTP code or a backup code confirms a change of the second factor. */
 export const SecondFactorProof = z.union([z.strictObject({ code: SixDigitCode }), z.strictObject({ backup_code: BackupCode })]);
 export const ChangePasswordRequest = z.strictObject({ current_password: text(PASSWORD_MAX_LENGTH, 1), password: NewPassword });
@@ -140,4 +147,7 @@ export const meNotificationRulesGet = defineEndpoint({ ...NONE, id: 'me.notifica
 /** Replace personal notification rules */
 export const meNotificationRulesPut = defineEndpoint({ ...NONE, id: 'me.notificationRules.put', action: 'org.leave', minRole: 'viewer', method: 'PUT', path: '/api/v1/me/notification-rules', auth: USER, body: UserRulesBody, response: UserRulesResponse, summary: 'Replace personal notification rules' });
 
-export const endpoints = [meGet, meUpdate, meSessionsList, meSessionsRevoke, meMfaSetup, meMfaEnable, meDevicesRegister, mePairingCode, meNotificationRulesGet, meNotificationRulesPut, meSessionsRevokeOthers, mePasswordChange, meMfaBackupCodes, meMfaDisable] as const;
+/** A link that connects a Telegram account (T-302); 503 `unavailable` while the server has no shared bot configured. */
+export const meTelegramLink = defineEndpoint({ ...NONE, id: 'me.telegram.link', minRole: 'user', storeResponse: false, method: 'POST', path: '/api/v1/me/telegram/link', auth: USER, response: TelegramLink, status: 200, summary: 'A Telegram link that connects a Telegram account to the own account' });
+
+export const endpoints = [meGet, meUpdate, meSessionsList, meSessionsRevoke, meMfaSetup, meMfaEnable, meDevicesRegister, mePairingCode, meNotificationRulesGet, meNotificationRulesPut, meSessionsRevokeOthers, mePasswordChange, meMfaBackupCodes, meMfaDisable, meTelegramLink] as const;

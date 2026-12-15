@@ -24,6 +24,7 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "me.password.change POST /api/v1/me/password auth=S+B resp=204:application/json role=user action=- flags=IRA p-q-b36e3b32d r-",
   "me.mfa.backupCodes POST /api/v1/me/mfa/backup-codes auth=S+B resp=200:application/json role=user action=- flags=I-A p-q-b3b6081d1 rf90395c1",
   "me.mfa.disable POST /api/v1/me/mfa/disable auth=S+B resp=204:application/json role=user action=- flags=IRA p-q-b3b6081d1 r-",
+  "me.telegram.link POST /api/v1/me/telegram/link auth=S+B resp=200:application/json role=user action=- flags=I-A p-q-b- r9068fbef",
   "orgs.create POST /api/v1/orgs auth=S+B resp=201:application/json role=user action=- flags=IRA p-q-b751c6e99 re388b48e",
   "orgs.get GET /api/v1/orgs/{org} auth=S+B resp=200:application/json role=viewer action=view flags=--- p056c48d9q-b- re388b48e",
   "orgs.update PATCH /api/v1/orgs/{org} auth=S+B resp=200:application/json role=admin action=org.settings flags=--A p056c48d9q-b50fdf79c re388b48e",
@@ -152,6 +153,6 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "public.domain GET /public/v1/domains/{host} auth=P resp=200:application/json role=- action=- flags=--- p4636fc08q-b- r7d22f88f",
   "imports.dryRun POST /api/v1/imports/{source} auth=S+B resp=200:application/json role=admin action=imports.manage flags=--- pbf02d930q-bc0d4448e r1bafaf54",
   "imports.apply POST /api/v1/imports/{source}/apply auth=S+B resp=200:application/json role=admin action=imports.manage flags=IRA pbf02d930q-bc0d4448e r6779b693",
-  "telegram.webhook POST /api/v1/telegram/webhook/{bot} auth=P resp=200:application/json role=- action=- flags=--- p2cf4572aq-bee27f7fb rcdf484e4",
+  "telegram.webhook POST /api/v1/telegram/webhook/{bot} auth=P resp=200:application/json role=- action=- flags=--- p2cf4572aq-b24ddb449 rafe7ae3a",
   "telegram.problems GET /api/v1/telegram/problems auth=S+B resp=200:application/json role=viewer action=view flags=--- p-q-b- rf1d0d770",
 ];

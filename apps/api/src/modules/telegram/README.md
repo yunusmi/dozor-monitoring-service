@@ -1,4 +1,4 @@
-# Telegram module (T-053, T-301)
+# Telegram module (T-053, T-301, T-302)
 
 The descriptors live in `@dozor/contracts/telegram` (T-301; rows in the reviewed endpoint table).
 
@@ -58,6 +58,41 @@ bot is used by another one. Binding the path to the company already makes the co
 - **Keyring rotation** (`ENCRYPTION_KEY`, keyring.ts): buttons and webhook secrets made under an old key verify until that
   key is removed (step 4). Before removing a key, register every company bot again (save or test), or its presses get 401.
 
+## Linking a Telegram account (T-302): `POST /api/v1/me/telegram/link` and `/start <code>`
+
+`link.ts`; the descriptor is `me.telegram.link` of `@dozor/contracts/me`, the controller `TelegramLinkController` of this module (it
+needs the bot settings).
+
+- **Issue.** A signed-in person (account scope) gets `{url, expires_at}`: `https://t.me/<TELEGRAM_BOT_USERNAME>?start=<code>`, the
+  shared Dozor bot. 503 `unavailable` unless both `TELEGRAM_BOT_USERNAME` and `TELEGRAM_WEBHOOK_SECRET` are set (the `/start` arrives on
+  `/webhook/shared`). The answer is never stored for an Idempotency-Key replay (the code is a bearer credential until used).
+- **Code** (`@dozor/crypto/hmac` `signTelegramLinkCode` / `verifyTelegramLinkCode`, keyring label `dozor/v1/mac/telegram-link`): 60
+  characters of base64url (Telegram allows 64 of `[A-Za-z0-9_-]`): format byte, person, an 8-byte random link id, expiry (seconds), 128-bit
+  MAC. Single-purpose: its own label and domain, so no «Беру» button or webhook secret is a link code and the other way round.
+  INTERIM `TELEGRAM_LINK_TTL_MS` = 10 min (owner question of T-302).
+- **`/start <code>`** on `/webhook/shared` only, in a private chat of a person: `chat.type` private, `chat.id` = `from.id`, `from.is_bot`
+  not true. A group, a bot, a company bot's path, a bare `/start` or any other text are answered with nothing (no reply into a chat whose
+  owner is unknown, Q-114) and use nothing up.
+- **Before the database** the MAC (every keyring key) and the expiry (by the clock of the API; refused exactly at the expiry) are checked:
+  a forged or expired code opens no scope.
+- **Single use, newest only.** In the account scope of the person of the code (RLS: only that person's rows), the users row
+  FOR NO KEY UPDATE serialises two `/start` of one person; the ledger is `account_audit_log` (append only for `dozor_app`, written in the
+  same transaction): the code must be the person's newest issue (`me.telegram.link`, object `telegram_link/<link id>`) and have no use
+  (`telegram.link` with the same object). A used code: «Ссылка уже использована» (or «уже подключён» to the Telegram account it linked);
+  an older code after a newer issue: «заменена более новой». No new table: a dedicated one would need a migration (question of T-302 for the orchestrator).
+- **Upsert.** One telegram contact per person (X1 shows one): the row with this Telegram id is refreshed, else the oldest telegram row
+  takes the new id (deliveries queued for the person follow the person), else a row is inserted; further telegram rows are deleted.
+  `verified_at` = the time of the request; `value` = the Telegram user id (the worker's `USER_CHAT` format).
+- **Already linked elsewhere.** The account scope cannot see other people's contacts, so a Telegram account linked to another Dozor
+  account is linked to this one too; the other account is not read or changed. In a company with both, a chat «Беру» of that Telegram
+  account is refused as ambiguous (`ack.ts`); personal buttons still work. Refusing or moving such a link needs a cross-account index
+  (migration; owner question of T-302).
+- **Answer.** One `sendMessage` in the webhook answer, into that private chat only (the person just wrote to the bot, so the chat is
+  theirs); Russian, English for an English Telegram. The bot still sends nothing on its own (Q-114 interim).
+- **Audit / logs.** Issue: `me.telegram.link` (source of the session), `after.expires_at`. Use: `telegram.link`, source `telegram`,
+  `after.contact_id`, `outcome` (`added`, `replaced`, `refreshed`), `removed_contacts`. Never the code, never the Telegram id; nothing is
+  logged. Refusals (forged, expired, used, superseded) write nothing.
+
 ## `GET /api/v1/telegram/problems` (X8 banner)
 
 Chats that refuse messages (written by the worker's Telegram sender), with `queued` and `expires_in_min` for
@@ -71,10 +106,12 @@ when the chat refuses and deletes it when the chat takes a message again; a chan
 
 ## Variables (PROVISIONAL, Q-24)
 
-Both optional and independent (T-301):
+Optional and independent (T-301, T-302):
 
 - `TELEGRAM_WEBHOOK_SECRET` (32..256 of `[A-Za-z0-9_-]`, Q-48): opens `/webhook/shared` only; unset, that path is 401.
 - `TELEGRAM_CALLBACK_KEYS` (LEGACY, the list of the T-053 workers): verifies old buttons during the rolling deploy; remove it
   afterwards.
+- `TELEGRAM_BOT_USERNAME` (T-302; the shared bot's username without `@`, 5..32 of `[A-Za-z0-9_]` ending in `bot`): the bot of the link
+  of `me.telegram.link`; unset, or without `TELEGRAM_WEBHOOK_SECRET`, that route answers 503.
 
 Company bots need neither: the keyring (`ENCRYPTION_KEY`) gives their webhook secrets and the MAC of new buttons.

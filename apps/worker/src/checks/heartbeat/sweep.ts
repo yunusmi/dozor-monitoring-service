@@ -73,12 +73,17 @@ const LEASE_SQL = `UPDATE check_due SET due_at = now() + make_interval(secs => $
 const LOCK_SQL = 'SELECT 1 AS found FROM check_due WHERE org_id = $1 AND check_id = $2 FOR NO KEY UPDATE';
 
 // ONE statement, so every event field, sinceMs and the clock come from the same snapshot (and the clock is the database's). Each
-// field is a top-1 lookup by event and time, which the index (org_id, check_id, event, at DESC) of T-192 serves; nothing aggregates
-// over the whole log. Times are cut to milliseconds, the precision of the evaluation: the first /start of the open run is at least
-// one millisecond after the last ping, /finish and /fail, also after the cut.
-const SNAPSHOT_SQL = `WITH c AS (
+// field is a top-1 lookup by event and time, one descent of heartbeat_runs_event_idx (org_id, check_id, event, at DESC; migration
+// 0004-10, T-192); nothing aggregates over the whole log. Times are cut to milliseconds, the precision of the evaluation: the first
+// /start of the open run is at least one millisecond after the last ping, /finish and /fail, also after the cut.
+// Two details keep every bound an index condition under row level security, where only a leakproof condition may be one (T-192):
+// `l` is MATERIALIZED, so first_start compares with its values instead of inlined sub-selects (and the lookups run once, not twice),
+// and the bound of first_start is greatest(newest end + 1 ms, creation): greatest() skips nulls, so it equals the former
+// `coalesce(newest end + 1 ms, creation) AND at >= creation`, but coalesce() counts as leaky and left the bound a filter over every
+// start since the creation. Exported for the tests (the janitor keeps what this reads; migrations.integration.ts reads its plan).
+export const SNAPSHOT_SQL = `WITH c AS (
     SELECT config, date_trunc('milliseconds', created_at) AS since_at FROM checks WHERE org_id = $1 AND id = $2 AND kind = 'heartbeat'
-  ), l AS (
+  ), l AS MATERIALIZED (
     SELECT
       (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
         WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'ping' AND r.at >= c.since_at ORDER BY r.at DESC LIMIT 1) AS last_ping,
@@ -93,8 +98,7 @@ const SNAPSHOT_SQL = `WITH c AS (
   SELECT c.config, c.since_at, l.last_ping, l.last_start, l.last_finish, l.last_fail,
          (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
            WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'start'
-             AND r.at >= coalesce(greatest(l.last_ping, l.last_finish, l.last_fail) + interval '1 millisecond', c.since_at)
-             AND r.at >= c.since_at
+             AND r.at >= greatest(greatest(l.last_ping, l.last_finish, l.last_fail) + interval '1 millisecond', c.since_at)
            ORDER BY r.at ASC LIMIT 1) AS first_start,
          date_trunc('milliseconds', statement_timestamp()) AS now_at
     FROM c CROSS JOIN l`;

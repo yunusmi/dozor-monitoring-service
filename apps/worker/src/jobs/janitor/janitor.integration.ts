@@ -8,6 +8,7 @@ import { parseKeyring } from '@dozor/crypto/keyring';
 import { Secret } from '@dozor/crypto/redact';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { SNAPSHOT_SQL } from '../../checks/heartbeat/sweep.ts';
 import { type App, appDatabase, type Company, createCompany, type System, systemDatabase } from '../../integration/support.ts';
 import { silentLogger } from '../../logger.ts';
 import { Janitor, type JanitorDatabases, janitorDatabases } from './janitor.ts';
@@ -398,30 +399,9 @@ const runTimes = (c: Company, checkId: string): Promise<number[]> =>
   );
 
 /**
- * What heartbeat/sweep.ts (SNAPSHOT_SQL, not exported) reads of the log of a check: the newest signal of each event and the first start
- * of the run in progress, the same lookups. The janitor must leave all of them as they were.
+ * What heartbeat/sweep.ts reads of the log of a check (its SNAPSHOT_SQL itself, not a copy, T-192): the newest signal of each event and
+ * the first start of the run in progress. The janitor must leave all of them as they were.
  */
-const SWEEP_VIEW_SQL = `WITH c AS (
-    SELECT date_trunc('milliseconds', created_at) AS since_at FROM checks WHERE org_id = $1 AND id = $2 AND kind = 'heartbeat'
-  ), l AS (
-    SELECT
-      (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
-        WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'ping' AND r.at >= c.since_at ORDER BY r.at DESC LIMIT 1) AS last_ping,
-      (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
-        WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'start' AND r.at >= c.since_at ORDER BY r.at DESC LIMIT 1) AS last_start,
-      (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
-        WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'finish' AND r.at >= c.since_at ORDER BY r.at DESC LIMIT 1) AS last_finish,
-      (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
-        WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'fail' AND r.at >= c.since_at ORDER BY r.at DESC LIMIT 1) AS last_fail
-    FROM c
-  )
-  SELECT l.last_ping, l.last_start, l.last_finish, l.last_fail,
-         (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
-           WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'start'
-             AND r.at >= coalesce(greatest(l.last_ping, l.last_finish, l.last_fail) + interval '1 millisecond', c.since_at)
-             AND r.at >= c.since_at
-           ORDER BY r.at ASC LIMIT 1) AS first_start
-    FROM c CROSS JOIN l`;
 interface SweepView {
   readonly lastPing: number | null;
   readonly lastStart: number | null;
@@ -431,7 +411,7 @@ interface SweepView {
 }
 const sweepView = (c: Company, checkId: string): Promise<SweepView> =>
   tenant(c, async (q) => {
-    const row = (await q(SWEEP_VIEW_SQL, [c.orgId, checkId]))[0];
+    const row = (await q(SNAPSHOT_SQL, [c.orgId, checkId]))[0];
     const t = (v: unknown): number | null => (v instanceof Date ? v.getTime() : null);
     return {
       lastPing: t(row?.['last_ping']),
@@ -533,7 +513,107 @@ describe('heartbeat_runs retention (found during T-074)', () => {
     expect([await first, await second]).toEqual([3, 0]);
     expect(await runTimes(c, check)).toEqual([newest]);
   });
+
+  it('keeps exactly the newest of each event and the open start, whichever end is newest, also in one millisecond (T-192)', async () => {
+    const c = await createCompany(app, 0);
+    const next = random(1920);
+    const pools: readonly (readonly HeartbeatEvent[])[] = [
+      ['ping', 'start', 'start', 'finish', 'fail'],
+      ['start', 'start', 'start', 'finish'],
+      ['start'],
+      ['ping', 'finish', 'fail'],
+      ['ping', 'start', 'finish', 'fail'],
+      ['start', 'start', 'fail'],
+    ];
+    // the logs by hand: the newest end is a ping, a finish, a fail; an end and a start share a millisecond
+    const fixed: readonly (readonly (readonly HeartbeatEvent[])[])[] = [
+      [['fail'], ['finish'], ['start'], ['ping'], ['start'], ['start']],
+      [['ping'], ['fail'], ['start'], ['finish'], ['start'], ['start']],
+      [['ping'], ['finish'], ['start'], ['fail'], ['start'], ['start']],
+      [['start'], ['fail', 'start'], ['start', 'start'], ['start']],
+    ];
+    const logs = [
+      ...fixed,
+      ...pools.map((pool) => Array.from({ length: 10 }, () => Array.from({ length: 1 + Math.floor(next() * 3) }, () => pool[Math.floor(next() * pool.length)] ?? 'ping'))),
+    ];
+    const checks: { id: string; since: number; view: SweepView }[] = [];
+    for (const bursts of logs) {
+      const id = await addHeartbeat(c);
+      for (const events of bursts) await burst(c, id, events);
+      checks.push({ id, since: await createdAt(c, id), view: await sweepView(c, id) });
+    }
+    const before = await Promise.all(checks.map((one) => signals(c, one.id)));
+    const cutoff = (await dbNow(c)) + 1;
+    let deleted = 0;
+    for (let pass = 0; pass < 5; pass += 1) {
+      const n = await tenant(c, (q) => pruneHeartbeatRuns(q, c.orgId, d(cutoff), 500));
+      deleted += n;
+      if (n === 0) break;
+    }
+    const kept = checks.map((one, i) => keptOf(before[i] ?? [], one.since));
+    expect(deleted).toBe(before.flat().length - kept.flat().length);
+    expect(deleted).toBeGreaterThan(0);
+    for (const [i, one] of checks.entries()) {
+      expect(await signals(c, one.id), `log ${String(i)}`).toEqual(kept[i]);
+      expect(await sweepView(c, one.id), `log ${String(i)}`).toEqual(one.view);
+    }
+  });
 });
+
+const HEARTBEAT_EVENTS = ['ping', 'start', 'finish', 'fail'] as const;
+type HeartbeatEvent = (typeof HEARTBEAT_EVENTS)[number];
+interface Signal {
+  readonly event: HeartbeatEvent;
+  readonly at: number;
+}
+/** Signals in ONE transaction (they share its millisecond: at is now() cut to milliseconds); then a pause for the next millisecond. */
+async function burst(c: Company, checkId: string, events: readonly HeartbeatEvent[]): Promise<void> {
+  await tenant(c, async (q) => {
+    for (const event of events) await q('INSERT INTO heartbeat_runs (org_id, id, check_id, event) VALUES ($1, $2, $3, $4)', [c.orgId, uuidv7(), checkId, event]);
+  });
+  await sleep(3);
+}
+const signals = (c: Company, checkId: string): Promise<Signal[]> =>
+  tenant(c, async (q) =>
+    (await q('SELECT event, at FROM heartbeat_runs WHERE org_id = $1 AND check_id = $2 ORDER BY at, event', [c.orgId, checkId])).map((r) => {
+      const event = HEARTBEAT_EVENTS.find((one) => one === r['event']);
+      if (event === undefined) throw new Error('unknown event');
+      return { event, at: r['at'] instanceof Date ? r['at'].getTime() : Number.NaN };
+    }),
+  );
+const createdAt = (c: Company, checkId: string): Promise<number> =>
+  tenant(c, async (q) => {
+    const at = (await q('SELECT created_at FROM checks WHERE org_id = $1 AND id = $2', [c.orgId, checkId]))[0]?.['created_at'];
+    if (!(at instanceof Date)) throw new Error('no check');
+    return at.getTime();
+  });
+/**
+ * What the prune must keep of a log that is older than its cutoff, written out apart from the SQL: every signal at the newest time of its
+ * event, and every start at the time of the first start of the run in progress (at or after the newest end plus a millisecond and the
+ * creation of the check).
+ */
+function keptOf(log: readonly Signal[], since: number): Signal[] {
+  const newest = (event: HeartbeatEvent): number | null => {
+    const times = log.filter((one) => one.event === event).map((one) => one.at);
+    return times.length === 0 ? null : Math.max(...times);
+  };
+  const ends = (['ping', 'finish', 'fail'] as const).flatMap((event) => newest(event) ?? []);
+  const bound = Math.max(ends.length === 0 ? Number.NEGATIVE_INFINITY : Math.max(...ends) + 1, since);
+  const open = log.filter((one) => one.event === 'start' && one.at >= bound).map((one) => one.at);
+  const openStart = open.length === 0 ? null : Math.min(...open);
+  return log.filter((one) => one.at === newest(one.event) || (one.event === 'start' && one.at === openStart));
+}
+/** mulberry32: the same logs on every run. */
+function random(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
 
 async function memberOf(c: Company): Promise<string> {
   const userId = uuidv7();

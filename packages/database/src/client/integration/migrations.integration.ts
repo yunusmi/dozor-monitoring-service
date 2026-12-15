@@ -1221,6 +1221,256 @@ describe('0004-09: the index of the alerts of an analytics period (T-186)', () =
   });
 });
 
+describe('0004-10: the index of heartbeat signals by event (T-192)', () => {
+  const FILE = '0004-10-heartbeat-runs-event-idx.cjs';
+  const step = frame.migration(FILE, stepsOf(FILE));
+  const EVENT_IDX = 'heartbeat_runs_event_idx';
+  const org = '00000000-0000-4000-8000-000000000192';
+  const service = '00000000-0000-4000-8000-0000000001a1';
+  /** Check n of the test company. 1..50: 4000 signals each; 51..54: the edges of the results (see withRows). */
+  const check = (n: number): string => `00000000-0000-4000-8000-${n.toString().padStart(12, '0')}`;
+  const BEFORE = ['CREATE INDEX heartbeat_runs_check_idx ON public.heartbeat_runs USING btree (org_id, check_id, at DESC)'];
+  const AFTER = [...BEFORE, 'CREATE INDEX heartbeat_runs_event_idx ON public.heartbeat_runs USING btree (org_id, check_id, event, at DESC)'].sort();
+  const indexes = (): Promise<string[]> =>
+    withClient('dozor_owner', async (owner) =>
+      (
+        await owner.query<{ def: string }>(
+          `SELECT pg_get_indexdef(i.indexrelid) AS def FROM pg_index i WHERE i.indrelid = 'public.heartbeat_runs'::regclass AND NOT i.indisprimary`,
+        )
+      ).rows
+        .map((row) => row.def)
+        .sort(),
+    );
+
+  /** The statements as they are in the source of the worker (a change of them makes this red instead of testing a copy). */
+  function workerStatements(): { snapshot: string; prune: string } {
+    const repository = path.resolve(realpathSync(path.join(PACKAGE, 'node_modules')), '..', '..', '..');
+    const read = (file: string, name: string): string => {
+      const source = readFileSync(path.join(repository, ...file.split('/')), 'utf8');
+      const found = new RegExp(`export const ${name} = \`([^\`]+)\`;`).exec(source)?.[1];
+      if (found === undefined || found.includes('${')) throw new Error(`${file}: ${name} is not one literal statement`);
+      return found;
+    };
+    return {
+      snapshot: read('apps/worker/src/checks/heartbeat/sweep.ts', 'SNAPSHOT_SQL'),
+      prune: read('apps/worker/src/jobs/janitor/statements.ts', 'PRUNE_HEARTBEAT_RUNS_SQL'),
+    };
+  }
+  const SQL = workerStatements();
+  /**
+   * What the snapshot has to return, written as the aggregate of the whole log (the first form of T-171): the newest signal of each
+   * event since the creation of the check, and the first start after the newest ping, finish and fail, all cut to milliseconds.
+   */
+  const REFERENCE_SQL = `WITH c AS (
+      SELECT config, date_trunc('milliseconds', created_at) AS since_at FROM checks WHERE org_id = $1 AND id = $2 AND kind = 'heartbeat'
+    ), e AS (
+      SELECT r.event, date_trunc('milliseconds', r.at) AS at FROM heartbeat_runs r, c WHERE r.org_id = $1 AND r.check_id = $2 AND r.at >= c.since_at
+    ), l AS (
+      SELECT max(at) FILTER (WHERE event = 'ping') AS last_ping, max(at) FILTER (WHERE event = 'start') AS last_start,
+             max(at) FILTER (WHERE event = 'finish') AS last_finish, max(at) FILTER (WHERE event = 'fail') AS last_fail FROM e
+    )
+    SELECT c.config, c.since_at, l.last_ping, l.last_start, l.last_finish, l.last_fail,
+           (SELECT min(e.at) FROM e WHERE e.event = 'start'
+               AND e.at > coalesce(greatest(l.last_ping, l.last_finish, l.last_fail), '-infinity'::timestamptz)) AS first_start
+      FROM c CROSS JOIN l`;
+
+  /** As the worker runs them: dozor_app in the scope of the company, under row level security, in a transaction rolled back. */
+  const asApp = <T>(work: (app: pg.Client) => Promise<T>): Promise<T> =>
+    withClient('dozor_app', async (app) => {
+      await app.query('BEGIN');
+      try {
+        await app.query(`SELECT set_config('app.org_id', $1, true)`, [org]);
+        return await work(app);
+      } finally {
+        await app.query('ROLLBACK');
+      }
+    });
+  const explain = async (app: pg.Client, sql: string, values: unknown[]): Promise<string> =>
+    (await app.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, values)).rows.map((row) => row['QUERY PLAN']).join('\n');
+  /** The plans of the snapshot of a check with 4000 signals and of the prune of the company with a cutoff of 30 days. */
+  const plans = (): Promise<{ snapshot: string; prune: string }> =>
+    asApp(async (app) => ({
+      snapshot: await explain(app, SQL.snapshot, [org, check(7)]),
+      prune: await explain(app, SQL.prune, [org, new Date(Date.now() - 30 * 86_400_000), 500]),
+    }));
+  /** Every check's snapshot (without the clock) and, from the same transaction, the reference. */
+  const results = (): Promise<{ snapshot: unknown[]; reference: unknown[] }> =>
+    asApp(async (app) => {
+      const snapshot: unknown[] = [];
+      const reference: unknown[] = [];
+      for (let n = 1; n <= 54; n += 1) {
+        const row = (await app.query<Record<string, unknown>>(SQL.snapshot, [org, check(n)])).rows[0] ?? {};
+        snapshot.push(Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'now_at')));
+        reference.push((await app.query(REFERENCE_SQL, [org, check(n)])).rows[0]);
+      }
+      return { snapshot, reference };
+    });
+
+  /** One read of heartbeat_runs in a plan: the index it goes through (null: none) and its conditions. */
+  interface Read {
+    readonly index: string | null;
+    readonly cond: string;
+    readonly filter: string;
+  }
+  /**
+   * The reads of heartbeat_runs of an EXPLAIN text: each scan node of the table with its Index Cond and Filter. A Bitmap Heap Scan reads
+   * through the Bitmap Index Scan right under it (its Index Cond is the cond of the read).
+   */
+  function readsOf(plan: string): Read[] {
+    const lines = plan.split('\n');
+    const reads: Read[] = [];
+    lines.forEach((line, i) => {
+      const scan = /(Seq Scan|Index Only Scan Backward|Index Only Scan|Index Scan Backward|Index Scan|Bitmap Heap Scan)(?: using (\S+))? on heartbeat_runs \w+/.exec(line);
+      if (scan === null) return;
+      let index = scan[2] ?? null;
+      const cond: string[] = [];
+      const filter: string[] = [];
+      for (const next of lines.slice(i + 1)) {
+        const bitmap = /->\s+Bitmap Index Scan on (\S+)/.exec(next);
+        if (bitmap !== null && scan[1] === 'Bitmap Heap Scan' && index === null) {
+          index = bitmap[1] ?? null;
+          continue;
+        }
+        if (next.includes('->')) break;
+        const detail = /^\s*(Index Cond|Filter): (.*)$/.exec(next);
+        if (detail?.[1] === 'Index Cond') cond.push(detail[2] ?? '');
+        if (detail?.[1] === 'Filter') filter.push(detail[2] ?? '');
+      }
+      reads.push({ index, cond: cond.join(' '), filter: filter.join(' ') });
+    });
+    return reads;
+  }
+  /**
+   * With the index: every read of the snapshot is one descent of it, the event and every bound of `at` an index condition, nothing left
+   * to a filter (a bound demoted to a filter walks every start since the creation: the coalesce of T-171), each lookup once (l is
+   * MATERIALIZED). The prune reads each newest signal, open_start and the newer signal of an end through it; only the walk of the old
+   * signals (x), the test whether the check has any (y) and the rows it deletes (by the primary key) do not.
+   */
+  function expectServed(plan: { snapshot: string; prune: string }): void {
+    const snapshot = readsOf(plan.snapshot);
+    expect(snapshot.map((read) => read.index)).toEqual(Array.from({ length: 5 }, () => EVENT_IDX));
+    for (const read of snapshot) {
+      expect(read.cond).toMatch(/^\(\(org_id = .*\) AND \(check_id = .*\) AND \(event = '(ping|start|finish|fail)'::text\) AND \(at >= /);
+      expect(read.filter).toBe('');
+    }
+    expect(snapshot.filter((read) => /AND \(at >= GREATEST\(\(GREATEST\(.*\) \+ '00:00:00\.001'::interval\), c\.since_at\)\)\)$/.test(read.cond))).toHaveLength(1);
+
+    const prune = readsOf(plan.prune);
+    const served = prune.filter((read) => read.index === EVENT_IDX);
+    expect(served).toHaveLength(6);
+    for (const read of served) {
+      expect(read.cond).toMatch(/^\(\(org_id = \w+\.org_id\) AND \(check_id = \w+\.(id|check_id)\) AND \(event = /);
+      expect(read.filter).toBe('');
+    }
+    expect(served.filter((read) => read.cond.includes("(event = 'start'::text) AND (at >= GREATEST("))).toHaveLength(1);
+    expect(served.filter((read) => /\(event = x\.event\) AND \(at > x\.at\)\)$/.test(read.cond))).toHaveLength(1);
+    // the other reads name no event: the walk of the old signals (x), the test for any (y), the rows deleted (by the primary key)
+    for (const read of prune.filter((one) => one.index !== EVENT_IDX)) {
+      expect(read.cond).not.toMatch(/event/);
+      expect(read.filter).not.toMatch(/event = ANY|event = '(ping|finish|fail)'/);
+    }
+  }
+
+  /**
+   * A company with 54 heartbeat checks created 400 days ago, written as the owner (the app cannot set `at`): 1..50 with 4000 signals each
+   * over 60 days (pings, start and finish in turn, a fail every 97th), analysed so the planner chooses by real counts; and the edges of the
+   * results: 51 signals before and after its creation, 52 a job that only sends /start, 53 an end and starts in the same millisecond, 54
+   * no signal. Deleted afterwards and analysed again: the slot stays empty.
+   */
+  async function withRows(work: () => Promise<void>): Promise<void> {
+    const runs = (n: number, rows: [string, string][]): string =>
+      rows.map(([event, at]) => `('${org}', gen_random_uuid(), '${check(n)}', '${event}', ${at})`).join(', ');
+    const ms = (n: number): string => `date_trunc('second', now()) - interval '10 days' + interval '${String(n)} milliseconds'`;
+    await asOwnerWithoutForce(
+      ['orgs', 'services', 'checks', 'heartbeat_runs'],
+      [
+        `INSERT INTO public.orgs (id, name, slug, region, timezone) VALUES ('${org}', 'T-192', 'test-t192-heartbeat', 'eu', 'UTC')`,
+        `INSERT INTO public.services (org_id, id, name, type) VALUES ('${org}', '${service}', 'cron', 'http')`,
+        `INSERT INTO public.checks (org_id, id, service_id, kind, config, interval_s, run_from, heartbeat_token_hash, heartbeat_token_enc, created_at)
+         SELECT '${org}', ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, '${service}', 'heartbeat',
+                '{"cron": "0 2 * * *", "tz": "UTC", "grace_min": 15}', 60, '{}', sha256(('t192-' || n)::bytea), decode('0101' || repeat('00', 40), 'hex'),
+                CASE WHEN n = 51 THEN date_trunc('second', now()) - interval '10 days' + interval '5 milliseconds' ELSE now() - interval '400 days' END
+           FROM generate_series(1, 54) n`,
+        `INSERT INTO public.heartbeat_runs (org_id, id, check_id, event, at)
+         SELECT '${org}', gen_random_uuid(), ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
+                CASE WHEN k % 97 = 0 THEN 'fail' WHEN k % 3 = 0 THEN 'start' WHEN k % 3 = 1 THEN 'finish' ELSE 'ping' END,
+                now() - make_interval(secs => (4000 - k) * 1296)
+           FROM generate_series(1, 50) n, generate_series(1, 4000) k`,
+        // 51, created at +5 ms: a fail and a ping before it (not read), a start at it, a start after it
+        `INSERT INTO public.heartbeat_runs (org_id, id, check_id, event, at) VALUES ${runs(51, [['fail', ms(3)], ['ping', ms(4)], ['start', ms(5)], ['start', ms(9)]])}`,
+        `INSERT INTO public.heartbeat_runs (org_id, id, check_id, event, at)
+         SELECT '${org}', gen_random_uuid(), '${check(52)}', 'start', now() - make_interval(secs => k * 60) FROM generate_series(1, 3000) k`,
+        // 53: a start in the millisecond of the newest end is not of the run in progress; two in the next millisecond are its first
+        `INSERT INTO public.heartbeat_runs (org_id, id, check_id, event, at) VALUES ${runs(53, [
+          ['start', ms(1)],
+          ['ping', ms(2)],
+          ['fail', ms(7)],
+          ['finish', ms(7)],
+          ['start', ms(7)],
+          ['start', ms(8)],
+          ['start', ms(8)],
+          ['start', ms(12)],
+        ])}`,
+      ],
+    );
+    try {
+      await withClient('dozor_owner', (owner) => owner.query('ANALYZE public.orgs, public.services, public.checks, public.heartbeat_runs'));
+      await work();
+    } finally {
+      // every row of the test goes with the cascade of the company
+      await asOwnerWithoutForce(['orgs'], [`DELETE FROM public.orgs WHERE id = '${org}'`]);
+      await withClient('dozor_owner', (owner) => owner.query('ANALYZE public.orgs, public.services, public.checks, public.heartbeat_runs'));
+    }
+  }
+
+  it('the statements of the worker say what the index needs: one event and the order of time in every lookup', () => {
+    expect(SQL.snapshot).toMatch(/\), l AS MATERIALIZED \(/);
+    expect(SQL.snapshot).not.toMatch(/coalesce/i);
+    expect(SQL.snapshot.match(/r\.org_id = \$1 AND r\.check_id = \$2 AND r\.event = '(ping|start|finish|fail)'/g)).toHaveLength(5);
+    expect(SQL.prune).not.toMatch(/event IN/);
+    expect(SQL.prune.match(/n\.event = '(ping|finish|fail|start)' ORDER BY n\.at DESC LIMIT 1/g)).toHaveLength(3);
+  });
+
+  it('after up the index is there as written', async () => {
+    expect(await indexes()).toEqual(AFTER);
+  });
+
+  it('the build locks no other table: 0004-10 names heartbeat_runs only', () => {
+    const tables = [...new Set([...JSON.stringify(stepsOf(FILE)).matchAll(/public\.([a-z_]+)/g)].map((m) => m[1] ?? ''))].sort();
+    expect(tables).toEqual(['heartbeat_runs', 'heartbeat_runs_event_idx']);
+  });
+
+  it('on a company with data the sweep and the janitor read through it with the same results; down takes it away; up again', async () => {
+    await withRows(async () => {
+      const served = await results();
+      // the edges, by hand: 51 reads nothing before its creation, 53 starts its open run in the millisecond after the newest end
+      const at = (row: unknown, key: string): unknown => (row as Record<string, unknown>)[key];
+      expect(at(served.snapshot[50], 'last_fail')).toBeNull();
+      expect(at(served.snapshot[50], 'first_start')).toEqual(at(served.snapshot[50], 'since_at'));
+      expect((at(served.snapshot[52], 'first_start') as Date).getTime()).toBe((at(served.snapshot[52], 'last_fail') as Date).getTime() + 1);
+      expect(at(served.snapshot[53], 'last_ping')).toBeNull();
+      expect(served.snapshot).toEqual(served.reference);
+      expectServed(await plans());
+
+      const qi = queryInterface();
+      await step.down(qi);
+      try {
+        expect(await indexes()).toEqual(BEFORE);
+        const without = await plans();
+        for (const text of Object.values(without)) expect(text).not.toContain(EVENT_IDX);
+        // without it the lookups walk the log of the check and test the event of each row
+        expect(readsOf(without.snapshot).filter((read) => /\(event = '(ping|start|finish|fail)'::text\)/.test(read.filter))).toHaveLength(5);
+        expect((await results()).snapshot).toEqual(served.snapshot);
+      } finally {
+        await step.up(qi);
+      }
+      expect(await indexes()).toEqual(AFTER);
+      expectServed(await plans());
+    });
+    expect(await applied()).toContain(FILE);
+  });
+});
+
 describe('what a migration runs', () => {
   it.each(migrationFiles())('%s is what was recorded', (file) => {
     const recorded = AREAS.flatMap(({ area }) => area.migrations[file] ?? []);

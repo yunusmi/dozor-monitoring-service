@@ -1,10 +1,11 @@
-// The release of the incidents absorbed into a resolved root. Vectors: core's own release (decideRound, an own incident whose root is
-// gone, BUSINESS_LOGIC 4 / opening.ts updateOwn) writes the same columns, events and timers as decideRelease for the same incident and
+// The release of the incidents absorbed into a resolved root. The rule is core's decideRelease (its vectors live in core
+// release.test.ts); here, with the API's ids and shapes: core's round release (decideRound, an own incident whose root is gone,
+// BUSINESS_LOGIC 4 / opening.ts updateOwn) writes the same columns, events and timers as decideRelease for the same incident and
 // instant; core adds only what a failing round itself writes (last_alert_at). Then the statements and their lock order.
-import { decideRound, type EscalationGap, type Incident, type Round, type RoundParams } from '@dozor/core/incidents';
+import { decideRelease, decideRound, type EscalationGap, type Incident, type Round, type RoundParams } from '@dozor/core/incidents';
 import { describe, expect, it } from 'vitest';
 import type { Query } from './escalate.ts';
-import { decideRelease, MAX_RELEASED, releaseAbsorbed } from './release.ts';
+import { MAX_RELEASED, releaseAbsorbed } from './release.ts';
 import type { Row } from './rows.ts';
 
 const ORG = '0190a1b2-c3d4-7e5f-8a9b-0000000000f1';

@@ -12,6 +12,8 @@ export * from './metrics.ts';
 export * from './agent.ts';
 export { decideAgentOnline, decideOrphanClosures } from './closing.ts';
 export type { AgentOnlineDecision, Closure, OrphanCandidate, OrphanDecision } from './closing.ts';
+export { decideRelease } from './release.ts';
+export type { ReleaseDecision, ReleaseInput } from './release.ts';
 export type {
   AlertUpsert,
   AlertWake,

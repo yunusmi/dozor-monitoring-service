@@ -11646,7 +11646,7 @@
         "packages/core/src/notify/builtin.ts",
         "packages/core/src/notify/builtin.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each listed minor fixed with a test that fails without it"
       ],

@@ -11605,14 +11605,16 @@
       "owns": [
         "packages/openapi/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "each listed gap has a test that fails without the fix",
         "shared component names stay stable across unrelated contract changes",
         "from T-094 round 2: the no-closed-response test resolves $ref before checking; the test name at build.test.ts:232 no longer mentions fingerprints"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "openapi 85/85 (orchestrator run, after merging main), contracts 362, lint/typecheck 0, gate GREEN, check-diff OK 11 files"
+      ],
+      "review": "APPROVED by an Opus reviewer (r1); minors to MINORS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -11644,7 +11646,7 @@
         "packages/core/src/notify/builtin.ts",
         "packages/core/src/notify/builtin.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each listed minor fixed with a test that fails without it"
       ],

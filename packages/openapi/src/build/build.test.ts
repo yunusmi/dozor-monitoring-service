@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { endpoints as contractList } from '../../../contracts/src/all-endpoints.ts';
 import { ENDPOINT_TABLE } from '../../../contracts/src/endpoint-table.ts';
-import { ErrorResponseTolerant } from '@dozor/contracts/common';
-import { ALL_ENDPOINTS } from '../endpoints/index.ts';
-import { type Json, type JsonObject, canonicalJson, isList, isObject, text } from '../json/index.ts';
+import { type Endpoint, ErrorResponseTolerant, NONE, PATH_TOKEN, defineEndpoint, qInt } from '@dozor/contracts/common';
+import { ALL_ENDPOINTS, AREAS, type Area } from '../endpoints/index.ts';
+import { type Json, type JsonObject, canonicalJson, canonicalKey, isList, isObject, text, toJson } from '../json/index.ts';
 import { buildOpenApiDocument } from './index.ts';
 
 interface Row {
@@ -34,6 +34,17 @@ const FULL = buildOpenApiDocument({ audience: 'all' });
 function members(v: Json | undefined): JsonObject {
   if (!isObject(v)) throw new Error('expected an object');
   return { ...v };
+}
+
+const isOwn = (v: Json | undefined): v is JsonObject => isObject(v);
+/** The object itself (not a copy), to change a document in place. */
+function own(v: Json | undefined): JsonObject {
+  if (!isOwn(v)) throw new Error('expected an object');
+  return v;
+}
+
+function fail(what: string): never {
+  throw new Error(`not found: ${what}`);
 }
 
 interface Found {
@@ -68,8 +79,17 @@ function open(v: Json): Json {
   return Object.fromEntries(Object.entries(v).filter(([k, c]) => !(k === 'additionalProperties' && c === false)).map(([k, c]) => [k, open(c)]));
 }
 
+/**
+ * What a reference becomes when it points back into a schema that is being expanded (a recursive type). Both sides of a
+ * comparison (the document and the zod JSON Schema) cut a cycle at the same place, so a recursive contract is compared too
+ * instead of overflowing the stack.
+ */
+const CYCLE: JsonObject = { $ref: '(cycle)' };
+
+/** Inlines every `$ref` of the document; a reference into a schema that is being expanded becomes CYCLE. */
 function resolve(doc: JsonObject, v: Json): Json {
   const components = members(doc['components']);
+  const open = new Set<string>();
   const walk = (x: Json): Json => {
     if (Array.isArray(x)) return x.map(walk);
     if (!isObject(x)) return x;
@@ -78,11 +98,137 @@ function resolve(doc: JsonObject, v: Json): Json {
       const m = /^#\/components\/(\w+)\/(.+)$/.exec(ref);
       const target = m?.[1] === undefined || m[2] === undefined ? undefined : members(components[m[1]])[m[2]];
       if (target === undefined) throw new Error(`dangling ${ref}`);
-      return walk(target);
+      if (open.has(ref)) return CYCLE;
+      open.add(ref);
+      try {
+        return walk(target);
+      } finally {
+        open.delete(ref);
+      }
     }
     return Object.fromEntries(Object.entries(x).map(([k, c]) => [k, walk(c)]));
   };
   return walk(v);
+}
+
+/** The same for a zod JSON Schema: `#` and `#/$defs/<name>` are inlined, `$defs` and `$schema` are dropped. */
+function inline(schema: Json): Json {
+  const root = members(schema);
+  const defs = isObject(root['$defs']) ? root['$defs'] : {};
+  const open = new Set<string>(['#']);
+  const walk = (x: Json): Json => {
+    if (Array.isArray(x)) return x.map(walk);
+    if (!isObject(x)) return x;
+    const ref = x['$ref'];
+    if (typeof ref === 'string') {
+      const m = /^#\/\$defs\/(.+)$/.exec(ref);
+      const target = ref === '#' ? root : m?.[1] === undefined ? undefined : defs[decodeURIComponent(m[1])];
+      if (target === undefined) throw new Error(`dangling ${ref}`);
+      if (open.has(ref)) return CYCLE;
+      open.add(ref);
+      try {
+        return walk(target);
+      } finally {
+        open.delete(ref);
+      }
+    }
+    return Object.fromEntries(Object.entries(x).filter(([k]) => k !== '$defs' && k !== '$schema').map(([k, c]) => [k, walk(c)]));
+  };
+  return walk(root);
+}
+
+const zodJson = (schema: z.ZodType, io: 'input' | 'output'): Json => toJson(z.toJSONSchema(schema, { io, unrepresentable: 'any', target: 'draft-2020-12' }));
+
+/** The contract's schema has no key to send (Empty, NoBody): written independently of the code under test. */
+function acceptsNoKey(s: Json): boolean {
+  const o = members(s);
+  const keys = Object.keys(o).filter((k) => k !== '$schema');
+  const props = o['properties'];
+  return (
+    o['type'] === 'object' &&
+    keys.every((k) => ['type', 'properties', 'additionalProperties'].includes(k)) &&
+    (props === undefined || Object.keys(members(props)).length === 0) &&
+    (o['additionalProperties'] === undefined || o['additionalProperties'] === false)
+  );
+}
+
+const HINTS = new Set(['x-dozor-minimum', 'x-dozor-maximum']);
+
+/**
+ * Every place an operation shows a contract schema, compared with the zod JSON Schema of that contract: path and query
+ * parameters, the request body, and EVERY success response (each status, each media type). Returns the differences.
+ */
+function fidelityProblems(doc: JsonObject, endpoints: readonly Endpoint[]): string[] {
+  const problems: string[] = [];
+  const check = (what: string, actual: Json, expected: Json): void => {
+    if (canonicalJson(actual) !== canonicalJson(expected)) problems.push(`${what}: ${canonicalKey(actual)} !== ${canonicalKey(expected)}`);
+  };
+  const found = new Map(operationsOf(doc).map((f) => [f.id, f.op] as const));
+  for (const e of endpoints) {
+    const op = found.get(e.id);
+    if (op === undefined) {
+      problems.push(`${e.id}: missing`);
+      continue;
+    }
+    // Parameters: the document splits the params/query object into one entry per property and moves the description up.
+    const params = (isList(op['parameters']) ? op['parameters'] : []).map(members).filter((p) => p['$ref'] === undefined);
+    for (const [where, contract] of [['path', e.params], ['query', e.query]] as const) {
+      const input = members(inline(zodJson(contract, 'input')));
+      const output = members(inline(zodJson(contract, 'output')));
+      const listed = params.filter((p) => p['in'] === where);
+      if (acceptsNoKey(input)) {
+        check(`${e.id} ${where}`, listed.map((p) => p['name'] ?? null), []);
+        continue;
+      }
+      const props: JsonObject = {};
+      const required: string[] = [];
+      for (const p of listed) {
+        const name = text(p['name'], 'parameter name');
+        const schema = members(resolve(doc, p['schema'] ?? null));
+        const out = isObject(output['properties']) ? members(output['properties'][name] ?? null) : {};
+        // A query number arrives as a string: its bounds and default come from the output side (see withNumericHints).
+        if (where === 'query' && typeof out['default'] === 'number') {
+          check(`${e.id} query ${name} default`, schema['default'] ?? null, String(out['default']));
+          delete schema['default'];
+        }
+        for (const h of HINTS) {
+          if (schema[h] !== undefined) check(`${e.id} query ${name} ${h}`, schema[h], out[h === 'x-dozor-minimum' ? 'minimum' : 'maximum'] ?? null);
+          delete schema[h];
+        }
+        props[name] = p['description'] === undefined ? schema : { ...schema, description: p['description'] };
+        if (p['required'] === true) required.push(name);
+      }
+      check(`${e.id} ${where} properties`, props, input['properties'] ?? {});
+      const want = isList(input['required']) ? [...input['required']] : [];
+      check(`${e.id} ${where} required`, [...required].sort(), (where === 'path' ? Object.keys(members(input['properties'] ?? {})) : want.map((r) => text(r, 'required'))).sort());
+    }
+
+    // Request body.
+    const body = zodJson(e.body, 'input');
+    const rb = op['requestBody'];
+    if (acceptsNoKey(body)) check(`${e.id} body`, rb ?? null, null);
+    else check(`${e.id} body`, resolve(doc, members(members(members(rb)['content'])['application/json'])['schema'] ?? null), inline(body));
+
+    // Every success response.
+    const responses = members(op['responses']);
+    e.responses.forEach((spec, i) => {
+      const entry = members(responses[String(spec.status)]);
+      const content = isObject(entry['content']) ? entry['content'] : {};
+      const what = `${e.id} ${String(spec.status)} ${spec.contentType}`;
+      if (spec.schema === null) {
+        check(what, content[spec.contentType] ?? null, null);
+        return;
+      }
+      const media = members(content[spec.contentType] ?? null);
+      const expected = spec.binary ? { type: 'string', format: 'binary' } : open(inline(zodJson(i === 0 ? e.response : spec.schema, 'output')));
+      check(what, resolve(doc, media['schema'] ?? null), expected);
+    });
+    // Nothing else: one entry per (status, media type) of the contract.
+    const listed = Object.entries(responses).filter(([s]) => /^2\d\d$/.test(s)).flatMap(([s, r]) => Object.keys(isObject(members(r)['content']) ? members(members(r)['content']) : {}).map((t) => `${s} ${t}`));
+    const declared = e.responses.filter((r) => r.schema !== null).map((r) => `${String(r.status)} ${r.contentType}`);
+    check(`${e.id} success media types`, [...new Set(listed)].sort(), [...new Set(declared)].sort());
+  }
+  return problems;
 }
 
 describe('the descriptors and the endpoint table agree (the document is built from the same list)', () => {
@@ -172,23 +318,33 @@ describe('Idempotency-Key, request bodies, responses', () => {
     });
   }
 
-  it('every schema equals the zod JSON Schema of its contract (nothing is written by hand)', () => {
-    for (const { endpoint: e } of ALL_ENDPOINTS) {
-      const f = operationsOf(FULL).find((x) => x.id === e.id);
-      if (f === undefined) throw new Error(e.id);
-      const body = z.toJSONSchema(e.body, { io: 'input', unrepresentable: 'any' });
-      const rb = f.op['requestBody'];
-      const isEmpty = body['type'] === 'object' && Object.keys(body['properties'] ?? {}).length === 0;
-      if (isEmpty) expect(rb, e.id).toBeUndefined();
-      else expect(resolve(FULL, members(members(members(rb)['content'])['application/json'])['schema'] ?? null), e.id).toEqual(strip(body));
-      const primary = members(f.op['responses'])[String(e.status)];
-      if (e.status === 204) {
-        expect(members(primary)['content'], e.id).toBeUndefined();
-      } else if (e.responses[0]?.binary === false && e.responses[0].contentType === 'application/json') {
-        const want = open(strip(z.toJSONSchema(e.response, { io: 'output', unrepresentable: 'any' })));
-        expect(resolve(FULL, members(members(members(primary)['content'])['application/json'])['schema'] ?? null), e.id).toEqual(want);
-      }
-    }
+  it('every schema equals the zod JSON Schema of its contract: parameters, body, every response (nothing is written by hand)', () => {
+    expect(fidelityProblems(FULL, ALL_ENDPOINTS.map((a) => a.endpoint))).toEqual([]);
+    expect(fidelityProblems(PUBLIC, operationsOf(PUBLIC).map((f) => ALL_ENDPOINTS.find((a) => a.endpoint.id === f.id)?.endpoint ?? fail(f.id)))).toEqual([]);
+  });
+
+  it('the fidelity check itself sees a difference in a parameter, in a second response and in a body', () => {
+    const broken = structuredClone(FULL);
+    const mutate = (id: string, fn: (op: JsonObject) => void): void => {
+      const f = operationsOf(broken).find((x) => x.id === id);
+      if (f === undefined) throw new Error(id);
+      const item = own(own(broken['paths'])[f.path.replace(/^\/(api|public)\/v1/, '')]);
+      fn(own(item[f.method.toLowerCase()]));
+    };
+    // A query parameter loses its enum; a body becomes any object; the CSV variant of the audit log becomes a number.
+    mutate('services.list', (op) => {
+      const params = op['parameters'];
+      const t = (isList(params) ? params : []).map(own).find((p) => p['name'] === 'type');
+      own(t)['schema'] = { type: 'string' };
+    });
+    mutate('services.create', (op) => {
+      own(own(op['requestBody'])['content'])['application/json'] = { schema: { type: 'object' } };
+    });
+    mutate('orgs.audit', (op) => {
+      own(own(own(op['responses'])['200'])['content'])['text/csv'] = { schema: { type: 'number' } };
+    });
+    const problems = fidelityProblems(broken, ALL_ENDPOINTS.map((a) => a.endpoint));
+    expect(problems.map((p) => p.split(':')[0]).sort()).toEqual(['orgs.audit 200 text/csv', 'services.create body', 'services.list query properties']);
   });
 
   it('a body that is optional is not required; binary and csv responses keep their media type', () => {
@@ -229,7 +385,7 @@ describe('Idempotency-Key, request bodies, responses', () => {
     }
   });
 
-  it('this contract set needs no input-type fallback (a change that needs one shows here and in the fingerprints)', () => {
+  it('this contract set needs no input-type fallback (a change that needs one makes this test red)', () => {
     for (const f of operationsOf(FULL)) expect(f.op['x-dozor-input-type-fallback'], f.id).toBeUndefined();
   });
 });
@@ -312,10 +468,13 @@ describe('Terraform marks', () => {
 describe('additive API: responses are open', () => {
   const found = operationsOf(PUBLIC);
 
-  it('no response schema is closed; request bodies keep their strictness', () => {
-    for (const f of found) {
-      const text = JSON.stringify(members(f.op['responses']));
-      expect(text, f.id).not.toContain('"additionalProperties":false');
+  // T-325 (T-094 round 2): the check reads the responses with every $ref resolved; a closed object behind a shared component
+  // (`$ref: #/components/schemas/...`) was invisible to the text of the operation alone.
+  it('no response schema is closed, also behind a $ref; request bodies keep their strictness', () => {
+    for (const doc of [PUBLIC, FULL]) {
+      for (const f of operationsOf(doc)) {
+        expect(closedObjects(resolve(doc, members(f.op['responses']))), f.id).toEqual([]);
+      }
     }
     const create = found.find((x) => x.id === 'services.create');
     expect(JSON.stringify(create?.op['requestBody'])).toContain('"additionalProperties":false');
@@ -338,6 +497,22 @@ describe('additive API: responses are open', () => {
     expect(parser.safeParse(sample).success).toBe(true);
     expect(parser.safeParse({ ...(sample as object), added_by_a_newer_server: true }).success).toBe(true);
     expect(parser.safeParse({}).success).toBe(false);
+  });
+});
+
+/** Paths of every `additionalProperties: false` in a (resolved) value. */
+function closedObjects(v: Json, at = ''): string[] {
+  if (isList(v)) return v.flatMap((x, i) => closedObjects(x, `${at}[${String(i)}]`));
+  if (!isObject(v)) return [];
+  return Object.entries(v).flatMap(([k, c]) => (k === 'additionalProperties' && c === false ? [at] : closedObjects(c, at === '' ? k : `${at}.${k}`)));
+}
+
+describe('the closed-response check resolves references (T-094 round 2)', () => {
+  it('finds a closed object that only a $ref leads to, which the text of the operation does not show', () => {
+    const doc: JsonObject = { components: { schemas: { X: { type: 'object', properties: { a: { type: 'string' } }, additionalProperties: false } } } };
+    const responses: JsonObject = { '200': { description: 'OK', content: { 'application/json': { schema: { $ref: '#/components/schemas/X' } } } } };
+    expect(JSON.stringify(responses)).not.toContain('"additionalProperties":false');
+    expect(closedObjects(resolve(doc, responses))).toEqual(['200.content.application/json.schema']);
   });
 });
 
@@ -415,5 +590,120 @@ describe('errors, cookie, query hints, roles', () => {
     }
     const me = operationsOf(FULL).find((x) => x.id === 'me.get');
     expect(me?.op['x-dozor-min-role']).toBe('user');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// T-325: contracts this repository does not have (yet), built into a document of their own through `areas`.
+
+interface TreeNode {
+  name: string;
+  children: TreeNode[];
+}
+const Tree: z.ZodType<TreeNode> = z.object({ name: z.string().max(100), children: z.lazy(() => z.array(Tree)) });
+const Labels = z.record(z.string().max(50), z.string().max(200));
+
+const syntheticLabels = defineEndpoint({
+  ...NONE,
+  id: 'synthetic.labels',
+  method: 'PUT',
+  path: '/api/v1/synthetic/{id}/labels',
+  auth: PATH_TOKEN,
+  params: z.strictObject({ id: z.string().max(36).describe('The object') }),
+  body: Labels,
+  response: Labels,
+  summary: 'A record body and response',
+});
+const syntheticTree = defineEndpoint({
+  ...NONE,
+  id: 'synthetic.tree',
+  method: 'POST',
+  path: '/api/v1/synthetic/tree',
+  auth: PATH_TOKEN,
+  query: z.strictObject({ limit: qInt(1, 200).default(50), a: Tree.optional(), b: Tree.optional() }),
+  body: Tree,
+  response: z.object({ root: Tree, count: z.number().int() }),
+  alsoResponds: [
+    { status: 200, contentType: 'application/json', schema: Tree, binary: false },
+    { status: 201, contentType: 'text/csv', schema: z.string(), binary: false },
+  ],
+  summary: 'Recursive body, query and responses; a second status and a second media type',
+});
+const SYNTHETIC: Area = { name: 'synthetic', endpoints: [syntheticLabels, syntheticTree] };
+const synthetic = (areas: readonly Area[]): JsonObject => buildOpenApiDocument({ audience: 'all', areas });
+
+describe('contracts the fidelity check must also cover (T-325)', () => {
+  const doc = synthetic([SYNTHETIC]);
+
+  it('a z.record body is documented, not dropped as an empty object', () => {
+    const op = operationsOf(doc).find((f) => f.id === 'synthetic.labels');
+    const schema = resolve(doc, members(members(members(op?.op['requestBody'])['content'])['application/json'])['schema'] ?? null);
+    expect(schema).toEqual(inline(zodJson(Labels, 'input')));
+    expect(members(op?.op['responses'])['413']).toBeDefined();
+  });
+
+  it('recursive bodies, parameters and responses, a second status and a second media type match their contracts', () => {
+    expect(fidelityProblems(doc, SYNTHETIC.endpoints)).toEqual([]);
+    const tree = members(members(operationsOf(doc).find((f) => f.id === 'synthetic.tree')?.op['responses']));
+    expect(Object.keys(members(members(tree['201'])['content'])).sort()).toEqual(['application/json', 'text/csv']);
+    expect(members(members(tree['200'])['content'])['application/json']).toBeDefined();
+  });
+
+  it('a recursive query is hoisted once for the whole query, not once per parameter', () => {
+    const names = Object.keys(members(members(doc['components'])['schemas'])).filter((n) => n.startsWith('synthetic.tree.query'));
+    expect(names).toHaveLength(1);
+  });
+
+  it('every reference of a recursive document resolves (the resolver stops at the cycle)', () => {
+    expect(JSON.stringify(resolve(doc, doc['paths'] ?? null))).toContain('"$ref":"(cycle)"');
+  });
+
+  // Fail closed: a parameter shape OpenAPI parameters cannot carry is refused instead of being documented wrongly.
+  it('refuses a query that refers to itself: a parameter cannot point to the whole query', () => {
+    type Q = { next?: Q | undefined };
+    const SelfQuery: z.ZodType<Q> = z.strictObject({ next: z.lazy(() => SelfQuery).optional() });
+    const e = defineEndpoint({ ...NONE, id: 'synthetic.self', method: 'GET', path: '/api/v1/synthetic/self', auth: PATH_TOKEN, query: SelfQuery, response: z.object({}), summary: 's' });
+    expect(() => synthetic([{ name: 'synthetic', endpoints: [e] }])).toThrow(/synthetic\.self\.query: a reference to the root schema/);
+  });
+
+  it('refuses a query or path with free keys (record, catch-all): they cannot be named parameters', () => {
+    const catchall = defineEndpoint({ ...NONE, id: 'synthetic.catchall', method: 'GET', path: '/api/v1/synthetic/c', auth: PATH_TOKEN, query: z.object({ a: z.string() }).catchall(z.string()), response: z.object({}), summary: 's' });
+    expect(() => synthetic([{ name: 'synthetic', endpoints: [catchall] }])).toThrow(/synthetic\.catchall: query parameters must be named properties/);
+    const record = defineEndpoint({ ...NONE, id: 'synthetic.record', method: 'GET', path: '/api/v1/synthetic/r', auth: PATH_TOKEN, query: z.record(z.string(), z.string()), response: z.object({}), summary: 's' });
+    expect(() => synthetic([{ name: 'synthetic', endpoints: [record] }])).toThrow(/synthetic\.record: query parameters must be named properties/);
+  });
+});
+
+describe('shared component names are stable (T-325)', () => {
+  const schemasOf = (doc: JsonObject): JsonObject => members(members(doc['components'])['schemas']);
+
+  it('do not depend on the order of the operations', () => {
+    expect(schemasOf(synthetic([...AREAS].reverse()))).toEqual(schemasOf(FULL));
+  });
+
+  it('survive an unrelated contract change: an added area keeps every existing component, name and content', () => {
+    const before = schemasOf(FULL);
+    const after = schemasOf(synthetic([SYNTHETIC, ...AREAS]));
+    for (const [name, schema] of Object.entries(before)) expect(after[name], name).toEqual(schema);
+  });
+
+  it('survive removing any one area: a schema that is still shared keeps its name', () => {
+    const nameOf = new Map(Object.entries(schemasOf(FULL)).map(([n, s]) => [canonicalKey(s), n] as const));
+    let compared = 0;
+    for (const removed of AREAS) {
+      const after = schemasOf(synthetic(AREAS.filter((a) => a !== removed)));
+      for (const [name, schema] of Object.entries(after)) {
+        const was = nameOf.get(canonicalKey(schema));
+        if (was === undefined) continue;
+        expect(name, `without ${removed.name}`).toBe(was);
+        compared += 1;
+      }
+    }
+    expect(compared).toBeGreaterThan(AREAS.length * 10);
+  });
+
+  it('a shared schema that is a contract export is named after it', () => {
+    const named = Object.keys(schemasOf(FULL)).filter((n) => /^[a-z-]+\.[A-Z]\w*(\.input)?$/.test(n));
+    expect(named.length).toBeGreaterThan(5);
   });
 });

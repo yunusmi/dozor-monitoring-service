@@ -3809,7 +3809,7 @@
       "owns": [
         "e2e/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "Playwright on a local stand, 3 viewports, both themes, a11y"
       ],

@@ -28,7 +28,7 @@ import {
   type TestRequest,
 } from './channel-test.ts';
 import { alertingModule } from './module.ts';
-import { webhookChannelsSigningWith } from './store.ts';
+import { channelsNamingSecret, webhookChannelsSigningWith } from './store.ts';
 import { webhookAllowed } from '../telegram/secret.ts';
 import { HttpTelegramBots, TELEGRAM_TEST_TEXT } from './telegram.ts';
 
@@ -318,6 +318,38 @@ describe('channels', () => {
     expect(errorOf(patched)).toMatchObject({ code: 'validation_failed', field: 'body.config.bot_token.secret' });
     const kept = await call('/api/v1/channels', owner);
     expect((kept.body as unknown as { id: string; config: { bot_token: { secret: string } } }[]).find((c) => c.id === good.body['id'])?.config.bot_token).toEqual({ secret: 'bot' });
+  });
+
+  it('the secret of a company bot is in use (T-370): the secrets API refuses delete, rename, retype and a non-token value, naming the channel', async () => {
+    const secretId = await secret('bot-in-use', 'token', BOT_TOKEN);
+    const created = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Busy bot', config: { chat_id: '-100450', bot_token: { secret: 'bot-in-use' } } } });
+    expect(created.status).toBe(201);
+    const channelId = created.body['id'] as string;
+    // the uses the secrets module reads (usage.ts channelUses)
+    expect(await db.tenant(a.orgId, (s) => channelsNamingSecret(s, 'bot-in-use', 5))).toEqual({ named: [{ id: channelId, name: 'Busy bot', type: 'telegram' }], webhooks: 0, telegrams: 1 });
+    expect(await db.tenant(b.orgId, (s) => channelsNamingSecret(s, 'bot-in-use', 5))).toEqual({ named: [], webhooks: 0, telegrams: 0 });
+    const message = 'notification channels use this secret: "Busy bot" (telegram); change them first';
+    const removed = await call(`/api/v1/secrets/${secretId}`, owner, { method: 'DELETE' });
+    expect(removed.status).toBe(409);
+    expect(errorOf(removed)).toEqual({ code: 'conflict', message });
+    const renamed = await call(`/api/v1/secrets/${secretId}`, owner, { method: 'PATCH', body: { name: 'bot-in-use-2' } });
+    expect(renamed.status).toBe(409);
+    expect(errorOf(renamed)).toEqual({ code: 'conflict', message, field: 'body.name' });
+    const retyped = await call(`/api/v1/secrets/${secretId}`, owner, { method: 'PATCH', body: { type: 'password' } });
+    expect(retyped.status).toBe(409);
+    expect(errorOf(retyped)).toEqual({ code: 'conflict', message, field: 'body.type' });
+    const rotated = await call(`/api/v1/secrets/${secretId}`, owner, { method: 'PATCH', body: { values: [{ env_id: null, value: 'not-a-bot-token-2' }] } });
+    expect(rotated.status).toBe(400);
+    expect(errorOf(rotated)).toMatchObject({ code: 'validation_failed', field: 'body.values.0.value' });
+    for (const answer of [removed, renamed, retyped, rotated]) {
+      expect(JSON.stringify(answer.body)).not.toContain(BOT_TOKEN);
+      expect(JSON.stringify(answer.body)).not.toContain('-100450');
+      expect(JSON.stringify(answer.body)).not.toContain('not-a-bot-token-2');
+    }
+    expect(logs.join('\n')).not.toContain(BOT_TOKEN);
+    // the channel gone (T-345 delete), the secret is free again
+    expect((await call(`/api/v1/channels/${channelId}`, owner, { method: 'DELETE' })).status).toBe(204);
+    expect((await call(`/api/v1/secrets/${secretId}`, owner, { method: 'DELETE' })).status).toBe(204);
   });
 
   it('a test sends with the stored secret outside the transaction and answers {ok}; an unknown channel is 404', async () => {

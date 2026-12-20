@@ -89,7 +89,8 @@ export function secretRefsOf(config: unknown): ChannelSecretRef[] {
 
 /**
  * Locks and checks the secrets a config names (see the top of this file). Returns them by name. The lock (FOR SHARE) makes a secret
- * PATCH wait for this transaction; it then counts this channel among the users of the secret (usage.ts webhookUses, outside this module).
+ * PATCH or DELETE wait for this transaction; it then counts this channel among the users of the secret (usage.ts channelUses of the secrets
+ * module: webhook `hmac_secret` and telegram `bot_token`, T-177, T-370).
  */
 export async function assertSecretsUsable(store: AlertingStore, t: Tenant, config: unknown): Promise<Map<string, ReferencedSecret>> {
   const refs = secretRefsOf(config);

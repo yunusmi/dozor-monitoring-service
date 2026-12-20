@@ -1,6 +1,6 @@
 # Status
 
-**2026-12-14.** The Mac handoff of 2026-12-10 is void: the owner sold the MacBook and the Mac session never started. All work,
+**2026-12-15.** The Mac handoff of 2026-12-10 is void: the owner sold the MacBook and the Mac session never started. All work,
 including heavy integration runs and the gate, continues on the Windows laptop. The roadmap is `.claude/tasks/roadmap.json`; read it
 in `TASKS.md`. Decisions are in `docs/DECISIONS.md`, deferred review minors in `docs/MINORS.md`, **owner questions with
 recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since 2026-12-10: `design_handoffs/design_handoff_dozor/`.
@@ -44,7 +44,14 @@ recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since
 - Reply to the owner in Russian.
 
 ## Checkpoint
-- Tracker: about 300 CONFIGURED; the rest is mobile, platform, owner-blocked or batched minors (see `TASKS.md`).
+- Tracker (2026-12-15): 314 CONFIGURED; 21 TODO and 3 BLOCKED are migrations queued one at a time, owner-blocked work, mobile and the
+  end-of-project runs (see `TASKS.md`). main is 131 commits ahead of origin (only the owner pushes).
+- Merged on 2026-12-15 (Windows): T-308 (invite page), T-349 (history indexes, 0004-07/08), T-330 (janitor minors), T-186
+  (incident_alerts index, 0004-09), T-301 (Telegram callback MAC and contracts), T-302 (Telegram account link), T-325 (OpenAPI minors),
+  T-326 (notifier texts in the recipient's locale), T-332 (`me.settings` action), T-248 (token creator, lock order), T-265 (core
+  decideRelease), T-240 (incident SQL shared by API and worker), T-192 (heartbeat_runs event index, 0004-10). Each with the full
+  database suite or the affected API/worker integration run by the orchestrator.
+- Merged on 2026-12-14 (Windows): T-173, T-209, T-261, T-300, T-303, T-312, T-333, T-358, T-360, T-362, T-363, T-364, T-365.
 - Merged on 2026-12-10 (afternoon/evening): T-357 (status-module revoke releases sibling claims), T-319 (import token out of the
   idempotency hash), T-334 (built-in notification templates), T-314 (push token ownership, 0004-02), T-152 (audit sources
   telegram/push/system, 0003-99; deploys and maintenance answered 500 before), T-359 (worker audit source system), T-321 (web imports
@@ -59,14 +66,14 @@ recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since
 - iOS and Android code has never been compiled (package 5, with the owner on the Mac).
 
 ## In flight
-Nothing. Every task started on Windows is merged; no worktree there holds unmerged work.
+- T-249 (teams on invites, migration 0004-11) and T-255 (fewer round trips in the tenant scope; explicit file owns so it never touches
+  catalog.ts or migrations.integration.ts), each in `.claude/worktrees/T-NNN` with slots `t249a/b`, `t255a/b`.
 
 ## Next
-- Spec features: T-209 (audited heartbeat URL reveal, X5), T-261 (on-call contract gaps). Both own `contracts/src/endpoint-table.ts`:
-  one at a time.
-- Security/data follow-ups: T-358 (expired idempotency keys deleted, migration 0004-01), T-360 (run-now relay robustness).
-- Migrations one at a time, next free numbers after 0004-03: T-349 (reserved 0003-97, renumber), T-196, T-275, T-270, T-186, T-192.
-  T-255 (fewer round trips in the tenant scope) after them.
+- Migrations one at a time after T-249 (0004-12 onwards): T-270 (durable status subscriber links), T-329 (retention grants), T-275
+  (on-call storage follow-ups), T-196 (engine clock on incident_events.at). T-257 (catalog dump covers more kinds; rewrites every
+  recorded hash) last, alone.
+- T-190 (gate.test.mjs speed) is harness work: subagents may not change the harness, so the orchestrator does it.
 - Waiting for the owner: T-353 (Q-06), T-068 (agent self-update, T-075 question), T-082/T-235 (AI model, Q-13), T-167 (Q-46),
   T-324 (Q-119), T-230 and package 5 (mobile).
 - At the end: batched minors (`docs/MINORS.md` and the minors tasks), T-121 security review, T-120 E2E, qa-live, full gate.

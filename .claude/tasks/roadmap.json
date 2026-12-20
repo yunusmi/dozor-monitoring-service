@@ -11654,9 +11654,11 @@
         "T-094"
       ],
       "owns": [
-        "terraform/**"
+        "terraform/**",
+        "apps/api/src/modules/openapi/**",
+        "apps/api/src/app/modules.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "blocked by Q-119 (Go toolchain and terraform-plugin-framework are new dependencies) until answered",
         "resources service, check, environment, alert_route, channel, status_page, maintenance per Q2 (names dozor_check vs dozor_http_check decided)",
@@ -11667,8 +11669,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-20T17:10:16.831Z"
     },
     {
       "id": "T-325",
@@ -13195,7 +13197,7 @@
         "apps/api/src/modules/secrets/**",
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "uses list shows Telegram channels",
         "delete, rename and retype refused with 409 naming the channels",
@@ -13205,8 +13207,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-20T17:10:17.043Z"
     },
     {
       "id": "T-371",

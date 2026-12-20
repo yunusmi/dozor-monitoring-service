@@ -3800,7 +3800,7 @@
       "owns": [
         "e2e/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "Playwright on a local stand, 3 viewports, both themes, a11y"
       ],
@@ -3808,8 +3808,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "qa",
+      "claimedAt": "2026-12-20T16:16:42.053Z"
     },
     {
       "id": "T-121",
@@ -9779,11 +9779,22 @@
         "T-090"
       ],
       "owns": [
-        "packages/database/migrations/**",
+        "packages/database/migrations/0004-12-*",
         "packages/database/src/models/ops/**",
-        "apps/api/src/modules/public/**"
+        "packages/database/src/models/core/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "apps/api/src/modules/public/**",
+        "apps/api/src/app/in-flight.test.ts",
+        "apps/api/src/modules/domains/release.integration.ts",
+        "apps/api/src/modules/incidents/status-page.integration.ts",
+        "apps/api/src/modules/status/release.integration.ts",
+        "apps/api/src/modules/status/status.integration.ts",
+        "apps/worker/src/notifier/status/**",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/src/worker.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration",
         "old unsubscribe links survive key rotation",
@@ -9794,8 +9805,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-20T16:16:41.854Z"
     },
     {
       "id": "T-271",

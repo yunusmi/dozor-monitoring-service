@@ -103,6 +103,19 @@
           "config",
           "--quiet"
         ]
+      },
+      {
+        "name": "e2e: format",
+        "paths": [
+          "e2e/**"
+        ],
+        "cmd": [
+          "pnpm",
+          "exec",
+          "prettier",
+          "--check",
+          "e2e"
+        ]
       }
     ],
     "manualChecks": [

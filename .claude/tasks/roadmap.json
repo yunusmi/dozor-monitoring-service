@@ -3809,7 +3809,7 @@
       "owns": [
         "e2e/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "Playwright on a local stand, 3 viewports, both themes, a11y"
       ],
@@ -13334,7 +13334,7 @@
       "id": "T-375",
       "phase": 1,
       "priority": "P2",
-      "title": "Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 ForbiddenError in the console before the company exists; D8 axe label-content-name-mismatch on the company switcher and the archive button; D11 links told apart by colour only; D10 the warning that nobody gets the alert of a fresh company (BUSINESS_LOGIC 13) is shown",
+      "title": "Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 ForbiddenError in the console before the company exists; D8 axe label-content-name-mismatch on the company switcher and the archive button; D11 links told apart by colour only; D10 the warning that nobody gets the alert of a fresh company (BUSINESS_LOGIC 13) is shown; D13 the overview banner links to /incidents/INC-1, which answers \"Такого инцидента нет\" (found in T-120 round 2)",
       "agent": "frontend",
       "model": "sonnet",
       "deps": [],
@@ -13363,7 +13363,7 @@
       "id": "T-376",
       "phase": 1,
       "priority": "P2",
-      "title": "Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned",
+      "title": "Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned; D12 dark theme: the submit button of the new environment dialog (button[form=env-name-form]) fails color-contrast (found in T-120 round 2)",
       "agent": "frontend",
       "model": "sonnet",
       "deps": [

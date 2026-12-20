@@ -9,7 +9,7 @@
 //   node e2e/stand.mjs status    print the state file and whether the processes answer
 //
 // Variables (all optional): DOZOR_E2E_SLOT (t120a), DOZOR_E2E_API_PORT and DOZOR_E2E_WEB_PORT (derived from the slot, see slotPorts;
-// t120a gives api 3418, web 5418), DOZOR_DEV_PG_PORT (54329),
+// t120a gives api 3894, web 5994), DOZOR_DEV_PG_PORT (54329),
 // DOZOR_DEV_AMQP_PORT (56729), DOZOR_DEV_REDIS_PORT (63799), DOZOR_DEV_SMTP_PORT (10259). Only development passwords of the dev
 // stand are used (they are documented in infra/dev/README.md). The encryption keyring of the slot is generated once and kept in the
 // state folder under the OS temp directory, never in the repository.
@@ -24,10 +24,10 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
 const slot = env.DOZOR_E2E_SLOT ?? 't120a';
 if (!/^[a-z][a-z0-9_]{0,39}$/.test(slot)) throw new Error(`DOZOR_E2E_SLOT "${slot}" is not a slot name`);
-/** api 3100 + n, web 5100 + n, n = first 16 bits of sha1(slot) mod 800. Keep in step with slotPorts of e2e/support/env.ts. */
+/** api 3100 + n, web 5200 + n (5200-5999, clear of the vite default 5173), n = first 16 bits of sha1(slot) mod 800. Keep in step with slotPorts of e2e/support/env.ts. */
 function slotPorts(name) {
   const n = parseInt(createHash('sha1').update(name).digest('hex').slice(0, 4), 16) % 800;
-  return { api: 3100 + n, web: 5100 + n };
+  return { api: 3100 + n, web: 5200 + n };
 }
 const ports = {
   api: Number(env.DOZOR_E2E_API_PORT ?? slotPorts(slot).api),
@@ -233,9 +233,11 @@ async function start() {
     stop();
     throw error;
   }
-  if (!ours('worker', pids.worker)) {
+  // all three must still be the processes started here (marker in the command line), not only alive
+  const lost = Object.entries(pids).filter(([name, pid]) => !ours(name, pid));
+  if (lost.length > 0) {
     stop();
-    throw new Error(`the worker exited at start; see ${join(stateDir, 'worker.log')}`);
+    throw new Error(`not running after the start: ${lost.map(([name]) => name).join(', ')}; see the logs in ${stateDir}`);
   }
   console.log(`stand up: ${JSON.stringify({ slot, web: urls.web, api: urls.api, pids })}`);
   console.log(`logs: ${stateDir}`);

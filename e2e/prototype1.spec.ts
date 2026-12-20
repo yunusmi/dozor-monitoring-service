@@ -3,7 +3,7 @@
 // (cron every minute, grace 0) that the test fails with `/fail` pings: the worker's heartbeat sweep judges the fire, the incident
 // engine opens the incident, the notifier mails the alert to an email channel routed for critical events. The phone steps (21, 23)
 // become the alert mail and the web incident page (no iOS here).
-import { api, expect, heartbeatCheck, itemsOf, KNOWN, mailTo, noteKnown, signUpWithCompany, test } from './support/fixtures';
+import { api, expect, heartbeatCheck, itemsOf, mailTo, signUpWithCompany, test } from './support/fixtures';
 
 interface Incident {
   id: string;
@@ -29,7 +29,7 @@ test('outage: heartbeat fails -> incident on the overview -> alert mail -> «Б�
         '/alert-rules',
       );
       await api(page, bridgeState, 'PUT', '/alert-rules', { ...rules, defaults: { ...rules.defaults, flap_n: 1, flap_m: 1 } });
-      // G3: an email channel to the person, routed for critical events and recoveries (without one nobody is told, D10)
+      // G3: an email channel to the person, routed for critical events and recoveries (without one nobody is told, D10 of T-375)
       const channel = await api<{ id: string }>(page, bridgeState, 'POST', '/channels', {
         name: 'Дежурная почта',
         type: 'email',
@@ -84,17 +84,17 @@ test('outage: heartbeat fails -> incident on the overview -> alert mail -> «Б�
     await qa.screen('overview-outage');
     await banner.click();
     await expect(page).toHaveURL(new RegExp(`/incidents/(INC-\\d+|${incident.id})$`));
-    // Soft (new defect, not in the tracker yet): the banner links to /incidents/INC-n, and that page answers "Такого инцидента
-    // нет или у вас нет доступа". The journey goes on from the incident's own address.
+    // D13 (T-375), kept RED on purpose: the banner links to /incidents/INC-n, and that page answers "Такого инцидента нет или у вас
+    // нет доступа". Not a known-defect annotation: the test fails until T-375 fixes it. Soft, so the journey goes on from the
+    // incident's own address.
     await expect.soft(page.getByRole('heading', { level: 1 }), 'the banner opens the incident page').toContainText('gateway');
     await page.goto(`/incidents/${incident.id}`);
   });
 
   await test.step('21 (web/mail equivalent of the phone alert) the on-call person gets the alert of "gateway"', async () => {
+    // An email channel is routed for critical events (setup above), so a missing mail is a real failure. Soft: the journey goes on.
     const mail = await mailTo(email, /gateway/i, 90_000).catch(() => null);
-    if (mail === null) noteKnown('D10');
-    // Soft: the journey goes on to «Беру» either way.
-    expect.soft(mail, `an alert mail about "gateway" reached the person (${KNOWN.D10})`).not.toBeNull();
+    expect.soft(mail, 'an alert mail about "gateway" reached the email channel').not.toBeNull();
   });
 
   await test.step('22 incident page: «Беру» acknowledges, the timeline records it', async () => {

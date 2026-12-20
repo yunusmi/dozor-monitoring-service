@@ -17,10 +17,22 @@ only expected noise. Moderate and minor axe findings are attached to each test (
 ## Known defects
 
 Defects already in the tracker are listed in `KNOWN` of `support/fixtures.ts` with their task: T-374 (D1-D3, the contract between
-panel and API, owner question Q-46), T-375 (D4, D5, D7, D8, D10, D11), T-376 (D9, light-theme contrast, Q-45). A problem that matches
-one is written to the test as a `known-defect` annotation and does not fail it; a step blocked by one is `test.fail` with the task in
-its description (D1, D2, D5, D7). So the run fails only on something new, and a `test.fail` that starts passing ("expected to fail")
-says the defect is fixed: drop the marker then.
+panel and API, owner question Q-46), T-375 (D4, D5, D7, D8, D11; D10 is covered by the email channel the outage test sets up),
+T-376 (D9, light-theme contrast, Q-45).
+
+- A console, network or axe problem that matches a known defect **on the screens and elements where it was found** (selectors and
+  screen names in `support/fixtures.ts`; D2 only without the bridge) becomes a `known-defect` annotation and does not fail the test.
+  The same kind of problem anywhere else fails it.
+- A step blocked by a known defect (D1, D2, D5, D7) asserts the defect's **symptom** (no request sent, `/me/orgs` 404, the 404 page
+  after "Создать расписание", no check offered in the SLO dialog), records it and stops there; everything before it is a hard
+  assertion. When the defect is fixed the symptom is gone and the test turns red: that is the signal to assert the working flow.
+  The flows behind D5 and D7 are covered meanwhile by tests that create the schedule and the SLO through the API.
+- **Kept red on purpose** (in the tracker, not annotated, so the run shows them until they are fixed): D12 (T-376, dark theme: the
+  submit button of the "Новое окружение" dialog, `button[form="env-name-form"]`, fails colour contrast) and D13 (T-375: the
+  overview banner links to `/incidents/INC-n`, which answers "Такого инцидента нет или у вас нет доступа"; the outage test then
+  opens the incident by its id and goes on).
+- **New, not in the tracker yet** (red until a task exists and decides): D14, axe `label-content-name-mismatch` on the current
+  shift block of the on-call grid (`.oncall-cell > .oncall-block.is-now`), found by the schedule test.
 
 ## Run
 
@@ -41,7 +53,7 @@ the shared dev stand (`dev.compose.yml`, project `dozor-dev`) and never starts, 
 | Variable | Default |
 |---|---|
 | `DOZOR_E2E_SLOT` | `t120a` (database `dozor_t120a`, vhost `slot_t120a`); create a slot with `sh infra/dev/db.sh create <slot>` |
-| `DOZOR_E2E_API_PORT`, `DOZOR_E2E_WEB_PORT` | from the slot: 3100 + n and 5100 + n, n = sha1(slot) mod 800 (`t120a`: 3894, 5894) |
+| `DOZOR_E2E_API_PORT`, `DOZOR_E2E_WEB_PORT` | from the slot: 3100 + n and 5200 + n (clear of 5173), n = first 16 bits of sha1(slot) mod 800 (`t120a`: 3894, 5994) |
 | `DOZOR_E2E_WORKERS` | `6` |
 | `DOZOR_E2E_ARTIFACTS` | `<os temp>/dozor-e2e-artifacts` (screens per project, test results, traces, html report) |
 
@@ -73,3 +85,6 @@ runs without it (and asserts that). Remove the bridge with T-374.
 - No public network: the onboarding probe of a service URL cannot answer, so the services step is covered up to the https rule and
   «Пропустить»; cloud checks reach public addresses only, so the outage uses a heartbeat check (`/fail` pings).
 - Phone screens 21 and 23 (iOS) are not covered; their web equivalents are the alert mail and the web incident page.
+- Not covered: «Обновить статус-страницу» of the incident (needs a status page), «эскалация отменена» as a separate check of the
+  escalation panel and the automatic escalation to the second level after 5 minutes, the on-call swap and override of screen 28
+  (blocked by D5, and it needs a second member), the agent connecting (needs an agent process).

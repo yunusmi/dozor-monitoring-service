@@ -1,5 +1,6 @@
 // Playwright config of the e2e suite (T-120): prototype 1 (outage path) and prototype 2 (sign-up and setup) of the handoff, on a
 // LOCAL stand only. Run it with `node e2e/run.mjs` (see README.md). Artifacts go under the OS temp directory, never into the repo.
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,9 +12,23 @@ assertLocal('web', WEB_URL);
 
 /**
  * A stand that already answers is reused only when it is the stand of THIS slot started by e2e/stand.mjs: its state file names the
- * slot and the web address, and its processes are alive. Anything else on the port (another agent's server) makes the run fail at
+ * slot and the web address, and its three processes still carry the stand's marker. Anything else on the port (another agent's server) makes the run fail at
  * start (Playwright refuses a taken port) instead of testing a stranger's stack.
  */
+function commandLine(pid: number): string {
+  const out =
+    process.platform === 'win32'
+      ? spawnSync(
+          'powershell',
+          ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`],
+          {
+            encoding: 'utf8',
+          },
+        )
+      : spawnSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' });
+  return out.status === 0 ? out.stdout.trim() : '';
+}
+
 function ourStandRuns(): boolean {
   if (!existsSync(STAND_STATE)) return false;
   try {
@@ -23,14 +38,11 @@ function ourStandRuns(): boolean {
       pids?: Record<string, number>;
     };
     if (state.slot !== SLOT || state.urls?.web !== WEB_URL) return false;
-    return Object.values(state.pids ?? {}).every((pid) => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    });
+    // the marker of e2e/stand.mjs (node --title=dozor-e2e-<slot>-<name>), so a reused PID is never taken for our stand
+    const pids = Object.entries(state.pids ?? {});
+    return (
+      pids.length === 3 && pids.every(([name, pid]) => commandLine(Number(pid)).includes(`--title=dozor-e2e-${SLOT}-${name}`))
+    );
   } catch {
     return false;
   }

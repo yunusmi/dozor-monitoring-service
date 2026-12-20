@@ -1,20 +1,22 @@
 // Strict project "contract": the panel exactly as it ships, against the real API, no test shim. These reproduce the contract defects
-// D1 and D2 (task T-374, owner question Q-46). They are marked `test.fail`: the run stays green while the defect is there, and turns
-// red ("expected to fail, but passed") the day it is fixed, which is the signal to drop the marker and the bridge (README.md).
-import { emailCode, expect, KNOWN, noteKnown, PASSWORD, test, uniqueEmail } from './support/fixtures';
+// D1 and D2 (task T-374, owner question Q-46). Everything that works is a hard assertion; at the blocked step the test asserts the
+// defect's SYMPTOM, records it (known-defect annotation) and stops. When T-374 fixes a defect the symptom is gone and the test turns
+// red: that red is the signal to turn the assertion around (and to drop the bridge, README.md).
+import { emailCode, expect, noteKnown, PASSWORD, test, uniqueEmail } from './support/fixtures';
 
 test.beforeEach(({ bridge }) => {
   expect(bridge, 'the contract project runs without the bridge').toBe(false);
 });
 
-test('D1: sign-up from the web panel reaches the API (POST /auth/signup is sent)', async ({ page, qa }) => {
-  test.fail(true, KNOWN.D1);
-  noteKnown('D1');
+test('D1: sign-up from the web panel (T-374: the request is never sent)', async ({ page, qa }) => {
   const email = uniqueEmail('d1');
   await page.goto('/signup');
   const form = page.getByRole('region', { name: 'Создать аккаунт' });
+  await expect(form.getByRole('heading', { name: 'Создать аккаунт' })).toBeVisible();
   await form.getByRole('textbox', { name: 'Рабочая почта' }).fill(email);
   await form.getByRole('textbox', { name: 'Пароль' }).fill(PASSWORD);
+  await expect(form.getByRole('button', { name: 'Продолжить' })).toBeEnabled();
+  await qa.screen('signup');
   const sent = page
     .waitForRequest((r) => r.url().endsWith('/api/v1/auth/signup') && r.method() === 'POST', { timeout: 10_000 })
     .then(
@@ -22,16 +24,18 @@ test('D1: sign-up from the web panel reaches the API (POST /auth/signup is sent)
       () => false,
     );
   await form.getByRole('button', { name: 'Продолжить' }).click();
-  expect(await sent, 'the panel sent POST /auth/signup (without a dozor_csrf cookie it refuses to send it)').toBe(true);
-  await expect(page).toHaveURL(/\/verify-email/);
-  await qa.screen('verify-email');
+  // Symptom of D1: no dozor_csrf cookie, so the client refuses to send the request and shows the "no answer" alert.
+  expect(await sent, 'D1 symptom: POST /auth/signup is not sent (when it is, D1 is fixed: assert /verify-email instead)').toBe(
+    false,
+  );
+  await expect(form.getByRole('alert')).toContainText('Не удалось получить ответ');
+  await expect(page).toHaveURL(/\/signup/);
+  noteKnown('D1');
 });
 
-test('D2: after the email code the panel loads the account (GET /me/orgs answers)', async ({ page, context, qa }) => {
-  test.fail(true, KNOWN.D2);
-  noteKnown('D2');
+test('D2: after the email code the panel loads the account (T-374: GET /me/orgs answers 404)', async ({ page, context, qa }) => {
   const email = uniqueEmail('d2');
-  // The sign-up itself through the API (D1 blocks it in the panel); the rest is the panel as it ships.
+  // The sign-up itself through the API (D1 blocks it in the panel); these steps work and are hard assertions.
   const signup = await context.request.post('/api/v1/auth/signup', {
     data: { email, password: PASSWORD },
     headers: { 'Idempotency-Key': crypto.randomUUID() },
@@ -43,9 +47,14 @@ test('D2: after the email code the panel loads the account (GET /me/orgs answers
     headers: { 'Idempotency-Key': crypto.randomUUID() },
   });
   expect(verified.ok(), `POST /auth/verify-email answered ${verified.status()}`).toBe(true);
+  const me = await context.request.get('/api/v1/me');
+  expect(me.status(), 'the session of the code works').toBe(200);
+
   const orgs = page.waitForResponse((r) => r.url().endsWith('/api/v1/me/orgs'));
   await page.goto('/');
-  expect((await orgs).status(), 'GET /api/v1/me/orgs').toBe(200);
-  await expect(page.getByRole('heading', { name: 'Не удалось загрузить данные аккаунта' })).toHaveCount(0);
-  await qa.screen('first-screen');
+  // Symptom of D2: the companies call is missing, the panel shows its account error.
+  expect((await orgs).status(), 'D2 symptom: GET /api/v1/me/orgs answers 404 (when it answers 200, D2 is fixed)').toBe(404);
+  await expect(page.getByRole('heading', { name: 'Не удалось загрузить данные аккаунта' })).toBeVisible();
+  await qa.screen('account-error');
+  noteKnown('D2');
 });

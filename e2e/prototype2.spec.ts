@@ -8,7 +8,6 @@ import {
   expect,
   heartbeatCheck,
   itemsOf,
-  KNOWN,
   noteKnown,
   PASSWORD,
   signUpWithCompany,
@@ -145,29 +144,48 @@ test('S1 environments: a new one is created, a duplicate name is refused, a copy
   });
 });
 
-test('R1 on-call: a schedule is created and shows who is on call now (28)', async ({ page, qa, bridgeState }) => {
-  test.fail(true, KNOWN.D5);
-  noteKnown('D5');
-  const { email } = await signUpWithCompany(page, bridgeState, 'oncall');
+test('R1 on-call: the empty state and its call to action (28; T-375 D5: the CTA leads to a 404)', async ({
+  page,
+  qa,
+  bridgeState,
+}) => {
+  await signUpWithCompany(page, bridgeState, 'oncall');
   await page.goto('/oncall');
+  await expect(page.getByRole('heading', { name: 'Дежурства', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Дежурства не настроены' })).toBeVisible();
+  await expect(page.getByText('Без расписания алерты получают все')).toBeVisible();
+  const cta = page.getByRole('button', { name: 'Создать расписание' });
+  await expect(cta).toBeEnabled();
   await qa.screen('oncall-empty');
-  await page.getByRole('button', { name: 'Создать расписание' }).click();
-  // the empty state's call to action must lead to a schedule form, not to the 404 page (D5)
-  await expect(page.getByRole('heading', { name: 'Такой страницы нет' })).toHaveCount(0);
-  await qa.screen('oncall-new');
-  await page
-    .getByRole('textbox', { name: /Название/ })
-    .first()
-    .fill('Backend');
-  await page
-    .getByRole('button', { name: /^(Создать|Сохранить)/ })
-    .first()
-    .click();
+  await cta.click();
+  // Symptom of D5: /schedules/new is no route. When T-375 fixes it this assertion turns red: then assert the schedule form here.
+  await expect(page.getByRole('heading', { name: 'Такой страницы нет' }), 'D5 symptom: the CTA opens the 404 page').toBeVisible();
+  await qa.screen('oncall-cta-404');
+  noteKnown('D5');
+});
+
+test('R1 on-call: a schedule (made through the API) shows who is on call now (28)', async ({ page, qa, bridgeState }) => {
+  await signUpWithCompany(page, bridgeState, 'oncall-api');
+  await api(page, bridgeState, 'PATCH', '/me', { name: 'Аня Ковалёва' });
+  const me = await api<{ id: string }>(page, bridgeState, 'GET', '/me');
+  // the rotation counts from today in Moscow, and the handover weekday must be the anchor's own (anchor_dow_mismatch otherwise)
+  const moscow = new Date(Date.now() + 3 * 3_600_000);
+  const today = moscow.toISOString().slice(0, 10);
+  const isoDow = moscow.getUTCDay() === 0 ? 7 : moscow.getUTCDay();
+  await api(page, bridgeState, 'POST', '/schedules', {
+    name: 'Backend',
+    team: null,
+    timezone: 'Europe/Moscow',
+    anchor_date: today,
+    handoff_dow: isoDow,
+    handoff_time: '10:00',
+    layers: [{ kind: 'primary', rotation_days: 7, members: [me.id], offset_days: 0, restrictions: null }],
+  });
   await page.goto('/oncall');
-  await expect(page.getByText('Backend').first()).toBeVisible();
-  // who is on call now: the only member, the person who made the schedule
-  await expect(page.getByText(new RegExp(`${email.split('@')[0]}|Вы`)).first()).toBeVisible();
+  const main = page.getByRole('main');
+  await expect(main.getByText('Backend').first()).toBeVisible();
+  // R1 "who is on call now": the only member of the primary layer
+  await expect(main.getByText('Сейчас дежурит Аня Ковалёва.')).toBeVisible();
   await qa.screen('oncall-schedule');
 });
 
@@ -197,9 +215,11 @@ test('R2 escalation policy: created with a level and a recipient (29)', async ({
   await qa.screen('policy-saved');
 });
 
-test('N1 SLO: created on a check with a target and shows its error budget (30)', async ({ page, qa, bridgeState }) => {
-  test.fail(true, KNOWN.D7);
-  noteKnown('D7');
+test('N1 SLO: the empty state and the new-SLO dialog (30; T-375 D7: the dialog offers no checks)', async ({
+  page,
+  qa,
+  bridgeState,
+}) => {
   await signUpWithCompany(page, bridgeState, 'slo');
   await heartbeatCheck(page, bridgeState, 'auth');
   await page.goto('/slo');
@@ -208,20 +228,56 @@ test('N1 SLO: created on a check with a target and shows its error budget (30)',
   await page.getByRole('button', { name: 'Создать SLO' }).click();
   const dialog = page.getByRole('dialog', { name: 'Новый SLO' });
   await expect(dialog).toBeVisible();
-  await qa.screen('slo-new');
   await dialog.getByRole('textbox', { name: 'Название' }).fill('Вход в приложение');
-  // the dialog lists the checks of the company to measure (D7: GET /services/{id}/checks?limit=100 answers 400, the list stays empty)
-  const checks = dialog.getByRole('group', { name: 'Проверки' }).getByRole('checkbox');
-  await expect(checks, 'checks offered for the SLO').not.toHaveCount(0);
-  await checks.first().check({ force: true });
-  await dialog.getByRole('textbox', { name: 'Цель, %' }).fill('99.5');
-  await dialog.getByRole('button', { name: 'Сохранить' }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByText('Вход в приложение').first()).toBeVisible();
-  // BUSINESS_LOGIC 8: budget = (1 - target) x window; 99.5 % over 30 days = 216 min
-  await expect(page.getByText(/бюджет/i).first()).toBeVisible();
-  await expect(page.getByText(/216/).first()).toBeVisible();
-  await qa.screen('slo-saved');
+  await expect(dialog.getByRole('radio', { name: 'Доступность' })).toBeChecked();
+  await expect(dialog.getByRole('textbox', { name: 'Цель, %' })).toHaveValue('99.9');
+  await expect(dialog.getByRole('textbox', { name: 'Окно, дней' })).toHaveValue('30');
+  await qa.screen('slo-new');
+  // Symptom of D7: the company has a check, but the list of checks loads with ?limit=100, which answers 400, so none is offered.
+  // When T-375 fixes it this assertion turns red: then pick the check and save here.
+  const group = dialog.getByRole('group', { name: 'Проверки' });
+  await expect(group.getByRole('alert')).toHaveText('Не удалось загрузить проверки.');
+  await expect(group.getByRole('checkbox'), 'D7 symptom: no check is offered').toHaveCount(0);
+  noteKnown('D7');
+});
+
+test('N1 SLO: an SLO (made through the API) shows its error budget, 216 min for 99.5 % over 30 days (30)', async ({
+  page,
+  qa,
+  bridgeState,
+  request,
+}) => {
+  await signUpWithCompany(page, bridgeState, 'slo-api');
+  const { serviceId, checkId, pingPath } = await heartbeatCheck(page, bridgeState, 'auth');
+  await api(page, bridgeState, 'POST', '/slos', {
+    name: 'Вход в приложение',
+    service_ids: [serviceId],
+    sli: { kind: 'availability', check_ids: [checkId] },
+    target: 99.5,
+    window_days: 30,
+  });
+  await page.goto('/slo');
+  const main = page.getByRole('main');
+  await expect(main.getByText('Вход в приложение').first()).toBeVisible();
+  // Without a judged run the budget reads "нет данных"; the job pings on every cron fire until a result counts, then the budget shows.
+  // BUSINESS_LOGIC 8: budget = (1 - target) x window = 0.005 x 30 x 1440 min = 216 min
+  let lastMinute = -1;
+  await expect
+    .poll(
+      async () => {
+        const minute = Math.floor(Date.now() / 60_000);
+        if (minute !== lastMinute && Date.now() % 60_000 > 2_000) {
+          expect((await request.post(pingPath)).status(), 'heartbeat ping').toBeLessThan(300);
+          lastMinute = minute;
+        }
+        await page.reload();
+        await expect(main.getByText('Вход в приложение').first()).toBeVisible();
+        return main.getByText(/216 мин/).count();
+      },
+      { message: 'the error budget of 216 min is shown', timeout: 4 * 60_000, intervals: [5_000] },
+    )
+    .toBeGreaterThan(0);
+  await qa.screen('slo-budget');
 });
 
 test('G2 settings: thresholds validate (Critical > Warning), save only with changes, saved values stay (31)', async ({

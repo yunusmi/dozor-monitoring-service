@@ -32,12 +32,18 @@ export interface Problem {
   kind: 'console' | 'network' | 'pageerror' | 'axe';
   screen: string;
   text: string;
+  /** axe: every element of the finding */
+  nodes: string[];
 }
 
 export const PASSWORD = 'Correct-Horse-Battery-77';
 const ARTIFACTS = process.env['DOZOR_E2E_ARTIFACTS'] ?? join(tmpdir(), 'dozor-e2e-artifacts');
 
-/** Defects already in the tracker. A problem that matches one is recorded as an annotation, not as a failure. */
+/**
+ * Defects already in the tracker. A problem that matches one, on the screens and elements where it was found, is recorded as an
+ * annotation, not as a failure; the same kind of problem anywhere else fails the test. D12 (T-376) and D13 (T-375) are in the
+ * tracker but are kept red on purpose (README.md).
+ */
 export const KNOWN = {
   D1: 'T-374 D1: the panel sends no unsafe request without a dozor_csrf cookie, the API never sets one',
   D2: 'T-374 D2: GET /api/v1/me/orgs answers 404, the panel cannot load the account',
@@ -47,31 +53,64 @@ export const KNOWN = {
   D7: 'T-375 D7: GET /services/{id}/checks?limit=100 answers 400, the SLO dialog offers no checks',
   D8: 'T-375 D8: axe label-content-name-mismatch (scope switcher trigger, archive button)',
   D9: 'T-376 D9: light theme colour contrast below WCAG AA',
-  D10: 'T-375 D10: the alert of a fresh company reaches nobody (fan-out: no contact, no channel)',
   D11: 'T-375 D11: axe link-in-text-block on the sign-up page',
 } as const;
 
-function knownDefect(p: Problem, all: readonly Problem[], theme: Options['theme']): keyof typeof KNOWN | null {
+/** The elements each axe finding was seen on (selectors as axe prints them). */
+const D8_NODES = [/^#_r_\w+_-trigger$/, /^button\[aria-label="Архивировать окружение [^"]+"\]$/];
+const D11_NODES = [/^a\[href\$="accept"\]$/, /^\.auth-link$/];
+// light theme only; button[form="env-name-form"] is D12 and stays red on purpose
+const D9_NODES = [
+  /^\.app-switcher-env$/,
+  /^\.inc-note$/,
+  /^\.states-code$/,
+  /^(#_r_\w+_ > )?\.dz-text-muted(:nth-child\(\d+\))?$/,
+  /^(#_r_\w+_ > )?\.dz-seg-opt(:nth-child\(\d+\))?$/,
+  /^#_r_\w+_-hint$/,
+  /^#ob-(need-one|prod-note)$/,
+  /^\.ob-(count|lead|hint)$/,
+  /^\.ob-note\.dz-text-muted(:nth-child\(\d+\))?$/,
+  /^\.ob-row-head > span(:nth-child\(\d+\))?$/,
+  /^\.ob-add > \.dz-text-muted$/,
+  /^\.auth-divider$/,
+  /^\.policies-(sub|notice)$/,
+  /^(section(\[aria-labelledby="policies-applies-title"\])? > |\.policies-sim-(box|head) > )?\.policies-quiet(\.dz-text-muted)?(\[role="status"\])?(:nth-child\(\d+\))?$/,
+  /^(ul > )?li(:nth-child\(\d+\))?$/,
+  /^p(:nth-child\(\d+\))?$/,
+];
+/** Screens of the first sign-in, where the guard logs D4 (the company does not exist yet). */
+/** The SLO screens: the dialog loads the checks while the empty state is still the current screen. */
+const D7_SCREENS = new Set(['slo-empty', 'slo-new']);
+const D4_SCREENS = new Set(['verify-email', 'onboarding-company']);
+
+const onlyOn = (p: Problem, allowed: RegExp[]): boolean =>
+  p.nodes.length > 0 && p.nodes.every((n) => allowed.some((r) => r.test(n)));
+
+function knownDefect(p: Problem, all: readonly Problem[], theme: Options['theme'], bridge: boolean): keyof typeof KNOWN | null {
   if (p.kind === 'axe') {
-    if (/label-content-name-mismatch/.test(p.text)) return 'D8';
-    if (/link-in-text-block/.test(p.text)) return 'D11';
-    if (theme === 'light' && /color-contrast/.test(p.text)) return 'D9';
+    if (/label-content-name-mismatch/.test(p.text) && onlyOn(p, D8_NODES)) return 'D8';
+    if (/link-in-text-block/.test(p.text) && onlyOn(p, D11_NODES)) return 'D11';
+    if (theme === 'light' && /color-contrast/.test(p.text) && onlyOn(p, D9_NODES)) return 'D9';
     return null;
   }
-  if (/ForbiddenError/.test(p.text)) return 'D4';
-  if (/\/checks\?limit=100/.test(p.text)) return 'D7';
-  if (/\/me\/orgs/.test(p.text) || /SessionLoadError/.test(p.text)) return 'D2';
-  // the browser's own line for a failed load; known when the request itself is a known one of the same screen
+  if (/ForbiddenError/.test(p.text) && D4_SCREENS.has(p.screen)) return 'D4';
+  const d7 = (t: string): boolean => /\/checks\?limit=100/.test(t);
   if (
-    p.kind === 'console' &&
-    /status of 400 \(Bad Request\)/.test(p.text) &&
-    all.some((o) => o.screen === p.screen && /\/checks\?limit=100/.test(o.text))
+    D7_SCREENS.has(p.screen) &&
+    (d7(p.text) ||
+      (p.kind === 'console' &&
+        /status of 400 \(Bad Request\)/.test(p.text) &&
+        all.some((o) => o.screen === p.screen && d7(o.text))))
   )
     return 'D7';
+  // D2 only where the panel runs as it ships (with the bridge /me/orgs is answered by the test)
+  const d2 = (t: string): boolean => /\/me\/orgs/.test(t) || /SessionLoadError/.test(t);
   if (
-    p.kind === 'console' &&
-    /status of 404 \(Not Found\)/.test(p.text) &&
-    all.some((o) => o.screen === p.screen && /\/me\/orgs/.test(o.text))
+    !bridge &&
+    (d2(p.text) ||
+      (p.kind === 'console' &&
+        /status of 404 \(Not Found\)/.test(p.text) &&
+        all.some((o) => o.screen === p.screen && d2(o.text))))
   )
     return 'D2';
   return null;
@@ -179,22 +218,27 @@ export const test = base.extend<Options & { bridgeState: BridgeState; qa: Qa }>(
     if (bridge) await installBridge(context, bridgeState);
     await use(context);
   },
-  qa: async ({ page, theme, bridgeState }, use, testInfo) => {
+  qa: async ({ page, theme, bridge, bridgeState }, use, testInfo) => {
     const problems: Problem[] = [];
     const minor: { screen: string; impact: string | null | undefined; id: string; nodes: number }[] = [];
     let current = 'start';
     page.on('console', (m) => {
-      if (m.type() === 'error') problems.push({ kind: 'console', screen: current, text: m.text().slice(0, 500) });
+      if (m.type() === 'error') problems.push({ kind: 'console', screen: current, text: m.text().slice(0, 500), nodes: [] });
     });
-    page.on('pageerror', (e) => problems.push({ kind: 'pageerror', screen: current, text: String(e).slice(0, 500) }));
+    page.on('pageerror', (e) => problems.push({ kind: 'pageerror', screen: current, text: String(e).slice(0, 500), nodes: [] }));
     page.on('response', (r) => {
       if (r.status() >= 400 && r.url().startsWith(WEB_URL))
-        problems.push({ kind: 'network', screen: current, text: `${r.status()} ${r.request().method()} ${r.url()}` });
+        problems.push({ kind: 'network', screen: current, text: `${r.status()} ${r.request().method()} ${r.url()}`, nodes: [] });
     });
     page.on('requestfailed', (r) => {
       // a navigation away aborts the polls of the page left behind: not a defect
       if (r.failure()?.errorText !== 'net::ERR_ABORTED')
-        problems.push({ kind: 'network', screen: current, text: `failed ${r.method()} ${r.url()} ${r.failure()?.errorText}` });
+        problems.push({
+          kind: 'network',
+          screen: current,
+          text: `failed ${r.method()} ${r.url()} ${r.failure()?.errorText}`,
+          nodes: [],
+        });
     });
     const dir = join(ARTIFACTS, 'screens', testInfo.project.name);
     mkdirSync(dir, { recursive: true });
@@ -210,14 +254,12 @@ export const test = base.extend<Options & { bridgeState: BridgeState; qa: Qa }>(
         const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
         for (const v of axe.violations) {
           if (v.impact === 'serious' || v.impact === 'critical') {
-            const nodes = v.nodes
-              .slice(0, 3)
-              .map((n) => n.target.join(' '))
-              .join(' | ');
+            const all = v.nodes.map((n) => n.target.join(' '));
             problems.push({
               kind: 'axe',
               screen: name,
-              text: `${v.impact} ${v.id}: ${v.help} (${v.nodes.length} nodes: ${nodes})`,
+              text: `${v.impact} ${v.id}: ${v.help} (${all.length} nodes: ${all.join(' | ')})`,
+              nodes: all,
             });
           } else minor.push({ screen: name, impact: v.impact, id: v.id, nodes: v.nodes.length });
         }
@@ -227,7 +269,7 @@ export const test = base.extend<Options & { bridgeState: BridgeState; qa: Qa }>(
     const real = problems.filter((p) => !expected(p));
     const unknown: Problem[] = [];
     for (const p of real) {
-      const id = knownDefect(p, real, theme);
+      const id = knownDefect(p, real, theme, bridge);
       if (id === null) unknown.push(p);
       else noteKnown(id);
     }

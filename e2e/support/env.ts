@@ -8,10 +8,10 @@ const LOCAL = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 export const SLOT = process.env['DOZOR_E2E_SLOT'] ?? 't120a';
 
-/** api 3100 + n, web 5100 + n, n = first 16 bits of sha1(slot) mod 800. Keep in step with slotPorts of e2e/stand.mjs. */
+/** api 3100 + n, web 5200 + n (5200-5999, clear of the vite default 5173), n = first 16 bits of sha1(slot) mod 800. Keep in step with slotPorts of e2e/stand.mjs. */
 export function slotPorts(slot: string): { api: number; web: number } {
   const n = parseInt(createHash('sha1').update(slot).digest('hex').slice(0, 4), 16) % 800;
-  return { api: 3100 + n, web: 5100 + n };
+  return { api: 3100 + n, web: 5200 + n };
 }
 
 const WEB_PORT = Number(process.env['DOZOR_E2E_WEB_PORT'] ?? slotPorts(SLOT).web);

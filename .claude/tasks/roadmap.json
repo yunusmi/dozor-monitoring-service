@@ -9808,14 +9808,16 @@
         "apps/worker/src/config.test.ts",
         "apps/worker/src/worker.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration",
         "old unsubscribe links survive key rotation",
         "tests",
         "from the T-090 review: confirm/unsubscribe links survive a slug rename (sign the org id, look the page up by org and page id)"
       ],
-      "evidence": [],
+      "evidence": [
+        "0a014bf0: v2 links with stored SHA-256 hashes (0004-12); db unit 620, api 1435, worker 1331; DB IT 0004-12+catalog+models+rls 1721; API IT public/status/status-page/domains 105; worker IT notifier/status 5/5; check-diff OK; gate GREEN"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

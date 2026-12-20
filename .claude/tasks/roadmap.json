@@ -9274,13 +9274,15 @@
         "packages/database/src/client/integration/scope-*.integration.ts",
         "apps/worker/src/results/writer.statements.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "same isolation guarantees (RLS context verified before commit)",
         "statement-count test",
         "all database, api and worker integration green"
       ],
-      "evidence": [],
+      "evidence": [
+        "DB integration scope-round-trips/scopes/rls/models/errors/constraints 1878/1878 (implementer); API integration full 42 files 678/678 and worker integration full 33 files 231/231 on dozor_t255a/b (orchestrator); DB unit 618/618; gate GREEN in WT; reviewer ac866a802ae0939f0 ACCEPT with minors; full DB suite runs once for the migration batch (owner 2026-12-20)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

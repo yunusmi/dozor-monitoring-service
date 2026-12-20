@@ -2,6 +2,18 @@
 
 Interim choices are already built and recorded in docs/DECISIONS.md; each item says what was built and what is recommended. Answer here or in chat.
 
+## Owner answers of 2026-12-20
+- **Every "Recommendation" and "Proposal" in this file and in roadmap.json questions is accepted as the owner's answer.** Interim
+  choices that the recommendation keeps need no work. Recommendations that need work became tasks: T-367 (T-351 override delete and
+  rotation version), T-368 (T-343 banner 14 days, T-253 hide run-now for cloud-only checks, T-244 new channel gets critical incidents),
+  T-369 (T-340 swap requests after quiet hours), T-370 (T-177 Telegram bot_token references count as uses), T-371 (T-302 last account
+  owns a Telegram id, masked account in the reply), T-372 (Q-114 shared bot with chat ownership proof). Q-06 (a) pause -> T-353; Q-98
+  -> T-197 (Q-24 credentials still open); Q-84 -> T-179.
+- Q-119: yes, Terraform provider in Go (T-324); Go installed here. Q-115: Firebase Messaging approved (T-373). Q-106: deferred (T-263
+  blocked). Q-38: upgrade Node to >= 22.23 (T-366). Two migration tasks may run in parallel (pre-assigned numbers, merged one by one).
+- Still open: everything without a recommendation, including Q-13 (AI model), Q-24 (operator credentials), Q-46, Q-58, Q-63 and the
+  pre-production list below.
+
 ## Summary (2026-12-20): what to answer first
 Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 open). The owner answers later; this list is the order.
 

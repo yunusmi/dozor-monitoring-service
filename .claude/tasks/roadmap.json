@@ -7082,20 +7082,25 @@
         "T-176"
       ],
       "owns": [
-        "scripts/harness/tests/gate.test.mjs"
+        "scripts/harness/tests/gate.test.mjs",
+        "scripts/harness/tests/gate.cases.mjs",
+        "scripts/harness/tests/gate.*.test.mjs",
+        "scripts/harness/tests/gate-shard.mjs"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "gate.test.mjs finishes in under 60 s on an idle machine (174 s at T-176)",
         "no test loses coverage",
         "deterministic"
       ],
-      "evidence": [],
+      "evidence": [
+        "6 gate shard files 97 tests (96 pass, 1 runtime skip) in 36-46 s under load vs 173 s; whole harness suite 2306 tests 0 fail in 41 s; mutation checks of the coverage test (commented import, duplicate index, wrong n, deleted shard) all red; gate GREEN in WT (turbo 8 packages + harness); reviewer a00a83739a46447f7 ACCEPT r2"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-15T10:47:54.930Z"
     },
     {
       "id": "T-191",
@@ -9032,7 +9037,7 @@
         "apps/api/src/modules/audit/audit.integration.ts",
         "apps/web/src/features/team/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration with catalog",
         "reviewed endpoint-table row",
@@ -9040,9 +9045,9 @@
         "tests"
       ],
       "evidence": [],
-      "review": null,
+      "review": "r1 ACCEPT with minors (a74d6c8d343f7b8ec); m1 teams field silent truncation at maxLength fixed before merge",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-15T09:04:41.877Z"
     },
@@ -9269,13 +9274,15 @@
         "packages/database/src/client/integration/scope-*.integration.ts",
         "apps/worker/src/results/writer.statements.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "same isolation guarantees (RLS context verified before commit)",
         "statement-count test",
         "all database, api and worker integration green"
       ],
-      "evidence": [],
+      "evidence": [
+        "DB integration scope-round-trips/scopes/rls/models/errors/constraints 1878/1878 (implementer); API integration full 42 files 678/678 and worker integration full 33 files 231/231 on dozor_t255a/b (orchestrator); DB unit 618/618; gate GREEN in WT; reviewer ac866a802ae0939f0 ACCEPT with minors; full DB suite runs once for the migration batch (owner 2026-12-20)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

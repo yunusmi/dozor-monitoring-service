@@ -56,12 +56,17 @@ machine and no other company in it; it can run again without a change. `down` dr
 | `db.lookup(kind, value, fn)` | one of `app.lookup_*` | at most the rows with exactly this email, token hash, OAuth identity or public key |
 | `system.system(fn)` | none | `createSystemDatabase`, role `dozor_system`, all companies, granted columns only |
 
-Every scope writes ALL settings with `set_config(name, $1, true)`, the unused ones as `''`; checks that the role is the expected one and does
-not bypass RLS; sends each statement with the extended protocol (the server accepts one statement per message) through a filter; checks the
-settings again before COMMIT; treats a COMMIT that Postgres answers with ROLLBACK as a failure. After a timeout, a cancellation or an un-awaited
+Every scope costs two round trips before its result (T-255, `scope-sql.ts`). The first simple query is `BEGIN ISOLATION LEVEL READ COMMITTED
+READ WRITE` plus `set_config` of ALL settings, the unused ones as `''`, and the role check (the expected role, no RLS bypass), before the
+callback runs. The callback's statements go one per message with the extended protocol through a filter. The second simple query fuses the
+check with COMMIT: `SELECT (CASE WHEN <every setting and current_user as expected> THEN '1' ELSE 'dozor_context_changed' END)::int; COMMIT`,
+so a changed context raises 22P02 (`context_changed`), the aborted transaction skips COMMIT, and a COMMIT that Postgres answers with ROLLBACK
+is still a failure. Context values never enter the SQL as text: each is the hex of its UTF-8 bytes, decoded on the server, and both
+statements are matched against an anchored pattern before a connection is taken. After a timeout, a cancellation or an un-awaited
 statement the running statement is cancelled on the server with a cancel request of the protocol (closing the socket alone would let it run
 until statement_timeout), and the connection is closed, not reused; otherwise `DISCARD ALL` empties the session (settings, advisory locks, prepared statements,
-cursors, LISTEN, temporary tables, sequence cache) before it goes back to the pool, and a connection that cannot be emptied is closed. What the
+cursors, LISTEN, temporary tables, sequence cache). The caller does not wait for DISCARD, but the connection goes back to the pool only when
+DISCARD answered `DISCARD`; a connection that cannot be emptied is closed. What the
 callback keeps (transaction, scope, handle) is revoked before that. CLS and AsyncLocalStorage are not used. Nested calls need a second connection.
 
 **The filter** (`sql-guard.ts`) is an allow list for functions: a name before `(` is a word of the grammar or one of about 200 listed

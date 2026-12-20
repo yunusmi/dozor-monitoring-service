@@ -159,15 +159,18 @@ export async function stateOf(work: () => Promise<unknown>): Promise<string | nu
 }
 
 const leases = new WeakMap<object, Lease>();
-const originalInternal: unknown = Reflect.get(Lease.prototype, 'internal');
-Object.defineProperty(Lease.prototype, 'internal', {
-  configurable: true,
-  writable: true,
-  value: function (this: Lease, ...args: unknown[]): unknown {
-    leases.set(this.handle, this);
-    return Reflect.apply(originalInternal as () => unknown, this, args);
-  },
-});
+// `batch` is the first statement of every scope (BEGIN with the context), `internal` the one of the tests.
+for (const method of ['internal', 'batch'] as const) {
+  const original: unknown = Reflect.get(Lease.prototype, method);
+  Object.defineProperty(Lease.prototype, method, {
+    configurable: true,
+    writable: true,
+    value: function (this: Lease, ...args: unknown[]): unknown {
+      leases.set(this.handle, this);
+      return Reflect.apply(original as () => unknown, this, args);
+    },
+  });
+}
 /** The lease behind a scope: product code cannot get it, the tests use it to break the rules. */
 export function leaseOf(scope: { transaction: object }): Lease {
   const lease = leases.get(Reflect.get(scope.transaction, 'connection') as object);

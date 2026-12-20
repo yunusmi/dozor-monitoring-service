@@ -6,19 +6,10 @@ import { DbError, outgoingError, toDbError } from './errors.ts';
 import { Lease, type Row } from './lease.ts';
 import { checkDatabaseOptions, DatabaseConfigError, type DatabaseOptions, debugLoggingEnabled } from './params.ts';
 import { OAUTH_PROVIDERS } from './providers.ts';
+import { commitSql, type Context, contextChanged, enterSql } from './scope-sql.ts';
 import { isUuid } from './uuid.ts';
 
-/** Transaction-local settings read by the policies. Every scope writes all of them. */
-export const CONTEXT_SETTINGS = [
-  'app.org_id',
-  'app.user_id',
-  'app.lookup_email',
-  'app.lookup_hash',
-  'app.lookup_identity',
-  'app.lookup_public',
-] as const;
-export type ContextSetting = (typeof CONTEXT_SETTINGS)[number];
-type Context = Readonly<Partial<Record<ContextSetting, string>>>;
+export { CONTEXT_SETTINGS, type ContextSetting } from './scope-sql.ts';
 
 export type LookupKind = 'email' | 'hash' | 'identity' | 'public';
 export interface LookupValue {
@@ -78,14 +69,6 @@ export interface SystemDatabase<M> {
   readonly system: <T>(fn: (scope: Scope<M>) => Promise<T>, options?: ScopeOptions) => Promise<T>;
   readonly close: () => Promise<void>;
 }
-
-const CONTEXT_SQL =
-  `SELECT ${CONTEXT_SETTINGS.map((name, i) => `set_config('${name}', $${i + 1}, true)`).join(', ')}, ` +
-  `set_config('statement_timeout', $${CONTEXT_SETTINGS.length + 1}, true), ` +
-  `set_config('idle_in_transaction_session_timeout', $${CONTEXT_SETTINGS.length + 1}, true), ` +
-  'current_user::text AS role_name, (SELECT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = current_user) AS is_super, ' +
-  '(SELECT r.rolbypassrls FROM pg_catalog.pg_roles r WHERE r.rolname = current_user) AS is_bypass';
-const VERIFY_SQL = `SELECT ${CONTEXT_SETTINGS.map((name, i) => `current_setting('${name}', true) AS c${i}`).join(', ')}, current_user::text AS role_name`;
 
 interface RoleRule {
   readonly name: string;
@@ -235,7 +218,11 @@ class Engine<M> {
     return false;
   }
 
+  /** Connections on their way back to the pool (DISCARD ALL, then release or destroy), which no caller waits for. */
+  readonly #returning = new Set<Promise<void>>();
+
   async close(): Promise<void> {
+    await Promise.all([...this.#returning]);
     await this.#sequelize.connectionManager.close();
   }
 
@@ -306,6 +293,9 @@ class Engine<M> {
   async #run<T>(context: Context, fn: (scope: Scope<M>) => Promise<T>, timeoutMs: number, signal: AbortSignal | undefined): Promise<T> {
     const aborted = (): boolean => signal?.aborted === true;
     if (aborted()) throw new DbError('cancelled');
+    // Built before a connection is taken: a value that cannot be written into them never reaches one.
+    const enter = enterSql(context, timeoutMs);
+    const commit = commitSql(context, this.#role.name);
     const client = await this.#acquire();
     if (aborted()) {
       await this.#release(client);
@@ -340,14 +330,12 @@ class Engine<M> {
     };
 
     const body = async (): Promise<T> => {
-      await lease.internal('BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE');
-      await this.#enter(lease, context, timeoutMs);
+      await this.#enter(lease, enter);
       const result = await fn(this.#scope(lease, transaction));
       // Closed at once: a statement the callback starts from now on (a timer, a promise it did not await) is refused, it can never run
       // between the check of the context and COMMIT. One that was started and not awaited before is a mistake as well.
       lease.close();
       if (lease.pending > 0) throw new DbError('scope_closed');
-      await this.#verify(lease, context);
       return result;
     };
 
@@ -364,12 +352,11 @@ class Engine<M> {
           throw error;
         }),
       ]);
-      // From here the outcome is the one of COMMIT, a late abort changes nothing.
+      // From here the outcome is the one of the check and COMMIT, a late abort changes nothing.
       disarm();
       finish('commit');
-      const committed = await lease.internal('COMMIT');
-      if (committed.command !== 'COMMIT') throw new DbError('aborted_transaction');
-      await this.#giveBack(lease, client);
+      await this.#commit(lease, commit);
+      this.#giveBackLater(lease, client);
       return result;
     } catch (error) {
       disarm();
@@ -392,7 +379,18 @@ class Engine<M> {
       await this.#destroy(client);
       return;
     }
-    await this.#giveBack(lease, client);
+    this.#giveBackLater(lease, client);
+  }
+
+  /**
+   * #giveBack without the caller waiting for it (T-255): the outcome of the scope is known when COMMIT or ROLLBACK has answered. The
+   * connection stays taken from the pool until DISCARD ALL has answered, so no other scope can get it earlier; close() waits for it.
+   */
+  #giveBackLater(lease: Lease, client: pg.Client): void {
+    const returning: Promise<void> = this.#giveBack(lease, client).finally(() => {
+      this.#returning.delete(returning);
+    });
+    this.#returning.add(returning);
   }
 
   /**
@@ -411,19 +409,26 @@ class Engine<M> {
     else await this.#destroy(client);
   }
 
-  async #enter(lease: Lease, context: Context, timeoutMs: number): Promise<void> {
-    const values = CONTEXT_SETTINGS.map((name) => context[name] ?? '');
-    const { rows } = await lease.internal(CONTEXT_SQL, [...values, String(timeoutMs)]);
-    const row = rows[0];
+  /** BEGIN and the context in one round trip (scope-sql.ts enterSql); the callback runs only for the expected role without superuser. */
+  async #enter(lease: Lease, sql: string): Promise<void> {
+    const results = await lease.batch(sql);
+    const [begun, entered] = results;
+    if (results.length !== 2 || begun?.command !== 'BEGIN' || entered?.rows.length !== 1) throw new DbError('unknown');
+    const row = entered.rows[0];
     if (row?.role_name !== this.#role.name || row.is_super !== false || row.is_bypass !== this.#role.bypassRls) throw new DbError('wrong_role');
   }
 
-  /** Nothing is committed when the context is not exactly the one the scope started with, or the transaction is aborted. */
-  async #verify(lease: Lease, context: Context): Promise<void> {
-    const { rows } = await lease.internal(VERIFY_SQL);
-    const row = rows[0];
-    const same = CONTEXT_SETTINGS.every((name, i) => row?.[`c${i}`] === (context[name] ?? ''));
-    if (!same || row?.role_name !== this.#role.name) throw new DbError('context_changed');
+  /**
+   * The check of the context and COMMIT in one round trip (scope-sql.ts commitSql). Nothing is committed when the context is not exactly
+   * the one the scope started with, the role is another one, or the transaction is aborted: the server fails the check, and COMMIT does
+   * not run. A COMMIT that Postgres answers with ROLLBACK (no error) is a failure as well.
+   */
+  async #commit(lease: Lease, sql: string): Promise<void> {
+    const results = await lease.batch(sql, (error) => (contextChanged(error) ? new DbError('context_changed') : toDbError(error)));
+    const [verified, committed] = results;
+    if (results.length !== 2 || committed?.command !== 'COMMIT') throw new DbError('aborted_transaction');
+    // COMMIT runs only after the check passed; a row that says otherwise is a fault of scope-sql.ts, reported all the same.
+    if (verified?.rows.length !== 1 || verified.rows[0]?.verified !== 1) throw new DbError('context_changed');
   }
 
   #scope(lease: Lease, transaction: Transaction): Scope<M> {

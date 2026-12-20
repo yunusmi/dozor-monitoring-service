@@ -393,13 +393,16 @@ describe('the connection itself after a scope', () => {
     expect(await one.tenant(b.orgId, pidOf)).not.toBe(first);
   });
 
-  it('takes no statement of the caller while COMMIT is on its way', async () => {
-    const original: unknown = Reflect.get(Lease.prototype, 'internal');
+  /** The check of the context with COMMIT (scope-sql.ts commitSql), one query. */
+  const isCommit = (sql: unknown): boolean => typeof sql === 'string' && sql.startsWith('SELECT (CASE WHEN ') && sql.endsWith('; COMMIT');
+
+  it('takes no statement of the caller while the check and COMMIT are on their way', async () => {
+    const original: unknown = Reflect.get(Lease.prototype, 'batch');
     const during: unknown[] = [];
     let attempt: () => Promise<unknown> = () => Promise.resolve();
-    vi.spyOn(Lease.prototype, 'internal').mockImplementation(async function (this: Lease, ...args) {
-      if (args[0] === 'COMMIT') during.push(await failure(attempt));
-      return Reflect.apply(original as () => unknown, this, args) as Awaited<ReturnType<Lease['internal']>>;
+    vi.spyOn(Lease.prototype, 'batch').mockImplementation(async function (this: Lease, ...args) {
+      if (isCommit(args[0])) during.push(await failure(attempt));
+      return Reflect.apply(original as () => unknown, this, args) as Awaited<ReturnType<Lease['batch']>>;
     });
     await one.tenant(a.orgId, (scope) => {
       attempt = () => scope.query('SELECT 1');
@@ -408,14 +411,37 @@ describe('the connection itself after a scope', () => {
     expect(during).toEqual([expect.objectContaining({ code: 'scope_closed' })]);
   });
 
-  it('a COMMIT that the server answers with ROLLBACK is a failure, whatever was verified before', async () => {
-    const original: unknown = Reflect.get(Lease.prototype, 'internal');
-    vi.spyOn(Lease.prototype, 'internal').mockImplementation(async function (this: Lease, ...args) {
-      const run = (...a: unknown[]): unknown => Reflect.apply(original as () => unknown, this, a);
-      if (args[0] === 'COMMIT') await (run('SELECT 1 / 0') as Promise<unknown>).catch(() => undefined);
-      return run(...args) as Awaited<ReturnType<Lease['internal']>>;
+  it('an aborted transaction fails at the check, COMMIT never runs, nothing is written', async () => {
+    const name = `aborted-${Date.now()}`;
+    const original: unknown = Reflect.get(Lease.prototype, 'batch');
+    vi.spyOn(Lease.prototype, 'batch').mockImplementation(async function (this: Lease, ...args) {
+      // Past the callback, which saw no error: the transaction is aborted only now.
+      if (isCommit(args[0])) await this.internal('SELECT 1 / 0').catch(() => undefined);
+      return Reflect.apply(original as () => unknown, this, args) as Awaited<ReturnType<Lease['batch']>>;
     });
-    expect(await code(() => one.tenant(a.orgId, () => Promise.resolve('done')))).toBe('aborted_transaction');
+    const result = code(() =>
+      one.tenant(a.orgId, (scope) => scope.query(`INSERT INTO services (org_id, id, name, type) VALUES ($1, gen_random_uuid(), $2, 'http')`, [a.orgId, name])),
+    );
+    expect(await result).toBe('aborted_transaction');
+    vi.restoreAllMocks();
+    await one.tenant(a.orgId, async (scope) => expect(await scope.query('SELECT 1 FROM services WHERE name = $1', [name])).toEqual([]));
+    await nextUserSeesNothingOfA();
+  });
+
+  it('a COMMIT that the server answers with ROLLBACK is a failure, whatever was verified before', async () => {
+    const name = `rolled-back-${Date.now()}`;
+    const original: unknown = Reflect.get(Lease.prototype, 'batch');
+    vi.spyOn(Lease.prototype, 'batch').mockImplementation(function (this: Lease, ...args) {
+      // A check that passes, and an end that the server answers with ROLLBACK (as it answers COMMIT of an aborted transaction).
+      const sql = isCommit(args[0]) ? 'SELECT 1 AS verified; ROLLBACK' : args[0];
+      return Reflect.apply(original as () => unknown, this, [sql, ...args.slice(1)]) as ReturnType<Lease['batch']>;
+    });
+    const result = code(() =>
+      one.tenant(a.orgId, (scope) => scope.query(`INSERT INTO services (org_id, id, name, type) VALUES ($1, gen_random_uuid(), $2, 'http')`, [a.orgId, name])),
+    );
+    expect(await result).toBe('aborted_transaction');
+    vi.restoreAllMocks();
+    await one.tenant(a.orgId, async (scope) => expect(await scope.query('SELECT 1 FROM services WHERE name = $1', [name])).toEqual([]));
   });
 });
 
@@ -711,6 +737,51 @@ describe('a raw query cannot leave the context', () => {
     expect(await result).toBe('context_changed');
     await one.tenant(b.orgId, async (scope) => expect(await scope.query('SELECT 1 FROM services WHERE name = $1', [name])).toEqual([]));
     await nextUserSeesNothingOfA();
+  });
+
+  // The check runs on the server, in the query of COMMIT (T-255): every setting is part of it, and a missing one (NULL) fails it too.
+  it.each(CONTEXT_SETTINGS)('a change of %s alone is never committed, also back to empty or to another case', async (setting) => {
+    const ours = setting === 'app.org_id' ? a.orgId : '';
+    for (const value of [setting === 'app.org_id' ? b.orgId : 'x', ...(ours === '' ? [] : ['', ours.toUpperCase(), ` ${ours}`])]) {
+      const name = `changed-${Date.now()}`;
+      const result = code(() =>
+        one.tenant(a.orgId, async (scope) => {
+          await scope.query(`INSERT INTO services (org_id, id, name, type) VALUES ($1, gen_random_uuid(), $2, 'http')`, [a.orgId, name]);
+          await raw(scope, `SELECT set_config('${setting}', $1, true)`, [value]);
+        }),
+      );
+      expect(await result).toBe('context_changed');
+      await one.tenant(a.orgId, async (scope) => expect(await scope.query('SELECT 1 FROM services WHERE name = $1', [name])).toEqual([]));
+    }
+    // Changed and set back before the end: the context at COMMIT is the one of the scope.
+    const name = `restored-${Date.now()}`;
+    await one.tenant(a.orgId, async (scope) => {
+      await raw(scope, `SELECT set_config('${setting}', 'x', true)`);
+      await raw(scope, `SELECT set_config('${setting}', $1, true)`, [ours]);
+      await scope.query(`INSERT INTO services (org_id, id, name, type) VALUES ($1, gen_random_uuid(), $2, 'http')`, [a.orgId, name]);
+    });
+    await one.tenant(a.orgId, async (scope) => expect(await scope.query('SELECT 1 FROM services WHERE name = $1', [name])).toHaveLength(1));
+    await nextUserSeesNothingOfA();
+  });
+
+  it('a role changed inside the scope is never committed', async () => {
+    // dozor_app cannot become another role; the role of the check is replaced by one it is not, as a changed role would look.
+    const original: unknown = Reflect.get(Lease.prototype, 'batch');
+    vi.spyOn(Lease.prototype, 'batch').mockImplementation(function (this: Lease, ...args) {
+      const sql = args[0];
+      const replaced =
+        typeof sql === 'string' && sql.endsWith('; COMMIT')
+          ? sql.replace(`current_user::text = pg_catalog.convert_from(pg_catalog.decode('${Buffer.from('dozor_app').toString('hex')}'`, `current_user::text = pg_catalog.convert_from(pg_catalog.decode('${Buffer.from('dozor_system').toString('hex')}'`)
+          : sql;
+      return Reflect.apply(original as () => unknown, this, [replaced, ...args.slice(1)]) as ReturnType<Lease['batch']>;
+    });
+    const name = `role-${Date.now()}`;
+    const result = code(() =>
+      one.tenant(a.orgId, (scope) => scope.query(`INSERT INTO services (org_id, id, name, type) VALUES ($1, gen_random_uuid(), $2, 'http')`, [a.orgId, name])),
+    );
+    expect(await result).toBe('context_changed');
+    vi.restoreAllMocks();
+    await one.tenant(a.orgId, async (scope) => expect(await scope.query('SELECT 1 FROM services WHERE name = $1', [name])).toEqual([]));
   });
 
   it('a session-level setting left behind is overwritten by the next scope', async () => {

@@ -1,8 +1,9 @@
 // Round trips of one result (T-222): the writer and the engine run every statement of a result in one transaction, through the scope's
 // `query`, and on the dev stand each one costs about 10 ms. A counting scope counts them per write, so a change that adds round trips to
-// the hot path fails here, not only in the load test. The statements of the scope itself (BEGIN, context, verify, COMMIT, DISCARD ALL)
-// are not the writer's and are not counted. Before T-222: 11 and 16 per result in a round that opens nothing, 11 and 24 in a round
-// that opens. T-287 adds the realtime events of a stored result: one INSERT (check.result) per stored result, and one more statement
+// the hot path fails here, not only in the load test. The statements of the scope itself are not the writer's and are not counted:
+// since T-255 two round trips (BEGIN with the context, the check of the context with COMMIT) and DISCARD ALL, which the writer does not
+// wait for (five before; scope-round-trips.integration.ts of @dozor/database counts them). Before T-222: 11 and 16 per result in a
+// round that opens nothing, 11 and 24 in a round that opens. T-287 adds the realtime events of a stored result: one INSERT (check.result) per stored result, and one more statement
 // (the service state read) when the engine opened, changed or closed an incident; a duplicate or a deleted check writes none.
 import type { TenantOptions, TenantScope } from '@dozor/database/client';
 import { uuidv7 } from '@dozor/database/client';

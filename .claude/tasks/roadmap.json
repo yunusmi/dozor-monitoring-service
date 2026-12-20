@@ -6755,7 +6755,7 @@
         "apps/api/src/modules/services/README.md",
         "packages/contracts/src/environments/index.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "copy.rules copies the alert rules of the source environment as the spec says",
         "the dry run lists them",
@@ -6768,8 +6768,8 @@
         "waits for T-183 (environments.controller.ts) and Q-84; owns extended to controller, contracts environments, services tests and README; proposed: notCopied(flags) in the dry-run preview and audit"
       ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-20T18:44:47.429Z"
     },
     {
       "id": "T-180",
@@ -13285,7 +13285,7 @@
       "owns": [
         "apps/android/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "builds",
         "the service hands pushes to the T-112 alerts package",
@@ -13296,8 +13296,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-20T18:44:48.270Z"
     },
     {
       "id": "T-374",
@@ -13397,7 +13397,9 @@
       "title": "Web on-call: axe label-content-name-mismatch on .oncall-cell > .oncall-block.is-now (D14, found during T-120)",
       "agent": "frontend",
       "model": "sonnet",
-      "deps": [],
+      "deps": [
+        "T-375"
+      ],
       "owns": [
         "apps/web/src/features/oncall/**"
       ],

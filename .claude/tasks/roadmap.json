@@ -64,7 +64,8 @@
     {
       "id": "Q-06",
       "text": "O1 promises \"no limits on checks\", BUSINESS_LOGIC 12 limits unverified domains to 20 checks, one per 5 min. Which text is correct?",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-20: recommendation accepted: (a) checks on a host whose domain confirmation was revoked are paused (T-353)."
     },
     {
       "id": "Q-07",
@@ -230,7 +231,8 @@
     {
       "id": "Q-38",
       "text": "Node 22.12 on this machine is too old for some dev dependencies: upgrade to >= 22.23? SECURITY reason (2026-12-01, reproduced on 22.12.0 in reviews): chosen numeric keys and strings make Map, Set and JSON.parse quadratic (HashDoS, 600 KB of JSON blocks 2.3 s), and a response header named constructor or __proto__ throws inside http; both are believed to be fixed in later 22.x releases (from knowledge, not checked)",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-20: upgrade Node to >= 22.23 here, in CI and in \"engines\"."
     },
     {
       "id": "Q-39",
@@ -467,13 +469,15 @@
     },
     {
       "id": "Q-83",
-      "status": "open",
-      "text": "Main checkout node_modules is stale: pnpm kept an old skipped list, so @emnapi/core is missing and astro check cannot load (found during T-180). Repair: pnpm install --frozen-lockfile --force at the root, about 1 minute, changes no git files, but rewrites the shared node_modules. I will run it when no agents are running, unless you object."
+      "status": "answered",
+      "text": "Main checkout node_modules is stale: pnpm kept an old skipped list, so @emnapi/core is missing and astro check cannot load (found during T-180). Repair: pnpm install --frozen-lockfile --force at the root, about 1 minute, changes no git files, but rewrites the shared node_modules. I will run it when no agents are running, unless you object.",
+      "answer": "Resolved 2026-12-20 by the orchestrator: pnpm install --frozen-lockfile --force at the root restored the missing @emnapi links (no git files changed)."
     },
     {
       "id": "Q-84",
-      "status": "open",
-      "text": "T-179: environment copy with copy.rules=true. The data model has no environment-scoped rules: thresholds (interval, timeout, severity, flap_n/m, min_locations) are columns on checks and are copied by copy.checks; on-call schedules and escalation policies are company-wide (no env_id). Proposal: copy.rules and on-call schedules are reported in the dry-run preview and audit as not_copied with a reason (no schema change). Alternative: add environment-scoped threshold overrides (schema change). Which one?"
+      "status": "answered",
+      "text": "T-179: environment copy with copy.rules=true. The data model has no environment-scoped rules: thresholds (interval, timeout, severity, flap_n/m, min_locations) are columns on checks and are copied by copy.checks; on-call schedules and escalation policies are company-wide (no env_id). Proposal: copy.rules and on-call schedules are reported in the dry-run preview and audit as not_copied with a reason (no schema change). Alternative: add environment-scoped threshold overrides (schema change). Which one?",
+      "answer": "Owner, 2026-12-20: proposal accepted: copy.rules copies thresholds together with the checks; on-call schedules and escalation policies stay company-wide (T-179)."
     },
     {
       "id": "Q-85",
@@ -542,8 +546,9 @@
     },
     {
       "id": "Q-98",
-      "status": "open",
-      "text": "Operator (admin panel) database access (T-197 blocked). The current database checks allow only three roles (dozor_owner, dozor_app, dozor_system) and forbid SECURITY DEFINER functions; FORCE RLS hides all rows from the owner, so cross-company aggregates cannot be built without a new security design. Recommendation: (1) a new login role dozor_operator (NOBYPASSRLS, no grants on tenant tables) used only by the admin API; (2) a non-login role dozor_stats that owns reviewed SECURITY DEFINER aggregate functions (search_path pinned, EXECUTE only for dozor_operator, only counts/aggregates and company id/name/slug returned) and gets SELECT-only RLS policies TO dozor_stats on exactly the tables those functions read; (3) catalog checks extended to allow exactly these declared functions and policies; (4) operators, operator_audit_log (append-only, trigger refuses UPDATE/DELETE) and abuse_flags readable only by dozor_operator; (5) the sign-up IP in a separate table org_signups (inet, deleted after 90 days) instead of orgs.created_from_ip, because tenants can SELECT every orgs column. Also needs Q-24 (operator registry: interim a table of hashed operator credentials separate from users). Changes infra/dev roles and packages/database client checks, so it needs the owner yes."
+      "status": "answered",
+      "text": "Operator (admin panel) database access (T-197 blocked). The current database checks allow only three roles (dozor_owner, dozor_app, dozor_system) and forbid SECURITY DEFINER functions; FORCE RLS hides all rows from the owner, so cross-company aggregates cannot be built without a new security design. Recommendation: (1) a new login role dozor_operator (NOBYPASSRLS, no grants on tenant tables) used only by the admin API; (2) a non-login role dozor_stats that owns reviewed SECURITY DEFINER aggregate functions (search_path pinned, EXECUTE only for dozor_operator, only counts/aggregates and company id/name/slug returned) and gets SELECT-only RLS policies TO dozor_stats on exactly the tables those functions read; (3) catalog checks extended to allow exactly these declared functions and policies; (4) operators, operator_audit_log (append-only, trigger refuses UPDATE/DELETE) and abuse_flags readable only by dozor_operator; (5) the sign-up IP in a separate table org_signups (inet, deleted after 90 days) instead of orgs.created_from_ip, because tenants can SELECT every orgs column. Also needs Q-24 (operator registry: interim a table of hashed operator credentials separate from users). Changes infra/dev roles and packages/database client checks, so it needs the owner yes.",
+      "answer": "Owner, 2026-12-20: recommendation accepted: a login role dozor_operator (NOBYPASSRLS, no grants on tenant tables) used only by the admin API, and a non-login role dozor_stats owning reviewed SECURITY DEFINER aggregate functions (search_path pinned, EXECUTE only for dozor_operator), audited (T-197). Where operator credentials live (Q-24) stays open."
     },
     {
       "id": "Q-99",
@@ -582,8 +587,9 @@
     },
     {
       "id": "Q-106",
-      "status": "open",
-      "text": "On-call vacations (T-060): the spec says \"vacations from the calendar -> member skipped\", but there is no vacation data. Today a vacation means only \"a member listed in a layer who has left the company\". Which calendar is meant: dated vacation entries kept in Dozor per member (a new table and a profile/on-call screen), or an external calendar (iCal/Google/Outlook)? T-263 waits for this."
+      "status": "answered",
+      "text": "On-call vacations (T-060): the spec says \"vacations from the calendar -> member skipped\", but there is no vacation data. Today a vacation means only \"a member listed in a layer who has left the company\". Which calendar is meant: dated vacation entries kept in Dozor per member (a new table and a profile/on-call screen), or an external calendar (iCal/Google/Outlook)? T-263 waits for this.",
+      "answer": "Owner, 2026-12-20: deferred: no vacation calendar for now; T-263 waits until the owner returns to it."
     },
     {
       "id": "Q-107",
@@ -622,13 +628,15 @@
     },
     {
       "id": "Q-114",
-      "status": "open",
-      "text": "Telegram shared bot and chat ownership (T-053 review I4): nothing proves a chat_id belongs to the company, so once channels can be saved, company A could point the shared Dozor bot at company B group or at any person who started the bot and post its own template text (links). Proposal: before a shared-bot channel is saved, the bot must be in the chat and a one-time code is confirmed from inside it (like T-302 for people). Agree, or another rule?"
+      "status": "answered",
+      "text": "Telegram shared bot and chat ownership (T-053 review I4): nothing proves a chat_id belongs to the company, so once channels can be saved, company A could point the shared Dozor bot at company B group or at any person who started the bot and post its own template text (links). Proposal: before a shared-bot channel is saved, the bot must be in the chat and a one-time code is confirmed from inside it (like T-302 for people). Agree, or another rule?",
+      "answer": "Owner, 2026-12-20: proposal accepted: a shared-bot channel is saved only after the bot is in the chat and a one-time code is confirmed from inside it (like T-302 for people); then the shared bot delivers."
     },
     {
       "id": "Q-115",
-      "status": "open",
-      "text": "New dependency for Android push (T-112): com.google.firebase:firebase-messaging (via firebase-bom) plus the google-services plugin and google-services.json. Without it the app cannot receive FCM pushes; the alerts package is built behind an interface and needs only a 6-line service once approved. Approve? (iOS needs no new dependency.)"
+      "status": "answered",
+      "text": "New dependency for Android push (T-112): com.google.firebase:firebase-messaging (via firebase-bom) plus the google-services plugin and google-services.json. Without it the app cannot receive FCM pushes; the alerts package is built behind an interface and needs only a 6-line service once approved. Approve? (iOS needs no new dependency.)",
+      "answer": "Owner, 2026-12-20: approved: add com.google.firebase:firebase-messaging (via firebase-bom), the google-services plugin and google-services.json for Android pushes."
     },
     {
       "id": "Q-116",
@@ -647,8 +655,9 @@
     },
     {
       "id": "Q-119",
-      "status": "open",
-      "text": "Terraform provider (T-094, Q2): a provider is written in Go with hashicorp/terraform-plugin-framework (new dependencies: Go toolchain + Go modules) and cannot be built or tested on this machine (no Go). OK to add it (terraform/ as a Go module, built and tested in CI or on your machine), or ship only the OpenAPI document now and the provider later?"
+      "status": "answered",
+      "text": "Terraform provider (T-094, Q2): a provider is written in Go with hashicorp/terraform-plugin-framework (new dependencies: Go toolchain + Go modules) and cannot be built or tested on this machine (no Go). OK to add it (terraform/ as a Go module, built and tested in CI or on your machine), or ship only the OpenAPI document now and the provider later?",
+      "answer": "Owner, 2026-12-20: yes: write the Terraform provider in Go (terraform/ as a Go module); the Go toolchain is installed on this machine."
     },
     {
       "id": "Q-120",
@@ -3800,14 +3809,14 @@
       "owns": [
         "e2e/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "Playwright on a local stand, 3 viewports, both themes, a11y"
       ],
       "evidence": [],
-      "review": null,
+      "review": "r1 CHANGES REQUESTED (a62f19f5c4069b8f2): M1 bridge scope, M2 PID reuse in stand, M3 specs assert less than titles; D1-D3, D5, D7 confirmed -> T-374, T-375, T-376",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "qa",
       "claimedAt": "2026-12-20T16:16:42.053Z"
     },
@@ -6743,7 +6752,7 @@
         "apps/api/src/modules/services/README.md",
         "packages/contracts/src/environments/index.ts"
       ],
-      "status": "BLOCKED",
+      "status": "TODO",
       "acceptance": [
         "copy.rules copies the alert rules of the source environment as the spec says",
         "the dry run lists them",
@@ -6756,8 +6765,8 @@
         "waits for T-183 (environments.controller.ts) and Q-84; owns extended to controller, contracts environments, services tests and README; proposed: notCopied(flags) in the dry-run preview and audit"
       ],
       "retries": 0,
-      "claimedBy": "backend",
-      "claimedAt": "2026-12-04T19:01:09.586Z"
+      "claimedBy": null,
+      "claimedAt": null
     },
     {
       "id": "T-180",
@@ -9539,7 +9548,7 @@
         "packages/database/migrations/**",
         "apps/api/src/modules/oncall/**"
       ],
-      "status": "TODO",
+      "status": "BLOCKED",
       "acceptance": [
         "blocked by Q-106",
         "reversible migration",
@@ -9548,7 +9557,9 @@
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "Deferred by the owner (Q-106, 2026-12-20): no vacation calendar for now"
+      ],
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
@@ -11643,9 +11654,11 @@
         "T-094"
       ],
       "owns": [
-        "terraform/**"
+        "terraform/**",
+        "apps/api/src/modules/openapi/**",
+        "apps/api/src/app/modules.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "blocked by Q-119 (Go toolchain and terraform-plugin-framework are new dependencies) until answered",
         "resources service, check, environment, alert_route, channel, status_page, maintenance per Q2 (names dozor_check vs dozor_http_check decided)",
@@ -11656,8 +11669,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-20T17:10:16.831Z"
     },
     {
       "id": "T-325",
@@ -13063,6 +13076,316 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-14T15:00:53.882Z"
+    },
+    {
+      "id": "T-366",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Node >= 22.23 everywhere (owner answer to Q-38, 2026-12-20): engines minimum, CI matrix, this machine; HashDoS fix of 22.12",
+      "agent": "orchestrator",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "package.json",
+        ".github/workflows/ci.yml",
+        ".github/workflows/harness.yml",
+        ".nvmrc"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "engines and CI require >= 22.23",
+        "local node upgraded",
+        "unit, harness and gate green on the new Node"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-367",
+      "phase": 1,
+      "priority": "P2",
+      "title": "On-call overrides and rotations (owner accepted the T-351 recommendations, 2026-12-20): DELETE /schedules/{id}/overrides/{id} (admin/engineer, audited) with a delete action in the web; PATCH layers carries an expected version and answers 409 on a stale one",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/oncall/**",
+        "packages/contracts/src/oncall/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts",
+        "apps/web/src/features/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reviewed endpoint-table rows",
+        "audit entry on delete",
+        "409 on a stale version with a concurrency test",
+        "web delete action and conflict message",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-368",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web follow-ups accepted by the owner (2026-12-20): secret expiry banner window 14 days like SSL (T-343), hide «Проверить сейчас» for cloud-only checks (T-253), a channel added in onboarding step 4 gets critical incidents by default (T-244)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/states/**",
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/heartbeat/**",
+        "apps/web/src/features/onboarding/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each change tested",
+        "no API change unless reported first"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-369",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Swap requests and shift reminders are delivered after quiet hours instead of dropped (owner accepted the T-340 recommendation, 2026-12-20)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/worker/src/notifier/**",
+        "packages/core/src/notify/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a swap request inside quiet hours arrives when they end",
+        "still no notice for shifts started more than 60 min ago",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-370",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Telegram bot_token secret references count as uses of the secret (owner accepted the T-177 recommendation, 2026-12-20): delete/rename/retype guarded like webhook signing secrets",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/secrets/**",
+        "apps/api/src/modules/alerting/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "uses list shows Telegram channels",
+        "delete, rename and retype refused with 409 naming the channels",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-20T17:10:17.043Z"
+    },
+    {
+      "id": "T-371",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Telegram link: the last account owns a Telegram id and the /start reply names the account masked (owner accepted the T-302 recommendation, 2026-12-20)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/database/migrations/0004-1*",
+        "packages/database/src/models/**",
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "apps/api/src/modules/telegram/**",
+        "apps/api/src/modules/me/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration with catalog",
+        "linking moves the Telegram id from the previous account in one transaction",
+        "masked e-mail in the reply",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-372",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Shared Telegram bot with chat ownership proof (owner accepted the Q-114 proposal, 2026-12-20): a shared-bot channel is saved only after the bot is in the chat and a one-time code is confirmed inside it; then the shared bot delivers channels and personal contacts",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-371"
+      ],
+      "owns": [
+        "apps/api/src/modules/telegram/**",
+        "apps/api/src/modules/alerting/**",
+        "packages/contracts/src/alerting/**",
+        "packages/contracts/src/telegram/**",
+        "apps/worker/src/notifier/telegram/**",
+        "packages/core/src/notify/audience.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "proof flow tested incl. a forged chat id",
+        "shared-bot delivery switched on",
+        "personal contacts delivered",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-373",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Android FCM pushes (owner approved the Q-115 dependency, 2026-12-20): firebase-messaging via firebase-bom, the Google services Gradle plugin, the messaging service behind the existing alerts interface",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/android/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "builds",
+        "the service hands pushes to the T-112 alerts package",
+        "the Firebase config file stays out of git (placeholder and instructions)",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-374",
+      "phase": 1,
+      "priority": "P2",
+      "title": "The web panel talks to the real API (found during T-120, Q-46): CSRF as the API checks it (Sec-Fetch-Site/Origin, no dozor_csrf cookie), X-Dozor-Org on paths without {org}, GET /me/orgs (companies of the user with role, env_scope, environments) in contracts and API; the e2e contract bridge is removed",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-120"
+      ],
+      "owns": [
+        "apps/web/src/app/**",
+        "apps/api/src/modules/me/**",
+        "packages/contracts/src/me/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts",
+        "e2e/support/fixtures.ts"
+      ],
+      "status": "BLOCKED",
+      "acceptance": [
+        "e2e contract project green without the bridge",
+        "reviewed endpoint-table row",
+        "sign-up to signed-in panel works against the real API",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [
+        "Q-46: owner answer pending (recommendation: the web follows the API as built and the API adds GET /me/orgs)"
+      ],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-375",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 ForbiddenError in the console before the company exists; D8 axe label-content-name-mismatch on the company switcher and the archive button; D11 links told apart by colour only; D10 the warning that nobody gets the alert of a fresh company (BUSINESS_LOGIC 13) is shown; D13 the overview banner links to /incidents/INC-1, which answers \"Такого инцидента нет\" (found in T-120 round 2)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/states/**",
+        "apps/web/src/features/slo/**",
+        "apps/web/src/features/oncall/**",
+        "apps/web/src/features/agents/**",
+        "apps/web/src/features/auth/**",
+        "apps/web/src/features/overview/**",
+        "apps/web/src/app/shell/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "each defect fixed with a test",
+        "the matching e2e steps pass"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-20T17:11:17.458Z"
+    },
+    {
+      "id": "T-376",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned; D12 dark theme: the submit button of the new environment dialog (button[form=env-name-form]) fails color-contrast (found in T-120 round 2)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-120"
+      ],
+      "owns": [
+        "packages/ui/**",
+        "apps/web/src/**/*.css"
+      ],
+      "status": "BLOCKED",
+      "acceptance": [
+        "axe color-contrast clean in the light theme on every e2e screen",
+        "dark theme unchanged or better"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [
+        "Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA)"
+      ],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

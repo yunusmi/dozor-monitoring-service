@@ -2,6 +2,45 @@
 
 Interim choices are already built and recorded in docs/DECISIONS.md; each item says what was built and what is recommended. Answer here or in chat.
 
+## Owner answers of 2026-12-20
+- **Every "Recommendation" and "Proposal" in this file and in roadmap.json questions is accepted as the owner's answer.** Interim
+  choices that the recommendation keeps need no work. Recommendations that need work became tasks: T-367 (T-351 override delete and
+  rotation version), T-368 (T-343 banner 14 days, T-253 hide run-now for cloud-only checks, T-244 new channel gets critical incidents),
+  T-369 (T-340 swap requests after quiet hours), T-370 (T-177 Telegram bot_token references count as uses), T-371 (T-302 last account
+  owns a Telegram id, masked account in the reply), T-372 (Q-114 shared bot with chat ownership proof). Q-06 (a) pause -> T-353; Q-98
+  -> T-197 (Q-24 credentials still open); Q-84 -> T-179.
+- Q-119: yes, Terraform provider in Go (T-324); Go installed here. Q-115: Firebase Messaging approved (T-373). Q-106: deferred (T-263
+  blocked). Q-38: upgrade Node to >= 22.23 (T-366). Two migration tasks may run in parallel (pre-assigned numbers, merged one by one).
+- Still open: everything without a recommendation, including Q-13 (AI model), Q-24 (operator credentials), Q-46, Q-58, Q-63 and the
+  pre-production list below.
+
+## Summary (2026-12-20): what to answer first
+Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 open). The owner answers later; this list is the order.
+
+**Blocking a task (the task cannot start without the answer):**
+- Q-13 (T-082 AI summary, T-235 AI postmortem draft): which AI model, and where it runs for the RU region.
+- Q-24 + Q-98 (T-197, T-198, T-207 operator panel): where operator credentials live; how the operator reads across companies under FORCE RLS (recommended: a new login role with audited read-only views).
+- Q-46 (T-167 web screens against the real API): how the company is chosen on paths without {org}, cookie vs token clients, API token scopes, missing endpoints.
+- Q-06 (T-353): checks on a domain whose confirmation was revoked: (a) pause them, recommended; (b) keep running; (c) keep the confirmation.
+- Q-58 (T-178, security): may a member limited to some environments use a company-wide secret in a check aimed at their own host?
+- Q-84 (T-179): environment copy with copy.rules: proposal to copy thresholds with the checks and leave on-call company-wide.
+- Q-106 (T-263): on-call vacations: a vacation calendar in Dozor (new table and screen) or nothing for now.
+- Q-119 (T-324): Terraform provider in Go (Go toolchain, cannot be built here) or OpenAPI only for now.
+- Q-63 (T-068): agent delivery and self-update (signed manifest, where the signing key lives).
+- Q-115 (Android push): approve the Firebase Messaging dependency; without it Android gets no pushes. Mobile tasks T-230, T-313 (iOS only), T-317 wait anyway; iOS waits for a Mac.
+
+**Needed before production (deploy and accounts):**
+- Q-17 domain, mail provider, APNs/FCM accounts; Q-69 app address (app.dozor.dev?); Q-72 proxy in front of the API and managed DB CA;
+  T-203 who owns `CLOUD_PROBE_DENY_CIDRS`.
+- Q-38 (security): Node 22.12 is vulnerable to HashDoS in JSON/Map; upgrade to >= 22.23 on servers and here.
+- Q-114 / Q-11 Telegram: shared Dozor bot or only company bots (today the shared bot sends nothing).
+- Q-20 probes in 3 regions in v1 (with one probe and min_locations = 2 an HTTP incident never opens).
+- Q-12 leaked-password check: external HIBP or an offline list (RU region).
+
+**Added 2026-12-20:**
+- May two migration tasks run in parallel (pre-assigned numbers, merged one by one)? Today one at a time.
+- Q-83 is resolved: main's node_modules was repaired with `pnpm install --frozen-lockfile --force` (2026-12-20).
+
 - T-271: an update tied to an incident whose root service is not on the page - send to component subscribers or only whole-page ones? count grouped dependent services too? re-enabling subscriptions resumes mail without re-confirmation - ok?
 - T-337: edit that changes only severity/interval saves without a new test run; edit ticking every environment keeps a list (interim) or becomes "all"; extra G1 chips Сеть/Другие; Q-51 limited members need a can_change flag in the services contract.
 - T-338: API gaps grouped_into, attempts per result point, check timeout in results, grouped event data shape in the contract.

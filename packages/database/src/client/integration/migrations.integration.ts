@@ -3,6 +3,7 @@
 // this is not caught here: sequence options (start, increment, owner column), comments, storage and statistics settings of tables and
 // columns, extended statistics, casts, operators, aggregates, collations, domains' details, publications, row data. Extending the dump is T-257.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -1466,6 +1467,119 @@ describe('0004-10: the index of heartbeat signals by event (T-192)', () => {
       }
       expect(await indexes()).toEqual(AFTER);
       expectServed(await plans());
+    });
+    expect(await applied()).toContain(FILE);
+  });
+});
+
+describe('0004-11: teams on an invite (T-249)', () => {
+  const FILE = '0004-11-invite-teams.cjs';
+  const step = frame.migration(FILE, stepsOf(FILE));
+  const org = '00000000-0000-4000-8000-000000000249';
+  const invite = (n: number): string => `00000000-0000-4000-8000-0000000002${n.toString().padStart(2, '0')}`;
+  /** Runs `work` in one transaction of the app with the company of the test as context. */
+  const scoped = async <T>(work: (app: pg.Client) => Promise<T>): Promise<T> =>
+    withClient('dozor_app', async (client) => {
+      await client.query('BEGIN');
+      try {
+        await client.query(`SELECT set_config('app.org_id', $1, true)`, [org]);
+        const result = await work(client);
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      }
+    });
+  const code = (promise: Promise<unknown>): Promise<string | null> =>
+    promise.then(
+      () => null,
+      (error: unknown) => String(Reflect.get(error as object, 'code')),
+    );
+  /** An invite n of the test company written by the app; `teams` undefined: the column is left out (the code of before T-249). */
+  const insert = (n: number, teams?: readonly (string | null)[]): Promise<string | null> =>
+    code(
+      scoped((app) =>
+        app.query(
+          `INSERT INTO public.invites (org_id, id, email, role, scope_kind, env_scope, token_hash, expires_at${teams === undefined ? '' : ', teams'})
+           VALUES ($1, $2, $3, 'viewer', 'all', '{}', $4, now() + interval '7 days'${teams === undefined ? '' : ', $5'})`,
+          [org, invite(n), `t249-${n}@example.invalid`, createHash('sha256').update(invite(n)).digest(), ...(teams === undefined ? [] : [teams])],
+        ),
+      ),
+    );
+  const teamsOf = (): Promise<Record<string, unknown>> =>
+    scoped(async (app) => {
+      const { rows } = await app.query<{ id: string; teams: unknown }>('SELECT id, teams FROM public.invites WHERE org_id = $1 ORDER BY id', [org]);
+      return Object.fromEntries(rows.map((row) => [row.id, row.teams]));
+    });
+  const columnExists = (): Promise<boolean> =>
+    withClient('dozor_owner', async (owner) =>
+      (
+        await owner.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_attribute WHERE attrelid = 'public.invites'::regclass AND attname = 'teams' AND NOT attisdropped`,
+        )
+      ).rows[0]?.n === 1,
+    );
+  const checkOf = (constraint: string): Promise<string | undefined> =>
+    withClient('dozor_owner', async (owner) =>
+      (await owner.query<{ def: string }>(`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = $1`, [constraint])).rows[0]?.def,
+    );
+  /** The company of the test, deleted afterwards with its invites (the slot stays empty). */
+  async function withCompany(work: () => Promise<void>): Promise<void> {
+    await scoped((app) => app.query(`INSERT INTO public.orgs (id, name, slug, region, timezone) VALUES ($1, 'T-249', 'test-t249-teams', 'ru', 'UTC')`, [org]));
+    try {
+      await work();
+    } finally {
+      await asOwnerWithoutForce(['orgs'], [`DELETE FROM public.orgs WHERE id = '${org}'`]);
+    }
+  }
+
+  it('the CHECK is the one of memberships.teams, word for word', async () => {
+    const own = await checkOf('invites_teams_check');
+    expect(own).toBeDefined();
+    expect(own).toBe(await checkOf('memberships_teams_check'));
+  });
+
+  it('the migration names invites only', () => {
+    const tables = [...new Set([...JSON.stringify(stepsOf(FILE)).matchAll(/public\.([a-z_]+)/g)].map((m) => m[1] ?? ''))].sort();
+    expect(tables).toEqual(['invites']);
+  });
+
+  it('up: teams are stored, bounded and fixed; down drops them and the code of before still inserts; up again gives every invite none', async () => {
+    await withCompany(async () => {
+      const eighty = 'к'.repeat(80);
+      expect(await insert(1, ['SRE', 'Платформа', eighty])).toBeNull();
+      // the code of before T-249 leaves the column out
+      expect(await insert(2)).toBeNull();
+      expect(await insert(3, [])).toBeNull();
+      // 20 labels is the bound, the 21st is refused; so are a blank one, an empty one, 81 characters and a NULL
+      expect(await insert(4, Array.from({ length: 20 }, (_, i) => `t${i}`))).toBeNull();
+      expect(await insert(5, Array.from({ length: 21 }, (_, i) => `t${i}`))).toBe('23514');
+      expect(await insert(5, [' \t'])).toBe('23514');
+      expect(await insert(5, [''])).toBe('23514');
+      expect(await insert(5, [`${eighty}к`])).toBe('23514');
+      expect(await insert(5, ['SRE', null])).toBe('23514');
+      expect(await teamsOf()).toEqual({ [invite(1)]: ['SRE', 'Платформа', eighty], [invite(2)]: [], [invite(3)]: [], [invite(4)]: Array.from({ length: 20 }, (_, i) => `t${i}`) });
+      // no UPDATE: the teams of an invite are fixed when it is made
+      expect(await code(scoped((app) => app.query(`UPDATE public.invites SET teams = '{x}' WHERE id = $1`, [invite(2)])))).toBe('42501');
+
+      const up1 = await catalog();
+      const qi = queryInterface();
+      await step.down(qi);
+      try {
+        expect(await catalog()).not.toEqual(up1);
+        expect(await columnExists()).toBe(false);
+        expect(await insert(6)).toBeNull();
+        expect(await insert(7, ['SRE'])).toBe('42703');
+      } finally {
+        await step.up(qi);
+      }
+      expect(await columnExists()).toBe(true);
+      // up, down, up: the same catalog (column, CHECK, default and grant), the dropped column normalised away
+      expect(await catalog()).toEqual(up1);
+      // every invite that was there gets the default: the labels of before the down are gone (see the rollback note of the migration)
+      expect(Object.values(await teamsOf())).toEqual([[], [], [], [], []]);
+      expect(await insert(7, ['SRE'])).toBeNull();
     });
     expect(await applied()).toContain(FILE);
   });

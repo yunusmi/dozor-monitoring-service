@@ -49,6 +49,7 @@ export async function previewInvite(
     role: invite.role,
     env_scope: envScope === null ? null : await environmentNames(scope, envScope),
     inviter_name: inviter?.name ?? null,
+    teams: [...invite.teams],
     expires_at: invite.expiresAt.toISOString(),
   };
 }

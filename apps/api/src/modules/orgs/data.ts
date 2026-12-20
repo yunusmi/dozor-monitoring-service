@@ -94,6 +94,14 @@ export function findMembership(scope: ModelScope, userId: string, lock: RowLock)
   return scope.models.Membership.findOne({ where: { userId }, transaction: scope.transaction, ...lockOf(scope, lock) });
 }
 
+/**
+ * Teams as sent, without repeats (the order of the first occurrence is kept): the one normaliser of the teams of a member PATCH and of
+ * an invite (T-249). Exact labels: `SRE` and `sre` are two teams, as they are two labels in the database.
+ */
+export function uniqueTeams(teams: readonly string[]): string[] {
+  return [...new Set(teams)];
+}
+
 /** What the audit log keeps of a membership: no name, no address (the user id says who). */
 export function memberSnapshot(row: MembershipRow): Record<string, unknown> {
   return { user_id: row.userId, role: row.role, env_scope: toEnvScope(row), teams: [...row.teams] };

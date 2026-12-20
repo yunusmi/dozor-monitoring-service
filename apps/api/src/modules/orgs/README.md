@@ -12,11 +12,11 @@ The action of every route is the one of its descriptor (T-144); no route names i
 | `PATCH /orgs/{org}/members/{user}` | `roles.manage` | core `validateMemberUpdate`; owner rows `FOR NO KEY UPDATE` when the target is an owner |
 | `DELETE /orgs/{org}/members/{user}` | `members.manage` | company row first; invites and tokens of the removed person lose their sender (FK `SET NULL`) |
 | `GET /orgs/{org}/invites` | `members.manage` | not accepted (pending and expired), newest first, at most 1000 |
-| `POST /orgs/{org}/invites` | `members.manage` | core `validateInvite`; earlier invites of the address that are not accepted are deleted (replaced) |
-| `POST /orgs/{org}/invites/{id}/resend` | `members.manage` | same id, new token and 7 days; the resender becomes the sender (checked against their rights now) |
+| `POST /orgs/{org}/invites` | `members.manage` | core `validateInvite`; earlier invites of the address that are not accepted are deleted (replaced); optional `teams` (T-249) |
+| `POST /orgs/{org}/invites/{id}/resend` | `members.manage` | same id, new token and 7 days; the resender becomes the sender (checked against their rights now); role, scope and teams kept |
 | `DELETE /orgs/{org}/invites/{id}` | `members.manage` | the row is deleted; accepted or unknown: 404 |
-| `POST /invites/{token}/accept` | public | `accept.controller.ts` + `accept.ts`: new account (cookie or app tokens) or the signed-in account of the invited address |
-| `GET /invites/{token}` | public | preview for web A5 (`preview.ts`, T-250): company name, address, role, environment NAMES of the scope, sender's name, expiry; `no-store` |
+| `POST /invites/{token}/accept` | public | `accept.controller.ts` + `accept.ts`: new account (cookie or app tokens) or the signed-in account of the invited address; the member gets the teams of the invite |
+| `GET /invites/{token}` | public | preview for web A5 (`preview.ts`, T-250): company name, address, role, environment NAMES of the scope, sender's name, teams, expiry; `no-store` |
 
 Invites:
 
@@ -57,7 +57,7 @@ Invites:
   scope). It does not know who will accept: for an address that is a member already it shows a usable invite, and the acceptance
   then answers already_member (409). No ids, token, hash or sender address in the answer; archived
   environments are not named. The address is shown in full or masked (`previewEmail` of the module options, no default; shipped
-  `full`, INTERIM: an open product point of T-250). Not shown: teams (no column yet), member and service counts (data minimisation).
+  `full`, INTERIM: an open product point of T-250). Not shown: member and service counts (data minimisation).
 - Accepted limits of the refused-try counter (T-158): a script without browser headers behind the same NAT or the same IPv6 /64 as
   a person can use up that key's preview/accept budget (5 refused tries) for 15 minutes. Browsers without `Sec-Fetch-Site` (Safari
   before 16.4) are judged by `Origin`, which a GET such as an image load does not carry, so a cross-site image load still reaches
@@ -65,7 +65,15 @@ Invites:
 - For T-024 / Q-10: the cross-site check (`originOf` of auth/http.ts) lets only `Sec-Fetch-Site: same-origin` (or an `Origin` equal to
   the `Host`) through, so a web app and the API on DIFFERENT origins (also sibling subdomains: `same-site` is refused) would get 403
   on every preview and accept. Serve the web app and the API from one origin, or change the check first.
-- Not yet: teams on an invite (Q-62 9) need an `invites.teams` column (database task).
+- Teams on an invite (T-249, Q-62 9, migration 0004-11): FREE LABELS like `memberships.teams`, no table of teams and no ids, so no
+  team can be deleted between the invite and its acceptance. `InviteRequest.teams` uses `TeamsInput` of the contract, the one schema
+  of the member PATCH (at most 20, each 1..80 characters, not blank); repeats are collapsed by `uniqueTeams` (data.ts, shared with
+  the member PATCH: the first occurrence kept, exact labels). Left out or `[]`: none. Fixed with the invite: no UPDATE grant, a resend
+  inserts the row again with the same teams. The acceptance puts them into the one membership INSERT of its transaction (no new
+  lock, the order above is unchanged); invites.teams has the CHECK of memberships.teams word for word, so a stored invite always
+  fits. Answered in `Invite`, the preview and the company export; the audit snapshots of an invite and of the new member name them.
+  Deploy order: migration 0004-11, then the API and the worker (both load the Invite model), then the web (it sends `teams` only
+  when the form names some, and reads a missing `Invite.teams` as none).
 
 Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and, with two slots,
 `DOZOR_IT_DATABASES=dozor_tNNN,dozor_tNNNb pnpm exec vitest run --config test/vitest.integration.config.ts src/modules/orgs` in `apps/api`.

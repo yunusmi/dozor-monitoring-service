@@ -65,7 +65,7 @@ beforeAll(async () => {
     await models.ServiceEnv.create({ orgId, serviceId: service.id, envId: a.envId, baseUrl: 'https://api.example.com' }, { transaction });
     await models.Secret.create({ orgId, name: 'db-password', type: 'password' }, { transaction });
     const soon = new Date(Date.now() + 86_400_000);
-    await models.Invite.create({ orgId, email: 'pending@example.invalid', role: 'viewer', scopeKind: 'all', envScope: [], invitedBy: owner.userId, tokenHash: Buffer.alloc(32, 1), expiresAt: soon }, { transaction });
+    await models.Invite.create({ orgId, email: 'pending@example.invalid', role: 'viewer', scopeKind: 'all', envScope: [], teams: ['SRE', 'Платформа'], invitedBy: owner.userId, tokenHash: Buffer.alloc(32, 1), expiresAt: soon }, { transaction });
     await models.Invite.create({ orgId, email: 'old@example.invalid', role: 'viewer', scopeKind: 'all', envScope: [], invitedBy: owner.userId, tokenHash: Buffer.alloc(32, 2), expiresAt: new Date(Date.now() - 1000) }, { transaction });
   });
   // Status pages: one of company a, two of company b (usage counts a company's own only).
@@ -217,6 +217,12 @@ describe('export', () => {
     expect(JSON.parse(files.get('audit_log.json') ?? '[]')).toEqual(expect.arrayContaining([expect.objectContaining({ action: 'service.update', object_id: objectId })]));
     expect(JSON.parse(files.get('secrets.json') ?? '[]')).toEqual([expect.objectContaining({ name: 'db-password', type: 'password' })]);
     expect(JSON.parse(files.get('members.json') ?? '[]')).toHaveLength(4);
+    // T-249: the teams of an invite are exported with it; an invite without teams has an empty list
+    const exportedInvites = JSON.parse(files.get('invites.json') ?? '[]') as Record<string, unknown>[];
+    expect(exportedInvites.map((i) => [i['email'], i['teams']]).sort()).toEqual([
+      ['old@example.invalid', []],
+      ['pending@example.invalid', ['SRE', 'Платформа']],
+    ]);
     expect(JSON.parse(files.get('manifest.json') ?? '{}')).toMatchObject({ format: 'dozor-export/1', org_id: a.orgId });
     const entry = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findOne({ where: { action: 'orgs.export' }, transaction }));
     expect(entry).toMatchObject({ actorType: 'user', actorId: owner.userId, objectType: 'org', objectId: a.orgId });

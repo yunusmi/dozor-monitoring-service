@@ -6,18 +6,13 @@ import { orgsMembersList, orgsMembersRemove, orgsMembersUpdate } from '@dozor/co
 import { fromEnvScope, toEnvScope } from '@dozor/database/models/core';
 import { ApiError, Ctx, Route, type RequestContext } from '../../app/index.ts';
 import { ACCESS_CHANGES, type AccessChanges, announceAccessChange } from './access-changes.ts';
-import { companyEnvIds, findMembership, loadOrg, memberOf, memberResponses, memberSnapshot, ownerCount, tenantOf } from './data.ts';
+import { companyEnvIds, findMembership, loadOrg, memberOf, memberResponses, memberSnapshot, ownerCount, tenantOf, uniqueTeams } from './data.ts';
 import { refuse } from './errors.ts';
 
 /** The contract answers at most this many members. */
 export const MAX_MEMBERS = 1000;
 
 const noSuchMember = (): ApiError => new ApiError('not_found', 'no such member');
-
-/** Teams as sent, without repeats (the order of the first occurrence is kept). */
-export function uniqueTeams(teams: readonly string[]): string[] {
-  return [...new Set(teams)];
-}
 
 @Controller()
 export class MembersController {

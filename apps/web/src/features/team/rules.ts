@@ -1,5 +1,6 @@
 import { tokenRights, type MemberRecord, type TokenSubject } from '@dozor/core/config';
 import { Email } from '@dozor/contracts/common';
+import { MAX_TEAMS, TeamsInput } from '@dozor/contracts/orgs';
 import { hasRole, type Role } from '../../app/public';
 import type { EnvScope, TeamInvite, TeamMember, TeamToken } from './source';
 
@@ -87,6 +88,31 @@ export function emailProblem(raw: string, members: readonly TeamMember[], invite
   if (members.some((m) => m.email.toLowerCase() === email)) return 'duplicateMember';
   if (invites.some((i) => i.email.toLowerCase() === email && inviteState(i, now) === 'pending')) return 'duplicateInvite';
   return null;
+}
+
+// ---- teams of an invite (T-249) -----------------------------------------------------------------------------------------------
+
+/** One team label: 1 to 80 characters, as `TeamsInput` of the contract and the CHECK of invites.teams. */
+export const TEAM_MAX = 80;
+export { MAX_TEAMS };
+// The text field has no maxLength: a browser cuts pasted text there silently (a 21st team dropped, a label cut mid-word and saved
+// so). Too many or too long labels are refused visibly by teamsProblem instead.
+export type TeamsProblem = 'tooMany' | 'tooLong' | 'invalid';
+
+/**
+ * The teams typed into the invite form, separated by commas (the members table shows them so): each trimmed, empty ones dropped, repeats
+ * collapsed with the first kept, as the server does (uniqueTeams of the orgs module). Teams are free labels (Q-62 9): a label with a
+ * comma cannot be typed here.
+ */
+export function parseTeams(raw: string): string[] {
+  return [...new Set(raw.split(',').map((team) => team.trim()).filter((team) => team !== ''))];
+}
+
+/** What is wrong with the teams before sending; the contract's own schema decides the rest, so the form and the server agree. */
+export function teamsProblem(teams: readonly string[]): TeamsProblem | null {
+  if (teams.length > MAX_TEAMS) return 'tooMany';
+  if (teams.some((team) => team.length > TEAM_MAX)) return 'tooLong';
+  return TeamsInput.safeParse(teams).success ? null : 'invalid';
 }
 
 // ---- tokens ---------------------------------------------------------------------------------------------------------------

@@ -178,13 +178,14 @@ export async function exportCompany(scope: Scope, now: Date, budget: Budget = ne
     table(
       budget,
       ['id'],
-      (q) => models.Invite.findAll({ ...q, attributes: ['id', 'email', 'role', 'scopeKind', 'envScope', 'invitedBy', 'createdAt', 'expiresAt', 'acceptedAt'], transaction }),
+      (q) => models.Invite.findAll({ ...q, attributes: ['id', 'email', 'role', 'scopeKind', 'envScope', 'teams', 'invitedBy', 'createdAt', 'expiresAt', 'acceptedAt'], transaction }),
       (rows) =>
         rows.map((i) => ({
           id: i.id,
           email: i.email,
           role: i.role,
           env_scope: toEnvScope(i),
+          teams: [...i.teams],
           invited_by: i.invitedBy,
           created_at: i.createdAt,
           expires_at: i.expiresAt,

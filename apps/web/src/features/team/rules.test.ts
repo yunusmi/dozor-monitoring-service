@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { validateBundle } from '../../app/i18n/messages';
 import { SAMPLE_MEMBERS, sampleInvites, sampleTokens, ME } from './fake';
 import { messages } from './messages';
-import { ROLE_ORDER, canManageTeam, emailProblem, hasMenu, inviteState, memberVerdicts, recordOf, sameScope, tokensAffected, type Actor } from './rules';
+import { MAX_TEAMS, ROLE_ORDER, TEAM_MAX, canManageTeam, emailProblem, hasMenu, inviteState, memberVerdicts, parseTeams, recordOf, sameScope, teamsProblem, tokensAffected, type Actor } from './rules';
 import { API_TOKEN_SCOPES as UI_SCOPES } from './source';
 
 const NOW = Date.parse('2026-12-03T10:00:00Z');
@@ -155,5 +155,35 @@ describe('sameScope', () => {
     expect(sameScope(null, ['a'])).toBe(false);
     expect(sameScope(['a'], null)).toBe(false);
     expect(sameScope([], null)).toBe(false);
+  });
+});
+
+describe('teams of an invite (T-249)', () => {
+  it('reads comma-separated labels: trimmed, empty ones dropped, repeats collapsed with the first kept, letters as typed', () => {
+    expect(parseTeams('')).toEqual([]);
+    expect(parseTeams(' , ,, ')).toEqual([]);
+    expect(parseTeams(' Backend ,Platform,, Backend,backend ')).toEqual(['Backend', 'Platform', 'backend']);
+    expect(parseTeams('Поддержка')).toEqual(['Поддержка']);
+  });
+  it('has the bounds of the contract: 20 labels of 80 characters at most', () => {
+    expect(MAX_TEAMS).toBe(20);
+    expect(TEAM_MAX).toBe(80);
+  });
+  it('exactly at the bounds is fine, one over is refused', () => {
+    const twenty = Array.from({ length: MAX_TEAMS }, (_, i) => `t${i}`);
+    expect(teamsProblem([])).toBeNull();
+    expect(teamsProblem(twenty)).toBeNull();
+    expect(teamsProblem([...twenty, 'one more'])).toBe('tooMany');
+    expect(teamsProblem(['к'.repeat(TEAM_MAX)])).toBeNull();
+    expect(teamsProblem(['к'.repeat(TEAM_MAX + 1)])).toBe('tooLong');
+    // what the contract refuses beyond the bounds, the form refuses too
+    expect(teamsProblem(['a\u0000b'])).toBe('invalid');
+  });
+  it('the longest list is fine, and one more label of it is refused as too many, not cut', () => {
+    const labels = Array.from({ length: MAX_TEAMS + 1 }, (_, i) => `${i}`.padEnd(TEAM_MAX, 'x'));
+    expect(teamsProblem(parseTeams(labels.slice(0, MAX_TEAMS).join(', ')))).toBeNull();
+    const pasted = parseTeams(labels.join(', '));
+    expect(pasted).toEqual(labels);
+    expect(teamsProblem(pasted)).toBe('tooMany');
   });
 });

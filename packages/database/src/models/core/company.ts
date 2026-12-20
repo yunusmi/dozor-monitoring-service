@@ -152,6 +152,8 @@ export function defineInvite(sequelize: Sequelize) {
     /** null: the inviter has left, the invite is unusable (Q-51). */
     declare invitedBy: CreationOptional<string | null>;
     declare tokenHash: Buffer;
+    /** Free labels as in memberships.teams (migration 0004-11): the new member gets them at acceptance. Fixed when the invite is made. */
+    declare teams: CreationOptional<string[]>;
     declare createdAt: CreationOptional<Date>;
     declare expiresAt: Date;
     declare acceptedAt: CreationOptional<Date | null>;
@@ -166,6 +168,7 @@ export function defineInvite(sequelize: Sequelize) {
       envScope: uuids('env_scope'),
       invitedBy: uuidOrNull('invited_by'),
       tokenHash: bytes('token_hash'),
+      teams: { ...texts('teams'), defaultValue: [] },
       createdAt: filled('created_at'),
       expiresAt: time('expires_at'),
       acceptedAt: timeOrNull('accepted_at'),

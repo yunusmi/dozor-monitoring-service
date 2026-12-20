@@ -3809,14 +3809,17 @@
       "owns": [
         "e2e/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "Playwright on a local stand, 3 viewports, both themes, a11y"
       ],
-      "evidence": [],
-      "review": "r1 CHANGES REQUESTED (a62f19f5c4069b8f2): M1 bridge scope, M2 PID reuse in stand, M3 specs assert less than titles; D1-D3, D5, D7 confirmed -> T-374, T-375, T-376",
+      "evidence": [
+        "r2 last narrow fix fa1fa55c: test.fail removed (R1/N1 split into symptom + API-made tests), patterns narrowed, ports sha1 slot, PID marker; t120a 41 pass 9 fail (6 D14 axe, 3 D12), N1/R2 18/18; prettier OK; check-diff OK",
+        "fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK"
+      ],
+      "review": "r3 ACCEPT (a62f19f5c4069b8f2): M3 closed, minors to MINORS.md",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "qa",
       "claimedAt": "2026-12-20T16:16:42.053Z"
     },
@@ -13383,6 +13386,29 @@
       "blockers": [
         "Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA)"
       ],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-377",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web on-call: axe label-content-name-mismatch on .oncall-cell > .oncall-block.is-now (D14, found during T-120)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "accessible name of the current on-call block contains its visible text",
+        "e2e R1 API schedule test green in all 6 web projects"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null

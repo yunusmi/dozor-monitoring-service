@@ -1,7 +1,7 @@
 // Prototype 2 of the handoff (screenshots 24-31, "Dozor - прототип 2.dc.html"): sign-up and onboarding, then the setup screens:
 // environment, on-call (swap), escalation policy, SLO, settings (alert rules). Every screen: screenshot + axe, console and network.
 // Runs with the contract bridge (README.md, D1-D3). Each test makes its own person and company, so the specs rerun on any slot.
-import { api, emailCode, expect, PASSWORD, signUpWithCompany, test, uniqueEmail } from './support/fixtures';
+import { api, emailCode, expect, heartbeatCheck, PASSWORD, signUpWithCompany, test, uniqueEmail } from './support/fixtures';
 
 test('sign-up, email code and onboarding (24, 25, 26)', async ({ page, qa, bridgeState }) => {
   const email = uniqueEmail('p2');
@@ -51,7 +51,7 @@ test('sign-up, email code and onboarding (24, 25, 26)', async ({ page, qa, bridg
     for (let i = 0; i < 4 && /\/onboarding/.test(page.url()); i += 1) {
       await expect(page.getByText(/Шаг \d из \d/)).toBeVisible();
       await qa.screen(`onboarding-step-${i + 3}`);
-      const next = page.getByRole('button', { name: /^(Пропустить|Открыть Dozor|Готово|Дальше)$/ }).last();
+      const next = page.getByRole('button', { name: /^(Пропустить|Позже|Открыть Dozor|Дальше)$/ }).last();
       await next.click();
       await page.waitForLoadState('networkidle');
     }
@@ -90,6 +90,8 @@ test('R1 on-call: a schedule is created and shows who is on call (28)', async ({
   await expect(page.getByRole('heading', { name: 'Дежурства не настроены' })).toBeVisible();
   await qa.screen('oncall-empty');
   await page.getByRole('button', { name: 'Создать расписание' }).click();
+  // the empty state's call to action must lead to a schedule form, not to the 404 page (D5)
+  await expect(page.getByRole('heading', { name: 'Такой страницы нет' })).toHaveCount(0);
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await qa.screen('oncall-new-dialog');
@@ -107,28 +109,52 @@ test('R2 escalation policy: created with a level (29)', async ({ page, qa, bridg
   await qa.screen('policies-empty');
   await page.getByRole('button', { name: 'Создать политику' }).click();
   await qa.screen('policy-new');
-  await page.getByRole('textbox', { name: /Название/ }).first().fill('Backend критичные');
-  await page.getByRole('button', { name: /^(Создать|Сохранить)/ }).first().click();
+  await page.getByRole('textbox', { name: 'Название' }).fill('Backend критичные');
+  // R2: a level needs a recipient (schedule, person or channel); the owner is a member, so at least the person is offered (D6)
+  const recipient = page.getByRole('combobox', { name: 'Добавить получателя на уровень 1' });
+  await expect(recipient.locator('option'), 'recipients offered besides the placeholder').not.toHaveCount(1);
+  await recipient.selectOption({ index: 1 });
+  await page.getByRole('button', { name: 'Добавить' }).first().click();
+  await page.getByRole('button', { name: 'Сохранить' }).click();
   await expect(page.getByText('Backend критичные').first()).toBeVisible();
-  const policies = await api<{ items: { name: string }[] }>(page, bridgeState, 'GET', '/escalation-policies');
-  expect(policies.items.map((p) => p.name)).toContain('Backend критичные');
+  const policies = await api<{ items?: { name: string }[] } | { name: string }[]>(
+    page,
+    bridgeState,
+    'GET',
+    '/escalation-policies',
+  );
+  expect((Array.isArray(policies) ? policies : (policies.items ?? [])).map((p) => p.name)).toContain('Backend критичные');
   await qa.screen('policy-saved');
 });
 
 test('N1 SLO: created with a target and shows its error budget (30)', async ({ page, qa, bridgeState }) => {
   await signUpWithCompany(page, bridgeState, 'slo');
+  await heartbeatCheck(page, bridgeState, 'auth');
   await page.goto('/slo');
   await expect(page.getByRole('heading', { name: 'SLO пока нет' })).toBeVisible();
   await qa.screen('slo-empty');
   await page.getByRole('button', { name: 'Создать SLO' }).click();
   await qa.screen('slo-new');
-  await page.getByRole('textbox', { name: /Название/ }).first().fill('Вход в приложение');
-  await page.getByRole('button', { name: /^(Создать|Сохранить)/ }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Новый SLO' });
+  await dialog.getByRole('textbox', { name: 'Название' }).fill('Вход в приложение');
+  // the dialog lists the checks of the company to measure (D7: GET /services/{id}/checks?limit=100 answers 400, the list stays empty)
+  await expect(
+    dialog.getByRole('group', { name: 'Проверки' }).getByRole('checkbox'),
+    'checks offered for the SLO',
+  ).not.toHaveCount(0);
+  await dialog.getByRole('group', { name: 'Проверки' }).getByRole('checkbox').first().check({ force: true });
+  await dialog.getByRole('textbox', { name: 'Цель, %' }).fill('99.5');
+  await dialog.getByRole('button', { name: 'Сохранить' }).click();
+  await expect(dialog).toBeHidden();
   await expect(page.getByText('Вход в приложение').first()).toBeVisible();
   await qa.screen('slo-saved');
 });
 
-test('G2 settings: thresholds validate (Critical > Warning), save only with changes, saved values stay (31)', async ({ page, qa, bridgeState }) => {
+test('G2 settings: thresholds validate (Critical > Warning), save only with changes, saved values stay (31)', async ({
+  page,
+  qa,
+  bridgeState,
+}) => {
   await signUpWithCompany(page, bridgeState, 'rules');
   await page.goto('/settings/alert-rules');
   const save = page.getByRole('button', { name: 'Сохранить' });

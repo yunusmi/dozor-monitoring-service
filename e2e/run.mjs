@@ -13,8 +13,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 const web = join(here, '..', 'apps', 'web');
 const cli = join(web, 'node_modules', '@playwright', 'test', 'cli.js');
 const nodePath = [join(web, 'node_modules'), process.env.NODE_PATH].filter(Boolean).join(delimiter);
-const result = spawnSync(process.execPath, [cli, 'test', '--config', join(here, 'playwright.config.ts'), ...process.argv.slice(2)], {
-  stdio: 'inherit',
-  env: { ...process.env, NODE_PATH: nodePath },
-});
+const result = spawnSync(
+  process.execPath,
+  [cli, 'test', '--config', join(here, 'playwright.config.ts'), ...process.argv.slice(2)],
+  {
+    stdio: 'inherit',
+    env: { ...process.env, NODE_PATH: nodePath },
+  },
+);
 process.exit(result.status ?? 1);

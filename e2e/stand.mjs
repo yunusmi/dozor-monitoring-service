@@ -119,7 +119,8 @@ function launch(name, cwd, args, extraEnv) {
 function cleanEnv() {
   const out = {};
   for (const [k, v] of Object.entries(env)) {
-    if (/^(DATABASE_|AMQP_|REDIS_|SMTP_|ENCRYPTION_KEY|PUBLIC_URL|WORKER_|NOTIFIER_|VITE_|DOZOR_API_ORIGIN|PORT$|HOST$)/.test(k)) continue;
+    if (/^(DATABASE_|AMQP_|REDIS_|SMTP_|ENCRYPTION_KEY|PUBLIC_URL|WORKER_|NOTIFIER_|VITE_|DOZOR_API_ORIGIN|PORT$|HOST$)/.test(k))
+      continue;
     out[k] = v;
   }
   return out;
@@ -174,10 +175,18 @@ async function start() {
     NOTIFIER_MESSAGE_ID_DOMAIN: 'notify.dozor.example',
     PUBLIC_URL: urls.web,
   });
-  pids.web = launch('web', 'apps/web', [join('node_modules', 'vite', 'bin', 'vite.js'), '--port', String(ports.web), '--strictPort'], {
-    DOZOR_API_ORIGIN: urls.api,
-  });
-  writeFileSync(stateFile, JSON.stringify({ slot, urls: { api: urls.api, web: urls.web }, ports, pids, startedAt: new Date().toISOString() }, null, 2));
+  pids.web = launch(
+    'web',
+    'apps/web',
+    [join('node_modules', 'vite', 'bin', 'vite.js'), '--port', String(ports.web), '--strictPort'],
+    {
+      DOZOR_API_ORIGIN: urls.api,
+    },
+  );
+  writeFileSync(
+    stateFile,
+    JSON.stringify({ slot, urls: { api: urls.api, web: urls.web }, ports, pids, startedAt: new Date().toISOString() }, null, 2),
+  );
   try {
     await waitFor('api', `${urls.api}/api/v1/me`, (s) => s === 401 || s === 200);
     await waitFor('web', `${urls.web}/`, (s) => s === 200);

@@ -59,19 +59,31 @@ async function installBridge(context: BrowserContext, state: BridgeState): Promi
     if (state.org !== null) headers['x-dozor-org'] = state.org.id;
     if (url.pathname === '/api/v1/me/orgs' && request.method() === 'GET') {
       if (state.org === null) return route.fulfill({ json: { items: [] } });
-      const org = (await (await route.fetch({ url: `${url.origin}/api/v1/orgs/${state.org.id}`, method: 'GET', headers })).json()) as Record<string, unknown>;
-      const envs = (await (await route.fetch({ url: `${url.origin}/api/v1/environments`, method: 'GET', headers })).json()) as { items?: unknown[] } | unknown[];
+      const org = (await (
+        await route.fetch({ url: `${url.origin}/api/v1/orgs/${state.org.id}`, method: 'GET', headers })
+      ).json()) as Record<string, unknown>;
+      const envs = (await (await route.fetch({ url: `${url.origin}/api/v1/environments`, method: 'GET', headers })).json()) as
+        { items?: unknown[] } | unknown[];
       const list = (Array.isArray(envs) ? envs : (envs.items ?? [])) as { id: string; key: string; name: string }[];
       return route.fulfill({
         json: {
           items: [
-            { id: org['id'], name: org['name'], slug: org['slug'], timezone: org['timezone'], role: 'owner', env_scope: null, environments: list.map((e) => ({ id: e.id, key: e.key, name: e.name })) },
+            {
+              id: org['id'],
+              name: org['name'],
+              slug: org['slug'],
+              timezone: org['timezone'],
+              role: 'owner',
+              env_scope: null,
+              environments: list.map((e) => ({ id: e.id, key: e.key, name: e.name })),
+            },
           ],
         },
       });
     }
     const response = await route.fetch({ headers });
-    if (url.pathname === '/api/v1/orgs' && request.method() === 'POST' && response.status() < 300) state.org = (await response.json()) as Org;
+    if (url.pathname === '/api/v1/orgs' && request.method() === 'POST' && response.status() < 300)
+      state.org = (await response.json()) as Org;
     return route.fulfill({ response });
   });
 }
@@ -101,11 +113,13 @@ export const test = base.extend<Options & { bridgeState: BridgeState; qa: Qa }>(
     });
     page.on('pageerror', (e) => problems.push({ kind: 'pageerror', screen: current, text: String(e).slice(0, 500) }));
     page.on('response', (r) => {
-      if (r.status() >= 400 && r.url().startsWith(WEB_URL)) problems.push({ kind: 'network', screen: current, text: `${r.status()} ${r.request().method()} ${r.url()}` });
+      if (r.status() >= 400 && r.url().startsWith(WEB_URL))
+        problems.push({ kind: 'network', screen: current, text: `${r.status()} ${r.request().method()} ${r.url()}` });
     });
     page.on('requestfailed', (r) => {
       // a navigation away aborts the polls of the page left behind: not a defect
-      if (r.failure()?.errorText !== 'net::ERR_ABORTED') problems.push({ kind: 'network', screen: current, text: `failed ${r.method()} ${r.url()} ${r.failure()?.errorText}` });
+      if (r.failure()?.errorText !== 'net::ERR_ABORTED')
+        problems.push({ kind: 'network', screen: current, text: `failed ${r.method()} ${r.url()} ${r.failure()?.errorText}` });
     });
     const dir = join(ARTIFACTS, 'screens', testInfo.project.name);
     mkdirSync(dir, { recursive: true });
@@ -121,7 +135,14 @@ export const test = base.extend<Options & { bridgeState: BridgeState; qa: Qa }>(
         const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
         for (const v of axe.violations) {
           if (v.impact === 'serious' || v.impact === 'critical') {
-            problems.push({ kind: 'axe', screen: name, text: `${v.impact} ${v.id}: ${v.help} (${v.nodes.length} nodes: ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(' | ')})` });
+            problems.push({
+              kind: 'axe',
+              screen: name,
+              text: `${v.impact} ${v.id}: ${v.help} (${v.nodes.length} nodes: ${v.nodes
+                .slice(0, 3)
+                .map((n) => n.target.join(' '))
+                .join(' | ')})`,
+            });
           }
         }
       },
@@ -130,8 +151,18 @@ export const test = base.extend<Options & { bridgeState: BridgeState; qa: Qa }>(
     const unexpected = problems.filter((p) => !expected(p));
     await testInfo.attach('problems.json', { body: JSON.stringify(unexpected, null, 2), contentType: 'application/json' });
     // Soft: the journey runs to its end, the test still fails on any console error, failed request or serious a11y violation.
-    expect.soft(unexpected.filter((p) => p.kind !== 'axe'), 'console errors and failed requests').toEqual([]);
-    expect.soft(unexpected.filter((p) => p.kind === 'axe'), 'serious/critical axe violations').toEqual([]);
+    expect
+      .soft(
+        unexpected.filter((p) => p.kind !== 'axe'),
+        'console errors and failed requests',
+      )
+      .toEqual([]);
+    expect
+      .soft(
+        unexpected.filter((p) => p.kind === 'axe'),
+        'serious/critical axe violations',
+      )
+      .toEqual([]);
   },
 });
 
@@ -164,11 +195,21 @@ export async function emailCode(email: string): Promise<string> {
 }
 
 /** A JSON call of the API through the web origin, with the session cookie of the page and the company header. */
-export async function api<T = unknown>(page: Page, state: BridgeState, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+export async function api<T = unknown>(
+  page: Page,
+  state: BridgeState,
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const headers: Record<string, string> = { Origin: WEB_URL, Accept: 'application/json' };
   if (state.org !== null) headers['X-Dozor-Org'] = state.org.id;
   if (method === 'POST') headers['Idempotency-Key'] = randomUUID();
-  const response: APIResponse = await page.request.fetch(`${WEB_URL}/api/v1${path}`, { method, headers, ...(body === undefined ? {} : { data: body }) });
+  const response: APIResponse = await page.request.fetch(`${WEB_URL}/api/v1${path}`, {
+    method,
+    headers,
+    ...(body === undefined ? {} : { data: body }),
+  });
   const text = await response.text();
   if (!response.ok()) throw new Error(`${method} ${path} answered ${response.status()}: ${text.slice(0, 500)}`);
   return (text === '' ? null : JSON.parse(text)) as T;
@@ -195,4 +236,38 @@ export async function signUpWithCompany(page: Page, state: BridgeState, tag: str
 
 export function projectViewport(testInfo: TestInfo): 'desktop' | 'tablet' | 'mobile' {
   return testInfo.project.name.split('-')[0] as 'desktop' | 'tablet' | 'mobile';
+}
+
+/** The production environment of the company (GET /environments answers a list). */
+export async function productionEnv(page: Page, state: BridgeState): Promise<{ id: string; key: string } | undefined> {
+  const raw = await api<{ items?: { id: string; key: string }[] } | { id: string; key: string }[]>(
+    page,
+    state,
+    'GET',
+    '/environments',
+  );
+  const list = Array.isArray(raw) ? raw : (raw.items ?? []);
+  return list.find((e) => e.key === 'production');
+}
+
+/** A service with a heartbeat check (cron every minute, no grace) in production; answers the check id and its ping path. */
+export async function heartbeatCheck(
+  page: Page,
+  state: BridgeState,
+  name: string,
+): Promise<{ serviceId: string; checkId: string; pingPath: string }> {
+  const production = await productionEnv(page, state);
+  if (production === undefined) throw new Error('no production environment');
+  const service = await api<{ id: string }>(page, state, 'POST', '/services', {
+    name,
+    type: 'cron',
+    envs: [{ env_id: production.id, base_url: null, enabled: true }],
+  });
+  const check = await api<{ id: string }>(page, state, 'POST', `/services/${service.id}/checks`, {
+    kind: 'heartbeat',
+    config: { cron: '* * * * *', tz: 'Europe/Moscow', grace_min: 0 },
+    severity: 'critical',
+  });
+  const url = await api<{ path: string }>(page, state, 'GET', `/checks/${check.id}/heartbeat-url`);
+  return { serviceId: service.id, checkId: check.id, pingPath: url.path };
 }

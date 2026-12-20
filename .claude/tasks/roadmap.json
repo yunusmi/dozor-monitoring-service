@@ -7087,13 +7087,15 @@
         "scripts/harness/tests/gate.*.test.mjs",
         "scripts/harness/tests/gate-shard.mjs"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "gate.test.mjs finishes in under 60 s on an idle machine (174 s at T-176)",
         "no test loses coverage",
         "deterministic"
       ],
-      "evidence": [],
+      "evidence": [
+        "6 gate shard files 97 tests (96 pass, 1 runtime skip) in 36-46 s under load vs 173 s; whole harness suite 2306 tests 0 fail in 41 s; mutation checks of the coverage test (commented import, duplicate index, wrong n, deleted shard) all red; gate GREEN in WT (turbo 8 packages + harness); reviewer a00a83739a46447f7 ACCEPT r2"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

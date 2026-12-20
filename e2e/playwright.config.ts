@@ -1,12 +1,40 @@
 // Playwright config of the e2e suite (T-120): prototype 1 (outage path) and prototype 2 (sign-up and setup) of the handoff, on a
 // LOCAL stand only. Run it with `node e2e/run.mjs` (see README.md). Artifacts go under the OS temp directory, never into the repo.
+import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
-import { WEB_URL, assertLocal } from './support/env';
+import { SLOT, STAND_STATE, WEB_URL, assertLocal } from './support/env';
 import type { Options } from './support/fixtures';
 
 assertLocal('web', WEB_URL);
+
+/**
+ * A stand that already answers is reused only when it is the stand of THIS slot started by e2e/stand.mjs: its state file names the
+ * slot and the web address, and its processes are alive. Anything else on the port (another agent's server) makes the run fail at
+ * start (Playwright refuses a taken port) instead of testing a stranger's stack.
+ */
+function ourStandRuns(): boolean {
+  if (!existsSync(STAND_STATE)) return false;
+  try {
+    const state = JSON.parse(readFileSync(STAND_STATE, 'utf8')) as {
+      slot?: string;
+      urls?: { web?: string };
+      pids?: Record<string, number>;
+    };
+    if (state.slot !== SLOT || state.urls?.web !== WEB_URL) return false;
+    return Object.values(state.pids ?? {}).every((pid) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
 
 export const ARTIFACTS = process.env['DOZOR_E2E_ARTIFACTS'] ?? join(tmpdir(), 'dozor-e2e-artifacts');
 
@@ -53,7 +81,8 @@ export default defineConfig<Options>({
     command: 'node stand.mjs run',
     cwd: __dirname,
     url: `${WEB_URL}/api/v1/me`,
-    reuseExistingServer: true,
+    reuseExistingServer: ourStandRuns(),
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },
     timeout: 300_000,
     stdout: 'pipe',
     stderr: 'pipe',

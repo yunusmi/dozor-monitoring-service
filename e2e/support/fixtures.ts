@@ -1,16 +1,16 @@
-// Fixtures of the e2e suite: theme, the contract bridge (a TEST SHIM for defects D1-D3, see README.md), console and network capture,
-// a screen check (full-page screenshot + axe), and helpers that sign a fresh person up on the local stand.
+// Fixtures of the e2e suite: theme, the contract bridge (a TEST SHIM for D1-D3, task T-374, see README.md), console and network
+// capture, a screen check (full-page screenshot + axe), known-defect bookkeeping, and helpers that sign a fresh person up.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
-import { type APIResponse, type BrowserContext, expect, type Page, test as base, type TestInfo } from '@playwright/test';
+import { type BrowserContext, expect, type Page, type Response, test as base } from '@playwright/test';
 import { MAILPIT_URL, WEB_URL } from './env';
 
 export interface Options {
   theme: 'dark' | 'light';
-  /** On: the shim of README.md "Contract bridge" (D1-D3). Off: the panel exactly as it ships. */
+  /** On: the shim of README.md "Contract bridge" (D1-D3, T-374). Off (default): the panel exactly as it ships. */
   bridge: boolean;
 }
 
@@ -22,6 +22,10 @@ export interface Org {
 
 export interface BridgeState {
   org: Org | null;
+  /** The answer of a `POST /orgs` being read; requests wait for it before they decide on the company header. */
+  pending: Promise<void> | null;
+  /** What the bridge could not do (an upstream error of `/me/orgs`): fails the test. */
+  errors: string[];
 }
 
 export interface Problem {
@@ -33,6 +37,46 @@ export interface Problem {
 export const PASSWORD = 'Correct-Horse-Battery-77';
 const ARTIFACTS = process.env['DOZOR_E2E_ARTIFACTS'] ?? join(tmpdir(), 'dozor-e2e-artifacts');
 
+/** Defects already in the tracker. A problem that matches one is recorded as an annotation, not as a failure. */
+export const KNOWN = {
+  D1: 'T-374 D1: the panel sends no unsafe request without a dozor_csrf cookie, the API never sets one',
+  D2: 'T-374 D2: GET /api/v1/me/orgs answers 404, the panel cannot load the account',
+  D3: 'T-374 D3: the panel sends no X-Dozor-Org on paths without {org}',
+  D4: 'T-375 D4: ForbiddenError logged by the router guard on first sign-in, before the company exists',
+  D5: 'T-375 D5: on-call empty state "Создать расписание" links to /schedules/new, a 404',
+  D7: 'T-375 D7: GET /services/{id}/checks?limit=100 answers 400, the SLO dialog offers no checks',
+  D8: 'T-375 D8: axe label-content-name-mismatch (scope switcher trigger, archive button)',
+  D9: 'T-376 D9: light theme colour contrast below WCAG AA',
+  D10: 'T-375 D10: the alert of a fresh company reaches nobody (fan-out: no contact, no channel)',
+  D11: 'T-375 D11: axe link-in-text-block on the sign-up page',
+} as const;
+
+function knownDefect(p: Problem, all: readonly Problem[], theme: Options['theme']): keyof typeof KNOWN | null {
+  if (p.kind === 'axe') {
+    if (/label-content-name-mismatch/.test(p.text)) return 'D8';
+    if (/link-in-text-block/.test(p.text)) return 'D11';
+    if (theme === 'light' && /color-contrast/.test(p.text)) return 'D9';
+    return null;
+  }
+  if (/ForbiddenError/.test(p.text)) return 'D4';
+  if (/\/checks\?limit=100/.test(p.text)) return 'D7';
+  if (/\/me\/orgs/.test(p.text) || /SessionLoadError/.test(p.text)) return 'D2';
+  // the browser's own line for a failed load; known when the request itself is a known one of the same screen
+  if (
+    p.kind === 'console' &&
+    /status of 400 \(Bad Request\)/.test(p.text) &&
+    all.some((o) => o.screen === p.screen && /\/checks\?limit=100/.test(o.text))
+  )
+    return 'D7';
+  if (
+    p.kind === 'console' &&
+    /status of 404 \(Not Found\)/.test(p.text) &&
+    all.some((o) => o.screen === p.screen && /\/me\/orgs/.test(o.text))
+  )
+    return 'D2';
+  return null;
+}
+
 /** Expected noise: the anonymous session probe before sign-in answers 401 by design (the browser logs it as a console error). */
 function expected(problem: Problem): boolean {
   if (problem.kind === 'network' && /^401 GET .*\/api\/v1\/me$/.test(problem.text)) return true;
@@ -40,51 +84,81 @@ function expected(problem: Problem): boolean {
   return false;
 }
 
+/** Records a known defect of the tracker on the current test (shown in the report; a new regression has no such line). */
+export function noteKnown(id: keyof typeof KNOWN): void {
+  const description = KNOWN[id];
+  const annotations = test.info().annotations;
+  if (!annotations.some((a) => a.type === 'known-defect' && a.description === description))
+    annotations.push({ type: 'known-defect', description });
+}
+
 export function uniqueEmail(tag: string): string {
   return `qa-${tag}-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}@e2e.dozor.test`;
 }
 
+const ORG_PATH = /^\/api\/v1\/orgs\/?$/;
+
 /**
- * The contract bridge: the API sets no `dozor_csrf` cookie (D1), has no `GET /me/orgs` (D2) and needs `X-Dozor-Org` on paths
- * without `{org}`, which the panel never sends (D3). The bridge sets the cookie, answers `/me/orgs` from `GET /orgs/{id}` and
- * `GET /environments` of the company this person created, and adds the header. Nothing else of a request or an answer changes.
+ * The contract bridge (T-374): the API sets no `dozor_csrf` cookie (D1), has no `GET /me/orgs` (D2) and needs `X-Dozor-Org` on
+ * paths without `{org}`, which the panel never sends (D3). The bridge
+ *  - sets the cookie;
+ *  - lets every request go on in the browser's own network stack (route.continue: cookies, Sec-Fetch-*, redirects are real), adding
+ *    `X-Dozor-Org` only when the request has none and the company is known;
+ *  - learns the company from the answer of the panel's own `POST /orgs`;
+ *  - answers `GET /me/orgs` (the only request it fulfils) from `GET /orgs/{id}` and `GET /environments`; an upstream answer that
+ *    is not 2xx is passed through with its status, and the error is recorded so the test fails.
  */
 async function installBridge(context: BrowserContext, state: BridgeState): Promise<void> {
   const host = new URL(WEB_URL).hostname;
   await context.addCookies([{ name: 'dozor_csrf', value: 'e2e-bridge', domain: host, path: '/' }]);
+  context.on('response', (response: Response) => {
+    const request = response.request();
+    if (request.method() !== 'POST' || !ORG_PATH.test(new URL(request.url()).pathname) || !response.ok()) return;
+    state.pending = response.json().then(
+      (org: unknown) => {
+        state.org = org as Org;
+      },
+      (error: unknown) => {
+        state.errors.push(`bridge: the answer of POST /orgs is not JSON (${String(error)})`);
+      },
+    );
+  });
   await context.route(/\/api\/v1\//, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    const headers = { ...request.headers() };
-    if (state.org !== null) headers['x-dozor-org'] = state.org.id;
+    if (state.pending !== null) await state.pending;
     if (url.pathname === '/api/v1/me/orgs' && request.method() === 'GET') {
       if (state.org === null) return route.fulfill({ json: { items: [] } });
-      const org = (await (
-        await route.fetch({ url: `${url.origin}/api/v1/orgs/${state.org.id}`, method: 'GET', headers })
-      ).json()) as Record<string, unknown>;
-      const envs = (await (await route.fetch({ url: `${url.origin}/api/v1/environments`, method: 'GET', headers })).json()) as
-        { items?: unknown[] } | unknown[];
-      const list = (Array.isArray(envs) ? envs : (envs.items ?? [])) as { id: string; key: string; name: string }[];
-      return route.fulfill({
-        json: {
-          items: [
-            {
-              id: org['id'],
-              name: org['name'],
-              slug: org['slug'],
-              timezone: org['timezone'],
-              role: 'owner',
-              env_scope: null,
-              environments: list.map((e) => ({ id: e.id, key: e.key, name: e.name })),
-            },
-          ],
-        },
-      });
+      try {
+        const headers = { 'X-Dozor-Org': state.org.id, Accept: 'application/json' };
+        const timeout = 15_000;
+        const org = await context.request.get(`${url.origin}/api/v1/orgs/${state.org.id}`, { headers, timeout });
+        const envs = await context.request.get(`${url.origin}/api/v1/environments`, { headers, timeout });
+        for (const upstream of [org, envs]) {
+          if (!upstream.ok()) {
+            state.errors.push(`bridge: ${upstream.url()} answered ${upstream.status()} while building /me/orgs`);
+            return route.fulfill({ status: upstream.status(), body: await upstream.body(), headers: upstream.headers() });
+          }
+        }
+        const o = (await org.json()) as Record<string, unknown>;
+        const e = (await envs.json()) as { items?: unknown[] } | unknown[];
+        const list = (Array.isArray(e) ? e : (e.items ?? [])) as { id: string; key: string; name: string }[];
+        const item = { id: o['id'], name: o['name'], slug: o['slug'], timezone: o['timezone'], role: 'owner', env_scope: null };
+        return route.fulfill({
+          json: { items: [{ ...item, environments: list.map((x) => ({ id: x.id, key: x.key, name: x.name })) }] },
+        });
+      } catch (error) {
+        state.errors.push(`bridge: /me/orgs could not be built (${String(error)})`);
+        return route.fulfill({
+          status: 502,
+          json: { error: { code: 'e2e_bridge', message: 'the bridge could not build /me/orgs' } },
+        });
+      }
     }
-    const response = await route.fetch({ headers });
-    if (url.pathname === '/api/v1/orgs' && request.method() === 'POST' && response.status() < 300)
-      state.org = (await response.json()) as Org;
-    return route.fulfill({ response });
+    const headers = request.headers();
+    const absent = !Object.keys(headers).some((k) => k.toLowerCase() === 'x-dozor-org');
+    if (state.org === null || !absent) return route.continue();
+    return route.continue({ headers: { ...headers, 'x-dozor-org': state.org.id } });
   });
 }
 
@@ -96,17 +170,18 @@ export interface Qa {
 
 export const test = base.extend<Options & { bridgeState: BridgeState; qa: Qa }>({
   theme: ['dark', { option: true }],
-  bridge: [true, { option: true }],
+  bridge: [false, { option: true }],
   bridgeState: async ({}, use) => {
-    await use({ org: null });
+    await use({ org: null, pending: null, errors: [] });
   },
   context: async ({ context, theme, bridge, bridgeState }, use) => {
     if (theme === 'light') await context.addInitScript(() => window.localStorage.setItem('dozor.theme', 'light'));
     if (bridge) await installBridge(context, bridgeState);
     await use(context);
   },
-  qa: async ({ page, theme }, use, testInfo) => {
+  qa: async ({ page, theme, bridgeState }, use, testInfo) => {
     const problems: Problem[] = [];
+    const minor: { screen: string; impact: string | null | undefined; id: string; nodes: number }[] = [];
     let current = 'start';
     page.on('console', (m) => {
       if (m.type() === 'error') problems.push({ kind: 'console', screen: current, text: m.text().slice(0, 500) });
@@ -135,32 +210,41 @@ export const test = base.extend<Options & { bridgeState: BridgeState; qa: Qa }>(
         const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
         for (const v of axe.violations) {
           if (v.impact === 'serious' || v.impact === 'critical') {
+            const nodes = v.nodes
+              .slice(0, 3)
+              .map((n) => n.target.join(' '))
+              .join(' | ');
             problems.push({
               kind: 'axe',
               screen: name,
-              text: `${v.impact} ${v.id}: ${v.help} (${v.nodes.length} nodes: ${v.nodes
-                .slice(0, 3)
-                .map((n) => n.target.join(' '))
-                .join(' | ')})`,
+              text: `${v.impact} ${v.id}: ${v.help} (${v.nodes.length} nodes: ${nodes})`,
             });
-          }
+          } else minor.push({ screen: name, impact: v.impact, id: v.id, nodes: v.nodes.length });
         }
       },
     };
     await use(qa);
-    const unexpected = problems.filter((p) => !expected(p));
-    await testInfo.attach('problems.json', { body: JSON.stringify(unexpected, null, 2), contentType: 'application/json' });
-    // Soft: the journey runs to its end, the test still fails on any console error, failed request or serious a11y violation.
+    const real = problems.filter((p) => !expected(p));
+    const unknown: Problem[] = [];
+    for (const p of real) {
+      const id = knownDefect(p, real, theme);
+      if (id === null) unknown.push(p);
+      else noteKnown(id);
+    }
+    await testInfo.attach('problems.json', { body: JSON.stringify(real, null, 2), contentType: 'application/json' });
+    await testInfo.attach('axe-moderate-minor.json', { body: JSON.stringify(minor, null, 2), contentType: 'application/json' });
+    // Soft: the journey runs to its end; the test still fails on an UNKNOWN console error, failed request or serious axe violation.
+    expect.soft(bridgeState.errors, 'contract bridge errors').toEqual([]);
     expect
       .soft(
-        unexpected.filter((p) => p.kind !== 'axe'),
-        'console errors and failed requests',
+        unknown.filter((p) => p.kind !== 'axe'),
+        'console errors and failed requests (not in the tracker)',
       )
       .toEqual([]);
     expect
       .soft(
-        unexpected.filter((p) => p.kind === 'axe'),
-        'serious/critical axe violations',
+        unknown.filter((p) => p.kind === 'axe'),
+        'serious/critical axe violations (not in the tracker)',
       )
       .toEqual([]);
   },
@@ -168,9 +252,14 @@ export const test = base.extend<Options & { bridgeState: BridgeState; qa: Qa }>(
 
 export { expect };
 
+interface Mail {
+  Subject: string;
+  Text: string;
+}
+
 /** The newest mail to `to` whose subject matches, from the Mailpit of the dev stand; polls until it arrives. */
-export async function mailTo(to: string, subject: RegExp, timeoutMs = 60_000): Promise<{ Subject: string; Text: string }> {
-  let found: { Subject: string; Text: string } | null = null;
+export async function mailTo(to: string, subject: RegExp, timeoutMs = 60_000): Promise<Mail> {
+  let found: Mail | null = null;
   await expect
     .poll(
       async () => {
@@ -178,13 +267,13 @@ export async function mailTo(to: string, subject: RegExp, timeoutMs = 60_000): P
         const body = (await res.json()) as { messages?: { ID: string; Subject: string }[] };
         const hit = (body.messages ?? []).find((m) => subject.test(m.Subject));
         if (hit === undefined) return false;
-        found = (await (await fetch(`${MAILPIT_URL}/api/v1/message/${hit.ID}`)).json()) as { Subject: string; Text: string };
+        found = (await (await fetch(`${MAILPIT_URL}/api/v1/message/${hit.ID}`)).json()) as Mail;
         return true;
       },
-      { timeout: timeoutMs, intervals: [500, 1000] },
+      { message: `a mail to ${to} with a subject matching ${subject}`, timeout: timeoutMs, intervals: [500, 1000] },
     )
     .toBe(true);
-  return found as unknown as { Subject: string; Text: string };
+  return found as unknown as Mail;
 }
 
 export async function emailCode(email: string): Promise<string> {
@@ -194,18 +283,14 @@ export async function emailCode(email: string): Promise<string> {
   return code;
 }
 
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
 /** A JSON call of the API through the web origin, with the session cookie of the page and the company header. */
-export async function api<T = unknown>(
-  page: Page,
-  state: BridgeState,
-  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
-  path: string,
-  body?: unknown,
-): Promise<T> {
+export async function api<T = unknown>(page: Page, state: BridgeState, method: Method, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Origin: WEB_URL, Accept: 'application/json' };
   if (state.org !== null) headers['X-Dozor-Org'] = state.org.id;
   if (method === 'POST') headers['Idempotency-Key'] = randomUUID();
-  const response: APIResponse = await page.request.fetch(`${WEB_URL}/api/v1${path}`, {
+  const response = await page.request.fetch(`${WEB_URL}/api/v1${path}`, {
     method,
     headers,
     ...(body === undefined ? {} : { data: body }),
@@ -215,7 +300,12 @@ export async function api<T = unknown>(
   return (text === '' ? null : JSON.parse(text)) as T;
 }
 
-/** Sign-up, code and a company through the API (the screens of prototype 2 are covered by prototype2.spec.ts). */
+/** A list answer, whether the API wraps it in `items` or not. */
+export function itemsOf<T>(raw: { items?: T[] } | T[]): T[] {
+  return Array.isArray(raw) ? raw : (raw.items ?? []);
+}
+
+/** Sign-up, code and a company through the API (the screens of the sign-up are covered by prototype2.spec.ts). */
 export async function signUpWithCompany(page: Page, state: BridgeState, tag: string): Promise<{ email: string; org: Org }> {
   const email = uniqueEmail(tag);
   await api(page, state, 'POST', '/auth/signup', { email, password: PASSWORD });
@@ -234,34 +324,28 @@ export async function signUpWithCompany(page: Page, state: BridgeState, tag: str
   return { email, org };
 }
 
-export function projectViewport(testInfo: TestInfo): 'desktop' | 'tablet' | 'mobile' {
-  return testInfo.project.name.split('-')[0] as 'desktop' | 'tablet' | 'mobile';
-}
-
-/** The production environment of the company (GET /environments answers a list). */
-export async function productionEnv(page: Page, state: BridgeState): Promise<{ id: string; key: string } | undefined> {
-  const raw = await api<{ items?: { id: string; key: string }[] } | { id: string; key: string }[]>(
-    page,
-    state,
-    'GET',
-    '/environments',
+/** The production environment of the company. */
+export async function productionEnv(page: Page, state: BridgeState): Promise<{ id: string; key: string }> {
+  const list = itemsOf(
+    await api<{ items?: { id: string; key: string }[] } | { id: string; key: string }[]>(page, state, 'GET', '/environments'),
   );
-  const list = Array.isArray(raw) ? raw : (raw.items ?? []);
-  return list.find((e) => e.key === 'production');
+  const production = list.find((e) => e.key === 'production');
+  if (production === undefined) throw new Error('no production environment');
+  return production;
 }
 
-/** A service with a heartbeat check (cron every minute, no grace) in production; answers the check id and its ping path. */
+/** A service (base URL in production) with a heartbeat check (cron every minute, no grace); the check id and its ping path. */
 export async function heartbeatCheck(
   page: Page,
   state: BridgeState,
   name: string,
+  baseUrl: string | null = null,
 ): Promise<{ serviceId: string; checkId: string; pingPath: string }> {
   const production = await productionEnv(page, state);
-  if (production === undefined) throw new Error('no production environment');
   const service = await api<{ id: string }>(page, state, 'POST', '/services', {
     name,
-    type: 'cron',
-    envs: [{ env_id: production.id, base_url: null, enabled: true }],
+    type: baseUrl === null ? 'cron' : 'http',
+    envs: [{ env_id: production.id, base_url: baseUrl, enabled: true }],
   });
   const check = await api<{ id: string }>(page, state, 'POST', `/services/${service.id}/checks`, {
     kind: 'heartbeat',

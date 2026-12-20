@@ -8,12 +8,13 @@
 //   node e2e/stand.mjs stop      stop the processes of the state file of a detached start (by PID, with their children), nothing else
 //   node e2e/stand.mjs status    print the state file and whether the processes answer
 //
-// Variables (all optional): DOZOR_E2E_SLOT (t120a), DOZOR_E2E_API_PORT (3120), DOZOR_E2E_WEB_PORT (5120), DOZOR_DEV_PG_PORT (54329),
+// Variables (all optional): DOZOR_E2E_SLOT (t120a), DOZOR_E2E_API_PORT and DOZOR_E2E_WEB_PORT (derived from the slot, see slotPorts;
+// t120a gives api 3418, web 5418), DOZOR_DEV_PG_PORT (54329),
 // DOZOR_DEV_AMQP_PORT (56729), DOZOR_DEV_REDIS_PORT (63799), DOZOR_DEV_SMTP_PORT (10259). Only development passwords of the dev
 // stand are used (they are documented in infra/dev/README.md). The encryption keyring of the slot is generated once and kept in the
 // state folder under the OS temp directory, never in the repository.
 import { spawn, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -23,9 +24,14 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
 const slot = env.DOZOR_E2E_SLOT ?? 't120a';
 if (!/^[a-z][a-z0-9_]{0,39}$/.test(slot)) throw new Error(`DOZOR_E2E_SLOT "${slot}" is not a slot name`);
+/** api 3100 + n, web 5100 + n, n = first 16 bits of sha1(slot) mod 800. Keep in step with slotPorts of e2e/support/env.ts. */
+function slotPorts(name) {
+  const n = parseInt(createHash('sha1').update(name).digest('hex').slice(0, 4), 16) % 800;
+  return { api: 3100 + n, web: 5100 + n };
+}
 const ports = {
-  api: Number(env.DOZOR_E2E_API_PORT ?? 3120),
-  web: Number(env.DOZOR_E2E_WEB_PORT ?? 5120),
+  api: Number(env.DOZOR_E2E_API_PORT ?? slotPorts(slot).api),
+  web: Number(env.DOZOR_E2E_WEB_PORT ?? slotPorts(slot).web),
   pg: Number(env.DOZOR_DEV_PG_PORT ?? 54329),
   amqp: Number(env.DOZOR_DEV_AMQP_PORT ?? 56729),
   redis: Number(env.DOZOR_DEV_REDIS_PORT ?? 63799),
@@ -72,12 +78,39 @@ function alive(pid) {
   }
 }
 
-function killTree(pid) {
+/** The marker every process of this stand carries in its command line (node --title), so a reused PID is never taken for ours. */
+const marker = (name) => `--title=dozor-e2e-${slot}-${name}`;
+
+function commandLine(pid) {
+  const out =
+    process.platform === 'win32'
+      ? spawnSync(
+          'powershell',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `(Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}").CommandLine`,
+          ],
+          { encoding: 'utf8' },
+        )
+      : spawnSync('ps', ['-o', 'args=', '-p', String(Number(pid))], { encoding: 'utf8' });
+  return out.status === 0 ? out.stdout.trim() : '';
+}
+
+/** The PID is alive AND is the process this stand started (its command line carries the marker of its name). */
+function ours(name, pid) {
+  return alive(pid) && commandLine(pid).includes(marker(name));
+}
+
+function killTree(pid, detached) {
   if (!alive(pid)) return;
   if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
   else {
     try {
-      process.kill(-pid, 'SIGTERM');
+      // a detached start leads its own process group; a run-mode child does not
+      if (detached) process.kill(-pid, 'SIGTERM');
+      else process.kill(pid, 'SIGTERM');
     } catch {
       process.kill(pid, 'SIGTERM');
     }
@@ -104,11 +137,12 @@ let detachedMode = true;
 
 function launch(name, cwd, args, extraEnv) {
   const log = openSync(join(stateDir, `${name}.log`), 'w');
-  const child = spawn(process.execPath, args, {
+  const child = spawn(process.execPath, [marker(name), ...args], {
     cwd: join(root, cwd),
     env: { ...cleanEnv(), ...extraEnv },
     stdio: ['ignore', log, log],
-    detached: detachedMode || process.platform !== 'win32',
+    // run mode: the children stay in this process group (Playwright stops the group); start mode: they outlive this command
+    detached: detachedMode,
     windowsHide: true,
   });
   if (detachedMode) child.unref();
@@ -128,7 +162,7 @@ function cleanEnv() {
 
 async function start() {
   const previous = readState();
-  if (previous !== null && Object.values(previous.pids).some(alive)) {
+  if (previous !== null && Object.entries(previous.pids).some(([name, pid]) => ours(name, pid))) {
     throw new Error(`the stand of slot ${slot} is already running (${stateFile}); run "node e2e/stand.mjs stop" first`);
   }
   console.log(`target: api ${urls.api}, web ${urls.web}, database dozor_${slot} on ${HOST}:${ports.pg} (local only)`);
@@ -185,7 +219,11 @@ async function start() {
   );
   writeFileSync(
     stateFile,
-    JSON.stringify({ slot, urls: { api: urls.api, web: urls.web }, ports, pids, startedAt: new Date().toISOString() }, null, 2),
+    JSON.stringify(
+      { slot, detached: detachedMode, urls: { api: urls.api, web: urls.web }, ports, pids, startedAt: new Date().toISOString() },
+      null,
+      2,
+    ),
   );
   try {
     await waitFor('api', `${urls.api}/api/v1/me`, (s) => s === 401 || s === 200);
@@ -195,7 +233,7 @@ async function start() {
     stop();
     throw error;
   }
-  if (!alive(pids.worker)) {
+  if (!ours('worker', pids.worker)) {
     stop();
     throw new Error(`the worker exited at start; see ${join(stateDir, 'worker.log')}`);
   }
@@ -209,9 +247,12 @@ function stop() {
     console.log(`no stand state for slot ${slot}`);
     return;
   }
+  // only the processes that are still ours (marker in the command line); a reused PID is left alone
   for (const [name, pid] of Object.entries(state.pids)) {
-    killTree(pid);
-    console.log(`stopped ${name} (pid ${pid})`);
+    if (ours(name, pid)) {
+      killTree(pid, state.detached !== false);
+      console.log(`stopped ${name} (pid ${pid})`);
+    } else console.log(`${name} (pid ${pid}) is not running or is not ours any more: nothing killed`);
   }
   rmSync(stateFile, { force: true });
 }
@@ -219,8 +260,12 @@ function stop() {
 function status() {
   const state = readState();
   if (state === null) return console.log(`no stand state for slot ${slot}`);
-  for (const [name, pid] of Object.entries(state.pids)) console.log(`${name}: pid ${pid} ${alive(pid) ? 'alive' : 'gone'}`);
-  console.log(JSON.stringify(state.urls));
+  const live = Object.entries(state.pids).map(([name, pid]) => [name, pid, ours(name, pid)]);
+  for (const [name, pid, up] of live) console.log(`${name}: pid ${pid} ${up ? 'running (ours)' : 'gone or not ours'}`);
+  if (live.every(([, , up]) => !up)) {
+    rmSync(stateFile, { force: true });
+    console.log('stale state removed');
+  } else console.log(JSON.stringify(state.urls));
 }
 
 async function run() {

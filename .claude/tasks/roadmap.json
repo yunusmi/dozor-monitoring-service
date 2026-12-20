@@ -13337,9 +13337,7 @@
       "title": "Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 ForbiddenError in the console before the company exists; D8 axe label-content-name-mismatch on the company switcher and the archive button; D11 links told apart by colour only; D10 the warning that nobody gets the alert of a fresh company (BUSINESS_LOGIC 13) is shown",
       "agent": "frontend",
       "model": "sonnet",
-      "deps": [
-        "T-120"
-      ],
+      "deps": [],
       "owns": [
         "apps/web/src/features/states/**",
         "apps/web/src/features/slo/**",
@@ -13349,7 +13347,7 @@
         "apps/web/src/features/overview/**",
         "apps/web/src/app/shell/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each defect fixed with a test",
         "the matching e2e steps pass"
@@ -13358,8 +13356,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-20T17:11:17.458Z"
     },
     {
       "id": "T-376",

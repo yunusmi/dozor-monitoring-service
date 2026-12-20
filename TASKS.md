@@ -281,7 +281,7 @@
 | T-372 | Shared Telegram bot with chat ownership proof (owner accepted the Q-114 proposal, 2026-12-20): a shared-bot channel is saved only after the bot is in the chat and a one-time code is confirmed inside … | backend | T-371 | ⬜ TODO |  |  |
 | T-373 | Android FCM pushes (owner approved the Q-115 dependency, 2026-12-20): firebase-messaging via firebase-bom, the Google services Gradle plugin, the messaging service behind the existing alerts interface | mobile |  | ⬜ TODO |  |  |
 | T-374 | The web panel talks to the real API (found during T-120, Q-46): CSRF as the API checks it (Sec-Fetch-Site/Origin, no dozor_csrf cookie), X-Dozor-Org on paths without {org}, GET /me/orgs (companies of… | backend | T-120 | ⛔ BLOCKED |  | Q-46: owner answer pending (recommendation: the web follows the API as built and the API adds GET /me/orgs) |
-| T-375 | Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 Forb… | frontend | T-120 | ⬜ TODO |  |  |
+| T-375 | Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 Forb… | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-376 | Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned | frontend | T-120 | ⛔ BLOCKED |  | Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA) |
 
 ## Phase 2 — Foundation

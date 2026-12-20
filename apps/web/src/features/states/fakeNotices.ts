@@ -1,11 +1,11 @@
-import type { AgentSignal, ChannelProblemSignal, NoticeSource, SecretSignal } from './notices';
+import type { AgentSignal, ChannelProblemSignal, ChannelsSignal, NoticeSource, SecretSignal } from './notices';
 
-type Call = 'agents' | 'secrets' | 'telegram';
+type Call = 'agents' | 'secrets' | 'telegram' | 'channels';
 
 export interface FakeNotices extends NoticeSource {
   readonly calls: { agents: number; secrets: number };
-  /** Calls of GET /telegram/problems, counted apart so that `calls` keeps its shape for the screens that compare it whole. */
-  readonly channelCalls: { telegram: number };
+  /** Calls of GET /telegram/problems and GET /channels, counted apart so that `calls` keeps its shape for the screens that compare it whole. */
+  readonly channelCalls: { telegram: number; channels: number };
 }
 
 export interface FakeNoticeOptions {
@@ -13,14 +13,16 @@ export interface FakeNoticeOptions {
   fail?: (call: Call) => Error | null;
   /** What GET /telegram/problems answers; none by default. */
   telegram?: readonly ChannelProblemSignal[];
+  /** What GET /channels answers, counted; one enabled channel by default (no banner). */
+  channels?: ChannelsSignal;
 }
 
-/** Stand-in for GET /agents, GET /secrets and GET /telegram/problems (tests, demo mode). */
+/** Stand-in for GET /agents, GET /secrets, GET /telegram/problems and GET /channels (tests, demo mode). */
 export function createFakeNoticeSource(agents: readonly AgentSignal[] = [], secrets: readonly SecretSignal[] = [], options: FakeNoticeOptions = {}): FakeNotices {
   const calls = { agents: 0, secrets: 0 };
-  const channelCalls = { telegram: 0 };
+  const channelCalls = { telegram: 0, channels: 0 };
   const gate = async (call: Call): Promise<void> => {
-    if (call === 'telegram') channelCalls.telegram += 1;
+    if (call === 'telegram' || call === 'channels') channelCalls[call] += 1;
     else calls[call] += 1;
     await Promise.resolve();
     const failure = options.fail?.(call) ?? null;
@@ -40,6 +42,10 @@ export function createFakeNoticeSource(agents: readonly AgentSignal[] = [], secr
     async telegram() {
       await gate('telegram');
       return options.telegram ?? [];
+    },
+    async channels() {
+      await gate('channels');
+      return options.channels ?? { total: 1, enabled: 1 };
     },
   };
 }

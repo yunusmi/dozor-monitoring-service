@@ -5,6 +5,7 @@ import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useNavigate, useParams, useRouterState } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { isAbort, safeNextPath, useActionKey, useSessionActions } from '../../app/public';
+import { useLanding } from './landing';
 import { MfaChallengeCard } from './MfaChallengeCard';
 import { messages, type AuthMessageKey } from './messages';
 import type { AuthProvider, AuthSource } from './source';
@@ -26,6 +27,7 @@ export function OAuthCallbackView({ source, provider: providerProp }: OAuthCallb
   const t = messages.useT();
   const navigate = useNavigate();
   const sessionActions = useSessionActions();
+  const land = useLanding();
   const { key: nextKey, settle } = useActionKey();
   const params: { readonly provider?: string } = useParams({ strict: false });
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
@@ -59,7 +61,8 @@ export function OAuthCallbackView({ source, provider: providerProp }: OAuthCallb
   const completeRef = useRef<() => Promise<void>>(() => Promise.resolve());
   completeRef.current = async () => {
     await sessionActions.signedIn();
-    void navigate({ href: serverNextRef.current ?? safeNext ?? '/' });
+    // an account without a company goes to the wizard (T-375 D4)
+    land(serverNextRef.current ?? safeNext);
   };
 
   // The one-time code of the provider can be used once: the exchange is sent once per (code, state, attempt), never again because the

@@ -79,6 +79,10 @@ export function kindLabel(kind: string): KindLabelKey | null {
   return KIND_LABELS.get(kind) ?? null;
 }
 
-export function incidentPath(i: OverviewIncident): string {
-  return `/incidents/INC-${String(i.number)}`;
+/**
+ * The page of an incident is `/incidents/$incidentId`, and it reads GET /incidents/{id}, whose `id` is the uuid (contract
+ * `incidentsGet`, IdParams). INC-N is only how the incident is named on screen: a link by it opened "no such incident" (T-375 D13).
+ */
+export function incidentPath(i: Pick<OverviewIncident, 'id'>): string {
+  return `/incidents/${encodeURIComponent(i.id)}`;
 }

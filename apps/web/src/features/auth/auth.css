@@ -177,6 +177,14 @@
   text-decoration: underline;
 }
 
+/* A link inside a line of text is told apart by more than its colour (WCAG 1.4.1, axe link-in-text-block, T-375 D11): it is underlined.
+   A link that stands alone (its own row or action bar) keeps the look of the mockup. */
+.auth-footer-meta .auth-link,
+.auth-footer-meta .auth-link-button {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .auth-back-link {
   display: inline-flex;
   align-items: center;

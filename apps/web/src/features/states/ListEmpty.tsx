@@ -27,18 +27,25 @@ interface KindDef {
   readonly minRole: Role;
   /** Needs a member without an environment restriction (Q-39, Q-51). */
   readonly unrestrictedScope?: boolean;
-  /** Assumed path of the screen of the next step (a route of another feature); absent: the caller gives `onAction`. */
+  /**
+   * Path of the screen of the next step: a REGISTERED route of another feature (routes.test.ts checks it against the real
+   * feature set). Absent: the step has no screen of its own, and the button shows only when the caller gives `onAction`.
+   */
   readonly to?: string;
 }
 
 // The roles are the assumed ones, to be confirmed with the owner: adding a service/check = engineer (BUSINESS_LOGIC 1), schedules and
 // agents = administrator, schedules = engineer (BUSINESS_LOGIC 1) and they need an unrestricted scope like every company-level setting (Q-39). Notification channels of the
 // person and incident history are for everybody.
+// T-375 D5: no route `/schedules/new`, `/agents/new` or `/incidents/history` exists. An agent is connected by the dialog of the agents page
+// (its «Подключить агента»), so the step opens that page (company-level: unrestricted scope, like the route). The web app has no way to
+// create a schedule yet (POST /schedules is in the API, no screen uses it): no button until one exists. The incident history is a view of
+// the incidents page, switched by that page itself (`onAction`).
 export const EMPTY_KINDS: Readonly<Record<EmptyKind, KindDef>> = {
   services: { icon: <Cube size={30} />, title: 'emptyServicesTitle', text: 'emptyServicesText', cta: 'emptyServicesCta', noRight: 'emptyServicesNoRight', minRole: 'engineer', to: '/services/new' },
-  incidents: { icon: <Sun size={30} />, title: 'emptyIncidentsTitle', text: 'emptyIncidentsText', cta: 'emptyIncidentsCta', minRole: 'viewer', to: '/incidents/history' },
-  schedules: { icon: <CalendarBlank size={30} />, title: 'emptySchedulesTitle', text: 'emptySchedulesText', cta: 'emptySchedulesCta', noRight: 'emptySchedulesNoRight', minRole: 'engineer', unrestrictedScope: true, to: '/schedules/new' },
-  agents: { icon: <Cpu size={30} />, title: 'emptyAgentsTitle', text: 'emptyAgentsText', cta: 'emptyAgentsCta', noRight: 'emptyAgentsNoRight', minRole: 'admin', to: '/agents/new' },
+  incidents: { icon: <Sun size={30} />, title: 'emptyIncidentsTitle', text: 'emptyIncidentsText', cta: 'emptyIncidentsCta', minRole: 'viewer' },
+  schedules: { icon: <CalendarBlank size={30} />, title: 'emptySchedulesTitle', text: 'emptySchedulesText', cta: 'emptySchedulesCta', noRight: 'emptySchedulesNoRight', minRole: 'engineer', unrestrictedScope: true },
+  agents: { icon: <Cpu size={30} />, title: 'emptyAgentsTitle', text: 'emptyAgentsText', cta: 'emptyAgentsCta', noRight: 'emptyAgentsNoRight', minRole: 'admin', unrestrictedScope: true, to: '/agents' },
   channels: { icon: <BellSimpleSlash size={30} />, title: 'emptyChannelsTitle', text: 'emptyChannelsText', cta: 'emptyChannelsCta', minRole: 'viewer', to: '/profile' },
   search: { icon: <MagnifyingGlass size={30} />, title: 'emptySearchTitle', text: 'emptySearchText', cta: 'emptySearchCta', minRole: 'viewer' },
 };

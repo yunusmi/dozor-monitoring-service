@@ -1,3 +1,4 @@
+import { incidentsGet } from '@dozor/contracts/incidents';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
@@ -9,7 +10,7 @@ import { createFakeNoticeSource } from '../states/fakeNotices';
 import type { NoticeSource } from '../states/notices';
 import { createFakeOverviewSource, EMPTY_OVERVIEW, SAMPLE_OVERVIEW } from './fake';
 import { OverviewView } from './OverviewPage';
-import { dotOf, floorPct, kindLabel, pairDays, primaryIncident, sortServices, whereParts } from './present';
+import { dotOf, floorPct, incidentPath, kindLabel, pairDays, primaryIncident, sortServices, whereParts } from './present';
 import { createHttpOverviewSource, parseOverview, type DayState, type OverviewSource } from './source';
 
 const OWNER: RoleOptions = { role: 'owner', unrestrictedScope: true };
@@ -47,7 +48,7 @@ describe('A1: the overview', () => {
     expect(within(kpis).getByText('SLO 99,9%')).toBeTruthy();
     expect(screen.getByText('payments-api: /health отвечает 503')).toBeTruthy();
     expect(screen.getByText('INC-142 · 14 мин · причина, вероятно, в postgres-main · подтверждено: Аня К.')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Открыть инцидент' }).getAttribute('href')).toBe('/incidents/INC-142');
+    expect(screen.getByRole('link', { name: 'Открыть инцидент' }).getAttribute('href')).toBe('/incidents/inc-142');
     const table = screen.getByRole('table', { name: 'Сервисы' });
     const names = within(table).getAllByRole('link').map((a) => a.textContent);
     expect(names.slice(0, 3)).toEqual(['payments-api', 'postgres-main', 'checkout-web']);
@@ -80,7 +81,7 @@ describe('A1: the overview', () => {
     const extra = { ...SAMPLE_OVERVIEW.incidents[0]!, id: 'inc-150', number: 150, title: 'gateway: 503', status: 'triggered' as const, ackedByName: null, cause: null, startedAt: '2026-12-03T03:20:00Z' };
     await mount(createFakeOverviewSource({ ...SAMPLE_OVERVIEW, incidents: [SAMPLE_OVERVIEW.incidents[0]!, extra] }));
     expect(await screen.findByText('gateway: 503')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Открыть инцидент' }).getAttribute('href')).toBe('/incidents/INC-150');
+    expect(screen.getByRole('link', { name: 'Открыть инцидент' }).getAttribute('href')).toBe('/incidents/inc-150');
     expect(screen.getByRole('link', { name: 'ещё 1 открытый инцидент' }).getAttribute('href')).toBe('/incidents');
     expect(document.body.textContent).toContain('ещё не подтверждён');
   });
@@ -584,5 +585,39 @@ describe('X8: Dozor degradation banners on the overview', () => {
     expect(within(region).getByText('Agent dev-box has been offline for 14 min')).toBeTruthy();
     expect(within(region).getByText('Secret yc-root-ca expires in 20 days')).toBeTruthy();
     expect(within(region).getByText('1 check depends on it.')).toBeTruthy();
+  });
+});
+
+// T-375 D13: the banner linked to `/incidents/INC-1`, which the incident page answered with "no such incident": it reads
+// GET /incidents/{id}, and that `id` is the uuid (contract `incidentsGet`), never the INC number.
+describe('the banner opens the incident by the id the incident page resolves', () => {
+  const ID = '8f4b6e2e-2f0a-4b8e-9c1a-000000000001';
+  const first = (): NonNullable<(typeof SAMPLE_OVERVIEW.incidents)[number]> => {
+    const i = SAMPLE_OVERVIEW.incidents[0];
+    if (i === undefined) throw new Error('fixture');
+    return i;
+  };
+
+  it('INC-1 of a fresh company: the link carries the uuid, the screen still names INC-1', async () => {
+    await mount(createFakeOverviewSource({ ...SAMPLE_OVERVIEW, incidents: [{ ...first(), id: ID, number: 1 }] }));
+    const link = await screen.findByRole('link', { name: 'Открыть инцидент' });
+    expect(link.getAttribute('href')).toBe(`/incidents/${ID}`);
+    expect(document.body.textContent).toContain('INC-1 ·');
+  });
+
+  it('the href is the route of the incident page, and its segment is what GET /incidents/{id} accepts', async () => {
+    const incidents = (await import('../incidents/feature')).default;
+    const route = (incidents.routes ?? []).find((r) => r.id === 'incidents.one');
+    expect(route?.path).toBe('/incidents/$incidentId');
+    const href = incidentPath({ id: ID });
+    const [, base, segment] = href.split('/');
+    expect(`/${base ?? ''}/$incidentId`).toBe(route?.path);
+    expect(incidentsGet.params.safeParse({ id: segment }).success).toBe(true);
+    // what the banner used to link to is refused by the same contract
+    expect(incidentsGet.params.safeParse({ id: 'INC-1' }).success).toBe(false);
+  });
+
+  it('an id with characters that mean something in a path stays one segment', () => {
+    expect(incidentPath({ id: 'a/b?c' })).toBe('/incidents/a%2Fb%3Fc');
   });
 });

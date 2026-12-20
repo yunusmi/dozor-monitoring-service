@@ -3809,14 +3809,15 @@
       "owns": [
         "e2e/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "Playwright on a local stand, 3 viewports, both themes, a11y"
       ],
       "evidence": [
-        "r2 last narrow fix fa1fa55c: test.fail removed (R1/N1 split into symptom + API-made tests), patterns narrowed, ports sha1 slot, PID marker; t120a 41 pass 9 fail (6 D14 axe, 3 D12), N1/R2 18/18; prettier OK; check-diff OK"
+        "r2 last narrow fix fa1fa55c: test.fail removed (R1/N1 split into symptom + API-made tests), patterns narrowed, ports sha1 slot, PID marker; t120a 41 pass 9 fail (6 D14 axe, 3 D12), N1/R2 18/18; prettier OK; check-diff OK",
+        "fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK"
       ],
-      "review": "r2 (a62f19f5c4069b8f2): M1, M2 confirmed; M3 open: whole-test test.fail on R1/N1 masks working parts. Orchestrator allows one last narrow fix (test code only), confirmed by the same reviewer",
+      "review": "r3 ACCEPT (a62f19f5c4069b8f2): M3 closed, minors to MINORS.md",
       "blockers": [],
       "retries": 2,
       "claimedBy": "qa",

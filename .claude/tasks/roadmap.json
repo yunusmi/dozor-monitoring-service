@@ -3809,14 +3809,14 @@
       "owns": [
         "e2e/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "Playwright on a local stand, 3 viewports, both themes, a11y"
       ],
       "evidence": [],
-      "review": "r1 CHANGES REQUESTED (a62f19f5c4069b8f2): M1 bridge scope, M2 PID reuse in stand, M3 specs assert less than titles; D1-D3, D5, D7 confirmed -> T-374, T-375, T-376",
+      "review": "r2 (a62f19f5c4069b8f2): M1, M2 confirmed; M3 open: whole-test test.fail on R1/N1 masks working parts. Orchestrator allows one last narrow fix (test code only), confirmed by the same reviewer",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "qa",
       "claimedAt": "2026-12-20T16:16:42.053Z"
     },

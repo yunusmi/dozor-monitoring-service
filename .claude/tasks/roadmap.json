@@ -9037,14 +9037,16 @@
         "apps/api/src/modules/audit/audit.integration.ts",
         "apps/web/src/features/team/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reversible migration with catalog",
         "reviewed endpoint-table row",
         "accept joins teams in the same transaction",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "After merging main (incl. T-255): API integration orgs+audit 76/76, DB migrations.integration (per-migration down/up on both slots, 0004-11 block, failed-migration 0004-11) + catalog 133 passed; earlier full API integration 685/685 and worker 231/231 on dozor_t249a/b; web team tests 111; gate GREEN in WT; reviewer a74d6c8d343f7b8ec ACCEPT with minors, m1 fix confirmed r2; full DB suite runs once for the migration batch (owner 2026-12-20)"
+      ],
       "review": "r1 ACCEPT with minors (a74d6c8d343f7b8ec); m1 teams field silent truncation at maxLength fixed before merge",
       "blockers": [],
       "retries": 1,

@@ -89,6 +89,7 @@ recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since
   - migrations 0004-07 and 0004-08 build plain indexes (T-349): quiet window; time 0004-08 on a copy of audit_log first, audited writes fail with 55P03 after 30 s while it builds;
   - migration 0004-09 builds a plain index on incident_alerts (T-186): quiet window; worker engine writes wait up to their 10 s scope timeout, then retry;
   - migration 0004-10 builds a plain index on heartbeat_runs (T-192): quiet window; API heartbeat signal inserts wait up to their 30 s scope timeout;
+  - migration 0004-11 adds invites.teams (T-249): run it before the API and the worker (a new build on the old schema fails every invite read), and switch all API instances together (an old instance drops the teams of an invite on resend or accept);
   - T-301: deploy the API before the workers, keep `TELEGRAM_CALLBACK_KEYS` on the API (verify-only) until old buttons no longer matter, then unset it and remove the legacy branch; register every company bot again (save or test its channel) after the deploy and before removing any keyring key;
   - every worker sets `WORKER_NOTIFIER=on|off`; status mail needs `STATUS_LINK_KEYS` and `STATUS_PUBLIC_URL`; scheduled sends
     `WORKER_SCHEDULED_SENDS`; domain re-verification `DOMAIN_REVERIFY_*` (T-277);

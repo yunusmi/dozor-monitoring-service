@@ -283,6 +283,7 @@
 | T-374 | The web panel talks to the real API (found during T-120, Q-46): CSRF as the API checks it (Sec-Fetch-Site/Origin, no dozor_csrf cookie), X-Dozor-Org on paths without {org}, GET /me/orgs (companies of… | backend | T-120 | ⛔ BLOCKED |  | Q-46: owner answer pending (recommendation: the web follows the API as built and the API adds GET /me/orgs) |
 | T-375 | Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 Forb… | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-376 | Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned; D12 dark theme: the submit button of the new … | frontend | T-120 | ⛔ BLOCKED |  | Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA) |
+| T-377 | Web on-call: axe label-content-name-mismatch on .oncall-cell > .oncall-block.is-now (D14, found during T-120) | frontend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -409,7 +410,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | 🟡 IN_PROGRESS |  |  |
+| T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | 🔍 IN_REVIEW | r2 last narrow fix fa1fa55c: test.fail removed (R1/N1 split into symptom + API-made tests), patterns narrowed, ports sha1 slot, PID marker; t120a 41 pass 9 fail (6 D14 axe, 3 D12), N1/R2 18/18; prett… |  |
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production images, compose, backups, runbook (deploy is run by the owner) | implementer | T-120, T-121 | ⬜ TODO |  |  |
 

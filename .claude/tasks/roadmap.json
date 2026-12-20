@@ -3809,14 +3809,14 @@
       "owns": [
         "e2e/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "Playwright on a local stand, 3 viewports, both themes, a11y"
       ],
       "evidence": [],
-      "review": null,
+      "review": "r1 CHANGES REQUESTED (a62f19f5c4069b8f2): M1 bridge scope, M2 PID reuse in stand, M3 specs assert less than titles; D1-D3, D5, D7 confirmed -> T-374, T-375, T-376",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "qa",
       "claimedAt": "2026-12-20T16:16:42.053Z"
     },
@@ -13290,6 +13290,99 @@
       "evidence": [],
       "review": null,
       "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-374",
+      "phase": 1,
+      "priority": "P2",
+      "title": "The web panel talks to the real API (found during T-120, Q-46): CSRF as the API checks it (Sec-Fetch-Site/Origin, no dozor_csrf cookie), X-Dozor-Org on paths without {org}, GET /me/orgs (companies of the user with role, env_scope, environments) in contracts and API; the e2e contract bridge is removed",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-120"
+      ],
+      "owns": [
+        "apps/web/src/app/**",
+        "apps/api/src/modules/me/**",
+        "packages/contracts/src/me/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts",
+        "e2e/support/fixtures.ts"
+      ],
+      "status": "BLOCKED",
+      "acceptance": [
+        "e2e contract project green without the bridge",
+        "reviewed endpoint-table row",
+        "sign-up to signed-in panel works against the real API",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [
+        "Q-46: owner answer pending (recommendation: the web follows the API as built and the API adds GET /me/orgs)"
+      ],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-375",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 ForbiddenError in the console before the company exists; D8 axe label-content-name-mismatch on the company switcher and the archive button; D11 links told apart by colour only; D10 the warning that nobody gets the alert of a fresh company (BUSINESS_LOGIC 13) is shown",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-120"
+      ],
+      "owns": [
+        "apps/web/src/features/states/**",
+        "apps/web/src/features/slo/**",
+        "apps/web/src/features/oncall/**",
+        "apps/web/src/features/agents/**",
+        "apps/web/src/features/auth/**",
+        "apps/web/src/features/overview/**",
+        "apps/web/src/app/shell/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each defect fixed with a test",
+        "the matching e2e steps pass"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-376",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-120"
+      ],
+      "owns": [
+        "packages/ui/**",
+        "apps/web/src/**/*.css"
+      ],
+      "status": "BLOCKED",
+      "acceptance": [
+        "axe color-contrast clean in the light theme on every e2e screen",
+        "dark theme unchanged or better"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [
+        "Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA)"
+      ],
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null

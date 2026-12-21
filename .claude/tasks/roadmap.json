@@ -14134,7 +14134,8 @@
         "packages/contracts/src/actions.test.ts",
         "packages/openapi/src/endpoints/index.ts",
         "apps/web/src/features/search/source.test.ts",
-        "apps/web/src/features/search/messages.ts"
+        "apps/web/src/features/search/messages.ts",
+        "apps/web/src/features/search/useSearchRows.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

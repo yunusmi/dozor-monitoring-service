@@ -20,9 +20,11 @@ Confirmed subscribers of a public status page get mail for published updates and
 - At send time everything is read again: subscriber stopped or unconfirmed, page gone or subscriptions off -> `recipient_gone`; update gone,
   window moved, deleted or over -> `subject_gone`; both are written `expired`, nothing is sent. The log carries ids and codes only, never an
   address or whether an address is subscribed.
-- Every mail carries the unsubscribe link `<STATUS_PUBLIC_URL>/<slug>/subscription?unsubscribe=<token>`, signed with the first key of
-  `STATUS_LINK_KEYS` in the token layout of the API (`links.ts`; `apps/api/src/modules/public/links.test.ts` pins both copies), and the
-  address of the page. Texts are Russian first, English below; times in the company's zone and UTC offset (`render.ts`).
+- Every mail carries the lasting unsubscribe link `<STATUS_PUBLIC_URL>/<slug>/subscription?unsubscribe=<token>` of the subscriber
+  (T-270): format v2 of the API (`links.ts`; `apps/api/src/modules/public/links.test.ts` pins both copies), an HMAC of company, page and
+  subscriber id under the first key of `STATUS_LINK_KEYS`, the same in every mail. Its SHA-256 hash is written to
+  `unsubscribe_links` (one row per first key, newest 8: `KEEP_UNSUBSCRIBE_HASH`, the statements of the API) in the transaction of the send, which commits before the mail is handed to SMTP; the API
+  checks the hash, not the key, so links outlive a change of the first key and a rename of the slug. Plus the address of the page. Texts are Russian first, English below; times in the company's zone and UTC offset (`render.ts`).
 - Settings (worker, PROVISIONAL names Q-24, the API's values): `STATUS_LINK_KEYS`, `STATUS_PUBLIC_URL`; with `NOTIFIER_EMAIL=on` both or
   neither. Without them the instance logs `notifier.status_email_off` at start and status mails wait for another instance (expiry 60 min).
 - Maintenance sweep (`sweep.ts`, runs where the relay runs): announces windows with `now < starts_at <= now + 24 h`. dozor_system has no

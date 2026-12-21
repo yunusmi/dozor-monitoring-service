@@ -1585,6 +1585,141 @@ describe('0004-11: teams on an invite (T-249)', () => {
   });
 });
 
+describe('0004-12: hashes of the subscriber mail links (T-270)', () => {
+  const FILE = '0004-12-subscriber-link-hashes.cjs';
+  const step = frame.migration(FILE, stepsOf(FILE));
+  const org = '00000000-0000-4000-8000-000000000270';
+  const page = '00000000-0000-4000-8000-000000002701';
+  const subscriber = (n: number): string => `00000000-0000-4000-8000-0000000027${n.toString().padStart(2, '0')}`;
+  /** Runs `work` in one transaction of the app with the company of the test as context. */
+  const scoped = async <T>(work: (app: pg.Client) => Promise<T>): Promise<T> =>
+    withClient('dozor_app', async (client) => {
+      await client.query('BEGIN');
+      try {
+        await client.query(`SELECT set_config('app.org_id', $1, true)`, [org]);
+        const result = await work(client);
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      }
+    });
+  const code = (promise: Promise<unknown>): Promise<string | null> =>
+    promise.then(
+      () => null,
+      (error: unknown) => String(Reflect.get(error as object, 'code')),
+    );
+  /** A subscriber n as the code of before T-270 inserts it: without the new columns. */
+  const insert = (n: number): Promise<string | null> =>
+    code(
+      scoped((app) =>
+        app.query(`INSERT INTO public.subscribers (org_id, id, page_id, type, value) VALUES ($1, $2, $3, 'email', $4)`, [org, subscriber(n), page, `t270-${n}@example.invalid`]),
+      ),
+    );
+  const update = (n: number, set: string, values: readonly unknown[]): Promise<string | null> =>
+    code(scoped((app) => app.query(`UPDATE public.subscribers SET ${set} WHERE org_id = $1 AND id = $2`, [org, subscriber(n), ...values])));
+  const bytes = (length: number): Buffer => Buffer.alloc(length, 7);
+  const columns = (): Promise<string[]> =>
+    withClient('dozor_owner', async (owner) =>
+      (
+        await owner.query<{ name: string }>(
+          `SELECT attname AS name FROM pg_attribute WHERE attrelid = 'public.subscribers'::regclass AND attname IN ('confirm_hash', 'confirm_issued_at')
+            AND NOT attisdropped ORDER BY attname`,
+        )
+      ).rows.map((row) => row.name),
+    );
+  /** An unsubscribe hash of subscriber n, as the app writes it. */
+  const link = (n: number, hash: Buffer): Promise<string | null> =>
+    code(scoped((app) => app.query('INSERT INTO public.unsubscribe_links (org_id, subscriber_id, link_hash) VALUES ($1, $2, $3)', [org, subscriber(n), hash])));
+  /** Rows of unsubscribe_links of the company per subscriber, as the app reads them; {} when the table is gone. */
+  const linked = (): Promise<Record<string, number>> =>
+    scoped(async (app) => {
+      const there = (await app.query<{ t: string | null }>(`SELECT to_regclass('public.unsubscribe_links')::text AS t`)).rows[0]?.t;
+      if (there === null || there === undefined) return {};
+      const { rows } = await app.query<{ id: string; n: number }>('SELECT subscriber_id AS id, count(*)::int AS n FROM public.unsubscribe_links WHERE org_id = $1 GROUP BY 1', [org]);
+      return Object.fromEntries(rows.map((row) => [row.id, row.n]));
+    });
+  /** The company of the test with one page, deleted afterwards with its subscribers (the slot stays empty). */
+  async function withPage(work: () => Promise<void>): Promise<void> {
+    await scoped(async (app) => {
+      await app.query(`INSERT INTO public.orgs (id, name, slug, region, timezone) VALUES ($1, 'T-270', 'test-t270-links', 'ru', 'UTC')`, [org]);
+      await app.query(`INSERT INTO public.status_pages (org_id, id, name, slug, options) VALUES ($1, $2, 'T-270', 'test-t270-page', '{}'::jsonb)`, [org, page]);
+    });
+    try {
+      await work();
+    } finally {
+      await asOwnerWithoutForce(['orgs'], [`DELETE FROM public.orgs WHERE id = '${org}'`]);
+    }
+  }
+
+  it('the migration names subscribers and its own table only', () => {
+    const tables = [...new Set([...JSON.stringify(stepsOf(FILE)).matchAll(/public\.([a-z_]+)/g)].map((m) => m[1] ?? ''))].sort();
+    expect(tables).toEqual(['subscribers', 'unsubscribe_links']);
+  });
+
+  it('up: 32-byte hashes, a confirm hash with its time, rows of unsubscribe hashes going with the subscriber; down and up again', async () => {
+    await withPage(async () => {
+      // the code of before T-270 inserts subscribers without the columns: NULL
+      expect(await insert(1)).toBeNull();
+      expect(await insert(2)).toBeNull();
+      const now = new Date();
+      expect(await update(1, 'confirm_hash = $3, confirm_issued_at = $4', [bytes(32), now])).toBeNull();
+      // a hash without its time, a time without a hash, a hash of another length
+      expect(await update(2, 'confirm_hash = $3', [bytes(32)])).toBe('23514');
+      expect(await update(2, 'confirm_issued_at = $3', [now])).toBe('23514');
+      expect(await update(2, 'confirm_hash = $3, confirm_issued_at = $4', [bytes(31), now])).toBe('23514');
+      expect(await update(2, 'confirm_hash = $3, confirm_issued_at = $4', [bytes(33), now])).toBe('23514');
+      // a stop clears both together
+      expect(await update(1, 'confirm_hash = NULL, confirm_issued_at = NULL', [])).toBeNull();
+      // the subscriber row is inserted without them, as before
+      expect(
+        await code(
+          scoped((app) =>
+            app.query(`INSERT INTO public.subscribers (org_id, id, page_id, type, value, confirm_hash) VALUES ($1, $2, $3, 'email', 'x@example.invalid', $4)`, [org, subscriber(3), page, bytes(32)]),
+          ),
+        ),
+      ).toBe('42501');
+      // unsubscribe hashes: 32 bytes, one row each, of a subscriber of the company; the same hash twice is one row
+      expect(await link(1, bytes(32))).toBeNull();
+      expect(await link(1, bytes(32))).toBe('23505');
+      expect(await link(1, Buffer.alloc(32, 8))).toBeNull();
+      expect(await link(2, bytes(32))).toBeNull();
+      for (const length of [0, 31, 33]) expect(await link(2, Buffer.alloc(length, 9))).toBe('23514');
+      expect(await link(9, bytes(32))).toBe('23503');
+      expect(await linked()).toEqual({ [subscriber(1)]: 2, [subscriber(2)]: 1 });
+      // never changed, only written and deleted
+      expect(await code(scoped((app) => app.query(`UPDATE public.unsubscribe_links SET link_hash = $2 WHERE org_id = $1`, [org, Buffer.alloc(32, 5)])))).toBe('42501');
+      expect(await code(scoped((app) => app.query(`DELETE FROM public.unsubscribe_links WHERE org_id = $1 AND subscriber_id = $2`, [org, subscriber(2)])))).toBeNull();
+      // the rows go with the subscriber
+      expect(await code(scoped((app) => app.query(`DELETE FROM public.subscribers WHERE org_id = $1 AND id = $2`, [org, subscriber(1)])))).toBeNull();
+      expect(await linked()).toEqual({});
+      expect(await link(2, bytes(32))).toBeNull();
+
+      const up1 = await catalog();
+      const qi = queryInterface();
+      await step.down(qi);
+      try {
+        expect(await catalog()).not.toEqual(up1);
+        expect(await columns()).toEqual([]);
+        // the code of before works on the schema of before
+        expect(await insert(4)).toBeNull();
+        expect(await update(4, 'confirmed_at = now(), unsubscribed_at = now()', [])).toBeNull();
+        expect(await update(4, 'confirm_hash = $3', [bytes(32)])).toBe('42703');
+      } finally {
+        await step.up(qi);
+      }
+      expect(await columns()).toEqual(['confirm_hash', 'confirm_issued_at']);
+      // up, down, up: the same catalog (columns, CHECKs, table, policy, grants), the dropped columns normalised away
+      expect(await catalog()).toEqual(up1);
+      // the hashes of before the down are gone (see the rollback note of the migration)
+      expect(await linked()).toEqual({});
+      expect(await link(4, bytes(32))).toBeNull();
+    });
+    expect(await applied()).toContain(FILE);
+  });
+});
+
 describe('what a migration runs', () => {
   it.each(migrationFiles())('%s is what was recorded', (file) => {
     const recorded = AREAS.flatMap(({ area }) => area.migrations[file] ?? []);

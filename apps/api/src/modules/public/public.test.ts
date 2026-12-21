@@ -8,7 +8,7 @@ import { RateLimiter } from '../../app/rate-limit.ts';
 import { edgeMiddleware, publicRest } from './edge.ts';
 import { calendarOf } from './days.ts';
 import { buildComponents, buildIncidents, buildPreview, buildStatus, componentState, dayState, FEED_PARAMS, type FeedPage, type FeedRows, publicId, publicPageName, uptimeOf, worst } from './feed.ts';
-import { readLink, readLinkKeys, signLink } from './links.ts';
+import { confirmLink, hashListed, readLink, readLinkKeys, readLinkV2, signLink, UNSUBSCRIBE_HASHES, unsubscribeLink } from './links.ts';
 import { renderSubscriptionMail } from './mail.ts';
 import { type PageReader, SnapshotCache } from './pages.ts';
 import { escapeXml, renderBadge, renderRss } from './render.ts';
@@ -175,6 +175,78 @@ describe('links', () => {
     }
     expect(() => readLinkKeys(Array.from({ length: 5 }, () => randomBytes(32).toString('base64')).join(','))).toThrow();
     expect(readLinkKeys(`${randomBytes(32).toString('base64')},${randomBytes(40).toString('base64')}`)).toHaveLength(2);
+  });
+});
+
+describe('links v2 (T-270): checked against stored hashes, never against a key', () => {
+  const ORG = '018f0000-0000-7000-8000-000000000003';
+  const ref = { orgId: ORG, pageId: PAGE, subscriberId: SUB };
+  const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  /** The same bytes, another spelling: the lowest bit of the last character is padding in both parts. */
+  const respell = (part: string): string => `${part.slice(0, -1)}${ALPHABET[ALPHABET.indexOf(part.at(-1) ?? 'A') ^ 1] ?? 'A'}`;
+
+  it('a confirmation link is random: two requests, two tokens and hashes; it reads back its ids and only as a confirmation', () => {
+    const one = confirmLink(ref);
+    const two = confirmLink(ref);
+    expect(one.token).not.toBe(two.token);
+    expect(one.hash.equals(two.hash)).toBe(false);
+    expect(one.token.length).toBeLessThanOrEqual(300);
+    expect(readLinkV2(one.token, 'confirm')).toEqual({ purpose: 'confirm', ...ref, hash: one.hash });
+    expect(readLinkV2(one.token, 'unsubscribe')).toBeNull();
+    expect(readLink([randomBytes(32)], one.token, 'confirm')).toBeNull();
+  });
+
+  it('an unsubscribe link is the same under one first key, another under another; never without a key or with a bad id', () => {
+    const key = randomBytes(32);
+    const link = unsubscribeLink([key], ref);
+    expect(unsubscribeLink([key, randomBytes(32)], ref)).toEqual(link);
+    expect(unsubscribeLink([randomBytes(32), key], ref).token).not.toBe(link.token);
+    expect(readLinkV2(link.token, 'unsubscribe')).toEqual({ purpose: 'unsubscribe', ...ref, hash: link.hash });
+    expect(readLinkV2(link.token, 'confirm')).toBeNull();
+    expect(() => unsubscribeLink([], ref)).toThrow(TypeError);
+    expect(() => unsubscribeLink([key], { ...ref, orgId: 'x' })).toThrow(TypeError);
+    expect(() => confirmLink({ ...ref, subscriberId: SUB.toUpperCase() })).toThrow(TypeError);
+  });
+
+  it('malformed, re-spelled or v1 tokens are not read', () => {
+    const { token } = confirmLink(ref);
+    const [, body = '', secret = ''] = token.split('.');
+    expect(readLinkV2(`v2.${respell(body)}.${secret}`, 'confirm')).toBeNull();
+    expect(readLinkV2(`v2.${body}.${respell(secret)}`, 'confirm')).toBeNull();
+    const v1 = signLink([randomBytes(32)], { purpose: 'confirm', pageId: PAGE, subscriberId: SUB, issuedAt: 1 });
+    for (const bad of [undefined, null, 42, '', 'v2..', `${token}x`, ` ${token}`, token.replace('v2.', 'v1.'), token.replace('v2.', 'V2.'), v1, token.slice(0, -1)]) {
+      expect(readLinkV2(bad, 'confirm')).toBeNull();
+    }
+    // a purpose byte that is neither
+    const payload = Buffer.from(body, 'base64url');
+    payload[0] = 3;
+    expect(readLinkV2(`v2.${payload.toString('base64url')}.${secret}`, 'confirm')).toBeNull();
+    expect(readLinkV2(`v2.${payload.toString('base64url')}.${secret}`, 'unsubscribe')).toBeNull();
+  });
+
+  it('the hash binds the ids: the secret of one subscriber with the ids of another hashes to something not stored', () => {
+    const mine = unsubscribeLink([randomBytes(32)], ref);
+    const [, body = '', secret = ''] = mine.token.split('.');
+    const payload = Buffer.from(body, 'base64url');
+    payload[48] = (payload[48] ?? 0) ^ 1;
+    const forged = readLinkV2(`v2.${payload.toString('base64url')}.${secret}`, 'unsubscribe');
+    expect(forged?.subscriberId).not.toBe(SUB);
+    expect(forged !== null && hashListed(forged.hash, [mine.hash])).toBe(false);
+  });
+
+  it('hashListed: every stored hash is compared; an empty list, NULL, other types and lengths, other hashes are false', () => {
+    const hashes = Array.from({ length: UNSUBSCRIBE_HASHES }, () => randomBytes(32));
+    for (const hash of hashes) expect(hashListed(hash, hashes)).toBe(true);
+    expect(hashListed(randomBytes(32), hashes)).toBe(false);
+    const first = hashes[0] ?? randomBytes(32);
+    expect(hashListed(first, [])).toBe(false);
+    for (const bad of [null, undefined, '', Buffer.alloc(0), first.subarray(1), Buffer.concat([first, Buffer.alloc(1)]), first.toString('hex'), [first], Buffer.concat(hashes)]) {
+      expect(hashListed(first, [bad])).toBe(false);
+    }
+    // a malformed entry next to the right one does not hide it
+    expect(hashListed(first, [null, 'x', first])).toBe(true);
+    // a hash of another length never matches, not even a prefix
+    expect(hashListed(first.subarray(0, 31), [first.subarray(0, 31)])).toBe(false);
   });
 });
 

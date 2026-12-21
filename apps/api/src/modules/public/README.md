@@ -24,8 +24,18 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   request scopes apply as to the other reads, the edge only adds CORS and the cache header.
 - Text fields are cut by characters to the contract's UTF-16 bounds (`fit`, rows.ts): Postgres bounds text by code points. CORS: any origin,
   no credentials, preflight answered (edge.ts). `Cross-Origin-Resource-Policy: cross-origin` on these paths only.
-- Subscriptions: the mail goes after the COMMIT (`ctx.afterCommit`). Links are signed, not stored (links.ts; the subscribers table
-  has no token column). A confirmed subscriber asking again gets the same 202 and the manage mail (T-271: its unsubscribe link and the
+- Subscriptions: the mail goes after the COMMIT (`ctx.afterCommit`). Links (links.ts, format v2 since T-270) are checked against
+  hashes stored for the subscriber (migration 0004-12: `subscribers.confirm_hash` + `confirm_issued_at`, rows of `unsubscribe_links`),
+  never against a key, and
+  name the company, page and subscriber: the page is found by its ids, not by the slug of the path, so links outlive a change of
+  STATUS_LINK_KEYS and a rename of the slug. Only SHA-256 hashes are stored, compared in constant time; each purpose has its own
+  column. The confirmation link is random and only the newest one of a pending address confirms (an older one answers token_invalid);
+  it expires after `CONFIRM_TTL_SECONDS` and a stop clears it. The unsubscribe link is an HMAC of the ids under the first key of
+  STATUS_LINK_KEYS, the same in every mail (the worker makes it too); its hash is stored before the mail leaves, one row per first key,
+  the newest 8 kept (`UNSUBSCRIBE_HASHES`, `KEEP_UNSUBSCRIBE_HASH`), so a link keeps working after its key is taken out of the list. A stop keeps the first stop
+  time (any number of times, the same answer); a v2 link of a subscriber that is gone answers token_invalid. Links of mails sent
+  before T-270 (v1, signed and not stored) are still read with every key of STATUS_LINK_KEYS and found by the slug of their path:
+  they work while their key is listed. A confirmed subscriber asking again gets the same 202 and the manage mail (T-271: its unsubscribe link and the
   page; the choice of components does not change), so the answer and the number of mails are the same for every address. A stop voids
   older confirm links. Update and maintenance mails are the worker's (apps/worker/src/notifier/status, signing the same unsubscribe links).
   Limits (`SUBSCRIBE_LIMITS`): POSTs per address (IPv6 /64) at the edge, subscriptions per email address (hashed) in the handler.
@@ -36,7 +46,8 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   the confirm: a confirm of an unconfirmed or stopped row is refused the same way when the page is full (a confirmed row confirms
   again freely). Subscribe and confirm lock the page row NO KEY UPDATE before counting (order: company KEY SHARE, page, subscriber,
   as the worker's fan-out), so parallel confirms at the cap never pass it. RSS stores nothing and takes no place.
-- Settings (PROVISIONAL names, Q-24): `STATUS_LINK_KEYS` (base64 keys >= 32 bytes, comma separated, the first signs),
+- Settings (PROVISIONAL names, Q-24): `STATUS_LINK_KEYS` (base64 keys >= 32 bytes, comma separated; the first makes the unsubscribe
+  links, all read v1 links; a v2 link needs no key to be checked),
   `STATUS_PUBLIC_URL` (origin of apps/status; links are `<origin>/<slug>/subscription?confirm=` / `?unsubscribe=`, the page there POSTs
   the token), SMTP of the auth settings. Without any of them an email subscription answers 503 `unavailable`. The mails leave through
   the one SMTP mailer of the process (`modules/mail`, T-251), shared with sign-in and closed at shutdown.

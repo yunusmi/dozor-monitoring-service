@@ -8,7 +8,8 @@
 #   restore <file name in /backups> <database>
 #             drops <database> (when it exists), makes it again as provisioned (postgres/database.sql) and restores the file into it with
 #             the TimescaleDB procedure (timescaledb_pre_restore / pg_restore / timescaledb_post_restore). Use `dozor.sh restore`,
-#             which stops the apps first for the database `dozor` and asks for a confirmation.
+#             which stops the apps and the backup loop first for the database `dozor` and asks for a confirmation. Before it
+#             replaces `dozor`, a safety backup of the current database is written (a usual dozor-<time>.dump).
 set -eu
 export PGHOST=127.0.0.1 PGUSER=postgres PGDATABASE=postgres
 DIR=/backups
@@ -52,6 +53,11 @@ restore() {
     exit 1
   fi
   pg_restore --list "$DIR/$file" >/dev/null
+  if [ "$target" = "$DB" ] && [ -n "$(psql -X -Atq -c "SELECT 1 FROM pg_database WHERE datname = '$DB'")" ]; then
+    # the live database is replaced: a copy of it first, so a wrong file or a failed restore is never the end of it
+    echo "backup: safety copy of $DB before the restore"
+    backup_once
+  fi
   echo "backup: restoring $file into $target"
   psql -X -q -v ON_ERROR_STOP=1 -v target="$target" <<'SQL'
 SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = :'target' AND pid <> pg_backend_pid();

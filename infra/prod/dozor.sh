@@ -9,10 +9,13 @@
 #   up                        start or update everything (certs, migrations, apps); waits until healthy
 #   down                      stop and remove the containers (volumes and data stay)
 #   ps | logs [service...]    state and logs (logs -f --tail 200)
-#   migrate [status|rollback] migration status, or undo ONE migration step (only when the release notes say so)
+#   migrate [status|rollback] migration status, or undo ONE migration step with the CURRENT (new) image: stops worker and api
+#                             first; then set the previous DOZOR_VERSION and `up` (README.md, "Откат")
 #   backup                    one backup now (the `backup` service also makes one every DOZOR_BACKUP_INTERVAL_HOURS)
-#   restore <file> [database] restore a backup; into `dozor` it stops the apps first and asks for the database name
-#   db-roles                  apply changed DOZOR_PG_*_PASSWORD values to the database roles
+#   restore <file> [database] restore a backup; into `dozor` it asks for the database name, stops the apps and the backup loop,
+#                             takes a safety backup of the current database, restores, starts everything again
+#   db-roles                  apply changed DOZOR_PG_*_PASSWORD values (the superuser's too): recreates postgres, updates the
+#                             roles, then `up`
 #   renew-certs               issue the server certificates again and restart postgres, redis, rabbitmq and the apps
 #   smoke                     smoke check of the running installation (smoke.sh)
 #   compose <args...>         any other docker compose command with the same project and file
@@ -91,7 +94,16 @@ case "${1:-}" in
     ;;
   migrate)
     check
-    dc run --rm migrate "${2:-status}"
+    if [ "${2:-status}" = rollback ]; then
+      # The schema goes back one step under the image that knows the migration (still the new DOZOR_VERSION); the apps of the new
+      # version must not run on the older schema, so they stop first. Next: the previous DOZOR_VERSION, then `up`.
+      dc stop worker api
+      dc run --rm migrate rollback
+      dc run --rm migrate status
+      echo "one step undone; repeat for each migration of the release, then set the previous DOZOR_VERSION and ./dozor.sh up"
+    else
+      dc run --rm migrate "${2:-status}"
+    fi
     ;;
   backup)
     check
@@ -106,15 +118,28 @@ case "${1:-}" in
       printf 'Type the database name (dozor) to continue: '
       read -r answer
       [ "$answer" = dozor ] || { echo "cancelled" >&2; exit 1; }
-      dc stop worker api web status
+      # the backup loop too: its next pg_dump must not run against the half-restored database (`up` starts it again)
+      dc stop worker api web status backup
     fi
+    # into `dozor`, backup.sh first writes a safety copy of the current database (a usual dozor-<time>.dump)
     dc run --rm --no-deps backup restore "$file" "$target"
     if [ "$target" = dozor ]; then dc up -d --wait; fi
     ;;
   db-roles)
     check
-    dc exec -u postgres postgres sh /etc/dozor/postgres/provision.sh roles-only
-    echo "roles updated; restart the apps: ./dozor.sh compose restart api worker"
+    # The postgres container reads the passwords from its environment: recreate it with the new values first (the data volume
+    # stays). Until provision.sh has run, a changed superuser password fails the healthcheck; the apps reconnect afterwards.
+    dc up -d --no-deps postgres
+    tries=0
+    until dc exec -T -u postgres postgres pg_isready -q >/dev/null 2>&1; do
+      tries=$((tries + 1))
+      [ "$tries" -lt 60 ] || { echo "postgres does not accept connections: ./dozor.sh logs postgres" >&2; exit 1; }
+      sleep 2
+    done
+    dc exec -T -u postgres postgres sh /etc/dozor/postgres/provision.sh roles-only
+    echo "roles updated; recreating the services that use them"
+    dc up -d --wait --remove-orphans
+    dc ps
     ;;
   renew-certs)
     check
@@ -133,7 +158,7 @@ case "${1:-}" in
     dc "$@"
     ;;
   *)
-    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

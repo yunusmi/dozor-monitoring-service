@@ -6,6 +6,10 @@
 # Backends talk TLS with a private CA (certs job); only web and status are published, on DOZOR_BIND (127.0.0.1 by default) for the
 # owner's reverse proxy, which terminates TLS. The optional profile `proxy` (Caddy) does that instead; `admin` and `site` are optional too.
 # Secrets come only from the environment file (environment.example lists every variable); each service gets only the ones it needs.
+# Networks: `front` (web, status, admin, site, proxy and api; subnet DOZOR_SUBNET) and `backend` (internal, no way out: postgres,
+# redis, rabbitmq, rabbitmq-init, api, worker; migrate and backup share the namespace of postgres). The worker reaches the internet
+# (checks, notifications) through `egress`, where nothing listens. An internet-facing container never reaches a datastore.
+# Third-party images are pinned by digest; the node image is pinned in the Dockerfile.
 name: dozor
 
 x-logging: &logging
@@ -23,7 +27,7 @@ x-app: &app
   cap_drop: [ALL]
   security_opt: ['no-new-privileges:true']
   logging: *logging
-  networks: [dozor]
+  networks: [front]
 
 x-ca: &ca
   type: volume
@@ -36,7 +40,7 @@ x-ca: &ca
 services:
   # ---- one-shot: private CA and server certificates (README.md, "Сертификаты") ---------------------------------------------------
   certs:
-    image: rabbitmq:4.1.0-management
+    image: rabbitmq:4.1.8-management@sha256:8544248931ca3c51b79ca06378b4124b567541e700f69ee257f649d53d42eb9b
     entrypoint: ['sh', '/etc/dozor/certs/make-certs.sh']
     user: root
     network_mode: none
@@ -48,7 +52,7 @@ services:
     logging: *logging
 
   postgres:
-    image: timescale/timescaledb:2.17.2-pg16
+    image: timescale/timescaledb:2.17.2-pg16@sha256:4e459e217f00cbb09920c34d245501e63427e6767a495de57ce76823ff280f12
     restart: unless-stopped
     depends_on:
       certs: { condition: service_completed_successfully }
@@ -96,10 +100,10 @@ services:
       retries: 30
       start_period: 30s
     logging: *logging
-    networks: [dozor]
+    networks: [backend]
 
   redis:
-    image: redis:7.4.1-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
     depends_on:
       certs: { condition: service_completed_successfully }
@@ -126,10 +130,10 @@ services:
       timeout: 5s
       retries: 20
     logging: *logging
-    networks: [dozor]
+    networks: [backend]
 
   rabbitmq:
-    image: rabbitmq:4.1.0-management
+    image: rabbitmq:4.1.8-management@sha256:8544248931ca3c51b79ca06378b4124b567541e700f69ee257f649d53d42eb9b
     restart: unless-stopped
     hostname: rabbitmq
     depends_on:
@@ -159,11 +163,11 @@ services:
       retries: 20
       start_period: 30s
     logging: *logging
-    networks: [dozor]
+    networks: [backend]
 
   # ---- one-shot: application users and permissions of RabbitMQ (rabbitmq/provision.sh) ----------------------------------------
   rabbitmq-init:
-    image: rabbitmq:4.1.0-management
+    image: rabbitmq:4.1.8-management@sha256:8544248931ca3c51b79ca06378b4124b567541e700f69ee257f649d53d42eb9b
     user: rabbitmq
     entrypoint: ['sh', '/etc/dozor/rabbitmq/provision.sh']
     restart: 'no'
@@ -176,7 +180,7 @@ services:
       - rabbitmqdata:/var/lib/rabbitmq:ro
       - ./rabbitmq:/etc/dozor/rabbitmq:ro
     logging: *logging
-    networks: [dozor]
+    networks: [backend]
 
   # ---- one-shot: migrations as dozor_owner (migrate/migrate.sh); `dozor.sh migrate status|rollback` runs the other commands ----
   migrate:
@@ -204,12 +208,16 @@ services:
       rabbitmq-init: { condition: service_completed_successfully }
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
+    # front: web, status and admin call it (and it reaches SMTP and OAuth providers); backend: the database and the broker
+    networks: [front, backend]
     volumes: [*ca]
     environment:
       - DATABASE_URL=postgresql://dozor_app:${DOZOR_PG_APP_PASSWORD}@postgres:5432/dozor
       - DATABASE_CA_FILE=/certs/ca/ca.crt
       - NODE_EXTRA_CA_CERTS=/certs/ca/ca.crt
       - AMQP_URL=amqps://dozor_api:${DOZOR_RABBITMQ_API_PASSWORD}@rabbitmq:5671/dozor
+      # The front subnet: web, status, admin and the docker gateway (a reverse proxy on this host). A value in the environment
+      # file REPLACES it, so a proxy on another machine is added as `<DOZOR_SUBNET>,<proxy address>` (README.md, section 2).
       - TRUSTED_PROXIES=${TRUSTED_PROXIES:-${DOZOR_SUBNET:-172.29.73.0/24}}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:?set ENCRYPTION_KEY in the environment file}
       - CLOUD_PROBE_DENY_CIDRS=${CLOUD_PROBE_DENY_CIDRS:?set CLOUD_PROBE_DENY_CIDRS in the environment file}
@@ -249,6 +257,8 @@ services:
       migrate: { condition: service_completed_successfully }
       rabbitmq-init: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
+    # backend: the datastores; egress: cloud checks and notifications go out (nothing in the front network is reachable)
+    networks: [backend, egress]
     volumes: [*ca]
     environment:
       - DATABASE_URL=postgresql://dozor_app:${DOZOR_PG_APP_PASSWORD}@postgres:5432/dozor
@@ -354,7 +364,7 @@ services:
 
   # ---- backups: pg_dump on a schedule into DOZOR_BACKUP_DIR (backup/backup.sh) ---------------------------------------------------
   backup:
-    image: timescale/timescaledb:2.17.2-pg16
+    image: timescale/timescaledb:2.17.2-pg16@sha256:4e459e217f00cbb09920c34d245501e63427e6767a495de57ce76823ff280f12
     restart: unless-stopped
     depends_on:
       postgres: { condition: service_healthy }
@@ -375,6 +385,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
     logging: *logging
 
   # ---- optional: TLS in front (Caddy, automatic certificates). An open choice of the owner; default off -------------------------
@@ -390,20 +402,33 @@ services:
       DOZOR_STATUS_DOMAIN: ${DOZOR_STATUS_DOMAIN:-}
       DOZOR_ACME_EMAIL: ${DOZOR_ACME_EMAIL:-}
     ports:
-      - '80:80'
-      - '443:443'
+      - '${DOZOR_HTTP_PORT:-80}:80'
+      - '${DOZOR_HTTPS_PORT:-443}:443'
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data
       - caddyconfig:/config
+    # certificates and state live in the two volumes; the rest of the file system is read-only
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ['no-new-privileges:true']
     logging: *logging
-    networks: [dozor]
+    networks: [front]
 
 networks:
-  dozor:
+  # internet-facing services and the API; the default TRUSTED_PROXIES of the API is this subnet
+  front:
     ipam:
       config:
         - subnet: ${DOZOR_SUBNET:-172.29.73.0/24}
+  # the datastores: no route out, and no internet-facing container is attached
+  backend:
+    internal: true
+  # the way out of the worker (checks, notifications); nothing listens here
+  egress:
 
 volumes:
   pgdata:

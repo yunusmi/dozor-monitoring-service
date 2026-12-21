@@ -4,10 +4,8 @@
 # apply changed passwords. Runs as the OS user postgres over the socket; any failure aborts.
 set -eu
 dir=/etc/dozor/postgres
-for name in DOZOR_PG_OWNER_PASSWORD DOZOR_PG_APP_PASSWORD DOZOR_PG_SYSTEM_PASSWORD; do
-  eval "value=\${$name:-}"
-  # shellcheck disable=SC2154 # set by the eval above
-  if [ -z "$value" ]; then
+for name in POSTGRES_PASSWORD DOZOR_PG_OWNER_PASSWORD DOZOR_PG_APP_PASSWORD DOZOR_PG_SYSTEM_PASSWORD; do
+  if [ -z "$(printenv "$name" || true)" ]; then
     echo "provision: $name is not set" >&2
     exit 1
   fi

@@ -87,7 +87,9 @@ describe('static server', () => {
       req.on('data', (chunk) => chunks.push(chunk));
       req.on('end', () => {
         seen.push({ method: req.method, url: req.url, headers: req.headers, body: Buffer.concat(chunks).toString('utf8') });
-        res.writeHead(201, { 'content-type': 'application/json', 'set-cookie': 'sid=1; HttpOnly', 'x-api': 'yes' });
+        // a header named in Connection is hop-by-hop for this connection only (RFC 9110 7.6.1)
+        const extra = req.url === '/api/connection-listed' ? { connection: 'x-hop, keep-alive', 'x-hop': 'private' } : {};
+        res.writeHead(201, { 'content-type': 'application/json', 'set-cookie': 'sid=1; HttpOnly', 'x-api': 'yes', ...extra });
         res.end('{"ok":true}');
       });
     });
@@ -95,6 +97,11 @@ describe('static server', () => {
       seen.push({ method: req.method, url: req.url, headers: req.headers, body: '' });
       socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
       upgraded.push(socket);
+      if (req.url === '/ws/reset') {
+        // the API fails in the middle of the stream: the connection is reset, the proxy sees ECONNRESET
+        socket.on('data', () => socket.resetAndDestroy());
+        return;
+      }
       socket.on('data', (chunk) => socket.write(`echo:${chunk.toString('latin1')}`));
       socket.on('end', () => socket.destroy());
     });
@@ -232,6 +239,43 @@ describe('static server', () => {
     assert.match(refused, /^HTTP\/1\.1 404 /);
     const notWebsocket = await raw(port, 'GET /ws HTTP/1.1\r\nHost: app\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n', /\r\n\r\n/);
     assert.match(notWebsocket, /^HTTP\/1\.1 404 /);
+  });
+
+  it('drops the response headers the API names in its Connection header', async () => {
+    const port = await start({ SPA: 'on', PROXY_TARGET: `http://127.0.0.1:${upstreamPort}`, PROXY_PREFIXES: '/api/' });
+    const res = await get(port, '/api/connection-listed');
+    assert.equal(res.status, 201);
+    assert.equal(res.headers['x-api'], 'yes');
+    assert.equal(res.headers['x-hop'], undefined);
+  });
+
+  it('answers 502 to an upgrade the API never accepted, but only closes an established WebSocket on an API error', async () => {
+    const dead = createHttpServer();
+    const deadPort = await listen(dead);
+    await close(dead);
+    const downPort = await start({ SPA: 'on', PROXY_TARGET: `http://127.0.0.1:${deadPort}`, WS_PREFIXES: '/ws' });
+    const refused = await raw(downPort, 'GET /ws HTTP/1.1\r\nHost: app\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+    assert.match(refused, /^HTTP\/1\.1 502 /);
+
+    const errors = [];
+    const server = createServer(configFrom({ STATIC_ROOT: root, PORT: '0', SPA: 'on', PROXY_TARGET: `http://127.0.0.1:${upstreamPort}`, WS_PREFIXES: '/ws' }), (where, error) => errors.push(`${where} ${error.code}`));
+    servers.push(server);
+    const port = await listen(server);
+    const stream = await new Promise((resolve, reject) => {
+      const socket = connect({ host: '127.0.0.1', port });
+      let data = '';
+      socket.on('data', (chunk) => {
+        data += chunk.toString('latin1');
+        if (data.endsWith('\r\n\r\n')) socket.write('frame');
+      });
+      socket.on('close', () => resolve(data));
+      socket.on('error', reject);
+      socket.write('GET /ws/reset HTTP/1.1\r\nHost: app\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+    });
+    assert.match(stream, /^HTTP\/1\.1 101 /);
+    // nothing after the 101 head: no "HTTP/1.1 502" written into the WebSocket stream
+    assert.equal(stream.indexOf('HTTP/1.1', 1), -1);
+    assert.deepEqual(errors, ['websocket ECONNRESET']);
   });
 
   it('refuses a broken configuration at start, naming the variable', () => {

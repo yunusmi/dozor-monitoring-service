@@ -184,10 +184,16 @@ function serveStatic(config, req, res, pathname) {
   send(res, status, { ...base, 'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream', 'content-length': size, 'cache-control': cache }, file, req.method);
 }
 
+/** The header names listed in a Connection header (they are hop-by-hop for this one connection, RFC 9110 7.6.1). */
+function connectionTokensOf(value) {
+  const list = Array.isArray(value) ? value.join(',') : String(value ?? '');
+  return new Set(list.toLowerCase().split(',').map((token) => token.trim()).filter((token) => token !== ''));
+}
+
 /** Request headers for the API: hop-by-hop dropped, X-Forwarded-For extended with the peer, cookies dropped when asked. */
 export function forwardHeaders(config, req, keepUpgrade) {
   const headers = {};
-  const connectionTokens = new Set(String(req.headers.connection ?? '').toLowerCase().split(',').map((token) => token.trim()).filter((token) => token !== ''));
+  const connectionTokens = connectionTokensOf(req.headers.connection);
   for (let i = 0; i < req.rawHeaders.length; i += 2) {
     const name = req.rawHeaders[i];
     const value = req.rawHeaders[i + 1];
@@ -210,8 +216,9 @@ function proxy(config, req, res, onError) {
     { host: config.target.host, port: config.target.port, method: req.method, path: req.url, headers: forwardHeaders(config, req, false), timeout: UPSTREAM_TIMEOUT_MS },
     (answer) => {
       const headers = {};
+      const connectionTokens = connectionTokensOf(answer.headers.connection);
       for (const [name, value] of Object.entries(answer.headers)) {
-        if (HOP_BY_HOP.has(name)) continue;
+        if (HOP_BY_HOP.has(name) || connectionTokens.has(name)) continue;
         if (config.stripCookies && name === 'set-cookie') continue;
         headers[name] = value;
       }
@@ -244,13 +251,17 @@ function upgrade(config, req, socket, head, onError) {
     return;
   }
   const upstream = connect({ host: config.target.host, port: config.target.port });
+  // Once the API has sent a byte, the client is inside its answer (or the WebSocket stream): an error then only closes the
+  // connection; a 502 head written into the stream would be read as WebSocket frames.
+  let answered = false;
   const close = () => {
     socket.destroy();
     upstream.destroy();
   };
   upstream.on('error', (error) => {
     onError('websocket', error);
-    if (!socket.destroyed) socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    if (!answered && !socket.destroyed) socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    else socket.destroy();
     upstream.destroy();
   });
   socket.on('error', close);
@@ -262,6 +273,9 @@ function upgrade(config, req, socket, head, onError) {
     if (head.length > 0) upstream.write(head);
     upstream.pipe(socket);
     socket.pipe(upstream);
+    upstream.once('data', () => {
+      answered = true;
+    });
   });
   upstream.on('close', () => socket.destroy());
   socket.on('close', () => upstream.destroy());

@@ -36,6 +36,7 @@ export interface FanoutOptions {
 /**
  * A snooze (POST /incidents/{id}/snooze, T-268, BUSINESS_LOGIC 4) mutes the REPEATS of an incident to the person who snoozed it, until
  * its end time; it never stops the escalation: the timer, its steps and every other person go on. OPEN: which messages are repeats.
+ * Q-40 (owner, 2026-12-03): a snooze mutes only the NON-CRITICAL notifications of that person (T-385).
  */
 export interface SnoozePolicy {
   /**
@@ -44,9 +45,22 @@ export interface SnoozePolicy {
    * severity raise: news, not a repeat), `recovery` (the end) and `admins` (a broken policy copy: a page for the admins).
    */
   readonly mutes: readonly Audience[];
+  /**
+   * The severities of the message (the severity the personal rules are picked by, as quiet hours read it) a snooze mutes. Q-40:
+   * `warning` only; a critical repeat or escalation step reaches the snoozed person. A message must match both lists to be muted.
+   */
+  readonly severities: readonly ('warning' | 'critical')[];
 }
 
-export const SNOOZE_INTERIM: SnoozePolicy = Object.freeze({ mutes: Object.freeze(['repeat', 'escalation'] as const) });
+export const SNOOZE_INTERIM: SnoozePolicy = Object.freeze({
+  mutes: Object.freeze(['repeat', 'escalation'] as const),
+  severities: Object.freeze(['warning'] as const),
+});
+
+/** Whether a snooze leaves its person out of this message (both the audience and the severity are ones the policy mutes). */
+export function snoozeMutes(policy: SnoozePolicy, audience: Audience, severity: 'warning' | 'critical'): boolean {
+  return policy.mutes.includes(audience) && policy.severities.includes(severity);
+}
 
 /**
  * The people who snoozed this incident and are still snoozed now (the clock of the database, the clock the API wrote the end with).
@@ -186,7 +200,8 @@ export class FanoutHandler implements MessageHandler {
           : [...resolveTargets(reachable, at, { schedules, severity, onNobody: 'notify_admins', admins }).recipients];
     }
     // T-268: a person who snoozed the incident hears no repeat of it until the snooze ends (the escalation itself goes on).
-    const muted = (this.#o.snooze ?? SNOOZE_INTERIM).mutes.includes(payload.audience);
+    // T-385 (Q-40): only a non-critical message is muted; a critical one never reads the snoozes.
+    const muted = snoozeMutes(this.#o.snooze ?? SNOOZE_INTERIM, payload.audience, severity);
     const snoozed = muted ? await snoozedPeople(query, row.orgId, payload.incidentId) : new Set<string>();
     const userIds = recipients.flatMap((r) => (r.type === 'user' && !snoozed.has(r.userId) ? [r.userId] : []));
     const plan = planIncident({

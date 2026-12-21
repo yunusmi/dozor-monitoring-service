@@ -86,7 +86,8 @@ Not built here: `/postmortem/draft` (see "Not done").
   database clock (the clock the worker's fan-out compares with), a new snooze replaces the end. Bounds of the contract (1..1440). The same
   locks and access as ack (action `incidents.ack`): a push action token (`dz_ack_`, iOS SNOOZE) acts as its member, an API token for its
   creator (Q-100 interim). A resolved incident is 409. Nothing about the incident changes: the escalation goes on (BUSINESS_LOGIC 4); the
-  fan-out leaves the person out of repeats and escalation steps (apps/worker/src/notifier/core/fanout.ts SNOOZE_INTERIM). Audited.
+  fan-out leaves the person out of repeats and escalation steps of a non-critical incident only; a critical one still pages the person
+  (Q-40, T-385; apps/worker/src/notifier/core/fanout.ts SNOOZE_INTERIM). Audited.
 - **Status page update (T-268, status-page.ts).** The body names no page: the pages whose components show the root service of the
   incident (KEY SHARE, id order, at most `maxPages`) each get publishStatusUpdate (row + status_email outbox row), then ONE `status_page`
   event `{state, message, page_ids, update_ids, auto: false}`, audited with the length of the text; realtime `incident.event` and the

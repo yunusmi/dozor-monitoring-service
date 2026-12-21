@@ -52,10 +52,12 @@ the admins' personal rules apply and the incident severity is used (`ADMINS_PAGE
   database clock); the engine writers (incidents/engine.ts) are not stamped until T-279, and the API writers until T-299, so their rows
   fall back to `created_at` and the stored plan base.
 
-## Snooze (T-268)
+## Snooze (T-268, T-385)
 
 A snooze (`POST /incidents/{id}/snooze {minutes}`, table `incident_snoozes`) does NOT touch the timer: `escalate_at`, the levels and the
 cycles go on exactly as without it (BUSINESS_LOGIC 4). The timer writes its `escalation` row as always; the notifier's fan-out
 (`notifier/core/fanout.ts`, `SNOOZE_INTERIM`) leaves out every person whose snooze of that incident has not ended (database clock)
-from the audiences `repeat` and `escalation`, so a later step or a repeated cycle that names the person again reaches only the others
-and the company channels. `escalation.integration.ts` ("escalation and a snooze") runs the timer and the real fan-out against the slot.
+from the audiences `repeat` and `escalation` of a NON-CRITICAL (warning) message only (Q-40, T-385), so a later step or a repeated cycle
+of a warning incident that names the person again reaches only the others and the company channels; a critical incident pages the
+snoozed person as if there were no snooze. `escalation.integration.ts` ("escalation and a snooze") runs the timer and the real fan-out
+against the slot for both severities.
